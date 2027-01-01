@@ -20,7 +20,8 @@ import { listSellListReadinessLines, type CheckoutSellListLineRow } from "../rea
 import { createCheckoutSellListRuntime } from "./runtime";
 import { CheckoutDomainError } from "../../../support/runtime-support/common";
 import { buildCheckoutMarketplaceSellerOptionsProjectionHandlers } from "../../cart/integrations/marketplace/marketplace-projection";
-import { MarketplaceApiError } from "@chase-sets/marketplace/server";
+import { createMarketplaceRequestApiClient, MarketplaceApiError } from "@chase-sets/marketplace/server";
+import { CHASE_SETS_INTERNAL_API_ORIGIN_ENV } from "@chase-sets/platform-runtime/http";
 import {
   checkoutOwnerRuntimeFixture,
   choices,
@@ -2025,6 +2026,33 @@ describe("API-owned Marketplace handoff", () => {
     });
     expect(marketplace.acceptOfferMatch).toHaveBeenCalledOnce();
     await expect(f.services.confirmSellListCheckout(request, context, marketplace)).resolves.toMatchObject({
+      status: "confirmed",
+    });
+  });
+
+  it("lets the seller confirm again once Marketplace, which could not accept offers, can", async () => {
+    const { f, request, prepare, marketplace } = await prepared();
+    const second = await prepare("slc_second");
+    const message = "We can't accept offers right now. Try again in a few minutes.";
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({ error: { code: "offer_order_admission_unavailable", message } }, { status: 503 }),
+    );
+    vi.stubEnv(CHASE_SETS_INTERNAL_API_ORIGIN_ENV, "https://api.internal.test");
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const client = createMarketplaceRequestApiClient(new Request("https://app.test/sell-list"));
+      marketplace.acceptOfferMatch.mockImplementationOnce(client.acceptOfferMatch);
+      await expect(f.services.confirmSellListCheckout(request, context, marketplace)).rejects.toMatchObject({
+        message,
+        soldNothing: true,
+        lines: [{ lineId: "sll_fixture", status: "not-attempted", detail: message }, {}, {}],
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+    expect(fetch).toHaveBeenCalledOnce();
+    await expect(f.services.confirmSellListCheckout(second, context, marketplace)).resolves.toMatchObject({
       status: "confirmed",
     });
   });

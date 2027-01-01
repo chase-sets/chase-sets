@@ -16,7 +16,11 @@ export type VersionSelectedOptionEntry = Readonly<{
 }>;
 
 export class OrderingDomainError extends Error {
-  public constructor(message: string) {
+  public constructor(
+    message: string,
+    /** What a caller may act on; the message is for people. */
+    public readonly code: "validation_failed" | "account_sign_in_required" = "validation_failed",
+  ) {
     super(message);
     this.name = "OrderingDomainError";
   }

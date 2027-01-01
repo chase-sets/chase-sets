@@ -36,7 +36,8 @@ use chase_sets_projection_schedule::{
     postgres::{Context, Control, Databases},
 };
 use chase_sets_support_evidence_cleanup_runner::postgres as evidence_cleanup;
-use guard::{Guard, Guarded, Told};
+use guard::{Admits, Guard, Guarded, Told};
+use job_schedule::{JobSchedule, ScheduledJob};
 use reach::{Database, Reach};
 use schedule::{Hosted, Scheduler};
 use std::{
@@ -63,6 +64,8 @@ mod config;
 mod guard;
 #[path = "../projections/idle.rs"]
 mod idle;
+#[path = "../projections/job_schedule.rs"]
+mod job_schedule;
 #[cfg(windows)]
 #[path = "../projections/pipe.rs"]
 mod pipe;
@@ -531,17 +534,18 @@ fn idle_fingerprint(build: &str, binding: &str) -> Option<String> {
     (build_valid(build) && line.len() <= FINGERPRINT_LIMIT).then_some(line)
 }
 
-/// The schedule's fingerprint: the build, as whom the host admits its passes, the jobs it
-/// leaves to the worker's own admission, and each database it reads or publishes to.
+/// The schedule's fingerprint: the build, as whom the host admits its passes, the jobs that
+/// run beside the groups, those among them that deliver, and each database it reads or publishes to.
 fn schedule_fingerprint(
     build: &str,
     schedule: &config::Scheduling,
     binding: &str,
 ) -> Option<String> {
     let line = format!(
-        "fingerprint v1 build={build} check=schedule owner={} apart={} {binding}\n",
+        "fingerprint v1 build={build} check=schedule owner={} apart={} deliveries={} {binding}\n",
         schedule.owner,
         schedule.apart.join(","),
+        schedule.deliveries.join(","),
     );
     (build_valid(build) && line.len() <= FINGERPRINT_LIMIT).then_some(line)
 }
@@ -1235,14 +1239,21 @@ struct MultiHost<'a> {
     owner: String,
 }
 
+/// The admissions of the jobs that run beside the groups, by the names the worker takes them
+/// under. The first was the dispatchers' once.
+const LONG_ADMISSION: &str = "notification-dispatch";
+const DELIVERY_ADMISSION: &str = "delivery";
+
 /// A scheduled job's service: its job, socket, interval, attested fingerprint
 /// and owner.
 struct JobHost<'a> {
     job: &'static jobs::HostedJob,
     path: &'a Path,
     interval_ms: i32,
-    /// Runs beside the host's other passes, under an admission the worker takes for it.
-    apart: bool,
+    /// What admits it when the host's own schedule asks for it.
+    admits: Admits,
+    /// What its question about waiting rows compares them with.
+    compared: Option<String>,
     attested: Arc<str>,
     owner: String,
 }
@@ -1409,10 +1420,12 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
                 job: j.job,
                 path,
                 interval_ms: j.interval_ms,
-                apart: config
-                    .schedule
-                    .as_ref()
-                    .is_some_and(|schedule| schedule.apart.contains(&j.job.name())),
+                admits: match &config.schedule {
+                    Some(set) if set.deliveries.contains(&j.job.name()) => Admits::Deliveries,
+                    Some(set) if set.apart.contains(&j.job.name()) => Admits::Long,
+                    _ => Admits::Turns,
+                },
+                compared: j.compared.clone(),
                 attested: job_fingerprint(
                     BUILD,
                     &j.job.schedule,
@@ -1487,13 +1500,13 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
         (Some(settings), Some(control)) => {
             // Every worker admits its host under the category projection's runner name.
             let runner = hosted[0].runner_name();
+            let admission = |name: &str| {
+                Admission::new(control, settings.owner.clone(), name, stop.subscribe())
+            };
             Some(Guard {
-                admission: Admission::new(
-                    control,
-                    settings.owner.clone(),
-                    &runner,
-                    stop.subscribe(),
-                ),
+                admission: admission(&runner),
+                long: admission(LONG_ADMISSION),
+                deliveries: admission(DELIVERY_ADMISSION),
                 reach: Reach::new(config.databases()),
                 told: Told::default(),
             })
@@ -1519,8 +1532,27 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
             };
             let refused = guard.reach.refused();
             let places = guard.admission.places();
-            let scheduler =
-                Scheduler::new(attested, &hosted, databases, refused, places, &guard.told);
+            let jobs = job_hosts.iter().map(|host| {
+                ScheduledJob::new(
+                    host.job.name(),
+                    host.path,
+                    host.job.verb,
+                    host.attested.clone(),
+                    host.job.contexts().collect(),
+                    host.compared.clone(),
+                    host.admits == Admits::Long,
+                )
+            });
+            let jobs = JobSchedule::new(jobs.collect());
+            let scheduler = Scheduler::new(
+                attested,
+                &hosted,
+                databases,
+                refused,
+                places,
+                &guard.told,
+                jobs,
+            );
             Some((path, scheduler))
         }
         (None, None, None) => None,
@@ -1534,14 +1566,12 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
             group: Some(hosted.name),
             asker: hosted.name.to_owned(),
             uses: hosted.uses.clone(),
-            apart: false,
         })
         .chain(job_hosts.iter().map(|host| Guarded {
             guard: guard.as_ref(),
             group: None,
             asker: format!("job:{}", host.job.name()),
             uses: host.job.contexts().collect(),
-            apart: host.apart,
         }))
         .collect();
     stage.set("databases");
@@ -1864,8 +1894,19 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
                 host.job.verb,
                 host.attested.clone(),
                 move || async move {
-                    let pass = async { job_pass(config, host).await.map(Some) };
-                    guarded.pass(pass).await
+                    let schedule = scheduling.as_ref();
+                    let is_own = schedule.is_some_and(|(_, s)| s.jobs.runs());
+                    let admits = match host.admits {
+                        Admits::Long | Admits::Deliveries if !is_own => Admits::Worker,
+                        admits => admits,
+                    };
+                    let pass = async {
+                        if schedule.is_some_and(|(_, s)| s.jobs.called_off(host.job.name())) {
+                            return Ok(None);
+                        }
+                        job_pass(config, host).await.map(Some)
+                    };
+                    guarded.job(admits, pass).await
                 },
             ));
         }

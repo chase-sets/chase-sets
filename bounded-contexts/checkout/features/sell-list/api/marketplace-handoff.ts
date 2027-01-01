@@ -214,8 +214,18 @@ export class SellListHandoffInterruptedError extends Error {
     /** Whether it is certain that this request sold and listed nothing. */
     public readonly soldNothing: boolean = false,
   ) {
-    super(reason instanceof Error ? reason.message : "Sell List handoff interrupted.");
+    super(refusalWords(reason) ?? t("checkout.routes.sellCheckoutSession.handoff.interrupted"));
   }
+}
+
+/** What the seller may read of why a line stopped: words written for them, never the text of a failure. */
+function refusalWords(reason: unknown): string | null {
+  if (reason instanceof SellListReviewPlanStaleError || reason instanceof OfferAcceptanceUnconfirmedError)
+    return reason.message;
+  const isRefusal =
+    reason instanceof MarketplaceApiError &&
+    (reason.status < 500 || marketplaceErrorCode(reason) === "offer_order_admission_unavailable");
+  return (isRefusal && errorBodyMessage(reason.body)) || null;
 }
 
 function interruptedLineStatus(error: unknown, acceptedOfferCount: number): SellListHandoffLineResult["status"] {
@@ -337,12 +347,19 @@ export async function performMarketplaceHandoff(
       }
     } catch (error) {
       const soldNothing = acceptedOfferCount + publishedListingCount === 0 && refusedBeforeWriting(error);
+      const words = refusalWords(error);
+      if (!words)
+        console.warn("[checkout] a Sell List confirm stopped part way", {
+          confirmationId,
+          lineId: line.line_id,
+          error: error instanceof Error ? error.message : String(error),
+        });
       const lines = [
         ...lineOutcomes.map((outcome) => ({ lineId: outcome.lineId, status: outcome.status, detail: outcome.detail })),
         {
           lineId: line.line_id,
           status: interruptedLineStatus(error, acceptedOfferIds.length),
-          detail: error instanceof Error ? error.message : "Handoff interrupted.",
+          detail: words ?? t("checkout.routes.sellCheckoutSession.handoff.interrupted"),
         },
         ...reviewedLines.slice(lineOutcomes.length + 1).map(({ line: pending }) => ({
           lineId: pending.line_id,

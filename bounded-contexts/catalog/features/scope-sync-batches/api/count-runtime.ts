@@ -15,7 +15,6 @@ import {
   runProviderSendRequest,
 } from "../../source-observations/api/providers/provider-send-admission";
 import type { CatalogProviderSendRuntime } from "../../source-observations/api/providers/provider-send-runtime";
-import { boundCountCaptureRequest } from "../../source-observations/api/providers/count-capture-transport";
 import { createPgCatalogProviderOptionQueryCacheStore } from "../../source-observations/api/providers/provider-option-query-cache";
 import {
   CountAcquisitionRefused,
@@ -37,17 +36,10 @@ import { resolveScopeSyncCountMembership } from "./planner";
 
 /**
  * Resolves a staging acquisition's period gate before anything is read or sent.
- * A capture run is honored, ungated here, only inside its own bound acquisition
- * request, where its bootstrap decision and per-debit store check gate every
- * send; anything but a well-formed reserve is unknown U and refuses.
+ * Anything but a well-formed reserve is unknown U and refuses.
  */
 function stagingPeriod(authority: CountPeriodAuthority | undefined) {
-  if (authority?.kind === "capture-run") {
-    const bound = boundCountCaptureRequest();
-    if (bound?.runId !== authority.runId || bound.phase !== "acquisition") throw new CountPeriodCapRefused(null);
-    return null;
-  }
-  const reserve = authority?.kind === "reserve" ? scrydexPeriodReserveSchema.safeParse(authority.reserve) : null;
+  const reserve = authority ? scrydexPeriodReserveSchema.safeParse(authority.reserve) : null;
   if (!reserve?.success) throw new CountPeriodCapRefused(null);
   return { reserve: reserve.data, runId: reserve.data.runId };
 }

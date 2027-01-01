@@ -172,7 +172,9 @@ describeDb("one sale from each version of a Sell List", () => {
     const [first, second] = [await prepared("slc_first"), await prepared("slc_second")];
     const { api, onSale } = marketplace();
     api.publishListing.mockRejectedValueOnce(new Error("connection lost"));
-    await expect(runtime().confirmSellListCheckout(first, context, api)).rejects.toThrow("connection lost");
+    await expect(runtime().confirmSellListCheckout(first, context, api)).rejects.toMatchObject({
+      reason: { message: "connection lost" },
+    });
 
     await expect(runtime().confirmSellListCheckout(second, context, api)).rejects.toMatchObject(saleOpen);
     expect([...onSale]).toEqual([]);

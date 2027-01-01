@@ -10,6 +10,7 @@ import {
   readApiErrorCode,
   readFreshWriteToken,
 } from "@chase-sets/http/responses";
+import { t } from "@chase-sets/localization";
 import type { AgenticProcessorPaymentInput } from "@chase-sets/payment-processing";
 import {
   checkoutSessionSourceCreatesOrders,
@@ -289,7 +290,7 @@ export async function createCheckoutOrdersThroughOrdering(
   }> = {},
 ) {
   if (!session.shipping_address) {
-    throw new Error("Shipping destination is required before checkout can create purchases.");
+    throw new CheckoutDomainError("Shipping destination is required before checkout can create purchases.");
   }
 
   if (!checkoutSessionSourceCreatesOrders(session.source_type)) {
@@ -335,6 +336,10 @@ export async function findCheckoutOrdersThroughOrdering(request: Request, sessio
   return parseOrderIds(result.orderIds);
 }
 
+function checkoutStockUnconfirmed() {
+  return new CheckoutDomainError(t("checkout.support.requestSupport.checkoutConfirmation.stock.unconfirmed"));
+}
+
 async function recoverCheckoutInventoryWrite<T>(
   api: ReturnType<typeof createInventoryRequestApiClient>,
   attemptId: string,
@@ -348,7 +353,9 @@ async function recoverCheckoutInventoryWrite<T>(
     if (!(error instanceof TypeError) && status !== 408 && !(status !== null && status >= 500)) throw error;
     const receipt = await api.getMutationAttempt(attemptId).catch(() => null);
     if (receipt?.family === family) return receipt.result as T;
-    throw new Error("Inventory reservation result is uncertain; check the original attempt before continuing.");
+    // Nothing is ordered yet, and the next try names the same attempt, so the buyer may simply try again.
+    console.error("Checkout could not confirm a stock hold with Inventory:", error);
+    throw checkoutStockUnconfirmed();
   }
 }
 
@@ -503,7 +510,7 @@ async function placeCheckoutHold(
     if (reservationIsUsable(reservation, Date.now())) return reservation;
     follows = reservation.holdId;
   }
-  throw new Error("Checkout stock could not be held.");
+  throw checkoutStockUnconfirmed();
 }
 
 export async function releaseCheckoutInventoryReservations(
@@ -626,7 +633,7 @@ export async function createCheckoutPaymentThroughPayments(
   const confirmationTokenId = options?.confirmationTokenId;
   const confirmedFingerprint = marketplaceCheckoutFeeQuoteFingerprint?.trim();
   if (!confirmedFingerprint) {
-    throw new Error("Review the payment quote before creating checkout payment.");
+    throw new CheckoutDomainError("Review the payment quote before creating checkout payment.");
   }
 
   const hasSameRequestOrderWrite = hasPaymentsFreshReadAfterWriteSource(orderCreationWriteResult);
@@ -741,7 +748,7 @@ export type PurchaseIntentSubmissionResult = Readonly<{
 
 export async function submitPurchaseIntentThroughMarketplace(request: Request, session: CheckoutSessionRow) {
   if (!session.shipping_address) {
-    throw new Error("Shipping destination is required before checkout can place purchase intent.");
+    throw new CheckoutDomainError("Shipping destination is required before checkout can place purchase intent.");
   }
 
   if (session.source_type !== "offer-intent") {

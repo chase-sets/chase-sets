@@ -211,9 +211,9 @@ jobs:
       NODE_ENV: production
       PLATFORM_API_BASE_URL: https://marketplace.staging.chasesets.com
       PLATFORM_AUTH_BASE_URL: https://marketplace.staging.chasesets.com
+      STRIPE_MONEY_SMOKE_ENVIRONMENT: staging
       SMOKE_REGISTER_SELLER: "true"
       SMOKE_SELLER_EMAIL: stripe-sandbox-evidence+${{ github.run_id }}-${{ github.run_attempt }}@chasesets.test
-      SMOKE_SELLER_PASSWORD: staging-stripe-${{ github.run_id }}-${{ github.run_attempt }}
       SMOKE_SELLER_DISPLAY_NAME: Stripe Sandbox Evidence ${{ github.run_id }}-${{ github.run_attempt }}
       # Seller-flow synthetic accounts need an admin-created registration bypass.
       PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL }}

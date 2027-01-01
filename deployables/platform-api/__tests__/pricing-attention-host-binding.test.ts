@@ -94,7 +94,7 @@ describe("Pricing attention host binding", () => {
     const otherSeller = { ...context, accountId: "acct-synthetic-other-seller" };
     const unavailable = await sellerAttentionQueue.loadQueue(otherSeller);
     expect(unavailable.sources.filter(({ id }) => id === sourceId)).toEqual([
-      { id: sourceId, status: "unavailable", itemCount: 0, reason: failure.message },
+      { id: sourceId, status: "unavailable", itemCount: 0, reason: "source unavailable" },
     ]);
     expect(unavailable.items.filter(({ source }) => source === sourceId)).toEqual([]);
     expect(getHalt.mock.calls).toEqual([[context.accountId], [otherSeller.accountId]]);

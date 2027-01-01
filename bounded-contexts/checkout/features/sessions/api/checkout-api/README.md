@@ -84,6 +84,36 @@ the confirmation of a checkout and of a Sell List, and where a checkout is sent 
 8. Support looks up a reference that a buyer or a seller reads out. That takes the role `platform-admin` and
    `support.manage`. The answer says how far the checkout came, and neither whose it is nor what was paid.
 
+## What an agent is told
+
+`GET /ucp/v1/checkout-sessions/{id}` is made in `agents.rs`, after `support/ucp-support/checkout.ts`. The host has that
+route, knows which agent asks and has Ordering's part of the answer
+([What agents that shop read](../../../../../../deployables/platform-api/native/README.md#what-agents-that-shop-read)).
+
+1. It takes `orders.view`, or `guest-checkout.manage`, and tells a checkout of the caller's own account only.
+2. Whatever is refused or cannot be read is 200 with the code of the refusal, or `validation_failed`, and the same
+   words. The reason of a failure goes to the log, as `checkout.agent.read-failed`.
+3. While nothing has come of a checkout, Ordering says each time whether its first line can still be bought. Its price
+   is that of the quote the checkout has, or else of that answer, or else of the last quote that was recorded. With
+   orders, the orders say what it came to. A line nobody has a price of makes the whole `validation_failed`, and a
+   checkout nobody has a quote of is `not_found`.
+4. While `CHASE_SETS_CHECKOUT_CLOSED` closes, a checkout that would have to be asked of Ordering is `validation_failed`.
+5. Photos, refunds and support cases of its orders are not read. The TypeScript reads them on the way, so a checkout
+   whose order has photos nobody can read is an error there and is told here.
+
+An agent also reads and changes a cart at `/mcp`. The four tools and the address of the cart are in `agents/tools.rs`,
+after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they are sure
+([What agents find](../../../../../../deployables/platform-api/native/README.md#what-agents-find)).
+
+1. Reading takes `orders.view` and changing `orders.manage`. The cart is always the one of the caller's account, with the
+   lines of the carts it has claimed.
+2. A change is an attempt like any other of the cart (rules 2 to 6 below). Its key is the attempt's, and what is hashed
+   are all the arguments but the key and the sentence that confirms them. An attempt with other details, a
+   cart that kept changing and a line that is refused are told in words, not by a status.
+3. A quantity and where a line is bought from are one attempt of two commands. If one is refused, neither
+   is stored and the caller is told why (rule 1 below). The events carry no trace, as in the TypeScript.
+4. `dryRun` is refused, as in the TypeScript.
+
 ## What a change stores
 
 1. A cart is a stream, `checkout.cart-{owner}`, and each command on a line is one event. A request
@@ -261,14 +291,17 @@ access their READMEs list, even where the environment does not name them:
 14. What a seller confirmed is told from the events of the list. It is 500 unless its event is what the list
     allowed at that point, and has the hash it was stored with, if it has one. The TypeScript route says 400
     of it.
-15. A checkout with an event nobody knows is 500 where it is shown. So is a choice for a checkout whose events
-    cannot be read, or that the database does not take. The TypeScript routes say 400 of each.
+15. A checkout with an event nobody knows is 500 where it is shown. The TypeScript route says 400 of it. A choice
+    for a checkout whose events cannot be read, or that the database does not take, is 500 on both.
 16. A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API,
     as the host's README says. It may then be counted by both. One that finds no connection is told to come
     again only where its handler fails with that: taking over a guest's cart is 500 `cart_merge_failed` then, and
     a cart that could not be looked up may be told as closed.
-17. Beginning a checkout, its preview and its cancellation answer 500 where a database does not answer. Of
-    another context's the TypeScript route says 400. Where a hold may or may not be gone, both say 400.
+17. Whatever begins or changes a checkout is 400 or 409 only for a refusal: one of Checkout's own, or one that
+    another context answered with 400 to 499 other than 408, or with one of the codes in `src/others.rs`. A refusal
+    without words has words of its own here. All else is 500, says nothing of the cause and is logged, on both. A
+    value in a request that JavaScript cannot read is such a failure too. Where a hold may or may not be gone, both
+    say 400, and the log says why.
 18. What a cart costs delivered is asked for 3 seconds. After that the cart is told with `quote-timeout`. No
     refusal of Ordering or Payments fails the read: the answer says what is missing.
 19. Where the terms of an offer cannot be read, its line says "Offer terms are unavailable.", and the log says why.
@@ -279,7 +312,8 @@ access their READMEs list, even where the environment does not name them:
     preparation that makes no sense is refused alike, and a database that does not answer is 500 on both. What
     cannot be read of another context, of payouts or of terms is no failure on either: the seller is not ready then,
     or the sale has no estimate, and the log says why.
-21. An address that is too long for an event is 400 `payload_too_large` on both, in words of its own here.
+21. An address that is too long for an event is 400 `payload_too_large` here, and a card bought at once or an Offer
+    that is started with too much text is 400 `cart_too_large`. The TypeScript routes say 500.
 22. This host waits 15 seconds for EasyPost to say something of an address, and then takes it as unchecked.
 
 ## Proof
@@ -295,4 +329,5 @@ comes to and how a guest's is taken over `native-checkout-review-parity.test.ts`
 front of a second one, on two copies of the same databases. They compare the status, headers and body of
 each answer, and what is stored. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
-on a cluster of its own.
+on a cluster of its own. `native-agent-checkouts-parity.test.ts` and `native-agent-carts-parity.test.ts` do the
+same for what an agent is told and changes.

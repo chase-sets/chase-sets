@@ -247,6 +247,60 @@ describe("operations attention API", () => {
     expect(listPaymentFraudSignals).not.toHaveBeenCalled();
   });
 
+  it("answers fixed words for a source that failed and logs the cause", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const listSupportOperationsQueue = vi.fn(async () => {
+      throw new Error('relation "support_request_pages" does not exist');
+    });
+    try {
+      const response = await buildApp(createServices({ supportRequests: { listSupportOperationsQueue } } as never), [
+        "support.platform.manage",
+      ]).request("/operations-attention");
+      expect(response.status).toBe(200);
+      expect((await response.json()).sources).toEqual([
+        {
+          id: "support-request-deadline",
+          status: "unavailable",
+          itemCount: 0,
+          total: "unknown",
+          reason: "source unavailable",
+        },
+      ]);
+      expect(warn.mock.calls).toEqual([
+        [
+          "[platform-operations] a source of the operations attention queue could not be read",
+          {
+            type: "operations_attention.source_unavailable",
+            source: "support-request-deadline",
+            error: 'relation "support_request_pages" does not exist',
+          },
+        ],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps the words for a wake status the host could not give", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const operationsAttentionRuntimeReads = {
+        loadBlockedProjections: async () => [],
+        loadWakeStatus: async () => null,
+      };
+      const response = await buildApp(createServices({ operationsAttentionRuntimeReads } as never), [
+        "projection-operations.view",
+      ]).request("/operations-attention");
+      expect((await response.json()).sources[2]).toMatchObject({
+        id: "wake-stalled-job",
+        status: "unavailable",
+        reason: "wake status unavailable",
+      });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("marks projection sources not-mounted when the host port is absent", async () => {
     const response = await buildApp(createServices(), ["projection-operations.view"]).request("/operations-attention");
     const body = await response.json();

@@ -15,12 +15,13 @@ export const diagnostics = (query = "") => `${shopping}/diagnostics/snapshot?${q
 export const syncJob = (name: string) => `${shopping}/sync-jobs/job_${name}`;
 export const operator = "platform admin";
 
-/** An answer with the time its window begins at moved to when it was asked, which is when it ends. */
-export function told({ text }: Answer) {
+/** A text with the time its window begins at moved to when it was asked, which is when it ends. */
+export function whenAsked(text: string) {
   const [, days] = /"refreshWindowDays":(\d+)/u.exec(text) ?? [];
   const ended = (began: string) => new Date(Date.parse(began) + Number(days) * day).toISOString();
-  return readable(text.replace(/(?<="refreshCutoff":")[^"]+/u, ended));
+  return text.replace(/(?<="refreshCutoff":")[^"]+/gu, ended);
 }
+export const told = ({ text }: Answer) => readable(whenAsked(text));
 
 /** What was expected of an answer that is the same on both sides. */
 function expected<Body>(
