@@ -385,6 +385,73 @@ export function registerEbayListingCheckTests() {
     });
   });
 
+  test("seller says that a card whose eBay listing is gone is still there @marketplace-seller @browser-e2e-seed @mobile", async ({
+    page,
+  }) => {
+    test.skip(!onCortenMarketplace || onDeployedMarketplace, "Uses only the local Corten marketplace binary.");
+    const writes: unknown[] = [];
+    const card = (itemId: string, title: string, listingStatus: string) => ({
+      itemId,
+      title,
+      subtitle: "Base Set",
+      certificate: "70000001",
+      externalListingId: "110002",
+      state: "ended",
+      missingAt: "2026-12-30T10:00:00.000Z",
+      listingId: "lst_1",
+      listingStatus,
+      staysOnSale: false,
+    });
+    const api = createServer((req, res) => {
+      const json = (body: unknown) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(body));
+      };
+      const waiting = () => {
+        const cards = [card("inv_1", "Pikachu", "paused"), card("inv_2", "Mew", "draft")].slice(writes.length);
+        return json({ total: cards.length, cards });
+      };
+      if (req.url === "/api/auth/session")
+        return json({
+          actor: {
+            userId: "usr_demo",
+            accountId: "acc_demo",
+            roleKey: "seller",
+            permissions: ["channels.view", "channels.manage", "inventory.view", "inventory.manage", "listings.manage"],
+          },
+        });
+      if (req.url !== "/api/channels/ebay/missing-cards") {
+        res.writeHead(404).end();
+        return;
+      }
+      if (req.method !== "POST") return waiting();
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        writes.push(JSON.parse(body));
+        waiting();
+      });
+    });
+    await withLocalMarketplace(page, api, async (origin) => {
+      const fits = async () =>
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+      await page.goto(origin + "/account/channels/ebay/cards");
+      await expect(page.getByRole("link", { name: /record the sale/ })).toHaveCount(2);
+      await page.getByText("I still have this card").first().click();
+      const confirm = page.getByRole("button", { name: /Pikachu/ });
+      await fits();
+      // Nothing is sent until the box is ticked.
+      await confirm.click();
+      expect(writes).toEqual([]);
+      await page.getByRole("checkbox", { name: /for sale on eBay/ }).check();
+      await confirm.click();
+      await expect(page.getByRole("link", { name: "Pikachu", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("link", { name: "Mew", exact: true })).toBeVisible();
+      await page.reload();
+      expect(writes).toEqual([{ itemId: "inv_1", confirm: true }]);
+    });
+  });
+
   test("seller brings a card's eBay photos into its draft and names the front @marketplace-seller @browser-e2e-seed @mobile", async ({
     page,
   }) => {
