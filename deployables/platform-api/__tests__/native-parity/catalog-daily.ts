@@ -537,11 +537,12 @@ export const dailySync = withScrydex(async (bench, scrydex) => {
   };
   const saysLine = (line: string | null) =>
     both("UPDATE catalog_provider_scope_mappings SET product_line_id = $1 WHERE unit_key = $2", [line, unitKey]);
-  const place = "/catalog/scopes/csr_daily_duels";
+  // The provider in the address has units that the page selects by itself.
+  const place = "/catalog/scopes/csr_daily_duels?providerKey=ygoprodeck";
   await ask("a set whose cards nobody can ask for", place, offered(false));
   await add("catalog_provider_scope_observations", names("Daily Set", "DD: Daily Set", duels, "2"));
   await ask("a set whose cards can be asked for", place, offered(true));
-  await ask("the cards of another language", `${place}?languageCode=ja`, offered(false));
+  await ask("the cards of another language", `${place}&languageCode=ja`, offered(false));
   await saysLine(null);
   await ask("the cards by a mapping without a game", place, offered(true));
   await saysLine("3");
