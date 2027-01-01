@@ -227,7 +227,7 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
 | `POST /channel-connector/oauth/revoke` | `connector/pairings.rs` |
 | `GET /channel-connector/oauth/tcgplayer-staged-import-dispatch-policy` | `connector/policy.rs` and `connector/basis.rs` |
 | `POST /channel-connector/oauth/connections/{id}/claim`, without work | `connector/claims.rs` |
-| `POST /channel-connector/oauth/connections/{id}/ingest`, of orders, exports and SKUs up to 1 MiB | `connector/ingest.rs` and `connector/skus.rs` |
+| `POST /channel-connector/oauth/connections/{id}/ingest`, of orders, exports, SKUs and the history of orders up to 1 MiB | `connector/ingest.rs`, `connector/skus.rs` and `connector/history.rs` |
 
 What the extension relies on, and so what a change here must keep:
 
@@ -279,9 +279,22 @@ What the extension relies on, and so what a change here must keep:
 13. Channels takes the answers first, in one transaction, and Inventory then keeps each in its own. Where that fails
     the answer is 503, those before it are kept, and the others are asked for again once their lease is over. The
     same answers sent again are 409.
-14. Two answers to other questions go on as they came, before the connection is held: the history of orders
-    (`order-history/v1`) and prices of the market (`seller-market-evidence/v1`). So does a body of more than 1 MiB or
-    of a length that is not said, and one that only JavaScript reads as JSON.
+14. The history of the seller's orders (`order-history/v1`) it also reads only when asked, a page of the list or one
+    order for each lease. The answer ends the lease, and is 409 `{"code":"conflict"}` where the lease is over, was
+    given to another pairing or asked for something else. What was read is stored in one transaction with what
+    follows from it, so after a 503 nothing of it is kept and the same answer may be sent again.
+15. A pass reads the list, 25 orders a page with a few of them twice, and then each order that looks otherwise than it
+    did. The next pass is due in an hour, and the orders that wait to ship have a list of their own in between. An
+    order that sold here and is on the list no more is asked for again once a day, 25 in a pass, for 120 days. A
+    page or an order that was not there three times, or that nobody can read, is passed by, and the pass ends with
+    `gaps`. Without an answer of TCGplayer's nothing is asked for in five minutes.
+16. The first read tells whose orders they are. Those of another seller are never kept, and the seller is told.
+17. An order becomes a sale where the seller wants that, by the time it was sold at, and is told again only once what
+    it sold is another. A sale that waits to ship is handed to packing whole, with its address, and how it stands
+    after that. A worker reads both afterwards. An order that cannot be packed here holds up no other.
+18. Prices of the market (`seller-market-evidence/v1`) go on as they came, before the connection is held. So does a
+    body of more than 1 MiB or of a length that is not said, one that only JavaScript reads as JSON, and an order
+    that was sold on the last day of the year 9999.
 
 A pairing goes through both runtimes as it likes, since neither keeps anything of it in memory:
 
@@ -324,7 +337,11 @@ one of them is out of its bounds no tokens and no code of a grant are given, and
    `channel_connector_dispatch_windows`, and `SELECT` on `channel_order_pull_operations`,
    `channel_live_export_operations` and `channel_tracking_writeback_operations`. For what is brought it needs `INSERT`
    on `channel_connector_inbound_events` and `channel_connector_inbound_payloads`, `SELECT` on the first, and `SELECT` and
-   `DELETE` on `channel_connector_sku_read_claims`.
+   `DELETE` on `channel_connector_sku_read_claims`. For the history of orders it needs `SELECT` and `UPDATE` on
+   `channel_order_history_scans`, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `channel_order_history_members`,
+   `SELECT`, `INSERT` and `UPDATE` on `channel_order_history`, `channel_tcgplayer_seller_bindings` and
+   `channel_tcgplayer_seller_binding_accounts`, `SELECT` and `INSERT` on `channel_order_history_revisions` and
+   `channel_order_observations`, and `SELECT` on `channel_order_absorption`.
 2. In Auth, `SELECT` and `INSERT` on `auth_connector_clients`, `SELECT`, `INSERT` and `UPDATE` on
    `auth_connector_grants`, and `SELECT` on `auth_first_contact_proofs`. While Channels' locks are held these
    statements have no limit of their own. The transaction in Channels is ended when it has been idle for

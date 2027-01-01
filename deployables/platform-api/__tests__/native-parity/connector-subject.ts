@@ -17,11 +17,11 @@ export const connector: Subject = {
       "INSERT ON channel_connector_audit",
       // The connection is only locked. What waited for the seller is tried again.
       "SELECT, UPDATE ON channel_connections, channel_outbound_operations",
-      // Whether the account closes.
-      "SELECT ON channel_tcgplayer_seller_binding_accounts",
+      // Whether the account closes, which a read of its orders locks.
+      "SELECT, INSERT, UPDATE ON channel_tcgplayer_seller_binding_accounts",
       // How fast an extension uploads, which nobody changes while it is told, and how what it took stands.
       "SELECT, UPDATE ON platform_policy_documents",
-      `SELECT ON platform_policy_document_history, channel_tcgplayer_seller_bindings, channels_channel_listing_links,
+      `SELECT ON platform_policy_document_history, channels_channel_listing_links,
         channel_inventory_snapshots, channel_inventory_snapshot_rows, channel_sync_runs, channel_sync_run_rows`,
       // Whose turn it is to send something to TCGplayer, and what it took besides listings.
       "SELECT, INSERT, UPDATE ON channel_connector_dispatch_windows",
@@ -30,6 +30,12 @@ export const connector: Subject = {
       // What it has brought.
       "SELECT, INSERT ON channel_connector_inbound_events",
       "INSERT ON channel_connector_inbound_payloads",
+      // What it has read of the seller's orders, what was sold of them, and whose they are.
+      "SELECT, UPDATE ON channel_order_history_scans",
+      "SELECT, INSERT, UPDATE, DELETE ON channel_order_history_members",
+      "SELECT, INSERT, UPDATE ON channel_order_history, channel_tcgplayer_seller_bindings",
+      "SELECT, INSERT ON channel_order_history_revisions, channel_order_observations",
+      "SELECT ON channel_order_absorption",
       // What an extension was asked about SKUs, which its answer takes away.
       "SELECT, DELETE ON channel_connector_sku_read_claims",
       "SELECT, INSERT ON event_store_events",

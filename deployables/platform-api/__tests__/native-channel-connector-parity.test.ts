@@ -6,6 +6,8 @@ const limits = () => import("./native-parity/connector-limits");
 const claims = () => import("./native-parity/connector-claims");
 const ingests = () => import("./native-parity/connector-ingests");
 const skus = () => import("./native-parity/connector-skus");
+const orders = () => import("./native-parity/connector-orders");
+const sales = () => import("./native-parity/connector-sales");
 const policy = () => import("./native-parity/connector-policy");
 
 describeParity(
@@ -42,6 +44,14 @@ describeParity(
     "who may not say what a SKU is": async () => (await skus()).refusals,
     "what a SKU is, which nobody can keep": async () => (await skus()).unanswered,
     "what a SKU is, many times": async () => (await skus()).races,
+    "the orders of a seller": async () => (await orders()).passes,
+    "orders that wait to ship": async () => (await orders()).waiting,
+    "orders that cannot be read": async () => (await orders()).failed,
+    "orders that are sales": async () => (await sales()).sold,
+    "orders that are packed": async () => (await sales()).packed,
+    "who may not bring what was read": async () => (await sales()).refusals,
+    "what was read, which nobody can keep": async () => (await sales()).unanswered,
+    "what was read, many times": async () => (await sales()).races,
     "every caller": async () => (await limits()).callers,
     "requests nobody understands": async () => (await limits()).refusals,
     "databases that do not answer": async () => (await limits()).unanswered,

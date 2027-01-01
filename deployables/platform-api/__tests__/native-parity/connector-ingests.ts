@@ -348,8 +348,11 @@ export async function relayed(bench: Bench) {
   const { connection, access } = await paired(bench);
   const large = order("large", [{ a: "a".repeat(1_048_576) }]);
   const cases: readonly (readonly [name: string, status: number, body: unknown, isUnsaid?: boolean])[] = [
-    ["a history without a lease", 400, { inboundKind: "order-history/v1", lease: "a", result: {} }],
-    ["a history nobody asked for", 400, { inboundKind: "order-history/v1" }],
+    [
+      "an order of the last day there is",
+      400,
+      { inboundKind: "order-history/v1", result: { order: { soldAt: "9999-12-31T23:00:00-05:00" } } },
+    ],
     ["prices without a seller", 400, { inboundKind: "seller-market-evidence/v1" }],
     ["half of JSON", 400, "{"],
     ["nothing", 400, ""],
