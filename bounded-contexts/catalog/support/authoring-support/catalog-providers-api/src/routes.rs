@@ -3,7 +3,7 @@
 use crate::{
     CATALOG, NAME, batches, confirm,
     connections::{self, Standing},
-    ledger, overview, queue,
+    ledger, overview, queue, scopes,
     scrydex::Scrydex,
     units,
     usage::{Account, Usage},
@@ -15,7 +15,9 @@ use chase_sets_api_mounts::{
     Relayed, Rule, Setting, Waits,
 };
 use chase_sets_catalog_api::{
-    PROJECTIONS, SEND_WINDOW, dates,
+    PROJECTIONS, SEND_WINDOW,
+    creating::CREATE,
+    dates,
     requests::{ATTENTION_QUEUE, Stop, any},
 };
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{Controls, EVIDENCE_SETTINGS};
@@ -36,7 +38,14 @@ const TEAM: &str = "SCRYDEX_TEAM_ID";
 const STAND_IN: &str = "NATIVE_SCRYDEX_ACCOUNT_BASE_URL";
 /// Whether the TypeScript API has a key and a team for Scrydex: `present` or `missing`. It holds neither.
 const CREDENTIALS: &str = "NATIVE_SCRYDEX_CREDENTIALS";
-const OWN: [&str; 5] = [KEY, TEAM, STAND_IN, SEND_WINDOW, CREDENTIALS];
+const OWN: [&str; 6] = [
+    KEY,
+    TEAM,
+    STAND_IN,
+    SEND_WINDOW,
+    CREDENTIALS,
+    scopes::STAND_IN,
+];
 
 /// Each may be missing, which has a meaning of its own.
 const SETTINGS: [Setting; EVIDENCE_SETTINGS.len() + OWN.len()] = {
@@ -93,6 +102,7 @@ pub static CONTEXT: Context = Context {
             of_an_operator(SOURCE_OPTIONS, Waits::All),
             rule(Method::POST, PREVIEW, "catalog.manage", Waits::None),
             rule(Method::POST, CONFIRM, "catalog.manage", Waits::None),
+            rule(Method::POST, CREATE, "catalog.manage", Waits::None),
         ],
         relayed: &[
             // The Catalog's other context answers it.
@@ -105,8 +115,11 @@ pub static CONTEXT: Context = Context {
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
-/// None where the TypeScript API answers.
-struct Routes(Option<Arc<Asking>>);
+/// Each is none where the TypeScript API answers.
+struct Routes {
+    asking: Option<Arc<Asking>>,
+    scopes: Option<scopes::Desk>,
+}
 
 impl Routes {
     fn new(hosted: &Hosted) -> Self {
@@ -117,8 +130,23 @@ impl Routes {
             Some(Standing::NoKey(_)) | None => None,
         };
         connections::share(hosted, standing);
-        Self(asking)
+        Self {
+            asking,
+            scopes: scopes::Desk::of(hosted),
+        }
     }
+}
+
+/// A setting without what stands around it. None for one that says nothing.
+pub fn set(setting: impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+    let value = setting(name)?;
+    let value = js::trim(&value);
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+/// Whether a request to a provider needs a permit, which nothing here asks for.
+pub fn needs_permits(setting: impl Fn(&str) -> Option<String>) -> bool {
+    set(setting, SEND_WINDOW).is_some_and(|value| value != "false")
 }
 
 /// What the settings of a process let it say of the providers.
@@ -138,12 +166,8 @@ impl Able {
     /// None without a key and a team, unless it is said that there are none. None also with a setting that
     /// cannot be read, where a check may not be kept, and where a request to a provider needs a permit.
     fn of(setting: impl Fn(&str) -> Option<String>) -> Option<Self> {
-        let set = |name: &str| {
-            let value = setting(name)?;
-            let value = js::trim(&value);
-            (!value.is_empty()).then(|| value.to_owned())
-        };
-        if set(SEND_WINDOW).is_some_and(|value| value != "false") {
+        let set = |name: &str| set(&setting, name);
+        if needs_permits(&setting) {
             return None;
         }
         let key = match (set(CREDENTIALS).as_deref(), set(KEY).zip(set(TEAM))) {
@@ -243,7 +267,14 @@ impl Answers for Routes {
         acting: Option<Acting>,
     ) -> Answering {
         Box::pin(async move {
-            let Some(asking) = &self.0 else {
+            if let (CREATE, Some(desk)) = (rule.path, &self.scopes) {
+                return match scopes::asked(desk, call).await {
+                    Ok(answer) | Err(Stop::Told(answer)) => Ok(answer),
+                    Err(Stop::Failed(failed)) => Err(failed),
+                };
+            }
+            let asking = self.asking.as_ref();
+            let Some(asking) = asking.filter(|_| rule.path != CREATE) else {
                 if rule.method == Method::POST {
                     // Nothing is changed here, and what was sent goes along.
                     changes_only_databases();

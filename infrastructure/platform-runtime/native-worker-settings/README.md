@@ -51,5 +51,7 @@ names each part with the reason. A list with a group or job that it does not kno
 - Only the Node process needs the sizes of its pools (`DATABASE_POOL_*`), the number of its loops, what its lanes claim
   at once, the time limit of a query's embedding, and how it starts the native host. They are not read, so a wrong value
   there stops only the Node worker.
+- `WORKER_NATIVE_WAKE` is not read. Without Node every group is on the host's schedule, so its relay has only the
+  schedule to tell.
 - `WORKER_NATIVE_TELEMETRY` only says whether the host that Node starts sends its own log lines. A worker without Node is
   that host, so whoever builds it has to decide whether the setting still has a meaning.

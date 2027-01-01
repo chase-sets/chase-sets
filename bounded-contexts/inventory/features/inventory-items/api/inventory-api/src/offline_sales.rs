@@ -381,6 +381,7 @@ fn answered(done: Result<Option<Value>, Stop>) -> Answer {
         Ok(None) => ("the key was used for another sale".into(), OTHER_DETAILS),
         Err(Stop::Reserved(_)) => ("a decision on the stock is still open".into(), CHANGING),
         // A step that got no answer in time is told in the same words by the TypeScript.
+        Err(Stop::Unconfirmed(why)) => (why, UNKNOWN),
         Err(Stop::Overtaken(why)) if why.starts_with(EPOCH) => (why, UNKNOWN),
         Err(Stop::Overtaken(why)) => (why, CHANGING),
         Err(Stop::Failed(Failed(why))) => (why.into(), UNKNOWN),
@@ -599,6 +600,7 @@ mod tests {
                 CHANGING,
             ),
             (Stop::Overtaken(TIMED_OUT.into()), 503, UNKNOWN),
+            (Stop::Unconfirmed(TIMED_OUT.into()), 503, UNKNOWN),
             (
                 Stop::Overtaken("Configuration epoch: another".into()),
                 503,

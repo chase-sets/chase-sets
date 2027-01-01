@@ -1,6 +1,6 @@
 //! Accepts a set that was proposed because the Catalog had no record of it: onto a record there is,
 //! or onto one made of what the proposal says. `provider-scope-discovery/api/route.ts` and
-//! `proposal-acceptance.ts`.
+//! `proposal-acceptance.ts`. `creating.rs` accepts many at once.
 
 use crate::{
     NAME, Stop,
@@ -16,17 +16,23 @@ use chase_sets_catalog_provider_scope_refresh_runner::{
     text,
 };
 use chase_sets_catalog_set_keys::{RECORDS, Reads};
-use chase_sets_event_store::{StoreError, Stored, read_stream};
+use chase_sets_event_store::{Pool, StoreError, Stored, Type, column, read_stream};
 use http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    time::Instant,
+};
 
 pub const ACCEPT: &str =
     "/api/catalog/provider-scope-discovery/canonical-scope-record-proposals/{proposalId}/accept";
 
+/// What every code of a [`Reason`] begins with.
+pub const REASONS: &str = "scope_record_proposal_";
+
 /// Why a proposal is not accepted.
-struct Reason(StatusCode, &'static str, &'static str);
+pub struct Reason(StatusCode, pub &'static str, &'static str);
 
 const MISSING: Reason = Reason(
     StatusCode::NOT_FOUND,
@@ -63,7 +69,7 @@ const HISTORY: Reason = Reason(
     "scope_record_proposal_reference_history_conflict",
     "The Reference Record history for this proposal does not match the record this acceptance would author.",
 );
-const BUSY: Reason = Reason(
+pub const BUSY: Reason = Reason(
     StatusCode::CONFLICT,
     "scope_record_proposal_creation_busy",
     "Another request is creating Scope Records. Nothing was changed. Try again in a moment.",
@@ -94,32 +100,51 @@ const ATTRIBUTE: Reason = Reason(
     "A required Scope Record attribute is missing after the request values are applied.",
 );
 
+pub const NEVER_PRINTED: Reason = Reason(
+    StatusCode::CONFLICT,
+    "scope_record_proposal_never_printed",
+    "This set belongs to the Pokemon TCG Pocket app and was never printed, so nobody can sell its cards.",
+);
+pub const PROVIDER_STOPPED: Reason = Reason(
+    StatusCode::CONFLICT,
+    "scope_record_proposal_provider_stopped",
+    "Requests to TCGdex are stopped, so this set's date and code could not be read. Nothing was changed.",
+);
+pub const PROVIDER_UNAVAILABLE: Reason = Reason(
+    StatusCode::CONFLICT,
+    "scope_record_proposal_provider_unavailable",
+    "TCGdex gave no usable answer for this set. Nothing was changed. Try again later.",
+);
+
 impl Reason {
+    /// What a caller is told of it.
+    pub fn told(&self, details: &Value) -> Value {
+        json!({ "code": self.1, "message": self.2, "details": details })
+    }
+
     fn with(&self, details: Value) -> Stop {
-        let Self(status, code, message) = self;
-        let error = json!({ "code": code, "message": message, "details": details });
-        Stop::Told(Answer::new(*status, json!({ "error": error })))
+        Stop::Told(Answer::new(self.0, json!({ "error": self.told(&details) })))
     }
 }
 
 /// `CanonicalScopeRecordProposalAcceptRequest`
 #[derive(Debug, PartialEq)]
-enum Asked {
+pub enum Asked {
     Bind(String),
     Create(Given),
 }
 
 /// What a caller adds to a proposal.
-#[derive(Debug, Default, PartialEq)]
-struct Given {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Given {
     parent: Option<String>,
-    released: Option<String>,
-    code: Option<String>,
+    pub released: Option<String>,
+    pub code: Option<String>,
 }
 
 impl Asked {
     /// `parseScopeRecordProposalAcceptRequest`: one of the two and nothing it does not know.
-    fn read(sent: &Value) -> Option<Self> {
+    pub fn read(sent: &Value) -> Option<Self> {
         let mut modes = sent.as_object()?.iter();
         let (mode, given) = modes.next()?;
         let given = given.as_object().filter(|_| modes.next().is_none())?;
@@ -166,7 +191,7 @@ pub struct Proposal {
 }
 
 impl Proposal {
-    fn read(told: Value) -> Result<Self, Failed> {
+    pub fn read(told: Value) -> Result<Self, Failed> {
         let named = |name: &str| told[name].as_str().unwrap_or_default();
         let read = Domain::named(named("productDomain")).zip(Kind::named(named("scopeKind")));
         let (domain, kind) = read.ok_or_else(|| Failed("a proposal is of no game".into()))?;
@@ -235,6 +260,20 @@ macro_rules! proposal {
 
 const PROPOSAL: &str = proposal!("catalog_scope_record_proposals WHERE proposal_id = $1");
 
+/// `listScopeRecordProposalsById`
+const PROPOSALS: &str = proposal!("catalog_scope_record_proposals WHERE proposal_id = ANY($1)");
+
+/// Those of some proposals there are.
+pub async fn all(db: &Pool, ids: &[&str]) -> Result<Vec<Proposal>, Stop> {
+    let mut session = db.session().await?;
+    let rows = session
+        .query(PROPOSALS, &[(&ids, Type::TEXT_ARRAY)])
+        .await?;
+    drop(session);
+    let read = |row| Ok(Proposal::read(column(row, 0)?)?);
+    rows.iter().map(read).collect()
+}
+
 /// `markCanonicalScopeRecordProposalAccepted`: one that was decided about meanwhile stays as it is.
 const MARK: &str = concat!(
     "WITH accepted AS (
@@ -270,10 +309,12 @@ const KNOWN: &str = r#"SELECT row_to_json(scope) FROM (
            AND lifecycle_status IN ('draft', 'active') AND scope_record_id <> $3
      ) AS scope ORDER BY scope."scopeRecordId" ASC"#;
 
-/// `listUnprojectedAcceptedScopes`
+/// `listUnprojectedAcceptedScopes`, and how far the events of each have come.
 const UNPROJECTED: &str = "SELECT jsonb_build_object(
          'id', accepted.id, 'productDomain', accepted.product_domain,
-         'scopeKind', accepted.scope_kind)
+         'scopeKind', accepted.scope_kind,
+         'version', (SELECT max(events.stream_version) FROM event_store_events AS events
+                     WHERE events.stream_id = $1 || accepted.id))
      FROM (
          SELECT DISTINCT proposals.accepted_scope_record_id AS id, proposals.product_domain,
                 proposals.scope_kind
@@ -571,13 +612,27 @@ fn unread() -> Failed {
     Failed("a row is not as it was asked for".into())
 }
 
-/// `readUnprojectedScopes`
-async fn unprojected(open: &mut Open) -> Result<Vec<Known>, Stop> {
+/// What was made of the events of records that the read models do not show yet, by their ids, each
+/// with the version it was read at.
+type Folded = HashMap<String, (Option<i64>, Option<Known>)>;
+
+/// `readUnprojectedScopes`. The events of a record that `folded` has are read again only if there are
+/// more by now.
+async fn unprojected(open: &mut Open, folded: &mut Folded) -> Result<Vec<Known>, Stop> {
     let mut known = Vec::new();
-    for row in open.rows(UNPROJECTED, &[]).await? {
+    for row in open.rows(UNPROJECTED, &[RECORDS]).await? {
         let id = row["id"].as_str().ok_or_else(unread)?;
-        let record = History::on(open, id).await?.and_then(|history| history.now);
-        known.extend(record.and_then(|record| Known::written(id, &row, &record)));
+        let version = row["version"].as_i64();
+        let scope = match folded.get(id) {
+            Some((seen, scope)) if *seen == version => scope.clone(),
+            _ => {
+                let record = History::on(open, id).await?.and_then(|history| history.now);
+                let scope = record.and_then(|record| Known::written(id, &row, &record));
+                folded.insert(id.into(), (version, scope.clone()));
+                scope
+            }
+        };
+        known.extend(scope);
     }
     Ok(known)
 }
@@ -681,26 +736,110 @@ struct Settled {
     stored: Vec<Stored>,
 }
 
-struct Accept<'a> {
-    commands: &'a Commands<'a>,
-    id: &'a str,
-    asked: &'a Asked,
+/// The lease that every creation of a set takes, for one proposal after another.
+#[derive(Default)]
+pub struct Turn {
+    /// Held already, for the next of them.
+    open: Option<Open>,
+    /// Nobody waits for it after that.
+    until: Option<Instant>,
+    folded: Folded,
+}
+
+impl Turn {
+    /// Has the lease from the start. None if others had it all the time.
+    pub async fn first(db: &Pool, until: Instant) -> Result<Option<Self>, Stop> {
+        let open = keys::lease(db, keys::WAIT).await?;
+        Ok(open.map(|open| Self {
+            open: Some(open),
+            until: Some(until),
+            folded: Folded::new(),
+        }))
+    }
+
+    async fn lease(&mut self, db: &Pool) -> Result<Open, Stop> {
+        if let Some(open) = self.open.take() {
+            return Ok(open);
+        }
+        let left = self
+            .until
+            .map(|until| until.saturating_duration_since(Instant::now()));
+        let wait = left.map_or(keys::WAIT, |left| left.min(keys::WAIT));
+        let open = keys::lease(db, wait).await?;
+        open.ok_or_else(|| BUSY.with(json!({})))
+    }
+
+    /// Gives back a lease that nothing was created under.
+    pub async fn end(self) {
+        if let Some(mut open) = self.open {
+            // A connection that cannot roll back is closed, which does.
+            let _ = open.0.rollback().await;
+        }
+    }
+}
+
+/// What became of a proposal that was accepted.
+pub struct Accepted {
+    mode: &'static str,
+    pub proposal: Proposal,
+    /// The record it is accepted onto.
+    pub scope: String,
+    record: Value,
+    /// What became of each name a provider has for it.
+    pub mappings: Value,
+}
+
+impl Accepted {
+    /// Whether the record was made, or published, by this.
+    pub fn is_new(&self) -> bool {
+        self.record["created"] == true || self.record["published"] == true
+    }
+}
+
+impl From<Accepted> for Answer {
+    fn from(accepted: Accepted) -> Self {
+        Self::ok(json!({
+            "mode": accepted.mode,
+            "scopeRecordId": accepted.scope,
+            "proposal": accepted.proposal.told,
+            "referenceRecord": accepted.record,
+            "mappings": accepted.mappings,
+        }))
+    }
+}
+
+/// Whether someone else wrote to a stream first.
+/// A COMMIT that nobody answered counts as that too: what is stored is looked at again, and is not stored twice.
+pub fn is_overtaken(stop: &Stop) -> bool {
+    matches!(stop, Stop::Told(told) if told.body["error"]["code"] == "conflict")
+}
+
+pub struct Accept<'a> {
+    pub commands: &'a Commands<'a>,
+    pub id: &'a str,
+    pub asked: &'a Asked,
 }
 
 impl Accept<'_> {
+    /// `acceptCanonicalScopeRecordProposal`. Where someone else wrote to one of the streams, what
+    /// there is now decides.
+    pub async fn carry_out(&self, turn: &mut Turn) -> Result<Accepted, Stop> {
+        match self.once(turn).await {
+            Err(stop) if is_overtaken(&stop) => self.once(turn).await,
+            accepted => accepted,
+        }
+    }
+
     /// `acceptOnce`. A new record and the acceptance are written together, under the lease that
     /// every creation of a set takes. What providers call the set follows one by one, and a caller
     /// who asks again finishes that.
-    async fn once(&self) -> Result<Answer, Stop> {
+    async fn once(&self, turn: &mut Turn) -> Result<Accepted, Stop> {
         let db = self.commands.db;
         let (mode, mut open) = match self.asked {
             Asked::Bind(_) => ("bind", Open::begin(db).await?),
-            Asked::Create(_) => {
-                let leased = keys::lease(db).await?;
-                ("create", leased.ok_or_else(|| BUSY.with(json!({})))?)
-            }
+            Asked::Create(_) => ("create", turn.lease(db).await?),
         };
-        let settled = match self.settle(&mut open).await {
+        let settled = match self.settle(&mut open, &mut turn.folded).await {
             Ok(settled) => {
                 let ended = open.0.commit().await;
                 ended.map_err(|error| not_stored(error.into()))?;
@@ -721,16 +860,16 @@ impl Accept<'_> {
             ..
         } = settled;
         let mappings = repointing::repoint(self.commands, &proposal, &scope).await?;
-        Ok(Answer::ok(json!({
-            "mode": mode,
-            "scopeRecordId": scope,
-            "proposal": proposal.told,
-            "referenceRecord": record,
-            "mappings": mappings,
-        })))
+        Ok(Accepted {
+            mode,
+            proposal,
+            scope,
+            record,
+            mappings,
+        })
     }
 
-    async fn settle(&self, open: &mut Open) -> Result<Settled, Stop> {
+    async fn settle(&self, open: &mut Open, folded: &mut Folded) -> Result<Settled, Stop> {
         open.no_limit().await?;
         let mut proposal = find(open, self.id)
             .await?
@@ -757,7 +896,7 @@ impl Accept<'_> {
             Asked::Create(given) => {
                 let id = record_id(self.id);
                 let stored = if is_new {
-                    self.create(open, &proposal, given, &id).await?
+                    self.create(open, folded, &proposal, given, &id).await?
                 } else {
                     Vec::new()
                 };
@@ -804,6 +943,7 @@ impl Accept<'_> {
     async fn create(
         &self,
         open: &mut Open,
+        folded: &mut Folded,
         proposal: &Proposal,
         given: &Given,
         id: &str,
@@ -823,7 +963,7 @@ impl Accept<'_> {
         // and never missed.
         let mut new = Vec::new();
         if now.is_none() {
-            new = unprojected(open).await?;
+            new = unprojected(open, folded).await?;
             let of = (proposal.domain.as_str(), kind.as_str());
             let known = open.rows(KNOWN, &[of.0, of.1, id]).await?;
             let known = known.iter().map(Known::deserialize);
@@ -904,12 +1044,8 @@ pub async fn command(
         id,
         asked,
     };
-    let answer = match accept.once().await {
-        // Someone else wrote to one of the streams. What there is now decides.
-        Err(Stop::Told(told)) if told.body["error"]["code"] == "conflict" => accept.once().await,
-        answer => answer,
-    };
-    answer.map(Some)
+    let accepted = accept.carry_out(&mut Turn::default()).await?;
+    Ok(Some(accepted.into()))
 }
 
 #[cfg(test)]
@@ -917,10 +1053,24 @@ pub mod tests {
     use super::*;
 
     /// The code of every reason, and what a caller is told of it.
-    pub fn reasons() -> [(&'static str, &'static str); 13] {
+    pub fn reasons() -> [(&'static str, &'static str); 16] {
         [
-            MISSING, REJECTED, ELSEWHERE, CANDIDATES, NO_LINE, KEY, HISTORY, BUSY, TARGET, KIND,
-            FIELD, PARENT, ATTRIBUTE,
+            MISSING,
+            REJECTED,
+            ELSEWHERE,
+            CANDIDATES,
+            NO_LINE,
+            KEY,
+            HISTORY,
+            BUSY,
+            TARGET,
+            KIND,
+            FIELD,
+            PARENT,
+            ATTRIBUTE,
+            NEVER_PRINTED,
+            PROVIDER_STOPPED,
+            PROVIDER_UNAVAILABLE,
         ]
         .map(|Reason(_, code, told)| (code, told))
     }

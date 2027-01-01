@@ -6,6 +6,7 @@ import {
   type ProjectionDispatch,
   type ScheduleHold,
 } from "./projection-dispatch";
+import { createScheduledWakes, type EventToTurn } from "./projection-schedule-wakes";
 import type { SchedulePort, ScheduleRun } from "./projection-socket";
 import type { startProjectionDispatchPump } from "./worker";
 
@@ -88,6 +89,8 @@ export function createNativeProjectionSchedule(
      * do. `one` at a time by default.
      */
     turns?: "one" | "small" | "any";
+    /** `told`: the wake relay tells the host of events and stores no wakes for these groups; `stored` by default. */
+    wakes?: "stored" | "told";
     /** Every pass the host ran, including those this worker asked for itself. */
     onRan?: (group: string, run: NativeScheduleRun) => void;
     /**
@@ -103,6 +106,8 @@ export function createNativeProjectionSchedule(
      * without a turn.
      */
     onLooked?: (waitedMs: number) => void;
+    /** A group's turn has applied an event that the wake relay announced. */
+    onEventToTurn?: (turn: EventToTurn) => void;
     /**
      * A schedule started, or ended without having been told to, or the host refused it: for `group`,
      * when one of those it was given is not as the host runs it.
@@ -120,6 +125,11 @@ export function createNativeProjectionSchedule(
   const clock = input.now ?? (() => performance.now());
   const groups = new Map<string, Group>();
   const stopped = new AbortController();
+  const wakes = createScheduledWakes({
+    told: input.wakes === "told",
+    send: (sourceContextName) => run?.look(sourceContextName),
+    onTurn: input.onEventToTurn,
+  });
   let run: ScheduleRun | undefined;
   let running: Promise<void> | undefined;
   let failures = 0;
@@ -146,6 +156,7 @@ export function createNativeProjectionSchedule(
 
   function observe(group: Group, status: ContextProjectionGroupStatus) {
     group.observed = { status, until: clock() + STATUS_REPEAT_LIMIT_MS };
+    tell(() => wakes.observed(status));
     tell(() => group.onStatus?.(status));
   }
 
@@ -201,6 +212,7 @@ export function createNativeProjectionSchedule(
           if (group.observed && !group.contexts.some((name) => unread.includes(name)))
             group.observed = { ...group.observed, until: clock() + STATUS_REPEAT_LIMIT_MS };
         unseen = new Set(unread.filter((name) => !unseen || unseen.has(name)));
+        wakes.looked();
         return;
       case "unread":
         unread = contexts();
@@ -306,6 +318,8 @@ export function createNativeProjectionSchedule(
         await pause(RECONNECT_MIN_MS, stopped.signal);
         continue;
       }
+      // Nothing polls its groups now, and the relay may have stored no wake for their last events.
+      wakes.down();
       const [refused, group] = answer?.split(" ", 2) ?? [];
       if (answer === undefined) tell(() => input.onConnection?.("lost"));
       else if (refused === "refused") tell(() => input.onConnection?.("refused", group));
@@ -338,6 +352,7 @@ export function createNativeProjectionSchedule(
 
   async function stop() {
     stopped.abort();
+    wakes.stopped();
     clearInterval(repeating);
     // The turn under way ends first, with its read back and its receipt.
     run?.stop();
@@ -351,7 +366,16 @@ export function createNativeProjectionSchedule(
       async (signal) => {
         const limit = deadlineSignal(HOLD_LIMIT_MS);
         try {
-          return await input.port.hold(input.fingerprint, name, AbortSignal.any([signal, limit.signal]));
+          const release = await input.port.hold(input.fingerprint, name, AbortSignal.any([signal, limit.signal]));
+          return (
+            release &&
+            (() => {
+              // The schedule does not tell of a pass that this worker asked for before its next look.
+              const group = groups.get(name);
+              if (group) tell(() => wakes.observed(group.dispatch.group.getStatus(), true));
+              release();
+            })
+          );
         } catch (error) {
           // Its turn takes long; whoever waits for it defers, uncharged.
           if (limit.signal.aborted && !signal.aborted) return undefined;
@@ -365,6 +389,7 @@ export function createNativeProjectionSchedule(
       if (running || groups.has(name)) throw new Error("Projection group already scheduled.");
       const { dispatch, onFailure, onRecovery, onPass, onStatus } = options;
       const status = dispatch.group.getStatus();
+      wakes.add(status);
       groups.set(name, {
         dispatch,
         onFailure,
@@ -382,6 +407,8 @@ export function createNativeProjectionSchedule(
         },
       };
     },
+    /** For the wake relay. */
+    wakes: wakes.relay,
     /** Starts the schedule of every group that was given a pump. */
     start: () => {
       if (running || groups.size === 0) return;

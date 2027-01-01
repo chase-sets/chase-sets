@@ -11,6 +11,7 @@ import {
 import { writeJsonRecord } from "./lib/output-file.mjs";
 
 // Scan in release order to reduce gaps between stages.
+// A merge group writes no image, but a release follows it and would wait for the registry while a cleanup runs.
 const releaseWorkflows = [
   { workflow: "platform-pr.yml", event: "merge_group" },
   { workflow: "platform-release-candidate.yml", event: "push" },
