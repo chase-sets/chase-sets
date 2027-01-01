@@ -148,7 +148,7 @@ export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFac
   const games = resolveGames(identity.categoryIds, facts.ebayGameCategories);
   const ofNoGame = identity.categoryIds.includes(categories.collectibleCards);
   // A card is of one game, or is filed as one of none. Anything else has no place on eBay that is known here.
-  if (games.length !== (ofNoGame ? 0 : 1)) return problem("game");
+  if (ofNoGame ? games.length > 0 : games.length !== 1 || !games[0]) return problem("game");
   const ofGame = ebayCondition(identity.selectedOptions, graded !== null);
   if (!ofGame) return problem("condition");
   const condition = ofNoGame ? ebayOtherCardCondition(ofGame) : ofGame;
