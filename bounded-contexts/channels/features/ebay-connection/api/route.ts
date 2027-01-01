@@ -10,6 +10,7 @@ import type { EbayNewListingServices } from "../../ebay-publication/api/new-list
 import type { EbayListingLabelServices } from "../../ebay-listing-labels/api/runtime";
 import type { EbayListingStockServices } from "../../ebay-listing-stock/api/runtime";
 import type { EbayListingPhotoServices } from "../../ebay-listing-photos/api/runtime";
+import type { EbayCardOriginServices } from "../../ebay-card-origins/api/runtime";
 
 export function createEbayConnectionRoutes(
   service: EbayConnectionServices,
@@ -19,6 +20,7 @@ export function createEbayConnectionRoutes(
   labels?: EbayListingLabelServices,
   stock?: EbayListingStockServices,
   photos?: EbayListingPhotoServices,
+  origins?: EbayCardOriginServices,
 ) {
   const app = new Hono<ChannelsApiEnv>();
   app.use("*", async (c, next) => {
@@ -92,6 +94,28 @@ export function createEbayConnectionRoutes(
         throw new EbayConnectionError("invalid-request");
       await service.consume(c.get("actor").accountId, Reflect.get(value, "state"));
       return c.json({});
+    } catch (error) {
+      return safeError(error);
+    }
+  });
+  // Cards added from eBay listings that sold or ended. They outlive the connection they came from.
+  app.get("/missing-cards", async (c) => {
+    if (!c.get("actor").permissions.includes("channels.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    try {
+      if (!origins) throw new EbayConnectionError("unavailable");
+      return c.json(await origins.missingCards(c.get("actor").accountId));
+    } catch (error) {
+      return safeError(error);
+    }
+  });
+  app.post("/missing-cards", async (c) => {
+    // It puts paused listings back on sale.
+    if (!["channels.manage", "listings.manage"].every((needed) => c.get("actor").permissions.includes(needed)))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    try {
+      if (!origins) throw new EbayConnectionError("unavailable");
+      return c.json(await origins.confirmStillHere(c.get("actor").accountId, await c.req.json()));
     } catch (error) {
       return safeError(error);
     }

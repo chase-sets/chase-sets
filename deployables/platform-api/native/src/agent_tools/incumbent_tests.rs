@@ -282,6 +282,7 @@ fn the_typescript_is_the_one_this_follows() {
             0x51e6_f9ec_994c_4e72,
         ),
         (function(MCP, "describeMcpFailure("), 0x6282_abb7_444a_a5bc),
+        (function(MCP, "providerFailureOf("), 0x4d66_f83c_e82f_5c4b),
         (function(MCP, "readResource("), 0xdc7d_872a_50ba_f69c),
         (
             function(CONTRACTS, "authorizeMcpToolInvocation("),

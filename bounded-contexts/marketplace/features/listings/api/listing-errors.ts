@@ -16,6 +16,7 @@ import { ListingPhotosBusyError, ListingPhotosTooSlowError } from "./listing-pho
 import { MarketplaceListingRequestError } from "./listing-request-error";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
 import { SalesFeeExceedsPriceError } from "../../../support/request-support/commercial-terms-fee-quote";
+import { OutsideListingUnavailableError } from "../../../support/request-support/outside-listing";
 import { RequestBodyDomainError } from "../../../support/request-support/json-body";
 import {
   ListingPreconditionError,
@@ -84,6 +85,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
       case "certification-number-invalid":
       case "quantity-exceeds-stock":
       case "quantity-sold":
+      case "listed-elsewhere":
       case "command-rejected":
         return error.code;
       default:
@@ -119,6 +121,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
   if (error instanceof MarketplaceListingGatePolicyError || error instanceof PlatformPolicyDomainError)
     return "listing-gate-policy-invalid";
   if (error instanceof SalesFeeExceedsPriceError) return "price-below-fee";
+  if (error instanceof OutsideListingUnavailableError) return "outside-listing-unavailable";
   if ((error as { code?: unknown } | null)?.code === "concurrency_conflict") return "changed-meanwhile";
   if (error instanceof MarketplaceListingEvidenceIncompleteError) return "evidence-incomplete";
   if (error instanceof MarketplaceSalesFeeQuoteStaleError) return "fee-quote-stale";

@@ -682,7 +682,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "slab_seller" | "unlinked_seller" => actor(&["inventory.view", "inventory.manage"]),
             // A seller who brings the slabs they list on eBay into their inventory.
             // `slab_shelves` keeps them in more than one place.
-            "slab_lister" | "slab_shelves" => {
+            // `gone_cards`' eBay listings of some are gone, `gone_none`'s of none, and `gone_dark`'s can't be read.
+            "slab_lister" | "slab_shelves" | "gone_cards" | "gone_none" | "gone_dark" => {
                 actor(&["channels.view", "channels.manage", "inventory.view", "inventory.manage", "listings.view", "listings.manage"])
             }
             // Sellers whose storage locations (`stock_dark`) or recent imports (`batches_dark`)
@@ -858,7 +859,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "price_reader" => actor(&["pricing.view"]),
             // The channel screens: `channeler` may connect and change connections, `channel_reader`
             // may only see them.
-            "channeler" => actor(&["channels.view", "channels.manage"]),
+            "channeler" | "gone_clerk" => actor(&["channels.view", "channels.manage"]),
             "channel_reader" => actor(&["channels.view"]),
             // A seller with a single storage location.
             "channel_solo" => actor(&["channels.view", "channels.manage"]),
@@ -1082,6 +1083,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     // conn_ext_raced's extension pairs once the page asks to pair it.
     let raced = stand.calls.lock().unwrap().iter().any(|c| c.method == Method::POST && c.path == RACED_PAIRING);
+    if uri.path() == MISSING_CARDS {
+        return missing_cards(session, &body);
+    }
     if let Some(answer) = channels_api(&method, &uri, &body, raced) {
         return answer;
     }
@@ -37228,6 +37232,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
                 {"title":PONYTA,"quantity":1,"priceUsd":"45.00","certificate":"14800123","items":1,"match":"unknown","matches":0,"blocker":"unmatched","adoptKey":null},
                 {"title":"Muk 13/62 CGC 9","quantity":1,"priceUsd":null,"certificate":"5550001","items":1,"match":"unmatched","matches":0,"blocker":"missing-sku","adoptKey":null},
                 {"title":"Mew 8/64 PSA 8","quantity":1,"priceUsd":"80.00","certificate":"777","items":1,"match":"matched","matches":1,"blocker":"stock","adoptKey":null},
+                {"title":"Gengar 5/62 PSA 9","quantity":1,"priceUsd":"90.00","certificate":"999","items":1,"match":"matched","matches":1,"blocker":"format","adoptKey":null},
                 {"title":"Abra 43/102 PSA 7","quantity":0,"priceUsd":"8.00","certificate":"888","items":1,"match":"unmatched","matches":0,"blocker":"quantity","adoptKey":null},
                 {"title":"Pidgey 57/102 raw","quantity":1,"priceUsd":"2.00","certificate":null,"items":1,"match":"unmatched","matches":0,"blocker":"unmatched","adoptKey":null}
             ]}),
@@ -39893,6 +39898,9 @@ async fn ebay_matches_lead_to_labels_only_where_they_are_offered() {
         let link = format!("/account/channels/ebay/{id}/labels");
         assert_eq!(hrefs(&html, "Add custom labels"), if offered { vec![link] } else { vec![] }, "{id}");
         assert_eq!(text(&html).contains("business policies with immediate payment"), id == "ebay_legacy", "{id}: {html}");
+        // Only for a card in stock whose listing can never move.
+        let end_first = text(&html).matches("To sell it here, end that listing on eBay first").count();
+        assert_eq!(end_first, usize::from(id == "ebay_slabs"), "{id}: {html}");
     }
     // Only a check that found listings without a label asks for more.
     let asked = |id: &str| pilot.stand.calls.lock().unwrap().iter().any(|c| c.path.ends_with(&format!("/{id}/listing-labels")));
@@ -40269,6 +40277,118 @@ async fn ebay_stock_adds_exactly_the_cards_the_seller_chose() {
         assert_eq!(status, StatusCode::CONFLICT, "{html}");
         let words = text(&html);
         assert!(words.contains(expected) && words.contains("3 graded cards can be added"), "{words}");
+    }
+}
+
+const MISSING_CARDS: &str = "/api/channels/ebay/missing-cards";
+
+/// The cards of `gone_cards` and `gone_clerk` whose eBay listing is gone: one off sale here, one being taken off, and
+/// one Channels knows little of since eBay was disconnected. Anyone else has none. The word about `sold` comes too
+/// late, and the one about `lost` gets no answer.
+fn missing_cards(session: &str, body: &str) -> Response {
+    if session == "gone_dark" || body.contains("lost") {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    if body.contains("sold") {
+        return (StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response();
+    }
+    if !["gone_cards", "gone_clerk"].contains(&session) {
+        return Json(json!({ "total": 0, "cards": [] })).into_response();
+    }
+    let card = |item: &str, title: Option<&str>, state: &str, listing: Option<&str>| {
+        json!({
+            "itemId": item, "title": title, "subtitle": title.map(|_| "Base Set #58"), "certificate": title.map(|_| "70000001"),
+            "externalListingId": (state == "ended").then(|| format!("11000-{item}")), "state": state,
+            "missingAt": (state == "ended").then_some("2026-12-30T10:00:00.000Z"), "seen": (state == "ended").then_some("1798624800000000"), "listingId": title.map(|_| "lst_1"),
+            "listingStatus": listing, "staysOnSale": state == "unknown",
+        })
+    };
+    let cards = [
+        card("inv_off", Some("Pikachu"), "ended", Some("paused")),
+        card("inv_going", Some("Raichu"), "ended", Some("active")),
+        card("inv_unknown", None, "unknown", Some("active")),
+        card("inv_draft", Some("Mew"), "ended", Some("draft")),
+    ];
+    Json(json!({ "total": 103, "cards": cards })).into_response()
+}
+
+#[tokio::test]
+async fn ebay_gone_names_each_card_and_takes_the_sellers_word() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/cards";
+    let (status, _, html) = pilot.send(get(path, Some("gone_cards"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "Showing 4 of 103 cards.",
+        "Pikachu",
+        "11000-inv_off",
+        "70000001",
+        "Its eBay listing sold or ended. We noticed on",
+        "It’s off sale here until you answer.",
+        "We’re taking it off sale here.",
+        "Your eBay account isn’t connected, so we can’t tell whether it sold there.",
+        "It’s still for sale here.",
+        "If you paused it, it stays paused until you publish it.",
+        "It goes back on sale here after you confirm.",
+        "It stays on sale here.",
+        "It stays off sale here. You can publish it after you confirm.",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    let sales = hrefs(&html, "It sold: record the sale");
+    assert_eq!(sales.len(), 4, "{html}");
+    assert_eq!(html.matches(r#"name="seen" value="1798624800000000""#).count(), 3, "{html}");
+    assert!(sales[0].starts_with("/account/inventory/items/inv_off#"), "{sales:?}");
+
+    let (_, _, html) = pilot.send(get(path, Some("gone_none"))).await;
+    assert!(text(&html).contains("No cards to check"), "{html}");
+    let (status, _, html) = pilot.send(get(path, Some("gone_dark"))).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(text(&html).contains("We couldn’t read your cards."), "{html}");
+    // Someone who may not change stock or listings sees the cards, and no answers to give.
+    let (_, _, html) = pilot.send(get(path, Some("gone_clerk"))).await;
+    assert!(text(&html).contains("You need permission to manage inventory and listings"), "{html}");
+    assert!(hrefs(&html, "It sold: record the sale").is_empty() && !html.contains(r#"name="itemId""#), "{html}");
+    let (status, ..) = pilot.send(get(path, Some("channel_reader"))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    for (body, status, expected) in [
+        ("itemId=inv_off", StatusCode::UNPROCESSABLE_ENTITY, "Tick the box to confirm"),
+        ("itemId=sold&offEbay=yes", StatusCode::CONFLICT, "eBay may be selling this card again, or it just sold there."),
+        ("itemId=lost&offEbay=yes", StatusCode::CONFLICT, "We couldn’t confirm that."),
+    ] {
+        let (answered, _, html) = pilot.send(post(path, "gone_cards", body, false)).await;
+        assert_eq!(answered, status, "{body}");
+        let words = text(&html);
+        assert!(words.contains(expected) && words.contains("Pikachu"), "{expected}: {words}");
+    }
+    let (status, headers, _) =
+        pilot.send(post(path, "gone_cards", "itemId=inv_off&seen=1798624800000000&offEbay=yes", false)).await;
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, path));
+    let calls = pilot.stand.calls.lock().unwrap();
+    let writes = calls.iter().filter(|call| call.method == Method::POST && call.path == MISSING_CARDS);
+    let bodies: Vec<Value> = writes.map(|call| serde_json::from_str(&call.body).unwrap()).collect();
+    // Without the tick nothing was asked.
+    let said = |item: &str, seen: Option<&str>| json!({ "itemId": item, "seen": seen, "confirm": true });
+    assert_eq!(bodies, [said("sold", None), said("lost", None), said("inv_off", Some("1798624800000000"))]);
+}
+
+#[tokio::test]
+async fn ebay_gone_is_pointed_at_from_the_channel_pages_while_a_card_waits() {
+    let pilot = Pilot::new().await;
+    for page in [CHANNELS_SCREEN, "/account/channels/ebay?connectionId=conn_active", "/account/channels/ebay/ebay_slabs/listings"]
+    {
+        let (status, _, html) = pilot.send(get(page, Some("gone_cards"))).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert!(text(&html).contains("Tell us which ones sold, so nothing sells twice."), "{page}: {}", text(&html));
+        assert_eq!(hrefs(&html, "Check your cards"), ["/account/channels/ebay/cards"], "{page}");
+        // Nothing to say, or nothing known: the page is as it always was.
+        for session in ["gone_none", "gone_dark"] {
+            let (status, _, html) = pilot.send(get(page, Some(session))).await;
+            assert_eq!(status, StatusCode::OK, "{page}");
+            assert!(hrefs(&html, "Check your cards").is_empty(), "{page}: {html}");
+        }
     }
 }
 

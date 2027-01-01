@@ -121,7 +121,7 @@ function services({ channels: target }: Side, host: Host = {}) {
     channelCredentialKeyring: keyring,
     ebayListingStockEnabled: host.lists !== false,
     // The seller's page asks what Inventory has. No pass of the job does.
-    listedSlabs: { readKnownSlabs: async () => [], addListedSlab: unexpected },
+    listedSlabs: { readKnownSlabs: async () => [], listedSlabItemId: () => "unexpected", addListedSlab: unexpected },
   });
 }
 
