@@ -184,7 +184,11 @@ async function rows(db: PgQueryable) {
     places: await read(
       "SELECT order_id,seller_account_id,status,released_at IS NULL AS held FROM ordering_seller_open_order_claims ORDER BY 1",
     ),
-    limits: await read("SELECT * FROM ordering_listing_purchase_limit_claims ORDER BY claim_id"),
+    // Each database has times of its own.
+    limits: await read(
+      `SELECT to_jsonb(row)-'claimed_at'-'released_at' AS row,released_at IS NULL AS held
+        FROM ordering_listing_purchase_limit_claims row ORDER BY claim_id`,
+    ),
     usage: await read(
       "SELECT buyer_account_id,listing_id,marketplace_day::text,day_quantity,customer_account_quantity FROM ordering_listing_purchase_limit_usage ORDER BY 1,2",
     ),
