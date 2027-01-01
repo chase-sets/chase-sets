@@ -216,7 +216,10 @@ async function opens(bench: Bench, name: string, crowd: number) {
 
 const ordered = (bench: Bench) => kindsOf(bench, "ordering", "ordering.order.created");
 
-/** It is told its fee, ordered and paid by the native host itself, which has the room. */
+/**
+ * It is told its fee, ordered and paid by the native host itself, which has the room. A debug build on a busy machine can
+ * pass the 30 seconds an answer has: each card is taken out of the cart by itself. A release build needed 9 to 17.
+ */
 export const from = (crowd: number) => async (bench: Bench) => {
   const sellers = crowds[crowd]!;
   const name = `${most} cards of ${sellers}`;
