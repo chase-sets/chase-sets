@@ -4,10 +4,11 @@ import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { Subject } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
+import { briefly, sellerTokens } from "./ebay-grants";
 import { places, seedListedSlabs } from "./ebay-listed-slabs-seed";
 import { seedNewListings } from "./ebay-new-listings-seed";
 import { seedSetups } from "./ebay-setups-seed";
-import { briefly, ebayPorts, ebaySettings, sellerTokens } from "./ebay-notices";
+import { ebayPorts, ebaySettings } from "./ebay-notices";
 import { composeTypeScriptApi } from "./hosts";
 
 type Kind = Readonly<{
@@ -320,7 +321,8 @@ export const ebaySellers: Subject = {
         channel_order_attention, channels_ebay_new_listings, channels_ebay_listing_checks, channels_ebay_setup_cycles,
         channels_connection_publication_settings, channels_inventory_item_facts, channels_inventory_hold_facts,
         channels_inventory_allocation_facts, channels_seller_availability_facts, channels_catalog_item_category_facts,
-        channels_catalog_category_facts, channels_external_product_reference_facts, platform_policy_documents`,
+        channels_catalog_category_facts, channels_external_product_reference_facts, platform_policy_documents,
+        channels_ebay_closed_accounts, channels_ebay_account_deletion_leases`,
       // A row that is locked needs the right to change it.
       "INSERT, UPDATE ON channels_ebay_listing_checks",
       "SELECT, INSERT, UPDATE ON channels_ebay_listing_census_reservations",
@@ -330,6 +332,10 @@ export const ebaySellers: Subject = {
       "SELECT, INSERT, UPDATE ON channels_ebay_stock_runs",
       "SELECT, INSERT, UPDATE, DELETE ON channels_ebay_listing_stock, channels_ebay_listing_photos",
       "INSERT ON channels_ebay_label_runs, channel_order_attention, channels_ebay_new_listings",
+      // Who signs in, and what they let us do.
+      "INSERT ON channels_ebay_oauth_attempts, channels_ebay_seller_bindings, channels_ebay_credential_refresh_outcomes",
+      "INSERT, UPDATE ON channels_connection_credentials",
+      "INSERT, DELETE ON channels_ebay_credential_refresh",
       // What a seller chooses, and what follows from it.
       "INSERT, UPDATE ON channels_ebay_seller_setup",
       "UPDATE ON channels_ebay_setup_cycles",

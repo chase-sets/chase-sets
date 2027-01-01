@@ -7,9 +7,11 @@ import { photosOf, stockOf } from "./ebay-listed-slabs";
 import { matchesOf, review } from "./ebay-listing-matches";
 import { newListingsOf, wants } from "./ebay-new-listings";
 import { listingOf } from "./ebay-new-listings-seed";
-import { ebaySettings, sellerTokens, type EbaySettings } from "./ebay-notices";
+import { sellerTokens } from "./ebay-grants";
+import { ebaySettings, type EbaySettings } from "./ebay-notices";
 import { connectionNames, connectionOf, readable, stateOf, type ConnectionName } from "./ebay-sellers-subject";
 import { choiceOf, setupOf } from "./ebay-setups";
+import { givenStates } from "./ebay-signing-in";
 import * as fresh from "./freshness";
 
 const of = (id: string, more = "") => `/ebay/connections/${id}${more}`;
@@ -34,6 +36,8 @@ export async function callers({ compare, fixture, at }: Bench) {
     ["GET", shown("open"), ["channels.view"], 200],
     ["GET", labelsOf("open"), ["channels.view", "channels.manage"], 200],
     ["POST", "/ebay/declined", ["channels.manage"], 409],
+    ["POST", "/ebay/start", ["channels.manage"], 409],
+    ["POST", "/ebay/callback", ["channels.manage"], 409],
     ["POST", checked("open"), order, 409],
     ["POST", labelsOf("open"), ["channels.manage"], 409],
     ["GET", newListingsOf("open"), ["channels.view", "channels.manage"], 200],
@@ -398,6 +402,8 @@ export async function readAfter(bench: Bench) {
   await compare.same("a wish after it", 409, after(newListingsOf("shop"), wants([])));
   await compare.same("a choice after it", 409, after(matchesOf("matched"), review([1])));
   await compare.same("a setup after it", 409, after(setupOf("open"), post(choiceOf(7))));
+  await compare.same("a sign-in after it", 409, after("/ebay/start", post({})));
+  await compare.same("one who comes back after it", 409, after("/ebay/callback", post({})));
   await fresh.applied(bench, "channels", "channels", position, [
     ["channel-connection-projection", 1],
     ["ebay-seller-setup-reconciliation", 1],
@@ -466,7 +472,7 @@ export async function stored({ compare, databases }: Bench) {
     ["channel_order_attention", "order_reference, reason", [is("opened_at"), is("resolved_at")], 1],
     ["channels_ebay_label_runs", "connection_id", ["due_at", "asked_at", "read_at", "confirmed_at"].map(is), 3],
     // Both sides have asked anew here at a moment of their own, if they did.
-    ["channels_ebay_oauth_attempts", "state_hash", [is("consumed_at")], 20],
+    ["channels_ebay_oauth_attempts", "created_at, state_hash", [is("consumed_at")], 20],
   ] as const) {
     const names = times.map((time) => /'(\w+)'/u.exec(time)![1]!);
     const rows = await compare.rows(
@@ -493,6 +499,8 @@ export async function logs({ compare, fixture, hosts }: Bench) {
     ["what a seller sells", "parity-title"],
     ["what a seller has at eBay", "parity-policy"],
     ["a key", "AQEBAQEB"],
+    ["what eBay gives a seller to come back with", "parity-code"],
+    ...givenStates.map((state) => ["the state of a sign-in", state] as const),
     ...fixture.secrets.map((secret) => ["a secret", secret] as const),
   ] as const)
     compare.note("the logs", said.includes(text) ? `hold ${name}` : null);

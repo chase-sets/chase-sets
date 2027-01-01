@@ -8,6 +8,7 @@ import {
   parseEbayOAuthConfiguration,
 } from "@chase-sets/channels/server";
 import type { Side } from "./databases";
+import { sellerTokens, signingIn } from "./ebay-grants";
 import { shelved, type Told } from "./ebay-shelf";
 
 /** What eBay has of us in a test. Nothing here is a secret of anybody, and eBay itself is never asked. */
@@ -121,34 +122,8 @@ type Ebay = Readonly<{
   /** What is said in place of a token, until it is taken away again. */
   say: (token: Told | undefined) => void;
 }>;
-/** Of a seller who signs in with a code: their tokens, and who they are at eBay. */
-export const sellerTokens = { access: "parity-access-of-", refresh: "parity-refresh-of-" } as const;
 /** Says which side asks, since the TypeScript API's requests all come this way. */
 const incumbent = "x-parity-incumbent";
-/** With such a code the token is over in a second. */
-export const briefly = "briefly-";
-
-/** What a seller's sign-in is answered, or nothing for what is no such request. A code is the seller's name. */
-function signingIn(path: string, authorization: string, body: string): Told | undefined {
-  const { access, refresh } = sellerTokens;
-  if (path === "/commerce/identity/v1/user/") {
-    const [, seller] = authorization.split(`Bearer ${access}`);
-    return seller ? { body: { userId: `parity-seller-${seller}`, username: seller } } : { status: 401, body: {} };
-  }
-  const form = new URLSearchParams(body);
-  const code = form.get("code");
-  if (path !== "/identity/v1/oauth2/token" || form.get("grant_type") !== "authorization_code" || !code)
-    return undefined;
-  return {
-    body: {
-      access_token: access + code,
-      expires_in: code.startsWith(briefly) ? 1 : 7_200,
-      refresh_token: refresh + code,
-      refresh_token_expires_in: 47_304_000,
-      token_type: "User Access Token",
-    },
-  };
-}
 
 let started: Promise<Ebay> | undefined;
 
@@ -188,7 +163,7 @@ async function start(): Promise<Ebay> {
       const said = [language, request.headers["content-language"], type].join();
       const isSeller = authorization.startsWith(`Bearer ${sellerTokens.access}`);
       const told =
-        signingIn(path, authorization, sent) ??
+        (await signingIn(side, request.method ?? "", path, authorization, said, sent)) ??
         (isSeller ? await shelved(side, request.method ?? "", path, said, sent) : undefined) ??
         (language === "en-US"
           ? answer(request.method ?? "", path, authorization, type, sent)
