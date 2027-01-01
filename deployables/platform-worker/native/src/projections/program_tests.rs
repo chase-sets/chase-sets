@@ -67,6 +67,39 @@ fn its_jobs_are_named_before_the_line_that_starts_them() {
     assert_eq!(lines, [&jobs[..], &[start]].concat());
 }
 
+#[test]
+fn it_begins_anew_later_each_time_that_it_did_not_last() {
+    let after = |restarts: &str, seconds| {
+        let program = read(&with(&[(RESTARTS, Some(restarts))])).expect("a program");
+        let (restarts, pause) = program.pause(Duration::from_secs(seconds));
+        (restarts, pause.as_secs())
+    };
+    let first = program().pause(Duration::ZERO);
+    assert_eq!(first, (1, Duration::from_secs(1)));
+    for (restarts, then) in [("1", (2, 2)), ("5", (6, 32)), ("6", (7, 60)), ("70", (71, 60))] {
+        assert_eq!(after(restarts, 299), then);
+        assert_eq!(after(restarts, 300), (1, 1));
+    }
+}
+
+#[test]
+fn it_begins_anew_only_when_that_is_due_and_with_its_own_name() {
+    let program = program();
+    assert!(program.again().is_none());
+    program.again.set(Some(3));
+    let again = program.again().expect("it is due");
+    assert_eq!((again.owner, again.restarts), (program.owner.clone(), 3));
+}
+
+#[tokio::test]
+async fn work_that_ends_in_any_way_ends_the_rest() {
+    for done in [Ok(()), Err(())] {
+        let stop = watch::Sender::new(false);
+        assert_eq!(until_over(&stop, async { done }).await, done);
+        assert!(*stop.borrow());
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_schedule_that_says_nothing_ends_it() {
     let began = Instant::now();

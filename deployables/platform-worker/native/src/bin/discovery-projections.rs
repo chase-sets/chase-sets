@@ -2160,9 +2160,10 @@ fn hosting() -> ExitCode {
 }
 
 fn working() -> ExitCode {
-    let _exporting = telemetry::start(BUILD, true);
+    let exporting = telemetry::start(BUILD, true);
     let stage = Cell::new("configuration");
-    ending(&stage, async |asked| {
+    let again = Cell::new(None);
+    let code = ending(&stage, async |asked| {
         let sockets = program::Sockets::new().map_err(drop)?;
         let env = |name: &str| std::env::var(name).ok();
         let has_file = |path: &str| Path::new(path).is_file();
@@ -2170,8 +2171,13 @@ fn working() -> ExitCode {
         let program = program::Program::read(&env, directory, &has_file);
         let program = program.map_err(|lines| telemetry::missing(&lines))?;
         let hosting = async |config, asked| host(&stage, config, asked, Some(&program)).await;
-        program.run(asked, hosting).await
-    })
+        let done = program.run(asked, hosting).await;
+        again.set(program.again());
+        done
+    });
+    // What it had to tell is sent before another program takes its place.
+    drop(exporting);
+    again.take().map_or(code, program::Again::begin)
 }
 
 /// Runs the process until it ends or is asked to, and says how it ended.

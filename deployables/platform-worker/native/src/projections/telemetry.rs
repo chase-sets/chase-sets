@@ -201,6 +201,16 @@ pub fn left_out(job: &str) {
     );
 }
 
+/// Its host ended unasked, so the program begins anew after a pause.
+pub fn restarts(times: u32, pause: Duration) {
+    tracing::warn!(
+        r#type = "platform-worker.restarting",
+        restarts = times,
+        restartInMs = u64::try_from(pause.as_millis()).unwrap_or(u64::MAX),
+        "The platform worker begins anew."
+    );
+}
+
 pub fn no_port(port: u16) {
     tracing::error!(
         r#type = "platform-worker.listen_failed",

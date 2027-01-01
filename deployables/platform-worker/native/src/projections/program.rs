@@ -8,7 +8,7 @@ use crate::{
     config::Config,
     heard::{self, Heard, Of, Said},
     known,
-    leased::{Leased, Pace},
+    leased::{Leased, Pace, rest},
     operator::Requests,
     operator_runs::Runners,
     passes::Passes,
@@ -43,6 +43,7 @@ use std::{
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
+    process::ExitCode,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -60,7 +61,13 @@ const AGAIN: Duration = Duration::from_secs(1);
 const PATIENCE: Duration = Duration::from_millis(250);
 /// A schedule says at least every 30 seconds that it looks. One that says nothing for this long hangs.
 const SILENT_LIMIT: Duration = Duration::from_secs(120);
-
+/// How long it waits before it begins anew, as the TypeScript worker does with its host: twice as long
+/// after each time that it had not run for a while.
+const FIRST_PAUSE: Duration = Duration::from_secs(1);
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+const A_WHILE: Duration = Duration::from_secs(300);
+/// Tells the program that begins anew how often in a row that has happened.
+const RESTARTS: &str = "CHASE_SETS_WORKER_RESTARTS";
 pub struct Program {
     settings: Settings,
     /// Its name among the workers, by which its leases are its own.
@@ -70,6 +77,37 @@ pub struct Program {
     left_out: Vec<&'static str>,
     heard: RefCell<Heard>,
     passes: Passes,
+    /// How often in a row it has begun anew, and how often with the next time, once that is due.
+    restarts: u32,
+    again: Cell<Option<u32>>,
+}
+
+/// The program once more in place of this process, which keeps its container, with the same name: what
+/// its lanes had claimed is its own, and nothing that is in memory goes on.
+pub struct Again {
+    owner: String,
+    restarts: u32,
+}
+
+impl Again {
+    /// Comes back only when it cannot.
+    #[cfg(unix)]
+    pub fn begin(self) -> ExitCode {
+        use std::os::unix::process::CommandExt;
+        let Ok(program) = std::env::current_exe() else {
+            return ExitCode::FAILURE;
+        };
+        let mut next = std::process::Command::new(program);
+        next.arg("--worker").env("WORKER_ID", &self.owner);
+        let _ = next.env(RESTARTS, self.restarts.to_string()).exec();
+        ExitCode::FAILURE
+    }
+
+    #[cfg(not(unix))]
+    pub fn begin(self) -> ExitCode {
+        let Self { owner: _, restarts: _ } = self;
+        ExitCode::FAILURE
+    }
 }
 
 impl Program {
@@ -98,16 +136,25 @@ impl Program {
                 return Err(check::lines(missing));
             }
         };
-        Ok(Self::new(settings, owner, start))
-    }
+        let restarts = env(RESTARTS).and_then(|times| times.parse().ok());
+        let program = Self::new(settings, owner, start, restarts.unwrap_or(0));
+        let lacks = match program.config() {
+            None => "host: configuration",
+            Some(config) if config.schedule_control().is_none() => "pools: not-asked",
+            Some(config) if config.schedule_contexts().is_none() => "pools: not-asked",
+            Some(_) => return Ok(program),
+        };
+        Err(vec![lacks.to_owned()])    }
 
-    fn new(settings: Settings, owner: String, start: Start) -> Self {
+    fn new(settings: Settings, owner: String, start: Start, restarts: u32) -> Self {
         Self {
             owner,
             given: start.given,
             left_out: start.left_out,
             heard: RefCell::default(),
             passes: Passes::new(settings.deployment.name()),
+            restarts,
+            again: Cell::new(None),
             settings,
         }
     }
@@ -116,8 +163,26 @@ impl Program {
         Config::load(|name| self.given.get(name).cloned())
     }
 
-    /// Runs `host` with its settings behind the worker's front, until it ends or `asked` to.
-    pub async fn run(
+    /// How often in a row it begins anew after a host that ran for so long, and the pause before that.
+    fn pause(&self, ran: Duration) -> (u32, Duration) {
+        let restarts = match ran >= A_WHILE {
+            true => 1,
+            false => self.restarts.saturating_add(1),
+        };
+        let pause = FIRST_PAUSE * 2_u32.pow((restarts - 1).min(6));
+        (restarts, pause.min(LONGEST_PAUSE))
+    }
+
+    /// What is left to do once `run` has ended, unless it was asked to end.
+    pub fn again(&self) -> Option<Again> {
+        Some(Again {
+            owner: self.owner.clone(),
+            restarts: self.again.get()?,
+        })
+    }
+
+    /// Runs `host` with its settings behind the worker's front, until it ends or `asked` to. Where the
+    /// host ends by itself, the front stays for a pause, and `again` has what follows.    pub async fn run(
         &self,
         asked: watch::Receiver<bool>,
         host: impl AsyncFnOnce(Config, watch::Receiver<bool>) -> Result<(), ()>,
@@ -161,7 +226,19 @@ impl Program {
                 }
             }
             let hosting = async {
-                let done = host(hosts, asked.clone()).await;
+                let began = Instant::now();
+                let mut done = host(hosts, asked.clone()).await;
+                if !*asked.borrow() {
+                    let (restarts, pause) = self.pause(began.elapsed());
+                    telemetry::restarts(restarts, pause);
+                    rest(pause, &asked).await;
+                    if *asked.borrow() {
+                        done = Ok(());
+                    } else {
+                        self.again.set(Some(restarts));
+                        done = Err(());
+                    }
+                }
                 ended.send_replace(true);
                 done
             };
@@ -181,9 +258,19 @@ impl Program {
         tokio::join!(working, serving).0
     }
 
-    /// What the TypeScript worker asks of the host from outside. Ends once all of it has ended after
-    /// `stop`, which it says itself when a schedule ends before: nobody else would start it again.
+    /// What the TypeScript worker asks of the host from outside. Once it is over, however that came,
+    /// the host has nothing left to serve.
     pub async fn work(
+        &self,
+        scheduler: &Scheduler<'_>,
+        config: &Config,
+        stop: &watch::Sender<bool>,
+    ) -> Result<(), ()> {
+        until_over(stop, self.works(scheduler, config, stop)).await
+    }
+
+    /// Ends once all of it has ended after `stop`, which it says itself when a schedule ends before.
+    async fn works(
         &self,
         scheduler: &Scheduler<'_>,
         config: &Config,
@@ -398,6 +485,16 @@ impl Sources for Databases<'_> {
     ) -> Result<bool, Failure> {
         self.control.keep_cursor(lease, source, position).await
     }
+}
+
+/// Nothing else of the host goes on without this.
+pub async fn until_over(
+    stop: &watch::Sender<bool>,
+    work: impl Future<Output = Result<(), ()>>,
+) -> Result<(), ()> {
+    let done = work.await;
+    stop.send_replace(true);
+    done
 }
 
 /// Ends once one of the schedules under way has said nothing for too long.

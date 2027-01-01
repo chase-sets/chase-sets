@@ -93,6 +93,7 @@ it.skipIf(!config)(
         GRANT SELECT ON event_subscription_checkpoints TO ${roles[i]};
         GRANT SELECT, UPDATE ON event_projection_group_generations TO ${roles[i]};
         GRANT SELECT, INSERT, UPDATE, DELETE ON platform_control_leases TO ${roles[i]};
+        GRANT SELECT, INSERT, UPDATE ON platform_control_lease_fencing_tokens TO ${roles[i]};
         GRANT SELECT, INSERT, UPDATE ON platform_projection_wake_relay_cursors TO ${roles[i]}`);
       }
       const mountedContexts = [{ contextName: "catalog", pool: incumbent }] as never;
