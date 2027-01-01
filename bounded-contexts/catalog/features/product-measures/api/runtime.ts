@@ -17,11 +17,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { productMeasurePublicationCompleted, type ProductMeasureSnapshot } from "@chase-sets/product-measures";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { activeByFieldStatus } from "../read-model/profile-rows";
-import {
-  fieldValuesFromUnknown,
-  listProductMeasureProfiles,
-  optionApplicabilitySql,
-} from "../read-model/queries";
+import { fieldValuesFromUnknown, listProductMeasureProfiles, optionApplicabilitySql } from "../read-model/queries";
 import { nextProductMeasureSweep, saveProductMeasureSweep } from "../read-model/sweeps";
 import {
   productMeasuresAreCurrent,

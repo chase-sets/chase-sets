@@ -399,7 +399,9 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
 
     // Each Product under its own item, with its options' labels except the form's; none for the emptied item.
     expect(
-      everyProduct.map((one, place) => picks.find((pick) => pick.sku === `e${place}` && pick.productId === idOf(one))?.condition),
+      everyProduct.map(
+        (one, place) => picks.find((pick) => pick.sku === `e${place}` && pick.productId === idOf(one))?.condition,
+      ),
     ).toEqual([
       ...["Near Mint Foil", "Lightly Played Foil", "Near Mint", " "],
       ...["", ""],

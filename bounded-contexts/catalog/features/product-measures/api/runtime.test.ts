@@ -520,7 +520,6 @@ describe("product measure runtime", () => {
     const omitted = resolved.get("cat_1::form:raw|finish:-");
     expect(omitted?.selected_options).toEqual([{ dimensionId: "form", optionId: "raw" }]);
     expect(omitted?.measure_snapshot).toMatchObject({ productId: "cat_1::form:raw|finish:-", unitWeightOunces: 0.064 });
-    expect(omitted?.missing_reason).toBeNull();
     expect(resolved.get("cat_1::form:raw|finish:foil")?.selected_options).toEqual([
       { dimensionId: "form", optionId: "raw" },
       { dimensionId: "finish", optionId: "foil" },

@@ -98,7 +98,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       },
       {
         name: "publishes the existing 85-Product bootstrap profile atomically through context and replaces all six consumer tables",
-        identity: "a5baa5636855e91b",
+        identity: "592386668fb9dbc0",
       },
       {
         name: "resumes the real representative commerce command after offer acceptance without duplicate creation events",
