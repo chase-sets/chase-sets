@@ -404,8 +404,12 @@ async function renewing(bench: Bench) {
     await compare.same("the end of a grant nobody made, without a turn", 401, unpair(unknown()));
     await compare.same("the end of one that was replaced, without a turn", 401, (side) => unpair(ended[side]));
     compare.note("how long these wait", Date.now() - began < 4_000 ? null : `${Date.now() - began} ms`);
-    const end = compare.same("the end of one that is renewed meanwhile", 200, (side) => unpair(grants[side]));
+    let isAnswered = false;
+    const end = compare
+      .same("the end of one that is renewed meanwhile", 200, (side) => unpair(grants[side]))
+      .finally(() => (isAnswered = true));
     await pause(1_000);
+    compare.note("the end of one that is renewed meanwhile", isAnswered ? "did not wait" : null);
     await all("COMMIT");
     await end;
   } finally {
@@ -443,7 +447,13 @@ const adding: Caught = { table, on: `BEFORE INSERT ON ${table}`, when: "true" };
 export async function failures(bench: Bench) {
   const { compare, databases } = bench;
   await anew(bench);
-  await make(bench, "a grant whose end fails");
+  const unread = await make(bench, "a grant whose end fails");
+  const rename = async (from: string, to: string) => {
+    for (const side of sides) await databases.on(side, "catalog").query(`ALTER TABLE ${from} RENAME TO ${to}`);
+  };
+  await rename(table, `${table}_away`);
+  await compare.same("the end of a grant that cannot be looked up", 503, (side) => unpair(unread[side]));
+  await rename(`${table}_away`, table);
   for (const [name, write] of [
     ["the end of the last one", ending],
     ["the new one", adding],
