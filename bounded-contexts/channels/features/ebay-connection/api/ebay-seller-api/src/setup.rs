@@ -28,7 +28,7 @@ use chase_sets_channels_ebay_setup_runner::{
     ACTIVATED, Chosen, Pair, SELECTED, Selection, connection_stream, selection_stream,
 };
 use chase_sets_event_store::{Expected, room};
-use chase_sets_inventory_api::for_ebay::ShipsFrom;
+use chase_sets_inventory_api::for_ebay::{Place, ShipsFrom};
 use chase_sets_projection_runner::{
     js,
     postgres::{
@@ -244,7 +244,7 @@ pub async fn shown(of: &Sellers, which: Of) -> Result<Value, Stop> {
         };
         let chosen = match last(handler, &asked).await? {
             Ok(Some(chosen)) => chosen,
-            Ok(None) => return Ok(Ok((grant, None, Vec::new()))),
+            Ok(None) => return Ok(Ok((grant, None, Some(Vec::new())))),
             Err(why) => return Ok(Err(why)),
         };
         let Of {
@@ -252,13 +252,11 @@ pub async fn shown(of: &Sellers, which: Of) -> Result<Value, Stop> {
             connection,
         } = &asked;
         let recorded = problems(handler, account, connection, chosen.generation).await?;
-        Ok(match recorded {
-            Some(recorded) => Ok((grant, Some(chosen), recorded)),
-            None => Err(INVALID),
-        })
+        Ok(Ok((grant, Some(chosen), recorded)))
     })
     .await?;
     let lists = Lists::read(of.ebay()?, &grant.access_token, LISTING).await?;
+    let recorded = recorded.ok_or(Stop::Refused(INVALID))?;
     let (mut problems, mut is_rechecking) = (Vec::new(), false);
     if let Some(chosen) = &chosen {
         let (now, is_over) = current(&recorded, chosen, &lists.known);
@@ -397,8 +395,7 @@ async fn make(of: &Sellers, which: &Of, command: &mut Command) -> Result<Asked, 
     .await?;
     let mut wanted: Vec<(String, ShipsFrom)> = Vec::new();
     for (id, key) in &command.pairs {
-        let place = of.places.of(&which.account, id).await?;
-        let place = place.ok_or(Stop::Refused(INVALID))?;
+        let place = place(of, which, id).await?;
         if key.is_some() {
             continue;
         }
@@ -452,6 +449,12 @@ fn policies(lists: &Lists, command: &Command) -> Result<Vec<(String, Chosen)>, S
     found.ok_or(Stop::Refused(INVALID))
 }
 
+/// `requireStorage`: a place of the seller's that is in use. One that cannot be read is none that can be chosen.
+async fn place(of: &Sellers, which: &Of, id: &str) -> Result<Place, Stop> {
+    let place = of.places.of(&which.account, id).await;
+    place.ok().flatten().ok_or(Stop::Refused(INVALID))
+}
+
 /// What is kept: everything the seller chose as it is now, and the places it is for.
 struct Kept {
     selection: Selection,
@@ -476,9 +479,7 @@ async fn compose(
         let Some(item) = lists.location(key) else {
             return refused(unseen.unwrap_or(INVALID));
         };
-        let Some(place) = of.places.of(&which.account, id).await? else {
-            return refused(INVALID);
-        };
+        let place = place(of, which, id).await?;
         if let Some(made) = asked.made.get(id) {
             if item["merchantLocationStatus"] != "ENABLED" {
                 return refused(unseen.unwrap_or(UNCONFIRMED));

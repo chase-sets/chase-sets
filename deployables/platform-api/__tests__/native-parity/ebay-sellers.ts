@@ -44,7 +44,7 @@ export async function callers({ compare, fixture, at }: Bench) {
     ["POST", photosOf("open"), stock, 409],
     ["GET", matchesOf("open"), ["channels.view", "channels.manage"], 200],
     ["POST", matchesOf("open"), ["channels.manage"], 409],
-    ["GET", setupOf("open"), ["channels.view", "channels.manage"], 200],
+    ["GET", setupOf("open"), ["channels.view"], 200],
     ["POST", setupOf("open"), ["channels.manage"], 409],
   ];
   const theirs = [labelsOf("open"), newListingsOf("open"), stockOf("open"), matchesOf("open"), setupOf("open")];

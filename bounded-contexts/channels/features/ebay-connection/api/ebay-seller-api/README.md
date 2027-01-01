@@ -21,7 +21,7 @@ the others the worker does.
 | `POST /connections/{id}/listing-stock`   | Asks for the list, adds cards of it, or goes on adding                                    | `channels.manage`, `inventory.manage`, `listings.manage` |
 | `GET /connections/{id}/listing-photos`   | Shows the photos that came from eBay with the drafts they are in                          | `channels.view`, `channels.manage`                       |
 | `POST /connections/{id}/listing-photos`  | Asks for photos, or says which show the front and the back                                | `channels.manage`, `inventory.manage`, `listings.manage` |
-| `GET /connections/{id}/setup`            | Shows the policies and locations at eBay, what the seller chose and what is wrong with it | `channels.view`, `channels.manage`                       |
+| `GET /connections/{id}/setup`            | Shows the policies and locations at eBay, what the seller chose and what is wrong with it | `channels.view`                                          |
 | `POST /connections/{id}/setup`           | Keeps what the seller chose, and makes locations at eBay for places that have none        | `channels.manage`                                        |
 
 These stay with the TypeScript API: `start` and `callback`, which sign a seller in.

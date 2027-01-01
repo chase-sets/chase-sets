@@ -142,7 +142,7 @@ export async function shownSetups(bench: Bench) {
     );
   }
   for (const [name, value] of [
-    ["what was found is none", { problems: [{}] }],
+    ["what was found is none", { problems: [{ item: "another", key: "a", reason: "missing" }] }],
     ["what was found is of another kind", { schemaVersion: "another" }],
   ] as const) {
     await found(bench, [noPayment]);
@@ -335,7 +335,7 @@ const health = (bench: Bench, reasons: readonly object[], name: ConnectionName =
     bench,
     `INSERT INTO channel_connection_health
         (connection_id, account_id, policy_revision, evaluation_generation, state, reasons, observed_at)
-      VALUES ($1, $2, 'parity', 5, 'failing', $3, '2026-12-30T11:00:00.000Z')
+      VALUES ($1, $2, repeat('e', 64), 5, 'failing', $3, '2026-12-30T11:00:00.000Z')
       ON CONFLICT (connection_id) DO UPDATE SET reasons = EXCLUDED.reasons, state = EXCLUDED.state`,
     [connectionOf(name), accounts.owner, JSON.stringify(reasons)],
   );
