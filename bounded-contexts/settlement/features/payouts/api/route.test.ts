@@ -252,9 +252,9 @@ describe("settlement payout routes", () => {
     [
       "with a key",
       { "Idempotency-Key": "one-payout" },
-      "If you send this request again, use the same idempotency key.",
+      " If you send this request again, use the same idempotency key.",
     ],
-    ["without one", {}, "Look there before you request another."],
+    ["without one", {}, ""],
   ])("does not refuse a request whose outcome it cannot tell, %s", async (_name, headers, next) => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     for (const error of [
@@ -276,7 +276,7 @@ describe("settlement payout routes", () => {
       await expect(response.json()).resolves.toEqual({
         error: {
           code: "payout_request_unconfirmed",
-          message: `We couldn't confirm your payout request. It may be in your payouts already. ${next}`,
+          message: `We couldn't confirm your payout request, but it may have gone through. A new payout can take a few minutes to show. Check your payouts before you request another, or contact support.${next}`,
         },
       });
     }

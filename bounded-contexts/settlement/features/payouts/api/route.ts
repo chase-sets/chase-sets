@@ -73,10 +73,8 @@ function validationErrorMessage(error: unknown) {
 
 /** What to do about a request that may have been stored. Only one with a key can be sent again without paying twice. */
 function unconfirmedPayoutMessage(idempotencyKey: string | null) {
-  const next = idempotencyKey?.trim()
-    ? "If you send this request again, use the same idempotency key."
-    : "Look there before you request another.";
-  return `We couldn't confirm your payout request. It may be in your payouts already. ${next}`;
+  const again = idempotencyKey?.trim() ? " If you send this request again, use the same idempotency key." : "";
+  return `We couldn't confirm your payout request, but it may have gone through. A new payout can take a few minutes to show. Check your payouts before you request another, or contact support.${again}`;
 }
 
 function providerWebhookFailureResponse(c: { json: (body: unknown, status?: number) => Response }, error: unknown) {
