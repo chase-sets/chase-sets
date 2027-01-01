@@ -330,9 +330,8 @@ impl Lane for BulkReviews {
     }
 
     fn told(&self, job: &Record, outcome: lane::Outcome) {
-        let came = outcome.as_str();
-        signals::count(counts::JOBS, &counts::ended(&job.kind, came));
-        if counts::is_promotion(&job.kind, came) {
+        signals::count(counts::JOBS, &counts::ended(&job.kind, outcome.as_str()));
+        if counts::is_promotion(&job.kind, outcome) {
             let place = Place::of(&job.payload);
             let is_failed = outcome == lane::Outcome::Failed;
             signals::count(counts::CONTROL_PLANE, &place.promoted(is_failed));

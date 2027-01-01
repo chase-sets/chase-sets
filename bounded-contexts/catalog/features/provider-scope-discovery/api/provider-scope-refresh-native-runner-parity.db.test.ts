@@ -905,6 +905,9 @@ it.skipIf(!config)(
         await under("emergency", { CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP: "all" });
         await under("closed", { CATALOG_INTEGRATION_PROVIDER_OPTION_QUERIES: "disabled" });
         await under("closed-one", { CATALOG_INTEGRATION_PROVIDER_OPTION_QUERY_PROVIDERS_DISABLED: "lorcast" });
+        // More options than the incumbent reads at once, still fresh.
+        await due("scryfall");
+        await both("e-stored-many", { settings: { CATALOG_INTEGRATION_PROVIDER_OPTION_QUERIES: "cache-only" } });
         await onBoth("UPDATE catalog_provider_option_query_cache SET expires_at=fetched_at-interval '1 minute'");
         await under("stored", { CATALOG_INTEGRATION_PROVIDER_OPTION_QUERIES: "cache-only" });
         await onBoth(
@@ -1279,6 +1282,7 @@ const RECEIPTS: readonly string[] = [
   "e-emergency=ran 3 0 0 mtgjson:refresh-failed lorcast:refresh-failed tcgdex:refresh-failed | due 3 failed 3 kept 0 mapped 0 | asked 0 0 | lorcast Provider API emergency stop is active for the configured provider scope. Not refreshed: lorcast:lorcana:single-card:reference-data, lorcast:lorcana:set:reference-data.; mtgjson Provider API emergency stop is active for the configured provider scope. Not refreshed: mtgjson:mtg:single-card:reference-data, mtgjson:mtg:set:reference-data.; tcgdex Provider API emergency stop is active for the configured provider scope. Not refreshed: tcgdex:pokemon:single-card:source-observation-import. | no mapping",
   "e-closed=ran 3 0 0 mtgjson:refresh-failed lorcast:refresh-failed tcgdex:refresh-failed | due 3 failed 3 kept 0 mapped 0 | asked 0 0 | lorcast Provider option queries are disabled. Not refreshed: lorcast:lorcana:single-card:reference-data, lorcast:lorcana:set:reference-data.; mtgjson Provider option queries are disabled. Not refreshed: mtgjson:mtg:single-card:reference-data, mtgjson:mtg:set:reference-data.; tcgdex Provider option queries are disabled. Not refreshed: tcgdex:pokemon:single-card:source-observation-import. | no mapping",
   "e-closed-one=ran 3 2 2 lorcast:refresh-failed | due 3 failed 1 kept 63 mapped 0 | asked 12 13 | lorcast Provider option queries are disabled for the configured provider scope. Not refreshed: lorcast:lorcana:single-card:reference-data, lorcast:lorcana:set:reference-data.; mtgjson succeeded 14; tcgdex succeeded 49 | no mapping",
+  "e-stored-many=ran 1 1 1 | due 1 failed 0 kept 65 mapped 0 | asked 0 0 | scryfall succeeded 65 | no mapping",
   "e-stored=ran 3 3 3 | due 3 failed 0 kept 77 mapped 0 | asked 0 0 | lorcast succeeded 14; mtgjson succeeded 14; tcgdex succeeded 49 | no mapping",
   "e-stored-too-long=ran 3 2 2 mtgjson:refresh-failed | due 3 failed 1 kept 63 mapped 0 | asked 1 2 | lorcast succeeded 14; mtgjson Provider option query cache is empty for cache-only mode.; tcgdex succeeded 49 | no mapping",
   "e-both-ways=ran 3 1 1 mtgjson:refresh-failed tcgdex:refresh-failed | due 3 failed 2 kept 14 mapped 0 | asked 0 0 | lorcast succeeded 14; mtgjson Provider option query cache is empty for cache-only mode.; tcgdex Provider adapter access is disabled for the configured provider scope. Not refreshed: tcgdex:pokemon:single-card:source-observation-import. | no mapping",

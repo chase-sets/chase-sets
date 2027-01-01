@@ -379,6 +379,8 @@ pub enum Outcome {
     Released,
     /// Its units had all ended, and now it has too.
     Reconciled,
+    /// Ended as failed with no claim, as it never got its units.
+    Abandoned,
 }
 
 impl Outcome {
@@ -386,7 +388,7 @@ impl Outcome {
         match self {
             Self::Completed => "completed",
             Self::Skipped => "skipped",
-            Self::Failed => "failed",
+            Self::Failed | Self::Abandoned => "failed",
             Self::Released => "released",
             Self::Reconciled => "reconciled",
         }
@@ -503,8 +505,9 @@ pub trait Lane {
         Self::FAILED
     }
     /// Told of each claim's job or unit, and of each job that `reconcile` ended, once that is
-    /// stored, for what the host counts (`signals`). One that the lane keeps for its next pass
-    /// is not told, nor one whose pass ended with it.
+    /// stored, for what the host counts (`signals`). A claim that was lost is told as released.
+    /// One that the lane keeps for its next pass is not told, nor one whose pass ended with it,
+    /// nor a job failed unclaimed because its attempts were used up.
     fn told(&self, _job: &Record, _outcome: Outcome) {}
     /// What becomes of a job of `Jobs::reconciled` whose units have all ended, or that
     /// has none. It runs in the transaction that then ends the job and holds its row.
@@ -826,7 +829,7 @@ impl Plan {
                 let open = Kinds(&["queued", "running"]);
                 let told = [id, Text(&progress), Text(&message), open];
                 let row = first(handler, &self.sql.cancel, &told).await?;
-                (DURABLE_JOB_STORE_SOURCE, "", row, Outcome::Failed)
+                (DURABLE_JOB_STORE_SOURCE, "", row, Outcome::Abandoned)
             }
         };
         let Some(row) = row else {
