@@ -210,15 +210,18 @@ impl Stored {
         self.members.iter().map(|member| member.blocked).sum()
     }
 
+    /// The rebuild under way.
+    pub fn rebuild(&self, group: &Group) -> Option<Rebuild> {
+        match self.standing(group) {
+            Standing::Recover { rebuild } => rebuild,
+            _ => None,
+        }
+    }
+
     /// The rebuild that has replayed up to `heads` and that only a blocked stream still
     /// holds open. A fault that stops new facts from applying leaves it behind them.
     pub fn held_open(&self, group: &Group, heads: &[i64]) -> Option<Rebuild> {
-        let Standing::Recover {
-            rebuild: Some(rebuild),
-        } = self.standing(group)
-        else {
-            return None;
-        };
+        let rebuild = self.rebuild(group)?;
         (self.blocked() > 0
             && heads.len() == self.members.len()
             && self.positions().zip(heads).all(|(at, head)| at >= *head))

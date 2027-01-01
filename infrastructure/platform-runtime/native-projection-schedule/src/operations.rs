@@ -22,7 +22,8 @@ pub struct Limits {
     /// Before the second attempt; it doubles with each one, up to the longest.
     pub first_wait: Duration,
     pub longest_wait: Duration,
-    /// How long a group that somebody else has is waited for before the work has begun.
+    /// How long a group that somebody else has is asked for again before the work has begun. A call
+    /// that waits for its turn is not cut off by it, only by the time the operation has.
     pub patience: Duration,
 }
 
@@ -87,7 +88,8 @@ pub enum Called {
 }
 
 /// The groups of this host, by index. A call is dropped when the worker stops, the claim is lost
-/// or the time is over. What it has begun in a database must then end or be undone by itself.
+/// or the time is over. What it has begun in a database must then end or be undone by itself: the host
+/// may still be at it, and nobody here keeps others from the group any more.
 #[allow(async_fn_in_trait)]
 pub trait Groups {
     fn named(&self, context: &str, projection: &str) -> Option<usize>;

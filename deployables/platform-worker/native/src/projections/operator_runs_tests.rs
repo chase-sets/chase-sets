@@ -252,6 +252,8 @@ async fn a_stop_gives_back_what_is_under_way() {
     assert!(matches!(&told[0].1, Worked::Failed { queued: true, .. }));
     let given_back = fake.given_back.borrow();
     assert!(given_back[0].again && given_back[0].refund);
+    let lines = fake.lines.borrow();
+    assert!(lines.iter().all(|(_, state, _)| *state != "error"));
 }
 
 #[tokio::test(start_paused = true)]

@@ -159,9 +159,10 @@ fn the_cases_hold_every_group_and_job_there_is() {
     assert_eq!(jobs, JOBS.iter().map(|job| job.name().to_owned()).collect());
 }
 
-/// The TypeScript worker leaves out a part it cannot name. There is nobody to leave it to here.
+/// The TypeScript worker leaves out a part it does not know. There is nobody to leave it to here, and
+/// its name is not repeated: it may be a key that was put into the wrong variable.
 #[test]
-fn a_part_that_is_not_there_is_refused_by_its_name() {
+fn a_list_with_a_part_that_is_not_there_is_refused() {
     let env = with(&[
         ("WORKER_NATIVE_PROJECTION_GROUPS", Some("no-group")),
         ("WORKER_NATIVE_JOBS", Some("no.job")),
@@ -169,7 +170,11 @@ fn a_part_that_is_not_there_is_refused_by_its_name() {
     let unknown = |name: &str| (name.to_owned(), "unknown".to_owned());
     assert_eq!(
         refusals(&env, true),
-        [unknown("no-group"), unknown("no.job")].into()
+        [
+            unknown("WORKER_NATIVE_PROJECTION_GROUPS"),
+            unknown("WORKER_NATIVE_JOBS")
+        ]
+        .into()
     );
 }
 

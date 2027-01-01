@@ -47,6 +47,8 @@ struct One {
     asked: RefCell<Vec<String>>,
     /// Whether the gate was held when it was asked.
     kept: Cell<bool>,
+    /// The schedule recovers the group.
+    recovering: Cell<bool>,
 }
 
 impl One {
@@ -57,6 +59,7 @@ impl One {
             reply,
             asked: RefCell::default(),
             kept: Cell::new(false),
+            recovering: Cell::new(false),
         }
     }
 }
@@ -73,8 +76,11 @@ impl Target for &One {
         }
     }
 
-    fn gate(&self) -> &Gate {
-        &self.gate
+    async fn hold(&self) -> Option<MutexGuard<'_, ()>> {
+        match self.recovering.get() {
+            true => None,
+            false => self.gate.hold().await,
+        }
     }
 
     async fn ask(&self, request: &str) -> Result<String, Cause> {
@@ -186,6 +192,46 @@ async fn a_first_step_that_does_not_begin_one_is_told_as_it_is() {
         assert_eq!(requests.rebuild(0, false).await, called, "{reply:?}");
     }
     assert!(known.log.borrow().is_empty());
+}
+
+/// An operation that lost its claim after the first step meets this with its next one.
+#[tokio::test(start_paused = true)]
+async fn a_rebuild_under_way_is_joined() {
+    for (recovering, reply, asked) in [(true, "", 0), (false, "contended\n", 1)] {
+        let one = One::new(2, Ok(reply));
+        one.recovering.set(recovering);
+        let known = Known::new(rows(false, [20, 0], 1));
+        let requests = Requests::new(vec![&one], &known);
+        assert_eq!(requests.rebuild(0, false).await, Called::Begun);
+        known.stored.replace(Some(rows(false, [40, 40], 1)));
+        assert_eq!(requests.rebuild(0, true).await, failed(BLOCKED));
+        known.stored.replace(Some(rows(true, [40, 40], 0)));
+        assert_eq!(requests.rebuild(0, true).await, Called::Done);
+        assert_eq!(one.asked.borrow().len(), asked);
+
+        // Without one, or without the ends of its sources, it is asked for again.
+        assert_eq!(requests.rebuild(0, false).await, Called::Held);
+        let known = Known {
+            heads: Ok(None),
+            ..Known::new(rows(false, [20, 0], 0))
+        };
+        let requests = Requests::new(vec![&one], &known);
+        assert_eq!(requests.rebuild(0, false).await, Called::Held);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_first_step_that_had_no_time_for_more_than_the_reset_has_begun_one() {
+    let known = Known::new(rows(false, [0, 0], 0));
+    for (reply, called) in [
+        ("overrun\n", Called::Begun),
+        ("waiting\n", Called::Begun),
+        ("failed\n", failed(STEP_FAILED)),
+    ] {
+        let one = One::new(2, Ok(reply));
+        let requests = Requests::new(vec![&one], &known);
+        assert_eq!(requests.rebuild(0, false).await, called, "{reply:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

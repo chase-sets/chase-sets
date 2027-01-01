@@ -686,7 +686,8 @@ function run(env) {
     const config = loadConfig();
     return { config, decisions: decisions(config), env, asked };
   } catch (error) {
-    return { refusal: error.message, env, asked };
+    // The native worker repeats no value, which may be a key that stands in the wrong variable.
+    return { refusal: error.message.replace(/, got '.*'\.$/, "."), env, asked };
   } finally {
     process.env = own;
   }

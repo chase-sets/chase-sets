@@ -39,6 +39,9 @@ const POOLER: u16 = 25_061;
 /// Names the deployment. Some parts read it, and what a connection trusts depends on it.
 const DEPLOYED: &str = "DEPLOYMENT_ENVIRONMENT";
 
+const GROUPS_LISTED: &str = "WORKER_NATIVE_PROJECTION_GROUPS";
+const JOBS_LISTED: &str = "WORKER_NATIVE_JOBS";
+
 pub struct Worker<'a> {
     pub settings: &'a Settings,
     /// Its own variables, for what a part reads by the variable's own name.
@@ -328,12 +331,12 @@ impl Worker<'_> {
             let part = group.map(Part::Group).or(multi.map(Part::Multi));
             match part {
                 Some(part) => listed.push(part),
-                None => missing.push(refused(name, "unknown")),
+                None => missing.push(refused(GROUPS_LISTED, "unknown")),
             }
         }
         for name in &self.settings.jobs {
             let Some(job) = JOBS.iter().find(|job| job.name() == name) else {
-                missing.push(refused(name, "unknown"));
+                missing.push(refused(JOBS_LISTED, "unknown"));
                 continue;
             };
             let interval = interval(job.name(), self.settings);

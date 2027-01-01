@@ -167,19 +167,21 @@ impl<B: Board, S: Store, G: Groups> Runners<'_, B, S, G> {
                     Some(backoff(self.pace.poll * FIRST_BACKOFF, failures - 1))
                 }
             };
+            if let Ok(worked) = &worked
+                && *worked != Worked::Nothing
+            {
+                told(held.name, worked);
+            }
             let line = match &worked {
                 Ok(Worked::Nothing) => Completed { processed: 0 },
                 Ok(Worked::Succeeded | Worked::Cancelled) => Completed { processed: 1 },
+                // What a stopping worker gives back is no error of the runner.
+                _ if *stopping.borrow() => return,
                 Ok(Worked::Failed { words, .. }) => Failed { message: words },
                 Err(_) => Failed { message: UNREAD },
             };
             if let Completed { .. } = line {
                 failures = 0;
-            }
-            if let Ok(worked) = &worked
-                && *worked != Worked::Nothing
-            {
-                told(held.name, worked);
             }
             let _ = self.publish(held, status, line).await;
             if let Some(pause) = pause {

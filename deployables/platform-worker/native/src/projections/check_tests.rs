@@ -32,12 +32,15 @@ fn told(held: Vec<Refused>) -> BTreeSet<(String, &'static str)> {
 }
 
 /// What is named whatever the settings say, until it has a native runner.
-const ALWAYS: [(&str, &str); 2] = [
+const ALWAYS: [(&str, &str); 5] = [
     (
         "job:catalog.source-observation-integration-jobs.lane-1",
         "typescript-only",
     ),
     ("ordering.interrupted-order-release", "typescript-only"),
+    ("projection-generation-retention", "typescript-only"),
+    ("projection-ledger-compaction", "typescript-only"),
+    ("waiting-refunds", "typescript-only"),
 ];
 
 fn expected(parts: &[(&str, &'static str)]) -> BTreeSet<(String, &'static str)> {
@@ -73,20 +76,9 @@ fn it_knows_every_job_the_typescript_worker_runs() {
 /// Otherwise a projection without a native group would not be named.
 #[test]
 fn every_projection_of_the_worker_has_a_native_group() {
-    let own = [
-        &chase_sets_discovery_category_runner::REPLAY,
-        &chase_sets_discovery_search_runner::REPLAY,
-        &chase_sets_discovery_saved_list_picker_runner::REPLAY,
-    ];
-    let members = MULTI_GROUPS.iter().flat_map(|group| group.members);
-    let native: BTreeSet<String> = own
-        .into_iter()
-        .chain(GROUPS.iter().map(|group| group.replay))
-        .chain(members.map(|member| member.replay))
-        .map(|replay| format!("{}:{}", replay.target, replay.projection))
-        .collect();
-    let projections = names(&file()["projections"]);
-    let differ: Vec<_> = native.symmetric_difference(&projections).collect();
+    let native: BTreeSet<String> = projections().collect();
+    let expected = names(&file()["projections"]);
+    let differ: Vec<_> = native.symmetric_difference(&expected).collect();
     assert!(differ.is_empty(), "{differ:?}");
 }
 
@@ -115,13 +107,16 @@ fn what_is_not_listed_is_named() {
 fn a_setting_that_only_node_heeds_is_named() {
     let env = with(&[
         ("SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT", Some("3")),
-        ("WORKER_WAKE_DISABLED_PROJECTIONS", Some("ordering:orders")),
+        (
+            "WORKER_WAKE_DISABLED_PROJECTIONS",
+            Some("auth:auth-identity-account-projection"),
+        ),
         ("CHANNEL_LISTING_RECHECK_ENABLED", Some("true")),
     ]);
     let second = PROMOTING.replace("lane-1", "lane-2");
     let found = expected(&[
         (&second, "further-lane"),
-        ("ordering:orders", "ignored-wakes"),
+        ("auth:auth-identity-account-projection", "ignored-wakes"),
         ("channels.listing-recheck", "typescript-only"),
     ]);
     assert_eq!(told(of_worker(&env, held)), found);
@@ -129,12 +124,34 @@ fn a_setting_that_only_node_heeds_is_named() {
 
 /// The value may be a key that was put into the wrong variable.
 #[tokio::test]
-async fn a_refused_setting_is_told_without_its_value() {
-    let env = with(&[("EBAY_LISTING_COMPARISON_ENABLED", Some("a secret"))]);
+async fn no_variable_is_told_with_its_value() {
+    let secret = "sk:a-secret";
+    let told = async |variable: &str| {
+        let env = with(&[(variable, Some(secret))]);
+        let lines = check(&|name| env.get(name).cloned()).await;
+        assert!(!lines.iter().any(|line| line.contains(secret)), "{lines:?}");
+        lines
+    };
+    for variable in [
+        "EBAY_LISTING_COMPARISON_ENABLED",
+        "CUSTOMER_FEEDBACK_ATTENTION_TEAM_RECIPIENT_USER_IDS",
+    ] {
+        let lines = told(variable).await;
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with(&format!("settings: {variable} ")));
+    }
+    for variable in ["WORKER_NATIVE_PROJECTION_GROUPS", "WORKER_NATIVE_JOBS"] {
+        assert!(
+            told(variable)
+                .await
+                .contains(&format!("{variable}: unknown"))
+        );
+    }
+    told("WORKER_WAKE_DISABLED_PROJECTIONS").await;
+    let env = with(&[("WORKER_WAKE_DISABLED_PROJECTIONS", Some("a-secret"))]);
     let lines = check(&|name| env.get(name).cloned()).await;
-    assert_eq!(lines.len(), 1);
-    assert!(lines[0].starts_with("settings: EBAY_LISTING_COMPARISON_ENABLED"));
-    assert!(!lines[0].contains("a secret"));
+    assert!(lines[0].starts_with("settings: WORKER_WAKE_DISABLED_PROJECTIONS "));
+    assert!(!lines[0].contains("a-secret"));
 }
 
 /// Without its pictures' program the host is refused, and then no database is asked.
@@ -150,6 +167,6 @@ async fn a_host_that_cannot_start_asks_no_database() {
 async fn a_database_that_does_not_answer_is_named() {
     let databases = [("auth", true), ("orders", false), ("pricing", true)];
     let databases = databases.map(|(name, answers)| (name, Fake::answering(answers)));
-    let found = told(unreached(databases.into_iter()).await);
+    let found = told(unreached("database", databases.into_iter()).await);
     assert_eq!(found, [("database orders".to_owned(), "connect")].into());
 }
