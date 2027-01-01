@@ -683,7 +683,7 @@ mod tests {
                 assert_eq!(ran.told, Told::refusal(words));
                 assert_eq!(
                     (ran.outcome, ran.reason.as_deref(), ran.is_known),
-                    (Outcome::Failed, Some(reason), is_told)
+                    (Outcome::Failed, Some(reason), is_known)
                 );
             }
         }
