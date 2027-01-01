@@ -147,7 +147,7 @@ pure rules with answers taken from the incumbent.
 
 Cutover needs the three databases' bindings and the grants above. A pass holds one export
 at a time as the text the database sends, and reads each row from it when the row is
-needed; it stores them 1,000 to a statement, in one transaction. MEMORY A slower database
+needed; it stores them 1,000 to a statement, in one transaction. A slower database
 needs more passes for it: Inventory keeps the rows a pass staged, and its check begins once
 all are there. The statement that queues its check is a single one and has 15 seconds. A store that is
 named with `snapshots.<connection>:record-unavailable` in pass after pass needs the job
