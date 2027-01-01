@@ -253,11 +253,13 @@ describe("the platform API's native host in its pod", () => {
       "notifications",
       "operator-session",
       "ordering",
+      "payments",
       "platform-control",
       "platform-operations",
       "policy-console",
       "pricing",
       "public-presence",
+      "settlement",
     ];
     const others = Object.keys(nativeApiContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);

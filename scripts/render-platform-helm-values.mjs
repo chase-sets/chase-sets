@@ -789,8 +789,6 @@ export const nativeApiStagingExcept = [
   // Keeps stock for a checkout. It stays with the TypeScript API for now; extending and releasing it are native.
   "POST /api/inventory/checkout-reservations",
   "checkout:writes",
-  "payments:writes",
-  "settlement:writes",
 ];
 
 // Those production's host answers. Every write a context has or gains stays with the TypeScript API. Taking
