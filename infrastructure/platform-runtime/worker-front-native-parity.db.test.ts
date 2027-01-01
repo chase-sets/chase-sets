@@ -1,25 +1,24 @@
-import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { once } from "node:events";
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
-import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   closeMultiContextTestPools,
   createMultiContextTestPools,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { expect, it } from "vitest";
 import { createPostgresPlatformControlPlane, platformControlPlaneSchemaSql } from "./control-plane";
 import { durableJobSchemaSql } from "./durable-job-store";
 import { createPostgresDurableJobWorkUnitStore, durableJobWorkUnitSchemaSql } from "./durable-job-work-units";
+import {
+  createSchemaRoles,
+  parityFixture,
+  schemaPool,
+  withNativeProgram,
+  type NativeProgram,
+  type ParityFixture,
+} from "./native-program-parity.test-support";
 import { attributeProjectionHotLag } from "./projection-hot-lag-evidence";
 import { createPostgresWorkSignalStore } from "./work-signal-store";
 
-const name = "worker_front_parity";
 /** Each role has the schema of its name. */
 const roles = ["front_control", "front_work"] as const;
 /** In the order in which the TypeScript worker tells them. */
@@ -50,74 +49,8 @@ const said = {
 };
 const heartbeat = { consumedEventTypes: ["legacy.event", "new.event"], loopState: "running", share: 0.1 };
 
-function configuration() {
-  const url = process.env.WORKER_FRONT_URL,
-    marker = process.env.WORKER_FRONT_MARKER,
-    binary = process.env.WORKER_FRONT_BINARY,
-    // Staging runs PostgreSQL 18 and production 16; the fixture asserts the one it is given.
-    major = process.env.WORKER_FRONT_PG_MAJOR ?? "18";
-  if ([url, marker, binary].every((value) => value === undefined)) return undefined;
-  const at =
-    url && /^postgresql:\/\/worker_front_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/worker_front_parity$/u.test(url)
-      ? URL.parse(url)
-      : null;
-  if (
-    !at ||
-    at.port === "5432" ||
-    !marker ||
-    !/^[a-f0-9]{64}$/u.test(marker) ||
-    !binary ||
-    !["16", "18"].includes(major) ||
-    !isAbsolute(binary) ||
-    /^[/\\]{2}/u.test(binary)
-  )
-    throw new Error("invalid worker front fixture");
-  return { url: at, marker, binary, major: Number(major) };
-}
-
-function schemaPool(raw: PgTransactionalPool, schema: (typeof roles)[number]): PgTransactionalPool {
-  const connect = async () => {
-    const client = await raw.connect();
-    try {
-      await client.query("SELECT set_config('search_path', $1, false)", [schema + ", pg_catalog"]);
-      return client;
-    } catch (error) {
-      client.release(error);
-      throw error;
-    }
-  };
-  return {
-    connect,
-    async query<Row>(sql: string, values?: readonly unknown[]) {
-      const client = await connect();
-      try {
-        return await client.query<Row>(sql, values);
-      } finally {
-        client.release();
-      }
-    },
-  };
-}
-
-async function setup(raw: PgTransactionalPool, marker: string, major: number) {
-  const passwords = roles.map(() => randomBytes(32).toString("hex"));
-  await withPgTransaction(raw, async (db) => {
-    const { rows } = await db.query(
-      `SELECT current_database()=$1 AND current_user=current_database() AND session_user=current_user AND d.datdba=r.oid AND r.rolsuper
-        AND shobj_description(d.oid,'pg_database')=$2 AND current_setting('server_version_num')::int / 10000=$4
-        AND NOT EXISTS (SELECT FROM pg_roles WHERE rolname=ANY($3::text[]))
-        AND NOT EXISTS (SELECT FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public','information_schema')) AS fresh
-        FROM pg_database d JOIN pg_roles r ON r.rolname=current_user WHERE d.datname=current_database()`,
-      [name, "worker-front-parity:" + marker, roles, major],
-    );
-    expect(rows).toEqual([{ fresh: true }]);
-    for (const [i, role] of roles.entries()) {
-      await db.query(`CREATE SCHEMA ${role}`);
-      await db.query(`CREATE ROLE ${role} LOGIN PASSWORD '${passwords[i]}'`);
-      await db.query(`ALTER ROLE ${role} IN DATABASE ${name} SET search_path TO ${role},pg_catalog`);
-      await db.query(`GRANT USAGE ON SCHEMA ${role} TO ${role}`);
-    }
-  });
+async function setup(raw: PgTransactionalPool, fixture: ParityFixture) {
+  const passwords = await createSchemaRoles(raw, fixture, roles);
   const control = schemaPool(raw, "front_control");
   const work = schemaPool(raw, "front_work");
   await control.query(platformControlPlaneSchemaSql);
@@ -224,91 +157,45 @@ function atOneMoment(evidence: Record<string, unknown>) {
   ) as unknown;
 }
 
-/** The file the managed client trusts under RUNNER_TEMP in CI mode. */
-const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
+type Front = Readonly<{
+  ask: (path: string) => Promise<Response>;
+  /** Gives it one step and waits until it has said so. */
+  step: (step: "reached" | "stop" | "drained") => Promise<void>;
+  said: NativeProgram["next"];
+  ended: NativeProgram["ended"];
+}>;
 
-async function withFront(
-  config: NonNullable<ReturnType<typeof configuration>>,
-  passwords: readonly string[],
-  work: (front: {
-    ask: (path: string) => Promise<Response>;
-    /** Gives it one step and waits until it has said so. */
-    step: (step: "reached" | "stop" | "drained") => Promise<void>;
-    said: () => Promise<Record<string, unknown>>;
-    ended: Promise<unknown>;
-  }) => Promise<void>,
-) {
-  const dir = await mkdtemp(join(tmpdir(), "worker-front-"));
-  try {
-    const cert = await createCertificates(dir);
-    await copyFile(cert.caA, fixtureCaPath(dir));
-    const proxy = await startTlsProxy(cert.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
-    const [control, units] = roles.map((role, i) => {
-      const at = new URL(config.url);
-      at.username = role;
-      at.password = passwords[i]!;
-      at.hostname = "localhost";
-      at.port = String(proxy.port);
-      at.search = new URLSearchParams({
-        sslmode: "verify-full",
-        uselibpqcompat: "true",
-        sslrootcert: fixtureCaPath(dir),
-      }).toString();
-      return at.href;
+const withFront = (fixture: ParityFixture, passwords: readonly string[], work: (front: Front) => Promise<void>) =>
+  withNativeProgram(fixture, roles, passwords, async ({ tell, next, ended }, [control, units]) => {
+    tell(
+      JSON.stringify({
+        control,
+        work: units,
+        workerId: "native",
+        workerKind: said.workerKind,
+        status: said,
+        heartbeat,
+      }),
+    );
+    const { port } = await next();
+    await work({
+      ask: (path) => fetch(`http://127.0.0.1:${String(port)}${path}`),
+      step: async (step) => {
+        tell(step);
+        expect(await next()).toEqual({ did: step });
+      },
+      said: next,
+      ended,
     });
-    const front = spawn(config.binary, [], {
-      env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
-      stdio: ["pipe", "pipe", "ignore"],
-      timeout: 60_000,
-      windowsHide: true,
-    });
-    try {
-      const ended = once(front, "close");
-      const lines = createInterface({ input: front.stdout })[Symbol.asyncIterator]();
-      const next = async () => {
-        const line = await lines.next();
-        if (line.done) throw new Error("the front ended without a word");
-        return JSON.parse(line.value) as Record<string, unknown>;
-      };
-      const tell = (line: string) => void front.stdin.write(line + "\n");
-      front.stdin.on("error", () => front.kill());
-      tell(
-        JSON.stringify({
-          control,
-          work: units,
-          workerId: "native",
-          workerKind: said.workerKind,
-          status: said,
-          heartbeat,
-        }),
-      );
-      const { port } = await next();
-      await work({
-        ask: (path) => fetch(`http://127.0.0.1:${String(port)}${path}`),
-        step: async (step) => {
-          tell(step);
-          expect(await next()).toEqual({ did: step });
-        },
-        said: next,
-        ended,
-      });
-    } finally {
-      front.kill("SIGKILL");
-      await proxy.close();
-    }
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
-
-const config = configuration();
+  });
+const config = parityFixture("WORKER_FRONT", "worker_front_parity");
 it.skipIf(!config)(
   "shows what the TypeScript worker shows of the same databases, and stops as it does",
   async () => {
     if (!config) throw new Error("missing worker front fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
     try {
-      const { control, work, passwords } = await setup(pools.admin, config.marker, config.major);
+      const { control, work, passwords } = await setup(pools.admin, config);
       await fill(control, work);
       const typescript = incumbent(control, work);
       const rowOf = async (worker: string) => {

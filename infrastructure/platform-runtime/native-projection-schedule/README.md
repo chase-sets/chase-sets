@@ -72,3 +72,12 @@ The opt-in `deployables/platform-worker/__tests__/native-projection-schedule.db.
 3. `NATIVE_SCHEDULE_BINARY`: the absolute path of the host binary, `discovery-projections`.
 4. `NATIVE_SCHEDULE_PG_MAJOR`: `18` (default) or `16`.
 5. `NATIVE_SCHEDULE_TURNS`: the `WORKER_NATIVE_TURNS` of the first worker, `one` (default) or `small`. With `small` both groups must have been written at the same moment, and with `one` never.
+
+## Operations Beside TypeScript
+
+The opt-in `infrastructure/platform-runtime/projection-operations-native-parity.db.test.ts` asks the example `operations_parity` and the functions of `control-plane.ts` the same things of two equal databases and holds every answer, row, event and notice against each other. Then both work in one database: they ask for one request at the same moment, and each takes over a rebuild that the other left in the middle or gave back. Set:
+
+1. `PROJECTION_OPERATIONS_URL`: a fresh, disposable PostgreSQL 16 or 18 cluster on 127.0.0.1 and not on port 5432, whose superuser and database are both named `projection_operations_parity`, with a password of 64 hexadecimal digits.
+2. `PROJECTION_OPERATIONS_MARKER`: 64 hexadecimal digits, which the database's comment repeats as `projection-operations-parity:<marker>`.
+3. `PROJECTION_OPERATIONS_BINARY`: the absolute path of the example's binary.
+4. `PROJECTION_OPERATIONS_PG_MAJOR`: `18` (default) or `16`.
