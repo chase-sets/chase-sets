@@ -29,6 +29,11 @@ const graderValues: Readonly<Record<string, string>> = {
   [gradingCompany.optionIds.sgc]: "275016",
   [gradingCompany.optionIds.tag]: "2750115",
   [gradingCompany.optionIds.ace]: "2750119",
+  [gradingCompany.optionIds.rcg]: "2750117",
+  [gradingCompany.optionIds.bccg]: "275011",
+  // eBay has no name for these, only "Other".
+  [gradingCompany.optionIds.ags]: "2750123",
+  [gradingCompany.optionIds.fcg]: "2750123",
 };
 const gradeAwarded = "27502";
 export const ebayCertificateDescriptor = "27503";
@@ -46,6 +51,27 @@ const gradeValues: Readonly<Record<string, string>> = {
   [grade.optionIds.good3]: "2750214",
   [grade.optionIds.good2]: "2750216",
   [grade.optionIds.poor1]: "2750218",
+  [grade.optionIds.crownJewel10]: "275020",
+  [grade.optionIds.legendary10]: "275020",
+  [grade.optionIds.number10]: "275020",
+  [grade.optionIds.number95]: "275021",
+  [grade.optionIds.number9]: "275022",
+  [grade.optionIds.number85]: "275023",
+  [grade.optionIds.number8]: "275024",
+  [grade.optionIds.number75]: "275025",
+  [grade.optionIds.number7]: "275026",
+  [grade.optionIds.number65]: "275027",
+  [grade.optionIds.number6]: "275028",
+  [grade.optionIds.number55]: "275029",
+  [grade.optionIds.number5]: "2750210",
+  [grade.optionIds.number45]: "2750211",
+  [grade.optionIds.number4]: "2750212",
+  [grade.optionIds.number35]: "2750213",
+  [grade.optionIds.number3]: "2750214",
+  [grade.optionIds.number25]: "2750215",
+  [grade.optionIds.number2]: "2750216",
+  [grade.optionIds.number15]: "2750217",
+  [grade.optionIds.number1]: "2750218",
 };
 
 // The eBay condition of a product with these options. A product without a

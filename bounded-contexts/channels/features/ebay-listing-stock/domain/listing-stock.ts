@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
+import { catalogSeedIds, gradesAwardedBy } from "@chase-sets/catalog-seed/ids";
 import {
   ebayCertificate,
   ebayCondition,
@@ -28,6 +28,10 @@ const companies: readonly (readonly [optionId: string, label: string])[] = [
   [gradingCompany.optionIds.sgc, "SGC"],
   [gradingCompany.optionIds.ace, "ACE"],
   [gradingCompany.optionIds.tag, "TAG"],
+  [gradingCompany.optionIds.rcg, "RCG"],
+  [gradingCompany.optionIds.bccg, "BCCG"],
+  [gradingCompany.optionIds.ags, "AGS"],
+  [gradingCompany.optionIds.fcg, "FCG"],
 ];
 const grades: readonly (readonly [optionId: string, label: string])[] = [
   [grade.optionIds.gemMint10, "Gem Mint 10"],
@@ -43,7 +47,35 @@ const grades: readonly (readonly [optionId: string, label: string])[] = [
   [grade.optionIds.good3, "Good 3"],
   [grade.optionIds.good2, "Good 2"],
   [grade.optionIds.poor1, "Poor 1"],
+  [grade.optionIds.number10, "10"],
+  [grade.optionIds.crownJewel10, "Crown Jewel 10"],
+  [grade.optionIds.legendary10, "Legendary 10"],
+  [grade.optionIds.number95, "9.5"],
+  [grade.optionIds.number9, "9"],
+  [grade.optionIds.number85, "8.5"],
+  [grade.optionIds.number8, "8"],
+  [grade.optionIds.number75, "7.5"],
+  [grade.optionIds.number7, "7"],
+  [grade.optionIds.number65, "6.5"],
+  [grade.optionIds.number6, "6"],
+  [grade.optionIds.number55, "5.5"],
+  [grade.optionIds.number5, "5"],
+  [grade.optionIds.number45, "4.5"],
+  [grade.optionIds.number4, "4"],
+  [grade.optionIds.number35, "3.5"],
+  [grade.optionIds.number3, "3"],
+  [grade.optionIds.number25, "2.5"],
+  [grade.optionIds.number2, "2"],
+  [grade.optionIds.number15, "1.5"],
+  [grade.optionIds.number1, "1"],
 ];
+// eBay calls these only "Other", which can be any company, so the listing's title has to name them. A title often
+// has the grade right behind the name, as in "AGS10".
+const named = (names: string) => new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${names})(?!\p{L})`, "iu");
+const titleNames: ReadonlyMap<string, RegExp> = new Map([
+  [gradingCompany.optionIds.ags, named("AGS|Automated Grading Systems")],
+  [gradingCompany.optionIds.fcg, named("FCG|Forensic Card Grading")],
+]);
 
 export type SlabOption = Readonly<{ dimensionId: string; optionId: string }>;
 export type SlabGrade = Readonly<{ optionId: string; label: string }>;
@@ -56,16 +88,26 @@ export const slabOptions = (companyId: string, gradeId: string): readonly SlabOp
 
 type Slab = { companyId: string; company: string; grades: SlabGrade[] };
 /** eBay's words for a slab, back to the company and grades they can mean. One value can stand for two grades. */
-const slabs = new Map<string, Slab>();
+const slabs = new Map<string, Slab[]>();
 for (const [companyId, company] of companies)
   for (const [optionId, label] of grades) {
+    if (!gradesAwardedBy(companyId)?.has(optionId)) continue;
     const condition = ebayCondition(slabOptions(companyId, optionId), true);
     if (!condition) continue;
     const key = ebayConditionKey(condition);
-    const known = slabs.get(key) ?? { companyId, company, grades: [] };
-    known.grades.push({ optionId, label });
-    slabs.set(key, known);
+    const same = slabs.get(key) ?? [];
+    const known = same.find((slab) => slab.companyId === companyId);
+    if (known) known.grades.push({ optionId, label });
+    else slabs.set(key, [...same, { companyId, company, grades: [{ optionId, label }] }]);
   }
+
+/** The one company a listing's slab can be from, or nothing when eBay and the title leave it open. */
+function slabOf(title: string | null, condition: string | null): Slab | undefined {
+  const fits = (slabs.get(condition ?? "") ?? []).filter(
+    ({ companyId }) => titleNames.get(companyId)?.test(title ?? "") ?? true,
+  );
+  return fits.length === 1 ? fits[0] : undefined;
+}
 
 /** A live listing of one graded card, which can become one inventory item. */
 export type StockChoice = Readonly<{
@@ -131,12 +173,12 @@ export function judgeStockListings(
     const certificate = identifyingCertificate(item?.certificate ?? null);
     return certificate && item!.graded === "complete" ? { certificate, item: item! } : null;
   };
-  const identity = (certificate: string, condition: string | null) =>
-    JSON.stringify([slabs.get(condition ?? "")?.company, certificate]);
+  const identity = (title: string | null, { certificate, item }: NonNullable<ReturnType<typeof slab>>) =>
+    JSON.stringify([slabOf(title, item.condition)?.company, certificate]);
   for (const listing of listings) {
     const found = slab(listing);
     if (!found) continue;
-    const key = identity(found.certificate, found.item.condition);
+    const key = identity(listing.title, found);
     copies.set(key, (copies.get(key) ?? 0) + 1);
   }
   const choices: StockChoice[] = [];
@@ -144,7 +186,7 @@ export function judgeStockListings(
   for (const listing of listings) {
     const { listingId, title } = listing;
     const found = slab(listing);
-    const known = found && slabs.get(found.item.condition ?? "");
+    const known = found && slabOf(title, found.item.condition);
     const reason: StockSkip | null =
       listing.format !== "FIXED_PRICE"
         ? "format"
@@ -164,7 +206,7 @@ export function judgeStockListings(
                       ? "quantity"
                       : !sellable(found.item.priceUsd)
                         ? "price"
-                        : copies.get(identity(found.certificate, found.item.condition)) !== 1
+                        : copies.get(identity(title, found)) !== 1
                           ? "duplicate"
                           : null;
     if (reason) skipped.push({ reason, title });

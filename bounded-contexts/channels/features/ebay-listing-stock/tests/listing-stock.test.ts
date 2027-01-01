@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
+import { catalogSeedIds, gradesAwardedBy } from "@chase-sets/catalog-seed/ids";
 import { ebayCondition, ebayConditionKey } from "../../ebay-connection/domain/condition";
 import type { EbayLegacyItem, EbayLegacyListing } from "../../ebay-connection/domain/legacy-listings";
 import { judgeStockListings, parseStockCommand, slabIdentity, slabOptions } from "../domain/listing-stock";
@@ -62,13 +62,57 @@ describe("which eBay listings can become inventory", () => {
     });
   });
 
-  it("knows every grading company and grade the catalog has", () => {
-    for (const company of Object.keys(gradingCompany.optionIds) as (keyof typeof gradingCompany.optionIds)[])
+  it("knows every grading company and the grades it awards", () => {
+    for (const company of Object.keys(gradingCompany.optionIds) as (keyof typeof gradingCompany.optionIds)[]) {
+      const awarded = gradesAwardedBy(gradingCompany.optionIds[company])!;
       for (const value of Object.keys(grade.optionIds) as (keyof typeof grade.optionIds)[]) {
-        const [choice] = judge([listing({}, { condition: slab(company, value) })]).choices;
+        if (!awarded.has(grade.optionIds[value])) continue;
+        const title = `Dragonite ${company.toUpperCase()}`;
+        const [choice] = judge([listing({ title }, { condition: slab(company, value) })]).choices;
         expect(choice).toMatchObject({ companyId: gradingCompany.optionIds[company] });
         expect(choice!.grades.map(({ optionId }) => optionId)).toContain(grade.optionIds[value]);
+        expect(choice!.grades.every(({ optionId }) => awarded.has(optionId))).toBe(true);
       }
+    }
+  });
+
+  it("keeps BCCG apart from BGS, and gives its grades no words of another scale", () => {
+    const [bccg] = judge([listing({}, { condition: slab("bccg", "number9") })]).choices;
+    expect(bccg).toMatchObject({
+      companyId: gradingCompany.optionIds.bccg,
+      company: "BCCG",
+      grades: [{ optionId: grade.optionIds.number9, label: "9" }],
+    });
+    const [bgs] = judge([listing({}, { condition: slab("bgs", "mint9") })]).choices;
+    expect(bgs).toMatchObject({ company: "BGS", grades: [{ label: "Mint 9" }] });
+  });
+
+  it("asks which of RCG's two 10s it is", () => {
+    const [choice] = judge([listing({}, { condition: slab("rcg", "number10") })]).choices;
+    expect(choice).toMatchObject({ company: "RCG", grades: [{ label: "10" }, { label: "Crown Jewel 10" }] });
+  });
+
+  // eBay files these companies under "Other".
+  const other = { condition: slab("ags", "number9") };
+  it.each([
+    ["Dragonite AGS 9", "AGS"],
+    ["Dragonite ags9 holo", "AGS"],
+    ["Dragonite Forensic Card Grading 9", "FCG"],
+    ["FCG-9 Dragonite", "FCG"],
+  ])("takes the company eBay has no name for from the title %s", (title, company) => {
+    expect(judge([listing({ title }, other)]).choices).toMatchObject([{ company, grades: [{ label: "9" }] }]);
+  });
+  it.each([["Dragonite 9"], ["Dragonite bags 9"], ["Dragonite AGS FCG 9"], ["Dragonite AGSX 9"], [null]])(
+    "adds nothing when the title %s doesn't say which company it is",
+    (title) => {
+      expect(judge([listing({ title }, other)])).toMatchObject({ choices: [], skipped: [{ reason: "grading" }] });
+    },
+  );
+  it("tells two companies' slabs with one number apart by their titles", () => {
+    const titled = (listingId: string, title: string) => listing({ listingId, title }, other);
+    const list = judge([titled("1", "AGS 9"), titled("2", "FCG 9"), titled("3", "FCG 9 again")]);
+    expect(list.choices.map(({ listingId }) => listingId)).toEqual(["1"]);
+    expect(list.skipped).toMatchObject([{ reason: "duplicate", count: 2 }]);
   });
 
   it.each([
