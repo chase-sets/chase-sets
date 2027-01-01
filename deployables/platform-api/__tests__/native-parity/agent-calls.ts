@@ -24,6 +24,7 @@ import { items } from "./discovery-fixtures";
 import { searched } from "./discovery-search-fixtures";
 import { whenAsked } from "./discovery-shopping";
 import { feeds as shopping } from "./discovery-shopping-fixtures";
+import { agentsHost } from "./hosts";
 import { taken, until } from "./streams";
 
 type Headers = Readonly<Record<string, string>>;
@@ -61,7 +62,7 @@ const pikachu = slugOf(searched.pikachu);
 /** Over TLS behind a proxy, as every deployed host is asked, and by one address. */
 const secure: Headers = {
   "x-forwarded-proto": "https",
-  "x-forwarded-host": "shop.example",
+  "x-forwarded-host": agentsHost,
   "x-forwarded-for": "203.0.113.7, 10.0.0.1",
 };
 export const say = (method: string, params: unknown, headers: Headers = {}): Ask => ({

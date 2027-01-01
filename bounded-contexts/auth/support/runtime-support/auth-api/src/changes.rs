@@ -97,12 +97,16 @@ pub enum Ended {
     Refused(Refused),
     /// Somebody else was first, or others still hold grants that rest on it.
     Conflict(String),
+    /// Its end was asked for and nobody answered, so it may be stored. Said in the words of a conflict.
+    Unconfirmed(String),
     /// What it rests on was ended by the first proof of an address or a number: `SignInEndedError`.
     Over,
     /// Their own sign-in ended before the change they asked for was made: `SessionEndedError`.
     SignedOut,
     /// Not somebody who may use the page they signed in for: `AdminWorkspaceEligibilityError`.
     NotEligible,
+    /// Nothing says that the sign-in began. No writer of Auth leaves one like that.
+    NotBegun,
     Failed(Failed),
 }
 
@@ -130,6 +134,9 @@ impl Ended {
             Self::Conflict(why) => {
                 return Ok(Answer::error(StatusCode::CONFLICT, "conflict", &why));
             }
+            Self::Unconfirmed(why) => {
+                return Ok(Answer::error(StatusCode::CONFLICT, "conflict", &why).unconfirmed());
+            }
             Self::Over => return Ok(over()),
             Self::SignedOut => (
                 StatusCode::UNAUTHORIZED,
@@ -137,6 +144,7 @@ impl Ended {
                 SIGNED_OUT,
             ),
             Self::NotEligible => return Ok(choosing::denied()),
+            Self::NotBegun => return Err(Failed("a sign-in that never began".into())),
             Self::Failed(failed) => return Err(failed),
         };
         Ok(Answer::error(status, code, message))
@@ -175,6 +183,7 @@ impl From<Failure> for Ended {
     fn from(failure: Failure) -> Self {
         match failure {
             Failure::Db(error) => error.into(),
+            Failure::TimedOut(Step::Commit) => Self::Unconfirmed(failure.to_string()),
             failure => Self::Conflict(failure.to_string()),
         }
     }
@@ -238,7 +247,7 @@ impl State {
     /// `decideSession`. None when it is as asked already.
     fn decide(&self, command: Command<'_>) -> Result<Option<NewEvent>, Ended> {
         if !self.is_started {
-            return Err(Failed("a sign-in that never began".into()).into());
+            return Err(Ended::NotBegun);
         }
         if command == Command::Revoke && self.status == "revoked" {
             return Ok(None);
@@ -765,7 +774,7 @@ mod tests {
         assert!(State::of(&[stored("auth.session.moved", json!({}))]).is_err());
         let none = State::of(&[]).unwrap();
         for command in [Command::Revoke, Command::Switch(&Value::Null)] {
-            assert!(matches!(none.decide(command), Err(Ended::Failed(_))));
+            assert!(matches!(none.decide(command), Err(Ended::NotBegun)));
         }
     }
 
@@ -805,6 +814,7 @@ mod tests {
             assert_eq!(told.body["error"]["code"], code);
         }
         for ended in [
+            Ended::NotBegun,
             Ended::from(DbError::Lost),
             StoreError::History.into(),
             Failure::Db(DbError::Lost).into(),

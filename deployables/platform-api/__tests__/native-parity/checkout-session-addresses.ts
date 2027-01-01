@@ -33,16 +33,16 @@ const keep = { addressVerificationDecision: "keep-original" } as const;
 const send = (bench: Bench, n: number, body: unknown = good, caller: CallerName = "checkout guest") =>
   post(bench, route(n), body, caller);
 
-const says = ({ carriers }: Bench, script: Script = {}) => {
+export const says = ({ carriers }: Bench, script: Script = {}) => {
   for (const side of sides) carriers![side].says(script);
 };
-const delivery = (success: boolean, ...messages: string[]) => ({
+export const delivery = (success: boolean, ...messages: string[]) => ({
   verifications: { delivery: { success, errors: messages.map((message) => ({ code: "E.ADDRESS", message })) } },
 });
-const corrected: Script = { address: { more: { zip: "62701-1234", street2: "APT 4", ...delivery(true) } } };
+export const corrected: Script = { address: { more: { zip: "62701-1234", street2: "APT 4", ...delivery(true) } } };
 
 /** Holds that both sides asked the carrier the same, and so often. */
-function asked({ carriers, compare }: Bench, name: string, often: number) {
+export function asked({ carriers, compare }: Bench, name: string, often: number) {
   const [typescript, native] = sides.map((side) => carriers![side].asked());
   const is = JSON.stringify(native) === JSON.stringify(typescript);
   const right = is && native!.length === often;
