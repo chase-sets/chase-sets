@@ -2977,15 +2977,81 @@ describe("durable union cleanup", () => {
     },
   );
 
-  it("takes out the whole line when the cart has no more copies than were ordered", async () => {
-    const h = await unionCleanupHarness({ secondQuantity: 3 });
-    const partly = h.ids[1]!;
+  /** The orders are recorded, and the cart cleanup was interrupted before it changed anything. */
+  async function interruptedCleanup(secondQuantity: number, ordered: number) {
+    const h = await unionCleanupHarness({ secondQuantity });
+    const second = h.ids[1]!;
+    await h.runtime().commandHandler({
+      streamId: `checkout.session-${h.params.sessionId}`,
+      context,
+      command: {
+        type: "RecordOrdersCreated",
+        orderIds: ["ord_union" as never],
+        orderedLines: [...whole(h.ids[0]!), { lineKey: second, quantity: ordered }],
+        recordedAt: new Date().toISOString(),
+      },
+    });
+    const linesOf = async (owner: string) =>
+      (await h.cartState(owner)).lines.map(({ lineId, quantity }) => [lineId, quantity]);
+    return { h, second, linesOf };
+  }
+
+  it.each([
+    ["adds a copy", 3, 1],
+    ["takes one off", 1, 0],
+  ])("takes out only the ordered copies when the buyer %s before the cleanup resumes", async (_, now, left) => {
+    const { h, second, linesOf } = await interruptedCleanup(2, 2);
     await cartAttemptDriver(h.cart).setLineQuantity(
-      { accountId: h.anonymous as never, lineId: partly, quantity: 2 },
+      { accountId: h.anonymous as never, lineId: second, quantity: now },
       context,
     );
-    await h.runtime().recordOrdersCreated({ ...h.record, orderedLines: [{ lineKey: partly, quantity: 2 }] }, context);
-    expect((await h.cartState(h.anonymous)).lines.map(({ lineId }) => lineId)).toEqual([h.ids[0]]);
+    await h.runtime().resumeOrderCartCleanup(h.params, context);
+    await h.runtime().resumeOrderCartCleanup(h.params, context);
+    expect(await linesOf(h.anonymous)).toEqual(left ? [[second, left]] : []);
+  });
+
+  it.each(["before a cleanup write", "after a cleanup that overtook it"] as const)(
+    "takes the ordered copies out once when the cart moves into the account %s",
+    async (moment) => {
+      const { h, second, linesOf } = await interruptedCleanup(3, 2);
+      const move = () => h.cart.mergeCartIntoAccount({ sourceOwnerId: h.anonymous, targetAccountId: h.buyer }, context);
+      const cleanUp = () => h.runtime().resumeOrderCartCleanup(h.params, context);
+      const original = h.eventStore.appendToStreams!.bind(h.eventStore);
+      let met = false;
+      const spy = vi.spyOn(h.eventStore, "appendToStreams").mockImplementation(async (inputs) => {
+        if (!met) {
+          met = true;
+          await (moment === "before a cleanup write" ? move() : cleanUp());
+        }
+        return original(inputs);
+      });
+      await (moment === "before a cleanup write" ? cleanUp() : move());
+      spy.mockRestore();
+      expect(met).toBe(true);
+      expect(await linesOf(h.anonymous)).toEqual([]);
+      expect(await linesOf(h.buyer)).toEqual([[second, 1]]);
+      expect((await h.state()).orderCartCleanup?.status).toBe("complete");
+    },
+  );
+
+  it("finishes on a later try after the cart kept changing under an earlier one", async () => {
+    const { h, second, linesOf } = await interruptedCleanup(3, 2);
+    const original = h.eventStore.appendToStreams!.bind(h.eventStore);
+    const changed = Object.assign(new Error("changed"), { code: "concurrency_conflict" });
+    const spy = vi
+      .spyOn(h.eventStore, "appendToStreams")
+      .mockImplementation(async (inputs) =>
+        inputs.some(({ streamId }) => streamId.startsWith("checkout.cart-"))
+          ? Promise.reject(changed)
+          : original(inputs),
+      );
+    for (let press = 0; press < 2; press += 1)
+      await expect(h.runtime().resumeOrderCartCleanup(h.params, context)).rejects.toBeInstanceOf(OrderCartCleanupError);
+    spy.mockRestore();
+    await h.runtime().resumeOrderCartCleanup(h.params, context);
+    await h.runtime().resumeOrderCartCleanup(h.params, context);
+    expect(await linesOf(h.anonymous)).toEqual([[second, 1]]);
+    expect((await h.state()).orderCartCleanup?.status).toBe("complete");
   });
 
   it.each([
@@ -2995,10 +3061,6 @@ describe("durable union cleanup", () => {
     ["remove-1", true],
     ["remove-2", false],
     ["remove-2", true],
-    ["remove-3", false],
-    ["remove-3", true],
-    ["remove-4", false],
-    ["remove-4", true],
     ["complete", false],
     ["complete", true],
   ] as const)("union cleanup crash resume %s append-before-throw=%s", async (boundary, committed) => {
@@ -3266,7 +3328,7 @@ describe("union cleanup concurrent cart writes", () => {
     const contended: Awaited<ReturnType<typeof executeCartAttempt>>[] = [];
     const attempts = vi.spyOn(h.realCart, "executeCartAttempt").mockImplementation(async (request, attemptContext) => {
       const answer = await executeCartAttempt(request, attemptContext);
-      if (request.ownerKey === h.anonymous && request.target === h.ids[0]) contended.push(answer);
+      if (request.ownerKey === h.buyer && request.target === h.ids[0]) contended.push(answer);
       return answer;
     });
     const results = await Promise.allSettled([

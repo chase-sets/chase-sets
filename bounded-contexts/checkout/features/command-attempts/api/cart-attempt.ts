@@ -65,8 +65,12 @@ export type CheckoutCartLineCommandInput =
       selectedListingSnapshot?: CheckoutSelectedListingSnapshotInput | null;
       availabilityState?: "available" | "unavailable" | "changed" | "waiting-for-supply";
     }>
-  /** Takes `quantity` copies out of the line, or the whole line when it has no more, or when none is named. */
-  | Readonly<{ type: "remove"; lineId: CartLineId; quantity?: number }>
+  /**
+   * Takes `quantity` copies out of the line, or the whole line when it has no more, or when none is named. Checkout's own
+   * cleanup also names the session's source carts: all of them change in one append, so a line that is being moved from
+   * one to another is neither missed nor reduced twice.
+   */
+  | Readonly<{ type: "remove"; lineId: CartLineId; quantity?: number; sourceOwnerKeys?: readonly string[] }>
   | Readonly<{ type: "checkout" }>;
 
 export type CheckoutCartAttemptRequest = Readonly<{
@@ -365,12 +369,18 @@ export function createCheckoutCartAttemptExecutor(deps: CheckoutCartAttemptDeps)
             // holds is a no-op that still succeeds.
             claimedOwnerKeys ??= await listClaimedCartOwnerKeys(deps.db, request.ownerKey);
             const touched: LoadedCartStream[] = [];
-            for (const ownerKey of [request.ownerKey, ...claimedOwnerKeys]) {
+            const sources = command.sourceOwnerKeys ?? [];
+            for (const ownerKey of new Set([request.ownerKey, ...claimedOwnerKeys, ...sources])) {
               const stream = await load(ownerKey);
               try {
                 const line = stream.state.lines.find(({ lineId }) => lineId === command.lineId);
                 const kept = line && command.quantity !== undefined ? line.quantity - command.quantity : 0;
-                const change = { actingOwnerKey: request.ownerKey, lineId: command.lineId };
+                // A source cart nobody has claimed is still its own owner's.
+                const actingOwnerKey =
+                  sources.includes(ownerKey) && stream.state.claimedByAccountId !== request.ownerKey
+                    ? ownerKey
+                    : request.ownerKey;
+                const change = { actingOwnerKey, lineId: command.lineId };
                 apply(
                   stream,
                   kept > 0

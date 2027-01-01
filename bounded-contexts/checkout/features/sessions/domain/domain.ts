@@ -713,6 +713,18 @@ function orderCartCleanupPlan(
   };
 }
 
+/** How many copies of each cart line the orders hold. A line held in full was ordered with the session's quantity. */
+export function orderedCartCopies(
+  state: CheckoutSessionState,
+  plan: OrderCartCleanupPlan,
+): Readonly<{ lineId: string; quantity: number }>[] {
+  const asked = new Map(state.lines.map(({ cartLineId, quantity }) => [cartLineId, quantity]));
+  return [
+    ...plan.lineIds.map((lineId) => ({ lineId, quantity: asked.get(lineId)! })),
+    ...(plan.partlyOrderedLines ?? []),
+  ];
+}
+
 /** The cart lines this checkout's orders do not hold in full: they, or their other copies, stayed in the cart. */
 export function cartLineIdsLeftOut(state: CheckoutSessionState): string[] {
   const ordered = state.orderCartCleanup?.plan.lineIds;

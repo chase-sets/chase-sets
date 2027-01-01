@@ -4484,7 +4484,7 @@ describe("HTTP union cleanup caller closure", () => {
   it.each(["absent", "stale", "orders"] as const)(
     "union cleanup crash resume with %s projection across every partial-copy commit",
     async (projection) => {
-      for (const boundary of ["orders", "remove-1", "remove-2", "remove-3", "complete", "complete-ack"]) {
+      for (const boundary of ["orders", "remove-1", "remove-2", "complete", "complete-ack"]) {
         const h = await unionCleanupHarness();
         await h.copy(h.ids[0]!);
         const initialPage = await h.runtime().getSession(h.params.sessionId, h.buyer);
