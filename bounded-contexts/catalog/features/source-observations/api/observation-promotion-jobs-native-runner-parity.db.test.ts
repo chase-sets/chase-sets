@@ -1314,9 +1314,10 @@ it.skipIf(!config)(
           async "x: an import that changes a record while it is applied"() {
             /**
              * Both lanes, when an import has recorded something else by the time they look at the record again. The
-             * incumbent commits what it wrote to these streams before that, and the native lane only after it.
+             * incumbent commits what it wrote to these streams before that, and the native lane only after it. `written`
+             * names the last of these events where they are written one after another.
              */
-            const since = async (tag: string, job: string, id: string, streams: string) => {
+            const since = async (tag: string, job: string, id: string, streams: string, written = "%") => {
               await project();
               const [row] = await all(inc, "SELECT status FROM catalog_source_observations WHERE observation_id=$1", [
                 id,
@@ -1329,7 +1330,7 @@ it.skipIf(!config)(
               });
               const stream = sourceObservationStreamId(id);
               const kind = row!.status === "observed" ? "recorded" : "changed";
-              const importing = `IF NEW.stream_id LIKE '${streams}' AND NOT EXISTS
+              const importing = `IF NEW.stream_id LIKE '${streams}' AND NEW.event_type LIKE '${written}' AND NOT EXISTS
                   (SELECT 1 FROM event_store_events WHERE event_id='evt_since_${id}') THEN
                 UPDATE event_store_streams SET current_version=current_version+1,updated_at=date_trunc('milliseconds',now())
                   WHERE stream_id='${stream}';
@@ -1379,7 +1380,7 @@ it.skipIf(!config)(
             await since("x-reapplied", await reapply([reapplied]), reapplied, item(itemOf(reapplied)));
             await both("x-reapplied-after", await submit([reapplied]));
             const set = await setOf("OPSINCE");
-            await since("x-set", await submit([set]), set, "catalog.reference-%");
+            await since("x-set", await submit([set]), set, "catalog.reference-record-%", "%.published");
             await both("x-set-after", await submit([set]));
           },
 
