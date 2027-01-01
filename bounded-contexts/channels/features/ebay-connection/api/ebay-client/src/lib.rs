@@ -19,6 +19,8 @@ mod subject;
 mod tests;
 
 #[cfg(all(feature = "native-postgres", feature = "provider"))]
+pub mod card_origins;
+#[cfg(all(feature = "native-postgres", feature = "provider"))]
 pub mod closure;
 #[cfg(all(feature = "native-postgres", feature = "provider"))]
 pub mod disconnect;
