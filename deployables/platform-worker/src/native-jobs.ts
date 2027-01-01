@@ -485,7 +485,7 @@ export const NATIVE_JOBS = Object.freeze({
   // charges the seller's wallet for a label the carrier sold. It buys none.
   "fulfillment.channel-label-purchase-reconciliation": Object.freeze({
     targetContextName: "fulfillment",
-    furtherContextNames: Object.freeze(["settlement"] as const),
+    furtherContextNames: Object.freeze(["settlement", "payments", "identity"] as const),
     intervalMs: 300_000,
     asksEasyPost: true,
   }),

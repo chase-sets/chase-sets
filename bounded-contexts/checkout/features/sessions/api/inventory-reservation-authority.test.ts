@@ -23,6 +23,11 @@ const input = {
   context: buyer,
 };
 
+/** Opens the checkout and asks for one line, as a request for a single hold does. */
+function answering(open: ReturnType<typeof createCheckoutInventoryReservationAuthority>) {
+  return async (asked: typeof input & { operation?: "release" }) => (await (await open(asked))?.(asked)) ?? null;
+}
+
 describe("issue-7169-c1-boundary-recovery: trusted Checkout owner", () => {
   it("retains private seller authority after cancellation without permitting another create", async () => {
     const { eventStore } = createInMemoryEventStore();
@@ -81,7 +86,13 @@ describe("issue-7169-c1-boundary-recovery: trusted Checkout owner", () => {
       throw new Error("Unexpected DB call");
     };
     const pool: PgTransactionalPool = { query: unexpected, connect: unexpected };
-    const authority = createCheckoutInventoryReservationAuthority(pool);
+    // A second line of the same request reads only what is new.
+    const reads = vi.spyOn(eventStore, "readStream");
+    const open = await createCheckoutInventoryReservationAuthority(pool)(input);
+    expect(await open!({ ...input, operation: "release" })).toMatchObject({ canMutate: true });
+    expect(await open!(input)).toMatchObject({ canMutate: false });
+    expect(reads.mock.calls.map(([read]) => read.fromVersion)).toEqual([1, 4]);
+    const authority = answering(createCheckoutInventoryReservationAuthority(pool));
     expect(await authority(input)).toEqual({ accountId: "acc_seller", canMutate: false });
     expect(await authority({ ...input, operation: "release" })).toEqual({ accountId: "acc_seller", canMutate: true });
     expect(await authority({ ...input, quantity: 2 })).toBeNull();
@@ -90,6 +101,61 @@ describe("issue-7169-c1-boundary-recovery: trusted Checkout owner", () => {
     ).toBeNull();
     expect(await authority({ ...input, context: { ...buyer, tenantId: "tnt_foreign" } })).toBeNull();
   });
+});
+
+it("lets no further line be held once the checkout was cancelled meanwhile", async () => {
+  const { eventStore } = createInMemoryEventStore();
+  memory.eventStore = eventStore;
+  const hold = {
+    holdId: "hld_synthetic",
+    lineKey: "line_synthetic",
+    sellerAccountId: "acc_seller",
+    inventoryItemId: "inv_synthetic",
+    quantity: 1,
+    expiresAt: "2026-10-13T00:15:00Z",
+    extensionCount: 0,
+    status: "active",
+  };
+  const stream = { streamId: "checkout.session-chk_synthetic", context: buyer };
+  await eventStore.appendToStream({
+    ...stream,
+    expectedVersion: "no_stream",
+    events: [
+      {
+        eventType: "checkout.session.started",
+        payload: {
+          sessionId: "chk_synthetic",
+          buyerAccountId: "acc_buyer",
+          sourceType: "buy-now",
+          optimizationGoal: "lowest-total",
+          fulfillmentPreviewRevision: null,
+          fulfillmentPreviewSnapshot: null,
+          cartReadinessSnapshot: null,
+          splitGroupHandoff: null,
+          shippingOption: "standard",
+          lines: [],
+          createdAt: "2026-10-13T00:00:00Z",
+        },
+      },
+      {
+        eventType: "checkout.session.reservations-recorded",
+        payload: { sessionId: "chk_synthetic", reservations: [hold], recordedAt: "2026-10-13T00:00:00Z" },
+      },
+    ],
+  });
+  const ask = (await createCheckoutInventoryReservationAuthority({} as PgTransactionalPool)(input))!;
+  expect(await ask(input)).toEqual({ accountId: "acc_seller", canMutate: true });
+  await eventStore.appendToStream({
+    ...stream,
+    expectedVersion: 2,
+    events: [
+      {
+        eventType: "checkout.session.cancelled",
+        payload: { sessionId: "chk_synthetic", cancelledAt: "2026-10-13T00:01:00Z", releasedReservationIds: [] },
+      },
+    ],
+  });
+  expect(await ask(input)).toEqual({ accountId: "acc_seller", canMutate: false });
 });
 
 it("lets a checkout hold an item once for all its preview lines, and not for a part of them", async () => {
@@ -124,7 +190,7 @@ it("lets a checkout hold an item once for all its preview lines, and not for a p
       },
     ],
   });
-  const authority = createCheckoutInventoryReservationAuthority({} as PgTransactionalPool);
+  const authority = answering(createCheckoutInventoryReservationAuthority({} as PgTransactionalPool));
   expect(await authority({ ...input, quantity: 2 })).toEqual({ accountId: "acc_seller", canMutate: true });
   expect(await authority(input)).toBeNull();
 });
