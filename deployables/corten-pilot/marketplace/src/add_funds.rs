@@ -31,7 +31,7 @@ use platform::money::cents;
 use serde::Serialize;
 
 use crate::{
-    api::{ApiError, Funding, FundingAvailability, FundingCalls as _, MoneyCalls as _},
+    api::{AddedLot, ApiError, Funding, FundingAvailability, FundingCalls as _, MoneyCalls as _},
     app::{ORDERS_MANAGE, ORDERS_VIEW, PAYOUTS_VIEW, Shared, read_failed, url},
     auth::{Actor, Funder, Viewer},
     clock::Clock,
@@ -528,10 +528,11 @@ async fn look(
     confirmed: bool,
 ) -> Result<FundingScreen, ApiError> {
     let caller = config.platform.caller(headers, config.proto, None);
+    let mut lot = None;
     let (stage, funding) = match caller.check_funding(id).await {
         Ok(Some(funding)) => {
-            let added = funding.captured_at.is_some() && added(config, headers, id).await;
-            (stage(&funding, added, confirmed), Some(funding))
+            lot = if funding.captured_at.is_some() { added(config, headers, id).await } else { None };
+            (stage(&funding, lot.is_some(), confirmed), Some(funding))
         }
         Ok(None) => (Stage::Missing, None),
         Err(error) if denied(&error) => return Err(error),
@@ -541,17 +542,30 @@ async fn look(
         }
     };
     let again = matches!(stage, Stage::Closed | Stage::Missing) && open(config, headers).await;
-    let usable = if stage == Stage::Added { usable(&caller, id).await } else { Usable::Unknown };
+    let usable = match &lot {
+        Some(lot) if stage == Stage::Added => usable(&caller, id, lot).await,
+        _ => Usable::Unknown,
+    };
     Ok(FundingScreen { id: id.to_owned(), stage, usable, funding, back, again, until })
 }
 
-/// Asks Settlement whether the money still waits before it can be spent.
-async fn usable(caller: &crate::api::Caller<'_>, id: &str) -> Usable {
+/// Asks Settlement whether the money still waits before it can be spent. It can be used now only when
+/// Settlement says so: it told what waits and this does not, all of it is there with nothing else
+/// holding it, and the balance a purchase can use covers it. Otherwise the page says nothing of it.
+async fn usable(caller: &crate::api::Caller<'_>, id: &str, lot: &AddedLot) -> Usable {
     match caller.balances().await {
-        Ok(wallet) => match wallet.prepaid_waiting.into_iter().find(|waiting| waiting.funding_id == id) {
-            Some(waiting) => Usable::From(waiting.available_at),
-            None => Usable::Now,
-        },
+        Ok(wallet) => {
+            let waiting = wallet.prepaid_waiting.as_deref();
+            if let Some(waiting) = waiting.and_then(|all| all.iter().find(|waiting| waiting.funding_id == id)) {
+                return Usable::From(waiting.available_at.clone());
+            }
+            let free = cents(&lot.unreserved_amount).filter(|free| *free > 0 && Some(*free) == cents(&lot.requested_amount));
+            let spendable = wallet.spendable_balance_amount.as_deref().and_then(cents);
+            match (waiting, free, spendable) {
+                (Some(_), Some(free), Some(spendable)) if spendable >= free => Usable::Now,
+                _ => Usable::Unknown,
+            }
+        }
         Err(error) => {
             tracing::warn!("when added funds can be spent could not be read: {error}");
             Usable::Unknown
@@ -559,11 +573,11 @@ async fn usable(caller: &crate::api::Caller<'_>, id: &str) -> Usable {
     }
 }
 
-/// Whether Settlement holds the money; no answer is not yet.
-async fn added(config: &Shared, headers: &HeaderMap, id: &str) -> bool {
+/// The money as Settlement holds it; no answer is not yet.
+async fn added(config: &Shared, headers: &HeaderMap, id: &str) -> Option<AddedLot> {
     config.platform.caller(headers, config.proto, None).funding_added(id).await.unwrap_or_else(|error| {
         tracing::warn!("whether added funds reached the balance could not be read: {error}");
-        false
+        None
     })
 }
 
@@ -610,7 +624,7 @@ pub(crate) async fn status(
     let until = watch.until.unwrap_or_default().min(now() + WATCH_FOR.as_secs());
     let since = watch.since.as_deref().unwrap_or_default();
     let settled = match since {
-        "adding" => added(&config, &headers, &id).await,
+        "adding" => added(&config, &headers, &id).await.is_some(),
         "processing" => match config.platform.caller(&headers, config.proto, None).funding(&id).await {
             Ok(Some(funding)) => {
                 funding.captured_at.is_some() || matches!(funding.status.as_deref(), Some("cancelled" | "failed"))

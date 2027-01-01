@@ -331,7 +331,7 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
                     />
                 }
             </dl>
-            for waiting in &wallet.prepaid_waiting {
+            for waiting in wallet.prepaid_waiting.iter().flatten() {
                 let amount = money(t, &waiting.amount, currency);
                 <p class={(Muted, Under)}>
                     {match &waiting.available_at {

@@ -3245,7 +3245,7 @@
     "standing": "Your account can’t add funds right now. Contact support and we’ll help.",
     "terms": "Your account hasn’t accepted the current Payments Terms, so it can’t add funds yet.",
     "limit": "You’ve added as much as you can for now. Try again later.",
-    "full": "You already hold as much added money as you can. Spend some of it or withdraw it to your card first.",
+    "full": "There isn’t enough room for the smallest payment. Payments in progress count toward the most you can hold. Spend some of your added money or withdraw it to your card to make room.",
     "unchecked": "We couldn’t check whether you can add funds. Try again in a few minutes.",
     "not_charged": "Your card wasn’t charged.",
     "try_again": "Try again",

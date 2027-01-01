@@ -29063,8 +29063,10 @@ fn funding_api(stand: &Stand, session: &str, method: &Method, path: &str, body: 
             "wfp_new" => count(Method::GET, path) > 1,
             _ => false,
         };
+        // `funder_reserved`'s is set aside for a refund, all of it.
+        let free = if session == "funder_reserved" { "0.00" } else { "50.00" };
         return Some(if held {
-            Json(json!({ "fundingId": id })).into_response()
+            Json(json!({ "funding_id": id, "requested_amount": "50.00", "unreserved_amount": free })).into_response()
         } else {
             refusal(StatusCode::NOT_FOUND, "not_found", "No such funding.")
         });
@@ -29463,6 +29465,16 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
             if session == "busy_banker" {
                 wallet["prepaid_balance_amount"] = json!("40.00");
                 wallet["spendable_balance_amount"] = json!("66.83");
+            }
+            // `funder` added $50.00, and none of it waits. `funder_reserved` has asked for it back, and
+            // `funder_untold`'s Settlement does not say what waits yet.
+            if ["funder", "funder_reserved", "funder_untold"].contains(&session) {
+                wallet["spendable_balance_amount"] = json!(if session == "funder_reserved" { "26.83" } else { "76.83" });
+                wallet["prepaid_balance_amount"] = json!("50.00");
+                if session != "funder_untold" {
+                    wallet["prepaid_waiting_amount"] = json!("0.00");
+                    wallet["prepaid_waiting"] = json!([]);
+                }
             }
             // `funder_new` added $60.00, and none of it can be spent yet.
             if session == "funder_new" {
@@ -30146,7 +30158,7 @@ async fn an_account_that_cannot_add_funds_is_told_why_and_never_sent_to_pay() {
         ("funder_limit", "You’ve added as much as you can for now. Try again later.", false),
         (
             "funder_full",
-            "You already hold as much added money as you can. Spend some of it or withdraw it to your card first.",
+            "There isn’t enough room for the smallest payment. Payments in progress count toward the most you can hold.",
             false,
         ),
         ("funder_down", "We couldn’t check whether you can add funds. Try again in a few minutes.", false),
@@ -30446,6 +30458,12 @@ async fn a_new_account_is_told_its_limits_and_when_it_can_spend_what_it_added() 
     let shown = text(main_of(&html));
     assert!(shown.contains("You can use it for purchases and shipping labels from Dec 27, 2026"), "{shown}");
     assert!(!shown.contains("shipping labels now"), "{shown}");
+    // Money set aside for a refund does not wait, and is not there to use. Nor does silence say it is.
+    for session in ["funder_reserved", "funder_untold"] {
+        let (_, _, html) = pilot.send(get(&format!("{ADD_FUNDS}/wfp_added"), Some(session))).await;
+        let shown = text(main_of(&html));
+        assert!(shown.contains("$50.00 added to your balance") && !shown.contains("You can use it"), "{session}: {shown}");
+    }
 
     // An account at its cap sees why on the Money page, without a link that would refuse it.
     let (_, _, html) = pilot.send(get(MONEY, Some("funder_full"))).await;

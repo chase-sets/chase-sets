@@ -2589,8 +2589,10 @@ pub struct Wallet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spendable_balance_amount: Option<String>,
     /// Added money that is the account's but cannot be spent yet. It is not in the spendable balance.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub prepaid_waiting: Vec<WaitingFunds>,
+    /// Empty says that none waits. Absent says nothing: the account has no added money, or the answer is
+    /// from before Settlement told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepaid_waiting: Option<Vec<WaitingFunds>>,
 }
 
 /// What of one card payment still waits, and when it can be spent; no time when nobody could tell.
@@ -9718,6 +9720,16 @@ pub struct PrepaidLot {
     pub refunds: Vec<PrepaidRefund>,
 }
 
+/// The same payment read alone, for whether all of it is still there and set aside by nothing.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct AddedLot {
+    #[serde(default)]
+    pub requested_amount: String,
+    /// What no purchase, refund or dispute has taken or set aside.
+    #[serde(default)]
+    pub unreserved_amount: String,
+}
+
 /// Money set aside for a refund, as Settlement holds it.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct PrepaidRefund {
@@ -9814,7 +9826,7 @@ pub trait FundingCalls {
     /// The payment as Payments last recorded it, the provider not asked.
     async fn funding(&self, id: &str) -> Result<Option<Funding>, ApiError>;
     /// Whether the payment's money is in the prepaid balance.
-    async fn funding_added(&self, id: &str) -> Result<bool, ApiError>;
+    async fn funding_added(&self, id: &str) -> Result<Option<AddedLot>, ApiError>;
     /// Every payment the prepaid balance holds, or `None` when they could not all be read at one
     /// version of the wallet. It is not read again by itself.
     async fn prepaid_lots(&self) -> Result<Option<PrepaidLots>, ApiError>;
@@ -9872,10 +9884,8 @@ impl FundingCalls for Caller<'_> {
         found(self.read(&format!("{WALLET_FUNDINGS}/{}", segment(id)), PAYMENTS).await)
     }
 
-    async fn funding_added(&self, id: &str) -> Result<bool, ApiError> {
-        let path = format!("{PREPAID_LOTS}/{}", segment(id));
-        let lot: Option<Accepted> = found(self.read(&path, SETTLEMENT).await)?;
-        Ok(lot.is_some())
+    async fn funding_added(&self, id: &str) -> Result<Option<AddedLot>, ApiError> {
+        found(self.read(&format!("{PREPAID_LOTS}/{}", segment(id)), SETTLEMENT).await)
     }
 
     async fn prepaid_lots(&self) -> Result<Option<PrepaidLots>, ApiError> {
