@@ -1,7 +1,10 @@
 use crate::{
     ACTIVATION_SQL, Label, Outcome, REPLAY, Refund, SOURCE_SQL, Settled, Statement, Step, Stop,
     activated, bind, plan,
-    wallet::{self, Event, Posting, Wallet},
+    wallet::{
+        self, Event, Posting, Rule, Wallet,
+        waiting::{Reads, Rows, Unread},
+    },
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -13,6 +16,7 @@ use chase_sets_projection_runner::{
     postgres::{
         self, Handler, Projection,
         append::{Context, Decided},
+        contexts::Reader,
         row::node_row,
     },
     recovery::Reset,
@@ -96,6 +100,10 @@ pub fn stopped(stop: Stop) -> Error {
     }
 }
 
+/// The contexts that say when money added by card can be spent.
+pub const PAYMENTS: &str = "payments";
+pub const IDENTITY: &str = "identity";
+
 /// Public so the host's registry reads that this group signals.
 pub struct FulfillmentSources;
 impl Projection for FulfillmentSources {
@@ -106,6 +114,7 @@ impl Projection for FulfillmentSources {
     // The incumbent registers a projection whose handlers also post to the
     // wallet, not a reaction, so its ledger records no output position.
     const SIGNALS: bool = true;
+    const READS: &'static [&'static str] = &[PAYMENTS, IDENTITY];
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         match plan(row).map_err(stopped)? {
             None | Some(Step::Nothing) => Ok(()),
@@ -258,6 +267,56 @@ pub async fn load(handler: &Handler<'_>, account: &str) -> Result<Loaded, Error>
     })
 }
 
+/// How a handler reads when added money can be spent. Identity is always another context than
+/// the group's own.
+pub struct Asking<'a, 'h> {
+    pub handler: &'a Handler<'h>,
+    /// Whether Payments is the group's source, whose session the pass has open.
+    pub is_from_payments: bool,
+}
+
+impl Asking<'_, '_> {
+    async fn rows(&self, context: &str, sql: &str, params: &[&str]) -> Result<Rows, Unread> {
+        let binds: Vec<_> = params
+            .iter()
+            .map(|own| own as &(dyn ToSql + Sync))
+            .collect();
+        let read = if self.is_from_payments && context == PAYMENTS {
+            self.handler.source_rows(sql, &binds).await
+        } else {
+            let read = async |reader: &Reader| reader.rows(sql, &binds).await;
+            self.handler.read_context(context, read).await
+        };
+        let unread = |_| format!("{context} did not answer");
+        let texts = |row: &tokio_postgres::Row| (0..row.len()).map(|at| row.try_get(at)).collect();
+        let rows = read.map_err(unread)?;
+        let rows: Result<Rows, tokio_postgres::Error> = rows.iter().map(texts).collect();
+        rows.map_err(|_| format!("{context} answered something else"))
+    }
+}
+
+impl Reads for Asking<'_, '_> {
+    async fn payments(&mut self, sql: &'static str, params: &[&str]) -> Result<Rows, Unread> {
+        self.rows(PAYMENTS, sql, params).await
+    }
+    async fn identity(&mut self, sql: &'static str, params: &[&str]) -> Result<Rows, Unread> {
+        self.rows(IDENTITY, sql, params).await
+    }
+}
+
+/// The rule for an entry (`settledSpendRule`). Nobody is asked about one that is no spend, is
+/// posted already or is covered by its hold.
+pub async fn spend_rule(
+    mut asking: Asking<'_, '_>,
+    wallet: &Wallet,
+    posting: &Posting<'_>,
+) -> Result<Rule, Error> {
+    let fundings = wallet.fundings_of(posting).map_err(stopped)?;
+    let at = posting.at.and_then(Value::as_str).unwrap_or_default();
+    let warn = |line: &str| eprintln!("{line}");
+    Ok(Rule::asked(&mut asking, &posting.account, at, &fundings, warn).await)
+}
+
 /// `postEntry`: the wallet is open, then the entry is appended. The incumbent's
 /// two commands do the same.
 async fn post(
@@ -265,9 +324,14 @@ async fn post(
     mut loaded: Loaded,
     posting: &Posting<'_>,
 ) -> Result<(), Error> {
+    let asking = Asking {
+        handler,
+        is_from_payments: false,
+    };
+    let rule = spend_rule(asking, &loaded.wallet, posting).await?;
     loaded.open(handler, &posting.account, posting.at).await?;
-    let events = loaded.wallet.post_exactly_once(posting).map_err(stopped)?;
-    loaded.append(handler, events).await
+    let events = loaded.wallet.post_exactly_once(posting, &rule);
+    loaded.append(handler, events.map_err(stopped)?).await
 }
 
 /// The statement's first row, as node-postgres renders it.

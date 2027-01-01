@@ -25,6 +25,7 @@ pub mod placed;
 pub mod prepaid;
 pub mod refund;
 mod shown;
+pub mod waiting;
 
 pub const OPENED: &str = "settlement.wallet.opened";
 pub const POSTED: &str = "settlement.wallet.ledger-entry-posted";

@@ -423,8 +423,11 @@ impl Wallet {
         Ok(self.fundings())
     }
 
-    /// The same for an entry, which asks about none when it is no spend.
+    /// The same for an entry, which asks about none when it is no spend or is posted already.
     pub fn fundings_of(&self, posting: &Posting<'_>) -> Result<Vec<Funding>, Stop> {
+        if self.has(&posting.entry) {
+            return Ok(Vec::new());
+        }
         match &posting.prepaid {
             Prepaid::Spends => self.fundings_past(None, posting.cents),
             Prepaid::Hold(id) => self.fundings_past(Some(id), posting.cents),

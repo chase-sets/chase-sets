@@ -806,6 +806,26 @@ impl<'a> Handler<'a> {
         Ok(history)
     }
 
+    /// What a statement reads of the source context's own tables, on the pass's source session
+    /// outside the target transaction: `read_context` for the one context that
+    /// `Projection::READS` never names. Any failure, or a handler with no source session, is
+    /// transient, so the group retries the fact.
+    pub async fn source_rows(
+        &self,
+        sql: &str,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Vec<Row>, Error> {
+        self.guard()?;
+        let (source, _) = self.source.ok_or(Error::State)?;
+        let read = source.0.db.client().query(sql, params);
+        let rows = tokio::time::timeout(self.wait(SOURCE_WAIT_LIMIT), read)
+            .await
+            .map_err(|_| Error::Source)?
+            .map_err(|_| Error::Source)?;
+        self.guard()?;
+        Ok(rows)
+    }
+
     /// The incumbent's `readSourceStreamHistory` before it leaves out the types
     /// the group does not subscribe to: every event of the applied fact's stream
     /// up to the fact, read as `source_stream` reads. An event of another
