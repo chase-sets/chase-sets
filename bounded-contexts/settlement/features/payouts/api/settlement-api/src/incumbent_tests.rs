@@ -154,19 +154,13 @@ fn the_typescript_is_the_one_this_follows() {
             SEED,
             "async function reconcileCriticalSettlementPolicies(",
             "\n}\n",
-            0xd7e9_c592_f7c2_5862,
+            0x5695_cb46_c5e3_f543,
         ),
         (
             SEED,
-            "async function seedSettlementPolicyDocumentIfMissing<Value>(",
+            "async function seedFirstSettlementPolicyDocument<Value>(",
             "\n}\n",
-            0xa040_09dc_8e28_eff4,
-        ),
-        (
-            SEED,
-            "async function policyDocumentExists(",
-            "\n}\n",
-            0x952a_9996_e377_5ec6,
+            0xca11_0f78_8122_dc87,
         ),
         (
             PAYOUT_POLICY,
