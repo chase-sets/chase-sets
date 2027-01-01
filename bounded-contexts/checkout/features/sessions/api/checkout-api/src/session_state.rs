@@ -357,14 +357,13 @@ impl State {
         let all = |name: &str| plan[name].as_array().into_iter().flatten();
         let session = self.0.get("lines").and_then(Value::as_array);
         // A line that was ordered whole was ordered as often as the session has it.
-        let asked = |id: &Value| {
+        let whole = all("lineIds").filter_map(|id| {
             let line = session?
                 .iter()
                 .rev()
                 .find(|line| line["cartLineId"] == *id)?;
             Some((id.as_str()?, &line["quantity"]))
-        };
-        let whole = all("lineIds").filter_map(asked);
+        });
         let partly = all("partlyOrderedLines");
         let partly = partly.filter_map(|one| Some((one["lineId"].as_str()?, &one["quantity"])));
         Some(Unswept {

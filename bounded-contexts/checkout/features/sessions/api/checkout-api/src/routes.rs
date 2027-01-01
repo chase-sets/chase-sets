@@ -90,10 +90,10 @@ const AUTHENTICITY: &str =
 const GOAL: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/optimization-goal";
 const PREVIEW: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/fulfillment-preview";
 const CANCEL: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/cancel";
-const CONFIRM: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/confirm";
+const CONFIRM_SESSION: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/confirm";
 /// The change that has Payments ask Stripe. The host answers it when it has an account there, and leaves it to the
 /// TypeScript API otherwise.
-pub const ASKING_STRIPE: &[(Method, &str)] = &[(Method::POST, CONFIRM)];
+pub const ASKING_STRIPE: &[(Method, &str)] = &[(Method::POST, CONFIRM_SESSION)];
 /// Where a session begins, and every change of one is below.
 const SESSIONS: &str = "/api/marketplace/account/checkout-sessions";
 const SUPPORT: &str = "/api/marketplace/support/checkout-references/{supportReference}";
@@ -278,7 +278,7 @@ pub static CONTEXT: Context = Context {
             asked(GOAL, Access::SignedIn, Some(SIGNED_OUT)),
             asked(PREVIEW, Access::SignedIn, Some(SIGNED_OUT)),
             asked(CANCEL, Access::SignedIn, Some(SIGNED_OUT)),
-            asked(CONFIRM, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(CONFIRM_SESSION, Access::SignedIn, Some(SIGNED_OUT)),
             Rule {
                 method: Method::GET,
                 path: SUPPORT,
@@ -490,7 +490,9 @@ impl Routes {
             return match self.closed(rule, &call, acting.as_ref())? {
                 Some(refused) => Ok(refused),
                 None if rule.path == SESSIONS => self.entered(call, acting).await,
-                None if rule.path == CONFIRM => Box::pin(self.confirmed(call, acting)).await,
+                None if rule.path == CONFIRM_SESSION => {
+                    Box::pin(self.confirmed(call, acting)).await
+                }
                 None => self.session_changed(rule, call).await,
             };
         }
@@ -1281,7 +1283,7 @@ mod tests {
                 GOAL,
                 PREVIEW,
                 CANCEL,
-                CONFIRM
+                CONFIRM_SESSION
             ]
         );
         assert_eq!(of_sessions.count(), changes.len() + 2);
