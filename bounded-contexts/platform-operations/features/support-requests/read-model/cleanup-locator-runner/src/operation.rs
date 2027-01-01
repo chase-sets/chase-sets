@@ -22,7 +22,7 @@ pub const CLEANUP_FAILED: &str = "support.attachment-operation.cleanup-failed";
 pub const MAX_COUNT: usize = 5;
 /// `SUPPORT_EVIDENCE_ATTACHMENT_MAX_BYTES`
 pub const MAX_BYTES: u32 = 10 * 1024 * 1024;
-const PROFILE: &str = "support-evidence-raster/v1";
+pub(crate) const PROFILE: &str = "support-evidence-raster/v1";
 const CLEANUP_REASONS: [&str; 5] = [
     "verification-conflict",
     "verification-absent",
@@ -59,7 +59,7 @@ pub enum Status {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Outcome {
+pub(crate) enum Outcome {
     Unsettled,
     Completed,
     Failed,
@@ -76,21 +76,29 @@ pub struct Owner {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Item {
+pub struct Item {
+    pub attachment: String,
     /// `createSupportEvidenceAttachmentReference` of the item.
-    reference: String,
+    pub reference: String,
     /// `attachmentStorageKey` of the item (`api/attachments.ts`).
-    key: String,
-    stored: bool,
+    pub key: String,
+    pub stored: bool,
     /// Its put attempts; the first is attempt 1.
-    attempts: Vec<Outcome>,
+    pub(crate) attempts: Vec<Outcome>,
+}
+
+impl Item {
+    /// How often it was put, settled or not.
+    pub fn puts(&self) -> usize {
+        self.attempts.len()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
     pub owner: Owner,
     pub fingerprint: String,
-    items: Vec<Item>,
+    pub items: Vec<Item>,
 }
 
 impl Manifest {
@@ -134,6 +142,10 @@ impl Operation {
     /// `hasUnsettledAttachmentPut`
     pub fn has_unsettled_put(&self) -> bool {
         self.any_attempt(|outcome| outcome == Outcome::Unsettled)
+    }
+
+    pub fn has_failed_put(&self) -> bool {
+        self.any_attempt(|outcome| outcome == Outcome::Failed)
     }
 
     /// The operation after one more event. A writer that appends only what this
@@ -270,10 +282,29 @@ fn base32(bytes: &[u8]) -> String {
     out
 }
 
+/// `deriveSupportEvidenceAttachmentId`
+pub(crate) fn attachment_id(owner: &Owner, index: usize, sha256: &str) -> String {
+    let Owner {
+        tenant,
+        account,
+        request,
+        operation,
+    } = owner;
+    let tuple = format!(
+        "support-evidence-attachment-id/v1\n{tenant}\n{account}\n{request}\n{operation}\n{index}\n{sha256}"
+    );
+    format!("sea_{}", base32(&digest(&tuple)))
+}
+
+/// `manifestFingerprint` of the rest of a manifest.
+pub(crate) fn fingerprint(authority: &Value) -> String {
+    hex(&digest(&canonical_json(authority)))
+}
+
 /// `validateManifest`: the incumbent rebuilds the manifest from the event and
 /// compares the two, which holds when each item carries its own index and
 /// derived attachment id and the fingerprint is the digest of the rest.
-fn manifest(value: &Value) -> Result<Manifest, Stop> {
+pub(crate) fn manifest(value: &Value) -> Result<Manifest, Stop> {
     let record = object(
         value,
         &[
@@ -329,21 +360,14 @@ fn manifest(value: &Value) -> Result<Manifest, Stop> {
         check(sha256_text(sha256))?;
         let extension = extension(text(image, "contentType")?).ok_or(Stop::Invalid)?;
         integer(number(image, "byteSize")?, 1, MAX_BYTES)?;
-        let Owner {
-            tenant,
-            account,
-            request,
-            operation,
-        } = &owner;
-        let tuple = format!(
-            "support-evidence-attachment-id/v1\n{tenant}\n{account}\n{request}\n{operation}\n{index}\n{sha256}"
-        );
-        let id = format!("sea_{}", base32(&digest(&tuple)));
+        let id = attachment_id(&owner, index, sha256);
+        let request = &owner.request;
         check(number(image, "index")? == index as f64 && text(image, "attachmentId")? == id)?;
         items.push(Item {
             reference: format!("support-attachment:v1:{id}:{sha256}:{extension}"),
             // The incumbent cleans a request id for its path. One that is safe is clean.
             key: format!("support-evidence/{request}/{id}/{sha256}.{extension}"),
+            attachment: id,
             stored: false,
             attempts: Vec::new(),
         });
@@ -355,7 +379,7 @@ fn manifest(value: &Value) -> Result<Manifest, Stop> {
         "encoderFingerprint": record["encoderFingerprint"],
         "items": record["items"],
     });
-    let fingerprint = hex(&digest(&canonical_json(&authority)));
+    let fingerprint = fingerprint(&authority);
     check(text(record, "manifestFingerprint")? == fingerprint)?;
     Ok(Manifest {
         owner,
