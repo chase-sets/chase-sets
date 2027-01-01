@@ -71,7 +71,7 @@ type Change = keyof typeof sentences;
 const changes = Object.keys(sentences) as readonly Change[];
 const ofSellers = [adjust, add, create, commit] as const satisfies readonly Change[];
 const ofOperators = changes.filter((tool) => !(ofSellers as readonly Change[]).includes(tool));
-/** These are told beside what they are given that somebody agrees. */
+/** These are told that somebody agrees beside what they are given, and not in it. */
 const besides: ReadonlySet<Change> = new Set([adjust, add, create]);
 
 const operator = "platform admin";
@@ -84,8 +84,6 @@ const overtaken = "Expected stream version does not match current version.";
 const unnamed = "A caller-created Inventory mutation attempt is required.";
 /** Said of a change that answers for its own key, before Inventory looks at it. */
 const noKey = "Owner-authoritative tools require a canonical UUIDv4 idempotency key.";
-const notClosed = "Invalid Inventory request.";
-const notOfFile = "Invalid Inventory import request.";
 const noSource = "Unsupported inventory import source.";
 const otherwise = "Inventory mutation attempt conflicts with its accepted intent.";
 const noItem = "Inventory item not found.";
@@ -307,13 +305,8 @@ export async function misfits(bench: Bench) {
         send(tool, { ...fits, idempotencyKey: next() }, headers, false),
       );
       if (wrong(answers) === null) bench.compare.note(its, "is done");
-      await change(
-        bench,
-        `${tool} with a yes`,
-        tool,
-        { ...ofNothing[tool], confirmed: true },
-        tool === create ? notOfFile : notClosed,
-      );
+      const said = { ...ofNothing[tool], confirmed: true };
+      await change(bench, `${tool} with a yes in what it is given`, tool, said, nothingThere(tool));
     } else await change(bench, `${tool} with no yes`, tool, { ...ofNothing[tool], confirmed: false }, null);
     if (ofOperators.includes(tool)) continue;
     await change(bench, `${tool} of another`, tool, { ...ofNothing[tool], accountId: accounts.stranger }, another);
@@ -377,7 +370,7 @@ export async function adjusted(bench: Bench) {
     ["more with a blank note", 1, { note: " ", reasonCode: "intake" }],
     ["more that was bought on a day", 1, { acquisitionOccurredAt: "2026-02-01T10:00:00.120-05:30" }],
     ["more that was bought nobody knows when", 1, { acquisitionOccurredAt: "" }],
-    ["less", -1, {}],
+    ["less, and somebody agrees", -1, { confirmed: true }],
     ["less that is lost", -1, { reasonCode: "lost", note }],
     ["less, and orders are kept", -1, { collisionMode: "protect-orders", confirmSellerCannotFulfill: false }],
     ["less, to a sale", -2, honors],
@@ -457,7 +450,7 @@ export async function adjusted(bench: Bench) {
   const name = next();
   const one = of(stock.held, 1, { note });
   await change(bench, "a change with a name", adjust, one, toldOf(stock.held, 2, 1), 1, { name });
-  const spaced = { ...one, note: ` ${note}`, collisionMode: "protect-orders" };
+  const spaced = { ...one, note: ` ${note}`, collisionMode: "protect-orders", confirmed: true };
   await change(bench, "the same in other words", adjust, spaced, toldOf(stock.held, 2, 1), 0, { name });
   const notTheirs = "Inventory mutation is not authorized.";
   for (const [what, tool, given, words, caller] of [
@@ -554,7 +547,7 @@ export async function countedIn(bench: Bench) {
   const two = inOne([line(cards.plain, 2), line(cards.unnamed, 1)], { cost: total("5") });
   await change(bench, "cards with a name", add, two, { accountId: accounts.owner }, null, { name });
   for (const [what, tool, given, caller, words] of [
-    ["in other words", add, { ...two, cost: total("5.0") }, "owner", {}],
+    ["in other words", add, { ...two, cost: total("5.0"), confirmed: true }, "owner", {}],
     ["for another cost", add, { ...two, cost: total("6") }, "owner", otherwise],
     ["for less of them", add, inOne([line(cards.plain, 2)], { cost: total("5") }), "owner", otherwise],
     ["by a colleague", add, two, "manager", "Inventory mutation is not authorized."],
@@ -589,7 +582,7 @@ export async function sentIn(bench: Bench) {
   let before = await jobs();
   const first = await change(bench, "a new file", create, aFile, isTaken, 0, { name });
   is(bench, "the work of a new file", (await jobs()) - before, 1);
-  const crlf = { ...aFile, csvText: `\n${csv.replaceAll("\n", "\r\n")} `, sourceFilename: "b.csv" };
+  const crlf = { ...aFile, csvText: `\n${csv.replaceAll("\n", "\r\n")} `, sourceFilename: "b.csv", confirmed: true };
   const alike = await change(bench, "the same rows again", create, crlf, isTaken, 0, { name });
   is(bench, "the work of the same rows", content(alike)?.jobId, content(first)?.jobId);
   for (const [what, given, words, caller] of [

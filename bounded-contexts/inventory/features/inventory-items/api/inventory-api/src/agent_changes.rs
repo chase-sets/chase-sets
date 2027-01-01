@@ -16,7 +16,7 @@ use crate::{
     routes::{
         ADJUSTMENTS, IMPORT_COMMIT, IMPORTS, INTAKE, LOCATIONS, MARKETPLACE, RECOVERED_ACTIONS,
     },
-    stock_intake::{self, Asked, NOT_CLOSED},
+    stock_intake::{self, Asked},
 };
 use chase_sets_api_mounts::{
     Commits, Failed,
@@ -39,14 +39,10 @@ const ADD: &str = "inventory.add-stock";
 const CREATE: &str = "inventory.create-import-batch";
 const COMMIT: &str = "inventory.commit-import-batch";
 
-/// The argument that the tools for an item and for a new file do not take.
-const CONFIRMED: &str = "confirmed";
-
 pub(crate) const NO_DRY_ITEM: &str = "dryRun is not supported for inventory item MCP writes yet.";
 pub(crate) const NO_DRY_STOCK: &str = "dryRun is not supported when adding stock.";
 pub(crate) const NO_DRY_IMPORT: &str =
     "dryRun is not supported for inventory import batch MCP writes yet.";
-pub(crate) const NO_MORE: &str = "Invalid Inventory import request.";
 pub(crate) const NO_ROW: &str = "Invalid parsed import row.";
 pub(crate) const NO_TEXT: &str = "Import cells must be text.";
 pub(crate) const NO_SOURCE: &str = "Unsupported inventory import source.";
@@ -186,9 +182,6 @@ impl Changes {
         match call.tool.name {
             ADJUST => {
                 tried(call, NO_DRY_ITEM)?;
-                if call.arguments.contains_key(CONFIRMED) {
-                    return Err(Stopped::told(NOT_CLOSED));
-                }
                 let account = call.own_account()?;
                 let (attempt, change) = adjustment(call, &account)?;
                 let made = adjustments::made(dbs, caller, None, commits, &attempt, &change).await;
@@ -242,9 +235,6 @@ impl Changes {
     /// The file of a call, under the name of the change.
     async fn file(&self, call: &ToolCall) -> Result<(Attempt, Sent), Stopped> {
         tried(call, NO_DRY_IMPORT)?;
-        if call.arguments.contains_key(CONFIRMED) {
-            return Err(Stopped::told(NO_MORE));
-        }
         let account = call.own_account()?;
         // Rows count before a text.
         let file = match call.arguments.get("parsedRows") {
@@ -452,7 +442,7 @@ fn adjusted(account: &str, made: &Value, delta: i64) -> Value {
 /// The cards to count in, under the name of the change.
 fn delivery(call: &ToolCall) -> Result<(Attempt, Asked), Stopped> {
     let mut body = call.arguments.clone();
-    for name in ["accountId", KEY, "confirmationText", "dryRun"] {
+    for name in ["accountId", KEY, "confirmed", "confirmationText", "dryRun"] {
         body.shift_remove(name);
     }
     let mut asked = Asked::checked(&Value::Object(body)).map_err(refused)?;
