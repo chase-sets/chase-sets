@@ -483,6 +483,7 @@ pub struct SellListScreen {
     pub review: Option<SellListScreenReview>,
     pub confirmation: Option<SellListConfirmation>,
     pub payout: Option<SellPayoutReadiness>,
+    pub review_seller_agreement: bool,
     pub recovery: Option<Recovery>,
     /// Why the last write did not happen.
     pub notice: Option<String>,
@@ -582,6 +583,7 @@ impl SellListScreen {
             review: screen,
             confirmation: None,
             payout,
+            review_seller_agreement: false,
             recovery: None,
             notice: None,
             attempt: None,
@@ -796,7 +798,7 @@ async fn render(
     let guest = guest_id(headers);
     let mut merged = None;
     let mut forget = false;
-    let mut read_receipt = receipt;
+    let mut merged_receipt = None;
     if account && let Some(id) = guest.as_deref() {
         let caller = config.platform.caller(headers, config.proto, None);
         match caller.merge_guest_sell_list(id).await {
@@ -804,7 +806,7 @@ async fn render(
                 merged = Some(Merged::Lines(count));
                 forget = true;
                 if count > 0 && merge_receipt.is_some() {
-                    read_receipt = merge_receipt;
+                    merged_receipt = merge_receipt;
                     // As marketplace's `requestWithMergeFreshness`: the merged lines are an add.
                     let add = Handoff {
                         kind: ADD_LINE_KIND.to_owned(),
@@ -820,7 +822,8 @@ async fn render(
             }
         }
     }
-    let caller = config.platform.caller(headers, config.proto, read_receipt.as_ref());
+    let read_receipt = merged_receipt.as_ref().or(receipt.as_ref());
+    let caller = config.platform.caller(headers, config.proto, read_receipt);
     let waiting = read_receipt.is_some();
     let read = match (account, guest.as_deref()) {
         (true, _) => caller.sell_list(None).await,
@@ -914,6 +917,11 @@ async fn render(
     }
     printings.fill(&mut list.items);
     let mut screen = SellListScreen::of(surface, account, list.items, review, payout);
+    if account && screen.payout.iter().flat_map(|p| &p.missing_requirements).any(|r| r == "seller-agreement") {
+        // Merging a guest list can replace the list receipt, not the agreement receipt.
+        let identity = config.platform.caller(headers, config.proto, receipt.as_ref());
+        screen.review_seller_agreement = crate::consents::needs_review(&identity, "seller-agreement").await;
+    }
     screen.registration = account && place.registration();
     screen.merged = merged.filter(|_| screen.registration);
     screen.confirmation = confirmation.filter(|_| account);

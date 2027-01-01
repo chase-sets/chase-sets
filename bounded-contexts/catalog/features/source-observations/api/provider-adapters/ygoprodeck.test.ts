@@ -127,6 +127,47 @@ describe("YGOPRODeck provider adapter", () => {
     ]);
   });
 
+  it("gives a print of a card with alternate art the scan listed for its code and rarity", async () => {
+    const print = (set_code: string, set_rarity: string) => ({
+      set_name: "Starter Deck: Yugi",
+      set_code,
+      set_rarity,
+    });
+    const card = {
+      name: "Dark Magician",
+      card_sets: [print("SDY-006", "Ultra Rare"), print("SDY-006", "Common"), print("SDY-999", "Ultra Rare")],
+    };
+    const adapter = createYgoprodeckProviderAdapter({
+      fetch: async () =>
+        Response.json({
+          data: [
+            { ...card, id: 46986415, card_images: [picture("46986415"), picture("46986414")] },
+            { ...card, id: 46986414, card_images: [picture("46986414")] },
+            { ...card, id: 1, name: "Vorse Raider", card_images: [picture("1"), picture("2")] },
+          ],
+        }),
+    });
+    const plan = await adapter.planImport({
+      unitKey: YGOPRODECK_YUGIOH_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY,
+      scopeKey: "set",
+      values: { setName: "Starter Deck: Yugi" },
+    });
+    const payloads = await collectPayloads(adapter.fetchPayloads(plan));
+
+    const own = [picture("46986414").image_url];
+    expect(payloads.map(({ payload }) => payload.kind === "single-card" && payload.imageUrls)).toEqual([
+      ["https://ms.yugipedia.com//8/84/DarkMagician-SDY-NA-UR-1E.png"],
+      undefined,
+      undefined,
+      own,
+      own,
+      own,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
   it("plans a guided set-code selection as a set-scoped card import", async () => {
     const adapter = createYgoprodeckValidationProviderAdapter();
     const plan = await adapter.planImport({

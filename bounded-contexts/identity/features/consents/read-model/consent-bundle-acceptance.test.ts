@@ -5,6 +5,7 @@ import { publicPolicyHrefsByKey, type PublicPolicyPublicationRecord } from "@cha
 import {
   activeSnapshot,
   deactivatedSnapshot,
+  inactiveAuthorityReader,
   recordingAuthorityReader,
   registeredNeverActivatedSnapshot,
 } from "../../../tests/consent-activation-authority-fixtures";
@@ -72,7 +73,7 @@ function fakeDb(rows: readonly Record<string, unknown>[]) {
 describe("the current version of each policy text", () => {
   it.each([
     ["terms-of-service", "v3", ["v1", "v2"]],
-    ["privacy-policy", "v2", ["v1"]],
+    ["privacy-policy", "v3", ["v1", "v2"]],
     ["seller-agreement", "v2", ["v1"]],
     ["payments-terms", "v3", ["v1", "v2"]],
   ] as const)(
@@ -80,9 +81,9 @@ describe("the current version of each policy text", () => {
     (key, current, old) => {
       expect(identityConsentPolicyPublications[key]).toMatchObject({
         version: current,
-        publicationStatus: "approved-not-in-effect",
-        effectiveAt: null,
-        consentActivatable: false,
+        publicationStatus: "published",
+        effectiveAt: "2027-01-03T06:00:00.000Z",
+        consentActivatable: true,
       });
       const outcome = { kind: "required", policyKey: key, requirement: requirement(key, current) } as const;
       const satisfied = (policyVersion: string) =>
@@ -246,27 +247,33 @@ describe("consent bundle acceptance reads the declared subject scope exactly", (
     "queries $bundleKey with subject type $subjectType and its declared members",
     async ({ bundleKey, subjectType, members }) => {
       const db = fakeDb([]);
-      const authority = recordingAuthorityReader({});
+      const authority = inactiveAuthorityReader();
 
-      await resolveConsentBundleAcceptance(db, authority, { bundleKey, subjectId: "sub_1" });
+      await resolveConsentBundleAcceptance(db, authority, { bundleKey, subjectId: "sub_1", accountId: "acc_1" });
 
       expect(db.query).toHaveBeenCalledTimes(1);
       const [sql, values] = vi.mocked(db.query).mock.calls[0] as [string, readonly unknown[]];
-      expect(sql).toContain("FROM identity_consent_current_states AS c");
-      expect(sql).toContain("c.subject_type = $1");
-      expect(sql).toContain("c.subject_id = $2");
+      if (subjectType === "user") {
+        expect(sql).toContain("h.subject_type = $1 AND h.user_id = $2 AND h.account_id = $4");
+        expect(values).toEqual([subjectType, "sub_1", members, "acc_1"]);
+      } else {
+        expect(sql).toContain("FROM identity_consent_current_states AS c");
+        expect(sql).toContain("c.subject_type = $1");
+        expect(sql).toContain("c.subject_id = $2");
+        expect(values).toEqual([subjectType, "sub_1", members]);
+      }
       expect(sql).not.toMatch(/\bOR\b/);
-      expect(values).toEqual([subjectType, "sub_1", members]);
     },
   );
 
   it("still issues the subject-exact read when the corpus derives no requirement", async () => {
     const db = fakeDb([]);
-    const authority = recordingAuthorityReader({});
+    const authority = inactiveAuthorityReader();
 
     const acceptance = await resolveConsentBundleAcceptance(db, authority, {
       bundleKey: "registration",
       subjectId: "usr_1",
+      accountId: "acc_1",
     });
 
     // No length-gated arm skips resolution or the read.
@@ -310,7 +317,7 @@ describe("per-policy acceptance fails closed from one validated authority read",
     const params = {
       policyKey,
       publication: activatableTermsPublication("v2"),
-      subject: { userId: "usr_1" },
+      subject: { userId: "usr_1", accountId: "acc_1" },
     };
 
     const stale = await resolveConsentPolicyAcceptanceStatusAgainstPublication(
@@ -340,7 +347,7 @@ describe("per-policy acceptance fails closed from one validated authority read",
     const status = await resolveConsentPolicyAcceptanceStatusAgainstPublication(
       fakeDb([currentTermsRow("v2", "withdrawn")]),
       authority,
-      { policyKey, publication: activatableTermsPublication("v2"), subject: { userId: "usr_1" } },
+      { policyKey, publication: activatableTermsPublication("v2"), subject: { userId: "usr_1", accountId: "acc_1" } },
     );
 
     expect(status).toMatchObject({ requiredVersion: "v2", accepted: false, acceptedVersion: "v2" });
@@ -368,7 +375,7 @@ describe("per-policy acceptance fails closed from one validated authority read",
       {
         policyKey: "terms-of-service",
         publication: activatableTermsPublication("v2"),
-        subject: { userId: "usr_1" },
+        subject: { userId: "usr_1", accountId: "acc_1" },
       },
     );
 
@@ -393,7 +400,7 @@ describe("per-policy acceptance fails closed from one validated authority read",
       {
         policyKey: "terms-of-service",
         publication: activatableTermsPublication("v2"),
-        subject: { userId: "usr_1" },
+        subject: { userId: "usr_1", accountId: "acc_1" },
       },
     );
 
@@ -404,7 +411,8 @@ describe("per-policy acceptance fails closed from one validated authority read",
   it("performs no authority read for a publication-ineligible policy", async () => {
     const authority = recordingAuthorityReader({});
 
-    const status = await resolveConsentPolicyAcceptanceStatus(fakeDb([]), authority, {
+    const status = await resolveConsentPolicyAcceptanceStatusAgainstPublication(fakeDb([]), authority, {
+      publication: { ...identityConsentPolicyPublications["terms-of-service"], consentActivatable: false },
       policyKey: "terms-of-service",
       subject: { userId: "usr_1", accountId: "acc_1" },
     });
@@ -432,7 +440,7 @@ describe("per-policy acceptance fails closed from one validated authority read",
       {
         policyKey: "terms-of-service",
         publication: activatableTermsPublication("v2"),
-        subject: { userId: "usr_1" },
+        subject: { userId: "usr_1", accountId: "acc_1" },
       },
     );
 
@@ -473,9 +481,9 @@ describe("per-policy acceptance fails closed from one validated authority read",
     });
   });
 
-  it("uses the shipped user-or-account host query rather than a subject-exact read", async () => {
+  it("requires both the person and account in the Terms host query", async () => {
     const db = fakeDb([]);
-    const authority = recordingAuthorityReader({});
+    const authority = inactiveAuthorityReader();
 
     await resolveConsentPolicyAcceptanceStatus(db, authority, {
       policyKey: "terms-of-service",
@@ -483,8 +491,8 @@ describe("per-policy acceptance fails closed from one validated authority read",
     });
 
     const [sql, values] = vi.mocked(db.query).mock.calls[0] as [string, readonly unknown[]];
-    expect(sql).toContain("FROM identity_consent_current_states");
-    expect(sql).toContain("(user_id = $2 OR account_id = $3)");
+    expect(sql).toContain("FROM identity_consents c");
+    expect(sql).toContain("c.user_id = $2 AND c.account_id = $3");
     expect(values).toEqual(["terms-of-service", "usr_1", "acc_1"]);
   });
 });

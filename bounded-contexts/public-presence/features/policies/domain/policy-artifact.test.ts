@@ -270,7 +270,7 @@ describe("publication-to-activation invariant", () => {
   });
 
   it("keeps counsel-pending artifacts non-activatable and flips only for a published, readiness-valid artifact", () => {
-    expect(isConsentActivatable(termsOfServicePolicyArtifact, requiredTermsOfServiceSubjectIds)).toBe(false);
+    expect(isConsentActivatable(termsOfServicePolicyArtifact, requiredTermsOfServiceSubjectIds)).toBe(true);
     expect(isConsentActivatable(approvedTermsArtifact(), requiredTermsOfServiceSubjectIds)).toBe(true);
 
     const approvedButUnpublished: PublicPolicyArtifact = {
