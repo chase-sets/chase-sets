@@ -9,6 +9,7 @@ use crate::{
     changes::Ended,
     member,
     outbox::{self, Source},
+    registering::is_known,
     requests::{self, page},
     secrets,
     starting::Lifetimes,
@@ -19,7 +20,10 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::{Pool, Trace, create_id, now};
 use chase_sets_identity_api::for_auth::{ForAuth, Linked};
-use chase_sets_projection_runner::time::{self, Parsed};
+use chase_sets_projection_runner::{
+    js,
+    time::{self, Parsed},
+};
 use http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
 use url::Url;
@@ -197,10 +201,14 @@ pub async fn inspect(db: &Pool, identity: &ForAuth<'_>, body: &Value) -> Result<
     if token.is_empty() || !matches!(identity.is_invited_by(&invitation, &hash).await, Ok(true)) {
         return is("unavailable");
     }
+    // Whoever is new is shown what they agree to before they accept.
+    let email = js::trim(&known.email).to_lowercase();
+    let is_new = !is_known(db, &email).await?;
     Ok(Answer::ok(json!({
         "status": "pending",
         "invitationId": invitation,
         "email": known.email,
+        "registers": is_new,
         "accountName": known.account.as_deref().unwrap_or("Chase Sets account"),
         "invitedByName": known.inviter.as_deref().unwrap_or("An account owner"),
         "roleLabel": titled(&known.role),

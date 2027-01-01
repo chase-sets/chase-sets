@@ -343,6 +343,7 @@ export const englishTranslations = {
   "auth.invitationAttempt.signIn": "Sign in",
   "auth.invitationAttempt.submitting": "Submitting your invitation acceptance",
   "auth.invitationAttempt.succeeded": "Invitation accepted",
+  "auth.invitationAttempt.termsNeeded": "Agree to the current terms before accepting this invitation.",
   "auth.routes.marketplace.accountGate.checkout.pay.verify.description": "Enter the email on your account. Opening the link we send verifies that email and brings you back to your checkout, where you can pay.",
   "auth.routes.marketplace.accountGate.checkout.pay.verify.title": "Verify your email to pay for this checkout",
   "auth.routes.marketplace.accountGate.listing.draft.description": "Your listing draft is saved. An account is required before inventory, payout, and listing publication can be confirmed.",

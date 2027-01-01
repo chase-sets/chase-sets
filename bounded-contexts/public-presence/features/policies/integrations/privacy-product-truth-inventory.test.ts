@@ -271,6 +271,7 @@ describe("privacy product-truth derivation over the real repository", () => {
       "chase_sets_anonymous_sell_list",
       "chase_sets_color_mode",
       "chase_sets_guest_checkout",
+      "chase_sets_registration_consent",
       "chase_sets_session",
     ]);
 

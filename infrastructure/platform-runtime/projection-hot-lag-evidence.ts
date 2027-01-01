@@ -464,7 +464,11 @@ function computeOldestAgeMs(entries: readonly unknown[], checkedAtMs: number): n
     return null;
   }
   const timestamps = entries
-    .map((entry) => Date.parse(readString(asRecord(entry).oldestCreatedAt) ?? ""))
+    .map((entry) => {
+      // The worker's own route hands over the store's Date, a captured status its text.
+      const createdAt = asRecord(entry).oldestCreatedAt;
+      return createdAt instanceof Date ? createdAt.getTime() : Date.parse(readString(createdAt) ?? "");
+    })
     .filter((timestamp) => Number.isFinite(timestamp));
   if (timestamps.length === 0) {
     return null;
