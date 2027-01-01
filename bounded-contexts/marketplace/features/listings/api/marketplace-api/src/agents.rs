@@ -1,8 +1,11 @@
 //! What agents read of Marketplace at `/mcp`: the `mcp.ts` of its features. Each tool tells what a route tells, and
 //! the read of that route finds it. What there is no route for here is left to the TypeScript.
 
+pub mod changes;
+mod issues;
+
 use crate::{
-    NAME, SAFE, account, evidence_policy, listing, listings, offers, reviews,
+    NAME, account, evidence_policy, listing, listings, offers, reviews,
     routes::{
         AVAILABILITY, EVIDENCE, FEE_LOCKS, LISTING, LISTINGS, LISTINGS_VIEW, MATCH, MATCHES, RATED,
         RECEIVED, REVIEW, REVIEWS, SELECTORS, STOCK, SUBMITTED, SUBMITTED_ONE, UNLISTED,
@@ -304,49 +307,15 @@ fn page(answer: Answer) -> Result<Page, Stopped> {
     }
 }
 
-/// The most and the least of a number, as they are told: a name, and how a number beyond it is.
-const MOST: [&str; 3] = ["too_big", "maximum", "Too big: expected"];
-const LEAST: [&str; 3] = ["too_small", "minimum", "Too small: expected"];
-
 /// `unlistedStockPageSchema`, whose issues an agent is told as they are. None for a page there can be.
 fn misfits(call: &ToolCall) -> Option<String> {
-    let mut issues = Vec::new();
-    for (name, least, most) in [("limit", 1, Some(200)), ("offset", 0, None)] {
+    let of = |(name, least, most)| {
         let number = call.arguments.get(name).and_then(Value::as_f64);
-        let Some(number) = number else { continue };
-        if number.abs() > SAFE {
-            let ([code, bound, words], sign, limit) = match number > 0.0 {
-                true => (MOST, "<=", SAFE as i64),
-                false => (LEAST, ">=", -(SAFE as i64)),
-            };
-            issues.push(json!({
-                "code": code,
-                bound: limit,
-                "note": "Integers must be within the safe integer range.",
-                "origin": "int",
-                "inclusive": true,
-                "path": [name],
-                "message": format!("{words} int to be {sign}{limit}"),
-            }));
-        }
-        let beyond = match most {
-            _ if number < f64::from(least) => Some((LEAST, ">=", least)),
-            Some(most) if number > f64::from(most) => Some((MOST, "<=", most)),
-            _ => None,
-        };
-        if let Some(([code, bound, words], sign, limit)) = beyond {
-            issues.push(json!({
-                "origin": "number",
-                "code": code,
-                bound: limit,
-                "inclusive": true,
-                "path": [name],
-                "message": format!("{words} number to be {sign}{limit}"),
-            }));
-        }
-    }
-    let told = (!issues.is_empty()).then(|| serde_json::to_string_pretty(&issues));
-    told?.ok()
+        number.map(|number| issues::whole(number, least, most, &json!([name])))
+    };
+    let bounds = [("limit", 1, Some(200)), ("offset", 0, None)];
+    let issues: Vec<Value> = bounds.into_iter().filter_map(of).flatten().collect();
+    issues::told(&issues)
 }
 
 #[cfg(test)]

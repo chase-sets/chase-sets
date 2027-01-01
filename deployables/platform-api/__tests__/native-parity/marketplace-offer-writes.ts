@@ -77,8 +77,8 @@ const chosen = {
 } as const;
 const option = (dimensionId: unknown, optionId: unknown): Row => ({ dimensionId, optionId });
 const ready = new WeakSet<Bench>();
-/** Cards to offer for, and workers that read what becomes of an offer. */
-export async function begin(bench: Bench) {
+/** Cards to offer for, and workers that read what becomes of an offer, unless nobody asks for them. */
+export async function begin(bench: Bench, hasWorkers = true) {
   if (ready.has(bench)) return;
   ready.add(bench);
   for (const [n, change] of [
@@ -94,7 +94,7 @@ export async function begin(bench: Bench) {
         status: "active",
         ...change,
       });
-  await workers(bench, "1 hour", [able]);
+  if (hasWorkers) await workers(bench, "1 hour", [able]);
 }
 
 const reading = [

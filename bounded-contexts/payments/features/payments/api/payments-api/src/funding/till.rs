@@ -1,4 +1,4 @@
-//! An account adds money to its balance by card, asks how that payment stands, and has some of it paid back: the three
+//! An account adds money to its balance, by card or from a bank account, asks how that payment stands, and has some of it paid back: the three
 //! `POST`s of `wallet-funding/api/route.ts`, with `create`, `check` and `refund` of `runtime.ts` behind them.
 //!
 //! Stripe is asked to create a payment or to refund one only by the request that recorded first that it would, each
@@ -17,6 +17,7 @@ use chase_sets_api_mounts::{Answer, Commits, Failed, money};
 use chase_sets_event_store::{
     Context, DbError, Param, Pool, Session, Type, column, create_id, is_id, now,
 };
+use chase_sets_payments_account_limits::Method;
 use chase_sets_payments_wallet_funding_outcome_runner::{
     self as runner, Funding,
     asked::{NewRefund, Wrong},
@@ -29,8 +30,8 @@ use chase_sets_projection_runner::{
 use chase_sets_settlement_fulfillment_source_runner::wallet::refund::Refund;
 use chase_sets_stripe::{
     Stripe,
-    fundings::{self, NewFunding, SavedCard},
-    payments::{Hidden, Outcome},
+    fundings::{self, NewFunding, Saved},
+    payments::{Hidden, Outcome, Payment},
     refunds,
 };
 use http::{HeaderValue, StatusCode, header};
@@ -59,8 +60,8 @@ SELECT account_id, requested_amount::text, released
 FROM payments_wallet_funding_creation_reservations
 WHERE funding_id = $1";
 const RESERVE: &str = "\
-INSERT INTO payments_wallet_funding_creation_reservations (funding_id, account_id, requested_amount, created_at)
-VALUES ($1, $2, $3::text::numeric, now())";
+INSERT INTO payments_wallet_funding_creation_reservations (funding_id, account_id, requested_amount, created_at, payment_method_category)
+VALUES ($1, $2, $3::text::numeric, now(), $4)";
 
 /// What the three need.
 pub struct Till<'a> {
@@ -117,7 +118,7 @@ struct Asked {
     currency: String,
     method: String,
     fingerprint: Option<String>,
-    /// The saved card to pay with, also where its name is empty.
+    /// The saved method to pay with, also where its name is empty.
     saved: Option<String>,
 }
 
@@ -148,10 +149,21 @@ impl Asked {
         quote["accountId"] == account
             && quote["requestedAmount"] == amount
             && quote["currencyCode"] == self.currency
-            && self.method == fees::CARD
+            && self.method
+                == quote["paymentMethodCategory"]
+                    .as_str()
+                    .unwrap_or(fees::CARD)
             && quote["savedInstrumentId"] == json!(self.saved)
             && quoted.is_none_or(|quoted| quote["quoteFingerprint"] == *quoted)
     }
+}
+
+/// What is counted against an account's limits.
+struct Reserved<'a> {
+    id: &'a str,
+    amount: &'a str,
+    cents: i64,
+    method: Method,
 }
 
 /// A payment that was started for the account.
@@ -253,8 +265,8 @@ impl Till<'_> {
         let bounds = availability::bounds(self.payments).await?;
         let is_taken = bounds.takes_dollars && asked.currency == "usd";
         rule(is_taken, availability::NO_CURRENCY)?;
-        let is_taken = bounds.takes_cards && asked.method == fees::CARD;
-        rule(is_taken, availability::NO_METHOD)?;
+        let method = Method::of(&asked.method).filter(|method| bounds.methods.contains(method));
+        let method = method.ok_or(Halt::Rule(availability::NO_METHOD))?;
         rule(cents >= bounds.least, "funding_below_minimum")?;
         rule(cents <= bounds.most, availability::TOO_MUCH)?;
         let created = self.open().await?;
@@ -262,7 +274,7 @@ impl Till<'_> {
         let allowance = Allowance::of(self.settlement, account, created, own, bounds).await?;
         rule(cents <= allowance.bounds.most, availability::TOO_MUCH)?;
         let (policy, _) = fees::in_force(self.terms).await?;
-        let quote = fees::quote(&policy, fees::CARD, cents)?;
+        let quote = fees::quote(&policy, method.name(), cents)?;
         let quoted = |outcome: &str| json!({ "fundingId": id, "outcome": outcome, "quote": quote });
         let Some(fingerprint) = &asked.fingerprint else {
             let mut db = self.payments.session().await?;
@@ -273,8 +285,8 @@ impl Till<'_> {
             let stale = quoted("fee_quote_stale");
             return Ok(Answer::new(StatusCode::CONFLICT, stale));
         }
-        let card = self.card(asked.saved.as_deref()).await?;
-        let offer = json!({
+        let saved = self.saved(method, asked.saved.as_deref()).await?;
+        let mut offer = json!({
             "fundingId": id,
             "accountId": account,
             "requestedAmount": amount,
@@ -285,9 +297,19 @@ impl Till<'_> {
             "quotedAt": now(),
             "savedInstrumentId": asked.saved,
         });
+        // A quote that says nothing of it is for a card.
+        if method != Method::Card {
+            offer["paymentMethodCategory"] = method.name().into();
+        }
         let offer = offer.as_object().cloned().unwrap_or_default();
         books.record(|it| it.offer(offer.clone())).await?;
-        self.reserve(id, &amount, cents, &allowance).await?;
+        let new = Reserved {
+            id,
+            amount: &amount,
+            cents,
+            method,
+        };
+        self.reserve(&new, &allowance).await?;
         let claimed_at = now();
         let (claimed, is_new) = books.record(|it| it.claim_creation(&claimed_at)).await?;
         if !is_new {
@@ -302,7 +324,7 @@ impl Till<'_> {
         }
         let charged = quote["processor_amount"].as_str().and_then(money::cents);
         let charged = charged.ok_or_else(|| Halt::Failed("a fee quote has no amount".into()))?;
-        let started = match self.made(id, charged, card.as_ref()).await {
+        let started = match self.made(id, method, charged, saved.as_ref()).await {
             Ok(made) => Started {
                 funding: books.record(|it| it.made(&made.reference)).await?.0,
                 outcome: "created",
@@ -320,37 +342,35 @@ impl Till<'_> {
         started.told(id, Some(quote))
     }
 
-    /// The saved card to begin with, and the account's name at Stripe.
-    async fn card(&self, saved: Option<&str>) -> Result<Option<(String, Option<String>)>, Halt> {
+    /// The saved method to begin with, and the account's name at Stripe.
+    async fn saved(
+        &self,
+        method: Method,
+        saved: Option<&str>,
+    ) -> Result<Option<(String, Option<String>)>, Halt> {
         let Some(saved) = saved.filter(|saved| !saved.is_empty()) else {
             return Ok(None);
         };
         let mut db = self.payments.session().await?;
         let found = methods::one(&mut db, self.account(), saved).await?;
         let text = |field: &str| found.as_ref()?.get(field)?.as_str();
-        let is_ready = text("payment_method_category") == Some(fees::CARD)
+        let is_ready = text("payment_method_category") == Some(method.name())
             && text("readiness") == Some("ready")
             && text("removed_at").is_none();
         rule(is_ready, "funding_instrument_unavailable")?;
         let reference = text("provider_reference");
         let reference =
-            reference.ok_or_else(|| Halt::Failed("a saved card has no reference".into()))?;
+            reference.ok_or_else(|| Halt::Failed("a saved method has no reference".into()))?;
         let customer = text("provider_customer_reference").map(str::to_owned);
         Ok(Some((reference.to_owned(), customer)))
     }
 
     /// `reserveWalletFundingCreation`: counts the amount against the account's limits, once. Nothing but this
     /// connection is waited for while it has the account's turn.
-    async fn reserve(
-        &self,
-        id: &str,
-        amount: &str,
-        cents: i64,
-        allowance: &Allowance,
-    ) -> Result<(), Halt> {
+    async fn reserve(&self, new: &Reserved<'_>, allowance: &Allowance) -> Result<(), Halt> {
         let mut db = self.payments.session().await?;
         db.begin().await?;
-        let counted = self.count(&mut db, id, amount, cents, allowance).await;
+        let counted = self.count(&mut db, new, allowance).await;
         counted.map_err(slow)??;
         Ok(db.commit().await?)
     }
@@ -358,12 +378,10 @@ impl Till<'_> {
     async fn count(
         &self,
         db: &mut Session,
-        id: &str,
-        amount: &str,
-        cents: i64,
+        new: &Reserved<'_>,
         allowance: &Allowance,
     ) -> Result<Result<(), Halt>, DbError> {
-        let account = self.account();
+        let (account, id, amount) = (self.account(), new.id, new.amount);
         db.query(LIMIT, &[(&MOST, Type::TEXT)]).await?;
         let name = format!("payments.wallet-funding-limits:{account}");
         db.query(LOCK, &[(&name, Type::TEXT)]).await?;
@@ -374,13 +392,14 @@ impl Till<'_> {
             let is_same = whose == account && of == amount && !is_released;
             return Ok(rule(is_same, "funding_creation_identity_conflict"));
         }
-        if let Err(halt) = allowance.fits(db, account, cents).await? {
+        if let Err(halt) = allowance.fits(db, account, new.cents).await? {
             return Ok(Err(halt));
         }
-        let of: [Param<'_>; 3] = [
+        let of: [Param<'_>; 4] = [
             (&id, Type::TEXT),
             (&account, Type::TEXT),
             (&amount, Type::TEXT),
+            (&new.method.name(), Type::TEXT),
         ];
         db.execute(RESERVE, &of).await?;
         Ok(Ok(()))
@@ -404,14 +423,16 @@ impl Till<'_> {
     async fn made(
         &self,
         id: &str,
+        method: Method,
         amount: i64,
-        card: Option<&(String, Option<String>)>,
+        saved: Option<&(String, Option<String>)>,
     ) -> Result<fundings::Funding, Failed> {
         let new = NewFunding {
             funding: id,
             account: self.account(),
+            is_debit: method == Method::Bank,
             amount,
-            card: card.map(|(reference, customer)| SavedCard {
+            saved: saved.map(|(reference, customer)| Saved {
                 reference,
                 customer: customer.as_deref(),
             }),
@@ -420,12 +441,12 @@ impl Till<'_> {
         self.stripe.begin_funding(&new).await.map_err(unsaid)
     }
 
-    /// `startedPayment`: a payment that was started before. The secret of its card step is there only while the account
-    /// may still pay for it.
+    /// `startedPayment`: a payment that was started before. The secret of its step at Stripe is there only while the
+    /// account may still pay for it.
     async fn started(&self, id: &str, funding: Funding) -> Started {
         let secret = self.secret(id, &funding).await;
         let secret = secret.unwrap_or_else(|Failed(why)| {
-            tracing::warn!(%why, funding_id = id, "A started wallet funding's card step could not be read.");
+            tracing::warn!(%why, funding_id = id, "A started wallet funding's payment step could not be read.");
             None
         });
         let outcome = match funding.reference() {
@@ -440,7 +461,8 @@ impl Till<'_> {
     }
 
     async fn secret(&self, id: &str, funding: &Funding) -> Result<Option<Hidden>, Failed> {
-        let is_payable = !funding.captured() && !funding.is_cancelled();
+        let is_over = funding.captured() || funding.is_cancelled();
+        let is_payable = !is_over && !funding.is_debit_out_of_hand();
         let Some(reference) = funding.reference().filter(|_| is_payable) else {
             return Ok(None);
         };
@@ -498,25 +520,19 @@ impl Till<'_> {
         if !before.is_started() {
             return Ok(Stands::at("unknown"));
         }
-        let found = match before.reference() {
-            Some(reference) => self.stripe.standing(reference).await,
-            None => self.stripe.standing_for(books.id).await,
-        };
-        let Some(payment) = found.map_err(unsaid)? else {
+        let Some(payment) = observed(books, self.stripe, before).await? else {
             return Ok(Stands::at("unknown"));
         };
-        let seen = runner::Answer::of(&payment, runner::seen(payment.outcome));
-        let observed = books.record(|funding| Ok(funding.observe(&seen, &now())?));
-        // Money that Stripe took and this funding cannot count is neither added nor unpaid.
-        if observed.await?.1.is_some() {
-            return Ok(Stands::at("unknown"));
-        }
+        // A debit that failed is not confirmed a second time.
+        let is_debit_over = before.is_bank() && before.has_failed();
         let state = match payment.outcome {
             Outcome::Unknown => return Ok(Stands::at("unknown")),
             Outcome::Captured => return Ok(Stands::at("captured")),
             Outcome::Cancelled => return Ok(Stands::at("closed")),
             Outcome::Authorized => return Ok(Stands::at("processing")),
             _ if payment.status == "processing" => return Ok(Stands::at("processing")),
+            Outcome::Failed if before.is_bank() => return Ok(Stands::at("unknown")),
+            _ if is_debit_over => return Ok(Stands::at("unknown")),
             Outcome::Failed => "declined",
             Outcome::Pending => "ready",
         };
@@ -649,6 +665,43 @@ impl Till<'_> {
     async fn settled(&self, books: &Books<'_>, id: &str) -> Result<Funding, Halt> {
         settled(books, (self.settlement, self.rules.is_held), id).await
     }
+}
+
+/// `observeProvider` of a payment nobody gives up: asks Stripe how it stands and records it. A bank debit that failed is
+/// then cancelled, because it could still be tried again. None when Stripe has no payment for it, or has money that this
+/// funding cannot count, which is neither added nor unpaid.
+pub async fn observed(
+    books: &Books<'_>,
+    stripe: &Stripe,
+    before: &Funding,
+) -> Result<Option<Payment>, Halt> {
+    let found = match before.reference() {
+        Some(reference) => stripe.standing(reference).await,
+        None => stripe.standing_for(books.id).await,
+    };
+    let Some(payment) = found.map_err(unsaid)? else {
+        return Ok(None);
+    };
+    let record = async |payment: &Payment| {
+        let seen = runner::Answer::of(payment, runner::seen(payment.outcome));
+        books
+            .record(|funding| Ok(funding.observe(&seen, &now())?))
+            .await
+    };
+    let (funding, uncounted) = record(&payment).await?;
+    if uncounted.is_some() {
+        return Ok(None);
+    }
+    if !before.is_to_cancel(&payment, false) || !funding.open() {
+        return Ok(Some(payment));
+    }
+    let cancelled = stripe.cancel(&payment.reference).await.map_err(unsaid)?;
+    let cancelled = Payment {
+        reference: payment.reference,
+        ..cancelled
+    };
+    let (_, uncounted) = record(&cancelled).await?;
+    Ok(uncounted.is_none().then_some(cancelled))
 }
 
 /// `settle`: has Settlement take a paid refund's money, give back that of one that failed since, or free that of one

@@ -3,7 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, actions, changes, command_center, evidence, evidence_upload, intake, label_words,
+    CONTEXT, actions, agent_changes, agent_shipments, changes, command_center, evidence,
+    evidence_upload, intake, label_words,
     packing::{self, Command},
     pick_list, pick_queue, pick_session, pick_sources, preferences, recovery, return_words,
     returns, review_words,
@@ -29,6 +30,7 @@ const LABELS: &str = include_str!("../../../../../../../contracts/postage-labels
 const COMMAND_CENTER: &str = include_str!("../../../read-model/command-center.ts");
 const ACTIONS: &str = include_str!("../../../domain/shipment-action.ts");
 const ATTEMPT: &str = include_str!("../../../domain/mutation-attempt.ts");
+const NEXT_STEP: &str = include_str!("../../../domain/next-step-choice.ts");
 const HOLD: &str = include_str!("../../../read-model/payment-hold.ts");
 const SHIPMENT: &str = include_str!("../../../domain/domain.ts");
 const RULES: &str = include_str!("../../../domain/common.ts");
@@ -191,9 +193,58 @@ fn a_dispute_holds_what_the_typescript_says() {
     assert_eq!(held, actions::HELD);
 }
 
+/// What an earlier attempt is stored as, and the action it was.
+#[test]
+fn an_attempt_is_known_by_its_command() {
+    let known = part(SHIPMENT_AGENTS, "const ACTION_BY_COMMAND:", "\n};");
+    let known: Vec<&str> = known.split('"').skip(1).step_by(2).collect();
+    assert_eq!(known.len(), 18);
+    for pair in known.chunks(2) {
+        assert_eq!(agent_shipments::action_of(pair[0]), Some(pair[1]));
+        assert_eq!(actions::named(pair[1]), Some(pair[1]));
+    }
+    assert_eq!(agent_shipments::action_of("next-step"), None);
+}
+
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            SHIPMENT_AGENTS,
+            "function rejectDryRun(",
+            "\nfunction readRequiredString(",
+            0xd6c0_f148_1b13_ee24,
+        ),
+        (
+            SHIPMENT_AGENTS,
+            "function readAddressValue(",
+            "\nfunction shipmentUriParts(",
+            0xc673_1f29_ac9b_131a,
+        ),
+        (
+            SHIPMENT_AGENTS,
+            "function shipmentReceipt(",
+            "\nexport function createFulfillmentShipmentMcpHandlers(",
+            0x0f59_efb2_cc2e_09ab,
+        ),
+        (
+            SHIPMENT_AGENTS,
+            "  const purchaseLabel: McpToolHandler",
+            "\n  const getTracking: McpToolHandler",
+            0xc29e_cec5_3027_051e,
+        ),
+        (
+            NEXT_STEP,
+            "export const SHIPMENT_NEXT_STEP_CHOSEN",
+            "",
+            0x535b_3d33_f61b_0671,
+        ),
+        (
+            RUNTIME,
+            "    chooseNextStep:",
+            "\n    recoverShipmentMutation:",
+            0x297a_1e00_69ff_57d5,
+        ),
         (
             SHIPMENT_AGENTS,
             "function readRequiredString(",
@@ -231,10 +282,28 @@ fn the_typescript_is_the_one_this_follows() {
             0x1a3e_0199_6f1a_06d1,
         ),
         (
+            RETURN_AGENTS,
+            "function requiredId<",
+            "\nexport function createFulfillmentReturnIntakeMcpHandlers",
+            0x21a6_3b93_2b68_9d8e,
+        ),
+        (
+            RETURN_AGENTS,
+            "  const complete: McpToolHandler",
+            "",
+            0x782b_9305_5f7e_abfd,
+        ),
+        (
             PREFERENCE_AGENTS,
             "function seller(",
             "\n    \"fulfillment.update-channel-shipping-preferences\"",
             0x4c6c_b1be_6677_7132,
+        ),
+        (
+            PREFERENCE_AGENTS,
+            "    \"fulfillment.update-channel-shipping-preferences\"",
+            "",
+            0xcee9_4c34_2c90_d911,
         ),
         (
             RETURN_LABELS,
@@ -3082,6 +3151,17 @@ fn a_caller_reads_the_same_words() {
     for (source, told) in [
         (RETURNS, &[intake::NO_RETURN, intake::NO_PACKAGE][..]),
         (RETURNS, &[intake::NOT_EXPECTED, intake::POLICY]),
+        (
+            RETURN_AGENTS,
+            &[
+                agent_changes::NO_DRY_INTAKE,
+                intake::NO_RETURN,
+                intake::NO_PACKAGE,
+                intake::NOT_EXPECTED,
+            ],
+        ),
+        (EVIDENCE, &[agent_changes::NO_STORAGE]),
+        (SHIPMENT_AGENTS, &[agent_shipments::NO_DRY_SHIPPING]),
         (EVENT_STORE, &[intake::OVERTAKEN]),
         (
             RETURN_EVENTS,

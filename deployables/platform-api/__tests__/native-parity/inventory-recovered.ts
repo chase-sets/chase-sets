@@ -33,14 +33,14 @@ const at = {
   crowded: 13,
 } as const;
 const last = 14;
-const cardId = (n: number) => id("rcv", 60 + n);
-const streamOf = (n: number) => `inventory.recovered-item-${cardId(n)}`;
+export const cardId = (n: number) => id("rcv", 60 + n);
+export const streamOf = (n: number) => `inventory.recovered-item-${cardId(n)}`;
 const then = "2026-12-20T10:00:00.000Z";
 
 const arrived = new WeakSet<Bench>();
 
 /** Stores cards that came back to the facility on both sides, once. */
-async function arrive(bench: Bench) {
+export async function arrive(bench: Bench) {
   await stockUp(bench);
   if (arrived.has(bench)) return;
   arrived.add(bench);

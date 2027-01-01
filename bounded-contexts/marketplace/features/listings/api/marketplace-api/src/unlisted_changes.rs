@@ -88,7 +88,7 @@ enum Asked {
 
 /// `UnlistedStockError`, and the body that cannot be read.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Refused {
+pub enum Refused {
     Unread,
     Count,
     Amount,
@@ -100,7 +100,7 @@ enum Refused {
 
 impl Refused {
     /// Its code and words.
-    const fn says(self) -> (&'static str, &'static str) {
+    pub const fn says(self) -> (&'static str, &'static str) {
         const INVALID: &str = "invalid-request";
         match self {
             Self::Unread => (INVALID, INVALID),
@@ -137,9 +137,20 @@ pub async fn change(db: &Pool, maker: &Maker, step: Step, body: Body) -> Result<
         Ok(body) => body.unwrap_or_default(),
         Err(refused) => return Ok(refused),
     };
-    let asked = match Asked::read(step, &body) {
+    let made = made(db, maker, step, &body).await?;
+    Ok(made.map_or_else(Refused::told, Answer::ok))
+}
+
+/// The same for a body that was read: the review as it is then.
+pub async fn made(
+    db: &Pool,
+    maker: &Maker,
+    step: Step,
+    body: &Value,
+) -> Result<Result<Value, Refused>, Failed> {
+    let asked = match Asked::read(step, body) {
         Ok(asked) => asked,
-        Err(refused) => return Ok(refused.told()),
+        Err(refused) => return Ok(Err(refused)),
     };
     let account = maker.account();
     let is_done = match &asked {
@@ -154,14 +165,14 @@ pub async fn change(db: &Pool, maker: &Maker, step: Step, body: Body) -> Result<
     };
     let summary = unlisted::read(db, account).await?;
     if is_done {
-        return Ok(Answer::ok(summary));
+        return Ok(Ok(summary));
     }
     if let Asked::Confirm(revision) = &asked
         && does(db, CONFIRMED, account, *revision, None).await?
     {
-        return Ok(Answer::ok(summary));
+        return Ok(Ok(summary));
     }
-    Ok(asked.refused(&summary["review"]).told())
+    Ok(Err(asked.refused(&summary["review"])))
 }
 
 /// Whether the statement found a review at this revision.

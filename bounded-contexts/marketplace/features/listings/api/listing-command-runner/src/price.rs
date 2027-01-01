@@ -12,8 +12,8 @@ pub const UPDATED: &str = "marketplace.listing.price-updated";
 pub const CAPPED: &str = "marketplace.listing.quantity-cap-updated";
 
 pub(crate) const NOT_FOUND: &str = "Listing not found.";
-pub(crate) const CHANNEL_ONLY: &str = "Native commands are not allowed for a channel-only Listing.";
-pub(crate) const UNPRICED: &str = "Listing price is missing.";
+pub const CHANNEL_ONLY: &str = "Native commands are not allowed for a channel-only Listing.";
+pub const UNPRICED: &str = "Listing price is missing.";
 pub(crate) const WITHDRAWN: &str = "Withdrawn listings cannot be updated.";
 pub(crate) const UNCOVERED: &str = "Price edit fee locks must cover listed quantity.";
 pub(crate) const CURRENCY: &str = "Price currency code must be a three-letter ISO-4217 code.";
@@ -107,7 +107,7 @@ pub fn listed(history: &[Fact], id: &str, account: &str) -> Result<Option<Listed
 
 /// `normalizePriceAmount`, which a new listing's price is held against before its fee
 /// is worked out.
-pub(crate) fn check(amount: &str) -> Result<(), Decision> {
+pub fn check(amount: &str) -> Result<(), Decision> {
     match Cents::parse(amount) {
         Ok(Cents::ZERO) => Err(Decision::refused(NOTHING)),
         Ok(_) => Ok(()),

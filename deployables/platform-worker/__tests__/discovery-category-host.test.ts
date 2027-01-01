@@ -5101,17 +5101,19 @@ describe("platform-worker category host wiring", () => {
     expect(loadNativeSchedulerMode(" native ", "native")).toBe("native");
     expect(() => loadNativeSchedulerMode("native", "off")).toThrow("requires WORKER_NATIVE_IDLE_CHECK=native");
     expect(() => loadNativeSchedulerMode("on", "native")).toThrow("must be off or native");
-    expect([undefined, "one", " small "].map((turns) => loadNativeTurns(turns, "native"))).toEqual([
+    expect([undefined, "one", " small ", "any"].map((turns) => loadNativeTurns(turns, "native"))).toEqual([
       "one",
       "one",
       "small",
+      "any",
     ]);
     // Taking the schedule back must not need this setting to go first.
-    expect(loadNativeTurns("small", "off")).toBe("one");
-    expect(() => loadNativeTurns("pages", "native")).toThrow("must be one or small");
+    expect(loadNativeTurns("any", "off")).toBe("one");
+    expect(() => loadNativeTurns("pages", "native")).toThrow("must be one, small or any");
     expect(parts).toContain(
       '...(config.nativeScheduler==="native"?{schedule:{ownerId:config.workerId,controlUrl:config.discoveryLocalHost?config.discoveryCategoryHostUrls.control:config.controlDatabaseUrl,pollIntervalMs:config.pollIntervalMs,turns:config.nativeTurns,},}:{}),',
     );
+    expect(flat).toContain("trackWait: trackScheduleWait,");
     // A worker whose host has not reached every database it uses is not ready.
     const ready = flat.slice(flat.indexOf('app.get("/health/ready"'));
     expect(ready.indexOf("nativeSchedule.unverified()")).toBeGreaterThan(0);

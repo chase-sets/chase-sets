@@ -35,7 +35,7 @@ A sale with pending refunds against it is released as a whole: the first of its 
 is due brings the others of the order and then those refunds, in one append, and the others'
 own rows then change nothing.
 
-A released hold gives each lot of money the buyer added by card back what it set
+A released hold gives each lot of money the buyer added back what it set
 aside. A lost card dispute that waited only for that hold is taken back in the same
 append, as the fulfillment source runner's README says.
 

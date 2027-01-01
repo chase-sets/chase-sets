@@ -73,10 +73,10 @@ fn told(settings: &Settings) -> Map<String, Value> {
     put("jobs", json!(jobs));
     put(
         "turns",
-        json!(if *turns == Turns::Small {
-            "small"
-        } else {
-            "one"
+        json!(match turns {
+            Turns::One => "one",
+            Turns::Small => "small",
+            Turns::Any => "any",
         }),
     );
     put(

@@ -2,7 +2,7 @@
 //! texts.
 use crate::{
     conflicts::{Conflict, Conflicts},
-    csv::{MOST_BYTES, MOST_COLUMNS, Sheet, Unread},
+    csv::{MOST_BYTES, MOST_COLUMNS, Quote, Sheet, Unread},
     intake::{File, Given, MOST_ROWS, Refused, Sent, Snapshot, prepare},
     snapshot::Mode,
 };
@@ -120,9 +120,27 @@ fn a_live_export_replaces_stock_and_nothing_else_does_it_unasked() {
         })
     };
     assert!(asked("replace").is_ok());
-    for mode in ["add", "", "other"] {
+    assert_eq!(asked("add"), Err(Refused::Live));
+    for mode in ["", "other"] {
         assert_eq!(asked(mode), Err(Refused::Invalid), "{mode:?}");
     }
+}
+
+#[test]
+fn a_row_of_a_live_export_is_refused_in_the_words_of_its_source() {
+    let row = |number, id: &str, note: &str| Given {
+        number,
+        columns: [("TCGplayer Id", id), ("Note", note)]
+            .map(|(name, text)| (name.into(), text.into()))
+            .into(),
+    };
+    let asked = |rows| prepare(sent("tcgplayer-csv", File::Rows(rows)));
+    let words = "Invalid TCGplayer Live stock row 3: invalid-input.";
+    let wrong = Err(Refused::Row(words.into()));
+    assert_eq!(asked(vec![row(3, "x", ""), row(4, "y", "")]), wrong);
+    // What no import can read counts first, also where it comes last.
+    let torn = vec![row(3, "x", ""), row(4, "1", "\u{1}")];
+    assert_eq!(asked(torn), Err(Refused::Invalid));
 }
 
 #[test]
@@ -142,6 +160,7 @@ fn a_graded_card_is_kept_by_its_grader_and_number() {
 
 #[test]
 fn a_file_that_cannot_be_read_is_told_by_its_row() {
+    use Quote::{Before, Open, Within};
     use Unread::{Columns, Encoding, Headers, Quotes};
     for (text, why) in [
         ("a,b\n1,\u{fffd}", Encoding),
@@ -150,13 +169,14 @@ fn a_file_that_cannot_be_read_is_told_by_its_row() {
         ("Seller SKU,seller-sku\n1,2", Headers(1)),
         ("a,b\n1,2\n\n1", Columns(4)),
         ("a,b\n1,2,3\n1", Columns(2)),
-        ("a,b\n1,\"2", Quotes(2)),
-        ("a,b\n1,x\"2\"", Quotes(2)),
-        ("a,b\n1,\"2\"x", Quotes(2)),
-        ("a,b\n1,\"2\" \n1,2", Quotes(2)),
-        ("a,b\n1,\"2\"\"\n1,2", Quotes(2)),
+        ("a,b\n1,\"2", Quotes(2, Open)),
+        ("a,b\n1,x\"2\"", Quotes(2, Within)),
+        ("a,b\n1,\"2\" \"3\"", Quotes(2, Before)),
+        ("a,b\n1,\"2\"x", Quotes(2, Before)),
+        ("a,b\n1,\"2\" \n1,2", Quotes(2, Before)),
+        ("a,b\n1,\"2\"\"\n1,2", Quotes(2, Open)),
         // Quotes are told before all else, however late in the file.
-        ("a,,b\n1\n\"", Quotes(3)),
+        ("a,,b\n1\n\"", Quotes(3, Open)),
         ("a,,b\n1\n", Headers(1)),
     ] {
         assert_eq!(

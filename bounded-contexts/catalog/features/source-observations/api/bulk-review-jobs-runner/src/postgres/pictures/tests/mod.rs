@@ -140,6 +140,7 @@ fn fetch(way: Way, provider: &str, address: &str) -> Order {
         at: "2026-01-02T03:04:05.000Z".into(),
         held: Vec::new(),
         is_owned: true,
+        is_worked_out: false,
     }
 }
 
@@ -393,8 +394,11 @@ async fn an_answer_without_a_picture_fails_in_the_words_of_the_incumbent() {
         let made = studio.make(&fetch(way, "scrydex", &address)).await;
         let unmade = made.unwrap_err();
         assert_eq!(unmade.words, words, "{way:?} {path}");
-        let is_told = way == Way::Tcgdex && path == "503";
-        let cause = is_told.then_some(Cause::Passing);
+        let cause = match (way, path) {
+            (Way::Tcgdex, "503") => Some(Cause::Passing),
+            (Way::Tcgdex, "png") => Some(Cause::Invalid),
+            _ => None,
+        };
         assert_eq!(unmade.cause, cause, "{way:?} {path}");
     }
     let rounds = here.lines();
@@ -416,6 +420,7 @@ async fn only_tcgdex_is_asked_again_or_known_to_have_no_picture() {
             "large" => b"HTTP/1.1 200 OK\r\nContent-Type: image/webp\r\nContent-Length: 10485761\r\nConnection: close\r\n\r\nx".to_vec(),
             "round" => moved(301, "./round"),
             "webp" => answer("200 OK", "image/webp", b"picture"),
+            "page" => answer("200 OK", "text/html", b"<p>"),
             code => answer(&format!("{code} Refused"), "", b""),
         }
     });
@@ -429,9 +434,10 @@ async fn only_tcgdex_is_asked_again_or_known_to_have_no_picture() {
         ("503", Some(Cause::Passing)),
         ("dropped", Some(Cause::Passing)),
         ("cut", Some(Cause::Passing)),
-        ("400", None),
-        ("403", None),
-        ("410", None),
+        ("400", Some(Cause::Invalid)),
+        ("403", Some(Cause::Invalid)),
+        ("410", Some(Cause::Invalid)),
+        ("page", Some(Cause::Invalid)),
         ("large", None),
         ("round", None),
         ("webp", None),
