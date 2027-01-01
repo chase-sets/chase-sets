@@ -81,6 +81,8 @@ const ORIGINS: &str = r#"name="chase-sets-public-origins" content="""#;
 /// What of this host a tool may be answered with. The host puts it beside its databases.
 #[derive(Default)]
 pub struct Here {
+    /// The enabled contexts. Another one's tools are not even built, since its databases may not be here.
+    contexts: Vec<&'static str>,
     /// The routes of the enabled contexts that are answered here.
     routes: Vec<(Method, &'static str)>,
     /// None where neither a call can be counted nor what became of it be kept.
@@ -89,7 +91,9 @@ pub struct Here {
 
 impl Here {
     pub fn new(ownership: &Ownership, streams: Option<&Streams>) -> Self {
+        let contexts = ownership.contexts().iter();
         Self {
+            contexts: contexts.map(|context| context.mount.name).collect(),
             routes: ownership
                 .answered()
                 .map(|rule| (rule.method.clone(), rule.path))
@@ -105,6 +109,13 @@ impl Here {
     fn answers(&self, tool: &Tool) -> bool {
         let mut reads = tool.reads_too.iter().map(|path| (Method::GET, *path));
         self.routes.contains(&tool.same_as) && reads.all(|route| self.routes.contains(&route))
+    }
+
+    /// Those of a context that may be answered here.
+    fn offers(&self, of: &'static Tools) -> impl Iterator<Item = &'static Tool> {
+        let is_enabled = self.contexts.contains(&of.context);
+        let tools = of.tools.iter().filter(move |_| is_enabled);
+        tools.filter(move |tool| self.answers(tool))
     }
 
     /// The same with all that it changes, once there is something that runs it.
@@ -186,7 +197,7 @@ impl Calls {
         let streams = here.streams.clone()?;
         let mut natives = HashMap::new();
         for of in OFFERED {
-            let mut answered = of.tools.iter().filter(|tool| here.answers(tool)).peekable();
+            let mut answered = here.offers(of).peekable();
             if answered.peek().is_none() {
                 continue;
             }
@@ -925,7 +936,7 @@ mod tests {
             let has = |routes: Vec<_>| {
                 let here = Here {
                     routes,
-                    streams: None,
+                    ..Here::default()
                 };
                 here.runs(tool, &*runs)
             };
@@ -936,6 +947,20 @@ mod tests {
                 some.remove(left);
                 assert!(!has(some), "{}", tool.name);
             }
+        }
+    }
+
+    /// Its route may be another context's, which alone is not enough to build it.
+    #[test]
+    fn nothing_is_offered_by_a_context_that_is_not_enabled() {
+        let inviting = &chase_sets_auth_api::agents::inviting::TOOLS;
+        for (context, offered) in [("identity", 0), (inviting.context, inviting.tools.len())] {
+            let here = Here {
+                contexts: vec![context],
+                routes: inviting.tools.iter().map(|it| it.same_as.clone()).collect(),
+                streams: None,
+            };
+            assert_eq!(here.offers(inviting).count(), offered, "{context}");
         }
     }
 

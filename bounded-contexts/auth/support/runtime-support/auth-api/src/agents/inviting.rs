@@ -103,7 +103,8 @@ impl Inviting {
         // As at the route, nobody is told what Identity stores for it.
         let (trace, theirs) = (call.trace.as_ref(), Commits::default());
         let identity = ForAuth::new(&self.identity, &self.marketplace, trace.cloned(), &theirs);
-        let from = call.address.as_deref().unwrap_or("local");
+        let from = call.address.as_deref().filter(|from| !from.is_empty());
+        let from = from.unwrap_or("local");
         let by = (&self.admission, self.lifetimes);
         let after = (After::Position(stored), trace);
         self.invitations

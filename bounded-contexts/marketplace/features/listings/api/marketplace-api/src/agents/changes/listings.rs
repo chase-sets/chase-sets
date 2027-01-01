@@ -163,6 +163,8 @@ fn limits(call: &ToolCall) -> Result<Option<Value>, Stopped> {
         caller: None,
         acting: None,
         is_operators: false,
+        is_repeat: false,
+        address: None,
         origin: String::new(),
         trace: None,
     };
