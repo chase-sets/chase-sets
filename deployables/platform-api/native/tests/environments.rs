@@ -5,11 +5,14 @@
 use chase_sets_api_mounts::{Asked, Rule};
 use chase_sets_platform_api::{CONTEXTS, called, config::Config, streams::ROUTES};
 use corten::http::{HeaderMap, HeaderName, HeaderValue, Method, header::CONTENT_LENGTH};
+use serde_json::Value;
 
 const STAGING: &str = include_str!("../../../../infrastructure/helm/platform/values.staging.yaml");
 const PREVIEW: &str = include_str!("../../../../infrastructure/helm/platform/values.preview.yaml");
 const PRODUCTION: &str =
     include_str!("../../../../infrastructure/helm/platform/values.production.yaml");
+/// Every tool as the TypeScript catalog has it.
+const TOOLS: &str = include_str!("../src/agent_tools/services.json");
 /// What the chart gives every environment that says nothing else.
 const CHART: &str = include_str!("../../../../infrastructure/helm/platform/values.yaml");
 
@@ -551,6 +554,136 @@ const TOOLS_NOT_IN_STAGING: &[&str] = &[
     "identity.resend-and-send-invitation",
 ];
 
+/// The tools staging answers natively that change something or tell what not everybody may know. A tool whose route is
+/// native already would be answered with its release, so it goes here, or its route into the exceptions, when that was
+/// decided.
+const RISKY_TOOLS_IN_STAGING: &[&str] = &[
+    "catalog.archive-blueprint",
+    "catalog.archive-category",
+    "catalog.archive-item",
+    "catalog.archive-product-measure-profile",
+    "catalog.assign-blueprint",
+    "catalog.assign-category",
+    "catalog.attach-component",
+    "catalog.cancel-merge-candidate-bulk-job",
+    "catalog.cancel-scope-sync-batch",
+    "catalog.clear-field-value",
+    "catalog.clear-image-fallback",
+    "catalog.confirm-bulk-blueprint-lifecycle",
+    "catalog.confirm-bulk-catalog-item-edit",
+    "catalog.confirm-bulk-catalog-item-lifecycle",
+    "catalog.confirm-bulk-category-lifecycle",
+    "catalog.confirm-bulk-publish-catalog-items",
+    "catalog.create-blueprint",
+    "catalog.create-category",
+    "catalog.create-item",
+    "catalog.create-product-measure-profile",
+    "catalog.create-reference-record",
+    "catalog.deprecate-blueprint",
+    "catalog.deprecate-category",
+    "catalog.detach-component",
+    "catalog.detach-promotion-target-reference",
+    "catalog.link-external-catalog-item-reference",
+    "catalog.link-external-product-reference",
+    "catalog.pause-provider-refresh",
+    "catalog.propose-scope-mapping",
+    "catalog.publish-blueprint",
+    "catalog.publish-category",
+    "catalog.publish-item",
+    "catalog.publish-reference-record",
+    "catalog.remove-category",
+    "catalog.remove-draft-item",
+    "catalog.replace-product-contents",
+    "catalog.resume-provider-refresh",
+    "catalog.resume-scope-sync-batch",
+    "catalog.retry-scope-sync-unit",
+    "catalog.review-scope-mappings",
+    "catalog.revise-blueprint",
+    "catalog.revise-category",
+    "catalog.revise-item-metadata",
+    "catalog.revise-product-measure-profile",
+    "catalog.set-blueprint-dimensions",
+    "catalog.set-blueprint-fields",
+    "catalog.set-blueprint-product-resolution-rules",
+    "catalog.set-field-value",
+    "catalog.set-image-fallback",
+    "catalog.set-image-urls",
+    "catalog.set-tags",
+    "catalog.unlink-external-catalog-item-reference",
+    "catalog.unlink-external-product-reference",
+    "checkout.add-cart-line",
+    "checkout.cancel-session",
+    "checkout.remove-cart-line",
+    "checkout.update-cart-line",
+    "discovery.enqueue-google-shopping-diagnostics-refresh",
+    "discovery.enqueue-google-shopping-dry-run-full-sync",
+    "discovery.enqueue-google-shopping-dry-run-maintenance-sync",
+    "fulfillment.cancel-shipment",
+    "fulfillment.complete-return-intake",
+    "fulfillment.correct-return-intake",
+    "fulfillment.dispatch-shipment",
+    "fulfillment.raise-shipment-exception",
+    "fulfillment.reconcile-unidentified-return-package",
+    "fulfillment.record-unidentified-return-package",
+    "fulfillment.update-channel-shipping-preferences",
+    "identity.add-user-contact-method",
+    "identity.assign-account-badge",
+    "identity.cancel-invitation",
+    "identity.change-membership-role",
+    "identity.close-account",
+    "identity.create-invitation",
+    "identity.decline-invitation",
+    "identity.disable-user-auth-method",
+    "identity.enable-user-auth-method",
+    "identity.reactivate-account",
+    "identity.reactivate-user",
+    "identity.reinstate-membership",
+    "identity.remove-account-badge",
+    "identity.resend-invitation",
+    "identity.revoke-api-key",
+    "identity.revoke-membership",
+    "identity.suspend-account",
+    "identity.suspend-user",
+    "identity.update-account-profile",
+    "identity.update-user-profile",
+    "identity.verify-user-contact-method",
+    "inventory.add-stock",
+    "inventory.adjust-item",
+    "inventory.commit-import-batch",
+    "inventory.complete-recovered-item-authenticity-review",
+    "inventory.correct-recovered-item-source",
+    "inventory.create-import-batch",
+    "inventory.decide-recovered-item-disposition",
+    "inventory.identify-recovered-item",
+    "inventory.inspect-recovered-item",
+    "inventory.merge-recovered-item",
+    "inventory.record-recovered-item-disposition-authority",
+    "inventory.record-recovered-item-value",
+    "inventory.require-recovered-item-authenticity-review",
+    "marketplace.accept-offer",
+    "marketplace.activate-listing-evidence-policy-draft",
+    "marketplace.confirm-unlisted-stock-listings",
+    "marketplace.counter-offer",
+    "marketplace.create-listing",
+    "marketplace.create-listing-evidence-policy-draft",
+    "marketplace.create-listing-evidence-policy-rollback-draft",
+    "marketplace.decline-offer",
+    "marketplace.publish-listing",
+    "marketplace.reject-listing-evidence-policy-draft",
+    "marketplace.set-unlisted-stock-prices",
+    "marketplace.start-unlisted-stock-review",
+    "marketplace.submit-offer",
+    "marketplace.unpublish-listing",
+    "marketplace.update-listing-price",
+    "marketplace.update-offer-price",
+    "marketplace.validate-listing-evidence-policy-draft",
+    "ordering.activate-postage-policy",
+    "ordering.clone-postage-policy",
+    "ordering.create-postage-policy",
+    "ordering.retire-postage-policy",
+    "ordering.revise-postage-policy",
+];
+
 /// The reads production answers natively, by context. A context's next read reaches production with the
 /// release that has it, so it goes here, or into `nativeApiProductionExcept` of
 /// `scripts/render-platform-helm-values.mjs` until it was in staging for a while.
@@ -825,6 +958,11 @@ fn is_given(values: &str, name: &str) -> bool {
 
 /// How a host with these values starts. Every database has one address here, whether or not the chart gives it one.
 fn configured(values: &str) -> Config {
+    lacking(values, "")
+}
+
+/// The same where somebody has not given the environment one of its settings.
+fn lacking(values: &str, absent: &str) -> Config {
     let var = |name: &str| match name {
         "PLATFORM_API_NATIVE_CONTEXTS" | "PLATFORM_API_NATIVE_EXCEPT" => setting(values, name),
         "PLATFORM_API_UPSTREAM" => Some("http://localhost:8081".into()),
@@ -843,7 +981,7 @@ fn configured(values: &str) -> Config {
     let settings = |name: &str| {
         let mut known = CONTEXTS.iter().flat_map(|context| context.settings);
         let is_one = known.any(|setting| setting.name == name) && !is_control(name);
-        let is_one = is_one && is_given(values, name);
+        let is_one = is_one && name != absent && is_given(values, name);
         is_one.then(|| "something".to_owned())
     };
     Config::from(|name| var(name).or_else(|| settings(name)), CONTEXTS).unwrap()
@@ -982,17 +1120,45 @@ fn no_environment_answers_with_a_stream() {
     }
 }
 
+/// The tools that do more than read what is harmless, by what their contexts say.
+fn risky() -> Vec<String> {
+    let catalog: Value = serde_json::from_str(TOOLS).unwrap();
+    let services = catalog["services"].as_array().unwrap().iter();
+    let tools = services.flat_map(|service| service["tools"].as_array().unwrap());
+    let risky = tools.filter(|tool| tool["risk"] != "read");
+    let names = risky.map(|tool| tool["name"].as_str().unwrap().to_owned());
+    names.collect()
+}
+
 /// What a tool needs and a host lacks leaves the tool to the TypeScript API without a word, so it is said here.
 #[tokio::test]
 async fn agents_are_answered_by_every_tool_but_these() {
     let [answered, left] = called(&configured(PREVIEW)).unwrap();
     assert_eq!(left, TOOLS_NOT_IN_PREVIEWS);
     assert!(answered.len() > 200, "{}", answered.len());
+    // Without the key of who knows what words mean, each tool that searches goes where the item search goes.
+    let [fewer, left] = called(&lacking(PREVIEW, "VOYAGE_API_KEY")).unwrap();
+    let went = left
+        .iter()
+        .filter(|name| !TOOLS_NOT_IN_PREVIEWS.contains(*name));
+    assert!(
+        went.eq([
+            "discovery.get-chatgpt-product-feed",
+            "discovery.search-market"
+        ]
+        .iter())
+    );
+    assert_eq!(fewer.len() + 2, answered.len());
+
     let [answered, left] = called(&configured(STAGING)).unwrap();
     let more = left
         .iter()
         .filter(|name| !TOOLS_NOT_IN_PREVIEWS.contains(name));
     assert_eq!(more.copied().collect::<Vec<_>>(), TOOLS_NOT_IN_STAGING);
-    assert!(answered.len() > 200, "{}", answered.len());
+    let risky = risky();
+    let careful = answered
+        .into_iter()
+        .filter(|name| risky.iter().any(|one| one == name));
+    assert_eq!(careful.collect::<Vec<_>>(), RISKY_TOOLS_IN_STAGING);
     assert_eq!(called(&configured(PRODUCTION)), None);
 }

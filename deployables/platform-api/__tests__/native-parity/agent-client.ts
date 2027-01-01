@@ -38,7 +38,7 @@ async function connected({ compare, fixture }: Bench, side: Side) {
         ...(typeof init?.body === "string" ? { body: init.body } : {}),
       });
       const isOwn = answer.headers[policy] === nativeHeaders[policy];
-      if (method === "POST" && !isOwn) strangers.push(typeof init?.body === "string" ? init.body.slice(0, 200) : "");
+      if (method === "POST" && !isOwn) strangers.push(String(init?.body));
       const isEmpty = [202, 204, 304].includes(answer.status);
       return new Response(isEmpty ? null : answer.text, { status: answer.status, headers: answer.headers });
     },
@@ -93,9 +93,11 @@ export async function journey(bench: Bench) {
     } finally {
       await client.close();
     }
-    // Everything a client asks is answered by the native host itself, but for what it listens to.
-    if (side === "native") found(bench, "what a client was told by another host", strangers.join(" | "), "");
+    // The native host answers all a client asks, and sends its word that it is ready on.
+    const sent = strangers.map((body) => (JSON.parse(body) as { method: string }).method).join(" ");
+    if (side === "native") found(bench, "what another host was asked", sent, "notifications/initialized");
   }
+  await sync();
   found(bench, "what both clients were told", told.native.join(" "), told.typescript.join(" "));
   found(bench, "what a client was told last", told.native.slice(-4).join(" "), "added updated removed shown true");
   found(bench, "the events of a client", (await count(bench, ofCart)) - before, 3);

@@ -158,7 +158,7 @@ Two servers can answer a native `/mcp` request. The API's native host stands in 
 
 To see who answered a call, look for its `mcp.audit.record` line: it is in the log of the container `platform-api-native` or of `platform-api`. A call that fails is an HTTP 200 with an error inside, so the alert on HTTP errors stays silent. Compare `chase_sets_mcp_audit_records_total` by `outcome` before and after a release that changes who answers.
 
-To hand `/mcp` back, take `agent-tools` out of the contexts in `scripts/render-platform-helm-values.mjs`, render the values and release them. To hand back one tool, name its route in the exceptions there. There is no data to convert.
+To hand `/mcp` back, take `agent-tools` out of the contexts in `scripts/render-platform-helm-values.mjs`, render the values and release them. To hand back one tool, name its route in the exceptions there; the route itself and every other tool that needs it then go back with it. There is no data to convert.
 
 Account-scoped checkout and order calls require the OAuth access token issued by `/ucp/oauth/token`. If ChatGPT calls `complete_checkout` or `cancel_checkout` with OAuth but without UCP HTTP Message Signature headers, the runtime must return a trusted checkout handoff and must not create orders, payments, or spend authorizations.
 
