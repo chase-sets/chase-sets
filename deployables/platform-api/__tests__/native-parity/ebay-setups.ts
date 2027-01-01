@@ -367,7 +367,7 @@ export async function chosenSetups(bench: Bench) {
   await begins("the same again", 409, three);
   await begins("what was chosen", 200, {}, {}, '"setupGeneration":1');
   const other = choiceOf(1, [[moved, "warehouse-1"]], 2);
-  const turned = sends({ ...other, policies: other.policies.toReversed() });
+  const turned = sends({ ...other, policies: [...other.policies].reverse() });
   await begins("another choice, turned round", 200, turned, {}, '"setupGeneration":2');
   stock();
   await align(bench);
