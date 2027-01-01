@@ -2935,15 +2935,16 @@ describe("production workflow marker recovery wiring", () => {
     expect(production).toContain("node ./scripts/production-release-marker.mjs publish");
     expect(production).not.toContain("release-$(date -u +%Y%m%d%H%M%S)");
   });
-  it("retains missing durable identity before artifact upload and writes the real successful-attempt handoff", () => {
+  it("retains missing durable identity before artifact upload and reports whether the marker moved", () => {
     expect(production.indexOf("production-release-marker.mjs retain-identity")).toBeGreaterThan(
       production.indexOf("verify-deployment-transition"),
     );
     expect(production.indexOf("production-release-marker.mjs retain-identity")).toBeLessThan(
       production.indexOf("- name: Upload production Kubernetes deployment transition"),
     );
-    expect(production).toContain("if: steps.production_marker.outputs.marker_updated == 'true'");
-    expect(production).toContain('--producer-run-attempt "${{ github.run_attempt }}"');
+    expect(production).toContain(
+      "PRODUCTION_MARKER_UPDATED: ${{ steps.production_marker.outputs.marker_updated || 'false' }}",
+    );
   });
   it("keeps the runbook's unlock order in agreement with the marker-only lock refusal", () => {
     const runbook = readFileSync(new URL("../docs/runbooks/doks-platform-operations.md", import.meta.url), "utf8");
