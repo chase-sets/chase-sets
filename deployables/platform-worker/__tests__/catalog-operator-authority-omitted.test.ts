@@ -9,6 +9,9 @@ function validGrantPool() {
   const client: PgPoolClient = {
     async query<Row>(sql: string): Promise<{ rows: Row[] }> {
       if (sql.startsWith("SELECT pg_try_advisory_xact_lock")) return { rows: [{ locked: true } as Row] };
+      if (sql.startsWith("SELECT id FROM catalog_operator_session_grants")) {
+        return { rows: [{ id: "grant_1" } as Row] };
+      }
       if (sql.includes("SELECT id, creator_user_id, creator_membership_id")) {
         return {
           rows: [{ id: "grant_1", creator_user_id: "usr_creator", creator_membership_id: "mbr_creator" } as Row],
