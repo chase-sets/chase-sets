@@ -68,8 +68,8 @@ CREATE INDEX IF NOT EXISTS catalog_resolved_product_measures_item_idx
 
 -- A Catalog Item's Resolved Product Measures in one row. The measures column lists each different measure
 -- once, without its product's id and selected options. The products column gives, for each product id, the
--- place of its measure in that list and its selected options. Written beside
--- catalog_resolved_product_measures, which every reader still uses.
+-- place of its measure in that list and its selected options. Every reader uses it.
+-- catalog_resolved_product_measures is still written beside it and read by none.
 CREATE TABLE IF NOT EXISTS catalog_item_product_measures (
   catalog_item_id text PRIMARY KEY REFERENCES catalog_items(catalog_item_id) ON DELETE CASCADE,
   measures jsonb NOT NULL,

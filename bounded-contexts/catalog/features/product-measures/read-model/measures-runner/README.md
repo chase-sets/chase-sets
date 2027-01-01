@@ -41,12 +41,11 @@ once, without its product's id and selected options, and for each product id
 the place of its measure and its selected options; a product named twice
 keeps its last entry. The statement writes over the row the item has, after
 waiting for one another transaction has not committed, and gives it the time
-of the write and not of the transaction: the fill of the item rows replaces a
-row only from product rows later than the row. For that reason a list
-without products empties the item's row and does not remove it; an item
-without a row gets none. The statement runs after the product rows, so
-whatever those refuse is refused first, and both tables change in the fact's
-one transaction. Every reader still uses the product rows.
+of the write and not of the transaction. A list without products empties the
+item's row and does not remove it; an item without a row gets none. The
+statement runs after the product rows, so whatever those refuse is refused
+first, and both tables change in the fact's one transaction. Every reader
+uses the item's one row.
 
 The incumbent's throws quarantine the stream on both sides: a part or
 completion the shared staging refuses (identity, shape, digest or a

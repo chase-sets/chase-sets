@@ -586,16 +586,11 @@ ends, with 1 when a step fails. Nothing runs it yet.
 
 It needs the `DATABASE_URL_` of Identity, Auth, Marketplace, Commercial Terms, Settlement, Public Presence and the Catalog, and
 changes nothing when one is missing. A run that is cut off is finished by the next one. Its lines never tell what a setting says.
-Of the Catalog, the TypeScript bootstrap alone fills in the measures of items that an earlier release wrote without them.
 `native-seed-parity.test.ts` compares it with TypeScript, each going on with what the other made.
 
 ## Before the TypeScript API goes
 
-Besides the routes that are left to it, this host needs first:
-
-1. The rest of `/mcp`, as [above](#what-agents-find).
-2. The fill of item measures (`fillItemProductMeasuresAtBootstrap`), as long as an environment can have items that
-   a release before the item rows wrote.
+Besides the routes that are left to it, this host needs first the rest of `/mcp`, as [above](#what-agents-find).
 
 ## Database access
 

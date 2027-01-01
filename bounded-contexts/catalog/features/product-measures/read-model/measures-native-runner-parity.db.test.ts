@@ -32,7 +32,7 @@ import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/cont
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as catalogModule } from "../../../index";
 import { publishProductMeasures, readProductMeasureHistory } from "../api/publication";
-import { compareItemProductMeasuresSql } from "./item-measures-fill";
+import { compareItemProductMeasuresSql } from "./item-measures-compare.test-support";
 
 const name = "catalog_measures_runner_parity";
 const identity = "catalog-product-measures-projection";
