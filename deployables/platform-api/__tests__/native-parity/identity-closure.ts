@@ -14,8 +14,8 @@ type Event = readonly [kind: string, payload: JsonObject];
 const when = ago(hour);
 const staff: CallerName = "platform admin";
 
-const opened: Event = ["opened", { currencyCode: "usd", openedAt: when }];
-const entry = (n: number, direction: "credit" | "debit", amount: string, more: JsonObject = {}): Event => [
+export const opened: Event = ["opened", { currencyCode: "usd", openedAt: when }];
+export const entry = (n: number, direction: "credit" | "debit", amount: string, more: JsonObject = {}): Event => [
   "ledger-entry-posted",
   {
     ledgerEntryId: id("led", n),
@@ -75,7 +75,7 @@ const paid = (direction: "credit" | "debit", from = 1, payout = 1): readonly Eve
 const sold = entry(9, "credit", "12.50");
 
 /** An account's wallet is what these events say, whatever it was before. */
-async function holds({ databases }: Bench, of: string, events: readonly Event[]) {
+export async function holds({ databases }: Bench, of: string, events: readonly Event[]) {
   const streamId = `settlement.wallet-${of}`;
   const context = {
     tenantId: "tnt_identity",
