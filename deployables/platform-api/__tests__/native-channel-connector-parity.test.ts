@@ -1,0 +1,30 @@
+import { describeParity } from "./native-parity/spec";
+
+const seller = () => import("./native-parity/connector-seller");
+const access = () => import("./native-parity/connector-access");
+const limits = () => import("./native-parity/connector-limits");
+
+describeParity(
+  "the native host pairs a seller's extension as the TypeScript API does",
+  async () => (await import("./native-parity/connector-subject")).connector,
+  {
+    "a pairing from one host to the other": async () => (await seller()).ways,
+    "a pairing the seller looks at": async () => (await seller()).looks,
+    "codes a seller asks for": async () => (await seller()).codes,
+    "a browser that is sent back": async () => (await seller()).returns,
+    "tokens for a code": async () => (await access()).exchanges,
+    "tokens that are renewed": async () => (await access()).renewals,
+    "work that waited for the seller": async () => (await access()).recovered,
+    "access that is given up": async () => (await access()).revocations,
+    "a pairing the seller ends": async () => (await seller()).unpaired,
+    "every caller": async () => (await limits()).callers,
+    "requests nobody understands": async () => (await limits()).refusals,
+    "databases that do not answer": async () => (await limits()).unanswered,
+    "a pairing somebody else holds": async () => (await limits()).heldUp,
+    "a host that dies": async () => (await limits()).failures,
+    "many at once": async () => (await limits()).races,
+    "what is left to the TypeScript API": async () => (await limits()).relayed,
+    "a look after a change": async () => (await limits()).readAfter,
+    logs: async () => (await limits()).logs,
+  },
+);

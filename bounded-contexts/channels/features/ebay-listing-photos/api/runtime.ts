@@ -137,7 +137,7 @@ export function createEbayListingPhotos(deps: {
       if (context.audit.forAccountId !== target.accountId) throw new EbaySetupError("invalid-selection");
       if (wanted.intent === "bring")
         await deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
-          const { census } = await readEbayMatchState(target, db, envelope.rowId, envelope.tokenGeneration);
+          const { census } = await readEbayMatchState(target, db, envelope.rowId);
           if (!census) throw new EbaySetupError("read-only");
           const { cards, old } = await matchedCards(db, target);
           if (!(await requestPhotos(db, target, wanted.listingIds, old ? [] : cards, context)))
@@ -278,7 +278,7 @@ export function createEbayListingPhotos(deps: {
       const { grant, reserved } = await deps.ebayConnection.withSellerSetupCredential(
         first,
         async (db, envelope, material) => {
-          const { scope, census } = await readEbayMatchState(first, db, envelope.rowId, envelope.tokenGeneration);
+          const { scope, census } = await readEbayMatchState(first, db, envelope.rowId);
           if (!census) throw new EbaySetupError("read-only");
           // These reads have their own small daily number and still count toward what all sellers may ask of eBay.
           const budget = await reserveListingCensus(db, "photos:" + scope.bindingId, "review", {

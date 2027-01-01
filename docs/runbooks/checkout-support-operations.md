@@ -155,7 +155,8 @@ an hour, and the buyer can still confirm the checkout later.
 
 The `ordering.interrupted-order-release` worker result counts what it did. `kept`
 are creations that still run or that saved an order. `failed` are tried again on a
-later pass. If either stays above zero for an hour, escalate to Ordering. Do not
+later pass. Where the native host runs the job, `kept` is `due` less `ran` and less
+the checkouts it names. If either stays above zero for an hour, escalate to Ordering. Do not
 delete claims or reservations by hand.
 
 ## Captured Payment That Payments Does Not Record

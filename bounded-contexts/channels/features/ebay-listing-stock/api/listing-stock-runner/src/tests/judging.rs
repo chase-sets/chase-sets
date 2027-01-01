@@ -55,7 +55,6 @@ fn judged(listings: &[Listing], single: &[&str]) -> List {
     let scope = Scope {
         connection_id: "conn".into(),
         binding_id: "seller".into(),
-        generation: 1,
         setup_generation: 2,
         writable: false,
     };

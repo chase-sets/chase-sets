@@ -300,10 +300,11 @@ export async function expectCatalogOnlyHarnessConnections(): Promise<void> {
     new URL(databaseUrl).pathname.replace(/^\//u, ""),
   );
   const catalogDatabaseName = new URL(databaseUrls.catalog).pathname.replace(/^\//u, "");
+  // PostgreSQL's autovacuum worker is listed under the database it cleans. It has no user, as every connection has.
   const result = await pools.catalog.query<Readonly<{ datname: string; connection_count: string }>>(
     `SELECT datname, COUNT(*) AS connection_count
      FROM pg_stat_activity
-     WHERE datname = ANY($1::text[])
+     WHERE datname = ANY($1::text[]) AND usename IS NOT NULL
      GROUP BY datname
      ORDER BY datname`,
     [ownedDatabaseNames],

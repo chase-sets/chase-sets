@@ -119,7 +119,13 @@ const databasePoolMaxByComponent = {
   "platform-bootstrap": "4",
 };
 
+// An append tells the relay, which wakes the groups that handle it, for the source contexts the wake registry has
+// enabled. Without it a group is reached only when the worker next looks for new events, once a second and one group
+// at a time, and a read that follows a change may be 503.
+const stagingWakeNotifications = { PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true" };
+
 export const doksStagingWorkerEnvOverrides = {
+  ...stagingWakeNotifications,
   // DOKS staging keeps operation/job runners at the compact Helm baseline but
   // widens the projection runner group to 4: a ~1.8M-event backlog
   // across ~28 independent projection groups was draining serially through the
@@ -745,8 +751,6 @@ export const nativeApiStagingExcept = [
   "POST /api/channels/connections/{id}/disconnect",
   "catalog:writes",
   "checkout:writes",
-  "commercial-terms:writes",
-  "customer-feedback:writes",
   "discovery:writes",
   "fulfillment:writes",
   "identity:writes",
@@ -840,9 +844,10 @@ const nativeApiStagingSettings = ["SETTLEMENT_PREPAID_BALANCE_ENABLED"];
 
 // The connections the host keeps to each database in staging and production, instead of as many as the TypeScript
 // API. The limit of PgBouncer's clients is not known, so what production's host can open in all does not grow
-// without a decision (scripts/platform-helm-native-api-host.test.mjs). Staging has the same, to show whether it
-// is enough.
-const nativeApiConnections = 3;
+// without a decision (scripts/platform-helm-native-api-host.test.mjs). Staging goes first with fewer, to show
+// whether they are enough before production opens more databases with as many.
+const nativeApiStagingConnections = 2;
+const nativeApiProductionConnections = 3;
 
 /** The TypeScript API's settings the native host needs too, by name. */
 function nativeApiSettings(contexts, more, connections) {
@@ -920,11 +925,11 @@ export const nativeApiPreviewHost = nativeApiHostOf(nativeApiPreviewContexts);
 export const nativeApiStagingHost = nativeApiHostOf(nativeApiContexts, {
   except: nativeApiStagingExcept,
   more: nativeApiStagingSettings,
-  connections: nativeApiConnections,
+  connections: nativeApiStagingConnections,
 });
 export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, {
   except: nativeApiProductionExcept,
-  connections: nativeApiConnections,
+  connections: nativeApiProductionConnections,
 });
 
 // Who may let an account's platform admins open the photos on every support case, by exact Identity User id (the
@@ -970,6 +975,7 @@ export const doksStagingApiOverrides = {
   // duplicated in this staging-only overlay.
   replicas: 2,
   envOverrides: {
+    ...stagingWakeNotifications,
     PROJECTION_INLINE_APPLY_ENABLED: "true",
     // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
     CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",

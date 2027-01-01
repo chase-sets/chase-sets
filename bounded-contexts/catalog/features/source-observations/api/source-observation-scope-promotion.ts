@@ -62,3 +62,64 @@ export async function readCatalogScopePromotion(
   );
   return result.rows[0] ?? null;
 }
+
+/**
+ * Counts one scope's promoted cards that need another promotion: an import changed a source record of theirs after
+ * the last finished promotion started, or that promotion failed for them. An import leaves their Items alone, so only
+ * another promotion brings them up to date. A card it skipped counts as settled.
+ *
+ * The records' own events tell a change, also back to what was reviewed first: `recorded` while nobody reviewed the
+ * record by itself, else `changed`. An import that finds nothing new stores `refreshed`. With no finished promotion
+ * kept any more, a card counts when its record differs from the reviewed one. An approval-only promotion of before
+ * the cutover wrote no Item, so it settles nothing.
+ *
+ * An event has the time its import wrote it, before the commit. A change is missed only when its import took that
+ * time before the promotion was queued and committed after the promotion had read the card.
+ */
+export async function countNewerPromotedCards(db: PgQueryable, scopeRecordId: string): Promise<number> {
+  const result = await db.query<{ newer: number }>(
+    `WITH settled AS MATERIALIZED (
+       SELECT job_id, created_at
+         FROM catalog_source_observation_bulk_review_jobs
+        WHERE job_kind = $2
+          AND status = 'completed'
+          AND payload->>'scopeRecordId' = $1
+        ORDER BY created_at DESC, job_id ASC
+        LIMIT 1
+     )
+     SELECT count(*)::integer AS newer
+       FROM catalog_merge_candidates AS candidate
+       LEFT JOIN settled ON true
+      WHERE candidate.scope_record_id = $1
+        AND candidate.status = 'promoted'
+        AND candidate.applied_catalog_item_id IS NOT NULL
+        AND (
+          EXISTS (
+            SELECT 1
+              FROM catalog_source_observation_bulk_review_work_units AS unit
+             WHERE unit.job_id = settled.job_id
+               AND unit.unit_id = candidate.candidate_id
+               AND (unit.state = 'failed' OR unit.result->>'status' = 'failed')
+          )
+          OR EXISTS (
+            SELECT 1
+              FROM catalog_merge_candidate_observations AS member
+             WHERE member.candidate_id = candidate.candidate_id
+               AND CASE WHEN settled.job_id IS NULL THEN EXISTS (
+                     SELECT 1
+                       FROM catalog_source_observations AS observation
+                      WHERE observation.observation_id = member.observation_id
+                        AND observation.source_record_hash <> member.source_record_hash
+                   ) ELSE EXISTS (
+                     SELECT 1
+                       FROM event_store_events AS event
+                      WHERE event.stream_id = 'catalog.source-observation-' || member.observation_id
+                        AND event.event_type IN ('catalog.source-observation.recorded', 'catalog.source-observation.changed')
+                        AND event.recorded_at > settled.created_at
+                   ) END
+          )
+        )`,
+    [scopeRecordId, catalogMergeCandidatePromotionApplicationJobKind],
+  );
+  return result.rows[0]?.newer ?? 0;
+}
