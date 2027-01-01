@@ -166,6 +166,24 @@ export async function course(bench: Bench) {
       await hears(bench, name, told(n, quote, "succeeded"), "taken", says(n, quote, { charge: held }));
     }
 
+  // Other money than was asked for is taken in and recorded nowhere, unless the capture is on record.
+  for (const [what, status, change] of [
+    ["paid with another amount", "succeeded", { amount_received: 1 }],
+    ["paid with nothing", "succeeded", { amount_received: 0 }],
+    ["paid in another currency", "succeeded", { currency: "eur" }],
+    ["paid without an amount", "succeeded", { amount_received: null }],
+    ["canceled with another amount", "canceled", { amount: 1 }],
+    ["canceled with no money", "canceled", { amount: 0 }],
+    ["canceled in another currency", "canceled", { currency: "eur" }],
+  ] as const satisfies readonly (readonly [string, Status, Row])[])
+    for (const isPaid of [false, true]) {
+      n += 1;
+      await records(bench, n, [...begun(n, quote), ...(isPaid ? [paid()] : [])]);
+      await reserves(bench, n);
+      const name = `money that ${isPaid ? "was paid" : "waits"}, ${what}`;
+      await hears(bench, name, told(n, quote, status, change), "taken", says(n, quote));
+    }
+
   // Whose it is, and what is on record under that name.
   const unnamed = { metadata: null };
   for (const [what, outcome, events, hasPage, change] of [

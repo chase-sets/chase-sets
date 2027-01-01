@@ -59,8 +59,10 @@ version. When it is asked again, and what is believed of its answer:
 - Otherwise the payment is looked for: a payment intent by its `metadata.payment_id`, a
   Checkout Session among those made around the time Stripe was first asked, and only once
   those 15 minutes are over. What is found counts however late it is, and while an evidence
-  window is open. Two sessions for one payment (`stripe-unreadable`), and a capture of another
-  amount or currency (`creation-unclear`), are left for a person.
+  window is open. Two sessions for one payment (`stripe-unreadable`), and a payment captured or
+  cancelled for another amount or currency (`creation-unclear`), are left for a person. That
+  holds for the answer to the request too: nothing is recorded of it, and the next pass repeats
+  the request under the same key.
 - The secret a buyer confirms a payment with is recorded from the answer to the request
   itself, and not from a payment that was looked for.
 - A payment that was begun in an evidence window is never sent again, and that window's
@@ -79,9 +81,10 @@ version. When it is asked again, and what is believed of its answer:
   Stripe's code. Stripe's message is not kept.
 - A refund for a fraud warning (`early-fraud-refund`) ends when Stripe has it, whatever its
   status there. What becomes of it reaches Payments through Stripe's report.
-- **Amount and currency of a capture must match.** Nothing is recorded of a payment for which
-  Stripe collected something else. It is reported with `capture-mismatch` in every pass, and an
-  operation that depends on it stays pending.
+- **Amount and currency must match.** Nothing is recorded of a payment for which Stripe
+  collected something else (`capture-mismatch`), or that it cancelled and names with another
+  amount or currency (`cancellation-mismatch`). A cancellation that names no amount counts. Such
+  a payment is reported in every pass, and an operation that depends on it stays pending.
 - A payment that failed and was then captured is recorded as captured only if no other
   payment is open for its orders, and it holds them again.
   Ordering is told that such a payment was captured and could not be recorded, so an order the
