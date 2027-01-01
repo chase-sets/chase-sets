@@ -24,7 +24,10 @@ use chase_sets_api_mounts::{
 use chase_sets_auth_webhook_dispatch_runner::send::Sender;
 use chase_sets_checkout_api::agents::{self as checkouts, AgentCheckouts};
 use chase_sets_discovery_api::agents::{self as catalog, AgentCatalog};
-use chase_sets_event_store::{Pool, room};
+use chase_sets_event_store::{
+    Pool,
+    room::{self, Most},
+};
 use chase_sets_ordering_api::agents::{self as orders, AgentOrders};
 use chase_sets_projection_runner::js;
 use corten::http::{Method, StatusCode};
@@ -97,7 +100,7 @@ const fn larger(path: &'static str) -> Relayed {
     Relayed {
         method: Method::POST,
         path,
-        asked: Some(Asked::Larger(LONGEST)),
+        asked: Some(Asked::Larger(Most::fixed(LONGEST))),
     }
 }
 

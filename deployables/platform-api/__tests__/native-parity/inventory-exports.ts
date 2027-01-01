@@ -93,6 +93,9 @@ export async function exports(bench: Bench) {
   await everywhere(`UPDATE inventory_items SET selected_options = '[]' WHERE ${wide}`);
   await everywhere("UPDATE inventory_items SET item_id = item_id || repeat('x', 300) WHERE item_id LIKE 'itm_many_%'");
   await compare.same("too many ids to hold", 200, at(stock, "recovery"), { relayed: true });
+  await bench.restart({ PLATFORM_API_NATIVE_ANSWERS_MIB: "256" });
+  await compare.same("as many ids where there is more memory", 200, at(stock, "recovery"));
+  await bench.restart();
   await everywhere("UPDATE inventory_items SET item_id = left(item_id, 14) WHERE item_id LIKE 'itm_many_%'");
   await anItemThatGoes(bench);
   await everywhere("DELETE FROM inventory_items WHERE item_id LIKE 'itm_many_%'");

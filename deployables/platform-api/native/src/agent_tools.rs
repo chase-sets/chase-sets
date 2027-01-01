@@ -26,7 +26,10 @@ use chase_sets_api_mounts::{
     origin::{self, TRUST_FORWARDED},
 };
 use chase_sets_discovery_api::agents::PICTURES;
-use chase_sets_event_store::{Pool, Trace, room};
+use chase_sets_event_store::{
+    Pool, Trace,
+    room::{self, Most},
+};
 use chase_sets_identity_api::OPERATOR_UNKNOWN;
 use chase_sets_projection_runner::js;
 use corten::http::{HeaderMap, HeaderValue, Method, StatusCode, header::WWW_AUTHENTICATE};
@@ -95,7 +98,7 @@ pub static CONTEXT: Context = Context {
             Relayed {
                 method: Method::POST,
                 path: TALK,
-                asked: Some(Asked::Larger(LONGEST)),
+                asked: Some(Asked::Larger(Most::fixed(LONGEST))),
             },
         ],
         projections: &[],

@@ -14,15 +14,19 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::{
     Pool, now,
-    room::{self, changes_only_databases},
+    room::{self, Most, changes_only_databases},
 };
 use chase_sets_projection_runner::js;
 use http::{HeaderMap, header};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-/// How large a file this host takes. A larger one is left to the TypeScript API.
-pub const LARGEST: usize = 8 << 20;
+/// How large a file this host takes. A larger one is left to the TypeScript API, which takes as many bytes
+/// as a policy says, and that at most this many.
+pub const LARGEST: Most = Most {
+    usual: 8 << 20,
+    ever: 128 << 20,
+};
 
 const NAME: &str = "x-channel-export-file-name";
 const CAPTURED: &str = "x-channel-export-captured-at";
@@ -69,7 +73,7 @@ pub async fn ingest(
         return INVALID.answer();
     };
     changes_only_databases();
-    let body = match body.read_up_to(LARGEST).await {
+    let body = match body.read_up_to(LARGEST.here()).await {
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
