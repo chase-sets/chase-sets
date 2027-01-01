@@ -569,8 +569,8 @@ names.
     these that is true is told: automatic sales are off, the orders that wait to ship were not read or are due
     for 15 minutes, a sale is not recorded. It comes after what the seller has to clear and before the rest. When
     none is true any more, the changes that still wait are not told.
-14. A file of a sync by hand is left to the TypeScript API where it is larger than 8 MiB or does not say how large
-    it is, has more than 1,000 columns, has a row or a line of headings of more than 64 KiB, or has long headings
+14. A file of a sync by hand is left to the TypeScript API where it is larger than 8 MiB (more on a host
+    with more memory) or does not say how large it is, has more than 1,000 columns, has a row or a line of headings of more than 64 KiB, or has long headings
     over very many rows. A large file needs most of the room one request may hold, so one with more than about
     50,000 rows is left there too, however idle this host is. So is a time that neither has the form
     `2026-07-01T10:00:00Z` nor is plainly none.

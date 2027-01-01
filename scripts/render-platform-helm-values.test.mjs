@@ -353,6 +353,25 @@ describe("render platform Helm values", () => {
     expect(preview.components["platform-api"].envOverrides?.[setting]).toBeUndefined();
   });
 
+  it("sells real labels for channel orders on production's API only", () => {
+    const setting = "CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED";
+    const values = buildPlatformHelmValues({ repoRoot });
+    const staging = buildPlatformHelmStagingValues({ repoRoot });
+    const preview = buildPlatformHelmPreviewValues();
+    const production = buildPlatformHelmProductionValues({ repoRoot });
+    expect(componentEnvValue(values.components["platform-api"], setting)).toBe("false");
+    for (const overlay of [staging, preview]) {
+      expect(overlay.global?.envOverrides?.[setting]).toBeUndefined();
+      expect(overlay.components["platform-api"].envOverrides?.[setting]).toBeUndefined();
+    }
+    expect(componentEnvValue(staging.components["platform-api"], setting)).toBe("false");
+    // The chart gives an override only to a name its component lists.
+    expect(componentEnvValue(production.components["platform-api"], setting)).toBe("false");
+    expect(production.components["platform-api"].envOverrides[setting]).toBe("true");
+    expect(production.global.envOverrides[setting]).toBeUndefined();
+    expect(production.components["platform-worker"].env.map(({ name }) => name)).not.toContain(setting);
+  });
+
   it("closes only production checkout and removes the reader-less Shopify switch", () => {
     const values = buildPlatformHelmValues({ repoRoot });
     const staging = buildPlatformHelmStagingValues({ repoRoot });
@@ -371,6 +390,7 @@ describe("render platform Helm values", () => {
     expect(staging.components["platform-api"].envOverrides.CHASE_SETS_OFFER_LIFECYCLE_OPEN).toBe("true");
     expect(production.components["platform-api"].envOverrides).toEqual({
       CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+      CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED: "true",
       SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: expect.any(String),
     });
     expect(buildPlatformHelmPreviewValues().components["platform-api"].envOverrides).toEqual({
@@ -1877,7 +1897,7 @@ spec:
     expect(
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
-      "platform-api": 135,
+      "platform-api": 136,
       "platform-bootstrap": 61,
       "platform-worker": 133,
     });

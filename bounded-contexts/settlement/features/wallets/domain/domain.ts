@@ -1114,6 +1114,41 @@ function decideFullRefundPosting(
   return [...freed, ...decideLedgerEntryPosting(freed.reduce(evolveWallet, state), command, null)];
 }
 
+/**
+ * What a partial refund debit takes from its own sale's pending money: as much of it as the sale's pending credits,
+ * less the refunds already pending against them, cover.
+ */
+function refundFromPendingSale(state: WalletState, command: PostLedgerEntryCommand): string {
+  const { orderId = null, paymentId = null } = command;
+  if (command.kind !== "refund" || command.direction !== "debit" || command.fundsStatus !== "available") return "0.00";
+  const left = entriesOfSale(state, { orderId, paymentId }).pending.reduce(
+    (sum, entry) => (entry.direction === "credit" ? addMoney : subtractMoney)(sum, entry.amount),
+    "0.00",
+  );
+  const covered = minMoney(left, normalizeMoneyAmount(command.amount, { fieldName: "Ledger entry amount" }));
+  return compareMoney(covered, "0.00") > 0 ? covered : "0.00";
+}
+
+/**
+ * Posts a partial refund with `fromPending` of it pending against its own sale, so the seller's other money pays only
+ * the rest. The part that touches available balance keeps the command's id: later reads look a refund up by it.
+ */
+function decidePartialRefundPosting(
+  state: WalletState,
+  command: PostLedgerEntryCommand,
+  fromPending: string,
+): WalletEvent[] {
+  const rest = subtractMoney(normalizeMoneyAmount(command.amount, { fieldName: "Ledger entry amount" }), fromPending);
+  const pendingPart = { ...command, amount: fromPending, fundsStatus: "pending" } as const;
+  if (compareMoney(rest, "0.00") === 0) return decideLedgerEntryPosting(state, pendingPart, null);
+  const ledgerEntryId = `${command.ledgerEntryId}_pending` as LedgerEntryId;
+  const posted = decideLedgerEntryPosting(state, { ...pendingPart, ledgerEntryId }, null);
+  return [
+    ...posted,
+    ...decideLedgerEntryPosting(posted.reduce(evolveWallet, state), { ...command, amount: rest }, null),
+  ];
+}
+
 function negativeBalanceTransitionEvents(
   state: WalletState,
   nextAvailableBalanceAmount: string,
@@ -1270,6 +1305,8 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
     case "PostLedgerEntry": {
       const refunded = pendingEntriesRefundedInFull(state, command);
       if (refunded.length > 0) return decideFullRefundPosting(state, command, refunded);
+      const fromPending = refundFromPendingSale(state, command);
+      if (compareMoney(fromPending, "0.00") > 0) return decidePartialRefundPosting(state, command, fromPending);
       if (command.spendHoldId === undefined) {
         return decideLedgerEntryPosting(state, command, command.spendFromPrepaid === true ? FRESH_SPEND : null);
       }
@@ -2103,12 +2140,13 @@ export const evolveWallet: AggregateEvolver<WalletState, WalletEvent> = (state, 
       };
     }
     case "settlement.wallet.ledger-entry-available-recorded": {
-      const [leavesPending, entersAvailable] =
-        event.data.direction === "debit" ? [addMoney, subtractMoney] : [subtractMoney, addMoney];
+      // The sign goes in front of the recorded amount, so a damaged amount that has one already stops the fold.
+      const { amount, direction } = event.data;
+      const [pending, available] = direction === "debit" ? [amount, `-${amount}`] : [`-${amount}`, amount];
       return {
         ...state,
-        pendingBalanceAmount: leavesPending(state.pendingBalanceAmount, event.data.amount),
-        availableBalanceAmount: entersAvailable(state.availableBalanceAmount, event.data.amount),
+        pendingBalanceAmount: addMoney(state.pendingBalanceAmount, pending),
+        availableBalanceAmount: addMoney(state.availableBalanceAmount, available),
         entries: state.entries.map((entry) =>
           entry.ledgerEntryId === event.data.ledgerEntryId
             ? {

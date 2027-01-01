@@ -4,7 +4,9 @@ use crate::{
     limits::{LAUNCH, Limits, MEMBERS},
     photos::{self, ACTIVE, Made, SIZES, Size, VERSION},
     sha256,
+    sides::{Word, confirm, told},
 };
+use chase_sets_marketplace_public_gallery::Base;
 use chase_sets_projection_runner::Fact;
 use serde_json::{Value, json};
 
@@ -20,7 +22,25 @@ const GOVERNANCE_TS: &str = include_str!("../../../domain/evidence-governance.ts
 /// The incumbent's rules this crate has its own copy of: where each begins, where what follows
 /// it begins, and the digest of the text between without line breaks and indentation. One that
 /// changes has to be read again, and its change made here.
-const RULES: [(&str, &str, &str, &str); 14] = [
+const RULES: [(&str, &str, &str, &str); 17] = [
+    (
+        DRAFT_TS,
+        "confirmDraftPhotos: ({",
+        "readLimit: async",
+        "2d10d7dfb8b53ad852eb23020f04caaad45bc8f752c9cee139231f1041102d87",
+    ),
+    (
+        DOMAIN_TS,
+        "case \"ClassifyListingPhoto\": {",
+        "case \"ClassifyListingPhotos\":",
+        "d9c3d9e3bee1724189bbf02c95109443d0685cb5a2daa0e1f242745e1837bed2",
+    ),
+    (
+        DOMAIN_TS,
+        "case \"ReorderListingPhotos\": {",
+        "case \"RefreshListingEvidenceRequirements\":",
+        "bb593fdbf793af7170dee31a0cc4ad865c3dc0301899808be8cacfbd8316add9",
+    ),
     (
         DRAFT_TS,
         "const sides",
@@ -429,4 +449,108 @@ fn only_a_whole_answer_of_the_maker_counts() {
         assert_eq!(read(&said(&line, rest.as_bytes()), b"photo"), None);
     }
     assert_eq!(read(b"", b"photo"), None);
+}
+
+#[test]
+fn a_seller_says_which_photo_is_the_front_and_which_the_back() {
+    let named = |id: &str, place, slot: Option<&str>, view: Option<&str>| {
+        let mut photo = photo(id, id, place);
+        photo["slotId"] = json!(slot);
+        photo["viewKind"] = json!(view);
+        photo["altText"] = json!(format!("about {id}"));
+        photo
+    };
+    let (front, back) = (Some("front"), Some("back"));
+    let given = json!([
+        named("lpho_1", 0, None, None),
+        named("lpho_2", 1, back, Some("corner")),
+        named("lpho_3", 2, Some("edge"), front),
+        named("lpho_4", 3, Some("edge"), Some("corner")),
+    ]);
+    let before = draft(&[
+        created(given),
+        ("photo-removed", json!({ "photoId": "lpho_4" })),
+    ]);
+    let classified = |id: &str, side: Option<&str>| {
+        let payload = json!({
+            "photoId": id, "slotId": side, "viewKind": side,
+            "altText": format!("about {id}"), "capturedAt": null,
+        });
+        ("marketplace.listing.photo-classified", payload)
+    };
+    let ordered = |ids: [&str; 3]| {
+        let payload = json!({ "orderedPhotoIds": ids });
+        ("marketplace.listing.photos-reordered", payload)
+    };
+    let confirmed = confirm(&before, "lpho_2", "lpho_1");
+    assert_eq!(
+        confirmed,
+        Word::Confirmed(vec![
+            classified("lpho_1", back),
+            classified("lpho_2", front),
+            classified("lpho_3", None),
+            ordered(["lpho_2", "lpho_1", "lpho_3"]),
+        ])
+    );
+    for (one, other) in [
+        ("lpho_1", "lpho_1"),
+        ("lpho_1", "lpho_4"),
+        ("lpho_5", "lpho_1"),
+    ] {
+        assert_eq!(confirm(&before, one, other), Word::Changed, "{one} {other}");
+    }
+
+    // The same word again changes nothing, and neither does the name of any other side.
+    let after = draft(&[created(json!([
+        named("lpho_1", 1, back, back),
+        named("lpho_2", 0, front, front),
+        named("lpho_3", 2, Some("edge"), Some("corner")),
+    ]))]);
+    assert_eq!(confirm(&after, "lpho_2", "lpho_1"), Word::Confirmed(vec![]));
+    let sold = draft(&[
+        created(json!([named("lpho_1", 0, front, front)])),
+        ("published", json!({ "listingId": "lst_1" })),
+    ]);
+    assert_eq!(confirm(&sold, "lpho_1", "lpho_2"), Word::Closed);
+}
+
+#[test]
+fn a_seller_is_shown_the_photos_of_a_draft() {
+    let base = Base::of("https://photos.example", false).unwrap();
+    let size = |role: &str, name: &str, width: u32| {
+        let key = format!("marketplace/listings/lst_1/lpho_1/{name}.webp");
+        json!({ "role": role, "storageKey": key, "width": width, "byteSize": 1 })
+    };
+    let mut first = photo("lpho_1", "a", 1);
+    first["slotId"] = "front".into();
+    first["assetSet"]["variants"] = json!([
+        size("thumbnail", "thumbnail-a", 96),
+        size("catalog-detail", "catalog-detail-large", 960),
+        size("catalog-detail", "catalog-detail-small", 480),
+        size("thumbnail", "thumbnail-b", 9_600),
+    ]);
+    let mut elsewhere = photo("lpho_2", "b", 0);
+    elsewhere["assetSet"]["variants"] = json!([size("catalog-detail", "catalog-detail-a", 480)]);
+    let held = draft(&[created(json!([first, elsewhere]))]);
+    let url = |name: &str| {
+        format!(
+            "https://photos.example/marketplace/listings/lst_1/lpho_1/catalog-detail-{name}.webp"
+        )
+    };
+    let other = json!({ "photoId": "lpho_2", "side": null, "url": null, "largeUrl": null });
+    let expected = json!({
+        "open": true,
+        "room": 22,
+        "confirmed": false,
+        "photos": [
+            other,
+            { "photoId": "lpho_1", "side": "front", "url": url("small"), "largeUrl": url("large") },
+        ],
+    });
+    assert_eq!(
+        told(Some(&base), "lst_1", &held, &LAUNCH).unwrap(),
+        expected
+    );
+    let hidden = told(None, "lst_1", &held, &LAUNCH).unwrap();
+    assert_eq!(hidden["photos"][1]["largeUrl"], Value::Null);
 }
