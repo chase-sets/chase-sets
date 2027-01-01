@@ -746,15 +746,11 @@ export const nativeApiStagingExcept = [
   "POST /api/channels/connections/{id}/disconnect",
   "catalog:writes",
   "checkout:writes",
-  "discovery:writes",
   "fulfillment:writes",
   "identity:writes",
-  "inventory:writes",
   "ordering:writes",
   "payments:writes",
   "platform-operations:writes",
-  "pricing:writes",
-  "public-presence:writes",
   "settlement:writes",
 ];
 
