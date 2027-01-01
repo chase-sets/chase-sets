@@ -86,6 +86,11 @@ impl Keyring {
         Some(ring)
     }
 
+    /// Whether what a key of this name sealed can be opened here.
+    pub fn has(&self, id: &str) -> bool {
+        self.key(id).is_some()
+    }
+
     fn key(&self, id: &str) -> Option<&LessSafeKey> {
         self.keys
             .iter()
@@ -103,15 +108,31 @@ impl Keyring {
         tokens: &TokenSet,
         at: &str,
     ) -> Option<(Envelope, Sealed)> {
+        self.supersede(envelope, tokens, at, tokens.differs(before))
+    }
+
+    /// Seals `tokens` for a row whatever it held, which begins the next generation if `is_new`.
+    pub(crate) fn supersede(
+        &self,
+        envelope: &Envelope,
+        tokens: &TokenSet,
+        at: &str,
+        is_new: bool,
+    ) -> Option<(Envelope, Sealed)> {
         let after = Envelope {
-            generation: envelope.generation + i64::from(tokens.differs(before)),
+            generation: envelope.generation + i64::from(is_new),
             revision: envelope.revision + 1,
             key_id: self.active.clone(),
             updated_at: at.to_owned(),
             ..envelope.clone()
         };
-        let sealed = self.seal(&after.key_id, after.aad(), tokens.encode()?)?;
+        let sealed = self.seal_tokens(&after, tokens)?;
         Some((after, sealed))
+    }
+
+    /// Seals `tokens` for the row that `envelope` names.
+    pub(crate) fn seal_tokens(&self, envelope: &Envelope, tokens: &TokenSet) -> Option<Sealed> {
+        self.seal(&envelope.key_id, envelope.aad(), tokens.encode()?)
     }
 
     /// Seals with a key of this name (`sealSecretEnvelope`).

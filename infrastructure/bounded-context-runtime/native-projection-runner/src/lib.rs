@@ -50,6 +50,7 @@ mod pass;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod recovery;
+pub mod signals;
 #[cfg(test)]
 mod tests;
 pub mod time;

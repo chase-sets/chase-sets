@@ -298,6 +298,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-ebay-credential-refresh-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-connection-health-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-channels-ebay-listing-check-runner"
 version = "0.1.0"
 dependencies = [
@@ -488,11 +499,15 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-channels-api",
+ "chase-sets-channels-connection-health-runner",
  "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-credential-refresh-runner",
  "chase-sets-channels-ebay-listing-check-runner",
  "chase-sets-channels-ebay-listing-photos-runner",
  "chase-sets-channels-ebay-listing-stock-runner",
  "chase-sets-channels-ebay-orders-runner",
+ "chase-sets-channels-ebay-setup-check-runner",
+ "chase-sets-channels-ebay-setup-runner",
  "chase-sets-channels-observation-retry-runner",
  "chase-sets-event-store",
  "chase-sets-inventory-api",
@@ -505,6 +520,7 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]
