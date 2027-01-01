@@ -148,7 +148,7 @@ export async function unanswered(bench: Bench) {
 
   const found = "it is stored a little later";
   await has(bench);
-  await cutOff(400, () => does(bench, found, 201, ask, allWell, "in-transit"));
+  await cutOff(400, () => does(bench, found, 201, ask, allWell, "in-transit", "unheard"));
   await there(bench, found, 1);
   await does(bench, `${found}, again`, 201, ask, [], "in-transit");
 

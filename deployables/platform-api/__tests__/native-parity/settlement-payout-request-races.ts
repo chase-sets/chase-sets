@@ -113,7 +113,7 @@ export async function overtaken(bench: Bench) {
     const places: Meanwhile = async (side) => {
       if (side === "native") await tellWallet(bench, account, [reserves(amount)], 2);
     };
-    const ask = () => does(bench, name, status, pays(bench, twelve, "a key"), replies, "in-transit");
+    const ask = () => does(bench, name, status, pays(bench, twelve, "a key"), replies, "in-transit", "elsewhere");
     await duringIt(bench, head, places, ask);
     if (status === 400) await unstored(bench, name);
     const { left } = await sound(bench, name);
