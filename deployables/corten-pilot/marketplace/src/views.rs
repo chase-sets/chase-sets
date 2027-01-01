@@ -134,9 +134,9 @@ pub use cart_item::{
 pub(crate) use channels_page::provider_word;
 pub use channels_page::{
     AutomaticSalesId, AutomaticSalesPanel, ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage,
-    ChannelsPending, EbayCheckPanel, EbayGonePage, EbayLabelsPage, EbayMatchesPage, EbayNewListingsPage, EbayPage, EbayPhotosPage, EbaySalesId,
-    EbaySalesPanel, EbayStockPage, EbayStockResultsId, ExtensionPairingId, ExtensionPairingPanel, OrdersToCheckId,
-    OrdersToCheckPanel,
+    ChannelsPending, EbayCheckPanel, EbayGonePage, EbayLabelsPage, EbayMatchesPage, EbayNewListingsPage, EbayPage,
+    EbayPhotosPage, EbaySalesId, EbaySalesPanel, EbayStockPage, EbayStockResultsId, ExtensionPairingId, ExtensionPairingPanel,
+    OrdersToCheckId, OrdersToCheckPanel,
 };
 pub use check_details_page::CheckDetailsPage;
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};

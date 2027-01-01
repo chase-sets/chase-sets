@@ -178,9 +178,7 @@ impl LegacyListing {
     /// A graded card the inventory has, in a listing that Chase Sets can never move.
     pub fn unmovable_stock(&self) -> bool {
         let never = ["format", "marketplace", "variations", "lot"];
-        self.certificate.is_some()
-            && self.matches > 0
-            && self.blocker.as_deref().is_some_and(|blocker| never.contains(&blocker))
+        self.certificate.is_some() && self.matches > 0 && self.blocker.as_deref().is_some_and(|blocker| never.contains(&blocker))
     }
 }
 

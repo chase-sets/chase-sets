@@ -40363,7 +40363,8 @@ async fn ebay_gone_names_each_card_and_takes_the_sellers_word() {
         let words = text(&html);
         assert!(words.contains(expected) && words.contains("Pikachu"), "{expected}: {words}");
     }
-    let (status, headers, _) = pilot.send(post(path, "gone_cards", "itemId=inv_off&seen=1798624800000000&offEbay=yes", false)).await;
+    let (status, headers, _) =
+        pilot.send(post(path, "gone_cards", "itemId=inv_off&seen=1798624800000000&offEbay=yes", false)).await;
     assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, path));
     let calls = pilot.stand.calls.lock().unwrap();
     let writes = calls.iter().filter(|call| call.method == Method::POST && call.path == MISSING_CARDS);
@@ -40376,11 +40377,8 @@ async fn ebay_gone_names_each_card_and_takes_the_sellers_word() {
 #[tokio::test]
 async fn ebay_gone_is_pointed_at_from_the_channel_pages_while_a_card_waits() {
     let pilot = Pilot::new().await;
-    for page in [
-        CHANNELS_SCREEN,
-        "/account/channels/ebay?connectionId=conn_active",
-        "/account/channels/ebay/ebay_slabs/listings",
-    ] {
+    for page in [CHANNELS_SCREEN, "/account/channels/ebay?connectionId=conn_active", "/account/channels/ebay/ebay_slabs/listings"]
+    {
         let (status, _, html) = pilot.send(get(page, Some("gone_cards"))).await;
         assert_eq!(status, StatusCode::OK, "{page}");
         assert!(text(&html).contains("Tell us which ones sold, so nothing sells twice."), "{page}: {}", text(&html));

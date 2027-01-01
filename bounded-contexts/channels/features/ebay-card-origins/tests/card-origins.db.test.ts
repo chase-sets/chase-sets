@@ -554,35 +554,38 @@ describe("a card that was added from an eBay listing", () => {
     ["was recorded and then refunded", "recorded", "refunded", false, true],
     ["was recorded with another quantity", "recorded", "quantity-changed", false, true],
     ["was recorded", "recorded", null, false, false],
-  ])("is asked about only once nothing is open about its order, which %s", async (_, state, detail, cancelled, open) => {
-    const s = await shop();
-    await s.check();
-    const { rows } = await s.db.query<{ binding: string }>(
-      "SELECT binding_id AS binding FROM channels_ebay_seller_bindings",
-    );
-    await recordOriginSales(s.db, rows[0]!.binding, [{ listingId: onEbay.card, soldAt: new Date().toISOString() }]);
-    await s.open();
-    await s.db.query(
-      `INSERT INTO channels_ebay_sale_links
+  ])(
+    "is asked about only once nothing is open about its order, which %s",
+    async (_, state, detail, cancelled, open) => {
+      const s = await shop();
+      await s.check();
+      const { rows } = await s.db.query<{ binding: string }>(
+        "SELECT binding_id AS binding FROM channels_ebay_seller_bindings",
+      );
+      await recordOriginSales(s.db, rows[0]!.binding, [{ listingId: onEbay.card, soldAt: new Date().toISOString() }]);
+      await s.open();
+      await s.db.query(
+        `INSERT INTO channels_ebay_sale_links
        (connection_id,external_listing_id,variation,account_id,listing_id,inventory_item_id,counted_from,sales_from)
        VALUES ($1,$2,'added',$3,'listing-card','card',now()-interval '1 day',now()-interval '1 day')`,
-      [s.target.connectionId, onEbay.card, owner],
-    );
-    await s.db.query(
-      `INSERT INTO channels_ebay_order_lines
+        [s.target.connectionId, onEbay.card, owner],
+      );
+      await s.db.query(
+        `INSERT INTO channels_ebay_order_lines
        (connection_id,order_id,line_item_id,account_id,external_listing_id,variation,quantity,unit_price_amount,sold_at,state,detail,cancelled)
        VALUES ($1,'order-1','line-1',$2,$3,'added',1,'15.00',now(),$4,$5,$6)`,
-      [s.target.connectionId, owner, onEbay.card, state, detail, cancelled],
-    );
-    expect((await s.origins.missingCards(owner)).total).toBe(open ? 0 : 1);
-    if (open) {
-      await expect(s.answer(card)).rejects.toMatchObject({ code: "generation-conflict" });
-      await s.db.query("UPDATE channels_ebay_order_lines SET checked_at=now()");
-    }
-    expect((await s.origins.missingCards(owner)).total).toBe(1);
-    await s.answer(card);
-    expect(await s.mayGoOnSale(card)).toBe(true);
-  });
+        [s.target.connectionId, owner, onEbay.card, state, detail, cancelled],
+      );
+      expect((await s.origins.missingCards(owner)).total).toBe(open ? 0 : 1);
+      if (open) {
+        await expect(s.answer(card)).rejects.toMatchObject({ code: "generation-conflict" });
+        await s.db.query("UPDATE channels_ebay_order_lines SET checked_at=now()");
+      }
+      expect((await s.origins.missingCards(owner)).total).toBe(1);
+      await s.answer(card);
+      expect(await s.mayGoOnSale(card)).toBe(true);
+    },
+  );
 
   it("takes a listing found soon after its sale for a search that lags, and the same order only once", async () => {
     const s = await shop();
