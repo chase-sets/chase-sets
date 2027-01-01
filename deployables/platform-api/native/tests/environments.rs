@@ -203,6 +203,7 @@ const CHANGES: &[&str] = &[
     "POST /api/identity/api-keys",
     "POST /api/identity/api-keys/{id}/revoke",
     "POST /api/identity/api-keys/{id}/rotate",
+    "POST /api/identity/consents/agreements/accept",
     "POST /api/identity/consents/terms-of-service/accept",
     "POST /api/identity/consents/{id}/withdraw",
     "POST /api/identity/invitations",
@@ -445,6 +446,7 @@ const CHANGES: &[&str] = &[
     "POST /api/public-presence/admin/waitlist/waves/{waveNumber}/admit",
     "POST /api/public-presence/analytics/waitlist",
     "POST /api/public-presence/waitlist",
+    "POST /api/public-presence/waitlist/emails",
     "POST /api/public-presence/waitlist/{signupId}/cohort-quality",
     "POST /api/public/catalog/operator-session/scope-observations/tcgplayer-set-names",
     "POST /api/settlement/accounts/{accountId}/payout-review-hold",
@@ -536,6 +538,8 @@ const NOT_IN_PREVIEWS: &[&str] = &[
     "POST /api/settlement/provider/money-movement/webhooks",
     "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
     "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",
+    // And this starts a payment after it has made the orders.
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm",
 ];
 
 /// The reads production answers natively, by context. A context's next read reaches production with the
@@ -575,6 +579,88 @@ const PRODUCTION_READS: &[(&str, &[&str])] = &[
             "/api/collections/saved-lists",
             "/api/collections/saved-lists/{listId}",
             "/api/collections/saved-lists/{listId}/valuation",
+        ],
+    ),
+    (
+        "commercial-terms",
+        &[
+            "/api/commercial-terms/agreements",
+            "/api/commercial-terms/agreements/account-options",
+            "/api/commercial-terms/agreements/{id}",
+            "/api/commercial-terms/authenticity-fee",
+            "/api/commercial-terms/authenticity-fee/{id}",
+            "/api/commercial-terms/checkout-processing-fee",
+            "/api/commercial-terms/checkout-processing-fee/{id}",
+            "/api/commercial-terms/home",
+            "/api/commercial-terms/schedules",
+            "/api/commercial-terms/schedules/{id}",
+            "/api/public/commercial-terms/marketplace-sales-fee-schedule",
+        ],
+    ),
+    (
+        "customer-feedback",
+        &[
+            "/api/customer-feedback",
+            "/api/customer-feedback/attention",
+            "/api/customer-feedback/attention/export",
+            "/api/customer-feedback/export",
+            "/api/customer-feedback/export/{exportId}",
+            "/api/customer-feedback/privacy/audit",
+            "/api/customer-feedback/privacy/responses/{invitationId}",
+        ],
+    ),
+    (
+        "identity",
+        &[
+            "/api/identity/access-hub",
+            "/api/identity/access-hub/accounts/{accountId}",
+            "/api/identity/access-hub/users/{userId}/account",
+            "/api/identity/account-capabilities/{accountId}/{capabilityKey}",
+            "/api/identity/account-management/attempts",
+            "/api/identity/accounts",
+            "/api/identity/accounts/{accountId}/shipping-addresses",
+            "/api/identity/accounts/{id}",
+            "/api/identity/api-keys",
+            "/api/identity/api-keys/{id}",
+            "/api/identity/consents",
+            "/api/identity/consents/agreements",
+            "/api/identity/consents/terms-of-service",
+            "/api/identity/current-actor-display",
+            "/api/identity/invitations",
+            "/api/identity/invitations/{id}",
+            "/api/identity/memberships",
+            "/api/identity/memberships/{id}",
+            "/api/identity/preferences",
+            "/api/identity/users",
+            "/api/identity/users/{id}",
+            "/api/public/identity/founders-cohort",
+        ],
+    ),
+    (
+        "inventory",
+        &[
+            "/api/inventory/catalog-items/{id}",
+            "/api/inventory/channel-skus",
+            "/api/inventory/channel-skus/items",
+            "/api/inventory/import-batches",
+            "/api/inventory/import-batches/exports/native-csv",
+            "/api/inventory/import-batches/jobs/{jobId}",
+            "/api/inventory/import-batches/sources",
+            "/api/inventory/import-batches/templates/native-csv",
+            "/api/inventory/import-batches/{id}",
+            "/api/inventory/items",
+            "/api/inventory/items/{id}",
+            "/api/inventory/items/{itemId}/channel-stock-allocation",
+            "/api/inventory/mutation-attempts/{id}",
+            "/api/inventory/recovered-items",
+            "/api/inventory/recovered-items/metrics",
+            "/api/inventory/recovered-items/{id}",
+            "/api/inventory/restock-decisions",
+            "/api/inventory/stock-intake/cards",
+            "/api/inventory/storage-locations",
+            "/api/inventory/switching-tools",
+            "/api/inventory/switching-tools/template.csv",
+            "/api/inventory/turnaround",
         ],
     ),
     (
@@ -700,6 +786,14 @@ fn setting(values: &str, name: &str) -> Option<String> {
     value
 }
 
+/// The platform's own database, which also turns open streams on where the limiter does not keep them away.
+const CONTROL: &str = "PLATFORM_CONTROL_DATABASE_URL";
+
+fn is_given_control(values: &str) -> bool {
+    let named = format!("- \"{CONTROL}\"");
+    values.lines().any(|line| line.trim() == named)
+}
+
 /// What decides whether the Catalog's promotions run, and with it who answers them.
 fn is_control(name: &str) -> bool {
     name.starts_with("CATALOG_INTEGRATION_")
@@ -720,10 +814,16 @@ fn charted(values: &str, name: &str) -> Option<String> {
     setting(values, name).or_else(given)
 }
 
-/// How a host with these values starts. Every database has one address here, whether or not the chart gives it one.
+/// How a host with these values starts. Every context's database has one address here, whether or not the chart gives
+/// it one, and the platform's own only where the chart does.
 fn configured(values: &str) -> Config {
     let var = |name: &str| match name {
-        "PLATFORM_API_NATIVE_CONTEXTS" | "PLATFORM_API_NATIVE_EXCEPT" => setting(values, name),
+        "PLATFORM_API_NATIVE_CONTEXTS"
+        | "PLATFORM_API_NATIVE_EXCEPT"
+        | "REALTIME_STREAM_LIMITER" => setting(values, name),
+        CONTROL if is_given_control(values) => {
+            Some("postgresql://nobody@localhost:1/control".into())
+        }
         "PLATFORM_API_UPSTREAM" => Some("http://localhost:8081".into()),
         "HOSTS" => Some("localhost".into()),
         // No environment has one yet. With it the queued decisions of the Catalog go to the TypeScript API.
@@ -810,7 +910,9 @@ fn a_preview_makes_every_change_of_the_contexts_it_answers() {
         .filter(|change| !made.contains(change))
         .collect();
     left.sort();
-    assert_eq!(left, NOT_IN_PREVIEWS);
+    let mut kept = NOT_IN_PREVIEWS.to_vec();
+    kept.sort_unstable();
+    assert_eq!(left, kept);
 }
 
 #[test]
@@ -867,6 +969,16 @@ fn a_host_opens_the_database_of_every_context_its_reads_wait_for() {
 #[test]
 fn production_makes_no_change_natively() {
     assert_eq!(changes(PRODUCTION), [""; 0]);
+}
+
+/// A context that reads the platform's own database brings its setting along, and that alone would turn streams on.
+#[test]
+fn no_environment_follows_changes_natively() {
+    for values in [STAGING, PREVIEW, PRODUCTION] {
+        assert!(configured(values).streams.is_none());
+    }
+    // Only changes read it, and production makes none.
+    assert!(!is_given_control(PRODUCTION));
 }
 
 /// It tells how this process is, and whoever asks means the TypeScript API behind it.

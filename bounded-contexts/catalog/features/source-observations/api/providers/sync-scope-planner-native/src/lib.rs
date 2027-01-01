@@ -44,25 +44,42 @@ fn candidates(profiles: &[Profile]) -> Vec<&Profile> {
     taken.copied().collect()
 }
 
+fn is_of_form(unit: &str, scope: &Scope) -> bool {
+    let form = scope.form.as_deref();
+    form.is_none_or(|form| game::is_of_form(unit, form))
+}
+
+/// Whether the operator's extension can be asked for a set's products by this unit, as the mapping for it and the
+/// language says where they are. A mapping of another language names no set.
+fn can_ask_for_a_set(profile: &Profile, scope: &Scope, mappings: &[&Mapping]) -> bool {
+    let unit = &profile.unit;
+    let has_coordinates = || {
+        let language = scope.language.as_deref();
+        let own = mapping::for_unit(mappings, profile.provider(), unit, language);
+        own.is_some_and(|mapping| mapping.sealed_coordinates.is_some())
+    };
+    scope.kind.names_a_set()
+        && game::is_of_domain(unit, &scope.domain)
+        && is_of_form(unit, scope)
+        && has_coordinates()
+}
+
+/// Whether a set's own page is offered this unit beside those it names.
+fn may_be_offered(profile: &Profile, scope: &Scope, mappings: &[&Mapping]) -> bool {
+    game::cards_line(&profile.unit).is_some() && can_ask_for_a_set(profile, scope, mappings)
+}
+
 /// Whether a unit takes part in a scope for which nobody named units.
 fn takes_part(profile: &Profile, scope: &Scope, mappings: &[&Mapping]) -> bool {
     let unit = &profile.unit;
     let is_of_game = game::is_of_domain(unit, &scope.domain);
-    let is_of_form = || {
-        let form = scope.form.as_deref();
-        form.is_none_or(|form| game::is_of_form(unit, form))
-    };
     if game::asks_for_products(unit, scope.kind) {
-        let has_coordinates = || {
-            let mut own = mappings.iter().filter(|mapping| mapping.unit_key == *unit);
-            own.any(|mapping| mapping.sealed_coordinates.is_some())
-        };
-        return scope.kind.names_a_set() && is_of_game && is_of_form() && has_coordinates();
+        return can_ask_for_a_set(profile, scope, mappings);
     }
     if game::set_names_line(unit).is_some() {
         return scope.kind == ReferenceKind::ProductLine && is_of_game;
     }
-    is_of_game && is_of_form() && unit::supports(profile, scope.kind)
+    is_of_game && is_of_form(unit, scope) && unit::supports(profile, scope.kind)
 }
 
 /// Plans a stored scope over the profile versions, in their order. The value is the plan as it is
@@ -74,12 +91,35 @@ pub fn plan(
     profiles: &[Profile],
     counts: &Counts,
 ) -> Result<Value, &'static str> {
-    plan_behind(None, scope, mappings, profiles, counts)
+    made(None, false, scope, mappings, profiles, counts)
 }
 
-/// The same, where `gates` may keep a unit out too: `includeOperationalGates`.
+/// The same for a set's own page, which names units before it knows the mappings of the set. Beside those, the plan
+/// has the unit that asks the operator's extension for the set's cards: `offerExtensionCards`. The scope never needs
+/// that one.
+pub fn plan_for_page(
+    scope: &Value,
+    mappings: &[Mapping],
+    profiles: &[Profile],
+    counts: &Counts,
+) -> Result<Value, &'static str> {
+    made(None, true, scope, mappings, profiles, counts)
+}
+
+/// As `plan`, where `gates` may keep a unit out too: `includeOperationalGates`.
 pub fn plan_behind(
     gates: Option<&dyn Gates>,
+    scope: &Value,
+    mappings: &[Mapping],
+    profiles: &[Profile],
+    counts: &Counts,
+) -> Result<Value, &'static str> {
+    made(gates, false, scope, mappings, profiles, counts)
+}
+
+fn made(
+    gates: Option<&dyn Gates>,
+    offers_cards: bool,
     scope: &Value,
     mappings: &[Mapping],
     profiles: &[Profile],
@@ -103,6 +143,7 @@ pub fn plan_behind(
         .filter(|unit| !without.contains(unit.as_str()))
         .collect();
     let is_restricted = !asked.selected.is_empty() || !required.is_empty();
+    let is_asked = |unit: &String| asked.required.contains(unit) || is_named(unit);
     let taking_part: Vec<_> = candidates(profiles)
         .into_iter()
         .filter(|profile| {
@@ -110,9 +151,11 @@ pub fn plan_behind(
             if asked.excluded.contains(unit) {
                 return false;
             }
-            asked.required.contains(unit)
-                || is_named(unit)
-                || !is_restricted && takes_part(profile, &scope, &mappings)
+            is_asked(unit)
+                || match is_restricted {
+                    true => offers_cards && may_be_offered(profile, &scope, &mappings),
+                    false => takes_part(profile, &scope, &mappings),
+                }
         })
         .collect();
 
@@ -134,7 +177,9 @@ pub fn plan_behind(
     // Without a choice of the operator, the scope needs the units its Items come from.
     let needed: HashSet<&str> = if required.is_empty() {
         let own = taking_part.iter().filter(|profile| {
+            let is_offered = is_restricted && !is_asked(&profile.unit);
             (is_named(&profile.unit) || profile.is_active())
+                && !is_offered
                 && !without.contains(profile.unit.as_str())
                 && game::set_names_line(&profile.unit).is_none()
                 && profile.role() == Role::Primary

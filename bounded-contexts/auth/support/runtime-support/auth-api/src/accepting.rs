@@ -30,7 +30,7 @@ use chase_sets_event_store::{
     DbError, Pool, Session, StoreError, Type, column, create_id, read_stream,
 };
 use chase_sets_identity_api::for_auth::{
-    AHEAD, Authority, FRESH, ForAuth, Named, Person, Sort, fingerprint,
+    AHEAD, Authority, FRESH, ForAuth, Named, Person, Sort, UNAFFIRMED, fingerprint,
 };
 use chase_sets_owner_writes::{Failure, transaction};
 use chase_sets_projection_runner::time::{self, Parsed};
@@ -542,8 +542,12 @@ impl Journey<'_> {
         if kind == Kind::Password && input.password().is_none() {
             return Err(Unfit::Invalid.into());
         }
-        if lets.person.is_none() && is_out_of_date(input.agreed.as_ref(), registering::now()?) {
-            return Err(Stop::Refused(terms_needed()));
+        if lets.person.is_none() {
+            let asked = self.identity.required().await?.listed();
+            let (brought, now) = (input.agreed.as_ref(), registering::now()?);
+            if let Some(code) = not_agreed(brought, &asked, now) {
+                return Err(Stop::Refused(terms_needed(code)));
+            }
         }
         let proof = match &lets.person {
             Some(person) => Some(self.prove(person, &lets.email).await?),
@@ -899,23 +903,33 @@ fn goes_on(input: &Input, binding: &Binding) -> bool {
         && binding.external_id == input.external_id
 }
 
-/// `requireCurrentRegistrationConsent`: whether somebody was shown something else than what has to be agreed to now,
-/// which is nothing, or longer ago than it counts. It only spares them an attempt that could not end. Identity still
-/// says whether it counts.
-fn is_out_of_date(brought: Option<&Value>, now: i64) -> bool {
-    let Some(shown) = brought.filter(|it| is_said(it)) else {
-        return false;
-    };
-    let shown = &shown["resolution"];
+/// `requireCurrentRegistrationConsent`: why what somebody brought does not count. They did not agree to what has to be
+/// agreed to now, or were shown something else, or longer ago than it counts. It only spares them an attempt that
+/// could not end. Identity still says whether it counts.
+fn not_agreed(brought: Option<&Value>, asked: &[[&str; 3]], now: i64) -> Option<&'static str> {
+    let brought = brought.filter(|it| is_said(it));
+    let is_affirmed = brought.is_some_and(|it| it["affirmed"] == true);
+    if !asked.is_empty() && !is_affirmed {
+        return Some(UNAFFIRMED);
+    }
+    let shown = &brought?["resolution"];
     let is_fresh = match shown["resolvedAt"].as_str().map(time::parse) {
         Some(Parsed::Ms(at)) => (-AHEAD..=FRESH).contains(&(now - at)),
         _ => false,
     };
-    !is_fresh || shown["requirements"] != json!([])
+    let listed = shown["requirements"].as_array();
+    let is_asked = listed.is_some_and(|listed| {
+        let of = |one: &Value, text: &[&str; 3]| {
+            let told = ["policyKey", "version", "href"].map(|name| one[name].as_str());
+            told == text.map(Some)
+        };
+        listed.len() == asked.len() && listed.iter().zip(asked).all(|(one, text)| of(one, text))
+    });
+    (!is_fresh || !is_asked).then_some(EXPIRED)
 }
 
-fn terms_needed() -> Answer {
-    Answer::error(StatusCode::BAD_REQUEST, EXPIRED, TERMS_NEEDED)
+fn terms_needed(code: &str) -> Answer {
+    Answer::error(StatusCode::BAD_REQUEST, code, TERMS_NEEDED)
 }
 
 fn not_registered(refused: Answer) -> Stop {
@@ -980,7 +994,7 @@ mod tests {
     #[test]
     fn only_what_identity_says_of_a_name_or_a_consent_is_told() {
         let of = |status, code: &str| not_registered(Answer::error(status, code, "why"));
-        for code in ["text_unsafe_link", "registration_consent_superseded"] {
+        for code in ["text_unsafe_link", "registration_consent_expired"] {
             assert!(matches!(
                 of(StatusCode::BAD_REQUEST, code),
                 Stop::Refused(_)
@@ -1019,13 +1033,56 @@ mod tests {
             (Some(of(json!("soon"), json!([]))), true),
             (Some(of(json!(NOW), json!([]))), true),
         ] {
-            let is = is_out_of_date(brought.as_ref(), NOW);
-            assert_eq!(is, is_old, "{brought:?}");
+            let told = not_agreed(brought.as_ref(), &[], NOW);
+            assert_eq!(told, is_old.then_some(EXPIRED), "{brought:?}");
         }
-        let told = terms_needed();
-        assert_eq!(told.status, StatusCode::BAD_REQUEST);
-        assert!(registering::is_about_consent(&told));
-        assert_eq!(told.body["error"]["message"], TERMS_NEEDED);
+        for code in [EXPIRED, UNAFFIRMED] {
+            let told = terms_needed(code);
+            assert_eq!(told.status, StatusCode::BAD_REQUEST);
+            assert!(registering::is_about_consent(&told));
+            assert_eq!(told.body["error"]["message"], TERMS_NEEDED);
+        }
+    }
+
+    #[test]
+    fn what_has_to_be_agreed_to_is_agreed_to_as_it_is_asked_for() {
+        const NOW: i64 = 1_767_323_045_678;
+        const ASKED: [[&str; 3]; 2] = [["terms", "v3", "/terms"], ["privacy", "v2", "/privacy"]];
+        let listed = |asked: &[[&str; 3]]| {
+            let each = asked.iter();
+            let each = each.map(
+                |[key, version, href]| json!({ "policyKey": key, "version": version, "href": href }),
+            );
+            Value::Array(each.collect())
+        };
+        let brought = |ago: i64, texts: Value, affirmed: Value| {
+            let at = time::iso(NOW - ago).unwrap();
+            let shown = json!({ "requirements": texts, "resolvedAt": at });
+            Some(json!({ "resolution": shown, "affirmed": affirmed }))
+        };
+        let (yes, all) = (json!(true), listed(&ASKED));
+        let turned = listed(&[ASKED[1], ASKED[0]]);
+        let other = listed(&[["terms", "v2", "/terms"], ASKED[1]]);
+        let elsewhere = listed(&[["terms", "v3", "/elsewhere"], ASKED[1]]);
+        for (brought, code) in [
+            (brought(0, all.clone(), yes.clone()), None),
+            (brought(0, all.clone(), json!(false)), Some(UNAFFIRMED)),
+            (brought(0, all.clone(), json!("true")), Some(UNAFFIRMED)),
+            (brought(0, all.clone(), Value::Null), Some(UNAFFIRMED)),
+            (None, Some(UNAFFIRMED)),
+            (Some(Value::Null), Some(UNAFFIRMED)),
+            (Some(json!("agreed")), Some(UNAFFIRMED)),
+            (brought(FRESH + 1, all.clone(), yes.clone()), Some(EXPIRED)),
+            (brought(0, listed(&[]), yes.clone()), Some(EXPIRED)),
+            (brought(0, listed(&ASKED[..1]), yes.clone()), Some(EXPIRED)),
+            (brought(0, turned, yes.clone()), Some(EXPIRED)),
+            (brought(0, other, yes.clone()), Some(EXPIRED)),
+            (brought(0, elsewhere, yes.clone()), Some(EXPIRED)),
+            (brought(0, Value::Null, yes.clone()), Some(EXPIRED)),
+        ] {
+            let told = not_agreed(brought.as_ref(), &ASKED, NOW);
+            assert_eq!(told, code, "{brought:?}");
+        }
     }
 
     #[test]

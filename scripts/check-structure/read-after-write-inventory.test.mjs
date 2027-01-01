@@ -534,7 +534,7 @@ describe("read-after-write route inventory guard", () => {
     expect(result.reportEntries[0].dependencies).toEqual(["checkout_session_pages"]);
   });
 
-  it.each(["valid", "unowned-table", "missing-route"])(
+  it.each(["valid", "unowned-table", "missing-route", "foreign-owner", "wrong-owner"])(
     "validates a cross-context API freshness declaration against its API owner: %s",
     async (scenario) => {
       const root = createTempRepo();
@@ -566,6 +566,19 @@ describe("read-after-write route inventory guard", () => {
         readAfterWriteRouteInventory: [],
         mutationConsistencyInventory: [],
       };
+      if (scenario === "foreign-owner" || scenario === "wrong-owner") {
+        checkout.manifest.apiMounts[0].readFreshnessRoutes[0].dependencies[0].targetContextName = "auth";
+        if (scenario === "foreign-owner") {
+          contexts.get("bounded-contexts/auth").manifest.projectionGroups = [
+            {
+              projectionName: "auth.session-projection",
+              sourceContextNames: ["auth"],
+              ownedTables: ["checkout_session_pages"],
+            },
+          ];
+          checkout.manifest.projectionGroups = [];
+        }
+      }
       if (scenario === "unowned-table") {
         checkout.manifest.projectionGroups = [];
       }
@@ -579,8 +592,12 @@ describe("read-after-write route inventory guard", () => {
 
       const result = await validate(root, contexts);
 
-      if (scenario === "valid") {
+      if (scenario === "valid" || scenario === "foreign-owner") {
         expect(result.violations).toEqual([]);
+      } else if (scenario === "wrong-owner") {
+        expect(result.violations).toContain(
+          "bounded-contexts/auth/context.json readAfterWriteRouteInventory[0]: destination: readModelTable 'auth.checkout_session_pages' is not owned by a declared projection group",
+        );
       } else {
         expect(result.violations).toContain(
           scenario === "unowned-table"

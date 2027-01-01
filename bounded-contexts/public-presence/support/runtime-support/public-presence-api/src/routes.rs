@@ -5,7 +5,7 @@ use crate::{
     addresses::{self, Addresses},
     admission,
     analytics::Analytics,
-    campaign, cohort, joining,
+    campaign, cohort, emails, joining,
     policy_values::{self, Commercial, Operations, Owners, Settlement},
     promo, referral,
     signup::Maker,
@@ -27,6 +27,7 @@ const JOIN: &str = "/api/public-presence/waitlist";
 const COUNT: &str = "/api/public-presence/waitlist/count";
 const STANDING: &str = "/api/public-presence/waitlist/{signupId}/referral-summary";
 const COHORT: &str = "/api/public-presence/waitlist/{signupId}/cohort-quality";
+const EMAILS: &str = "/api/public-presence/waitlist/emails";
 const DID: &str = "/api/public-presence/analytics/waitlist";
 const PROMO_BAR: &str = "/api/public-presence/promo-bar-messages";
 const POLICIES: &str = "/api/public-presence/policy-values";
@@ -120,6 +121,8 @@ pub static CONTEXT: Context = Context {
             // These are decided by the events of a signup, and wait for nothing either.
             open(Method::POST, JOIN, Waits::None),
             open(Method::POST, COHORT, Waits::None),
+            // What an address chose is looked up where it is stored, and no projection follows it.
+            open(Method::POST, EMAILS, Waits::None),
             of_staff(
                 Method::POST,
                 ADMIT,
@@ -191,8 +194,9 @@ struct Routes {
     /// Who asks where a signup stands, and who tells what one sells.
     asking: Addresses,
     telling: Addresses,
-    /// Who tells what a visitor did.
+    /// Who tells what a visitor did, and who stops or resumes the waitlist's emails.
     doing: Addresses,
+    choosing: Addresses,
     analytics: Analytics,
 }
 
@@ -211,6 +215,7 @@ impl Routes {
             asking: Addresses::up_to(addresses::ASKED),
             telling: Addresses::up_to(addresses::ASKED),
             doing: Addresses::up_to(addresses::DONE),
+            choosing: Addresses::up_to(addresses::CHOSEN),
             analytics: Analytics::for_service(),
         }
     }
@@ -273,6 +278,7 @@ impl Routes {
                 }
             }
             (_, COHORT) if self.telling.is_over(&call.address()) => return Ok(too_many()),
+            (_, EMAILS) if self.choosing.is_over(&call.address()) => return Ok(too_many()),
             (_, DID) if self.doing.is_over(&call.address()) => return Ok(too_many()),
             // Whom or what a path names comes before what is said of it.
             (_, COHORT) if !standing::is_id(call.params.get("signupId")) => {
@@ -293,7 +299,7 @@ impl Routes {
         let body = match rule.path {
             // The first wave needs no report, so a request without a body is whole.
             ADMIT if js::trim(&String::from_utf8_lossy(&body)).is_empty() => json!({}),
-            JOIN | COHORT | ADMIT => match coerce::parse(&body).filter(Value::is_object) {
+            JOIN | COHORT | EMAILS | ADMIT => match coerce::parse(&body).filter(Value::is_object) {
                 Some(body) => body,
                 None => return Ok(cohort::refused(standing::NO_ID)),
             },
@@ -303,6 +309,7 @@ impl Routes {
         match (&rule.method, rule.path) {
             (_, JOIN) => joining::join(db, &body, &maker).await,
             (_, COHORT) => cohort::tell(db, call.params.get("signupId"), &body, &maker).await,
+            (_, EMAILS) => emails::choose(db, &body, &maker).await,
             (_, ADMIT) => admission::admit(db, call.params.get("waveNumber"), &body, &maker).await,
             (&Method::POST, MESSAGES) => promo::create(db, &body).await,
             (&Method::PUT, MESSAGE) => promo::update(db, id, &body).await,
@@ -391,7 +398,9 @@ mod tests {
             let path = rule.path.replace("{signupId}", "wls_1");
             let path = path.replace("{messageId}", "pbm_1");
             let path = path.replace("{waveNumber}", "1");
-            let call = saying(rule, &path, "", r#"{ "title": "a", "email": "a@b.c" }"#);
+            let said = r#"{ "title": "a", "email": "a@b.c", "wanted": false,
+                "key": "0000000000000000000000000000000000000000000000000000000000000000" }"#;
+            let call = saying(rule, &path, "", said);
             let told = handlers().answer(rule, call).await;
             if rule.path == LINK {
                 // This one tells nobody why it failed.
@@ -534,6 +543,16 @@ mod tests {
                 400,
                 "validation_failed",
             ),
+            (EMAILS, "", "", 400, "validation_failed"),
+            (EMAILS, "", "[]", 400, "validation_failed"),
+            (EMAILS, "", r#"{ "key": "a" }"#, 400, "validation_failed"),
+            (
+                EMAILS,
+                "",
+                r#"{ "key": 1, "wanted": true }"#,
+                400,
+                "validation_failed",
+            ),
             (ADMIT, "4", "{}", 400, "validation_failed"),
             (ADMIT, "one", "null", 400, "validation_failed"),
             (ADMIT, "1", "null", 400, "validation_failed"),
@@ -548,13 +567,32 @@ mod tests {
             ),
         ] {
             let rule = rule(path);
-            let (start, _) = path.split_once('{').unwrap();
-            let (_, end) = path.split_once('}').unwrap();
+            let (start, rest) = path.split_once('{').unwrap_or((path, ""));
+            let (_, end) = rest.split_once('}').unwrap_or_default();
             let call = saying(rule, &format!("{start}{at}{end}"), "", body);
             let refused = handlers().answer(rule, call).await.unwrap();
             assert_eq!(refused.status, status, "{path} of {at}");
             assert_eq!(refused.body["error"]["code"], code, "{path} of {at}");
         }
+    }
+
+    /// 300 texts that are no key may be told from one address.
+    #[tokio::test]
+    async fn a_text_that_is_no_key_is_refused() {
+        let handlers = handlers();
+        let rule = rule(EMAILS);
+        let bodies = [
+            r#"{ "key": "none", "wanted": true }"#,
+            r#"{ "key": "", "wanted": false }"#,
+        ];
+        for body in bodies.iter().cycle().take(300) {
+            let call = saying(rule, EMAILS, "", body);
+            let told = handlers.clone().answer(rule, call).await.unwrap();
+            let missing = Answer::error(StatusCode::NOT_FOUND, "not_found", emails::NO_LINK);
+            assert_eq!(told, missing);
+        }
+        let over = handlers.answer(rule, call(rule, EMAILS, "")).await.unwrap();
+        assert_eq!(over, too_many());
     }
 
     /// A path that names nothing is refused before a body that cannot be read.

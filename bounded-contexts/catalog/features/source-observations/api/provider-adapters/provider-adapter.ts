@@ -179,7 +179,11 @@ export type ProviderAdapter<TPayload = unknown> = Readonly<{
   capabilities: ProviderAdapterCapabilities;
   listIntegrationUnits(): Promise<readonly CatalogIntegrationUnitDescriptor[]>;
   listOptions(input: ProviderOptionQueryInput): Promise<ProviderOptionQueryResult>;
-  planImport(scope: ProviderImportScope): Promise<ProviderImportPlan>;
+  /**
+   * `round` stands for one plan of several units. Calls given the same object may share what the provider says about
+   * the account; a call without one reads it for itself.
+   */
+  planImport(scope: ProviderImportScope, round?: object): Promise<ProviderImportPlan>;
   fetchPayloads(
     plan: ProviderImportPlan,
     options?: ProviderPayloadFetchOptions,

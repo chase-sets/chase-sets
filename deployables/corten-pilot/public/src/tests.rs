@@ -128,6 +128,9 @@ static SIGNUPS: Mutex<Vec<(serde_json::Value, Option<String>)>> = Mutex::new(Vec
 /// What the stand-in's cohort-quality saves received: each body and the address it was sent for.
 static COHORTS: Mutex<Vec<(serde_json::Value, Option<String>)>> = Mutex::new(Vec::new());
 
+/// What the stand-in was asked about waitlist emails: each body and the address it was sent for.
+static CHOICES: Mutex<Vec<(serde_json::Value, Option<String>)>> = Mutex::new(Vec::new());
+
 /// Public Presence: live fee terms (card 3.25% + $0.30, bank 0%), two titled promo messages and an
 /// untitled one, a counter of 1200, and a waitlist that refuses `refused@`, limits `limited@`
 /// and fails `down@`, knows `again@` already and answers `before@` without a key; `wls_01`'s referral summary (12th of 40, one of three referrals) and
@@ -160,6 +163,18 @@ fn presence(path: &str, headers: &HeaderMap, body: &[u8]) -> Response {
             let client = headers.get("x-forwarded-for").map(|v| v.to_str().unwrap().to_owned());
             COHORTS.lock().unwrap().push((serde_json::from_slice(body).unwrap(), client));
             Json(json!({ "id": "wls_01", "version": 2, "status": "saved" })).into_response()
+        }
+        "/api/public-presence/waitlist/emails" => {
+            let choice: serde_json::Value = serde_json::from_slice(body).unwrap();
+            let client = headers.get("x-forwarded-for").map(|v| v.to_str().unwrap().to_owned());
+            let status = match choice["key"].as_str().unwrap() {
+                "down" => StatusCode::INTERNAL_SERVER_ERROR,
+                "limited" => StatusCode::TOO_MANY_REQUESTS,
+                "nobody" | "k-1 cut" => StatusCode::NOT_FOUND,
+                _ => StatusCode::OK,
+            };
+            CHOICES.lock().unwrap().push((choice, client));
+            (status, Json(json!({ "status": "off" }))).into_response()
         }
         "/api/public-presence/waitlist" => {
             let signup: serde_json::Value = serde_json::from_slice(body).unwrap();
@@ -345,6 +360,7 @@ impl Site {
         tokio::spawn(async move { axum::serve(listener, stand_in).await.unwrap() });
         let config = Config {
             platform: Platform::new(&api),
+            now: std::time::SystemTime::now,
             origin: origin.into(),
             marketplace: "https://marketplace.chasesets.com".into(),
             indexing,
@@ -1000,31 +1016,58 @@ async fn a_refused_signup_keeps_the_layout_it_was_sent_from() {
 }
 
 #[tokio::test]
-async fn a_policy_page_draws_its_document_and_says_it_is_not_in_effect() {
+async fn a_published_policy_changes_tense_at_the_exact_instant_and_names_the_day_in_wichita() {
+    use std::time::{Duration, SystemTime};
+
+    fn effective() -> SystemTime {
+        corten::i18n::parse_timestamp("2027-01-03T06:00:00.000Z").unwrap()
+    }
+    type Clock = fn() -> SystemTime;
+    let clocks: [(Clock, &str); 3] = [
+        (|| effective() - Duration::from_millis(1), "Takes effect on"),
+        (effective, "In effect since"),
+        (|| effective() + Duration::from_millis(1), "In effect since"),
+    ];
+    for (now, words) in clocks {
+        let (mut config, calls) = Site::fixture(true, "https://chasesets.com", false).await;
+        config.now = now;
+        let site = Site { router: app(config).router(), calls };
+        for path in ["/terms", "/privacy", "/payments-terms", "/seller-agreement"] {
+            let (status, headers, page) = site.get(path, None).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert_eq!(cache(&headers), "private, no-cache", "{path}");
+            let date = r#"<time datetime="2027-01-03T06:00:00.000Z">January 3, 2027</time>"#;
+            assert!(page.contains(&format!("{words} {date}.")), "{path}: expected {words} {date}.");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_policy_page_draws_its_document_and_distinguishes_published_and_pending_texts() {
     let site = Site::new(true, "https://chasesets.com").await;
     let (status, headers, page) = site.get("/terms", None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(cache(&headers), "private, no-cache");
     assert!(page.contains("<title>Terms | Chase Sets</title>"), "{page}");
     assert!(page.contains(r#"<link rel="canonical" href="https://chasesets.com/terms""#), "{page}");
-    // The terms are indexable before they take effect; their posture is in the metadata.
+    // The effective date in the metadata must agree with the one on the page.
     assert!(!page.contains("noindex"), "{page}");
     assert!(page.contains(r#"<meta name="chase-sets:policy-key" content="terms-of-service""#), "{page}");
-    assert!(page.contains(r#"<meta name="chase-sets:policy-publication-status" content="not-in-effect""#), "{page}");
-    assert!(!page.contains("chase-sets:policy-effective-at"), "{page}");
-    assert!(page.contains(r#"data-policy-publication-status="not-in-effect" data-policy-effective-at="""#), "{page}");
+    assert!(page.contains(r#"<meta name="chase-sets:policy-publication-status" content="published""#), "{page}");
+    assert!(page.contains(r#"<meta name="chase-sets:policy-effective-at" content="2027-01-03T06:00:00.000Z""#), "{page}");
+    assert!(page.contains(r#"data-policy-publication-status="published""#), "{page}");
+    assert!(page.contains(r#"data-policy-effective-at="2027-01-03T06:00:00.000Z""#), "{page}");
     assert_eq!(page.matches("<h1").count(), 1, "{page}");
     assert!(page.contains(">Chase Sets Terms of Service</h1>"), "{page}");
     // The terms' own words; Print waits for the script.
-    assert!(page.contains("This version isn&#39;t in effect yet"), "{page}");
-    assert!(page.contains("It applies to you only once it takes effect and, if it is a contract, you accept it."), "{page}");
-    assert!(page.contains(r#"role="alert""#), "{page}");
+    assert!(!page.contains("This version isn&#39;t in effect yet"), "{page}");
     assert!(page.contains(r#"type="button" hidden"#) && page.contains(">Print terms</button>"), "{page}");
     assert!(
         page.contains("/scripts/home.js") && !page.contains("policy_page"),
         "Print's handlers are in the shell's script: {page}"
     );
-    assert!(page.contains("Version v3") && page.contains("Not in effect yet") && page.contains("Locale en"), "{page}");
+    assert!(page.contains("Version v3") && page.contains("Locale en"), "{page}");
+    assert!(page.contains(r#"<time datetime="2027-01-03T06:00:00.000Z">January 3, 2027</time>"#), "{page}");
     // The contents link each section, whose heading carries the id; an approved section has no badge.
     assert!(page.contains(r##"<a href="#wallet-and-payouts">10. Your wallet and payouts</a>"##), "{page}");
     assert!(page.contains(r#"aria-labelledby="wallet-and-payouts""#), "{page}");
@@ -1043,13 +1086,28 @@ async fn a_policy_page_draws_its_document_and_says_it_is_not_in_effect() {
     assert!(page.contains(r#"<li><a href="/help">"#), "{page}");
     assert!(page.contains(r#"<li><a href="/contact">"#), "{page}");
 
-    // Another approved document: also not in effect, and out of search until it is.
-    let (status, _, page) = site.get("/seller-agreement", None).await;
+    for (path, version) in [("/seller-agreement", "v2"), ("/privacy", "v3"), ("/payments-terms", "v3")] {
+        let (status, _, page) = site.get(path, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {page}");
+        assert!(!page.contains("noindex"), "{path}: {page}");
+        assert!(page.contains(r#"<meta name="chase-sets:policy-publication-status" content="published""#), "{page}");
+        assert!(page.contains(&format!("Version {version}")), "{page}");
+        if path == "/seller-agreement" {
+            assert!(page.contains("Chase Sets Seller Agreement"), "{page}");
+        }
+        assert!(page.contains(r#"<time datetime="2027-01-03T06:00:00.000Z">January 3, 2027</time>"#), "{page}");
+        assert!(!page.contains("Not in effect yet") && page.contains(">Print document</button>"), "{page}");
+    }
+
+    // Approval alone gives the agent terms no date or search listing.
+    let (status, _, page) = site.get("/agent-terms", None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains(r#"<meta name="robots" content="noindex, nofollow""#), "{page}");
     assert!(page.contains(r#"<meta name="chase-sets:policy-publication-status" content="not-in-effect""#), "{page}");
     assert!(page.contains("This version isn&#39;t in effect yet") && page.contains("Version v2"), "{page}");
-    assert!(page.contains(">Print document</button>") && page.contains("Chase Sets Seller Agreement"), "{page}");
+    assert!(!page.contains("chase-sets:policy-effective-at"), "{page}");
+    assert!(page.contains("It applies to you only once it takes effect and, if it is a contract, you accept it."), "{page}");
+    assert!(page.contains(r#"role="alert""#), "{page}");
 
     // A draft nobody approved says so.
     let (status, _, page) = site.get("/authenticity-terms", None).await;
@@ -1062,6 +1120,7 @@ async fn a_policy_page_draws_its_document_and_says_it_is_not_in_effect() {
     let (_, _, page) = site.get("/privacy", None).await;
     assert!(page.contains(r#"<th scope="col" role="columnheader">Purpose</th>"#), "{page}");
     assert!(page.contains(r#"<th scope="row" role="rowheader">Signing in</th>"#), "{page}");
+    assert!(page.contains(r#"<th scope="row" role="rowheader">Signing up</th>"#), "{page}");
     assert!(page.contains(r#"aria-hidden="true">What is stored</span>"#), "{page}");
     assert!(!page.contains("noindex"), "{page}");
 
@@ -1111,10 +1170,12 @@ async fn the_sitemap_lists_the_home_page_and_the_public_policy_pages_first() {
         "https://chasesets.com/terms",
         "https://chasesets.com/privacy",
         "https://chasesets.com/founders",
+        "https://chasesets.com/seller-agreement",
+        "https://chasesets.com/payments-terms",
     ] {
         assert!(sitemap.contains(&format!("<loc>{loc}</loc>")), "{loc}: {sitemap}");
     }
-    assert!(!sitemap.contains("/seller-agreement"), "a document out of search is not in the sitemap: {sitemap}");
+    assert!(!sitemap.contains("/agent-terms") && !sitemap.contains("/authenticity-terms"), "{sitemap}");
     for loc in
         ["https://chasesets.com/help", "https://chasesets.com/help/selling", "https://chasesets.com/help/selling/getting-paid"]
     {
@@ -1331,6 +1392,94 @@ async fn a_wave_answer_saves_one_field_with_a_script_and_every_answered_field_wi
     assert!(page.contains("That didn&#39;t save."), "{page}");
     let (status, _, _) = site.post("/welcome?signup=nope", "field=all", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_unsubscribe_page_stops_emails_only_when_its_button_is_pressed() {
+    let site = Site::new(true, "https://chasesets.com").await;
+    let taken = || std::mem::take(&mut *CHOICES.lock().unwrap());
+    let (ask, off, on) = ("Stop waitlist emails?</h1>", "Waitlist emails are off</h1>", "Waitlist emails are on</h1>");
+    let stop = r#"<form method="post" action="/unsubscribe?key=k-1">"#;
+    let resume = r#"<form method="post" action="/unsubscribe?key=k-1&amp;again=1">"#;
+
+    // Opening the link, as a mail scanner does, asks and changes nothing.
+    let (status, headers, page) = site.get("/unsubscribe?key=k-1", None).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(cache(&headers), "private, no-cache");
+    assert!(page.contains("<title>Waitlist emails | Chase Sets</title>"), "{page}");
+    assert!(page.contains(r#"<meta name="robots" content="noindex, nofollow""#), "{page}");
+    assert!(page.contains(r#"<meta name="referrer" content="strict-origin""#), "{page}");
+    assert!(page.contains(ask) && page.contains(stop) && !page.contains(resume), "{page}");
+    // Nor does the address of the button that asks again, which choosing a theme comes back to.
+    let (status, _, page) = site.get("/unsubscribe?key=k-1&again=1", None).await;
+    assert!(status == StatusCode::OK && page.contains(ask) && page.contains(stop), "{page}");
+    assert_eq!(taken(), []);
+
+    // The button stops them, as often as it is pressed, and the page offers them again.
+    let visitor = Some(("203.0.113.9", "203.0.113.9"));
+    for _ in 0..2 {
+        let (status, _, page) = site.post("/unsubscribe?key=k-1", "", visitor).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert!(page.contains(off) && page.contains(resume) && !page.contains(stop), "{page}");
+    }
+    let sent = (json!({ "key": "k-1", "wanted": false }), Some("203.0.113.9".to_owned()));
+    assert_eq!(taken(), [sent.clone(), sent]);
+    let (status, _, page) = site.post("/unsubscribe?key=k-1&again=1", "", visitor).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(on) && page.contains(stop) && !page.contains(resume), "{page}");
+    assert_eq!(taken()[0].0, json!({ "key": "k-1", "wanted": true }));
+
+    // A mail program presses it from nowhere, with a form of its own in either of two kinds.
+    for (kind, body) in [
+        ("application/x-www-form-urlencoded", "List-Unsubscribe=One-Click"),
+        (
+            "multipart/form-data; boundary=b",
+            "--b\r\nContent-Disposition: form-data; name=\"List-Unsubscribe\"\r\n\r\nOne-Click\r\n--b--\r\n",
+        ),
+    ] {
+        let req = Request::post("/unsubscribe?key=k-1").header(header::HOST, "localhost:7797");
+        let req = req.header(header::CONTENT_TYPE, kind).body(Body::from(body)).unwrap();
+        let res = site.router.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "{kind}");
+        assert_eq!(taken()[0].0, json!({ "key": "k-1", "wanted": false }), "{kind}");
+    }
+
+    // What failed can be tried again.
+    for (key, wanted) in [("down", StatusCode::BAD_GATEWAY), ("limited", StatusCode::TOO_MANY_REQUESTS)] {
+        for (more, button) in [("", "Stop waitlist emails</button>"), ("&again=1", "Send them again</button>")] {
+            let (status, _, page) = site.post(&format!("/unsubscribe?key={key}{more}"), "", None).await;
+            assert_eq!(status, wanted, "{page}");
+            assert!(page.contains(r#"role="alert""#) && page.contains(button), "{page}");
+            assert!(!page.contains(off) && !page.contains(on), "{page}");
+        }
+    }
+    taken();
+
+    // A link nobody has, one that was cut off and one without a key are all answered alike, with no button.
+    let main = |page: &str| {
+        let (from, to) = (page.find("<main").unwrap(), page.find("</main>").unwrap());
+        page[from..to].to_owned()
+    };
+    let (status, _, refused) = site.post("/unsubscribe?key=nobody", "", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    let refused = main(&refused);
+    assert!(refused.contains("This link doesn&#39;t work</h1>"), "{refused}");
+    assert!(refused.contains("Use the unsubscribe link in your latest email from us."), "{refused}");
+    assert!(refused.contains(r#"href="/contact""#) && !refused.contains("<form"), "{refused}");
+    for path in ["/unsubscribe?key=nobody&again=1", "/unsubscribe?key=k-1%20cut"] {
+        let (status, _, page) = site.post(path, "", None).await;
+        assert_eq!((status, main(&page)), (StatusCode::NOT_FOUND, refused.clone()), "{path}");
+    }
+    assert_eq!(taken().len(), 3);
+    for path in ["/unsubscribe", "/unsubscribe?key=", "/unsubscribe?key=%20"] {
+        for (status, _, page) in [site.get(path, None).await, site.post(path, "", None).await] {
+            assert_eq!((status, main(&page)), (StatusCode::NOT_FOUND, refused.clone()), "{path}");
+        }
+    }
+    assert_eq!(taken(), []);
+    // Opening one says nothing of it, as no key is looked up.
+    let (status, _, page) = site.get("/unsubscribe?key=nobody", None).await;
+    assert!(status == StatusCode::OK && page.contains(ask), "{page}");
 }
 
 #[tokio::test]

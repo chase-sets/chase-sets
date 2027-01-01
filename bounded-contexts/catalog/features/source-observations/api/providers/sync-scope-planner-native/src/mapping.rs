@@ -63,19 +63,22 @@ impl Mapping {
         self.disposition.as_deref() == Some("no-equivalent")
     }
 
-    /// Whether it names a set of this line, so that its products can be asked for.
+    /// Whether it names a set of this line, so that its products can be asked for. One that an operator typed has the
+    /// set alone, and its unit says which line that is of.
     pub fn names_a_set_of(&self, line: u32) -> bool {
-        self.product_line_id.as_deref() == Some(line.to_string().as_str())
+        let own = self.product_line_id.as_deref();
+        own.is_none_or(|own| own.is_empty() || own == line.to_string())
             && self.language_code.as_deref().is_none_or(|of| of == "en")
             && (self.set_name.is_some() || self.set_id.is_some())
     }
 
     /// The set it names, if the marketplace lists exactly one that fits: `sealedCoordinates`.
     pub fn found(&self, line: u32, sets: &[Listed]) -> Option<Coordinates> {
+        let own = line.to_string();
         let is_it = |set: &&Listed| {
             let is_named = |name: &String| set.clean == *name || set.label == *name;
             set.unit == self.unit_key
-                && set.line == self.product_line_id
+                && set.line.as_deref() == Some(own.as_str())
                 && self.set_name.as_ref().is_none_or(is_named)
                 && (self.set_id.is_none() || set.id == self.set_id)
         };

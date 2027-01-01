@@ -28,6 +28,7 @@ import type { ChannelReconciliationServices } from "../../features/reconciliatio
 import type { TcgplayerCsvServices } from "../../features/tcgplayer-csv/api/runtime";
 import type { ManualSyncServices } from "../../features/manual-sync/api/runtime";
 import type { ConnectionAttentionServices } from "../../features/connection-attention/domain/contracts";
+import type { EbayCardOriginServices } from "../../features/ebay-card-origins/api/runtime";
 import type { ConnectorFeedServices } from "../../features/connector-feed/api/runtime";
 import type { ConnectorTransportServices } from "../../features/connector-feed/api/transport";
 import type { createStagedImportDispatchPolicyReader } from "../../features/connector-feed/api/staged-import-dispatch-policy";
@@ -48,6 +49,7 @@ export type ChannelsServices = Readonly<{
   ebayListingLabels: EbayListingLabelServices;
   ebayListingStock: EbayListingStockServices;
   ebayListingPhotos: EbayListingPhotoServices;
+  ebayCardOrigins: EbayCardOriginServices;
   ebayOutsideChanges: EbayOutsideChangeServices;
   channelListingRecheck: ChannelListingRecheckServices;
   /** The channels this deployment can publish to. */
@@ -107,6 +109,7 @@ export const channelsServicesMembers = defineChannelsServicesMembers([
   "ebayListingLabels",
   "ebayListingStock",
   "ebayListingPhotos",
+  "ebayCardOrigins",
   "ebayOutsideChanges",
   "channelListingRecheck",
   "providerRegistry",
@@ -184,6 +187,9 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     isObject(Reflect.get(value, "ebayListingPhotos")) &&
     typeof Reflect.get(Reflect.get(value, "ebayListingPhotos"), "listingPhotos") === "function" &&
     typeof Reflect.get(Reflect.get(value, "ebayListingPhotos"), "processListingPhotos") === "function" &&
+    isObject(Reflect.get(value, "ebayCardOrigins")) &&
+    typeof Reflect.get(Reflect.get(value, "ebayCardOrigins"), "missingCards") === "function" &&
+    typeof Reflect.get(Reflect.get(value, "ebayCardOrigins"), "processCardOrigins") === "function" &&
     isObject(Reflect.get(value, "ebayOutsideChanges")) &&
     typeof Reflect.get(Reflect.get(value, "ebayOutsideChanges"), "compareListings") === "function" &&
     isObject(Reflect.get(value, "channelListingRecheck")) &&

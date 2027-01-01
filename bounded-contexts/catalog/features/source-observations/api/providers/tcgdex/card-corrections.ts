@@ -1,3 +1,5 @@
+import pokemonTcgDataCards from "./pokemon-tcg-data-pictures.json" with { type: "json" };
+
 // Facts TCGdex records wrongly for whole sets, corrected before a card becomes an Observation.
 // The Observation's source payload keeps what TCGdex sent.
 
@@ -490,20 +492,54 @@ function asianPrintMarkedOrdinary(
   return /ex$/.test(card.name ?? "") ? unknownPrint : null;
 }
 
-/** Where TCGdex has the card's picture, but for its size. The one it names itself always comes first. */
+const pokemonTcgDataPictures = "https://images.pokemontcg.io/";
+const pokemonTcgDataSets = new Map<string, readonly Readonly<{ number: string; name: string; file: string }>[]>(
+  Object.entries(pokemonTcgDataCards),
+);
+
+/**
+ * The picture of an English card TCGdex has none of and pokemon-tcg-data has. Each card of the list was matched by
+ * set and number on 2027-01-01 and its name compared. Under another name it is not the card that was compared.
+ */
+function pokemonTcgDataPicture(
+  card: Readonly<{ localId: string | number; name?: string }>,
+  setId: string,
+  languageCode: string,
+): string | null {
+  if (languageCode.toLowerCase() !== "en") return null;
+  const listed = pokemonTcgDataSets.get(setId)?.find(({ number }) => number === String(card.localId));
+  return listed && listed.name === card.name ? `${pokemonTcgDataPictures}${listed.file}` : null;
+}
+
+/** Whether the picture is pokemon-tcg-data's. That project has ended, so its host may stop answering. */
+export function isPokemonTcgDataPicture(imageBaseUrl: string | null | undefined): boolean {
+  return imageBaseUrl?.startsWith(pokemonTcgDataPictures) === true;
+}
+
+/** The address of the file: TCGdex has each picture in several sizes, pokemon-tcg-data's address is the file's own. */
+export function tcgdexPictureFile(imageBaseUrl: string, sizeAtTcgdex: string): string {
+  return isPokemonTcgDataPicture(imageBaseUrl) ? imageBaseUrl : `${imageBaseUrl}/${sizeAtTcgdex}`;
+}
+
+/** Where the card's picture is, but for its size at TCGdex. The one TCGdex names itself always comes first. */
 export function tcgdexCardPicture(
-  card: Readonly<{ localId: string | number; image?: string }>,
+  card: Readonly<{ localId: string | number; name?: string; image?: string }>,
   setId: string,
   languageCode: string,
 ): string | null {
   if (card.image) return card.image;
+  const elsewhere = pokemonTcgDataPicture(card, setId, languageCode);
+  if (elsewhere) return elsewhere;
   const folder = unnamedPictureFolders.get(setId);
   return folder ? `https://assets.tcgdex.net/${languageCode}/${folder}/${card.localId}` : null;
 }
 
 /** Whether `tcgdexCardPicture` may have worked this address out. Only the record tells: see `isUnnamedTcgdexPicture`. */
 export function mayBeUnnamedTcgdexPicture(imageBaseUrl: string | null | undefined): boolean {
-  return [...unnamedPictureFolders.values()].some((folder) => imageBaseUrl?.includes(`/${folder}/`));
+  return (
+    isPokemonTcgDataPicture(imageBaseUrl) ||
+    [...unnamedPictureFolders.values()].some((folder) => imageBaseUrl?.includes(`/${folder}/`))
+  );
 }
 
 /** Whether Catalog worked this address out because the record names no picture. Then there may be none. */
@@ -539,7 +575,7 @@ export function specialCopyFinishes(
     .map((detail) => ({ detail, finish: variantKeyOf(String(detail.type ?? "")) }));
   const isSpecialCopy = ({ detail, finish }: (typeof versions)[number]) =>
     !(finish === variantKeyOf("reverse") && isLogoReverseFoil(detail)) &&
-    [detail.stamp ?? []].flat().some((stamp) => stamp !== "1st-edition");
+    [detail.stamp ?? []].flat().some((stamp) => !isFirstEditionStamp(stamp));
   const ordinary = new Set(versions.filter((version) => !isSpecialCopy(version)).map((version) => version.finish));
   if (ordinary.size === 0) return new Set();
   const sold = soldPrintings(card.pricing);
@@ -549,6 +585,11 @@ export function specialCopyFinishes(
       .map(variantKeyOf)
       .filter((finish) => !ordinary.has(finish) && versions.some((version) => version.finish === finish)),
   );
+}
+
+/** TCGdex writes the stamp "1st-edition", "1st edition" and "1st Edition". A stamp that says more is another one. */
+export function isFirstEditionStamp(stamp: unknown): boolean {
+  return typeof stamp === "string" && /^1st[ -]edition$/i.test(stamp.trim());
 }
 
 function isLogoReverseFoil(detail: Readonly<Record<string, unknown>>): boolean {

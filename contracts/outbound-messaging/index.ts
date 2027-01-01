@@ -165,6 +165,8 @@ export type RenderedTransactionalEmail = Readonly<{
   subject: string;
   htmlBody: string;
   textBody: string;
+  /** Where a mail program can stop this kind of email for its reader with one POST. Only commercial email has it. */
+  unsubscribeUrl?: string;
 }>;
 
 export interface TransactionalEmailTemplateRenderer {
@@ -282,6 +284,25 @@ export type NotificationDeliveryGuardDecision =
 
 export interface NotificationDeliveryGuard {
   evaluateNotificationDelivery(delivery: ClaimedNotificationDelivery): Promise<NotificationDeliveryGuardDecision>;
+}
+
+/**
+ * What an outbox's own context says of a delivery right before it is handed to a provider: send this (it may
+ * have brought the content up to date), never send it, for the reason given, or leave it to whoever holds its
+ * claim by now.
+ */
+export type NotificationSendDecision =
+  | Readonly<{ send: ClaimedNotificationDelivery }>
+  | Readonly<{ suppressedBy: NotificationProviderName }>
+  | Readonly<{ claimLost: true }>;
+
+/** Asked last of all, so nothing may be read or waited for between its answer and the provider's first request. */
+export interface NotificationSendCheck {
+  checkNotificationSend(
+    delivery: ClaimedNotificationDelivery,
+    /** `now` is the clock the claim was renewed by, to be read once the answer is there. */
+    claim: Readonly<{ claimOwnerId: string; now: () => Date }>,
+  ): Promise<NotificationSendDecision>;
 }
 
 export type SentNotificationReceipt = Readonly<{

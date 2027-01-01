@@ -18,6 +18,7 @@ describeParity(
     "what a checkout costs": async () => (await checkout()).costs,
     "a checkout that is tried again": async () => (await checkout()).retries,
     "a balance that could pay a part": async () => (await checkout()).balances,
+    "a balance that pays a part": async () => (await checkout()).spending,
     "saved methods and wallet fundings": async () => (await reads()).own,
     "one wallet funding": async () => (await reads()).oneByOne,
     "every caller on every route": async () => (await reads()).callers,

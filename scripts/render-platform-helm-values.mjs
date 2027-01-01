@@ -724,8 +724,12 @@ export const nativeApiContexts = {
     "marketplace",
     "identity",
     "fulfillment",
-    "settlement",
     "pricing",
+    "settlement",
+    "payments",
+    "control",
+    "auth",
+    "catalog",
   ],
   collections: ["catalog", "pricing"],
   "commercial-terms": [],
@@ -772,7 +776,7 @@ export const nativeApiMounts = {
 
 // Of these, the databases that only the changes of a context read (`READ_BY_CHANGES` in its crate).
 export const nativeApiReadByChanges = {
-  checkout: ["pricing"],
+  checkout: ["pricing", "control"],
 };
 
 /** What a host reads that answers these contexts. A single excepted route leaves the others their databases. */
@@ -827,8 +831,11 @@ export const nativeApiStagingExcept = [
   "POST /api/channels/connections/{id}/activate",
   // Ends a connection for good, with its extension's grant in Auth. Tried in previews first.
   "POST /api/channels/connections/{id}/disconnect",
+  // Orders and pays for a checkout. Tried in previews first.
+  "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm",
   // Keeps stock for a checkout. It stays with the TypeScript API for now; extending and releasing it are native.
   "POST /api/inventory/checkout-reservations",
+  "POST /api/inventory/checkout-reservations/batch",
   // Asking for a payout, and what it would pay. They stay with the TypeScript API, also where the host has Stripe's key.
   "POST /api/settlement/payouts",
   "POST /api/settlement/payouts/preview",
@@ -838,11 +845,17 @@ export const nativeApiStagingExcept = [
   "auth:writes",
 ];
 
-// Those production's host answers. Every write a context has or gains stays with the TypeScript API. Taking
-// one out of both hands it back.
+// Those production's host answers. Every change a context has or gains stays with the TypeScript API. Five
+// GETs are native although they store something: both exports, an export's download and the private text of an
+// answer in Customer Feedback, and the cards that wait for a form in Inventory, which keep what the reader saw.
+// Taking a context out of both lists hands it back.
 export const nativeApiProductionContexts = {
   checkout: nativeApiContexts.checkout,
   collections: nativeApiContexts.collections,
+  "commercial-terms": nativeApiContexts["commercial-terms"],
+  "customer-feedback": nativeApiContexts["customer-feedback"],
+  identity: nativeApiContexts.identity,
+  inventory: nativeApiContexts.inventory,
   notifications: nativeApiContexts.notifications,
   ordering: nativeApiContexts.ordering,
   payments: nativeApiContexts.payments,
@@ -852,6 +865,10 @@ export const nativeApiProductionContexts = {
 export const nativeApiProductionExcept = [
   "checkout:writes",
   "collections:writes",
+  "commercial-terms:writes",
+  "customer-feedback:writes",
+  "identity:writes",
+  "inventory:writes",
   "notifications:writes",
   "ordering:writes",
   "payments:writes",
@@ -895,13 +912,16 @@ const nativeApiContextSettings = {
     "CATALOG_INTEGRATION_REAPPLY_DISABLED",
     "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
   ],
-  // What an order would cost is worked out by Ordering's code, and Marketplace counts by address the offers a
-  // confirmed Sell List accepts.
+  // What an order would cost is worked out by Ordering's code, and a confirmation asks Inventory, Ordering,
+  // Marketplace and Payments. Marketplace counts by address the offers a confirmed Sell List accepts.
   checkout: [
     "CHASE_SETS_CHECKOUT_CLOSED",
+    "CHASE_SETS_MARKETPLACE_ORIGIN",
+    "CHASE_SETS_OFFER_LIFECYCLE_OPEN",
     "CHASE_SETS_TRUST_FORWARDED_HEADERS",
     "STRIPE_PUBLISHABLE_KEY",
     "TAX_PROVIDER_BACKED_QUOTES_REQUIRED",
+    ...listingPhotoSettings,
   ],
   // A search asks Voyage what its words mean, with the same key and limits.
   discovery: [
@@ -938,7 +958,12 @@ const nativeApiContextSettings = {
     "CHASE_SETS_TRUST_FORWARDED_HEADERS",
   ],
   ordering: ["CHASE_SETS_CHECKOUT_CLOSED", "TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
-  payments: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
+  payments: [
+    "CHASE_SETS_CHECKOUT_CLOSED",
+    "CHASE_SETS_MARKETPLACE_ORIGIN",
+    "STRIPE_PUBLISHABLE_KEY",
+    ...listingPhotoSettings,
+  ],
 };
 
 /** The setting that says where a context's database is, or the platform's own. */
@@ -1417,6 +1442,18 @@ const nativeSchemaLookBootstrap = {
   job: { ttlSecondsAfterFinished: 3_600, hook: { deletePolicy: ["before-hook-creation"] } },
 };
 
+// In staging the native schema bootstrap goes first, and the TypeScript one finds nothing left to do or finishes it
+// (infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first). The native seed goes after the
+// TypeScript seeds, and tells what they missed (deployables/platform-api/native/README.md).
+const nativeStagingBootstrap = {
+  ...nativeSchemaLookBootstrap,
+  envOverrides: {
+    CHASE_SETS_NATIVE_SCHEMA_APPLY: "true",
+    ...nativeSchemaLookBootstrap.envOverrides,
+    CHASE_SETS_NATIVE_SEED: "true",
+  },
+};
+
 export function buildPlatformHelmStagingValues(options = {}) {
   const stagingApiValues = buildPlatformHelmValues({
     repoRoot: options.repoRoot,
@@ -1441,7 +1478,7 @@ export function buildPlatformHelmStagingValues(options = {}) {
         env: stagingApiValues.components["platform-worker"].env,
         envOverrides: doksStagingWorkerEnvOverrides,
       },
-      "platform-bootstrap": nativeSchemaLookBootstrap,
+      "platform-bootstrap": nativeStagingBootstrap,
     },
   };
 }

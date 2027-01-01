@@ -576,8 +576,8 @@
         { "status": "opted-out", "count": 0 }
       ],
       "optOutCount": 0,
-      "routeDependencyCount": 100,
-      "pushEnabledRouteDependencyCount": 79
+      "routeDependencyCount": 105,
+      "pushEnabledRouteDependencyCount": 84
     },
     "projections": [
       {

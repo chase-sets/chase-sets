@@ -5,6 +5,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-admin",
       "env": [
@@ -35,6 +37,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-marketplace",
       "env": [
@@ -80,6 +84,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-public",
       "env": [
@@ -163,6 +169,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-admin",
       "env": [
@@ -193,6 +201,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-marketplace",
       "env": [
@@ -235,6 +245,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-public",
       "env": [
@@ -1193,6 +1205,10 @@
           "value": ""
         },
         {
+          "name": "CHASE_SETS_PUBLIC_ORIGIN",
+          "value": ""
+        },
+        {
           "name": "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON",
           "value": ""
         },
@@ -1902,7 +1918,15 @@
           "value": "false"
         },
         {
+          "name": "CHASE_SETS_NATIVE_SCHEMA_APPLY",
+          "value": "false"
+        },
+        {
           "name": "CHASE_SETS_NATIVE_SCHEMA_LOOK",
+          "value": "false"
+        },
+        {
+          "name": "CHASE_SETS_NATIVE_SEED",
           "value": "false"
         },
         {

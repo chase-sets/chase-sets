@@ -43,7 +43,7 @@ function is({ compare }: Bench, name: string, answer: Answer, told: (page: Page)
 export const callers = (bench: Bench) => everyCaller(bench, "payouts.reconcile", [["GET", attention, 200]]);
 
 /** What Settlement has of its own: work on lots, facts that wait, and what operators did to those. */
-async function own(bench: Bench) {
+export async function own(bench: Bench) {
   const settlement = (table: string, row: Line) => written(bench, "settlement", table, row);
   const item = (n: number, change: Line) =>
     settlement("settlement_wallet_prepaid_items", {

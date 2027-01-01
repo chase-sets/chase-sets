@@ -273,11 +273,11 @@ describe("the platform API's native host in its pod", () => {
       "GET {id}/photos/{photoId}/jpeg",
       "POST {id}/photos/views",
     ].map((route) => route.replace(" ", " /api/marketplace/account/listings/"));
-    const stock = "POST /api/inventory/checkout-reservations";
-    const payouts = ["POST /api/settlement/payouts", "POST /api/settlement/payouts/preview"];
-    const consent = "GET /api/auth/registration-consent";
-    const signIn = [...socialSignInRoutes, consent];
-    const kept = [...manualSyncRoutes, ...connections, stock, ...payouts, ...signIn, ...writes];
+    const confirm = "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm";
+    const stock = ["", "/batch"].map((path) => `POST /api/inventory/checkout-reservations${path}`);
+    const payouts = ["", "/preview"].map((path) => `POST /api/settlement/payouts${path}`);
+    const signIn = [...socialSignInRoutes, "GET /api/auth/registration-consent"];
+    const kept = [...manualSyncRoutes, ...connections, confirm, ...stock, ...payouts, ...signIn, ...writes];
     expect(nativeApiStagingExcept).toEqual(["GET /api/marketplace/items", ...photos, ...kept]);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
@@ -304,20 +304,17 @@ describe("the platform API's native host in its pod", () => {
     const [api, native] = containers.map(settings);
     const service = all.find((one) => one.kind === "Service" && isApi(one) && !one.metadata.name.endsWith("-canary"));
     const { componentEnv } = nativeApiProductionHost.nativeHost;
+    const answered = [
+      ...["checkout", "collections", "commercial-terms", "customer-feedback", "identity", "inventory"],
+      ...["notifications", "ordering", "payments", "platform-operations", "settlement"],
+    ];
     expect(native).toStrictEqual({
       HOST: { value: "0.0.0.0" },
       PORT: { value: "8080" },
       PLATFORM_API_UPSTREAM: { value: "http://127.0.0.1:8081" },
       HOSTS: { value: `${service.metadata.name},api.example.test` },
-      PLATFORM_API_NATIVE_CONTEXTS: {
-        value: "checkout,collections,notifications,ordering,payments,platform-operations,settlement",
-      },
-      PLATFORM_API_NATIVE_EXCEPT: {
-        value: [
-          ...["checkout:writes", "collections:writes", "notifications:writes", "ordering:writes", "payments:writes"],
-          ...["platform-operations:writes", "settlement:writes"],
-        ].join(","),
-      },
+      PLATFORM_API_NATIVE_CONTEXTS: { value: answered.join(",") },
+      PLATFORM_API_NATIVE_EXCEPT: { value: answered.map((context) => `${context}:writes`).join(",") },
       DATABASE_POOL_MAX: { value: "3" },
       ...Object.fromEntries(componentEnv.map((name) => [name, api[name]])),
     });
@@ -380,17 +377,23 @@ describe("the platform API's native host in its pod", () => {
 
   it("is given what only the changes of a context read once one of them is made here", () => {
     const { checkout } = nativeApiContexts;
-    const byChanges = nativeApiReadByChanges.checkout.map((name) => `DATABASE_URL_${name.toUpperCase()}`);
+    // The platform's own database has a setting of its own.
+    const urlOf = (name) =>
+      name === "control" ? "PLATFORM_CONTROL_DATABASE_URL" : `DATABASE_URL_${name.toUpperCase()}`;
+    const byChanges = nativeApiReadByChanges.checkout.map(urlOf).sort();
     expect(byChanges).not.toEqual([]);
     const given = (except, contexts = { checkout }) =>
-      nativeApiHostOf(contexts, { except }).nativeHost.componentEnv.filter((name) => byChanges.includes(name));
+      nativeApiHostOf(contexts, { except })
+        .nativeHost.componentEnv.filter((name) => byChanges.includes(name))
+        .sort();
     expect(given(["checkout:writes"])).toEqual([]);
     // All of them, and all but one.
     expect(given([])).toEqual(byChanges);
     expect(given(["POST /api/marketplace/account/checkout-sessions"])).toEqual(byChanges);
-    // Another context reads the same whether or not it makes changes.
+    // Another context reads one of them whether or not it makes changes.
     const both = { checkout, collections: nativeApiContexts.collections };
-    expect(given(["checkout:writes", "collections:writes"], both)).toEqual(byChanges);
+    expect(both.collections).toContain("pricing");
+    expect(given(["checkout:writes", "collections:writes"], both)).toEqual([urlOf("pricing")]);
   });
 
   // Without the database of a source, a read that follows a change there waits for a checkpoint, and may be 503
