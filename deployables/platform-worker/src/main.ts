@@ -1405,7 +1405,12 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
       : { mode: "off", ...(config.nativeIdleCheck === "native" ? { fallback: true } : {}) },
     // Likewise: this worker polls the host's groups itself.
     nativeScheduler: nativeSchedule
-      ? { mode: "native", turns: config.nativeTurns, jobs: nativeJobSchedule !== undefined }
+      ? {
+          mode: "native",
+          turns: config.nativeTurns,
+          turning: nativeSchedule.turning(),
+          jobs: nativeJobSchedule !== undefined,
+        }
       : { mode: "off", ...(config.nativeScheduler === "native" ? { fallback: true } : {}) },
     nativeProjectionRecovery: nativeRecoveryHealth.snapshot(),
     projectionWakeControls: {

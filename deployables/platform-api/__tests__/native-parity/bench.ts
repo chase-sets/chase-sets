@@ -23,6 +23,7 @@ import {
   type Side,
 } from "./databases";
 import { openCallLogs } from "./agent-call-logs";
+import { ebayPorts, ebaySettings, startEbay, type EbaySettings } from "./ebay-notices";
 import {
   nativeHosts,
   startTypeScriptApi,
@@ -74,6 +75,8 @@ export type Subject = Readonly<{
   sellsLive?: true;
   /** Whether both hosts have an account at a stand-in for Stripe. Without one the TypeScript API asks a fake. */
   asksStripe?: boolean;
+  /** Whether both hosts take eBay's notices, with an application at a stand-in for it. */
+  hearsEbay?: true;
 }>;
 
 /** What the native host's login needs whichever context it answers. The host's README lists the same. */
@@ -150,6 +153,8 @@ export type Bench = Readonly<{
    * these logins.
    */
   admit: (admission?: Admission, logins?: Logins) => Promise<void>;
+  /** Puts both hosts in front anew, and what is behind the native one, with these settings of eBay's and no other. */
+  hear: (settings?: EbaySettings) => Promise<void>;
   /** Writes on both sides what the worker writes when it first runs the context's projections. */
   firstRun: () => Promise<void>;
   /**
@@ -175,7 +180,7 @@ export async function openBench(
 ): Promise<Bench> {
   const { context, control, mount = context, prefix = context, others, projections, grants, seed } = subject;
   const { native: owned = control ?? mount, hasStreams = false, keepsCalls = false } = subject;
-  const { asksStripe = false, carrier, sellsLive } = subject;
+  const { asksStripe = false, carrier, sellsLive, hearsEbay } = subject;
   const controlled = control === undefined ? undefined : context;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
@@ -192,10 +197,14 @@ export async function openBench(
       carriers = { typescript: await start(), native: await start() };
       for (const { close: end } of Object.values(carriers)) opened.push(end);
     }
+    const ebay = hearsEbay ? await startEbay() : undefined;
+    /** What the hosts are told of eBay now. */
+    let heard: EbaySettings = ebaySettings;
     const setting = (only: boolean) => ({
       ...shared,
       ...stripe?.settings,
       ...carriers?.native.settings,
+      ...(ebay && { ...heard, EBAY_KEYS_STAND_IN_ORIGIN: ebay.url }),
       READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only),
     });
     const contexts = [
@@ -264,6 +273,7 @@ export async function openBench(
         logins,
         keeps?.(side),
         carriers?.[side].ports(),
+        ebay && ebayPorts(heard),
         side,
       );
     let alone = await incumbent("typescript", handledEvents);
@@ -331,6 +341,14 @@ export async function openBench(
           }),
           ...(logins.workspaces && { ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS: logins.workspaces.join(" , ") }),
         });
+        await last.close();
+      },
+      hear: async (settings = ebaySettings) => {
+        heard = settings;
+        const next = await incumbent("typescript", handledEvents);
+        const last = behind;
+        behind = await incumbent("native", handledEvents);
+        await replace(next, {});
         await last.close();
       },
       firstRun: () => runGroups(databases, alone, context),
