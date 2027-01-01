@@ -85,6 +85,7 @@ describe("resolveTermsAcceptanceStatus", () => {
   it("keeps the exact host output field set", async () => {
     const status = await resolveTermsAcceptanceStatus(fakeDb([recordedTermsRow("v1")]), recordingAuthorityReader({}), {
       userId: "usr_1",
+      accountId: "acc_1",
     });
 
     expect(Object.keys(status).sort()).toEqual([
@@ -103,7 +104,7 @@ describe("resolveTermsAcceptanceStatus", () => {
     const status = await resolveTermsAcceptanceStatus(
       fakeDb([recordedTermsRow(version)]),
       recordingAuthorityReader({}),
-      { userId: "usr_1" },
+      { userId: "usr_1", accountId: "acc_1" },
     );
 
     expect(status.accepted).toBe(false);
@@ -117,7 +118,7 @@ describe("resolveTermsAcceptanceStatus", () => {
       [TERMS_ACTIVE_VERSION_POLICY_KEY]: () => activeSnapshot(TERMS_ACTIVE_VERSION_POLICY_KEY, "v1"),
     });
 
-    await resolveTermsAcceptanceStatus(fakeDb([]), authority, { userId: "usr_1" });
+    await resolveTermsAcceptanceStatus(fakeDb([]), authority, { userId: "usr_1", accountId: "acc_1" });
 
     expect(authority.reads).toEqual([]);
   });
@@ -131,6 +132,7 @@ describe("resolveTermsAcceptanceStatus", () => {
 
     const status = await resolveTermsAcceptanceStatus(fakeDb([recordedTermsRow("v1")]), unreadable, {
       userId: "usr_1",
+      accountId: "acc_1",
     });
 
     expect(status).toMatchObject({ requiredVersion: "", accepted: false });
@@ -144,18 +146,19 @@ describe("resolveTermsAcceptanceStatus", () => {
 
     const status = await resolveTermsAcceptanceStatus(fakeDb([recordedTermsRow("v1")]), authority, {
       userId: "usr_1",
+      accountId: "acc_1",
     });
 
     expect(status).toMatchObject({ requiredVersion: "", accepted: false });
   });
 
-  it("queries the shipped user-or-account host disjunction unchanged", async () => {
+  it("requires both the person and the account for the wallet", async () => {
     const db = fakeDb([]);
 
     await resolveTermsAcceptanceStatus(db, recordingAuthorityReader({}), { userId: "usr_1", accountId: "acc_1" });
 
     const [sql, values] = vi.mocked(db.query).mock.calls[0] as [string, readonly unknown[]];
-    expect(sql).toContain("(user_id = $2 OR account_id = $3)");
+    expect(sql).toContain("c.user_id = $2 AND c.account_id = $3");
     expect(values).toEqual(["terms-of-service", "usr_1", "acc_1"]);
   });
 });
@@ -170,7 +173,10 @@ describe("the cached policy resolver is unreachable from the acceptance gate", (
       consentActivation: recordingAuthorityReader({}),
     } as unknown as Pick<PolicyRuntime, "resolvePolicy" | "consentActivation">;
 
-    const status = await resolveTermsAcceptanceStatus(fakeDb([]), runtime.consentActivation, { userId: "usr_1" });
+    const status = await resolveTermsAcceptanceStatus(fakeDb([]), runtime.consentActivation, {
+      userId: "usr_1",
+      accountId: "acc_1",
+    });
 
     expect(resolvePolicy).not.toHaveBeenCalled();
     expect(status.requiredVersion).toBe("");
@@ -185,7 +191,7 @@ describe("the cached policy resolver is unreachable from the acceptance gate", (
       fakeDb([recordedTermsRow("v2")]),
       // @ts-expect-error the authority reader has no resolvePolicy member, so a cached resolver cannot stand in for it.
       cachedOnly,
-      { userId: "usr_1" },
+      { userId: "usr_1", accountId: "acc_1" },
     );
 
     // Even forced through at runtime, the cached value never becomes a required

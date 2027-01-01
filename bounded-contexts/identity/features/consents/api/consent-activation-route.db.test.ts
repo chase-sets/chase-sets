@@ -479,8 +479,8 @@ describeDb("consent-activation-route: actual Identity mount and PostgreSQL", () 
       authorityVersion: 3,
     });
     await pools.identity.query(
-      `INSERT INTO identity_consent_current_states (subject_type, subject_id, user_id, account_id, policy_key, consent_id, policy_version, status, recorded_at, withdrawn_at, last_event_global_position, updated_at)
-      VALUES ('user', $1, $1, $2, 'terms-of-service', 'synthetic-consent-8016', 'v1000', 'recorded', $3, NULL, 1, $3)`,
+      `INSERT INTO identity_consents (subject_type, user_id, account_id, policy_key, consent_id, policy_version, status, recorded_at, withdrawn_at, updated_at)
+      VALUES ('user', $1, $2, 'terms-of-service', 'synthetic-consent-8016', 'v1000', 'recorded', $3, NULL, $3)`,
       [operator.userId, operator.accountId, now.toISOString()],
     );
     expect((await terms(next)).accepted).toBe(true);

@@ -15,7 +15,7 @@ import {
   ConsentRecordingAuthorizationError,
 } from "../domain/consent-recording-authorization";
 import { isIdentityConsentPolicyKey } from "../domain/terms-of-service-policy";
-import { listSubjectExactCurrentConsents } from "../read-model/queries";
+import { agreementsElsewhere, listSubjectExactCurrentConsents } from "../read-model/queries";
 import { evaluateConsentBundleAcceptance } from "../read-model/consent-bundle-acceptance";
 import { mayAgree, type ConsentServices, type AgreementProof } from "./runtime";
 import type { TermsRouteDeps } from "./terms-route";
@@ -40,17 +40,22 @@ async function agreements(deps: Deps, actor: ResolvedActor) {
     const rows = await listSubjectExactCurrentConsents(deps.db, {
       subjectType,
       subjectId,
+      accountId: actor.accountId,
       policyKeys: consentBundleDeclarationFor(key).members,
     });
     const evaluated = evaluateConsentBundleAcceptance(bundle, subjectId, rows);
     if (!evaluated.resolved) return null;
+    const elsewhere =
+      subjectType === "user" && rows.length < bundle.requirements.length
+        ? await agreementsElsewhere(deps.db, actor.userId, actor.accountId)
+        : [];
     for (const requirement of bundle.requirements) {
       const { policyKey, version } = requirement;
       const { contentFingerprint } = identityConsentPolicyPublications[policyKey];
       const current = rows.find((row) => row.policy_key === policyKey);
       const satisfied = evaluated.members.some((member) => member.policyKey === policyKey && member.satisfied);
-      // Wallet credit reads Terms by account, even though the person signs them.
-      const otherAccount = policyKey === "terms-of-service" && satisfied && current?.account_id !== actor.accountId;
+      const otherAccount =
+        !current && elsewhere.some((row) => row.policy_key === policyKey && row.policy_version === version);
       // A repeat, even before projection, targets the same stream. Withdrawal,
       // account switch or a new document must instead produce a fresh form.
       const seed = [
@@ -68,7 +73,7 @@ async function agreements(deps: Deps, actor: ResolvedActor) {
         ...requirement,
         contentFingerprint,
         revision,
-        accepted: satisfied && !otherAccount,
+        accepted: satisfied,
         otherAccount,
         canAccept: mayAgree(actor, policyKey),
       });
@@ -80,13 +85,13 @@ async function agreements(deps: Deps, actor: ResolvedActor) {
 const changed = {
   error: {
     code: "agreement_changed",
-    message: "This agreement changed. Read the current version at /account/consents before agreeing.",
+    message: "This agreement changed. Read the current version on Your agreements before agreeing.",
   },
 };
 const forbidden = {
   error: {
     code: "agreement_forbidden",
-    message: "A person authorized for this account must agree at /account/consents.",
+    message: "A person authorized for this account must agree on Your agreements.",
   },
 };
 const unavailable = {

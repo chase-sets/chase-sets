@@ -21,7 +21,13 @@ function createTestPools() {
 }
 
 const buyerAccountId = "acc_synthetic_wallet_buyer";
-const credit = { buyerAccountId, currencyCode: "usd", requestedAmount: "20.00", orderTotalAmount: "50.00" } as const;
+const credit = {
+  buyerAccountId,
+  buyerUserId: "usr_synthetic_wallet",
+  currencyCode: "usd",
+  requestedAmount: "20.00",
+  orderTotalAmount: "50.00",
+} as const;
 const context: EventStoreContext = {
   tenantId: "tnt_synthetic_wallet",
   audit: { performedByUserId: "usr_synthetic_wallet", forAccountId: buyerAccountId },
