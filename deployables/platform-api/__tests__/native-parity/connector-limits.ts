@@ -5,7 +5,7 @@ import { stream } from "./channels-manual";
 import { named } from "./channels-words";
 import { align, context, dies, doors } from "./channels-writes";
 import { trap } from "./collections-failures";
-import type { Ask, AskOf } from "./compare";
+import { nativeHeaders, type Ask, type AskOf } from "./compare";
 import * as fresh from "./freshness";
 import * as held from "./connector-pairing";
 import {
@@ -440,9 +440,21 @@ export async function readAfter(bench: Bench) {
     fresh.after(bench, held.of(connection), { fulfillment: position }, caller);
   const followed = (position: number) =>
     fresh.applied(bench, context, "fulfillment", position, [["channel-tracking-writeback", 1]]);
-  await compare.same("a change nothing was made of", 503, looks(5));
+  // Each says in its own way that it may not be kept.
+  const behind = async (name: string) => {
+    const { typescript, native } = await compare.ask(looks(5));
+    for (const [side, answer, kept] of [
+      ["typescript", typescript, "no-store"],
+      ["native", native, nativeHeaders["cache-control"]],
+    ] as const) {
+      const said = `${answer.status}, ${answer.headers["cache-control"]}`;
+      compare.note(`${name}, ${side}`, said === `503, ${kept}` ? null : said);
+    }
+    compare.note(name, typescript.text === native.text ? null : `${typescript.text} | ${native.text}`);
+  };
+  await behind("a change nothing was made of");
   await followed(4);
-  await compare.same("one that is behind", 503, looks(5));
+  await behind("one that is behind");
   await compare.same("the change before it", 200, looks(4));
   await followed(5);
   await compare.same("one that is reached", 200, looks(5));

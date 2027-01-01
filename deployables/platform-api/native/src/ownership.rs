@@ -165,7 +165,7 @@ impl Ownership {
         let is_head_relayed = |one: &&Relayed| {
             one.method == *method && *method == Method::HEAD && matches(one.path, path)
         };
-        if self.relayed.iter().any(|one| is_head_relayed(one)) {
+        if self.relayed.iter().any(is_head_relayed) {
             return None;
         }
         let method = if method == Method::HEAD {

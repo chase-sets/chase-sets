@@ -228,8 +228,8 @@ What the extension relies on, and so what a change here must keep:
 
 1. It deletes its access when a revoke answers `{"error":"invalid-credential"}`. That is told only of a token that
    has nothing to end: one nobody has, one that was replaced, and one whose grant has ended. Access that has expired
-   still ends its pairing, and does nothing else. A database that does not answer, a lock that is not given up and a row that cannot be read are 503
-   `{"error":"unavailable"}`, and it asks again.
+   still ends its pairing, and does nothing else. A database that does not answer, a lock that is not given up and
+   a row that cannot be read are 503 `{"error":"unavailable"}`, and it asks again.
 2. It sends a refresh once. Without an answer in 30 seconds, or with any but new tokens, the seller has to pair again.
    So an exchange is never handed on. One lock or statement is waited for up to 20 seconds, which does not bound the
    request: several waits can add up to more, and a shortage of connections or memory after Auth has committed costs
@@ -239,7 +239,7 @@ What the extension relies on, and so what a change here must keep:
 4. The browser is sent back to the extension's own address with `code` and `state`, or with
    `error=access_denied`, `state` and one of `authorization_refused`, `pairing_code_missing` and
    `pairing_code_ambiguous`. A request that is not known to be the extension's is sent nowhere.
-5. Every answer is `no-store`, and an error is one word.
+5. Every answer of this mount is `no-store`, and an error is one word.
 6. Before it uploads it asks how long to wait between two requests to TCGplayer, for the changes it has taken. It
    gets that only from a policy document that is in force, and uploads nothing while the answer is 503
    `{"code":"staged-import-policy-unavailable"}`. A refusal is 400 `{"code":"invalid-input"}` or 403
@@ -280,7 +280,7 @@ A pairing goes through both runtimes as it likes, since neither keeps anything o
 Where it differs from the TypeScript:
 
 1. A request whose caller cannot be looked up, and a read that waited in vain for what it named, get the host's own
-   answer and no row in the audit.
+   answer, which is `private, no-cache`, and no row in the audit.
 2. `HEAD` on `authorize` is handed on.
 3. Whether the person who paired is still a member is not asked in an exchange, because nothing depends on it there.
 4. A body that holds half a surrogate pair is 400 `invalid-request`, and a claim with one is handed on.
@@ -303,8 +303,8 @@ one of them is out of its bounds no tokens and no code of a grant are given, and
    `channel_connector_dispatch_windows`, and `SELECT` on `channel_order_pull_operations`,
    `channel_live_export_operations` and `channel_tracking_writeback_operations`.
 2. In Auth, `SELECT` and `INSERT` on `auth_connector_clients`, `SELECT`, `INSERT` and `UPDATE` on
-   `auth_connector_grants`, and `SELECT` on `auth_first_contact_proofs`. While Channels' locks are held these statements have no limit
-   of their own. The transaction in Channels is ended when it has been idle for
+   `auth_connector_grants`, and `SELECT` on `auth_first_contact_proofs`. While Channels' locks are held these
+   statements have no limit of their own. The transaction in Channels is ended when it has been idle for
    `DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS`.
 
 Unlike the reads above, this mount does need the hashes in `channel_connector_pairings` and
