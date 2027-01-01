@@ -385,6 +385,13 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, screen: &'a ScopeScreen) -> impl Render {
             t.scope_detail_journey_banner_complete_title(),
             "",
         ),
+        Condition::Ready if journey.newer > 0 && cards.ready == 0 => (
+            t.scope_detail_journey_promotion_again_status(),
+            Tone::Info,
+            Callout::INFO,
+            t.scope_detail_journey_promotion_again_title(),
+            "",
+        ),
         Condition::Ready if journey.cards.is_some_and(|c| c.ready == 0) => (
             t.scope_detail_journey_status_no_candidates(),
             Tone::Neutral,
@@ -428,6 +435,9 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, screen: &'a ScopeScreen) -> impl Render {
     }
     if cards.ready > 0 && open.is_none() {
         waiting.push(t.scope_detail_journey_banner_ready_candidates(cards.ready).to_string());
+    }
+    if journey.newer > 0 {
+        waiting.push(t.scope_detail_journey_promotion_again_cards(journey.newer).to_string());
     }
     waiting.extend(ended.into_iter().flat_map(|run| promotion_end(t, run)));
     let job = open.or(ended).and_then(|run| promotion_job(t, run, screen.jobs.as_ref()));
@@ -605,14 +615,19 @@ fn StageItem<'a>(t: Cat, p: Pilot, stage: &'a Stage, journey: &'a Journey, open:
         StageKey::Promotion => (
             t.scope_detail_journey_stage_promotion_label(),
             match (journey.promotion, journey.cards) {
-                (Promotion::Live | Promotion::Unpublished, Some(cards)) if cards.total > 0 => t
-                    .scope_detail_journey_stage_promotion_description_progress(
+                (Promotion::Live | Promotion::Unpublished, Some(cards)) if cards.total > 0 => {
+                    let progress = t.scope_detail_journey_stage_promotion_description_progress(
                         crate::text::cat::ScopeDetailJourneyStagePromotionDescriptionProgress {
                             promoted: cards.promoted,
                             total: cards.total,
                         },
-                    )
-                    .to_string(),
+                    );
+                    if journey.newer > 0 {
+                        format!("{progress}. {}", t.scope_detail_journey_stage_promotion_description_again(journey.newer))
+                    } else {
+                        progress.to_string()
+                    }
+                }
                 (Promotion::Live, None) => t.scope_detail_journey_stage_promotion_description_live().to_owned(),
                 (Promotion::Live | Promotion::Unpublished, _) => {
                     t.scope_detail_journey_stage_promotion_description_unpublished().to_owned()

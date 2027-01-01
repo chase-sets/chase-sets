@@ -12,7 +12,7 @@ import { did, places, recordOf } from "./fulfillment-picked";
 import { batchIn, batchOf, confirmed, pays, target, works } from "./fulfillment-postage";
 import { basisOf, connected, fixed, market, reads, unaddressed } from "./fulfillment-ship-to";
 import { walletOf } from "./settlement-wallets";
-import { ago, day, minute } from "./times";
+import { ago, day, hour, minute } from "./times";
 import { crowded } from "./writes";
 
 const context = "fulfillment";
@@ -620,7 +620,7 @@ export async function unread(bench: Bench) {
     ["inventory", "inventory_storage_locations", 503, {}],
     ["ordering", "ordering_postage_policy_pages", 200, {}],
     ["ordering", "ordering_postage_policy_pages", 503, heavy],
-    ["catalog", "catalog_resolved_product_measures", 200, heavy],
+    ["catalog", "catalog_item_product_measures", 200, heavy],
     ["channels", "channel_connector_inbound_payloads", 200, {}],
     [context, corrections, 503, {}],
   ] as const) {
@@ -744,7 +744,7 @@ const live = (name: string, order: string, change: Data = {}) =>
 export async function paid(bench: Bench) {
   const { compare } = bench;
   await opened(bench);
-  const { posted, held } = walletOf(seller);
+  const { funded, posted, held } = walletOf(seller);
   const names = ["paid 1", "paid 2", "paid 3"];
   for (const name of names) await sells(bench, name);
   const [first, second, third] = names.map(recordOf);
@@ -760,6 +760,8 @@ export async function paid(bench: Bench) {
 
   covers("an empty wallet", await reviewed(bench, short, of(...names), 3), 0);
   covers("an empty wallet, again", await again("an empty wallet, again"), 0);
+  await pays(bench, [funded("wfp_waits", "60.00", ago(hour))]);
+  covers("a wallet with added money that waits", await again("a wallet with added money that waits"), 0);
   await pays(bench, [posted("led_parity_1", "credit", "5.00")]);
   covers("a wallet for one", await again("a wallet for one"), 1);
   await reviewed(
@@ -779,9 +781,10 @@ export async function paid(bench: Bench) {
   await again("a wallet for two");
   await pays(bench, [posted("led_parity_3", "credit", "0.32")]);
   await again("a wallet for a little more");
-  await pays(bench, [posted("led_parity_4", "credit", "100.00")]);
+  await pays(bench, [funded("wfp_settled", "100.00")]);
   covers("a wallet for all", await again("a wallet for all"), undefined);
-  await pays(bench, [held("hold_parity", "110.00")]);
+  const portions = [{ fundingId: "wfp_settled", amount: "100.00" }];
+  await pays(bench, [held("hold_parity", "110.00", { prepaidPortions: portions })]);
   await again("a wallet with money held");
   priced(bench, "reviews of what was kept", 0);
 

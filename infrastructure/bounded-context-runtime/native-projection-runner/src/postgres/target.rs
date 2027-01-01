@@ -78,6 +78,8 @@ pub(crate) struct Target<'a> {
     /// and the open transaction's last facts that have (`Projection::leaves`).
     may_leave: bool,
     left: Vec<Fact>,
+    /// Whether a fact of the open transaction has appended (`Handler::follows_append`).
+    has_appended: bool,
     /// How long the open transaction has held the append lock, for the host's metrics.
     held: Held,
 }
@@ -171,6 +173,7 @@ impl<'a> Target<'a> {
             later: Later::default(),
             may_leave: false,
             left: Vec::new(),
+            has_appended: false,
             held: Held::new(member.replay, member.reaction),
         })
     }
@@ -338,6 +341,7 @@ impl<'a> Target<'a> {
         self.state = State::Uncertain;
         self.may_leave = false;
         self.left.clear();
+        self.has_appended = false;
         self.deadline = self
             .member
             .replay
@@ -617,10 +621,12 @@ impl<'a> Target<'a> {
         .reacting(self.member.reaction)
         .only_reading(self.member.only_reads)
         .signalling(self.member.signals)
+        .following(self.has_appended)
         .telling(self.held.since());
         let applied = self.member.apply(&mut handler, row).await;
         let applied = applied.map_err(|error| self.clock.fault(error));
         let refreshed = handler.refreshed();
+        self.has_appended |= handler.has_appended;
         self.unsettled = handler.take_unsettled();
         // A fact that applies clears nothing: the facts before a page's first
         // rejection are applied again, alone, before that rejection is
@@ -886,6 +892,9 @@ impl SubscriptionBatchTarget<Fact> for Target<'_> {
     ) -> Result<(), Error> {
         self.record_deferred(s, k, e.stream_id, e.global_position, e.stream_version)
             .await
+    }
+    fn leaves_across_streams(&self) -> bool {
+        self.member.across_streams
     }
     /// Past the page's time to start events, a fact does its own work, so that the
     /// page can end with it.

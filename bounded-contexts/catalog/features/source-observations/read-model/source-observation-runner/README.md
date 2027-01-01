@@ -15,9 +15,16 @@ does:
 
 1. A recorded, changed or refreshed observation writes its row
    (`src/observations.rs`), with the incumbent's repairs of old YGOJSON sets
-   and MTGJSON set payloads. The review facts update the row. Every one of
-   these but the two promotion plan facts then rewrites the integration scope
-   summary the observation was in and the one it is in now.
+   and MTGJSON set payloads. The review facts update the row. Every one of these
+   but the two promotion plan facts then rewrites the integration scope summary
+   the observation was in and the one it is in now. Summing up a scope reads
+   every observation in it, so the facts of a page leave their summaries to the
+   next one, and a scope's is written once for all of them, with the time of the
+   last fact that changed it. Once about eight scopes wait, the next fact writes
+   them all, and a new round begins.
+   Nobody else sees the page before it commits, and what it stores is what a
+   summary after each fact would have left. When a fact of the page is refused,
+   its others run again alone, each with its own summaries.
 2. An oversized observation arrives as a header and base64 chunks of one or
    both payloads. The header starts an assembly row per chunked payload, each
    chunk appends to it, and the chunk that completes both writes the

@@ -7,6 +7,7 @@ mod attention;
 mod closing;
 mod configuration;
 mod connections;
+pub mod connector;
 mod coverage;
 mod cursor;
 mod differences;
@@ -80,6 +81,21 @@ async fn read_on(
     let rows = session.query(sql, binds).await?;
     let rows = rows.iter().map(node_row).collect::<Result<_, _>>();
     rows.map_err(|_| rows::unread())
+}
+
+/// The same for rows that are made into something small one by one. They count only until all of them are.
+async fn read_into<T>(
+    session: &mut Session,
+    sql: &str,
+    binds: &[Param<'_>],
+    mut make: impl FnMut(Row) -> Result<T, Failed>,
+) -> Result<Vec<T>, Failed> {
+    let made = session.query_into(sql, binds, |rows| {
+        let rows = rows.iter().map(node_row);
+        let made = rows.map(|row| make(row.map_err(|_| rows::unread())?));
+        made.collect()
+    });
+    made.await?
 }
 
 /// `Number.MAX_SAFE_INTEGER`

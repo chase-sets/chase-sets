@@ -10,6 +10,7 @@ import {
   type ChannelCredentialKeyring,
   type EbayOAuthConfiguration,
 } from "@chase-sets/channels/server";
+import { searchEmbeddingWaitingSql } from "@chase-sets/discovery/server";
 import { normalizePrivateKey, readServiceAccountCredentials } from "@chase-sets/google-merchant/auth";
 import { loadGoogleMerchantConfig } from "@chase-sets/google-merchant/config";
 import type { MobileMessagingConfig, NotificationEmailConfig } from "@chase-sets/notifications/server";
@@ -293,6 +294,13 @@ export const NATIVE_JOBS = Object.freeze({
     intervalMs: 60_000,
     long: true,
   }),
+  // Ordering: gives back what a confirm had claimed that stopped before it made orders, where its buyer never
+  // asked again.
+  "ordering.interrupted-order-release": Object.freeze({
+    targetContextName: "ordering",
+    intervalMs: 60_000,
+    long: true,
+  }),
   // Payments: decides the refunds that had to wait until Payments had read their order or payment.
   "payments.refund-decisions": Object.freeze({
     targetContextName: "payments",
@@ -466,7 +474,7 @@ export const NATIVE_JOBS = Object.freeze({
     asksEasyPost: true,
   }),
   // Fulfillment: follows channel label voids the carrier has not settled, and gives a refunded label's
-  // postage back to the seller's wallet.
+  // postage back to the seller's wallet. Then it asks about the refunds of shipments' labels the carrier never decided.
   "fulfillment.postage-label-void-reconciliation": Object.freeze({
     targetContextName: "fulfillment",
     furtherContextNames: Object.freeze(["settlement"] as const),
@@ -477,7 +485,7 @@ export const NATIVE_JOBS = Object.freeze({
   // charges the seller's wallet for a label the carrier sold. It buys none.
   "fulfillment.channel-label-purchase-reconciliation": Object.freeze({
     targetContextName: "fulfillment",
-    furtherContextNames: Object.freeze(["settlement"] as const),
+    furtherContextNames: Object.freeze(["settlement", "payments", "identity"] as const),
     intervalMs: 300_000,
     asksEasyPost: true,
   }),
@@ -509,9 +517,7 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "discovery",
     intervalKey: "discoverySearchEmbeddings.intervalMs",
     // Its parameter is the model the worker embeds with.
-    pendingSql:
-      "SELECT 1 FROM discovery_search_items AS item WHERE item.status = 'active'" +
-      " AND (item.embedding_updated_at IS NULL OR item.embedding_model IS DISTINCT FROM $1) LIMIT 1",
+    pendingSql: searchEmbeddingWaitingSql,
     asksVoyage: true,
   }),
   // Discovery: queues a sync of the listings Google still has and should not, and of those it will soon forget.

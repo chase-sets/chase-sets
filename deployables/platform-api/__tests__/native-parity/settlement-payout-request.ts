@@ -1,7 +1,7 @@
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { everyCaller, type Bench, type Subject } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
-import type { Ask } from "./compare";
+import type { Ask, Commits } from "./compare";
 import type { Side } from "./databases";
 import { ready } from "./settlement-changes";
 import { failed, payout } from "./settlement-fixtures";
@@ -48,7 +48,7 @@ export const paying: Reply = { body: { id: "po_parity_1", object: "payout", stat
 export const allWell = [plenty, transferred, kept, paying] as const;
 
 const wallet = walletOf(account);
-const earned = (amount: string) => [wallet.opened, wallet.posted("led_sale_1", "credit", amount)];
+export const earned = (amount: string) => [wallet.opened, wallet.posted("led_sale_1", "credit", amount)];
 
 /** The streams of the seller's payouts. */
 const ofPayouts = `(SELECT stream_id FROM event_store_events
@@ -113,14 +113,12 @@ export async function has(bench: Bench, known: Known = {}) {
 /** Both sides have stored the same of the seller, but for the words of a request that failed. */
 export async function same(bench: Bench, name: string, events?: number) {
   const rows = (what: string, sql: string) => bench.compare.rows(`${name}: ${what}`, (side) => on(bench, side), sql);
-  // A payout is named in its wallet by a reference made of its id, and its entries there by the id itself. Why a
-  // wallet cannot be read is told in each side's own words.
+  // A payout is named in its wallet by a reference made of its id, and its entries there by the id itself.
   const are = await rows(
     "events",
-    `SELECT regexp_replace(regexp_replace(regexp_replace((to_jsonb(row) - 'global_position')::text,
+    `SELECT regexp_replace(regexp_replace((to_jsonb(row) - 'global_position')::text,
         '"(Payout|Payout fee for) [A-Z]+-[0-9A-Z-]+"', '"\\1 it"'),
-        '"(led_[a-z_]+)_(pyo_[0-9A-Z]+)"', '"\\1 \\2"'),
-        '"Unhandled variant: [^"]*"', '"The wallet could not be read."') AS row
+        '"(led_[a-z_]+)_(pyo_[0-9A-Z]+)"', '"\\1 \\2"') AS row
       FROM event_store_events row
       WHERE stream_id IN ('${wallet.stream}', '${setup}') OR stream_id LIKE 'settlement.payout-month-${account}-%'
         OR stream_id IN ${ofPayouts}
@@ -162,12 +160,13 @@ export async function does(
   ask: Ask,
   replies: readonly Reply[],
   expected?: string,
+  commits?: Commits,
 ) {
   const { compare } = bench;
   const stripe = stripeOf(bench);
   await align(bench);
   stripe.answers(replies);
-  const answers = await compare.same(name, status, ask);
+  const answers = await compare.same(name, status, ask, { commits });
   compare.note(name, stripe.difference(replies.length, { twins: compare.twins }));
   compare.note(name, answers.native.text.includes(words) ? "tells what Stripe said" : null);
   await same(bench, name);
@@ -176,6 +175,12 @@ export async function does(
     compare.note(name, is === expected ? null : `is ${is}, not ${expected}`);
   }
   return answers;
+}
+
+/** No payout of the seller is stored. */
+export async function unstored(bench: Bench, name: string) {
+  const { rows } = await on(bench, "native").query(`SELECT FROM event_store_events WHERE stream_id IN ${ofPayouts}`);
+  bench.compare.note(name, rows.length === 0 ? null : "a payout is stored");
 }
 
 /** Who may ask for a payout. */
@@ -195,11 +200,15 @@ export async function amounts(bench: Bench) {
     await no(`an amount of "${amount}"`, { amount });
   for (const amount of [true, {}, ["5", "6"], null, 0, 1e21, "99999999999999999999.00"])
     await no(`an amount of ${JSON.stringify(amount)}`, { amount });
-  for (const body of ["null", "5", "[]", '"10.00"', "{}", "true"]) await no(`a body of ${body}`, body);
+  for (const body of ["5", "[]", '"10.00"', "{}", "true"]) await no(`a body of ${body}`, body);
+  await no("a body of null", "null", 503);
   for (const body of ["", "{", "amount=5"]) await no(`a body that is no JSON: ${body}`, body, 500);
   await no("too long a key", ten, 400, "k".repeat(256));
-  await no("null and too long a key", "null", 400, "k".repeat(256));
+  await no("null and too long a key", "null", 503, "k".repeat(256));
   await no("more than there is", { amount: "500.01" });
+  // None of these leaves its key behind.
+  for (const amount of ["", "0", "4.99", "500.01", "9999999999.99", "10000000000", "99999999999999999999.00"])
+    await no(`a key and an amount of "${amount}"`, { amount }, 400, `key ${amount}`);
   for (const [amount, expected] of [
     ["10", "in-transit"],
     [" 25.00 ", "in-transit"],
@@ -218,9 +227,8 @@ export async function amounts(bench: Bench) {
 export async function refused(bench: Bench) {
   const no = async (name: string, known: Known, replies: readonly Reply[] = [], body: unknown = ten) => {
     await has(bench, known);
-    const { native } = await does(bench, name, 400, pays(bench, body, `key ${name}`.slice(0, 200)), replies);
-    const { rows } = await on(bench, "native").query(`SELECT FROM event_store_events WHERE stream_id IN ${ofPayouts}`);
-    bench.compare.note(name, rows.length === 0 ? null : `a payout is stored behind ${native.text}`);
+    await does(bench, name, 400, pays(bench, body, `key ${name}`.slice(0, 200)), replies);
+    await unstored(bench, name);
   };
   const long = ago(31 * day);
   for (const [name, readiness] of [
@@ -357,9 +365,11 @@ export async function sent(bench: Bench) {
     ["a note no database takes", "a\u0000b"],
   ] as const) {
     await has(bench);
-    const ask = pays(bench, { ...ten, note }, "a key that is kept");
-    await does(bench, name, 400, ask, [plenty]);
-    await does(bench, `${name}, again`, 400, ask, []);
+    for (const which of [name, `${name}, again`]) {
+      const { native } = await does(bench, which, 400, pays(bench, { ...ten, note }, "a key"), [plenty]);
+      bench.compare.note(which, native.text.includes("wasn't requested") ? null : `says ${native.text}`);
+      await unstored(bench, which);
+    }
   }
   for (const [name, made] of [
     ["another state", { id: "po_parity_1", status: "in_transit" }],
@@ -405,7 +415,7 @@ export async function repeated(bench: Bench) {
   }
   await does(bench, "a key of spaces", 201, pays(bench, ten, "  "), allWell, "in-transit");
   await does(bench, "another key", 201, pays(bench, ten, "other"), allWell, "in-transit");
-  // Whoever had it before never stored a payout.
+  // Whoever had it before has not stored its payout.
   await add(bench, "settlement_payout_request_idempotency", {
     account_id: account,
     idempotency_key: "lost",
@@ -414,30 +424,77 @@ export async function repeated(bench: Bench) {
     currency_code: "usd",
     created_at: ago(minute),
   });
-  await does(bench, "a key whose payout is not there", 400, pays(bench, ten, "lost"), []);
+  for (const amount of ["10.01", "abc", "", "10000000000"])
+    await does(bench, `a key whose payout is not there, with ${amount}`, 503, pays(bench, { amount }, "lost"), []);
+  const late = await does(
+    bench,
+    "a key whose payout is not there",
+    201,
+    pays(bench, ten, "lost"),
+    allWell,
+    "in-transit",
+  );
+  const is = late.native.json<Told>().id;
+  bench.compare.note("a key whose payout is not there", is === id("pyo", 1) ? null : `is ${is}`);
   await has(bench);
   const no = refusal(400, "payouts_not_allowed");
   await does(bench, "a key of a payout that fails", 201, pays(bench, ten, "fails"), [plenty, no], "failed");
   await does(bench, "a key of a payout that failed", 201, pays(bench, ten, "fails"), [], "failed");
 }
 
-/** The wallet's page is ahead of the wallet, or nobody can read that. */
+/** Of this, 12.21 is sent and 0.29 is the fee. */
+export const twelve: Row = { amount: "12.50" };
+export const reserves = (amount: string) => wallet.held("hold_parity_2", amount);
+
+/** The wallet's page is ahead of the wallet, or nobody can read that. Nothing is stored, and the key is free again. */
 export async function uncharged(bench: Bench) {
-  const unknown: WalletEvent = wallet.event("nobody-knows", { at: ago(day) } as JsonObject);
-  for (const [name, events] of [
-    ["too little for what is sent", earned("9.71")],
-    ["too little for the fee", earned("9.99")],
-    ["nobody opened it", []],
-    ["nobody can read it", [...earned("500.00"), unknown]],
+  const { compare } = bench;
+  const more = wallet.posted("led_sale_2", "credit", "500.00");
+  const ended = (amount: string) =>
+    wallet.event("spend-hold-released", { holdId: "hold_parity_2", amount, reason: "expired", releasedAt: ago(hour) });
+  const low = "Available balance is too low for this payout.";
+  const reserved = "Wallet balance is reserved for an in-flight checkout and is not yet payable.";
+  for (const [name, body, events, why, later] of [
+    ["too little for what is sent", ten, earned("9.71"), low, [more]],
+    ["too little for the fee", ten, earned("9.99"), low, [more]],
+    ["nobody opened it", ten, [], "Wallet must be opened first.", [wallet.opened, more]],
+    ["somebody reserves what is sent", twelve, [...earned("20.00"), reserves("15.00")], reserved, [ended("15.00")]],
+    ["somebody reserves a cent of the fee", twelve, [...earned("20.00"), reserves("7.51")], reserved, [ended("7.51")]],
+    ["too little, whatever is reserved", twelve, [...earned("12.20"), reserves("7.51")], low, [more]],
   ] as const) {
     await has(bench, { events });
-    const { native } = await does(bench, name, 201, pays(bench, ten, "a key"), [plenty], "failed");
-    const { failure_reason } = native.json<Told>().payout;
-    bench.compare.note(name, failure_reason === "Payout was not sent." ? null : `says ${failure_reason}`);
-    await does(bench, `${name}, again`, 201, pays(bench, ten, "a key"), [], "failed");
+    const ask = pays(bench, body, "a key");
+    for (const which of [name, `${name}, again`]) {
+      const { native } = await does(bench, which, 400, ask, [plenty]);
+      compare.note(which, native.text.includes(why) ? null : `says ${native.text}`);
+      await unstored(bench, which);
+    }
+    await tellWallet(bench, account, later, events.length);
+    await does(bench, `${name}, until it has enough`, 201, ask, allWell, "in-transit");
   }
+
+  const unknown: WalletEvent = wallet.event("nobody-knows", { at: ago(day) } as JsonObject);
+  await has(bench, { events: [...earned("500.00"), unknown] });
+  // The native host does not call that a refusal, and keeps the key. Neither side stores anything.
+  for (const name of ["nobody can read it", "nobody can read it, again"]) {
+    await align(bench);
+    stripeOf(bench).answers([plenty]);
+    const ask = pays(bench, ten, "a key");
+    await compare.alone(name, "typescript", ask, "front", 400);
+    const { text } = await compare.alone(name, "native", ask, "front", 503);
+    compare.note(name, text.includes("payout_request_unconfirmed") ? null : `says ${text}`);
+    compare.note(name, stripeOf(bench).difference(1, { twins: compare.twins }));
+    await unstored(bench, name);
+  }
+  const freed = "DELETE FROM settlement_payout_request_idempotency WHERE account_id = $1";
+  const { rowCount } = await on(bench, "native").query(freed, [account]);
+  compare.note("nobody can read it", rowCount === 1 ? null : `the native host has ${rowCount} keys`);
+  await same(bench, "nobody can read it");
+
   await has(bench, { events: earned("10.00") });
   await does(bench, "just enough", 201, pays(bench), allWell, "in-transit");
+  await has(bench, { events: [...earned("20.00"), reserves("7.50")] });
+  await does(bench, "just enough beside what is reserved", 201, pays(bench, twelve), allWell, "in-transit");
 }
 
 /** What Stripe may say instead, and how the payout is then. */

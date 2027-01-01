@@ -7741,42 +7741,6 @@ export const mcpToolCatalog = [
     ],
   },
   {
-    name: "platform-operations.get-seller-insight-summary",
-    title: "Get Seller Insight Summary",
-    description: "Read seller dashboard KPIs currently exposed by Platform Operations insights dashboards.",
-    availability: "available",
-    serviceId: "platform-operations",
-    risk: "read",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      required: ["accountId"],
-      properties: {
-        accountId: {
-          type: "string",
-          description: "Authenticated account scope.",
-        },
-      },
-    },
-    permissionBoundary: {
-      scope: "account",
-      requiredPermissions: ["accounts.view"],
-      requiredScopes: ["account:read"],
-      accountScoped: true,
-      auditPrincipal: "actor",
-    },
-    guardrails: {
-      confirmation: {
-        required: false,
-      },
-      idempotencyKey: "not-applicable",
-      idempotencyAuthority: "platform",
-      dryRunSupported: false,
-      notes: ["Return only account-scoped data that the actor can already view."],
-    },
-    expectedUsage: ["Use for non-mutating seller performance analysis."],
-  },
-  {
     name: "platform-operations.get-support-request",
     title: "Get Support Request",
     description: "Read support request status, pending offers, resolution, and evidence visible to the actor.",
@@ -8797,7 +8761,8 @@ export const mcpToolCatalog = [
   {
     name: "settlement.request-payout",
     title: "Request Payout",
-    description: "Request an account payout from available balance.",
+    description:
+      "Request an account payout from available balance. If the outcome is unknown, do not request another under a new key until the first outcome is confirmed. Look at the account's payouts with settlement.list-payouts. That list can lag, so a payout that is missing from it may still exist.",
     availability: "available",
     serviceId: "settlement",
     risk: "sensitive",

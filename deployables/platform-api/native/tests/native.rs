@@ -234,6 +234,16 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "PLATFORM_CONTROL_DATABASE_URL" => Some("postgresql://nobody@localhost:1/control".into()),
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS" => Some("200".into()),
         "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL" => Some("https://photos.example.test".into()),
+        "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND" => Some("s3".into()),
+        "MARKETPLACE_LISTING_PHOTO_S3_BUCKET"
+        | "MARKETPLACE_LISTING_PHOTO_S3_REGION"
+        | "MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID"
+        | "MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY" => Some("fixture".into()),
+        // Any place that is there will do, since nothing is drawn here.
+        "NATIVE_LISTING_PICTURE_MAKER" | "NATIVE_LISTING_PICTURE_LIBRARY" => {
+            Some(std::env::temp_dir().to_str().unwrap().to_owned())
+        }
+        "NATIVE_SCRYDEX_CREDENTIALS" => Some("missing".into()),
         "STRIPE_PUBLISHABLE_KEY" => Some("pk_test_fixture".into()),
         "NATIVE_STRIPE_SECRET_KEY" => Some("sk_test_fixture".into()),
         "STRIPE_CONNECT_WEBHOOK_SECRET" => Some("whsec_fixture".into()),
@@ -285,8 +295,46 @@ async fn ask(host: SocketAddr, request: String, named: &[&str]) -> (u16, Vec<Str
     )
 }
 
-/// Every context this build knows, enabled together: each finds the databases its handlers ask for,
-/// and no route is answered by another's rule.
+/// What Kubernetes asks by a pod's address is answered by this process, and the same by the names of the API.
+#[tokio::test]
+async fn a_host_that_answers_for_the_whole_api_tells_of_its_own_health() {
+    let config = owning(nobody().await, CONTEXTS, "platform-health", "");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap();
+    tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));
+    let get = |path: &str| request(&format!("GET {path}"), &[], "");
+    // Its databases are out of reach.
+    for (path, status) in [
+        ("/health/live", 200),
+        ("/health/ready", 503),
+        ("/native-host/live", 200),
+        ("/native-host/ready", 503),
+    ] {
+        let by_address = get(path).replace("host: localhost", &format!("host: {host}"));
+        for asked in [get(path), by_address] {
+            let (told, _, _) = ask(host, asked, &[]).await;
+            assert_eq!(told, status, "{path}");
+        }
+    }
+    let (status, _, ready) = ask(host, get("/api/health/ready"), &[]).await;
+    let ready: Value = serde_json::from_str(&ready).unwrap();
+    let names = ready["checks"].as_array().unwrap().iter();
+    let names: Vec<_> = names.map(|check| &check["name"]).collect();
+    assert_eq!(status, 503);
+    assert_eq!(names, ["control.database", "context.databases"]);
+    for path in ["/health", "/api/health"] {
+        let (status, _, health) = ask(host, get(path), &[]).await;
+        let health: Value = serde_json::from_str(&health).unwrap();
+        assert_eq!(
+            (status, &health["status"]),
+            (200, &json!("degraded")),
+            "{path}"
+        );
+    }
+}
+
+/// Every context this build knows, enabled alone and together: each finds the databases its handlers ask for,
+/// no route is answered by another's rule, and those outside `/api` have an address here.
 #[tokio::test]
 async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
     let names: Vec<_> = CONTEXTS.iter().map(|context| context.mount.name).collect();
@@ -301,6 +349,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "catalog",
             "catalog-promotions",
             "catalog-providers",
+            "channel-connector",
             "channels",
             "checkout",
             "collections",
@@ -320,6 +369,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "platform-control",
             "platform-health",
             "platform-operations",
+            "policy-console",
             "pricing",
             "public-presence",
             "realtime",
@@ -327,7 +377,13 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "settlement"
         ]
     );
-    let config = owning(nobody().await, CONTEXTS, &names.join(","), "");
+    let upstream = nobody().await;
+    for name in &names {
+        // Ends here when a handler asks for a database that only another context says it reads.
+        drop(app(owning(upstream, CONTEXTS, name, "")));
+    }
+    let config = owning(upstream, CONTEXTS, &names.join(","), "");
+    let mut elsewhere = Vec::new();
     for context in CONTEXTS {
         // Those without which a route of this context is relayed.
         let needed = context.mount.relayed.iter().filter_map(|one| {
@@ -346,9 +402,24 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
                 .route(&rule.method, &path, None, &headers)
                 .unwrap();
             assert!(std::ptr::eq(owned.rule, rule), "{} {path}", rule.method);
+            if !path.starts_with("/api/") {
+                elsewhere.push(format!("{} {path}", rule.method));
+            }
         }
     }
-    app(config);
+    assert!(elsewhere.len() > 20, "{elsewhere:?}");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap();
+    tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));
+    let mut asked = tokio::task::JoinSet::new();
+    for line in elsewhere {
+        let ask = async move { (exchange(host, &request(&line, &[], "")).await, line) };
+        asked.spawn(ask);
+    }
+    // Corten has a page for an address nobody has.
+    for (answer, line) in asked.join_all().await {
+        assert!(!answer.contains("<html"), "{line}");
+    }
 }
 
 /// The TypeScript API refuses these routes for all contexts at once while nobody may check out. A context that

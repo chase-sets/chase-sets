@@ -52,6 +52,7 @@ const PHOTO_REPLACED: &str = "/api/marketplace/account/listings/{id}/photos/{pho
 const PHOTO_JPEG: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}/jpeg";
 const PHOTO_ORDER: &str = "/api/marketplace/account/listings/{id}/photos/reorder";
 const PHOTO_SAID: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}/classify";
+const PHOTO_VIEWS: &str = "/api/marketplace/account/listings/{id}/photos/views";
 const PHOTO: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}";
 const PRICES: &str = "/api/marketplace/account/listings/prices/bulk";
 const BATCHED: &str = "/api/marketplace/account/listings/batch";
@@ -414,6 +415,7 @@ pub static CONTEXT: Context = Context {
             seller_change(Method::POST, PHOTOS),
             seller_change(Method::POST, PHOTO_ORDER),
             seller_change(Method::POST, PHOTO_SAID),
+            seller_change(Method::POST, PHOTO_VIEWS),
             seller_change(Method::POST, PHOTO_REPLACED),
             seller_change(Method::DELETE, PHOTO),
             read(PHOTO_JPEG, Waits::All),
@@ -755,7 +757,7 @@ impl Routes {
             DRAFT | CLAIM => return self.draft(rule, call).await,
             PREVIEW => {
                 let account = call.signed_in()?.account_id.clone();
-                return previews::listing(&self.terms, &account, call.body).await;
+                return previews::listing(db, &self.terms, &account, call.body).await;
             }
             READINESS => {
                 let account = call.signed_in()?.account_id.clone();
@@ -1059,6 +1061,7 @@ fn photo_step(rule: &Rule) -> Option<listing_photo_changes::Step> {
     Some(match rule.path {
         PHOTO_ORDER => listing_photo_changes::Step::Reorder,
         PHOTO_SAID => listing_photo_changes::Step::Classify,
+        PHOTO_VIEWS => listing_photo_changes::Step::View,
         PHOTO => listing_photo_changes::Step::Remove,
         _ => return None,
     })
@@ -1236,7 +1239,7 @@ mod tests {
                 | DECLINE | ACCEPT | ACCEPT_TERMS | BULK | COMMAND | PAYMENT_COMMAND | PRICE
                 | PURCHASE_LIMITS | CERTIFICATION | PAUSE_LISTING | WITHDRAW_LISTING | QUANTITY
                 | PUBLISH | LISTINGS | PRICES | BATCHED | PREPARE | RETRY | PUT_IN_FORCE
-                | ATTEMPT | PHOTO_JPEG => {
+                | ATTEMPT | PHOTO_JPEG | PHOTO_VIEWS => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }

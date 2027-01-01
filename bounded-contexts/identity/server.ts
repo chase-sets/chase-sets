@@ -27,6 +27,7 @@ import {
 import { attachResponseMetadata } from "@chase-sets/http/responses";
 import { IdentityApiError } from "./support/request-support/api-error";
 export type { AccountWallet, AccountWalletReader } from "./features/accounts/api/account-closure";
+export { createIdentityAccountCreatedAtReader } from "./features/accounts/read-model/account-created-at";
 export { createIdentityClosedAccountsReader } from "./features/accounts/read-model/closed-accounts";
 export { createIdentityUserAccountsReader } from "./features/memberships/read-model/user-accounts";
 export { createIdentityWalletFundingEligibilityResolver } from "./features/accounts/api/wallet-funding-eligibility";
@@ -60,6 +61,8 @@ export {
 export { createIdentityTermsAcceptanceResolver } from "./features/consents/api/terms-acceptance-resolver";
 export {
   isRegistrationConsentRejectionCode,
+  REGISTRATION_CONSENT_FRESHNESS_WINDOW_MS,
+  REGISTRATION_CONSENT_CLOCK_SKEW_TOLERANCE_MS,
   type RegistrationConsentRejectionCode,
   type RegistrationConsentRequirement,
   type RegistrationConsentSubmission,

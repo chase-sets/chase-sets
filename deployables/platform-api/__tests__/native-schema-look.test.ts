@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getPlatformApiContextsForRuntimeProfile } from "../src/config";
 import { apiContextRegistry } from "../src/context-registry";
-import { lookAtSchemaNatively, skipNativeSchemaLook } from "../src/native-schema-look";
+import { applySchemaNatively, lookAtSchemaNatively, skipNativeSchemaLook } from "../src/native-schema-look";
 import { exportSchema } from "../src/schema-export";
 
 // The native program is a script here, which Node has to start on every system.
@@ -97,6 +97,25 @@ writeFileSync(${JSON.stringify(told)}, JSON.stringify([process.argv.slice(2), na
     expect(problems[0]).toContain("did not start (ENOENT)");
     expect(problems[1]).toContain("ENOENT");
     expect(problems[2]).toContain("not of this release");
+  });
+
+  it("lets the program apply the schema with the addresses this bootstrap uses, and goes on when it can't", async () => {
+    const told = path.join(directory, "told.json");
+    const source = `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(told)}, JSON.stringify([process.argv.slice(2), process.env.DATABASE_URL_AUTH]));`;
+    await applySchemaNatively(databases, { program: await program(source), file });
+    expect(JSON.parse(await readFile(told, "utf8"))).toEqual([["schema-apply", file], "postgres://direct/auth"]);
+    await applySchemaNatively(databases, { program: await program("process.exit(1)"), file });
+    expect(problems).toEqual([]);
+
+    const endless = await program("setInterval(() => undefined, 1000)");
+    await applySchemaNatively(databases, { program: endless, file, longestMs: 500 });
+    await writeFile(file, "{}");
+    await applySchemaNatively(databases, { program: "none", file });
+    expect(problems).toEqual([
+      "[native-schema-apply] problem: the native program ended with SIGKILL.",
+      "[native-schema-apply] problem: the schema file is not of this release.",
+    ]);
   });
 
   it("has an address for every database of the file where it runs", () => {

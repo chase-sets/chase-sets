@@ -40,6 +40,8 @@ pub const PAYLOAD_LIMIT: usize = 65_536;
 pub enum Trouble {
     /// Somebody else wrote first.
     Overtaken,
+    /// The connection went before the answer came, so nobody knows what was stored.
+    Lost,
     /// The payout or its wallet does not take it.
     Refused(Refused),
     /// A few words that are safe to log.
@@ -53,9 +55,10 @@ impl Trouble {
 }
 
 impl Trouble {
-    fn reason(&self) -> &str {
+    pub fn reason(&self) -> &str {
         match self {
             Self::Overtaken => "somebody else wrote first",
+            Self::Lost => "the database connection failed",
             Self::Refused(refused) => refused.code,
             Self::Other(why) => why,
         }
@@ -79,7 +82,10 @@ impl Trouble {
 
 impl From<DbError> for Trouble {
     fn from(error: DbError) -> Self {
-        Self::Other(error.to_string())
+        match error {
+            DbError::Lost => Self::Lost,
+            error => Self::Other(error.to_string()),
+        }
     }
 }
 
@@ -87,6 +93,7 @@ impl From<StoreError> for Trouble {
     fn from(error: StoreError) -> Self {
         match error {
             StoreError::Conflict => Self::Overtaken,
+            StoreError::Db(error) => error.into(),
             error => Self::Other(error.to_string()),
         }
     }
@@ -261,6 +268,11 @@ async fn operations(db: &mut Session, payout: &str) -> Result<Vec<Operation>, Db
     made.collect()
 }
 
+/// Whether it is the transfer or the payout itself (`PAYOUT_SENDING_OPERATIONS`).
+fn sends(operation: &Operation) -> bool {
+    matches!(&*operation.kind, TRANSFER | PAYOUT)
+}
+
 /// `payoutRecordsDiffer`: why what was asked of Stripe for a payout does not fit it.
 fn differ(made: &[Operation], found: &Found) -> Option<Refused> {
     if Named::by(made).differ() {
@@ -273,7 +285,7 @@ fn differ(made: &[Operation], found: &Found) -> Option<Refused> {
         ("amount", net.as_deref()),
         ("currencyCode", Some(&*found.currency)),
     ];
-    let sent = |operation: &&Operation| matches!(&*operation.kind, TRANSFER | PAYOUT);
+    let sent = |operation: &&Operation| sends(operation);
     let is_other = made.iter().filter(sent).any(|operation| {
         own.iter().any(|(field, own)| {
             let asked = operation.request[field].as_str();
@@ -336,7 +348,7 @@ impl Books<'_> {
     /// Adds to streams in the transaction the session has open, and ends it.
     pub async fn commit(&self, db: &mut Session, writes: Vec<Write>) -> Result<(), Trouble> {
         let stored = self.append(db, writes).await?;
-        db.commit().await?;
+        db.commit().await.map_err(StoreError::from)?;
         self.tell(&stored);
         Ok(())
     }
@@ -631,6 +643,12 @@ impl Books<'_> {
     pub async fn own(&self, id: &str) -> Result<Own, Trouble> {
         let own = own(&mut self.db.session().await?, id).await?;
         own.ok_or_else(|| MISSING.into())
+    }
+
+    /// Whether somebody put on record that Stripe is asked to send a payout, whatever became of it.
+    pub async fn has_asked(&self, payout: &str) -> Result<bool, DbError> {
+        let made = operations(&mut self.db.session().await?, payout).await?;
+        Ok(made.iter().any(sends))
     }
 
     /// Takes, keeps or ends the hold `attempt` on what is asked of Stripe for a payout. Whether it was there to be.

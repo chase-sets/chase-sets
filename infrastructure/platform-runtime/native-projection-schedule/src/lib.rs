@@ -3,6 +3,7 @@
 //! dispatch pump (`infrastructure/platform-runtime/worker.ts`) and its dispatchers.
 pub mod admission;
 pub mod decide;
+pub mod operations;
 pub mod pace;
 pub mod places;
 pub mod postgres;

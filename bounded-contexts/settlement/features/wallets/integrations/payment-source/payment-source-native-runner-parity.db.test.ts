@@ -26,6 +26,9 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import { createIdentityAccountCreatedAtReader } from "@chase-sets/identity/server";
+import { module as paymentsModule } from "@chase-sets/payments";
+import { createPaymentsPrepaidSpendWait } from "@chase-sets/payments/server";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
@@ -60,11 +63,13 @@ const roles = [
   "settlement_payment_source_source_reader",
   "settlement_payment_source_target_writer",
   "settlement_payment_source_lease_writer",
+  "settlement_payment_source_identity_reader",
 ] as const;
 const schemas = [
   "settlement_payment_source_events",
   "settlement_payment_source_native",
   "settlement_payment_source_control",
+  "settlement_payment_source_identity",
   "settlement_payment_source_incumbent",
   "incumbent_control",
 ] as const;
@@ -121,9 +126,12 @@ function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]):
   };
 }
 
-async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+/** A pool for each database a deployment has. Their schemas share one here, and Settlement asks the other two inside a transaction. */
+type Pools = Readonly<Record<"admin" | "payments" | "identity", PgTransactionalPool>>;
+
+async function setup(pools: Pools, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
-  await withPgTransaction(raw, async (db) => {
+  await withPgTransaction(pools.admin, async (db) => {
     expect(
       (
         await db.query(
@@ -143,21 +151,29 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
       await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
     }
   });
-  const [source, native, control, inc, otherControl] = schemas.map((schema) => schemaPool(raw, schema)) as [
+  const [source, native, control, identity, inc, otherControl] = schemas.map((schema) => {
+    if (schema === "settlement_payment_source_events") return schemaPool(pools.payments, schema);
+    return schemaPool(schema === "settlement_payment_source_identity" ? pools.identity : pools.admin, schema);
+  }) as [
+    PgTransactionalPool,
     PgTransactionalPool,
     PgTransactionalPool,
     PgTransactionalPool,
     PgTransactionalPool,
     PgTransactionalPool,
   ];
-  await source.query(composeModuleSchemaSql({ schemaSql: "" }));
+  // Payments' full schema: beside the facts it says when money added by card can
+  // be spent. Identity says from its events alone when an account was created.
+  await source.query(composeModuleSchemaSql(paymentsModule));
+  await identity.query(composeModuleSchemaSql({ schemaSql: "" }));
   // Settlement's full schema, its event store among it: a payment reads and
   // appends to its buyer's and sellers' wallets and to the protection reserve there.
   for (const target of [native, inc]) await bootstrapContextDatabase(settlementModule, target);
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
   await source.query(
-    "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO settlement_payment_source_source_reader",
+    "GRANT SELECT ON event_store_events, event_store_events_global_position_seq, platform_policy_documents, payments_wallet_funding_creation_reservations TO settlement_payment_source_source_reader",
   );
+  await identity.query("GRANT SELECT ON event_store_events TO settlement_payment_source_identity_reader");
   // The append inserts events and moves stream heads, and changes no stored
   // event. The reset clears the subscription's ledger, checkpoint and marker.
   await native.query(`GRANT SELECT,INSERT,UPDATE ON ${tables.join()} TO settlement_payment_source_target_writer;
@@ -171,14 +187,19 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await control.query(
     "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO settlement_payment_source_lease_writer",
   );
-  return { source, native, control, inc, otherControl, passwords };
+  return { source, native, control, identity, inc, otherControl, passwords };
 }
 
-// The worker builds the projection from Settlement's manifest, its wallets and
-// its protection reserve; the runner reads its source from a separate schema
+// The worker builds the projection from Settlement's manifest, its wallets, its
+// protection reserve and what Payments and Identity say of added money; the runner reads its source from a separate schema
 // here so the native side can hold a read-only source role.
-function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
-  const services = settlementModule.createServices(createProjectionAwarePool(target), {});
+function incumbent(
+  target: PgTransactionalPool,
+  { source, identity }: Pick<Awaited<ReturnType<typeof setup>>, "source" | "identity">,
+) {
+  const services = settlementModule.createServices(createProjectionAwarePool(target), {
+    prepaidSpendWait: createPaymentsPrepaidSpendWait(source, createIdentityAccountCreatedAtReader(identity)),
+  });
   const matches = settlementModule.buildSubscriptions!(services).filter((s) => s.projectionName === projectionName);
   expect(matches).toHaveLength(1);
   const subscription = matches[0]!;
@@ -241,11 +262,12 @@ async function checkpoint(db: PgQueryable) {
   return rows[0];
 }
 // Every column of the target's events but the ids and times, which are the
-// appender's own: an id must have the store's shape and an event one time.
+// appender's own: an id must have the store's shape and an event one time. Of the positions
+// only their order counts, because a page that is done over one fact at a time spends some.
 async function events(db: PgQueryable) {
   return (
     await db.query<{ stream_id: string; event_type: string; payload: string; trace_id: string | null }>(
-      `SELECT global_position,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
+      `SELECT row_number() OVER (ORDER BY global_position) AS place,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
         payload::text AS payload,metadata::text AS metadata,performed_by_user_id,for_account_id,trace_id,span_id,
         parent_span_id,trace_state,event_id ~ '^evt_[0-9A-HJKMNP-TV-Z]{26}$' AS minted,occurred_at=recorded_at AS one_time,
         recorded_at BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute' AS recent
@@ -334,7 +356,7 @@ async function withProbe(
     const cert = await createCertificates(dir);
     const proxy = await startTlsProxy(cert.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
     try {
-      const [source, target, control] = roles.map((role, i) => {
+      const [source, target, control, identity] = roles.map((role, i) => {
         const u = new URL(config.url);
         u.username = role;
         u.password = passwords[i]!;
@@ -365,7 +387,7 @@ async function withProbe(
           proc.once("close", (code) => resolve(code === 0));
         });
         proc.stdin.on("error", () => proc.kill());
-        proc.stdin.end(JSON.stringify({ source, target, control, marker: config.marker, ...input }));
+        proc.stdin.end(JSON.stringify({ source, target, control, identity, marker: config.marker, ...input }));
         if (!(await done)) throw new Error("settlement payment source runner exited without receipt");
         const receipt: unknown = JSON.parse(result);
         if (typeof receipt !== "string" || receipt.length > 48) throw new Error("invalid runner receipt");
@@ -389,13 +411,17 @@ it.skipIf(!config)(
   "keeps payments and moves their money natively with the incumbent's rows, appended events, stream heads, wakes, ledger, quarantine, replay and handback",
   async () => {
     if (!config) throw new Error("missing settlement payment source fixture");
-    const pools = createMultiContextTestPools({ admin: config.url.href });
+    const pools = createMultiContextTestPools({
+      admin: config.url.href,
+      payments: config.url.href,
+      identity: config.url.href,
+    });
     const listener = (await pools.admin.connect()) as Awaited<ReturnType<PgTransactionalPool["connect"]>> & {
       on: (event: "notification", listener: (message: { payload?: string }) => void) => void;
     };
     try {
-      const fixture = await setup(pools.admin, config.marker, config.major);
-      const { source, native, control, inc, otherControl } = fixture;
+      const fixture = await setup(pools, config.marker, config.major);
+      const { source, native, control, identity, inc, otherControl } = fixture;
 
       // Notifications arrive in commit order, so once a drain's own sentinel
       // does, so has every wake committed before it.
@@ -677,13 +703,13 @@ it.skipIf(!config)(
           ["rev_" + id, "ord_" + order, "acc_" + seller, rating, status, at(1)],
         );
       const ts = (db = inc, c = otherControl, owner = "settlement-payment-source-incumbent") =>
-        leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
+        leased(c, owner, (ctx) => incumbent(db, fixture).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
       for (const [db, c] of [
         [inc, otherControl],
         [native, control],
       ] as const)
         await leased(c, "settlement-payment-source-setup", (ctx) =>
-          rebuildProjectionGroup(incumbent(db, source).group, ctx),
+          rebuildProjectionGroup(incumbent(db, fixture).group, ctx),
         );
       // What ends the incumbent's pass when an event has to wait.
       const waits = () =>
@@ -1010,7 +1036,7 @@ it.skipIf(!config)(
         const syncIncumbent = async () => {
           let settled = "completed";
           await leased(otherControl, "settlement-payment-source-incumbent", (ctx) =>
-            syncProjectionGroup(incumbent(inc, source).group, ctx),
+            syncProjectionGroup(incumbent(inc, fixture).group, ctx),
           ).catch((error: unknown) => {
             settled = error instanceof Error ? error.message : "rejected";
           });
@@ -1051,7 +1077,7 @@ it.skipIf(!config)(
         // An operator's rebuild replays even a current group.
         note("g-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
         await leased(otherControl, "settlement-payment-source-incumbent", (ctx) =>
-          rebuildProjectionGroup(incumbent(inc, source).group, ctx),
+          rebuildProjectionGroup(incumbent(inc, fixture).group, ctx),
         );
         await parity();
         expect(await uncounted()).toEqual(kept);
@@ -1139,20 +1165,40 @@ it.skipIf(!config)(
         // the buyer added by card and of earnings. A credit above its hold takes
         // the rest from money nothing has set aside, and so does one whose hold
         // is not there.
+        const identities = createPostgresEventStore({ pool: identity });
         const buying = (account: string) => {
           const buyer = { buyerAccountId: "acc_" + account };
           const to = (type: string, data: object) =>
             stored(wallet(account), "settlement.wallet." + type, { accountId: "acc_" + account, ...data });
-          const lot = (fundingId: string, requestedAmount: string, grossAmount: string, day: number) =>
-            to("prepaid-funded.v1", {
+          const lot = async (fundingId: string, requestedAmount: string, capturedAt: string) => {
+            await to("prepaid-funded.v1", {
               fundingId,
               ledgerEntryId: "led_wallet_funding_" + fundingId,
               requestedAmount,
               feeAmount: "0.50",
-              grossAmount,
+              grossAmount: requestedAmount.replace(".00", ".50"),
               currencyCode: "usd",
-              capturedAt: at(day),
+              capturedAt,
             });
+            await source.query(
+              "INSERT INTO payments_wallet_funding_creation_reservations (funding_id,account_id,requested_amount,created_at) VALUES ($1,$2,$3,$4)",
+              [fundingId, "acc_" + account, requestedAmount, capturedAt],
+            );
+          };
+          // An account that was there long before its payments, whose added money
+          // does not wait.
+          const joined = async () => {
+            const streamId = "identity.account-acc_" + account;
+            await identities.appendToStream({
+              streamId,
+              expectedVersion: 0,
+              context: context(),
+              events: [{ eventType: "identity.account.created", payload: { accountId: "acc_" + account } }],
+            });
+            await identity.query("UPDATE event_store_events SET recorded_at='2026-01-01Z' WHERE stream_id=$1", [
+              streamId,
+            ]);
+          };
           const setAside = (id: string, amount: string, portions: Record<string, string>) =>
             to("spend-hold-placed", {
               holdId: "hold_balance_credit_pay_" + id,
@@ -1171,13 +1217,14 @@ it.skipIf(!config)(
           const pays = async (id: string, amount: string) =>
             captured(id, await credited(id, amount), { ...buyer, balanceCreditAmount: amount });
           const since = async (after: number) => (await moved(after)).filter((line) => line.startsWith(account + " "));
-          return { buyer, to, lot, setAside, credited, pays, since };
+          return { buyer, to, lot, joined, setAside, credited, pays, since };
         };
         const payer = buying("payer");
         await opened("payer");
+        await payer.joined();
         await payer.to("ledger-entry-posted", entry("payer", { amount: "20.00" }));
-        await payer.lot("wfp_1", "3.00", "3.50", 1);
-        await payer.lot("wfp_2", "12.00", "12.50", 2);
+        await payer.lot("wfp_1", "3.00", at(1));
+        await payer.lot("wfp_2", "12.00", at(2));
         await payer.setAside("p1", "12.00", { wfp_1: "3.00", wfp_2: "4.00" });
         await payer.setAside("p2", "4.00", { wfp_2: "4.00" });
         await payer.setAside("p3", "3.00", { wfp_2: "2.00" });
@@ -1229,8 +1276,9 @@ it.skipIf(!config)(
         const returned = (id: string, of: string, amount: string) =>
           completed(id, of, 1500, { ...back.buyer, balanceCreditRefundAmount: amount });
         await opened("back");
+        await back.joined();
         await back.to("ledger-entry-posted", entry("back", { amount: "10.00" }));
-        await back.lot("wfp_3", "8.00", "8.50", 1);
+        await back.lot("wfp_3", "8.00", at(1));
         await back.setAside("r1", "12.00", { wfp_3: "8.00" });
         spending = await size();
         await back.pays("r1", "12.00");
@@ -1400,7 +1448,7 @@ it.skipIf(!config)(
           String(
             (
               await leased(otherControl, "settlement-payment-source-incumbent", (ctx) =>
-                incumbent(inc, source).runner.retryBlockedStream(payment(id), ctx),
+                incumbent(inc, fixture).runner.retryBlockedStream(payment(id), ctx),
               )
             ).state,
           );
@@ -1817,6 +1865,61 @@ it.skipIf(!config)(
         ]);
         console.info("v: a dispute nothing was withdrawn for takes nothing");
 
+        // Refunds that are still pending with the sale count towards its whole, and are freed
+        // after what is pending of it, also when nothing is any more. A part posts its debit only.
+        const shares = [
+          ["t1", "ta"],
+          ["t2", "tb"],
+          ["t3", "tc"],
+          ["t4", "td"],
+          ["t5", "te"],
+          ["t6", "tf"],
+        ] as const;
+        for (const [id, account] of shares) await sold(id, account);
+        note("t-sold", await probe());
+        await ts();
+        await parity();
+        await stored(wallet("tb"), "settlement.wallet.ledger-entry-available-recorded", {
+          accountId: "acc_tb",
+          ledgerEntryId: "led_sale_pay_t2_ord_t2",
+          amount: "10.00",
+          availableAt: at(4),
+        });
+        await owes("td", "20.00");
+        for (const [id, account] of shares)
+          await posted(account, "part_" + id, {
+            ...{ kind: "refund", direction: "debit", amount: "4.00", fundsStatus: "pending" },
+            ...{ orderId: "ord_" + id, paymentId: "pay_" + id },
+            // One of another order, and one that is no refund, do not count.
+            ...(id === "t5" ? { orderId: "ord_other" } : {}),
+            ...(id === "t6" ? { kind: "adjustment" } : {}),
+          });
+        const completing = await size();
+        for (const id of ["t1", "t2", "t4", "t5"]) await givesBack(id, 600);
+        await givesBack("t3", 500);
+        await givesBack("t6", 1000);
+        note("t", await probe());
+        await ts();
+        for (const db of [native, inc]) await reposition(db);
+        await parity();
+        expect(await moved(completing)).toEqual([
+          "ta" + free + "10.00",
+          "ta" + free + "debit 4.00",
+          "ta ledger-entry-posted debit 6.00",
+          "tb" + free + "debit 4.00",
+          "tb ledger-entry-posted debit 6.00",
+          "td" + free + "10.00",
+          "td" + free + "debit 4.00",
+          "td ledger-entry-posted debit 6.00",
+          "te ledger-entry-posted debit 6.00",
+          "te negative-balance-entered -6.00",
+          "tc ledger-entry-posted debit 5.00",
+          "tc negative-balance-entered -5.00",
+          "tf" + free + "10.00",
+          "tf ledger-entry-posted debit 10.00",
+        ]);
+        console.info("t: refunds that were pending with their sale");
+
         // One whose second seller has a wallet nobody can read, so neither gets anything. It has
         // a pass of its own: the incumbent credits the first seller before it is refused, and
         // that spends a position.
@@ -1834,6 +1937,69 @@ it.skipIf(!config)(
         const refusedNow = (await quarantineDetail(native)).blocked.map((b) => String(b.stream_id));
         expect(refusedNow.filter((id) => id.startsWith(payment("x")))).toEqual([payment("x8"), payment("x9")]);
         console.info("x: inquiries take nothing and give back what was taken");
+
+        // Money a new account added by card waits before a payment can use it. What
+        // a hold set aside is spent as it was, and the rest comes from money that
+        // does not wait, from earnings and only then from what waits.
+        const earning = async (account: string, amount: string) => {
+          const buyer = buying(account);
+          await opened(account);
+          await buyer.to("ledger-entry-posted", entry(account, { amount }));
+          return buyer;
+        };
+        const fresh = await earning("fresh", "3.00");
+        await fresh.lot("wfp_4", "50.00", at(1));
+        const keeping = await earning("keeping", "10.00");
+        await keeping.lot("wfp_5", "50.00", at(1));
+        await keeping.setAside("n2", "10.00", {});
+        const above = await earning("above", "10.00");
+        await above.lot("wfp_6", "5.00", "2026-11-20T10:00:00.000Z");
+        await above.lot("wfp_7", "50.00", at(1));
+        await above.setAside("n3", "12.00", { wfp_6: "5.00" });
+        spending = await size();
+        await fresh.pays("n1", "5.00");
+        await keeping.pays("n2", "10.00");
+        await above.pays("n3", "17.00");
+        note("n", await probe());
+        await ts();
+        await parity();
+        expect(await fresh.since(spending)).toEqual(["fresh ledger-entry-posted debit 5.00 wfp_4:2.00"]);
+        expect(await keeping.since(spending)).toEqual([
+          "keeping ledger-entry-posted debit 10.00",
+          "keeping spend-hold-released 10.00",
+        ]);
+        expect(await above.since(spending)).toEqual([
+          "above ledger-entry-posted debit 17.00 wfp_6:5.00 wfp_7:2.00",
+          "above spend-hold-released 12.00",
+        ]);
+        // While Payments or Identity cannot say, all added money waits, however
+        // old, and what a hold set aside is spent all the same.
+        const unsaid = await earning("unsaid", "10.00");
+        await unsaid.lot("wfp_8", "50.00", "2026-11-20T10:00:00.000Z");
+        await unsaid.setAside("n5", "5.00", { wfp_8: "5.00" });
+        const ageless = await earning("ageless", "10.00");
+        await ageless.joined();
+        await ageless.lot("wfp_9", "50.00", at(1));
+        spending = await size();
+        await unsaid.pays("n4", "4.00");
+        await unsaid.pays("n5", "5.00");
+        await source.query("ALTER TABLE platform_policy_documents RENAME TO policies_elsewhere");
+        note("n-payments", await probe());
+        await ts();
+        await source.query("ALTER TABLE policies_elsewhere RENAME TO platform_policy_documents");
+        await ageless.pays("n6", "4.00");
+        await identity.query("ALTER TABLE event_store_events RENAME TO events_elsewhere");
+        note("n-identity", await probe());
+        await ts();
+        await identity.query("ALTER TABLE events_elsewhere RENAME TO event_store_events");
+        await parity();
+        expect(await unsaid.since(spending)).toEqual([
+          "unsaid ledger-entry-posted debit 4.00",
+          "unsaid ledger-entry-posted debit 5.00 wfp_8:5.00",
+          "unsaid spend-hold-released 5.00",
+        ]);
+        expect(await ageless.since(spending)).toEqual(["ageless ledger-entry-posted debit 4.00"]);
+        console.info("n: added funds that wait pay last");
 
         // A lost recovery marker with blocked streams: both replay and
         // complete no rebuild. No wallet moves again.
@@ -1913,7 +2079,12 @@ it.skipIf(!config)(
         "z=applied 224 17",
         "z-returned=applied 225 1",
         "v=applied 250 25",
-        "x-unread=applied 254 4",
+        "t-sold=applied 262 12",
+        "t=applied 268 6",
+        "x-unread=applied 272 4",
+        "n=applied 278 6",
+        "n-payments=applied 282 4",
+        "n-identity=applied 284 2",
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'settlement.settlement-payment-input-projection' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

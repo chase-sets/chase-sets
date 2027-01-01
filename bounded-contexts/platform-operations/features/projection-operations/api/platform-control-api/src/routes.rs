@@ -4,16 +4,17 @@
 use crate::{
     NAME,
     attention::Attention,
+    connections::Connections,
     economics::Economics,
     groups::Groups,
     insights,
     lookup::Lookup,
-    operations::{self, Shown, Work},
+    operations::{self, Followed, Shown, Work},
     status, wakes,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Hosted, Mount, Query,
-    Refusals, Rule, Setting, Waits, coerce,
+    Access, Acting, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Hosted, Mount,
+    Query, Refusals, Rule, Setting, Waits, coerce, job_events,
 };
 use chase_sets_event_store::{Pool, Session};
 use chase_sets_platform_operations_api::PROJECTIONS;
@@ -23,6 +24,8 @@ use std::sync::Arc;
 
 const OPERATIONS: &str = "/api/platform/projections/operations";
 const OPERATION: &str = "/api/platform/projections/operations/{operationId}";
+/// The host's `streams::ROUTES` name it too.
+const EVENTS: &str = "/api/platform/projections/operations/{operationId}/events";
 const CANCEL: &str = "/api/platform/projections/operations/{operationId}/cancel";
 const REBUILD: &str = "/api/platform/projections/groups/{contextName}/{projectionName}/rebuild";
 const REBUILD_ALL: &str = "/api/platform/projections/groups/{contextName}/rebuild";
@@ -37,6 +40,8 @@ const SOLD_BY_DAY: &str = "/api/platform/insights/ops/series";
 pub(crate) const OFFER: &str = "/api/platform/insights/offer-economics/summary";
 const REFERENCE: &str = "/api/platform/support-reference-lookup/{reference}";
 const ATTENTION: &str = "/api/platform/operations-attention";
+/// The host leaves it to the TypeScript API unless it can say how the Catalog's providers stand.
+pub const CONNECTIONS: &str = "/api/platform/provider-connections";
 
 pub(crate) const MAY_VIEW: &str = "projection-operations.view";
 pub(crate) const MAY_OPERATE: &str = "projection-operations.operate";
@@ -140,6 +145,7 @@ pub static CONTEXT: Context = Context {
             own(Method::GET, BLOCKED, MAY_VIEW),
             own(Method::GET, OPERATIONS, MAY_VIEW),
             own(Method::GET, OPERATION, MAY_VIEW),
+            own(Method::GET, EVENTS, MAY_VIEW),
             own(Method::POST, CANCEL, MAY_OPERATE),
             own(Method::POST, REBUILD, MAY_REBUILD),
             own(Method::POST, REBUILD_ALL, MAY_REBUILD),
@@ -155,6 +161,8 @@ pub static CONTEXT: Context = Context {
             read(REFERENCE, Access::Permission(MAY_SUPPORT), OF_REFERENCES),
             // It tells each caller of what they may see.
             read(ATTENTION, Access::SignedIn, UNSAID),
+            // It looks at the role too, and refuses in plain text.
+            read(CONNECTIONS, Access::Optional, UNSAID),
         ],
         relayed: &[],
         projections: PROJECTIONS,
@@ -174,6 +182,7 @@ struct Routes {
     economics: Economics,
     lookup: Lookup,
     attention: Attention,
+    connections: Connections,
     is_emitting: bool,
 }
 
@@ -186,6 +195,7 @@ impl Routes {
             economics: Economics::new(hosted),
             lookup: Lookup::new(hosted),
             attention: Attention::new(hosted),
+            connections: Connections::new(hosted),
             is_emitting: hosted.setting(EMITTING).is_none_or(says_yes),
         }
     }
@@ -194,7 +204,12 @@ impl Routes {
         Ok(self.control.session().await?)
     }
 
-    async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+    async fn handle(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<&Acting>,
+    ) -> Result<Answer, Failed> {
         match (rule.method.as_str(), rule.path) {
             ("GET", ALL) => Ok(Answer::ok(
                 status::overview(&self.control, &self.groups).await?,
@@ -222,7 +237,20 @@ impl Routes {
                 let found = operations::find(&mut self.session().await?, id).await?;
                 Ok(match found {
                     Some(operation) => Answer::ok(json!({ "operation": operation })),
-                    None => Answer::refused(StatusCode::NOT_FOUND, "operation_not_found", None),
+                    None => no_operation(),
+                })
+            }
+            ("GET", EVENTS) => {
+                let Caller {
+                    account_id,
+                    user_id,
+                    ..
+                } = call.signed_in()?;
+                let key = format!("account:{account_id}:user:{user_id}");
+                let id = call.params.get("operationId");
+                Ok(match Followed::of(&self.control, id).await? {
+                    Some(operation) => Answer::feed(job_events::feed(&call, key, operation)),
+                    None => no_operation(),
                 })
             }
             ("POST", CANCEL) => {
@@ -265,6 +293,7 @@ impl Routes {
                 let (control, groups) = (&self.control, &self.groups);
                 self.attention.queue(control, groups, caller).await
             }
+            ("GET", CONNECTIONS) => self.connections.told(call.caller.as_ref(), acting).await,
             _ => Err(unhandled()),
         }
     }
@@ -370,6 +399,10 @@ impl Routes {
     }
 }
 
+fn no_operation() -> Answer {
+    Answer::refused(StatusCode::NOT_FOUND, "operation_not_found", None)
+}
+
 /// What a body says. One that is not JSON fails, as in the TypeScript API, and one that does not call
 /// itself JSON is not read.
 async fn said(call: &mut Call) -> Result<Result<Value, Answer>, Failed> {
@@ -430,7 +463,16 @@ fn unhandled() -> Failed {
 
 impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
-        Box::pin(async move { self.handle(rule, call).await })
+        self.answer_acting(rule, call, None)
+    }
+
+    fn answer_acting(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Answering {
+        Box::pin(async move { self.handle(rule, call, acting.as_ref()).await })
     }
 }
 
@@ -483,9 +525,10 @@ mod tests {
 
     #[tokio::test]
     async fn every_rule_has_a_handler_that_asks_the_database() {
-        // What waits for operators is told also when no database answers.
+        // What waits for operators is told also when no database answers, and of the connections nothing but a
+        // refusal to who has no role.
         let rules = CONTEXT.mount.rules.iter();
-        for rule in rules.filter(|rule| rule.path != ATTENTION) {
+        for rule in rules.filter(|rule| ![ATTENTION, CONNECTIONS].contains(&rule.path)) {
             let word = match rule.path {
                 REBUILD_ALL => r#"{"confirm":"rebuild-all"}"#,
                 CHECKPOINT => {

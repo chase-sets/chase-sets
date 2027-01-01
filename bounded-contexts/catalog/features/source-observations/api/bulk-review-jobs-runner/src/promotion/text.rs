@@ -18,6 +18,7 @@ const READINESS: &str =
     include_str!("../../../governance/catalog-integration-control-plane-readiness.ts");
 const QUERIES: &str = include_str!("../../../../read-model/queries.ts");
 const ITEMS: &str = include_str!("../../../../../catalog-items/domain/domain.ts");
+const WORDS: &str = include_str!("../../../../ui/localization/locales/en/api-detail-mapping.ts");
 const SHOWN: &str = include_str!("../../../../../catalog-items/read-model/display-identity.ts");
 
 /// A whole file, by its name.
@@ -38,7 +39,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0xd273_df37_1ba1_9941
+            0x27a9_0b96_f61b_51e5
         ),
         whole!("promotion/", "operator-picture.ts", 0xb408_1734_a3fb_dd5f),
         whole!(
@@ -84,7 +85,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-material-guards.ts",
-            0x3837_6082_ccd2_0675
+            0x3c36_38e6_6f2b_d456
         ),
         whole!(
             "promotion/",
@@ -109,7 +110,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-target-exclusion.ts",
-            0xf22f_3fb8_7363_5149
+            0x6233_1319_40d3_7bea
         ),
         whole!(
             "promotion/",
@@ -134,7 +135,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "source-observation-target-exclusion.ts",
-            0xf1ec_947f_49d2_14c7
+            0x93e9_516a_5beb_8b33
         ),
         whole!(
             "",
@@ -152,7 +153,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "seeding/",
             "product-asset-normalization.ts",
-            0x3fad_73e4_dffe_af40
+            0x44c5_6533_401a_3ec2
         ),
         whole!(
             "../../../support/runtime-support/",
@@ -205,7 +206,7 @@ fn the_rules_are_the_incumbent_text() {
             REVIEWS,
             "async function promoteAliasesForObservation(",
             "  // What a review will say of an observation",
-            0x86f7_025f_644e_f5bb,
+            0xfe21_dbb3_c1cc_308b,
         ),
         (
             READINESS,
@@ -223,7 +224,7 @@ fn the_rules_are_the_incumbent_text() {
             EXECUTION,
             "function createCatalogDraftFromObservation(",
             "export function requireSourceObservationMappingContract(",
-            0xb8f7_80e9_e84e_fe6b,
+            0xd5e3_6c6e_2d94_a716,
         ),
         (
             DOMAIN,
@@ -235,7 +236,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "function requirePromotable(",
             "function requireReviewable(",
-            0xc7b4_ef3b_ea4f_fccd,
+            0x437a_a993_fe18_c167,
         ),
         (
             REVIEWS,
@@ -602,6 +603,12 @@ fn the_rules_are_the_incumbent_text() {
             "function normalizeDisplayIdentityResolvedData(",
             "\n}\n",
             0x3637_48e4_2dc6_b455,
+        ),
+        (
+            WORDS,
+            "  \"catalog.features.sourceObservations.api.promotion.itemChanged\":",
+            "\",\n",
+            0x9253_c835_bdfe_ce2b,
         ),
         (
             SHOWN,

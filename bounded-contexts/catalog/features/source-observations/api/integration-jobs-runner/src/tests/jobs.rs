@@ -57,7 +57,7 @@ fn the_latest_outcome_of_a_set_counts_in_the_place_of_its_first() {
             observed,
             reason: None,
         };
-        outcome.value("scryfall", "en", id)
+        outcome.value(["scryfall", "en", id], None)
     };
     let held = [
         of("set:a", "failed", 0),
@@ -426,4 +426,53 @@ fn an_import_finds_the_unit_that_asked_for_it() {
     let mut unnamed = run;
     unnamed["selectedUnits"][1]["role"] = Value::Null;
     assert_eq!(sync::unit(&unnamed, &asked), None);
+}
+
+#[test]
+fn an_import_tells_what_its_provider_was_asked() {
+    let bulk = job::Estimate {
+        strategy: job::BULK,
+        requests: None,
+        reason: Some("Nobody counted it.".into()),
+        page_size: Some(250),
+        fields: vec!["id", "name"],
+        fallback: None,
+        check: "checked".into(),
+        credits: None,
+        degraded: Some("It lags.".into()),
+    };
+    let told = json!({
+        "unitKey": "a:b",
+        "requestStrategy": "bulk-first",
+        "estimateState": "estimate-unavailable",
+        "estimatedRequestCount": null,
+        "estimateReason": "Nobody counted it.",
+        "actualRequestCount": 2,
+        "pageCount": 2,
+        "cacheHitCount": null,
+        "cacheMissCount": null,
+        "usageCheckState": "checked",
+        "creditDiagnostic": null,
+        "degradedDiagnostic": "It lags.",
+        "bulkFirstConfirmed": true,
+        "perRecordFallbackReason": null,
+        "selectedFields": ["id", "name"],
+        "pageSize": 250,
+    });
+    assert_eq!(bulk.evidence("a:b", 2), told);
+    let members = ["actualRequestCount", "pageCount", "bulkFirstConfirmed"];
+    let of = |estimate: &job::Estimate, addresses| {
+        let told = estimate.evidence("a:b", addresses);
+        members.map(|member| told[member].clone())
+    };
+    // One that failed before a record came.
+    assert_eq!(of(&bulk, 0), [Value::Null, Value::Null, Value::Null]);
+    let single = job::Estimate {
+        strategy: "single-record",
+        requests: Some(1),
+        fallback: Some("It was asked for by its id."),
+        ..bulk
+    };
+    assert_eq!(of(&single, 1), [json!(1), Value::Null, json!(false)]);
+    assert_eq!(single.evidence("a:b", 1)["estimateState"], "estimated");
 }

@@ -114,6 +114,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "catalog-scope-sync-count-quote"
+version = "0.1.0"
+dependencies = [
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "catalog-source-observation-list"
 version = "0.1.0"
 dependencies = [
@@ -184,6 +194,15 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-agent-documents-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "http",
+ "serde_json",
 ]
 
 [[package]]
@@ -429,6 +448,7 @@ name = "chase-sets-catalog-api"
 version = "0.1.0"
 dependencies = [
  "catalog-observation-bulk-review-status",
+ "catalog-scope-sync-count-quote",
  "catalog-source-observation-list",
  "catalog-source-observation-run-status",
  "chase-sets-api-mounts",
@@ -1694,6 +1714,7 @@ dependencies = [
 name = "chase-sets-fulfillment-carrier-event-retry-runner"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-easypost",
  "chase-sets-fulfillment-order-source-runner",
  "chase-sets-fulfillment-postage-operation-runner",
  "chase-sets-fulfillment-return-label-runner",
@@ -2417,11 +2438,11 @@ dependencies = [
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-runner",
  "chase-sets-object-storage",
+ "chase-sets-picture-maker",
  "chase-sets-projection-runner",
  "futures-util",
  "serde_json",
  "sha2 0.11.3",
- "tokio",
 ]
 
 [[package]]
@@ -2774,6 +2795,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-ordering-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-agent-documents-api",
+ "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-public-fee-windows",
+ "chase-sets-event-store",
+ "chase-sets-marketplace-public-gallery",
+ "chase-sets-ordering-offer-acceptance-runner",
+ "chase-sets-ordering-offer-order-admission",
+ "chase-sets-ordering-order-page-runner",
+ "chase-sets-ordering-review-opportunity-runner",
+ "chase-sets-ordering-support-cancellation-runner",
+ "chase-sets-policy-documents",
+ "chase-sets-projection-runner",
+ "http",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-ordering-card-variant-runner"
 version = "0.1.0"
 dependencies = [
@@ -2841,6 +2886,17 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-ordering-offer-order-admission"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-ordering-offer-acceptance-runner",
+ "chase-sets-ordering-order-page-runner",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -2950,6 +3006,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-payments-account-limits"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-payments-account-risk-runner"
 version = "0.1.0"
 dependencies = [
@@ -2969,6 +3034,7 @@ dependencies = [
  "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
  "chase-sets-marketplace-public-gallery",
+ "chase-sets-payments-account-limits",
  "chase-sets-payments-payment-outcome-runner",
  "chase-sets-payments-refund-effect-runner",
  "chase-sets-payments-wallet-funding-outcome-runner",
@@ -3114,6 +3180,14 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-picture-maker"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -3361,6 +3435,7 @@ dependencies = [
  "chase-sets-object-storage",
  "chase-sets-observability",
  "chase-sets-ordering-account-runner",
+ "chase-sets-ordering-api",
  "chase-sets-ordering-card-variant-runner",
  "chase-sets-ordering-inventory-supply-runner",
  "chase-sets-ordering-listing-quantity-runner",
@@ -3450,6 +3525,7 @@ dependencies = [
  "chase-sets-support-request-page-runner",
  "chase-sets-support-return-label-runner",
  "chase-sets-support-shipment-source-runner",
+ "chase-sets-worker-settings",
  "getrandom 0.4.4",
  "libc",
  "serde_json",
@@ -3954,6 +4030,7 @@ name = "chase-sets-settlement-fulfillment-source-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "chase-sets-payments-account-limits",
  "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",
@@ -4264,6 +4341,10 @@ dependencies = [
  "tokio-postgres",
  "url",
 ]
+
+[[package]]
+name = "chase-sets-worker-settings"
+version = "0.1.0"
 
 [[package]]
 name = "chrono"

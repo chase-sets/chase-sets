@@ -1,7 +1,7 @@
 //! Which picture a promoted card gets, and what its Catalog Item then says of it.
 //! `seeding/product-asset-normalization.ts` and the picture parts of the application.
 use super::{Refusal, alike, author::Author, item::Item, keys, list, profile::small, text};
-use chase_sets_projection_runner::js;
+use chase_sets_projection_runner::{js, notes};
 use indexmap::IndexSet;
 use serde_json::{Value, json};
 use url::Url;
@@ -171,7 +171,8 @@ pub enum Order {
         address: String,
         corner: Option<f64>,
         at: String,
-        /// The pictures its Item has. One of the same source is not made again.
+        /// The pictures its Item has, and then those that a begun plan gives it. One of the same
+        /// source is not made again.
         held: Vec<Value>,
         is_owned: bool,
     },
@@ -283,7 +284,7 @@ pub fn log(item: &str, provider: Option<&str>, code: Option<&str>, status: Optio
         "code": code,
         "httpStatus": status,
     });
-    eprintln!("{line}");
+    notes::warn(line);
 }
 
 fn refusal(words: &str) -> Refusal {

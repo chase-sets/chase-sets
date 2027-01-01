@@ -8,6 +8,7 @@ mod admission;
 mod analytics;
 mod campaign;
 mod cohort;
+pub mod first_policies;
 #[cfg(test)]
 mod incumbent_tests;
 mod joining;
@@ -22,6 +23,7 @@ mod waitlist;
 mod waves;
 
 pub use routes::CONTEXT;
+pub use waves::GOVERNED as POLICIES;
 
 /// The context, as events, databases and counters name it.
 const NAME: &str = "public-presence";

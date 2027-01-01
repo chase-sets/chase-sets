@@ -98,7 +98,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       },
       {
         name: "publishes the existing 85-Product bootstrap profile atomically through context and replaces all six consumer tables",
-        identity: "386485c55a2d39db",
+        identity: "a5baa5636855e91b",
       },
       {
         name: "resumes the real representative commerce command after offer acceptance without duplicate creation events",
@@ -120,7 +120,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       },
       {
         name: "retained-state phase two: proves ordinary boot two appends nothing on the retained phase-one database",
-        identity: "b8a98c6398a79ad2",
+        identity: "7f15f8f3385162c4",
       },
     ],
   },
@@ -250,7 +250,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       },
       {
         name: "records context schema migrations once during concurrent bootstrap",
-        identity: "d1a883ef1b9e0b75",
+        identity: "1933a0cb13528aee",
       },
     ],
   },

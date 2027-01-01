@@ -1,6 +1,6 @@
 //! Marketplace's sign-in page (`SignInPage`), its registration page (`RegisterPage`), its account
 //! selection (`AccountSelectPage`), an invitation (`InvitePage`) and a sign-in link that could not sign
-//! in (`LinkFailed`).
+//! in (`LinkFailed`) or makes an account and asks for its terms (`LinkTerms`).
 //!
 //! They share one narrow column: a title, what went wrong or was sent, one card with the step's own
 //! form and its one primary button, and the way to the other page under it. Each step is an address,
@@ -15,6 +15,7 @@ use platform::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
         card::{CardPanel, CardSize, CardSurface},
+        checkbox::Checkbox,
         field::Field,
         input::Input,
         segmented::{SegmentedLinks, SegmentedWidth},
@@ -25,14 +26,14 @@ corten::script::script!(pub mod analytics = "register_analytics.js");
 
 use super::form_fields::{FormField, Kind as InputKind};
 use crate::{
-    api::segment,
     app::url,
     email_verification::Purpose,
     invite::{self, AcceptForm, Invitation, InviteScreen, Phase},
     register::{self, Join, RegisterForm, RegisterScreen},
+    registration_consent::{Shown, Terms},
     sign_in::{
-        Ask, Back, DEFAULT_SUCCESS, Label as _, Membership, Method, Notice, SelectForm, SignInForm, SignInScreen, Verifying,
-        safe_return_to,
+        Ask, Back, DEFAULT_SUCCESS, Journey, Label as _, Link, MagicForm, Membership, Method, Notice, SelectForm, SignInForm,
+        SignInScreen, Verifying, safe_return_to, social_start,
     },
     text::Pilot,
 };
@@ -58,21 +59,62 @@ fn panel() -> CardPanel {
     CardPanel { size: CardSize::Md, surface: CardSurface::Raised }
 }
 
-/// Which of two pages a social sign-in was started from.
-#[derive(Clone, Copy)]
-enum Journey {
-    SignIn,
-    Registration,
+/// The terms of a new account, in the form that makes it: the server's answer, sent back as it came,
+/// and one checkbox that names its policies, each with a link to read it. Nothing is drawn where
+/// nothing is asked, and only the server's answer when it asks for no policy.
+#[component(css = SignInPage)]
+fn Agreement<'a>(p: Pilot, terms: &'a Terms, raw: FieldName<String>, agree: FieldName<String>) -> impl Render {
+    html! {
+        if let Some(shown) = terms.shown() {
+            <input type="hidden" name={raw} value={&shown.raw}>
+            if !shown.policies.is_empty() {
+                <div class={Consent}>
+                    <Checkbox label={&agreed_to(p, shown)}>
+                        <input type="checkbox" name={agree} value="on" checked={shown.agreed} required>
+                    </Checkbox>
+                    <ul>
+                        for (name, href) in &shown.policies {
+                            <li><a class={More} href={href} target="_blank" rel="noreferrer">{p.sign_in_terms_read(name)}</a></li>
+                        }
+                    </ul>
+                </div>
+            }
+        }
+    }
 }
 
-/// A social sign-in's start: Auth's, through the pilot's relay where nothing else serves `/api`, so
-/// the provider comes back to this origin.
-fn social_start(provider: &str, journey: Journey, return_to: &str) -> String {
-    let journey = match journey {
-        Journey::SignIn => "sign-in",
-        Journey::Registration => "registration",
+/// The same, already agreed to on the step before.
+#[component(css = SignInPage)]
+fn Agreed<'a>(terms: &'a Terms, raw: FieldName<String>, agree: FieldName<String>) -> impl Render {
+    html! {
+        if let Some(shown) = terms.shown() {
+            <input type="hidden" name={raw} value={&shown.raw}>
+            if !shown.policies.is_empty() {
+                <input type="hidden" name={agree} value="on">
+            }
+        }
+    }
+}
+
+/// "I agree to the Terms of Service and Privacy Policy."
+fn agreed_to(p: Pilot, shown: &Shown) -> String {
+    let names: Vec<&str> = shown.policies.iter().map(|(name, _)| *name).collect();
+    let policies = match names.as_slice() {
+        [first @ .., last] if !first.is_empty() => {
+            p.sign_in_terms_and(crate::text::pilot::SignInTermsAnd { policies: &first.join(", "), last }).to_string()
+        }
+        names => names.concat(),
     };
-    format!("{}?journey={journey}&returnTo={}", url::SocialSignIn { provider, step: "start" }.href(), segment(return_to))
+    p.sign_in_terms_agree(&policies).to_string()
+}
+
+/// The terms could not be shown, so there is no form that makes an account.
+#[component(css = SignInPage)]
+fn NoTerms<'a>(p: Pilot, again: &'a str) -> impl Render {
+    html! {
+        <Said variant={AlertVariant::Warning} title={p.sign_in_terms_unavailable()} text={p.sign_in_terms_unavailable_about()} />
+        <a class={outline()} href={again}>{p.sign_in_terms_retry()}</a>
+    }
 }
 
 /// Google and Facebook, under the page's own form. Each link takes `data-reload`: the start is a
@@ -85,6 +127,24 @@ fn Social<'a>(p: Pilot, journey: Journey, return_to: &'a str) -> impl Render {
         <div class={Providers}>
             <a class={outline()} href={&social_start("google", journey, return_to)} data-reload>{p.sign_in_google()}</a>
             <a class={outline()} href={&social_start("facebook", journey, return_to)} data-reload>{p.sign_in_facebook()}</a>
+        </div>
+    }
+}
+
+/// The same under a form that asks for the terms: its buttons send that form, so its checkbox
+/// answers for them too. The form's other fields may stay empty.
+#[component(css = SignInPage)]
+fn SocialAgreed(p: Pilot) -> impl Render {
+    let provider = RegisterForm::FIELDS.provider;
+    html! {
+        <p class={Or}><span>{p.sign_in_or()}</span></p>
+        <div class={Providers}>
+            <button type="submit" class={outline()} form={RegisterFormId} name={provider} value="google" formnovalidate>
+                {p.sign_in_google()}
+            </button>
+            <button type="submit" class={outline()} form={RegisterFormId} name={provider} value="facebook" formnovalidate>
+                {p.sign_in_facebook()}
+            </button>
         </div>
     }
 }
@@ -354,6 +414,7 @@ fn Challenge<'a>(p: Pilot, screen: &'a SignInScreen, identifier: &'a str, method
                             focus={true}
                             errors={&e}
                         />
+                        <Agreement p={p} terms={&screen.terms} raw={f.terms} agree={f.agree} />
                         <button type="submit" class={primary()}>{p.sign_in_submit()}</button>
                     </form>
                 }
@@ -455,6 +516,31 @@ pub fn LinkFailed<'a>(p: Pilot, title: &'a str, text: &'a str, again: &'a url::S
     }
 }
 
+/// A sign-in link that makes a new account: the terms, then the account. The link works until they
+/// are agreed to.
+#[component(css = SignInPage)]
+pub fn LinkTerms<'a>(p: Pilot, link: &'a Link, shown: &'a Shown, again: bool) -> impl Render {
+    let f = MagicForm::FIELDS;
+    let terms = Terms::Shown(shown.clone());
+    html! {
+        <div class={Page}>
+            <header class={Header}>
+                <h1 class={PageTitle {}}>{p.sign_in_register_title()}</h1>
+                <p>{p.sign_in_terms_link_about()}</p>
+            </header>
+            if again {
+                <Refused title={p.sign_in_register_failed()} text={p.sign_in_terms_needed()} />
+            }
+            <section class={(panel(), Body)}>
+                <form class={Form} method="post" action={url::MagicLink { link: link.clone() }}>
+                    <Agreement p={p} terms={&terms} raw={f.terms} agree={f.agree} />
+                    <button type="submit" class={primary()}>{p.sign_in_register_submit()}</button>
+                </form>
+            </section>
+        </div>
+    }
+}
+
 /// Creating an account: a method's form, or a social account. The methods are a row of links.
 #[component(css = SignInPage)]
 pub fn RegisterPage<'a>(p: Pilot, screen: &'a RegisterScreen) -> impl Render {
@@ -503,11 +589,19 @@ pub fn RegisterPage<'a>(p: Pilot, screen: &'a RegisterScreen) -> impl Render {
                         </a>
                     }
                 </nav>
-                // Each form's submit, after its own handler: what the analytics count as sent.
-                <div class={Forms} on:submit={analytics::completed(event, method.key())}>
-                    <MethodForm p={p} screen={screen} />
-                </div>
-                <Social p={p} journey={Journey::Registration} return_to={&screen.return_to} />
+                if matches!(screen.terms, Terms::Unavailable) {
+                    <NoTerms p={p} again={&url::Register { join: screen.join.with_method(method) }.href()} />
+                } else {
+                    // Each form's submit, after its own handler: what the analytics count as sent.
+                    <div class={Forms} on:submit={analytics::completed(event, method.key())}>
+                        <MethodForm p={p} screen={screen} />
+                    </div>
+                    if screen.terms.asks() {
+                        <SocialAgreed p={p} />
+                    } else {
+                        <Social p={p} journey={Journey::Registration} return_to={&screen.return_to} />
+                    }
+                }
             </section>
             <p class={Foot}>
                 {p.sign_in_register_have()}
@@ -526,13 +620,14 @@ fn MethodForm<'a>(p: Pilot, screen: &'a RegisterScreen) -> impl Render {
     let action = url::Register { join: Join { registration_method: None, social_login_error: None, ..screen.join.clone() } };
     let typed = &screen.typed;
     let sent = screen.notice == Some(register::Notice::MagicLinkSent);
+    let agreed = screen.terms.shown().is_some_and(|shown| shown.agreed);
     let token_id = match &screen.notice {
         Some(register::Notice::PhoneCodeSent { token_id }) => Some(token_id.as_str()),
         _ => None,
     };
     html! {
         match screen.method {
-            register::Method::Passkey => { <RegisterPasskey p={p} action={&action} typed={typed} /> }
+            register::Method::Passkey => { <RegisterPasskey p={p} action={&action} typed={typed} terms={&screen.terms} /> }
             register::Method::MagicLink => {
                 // No name: the link's account is named from its email, whatever is typed here.
                 <form id={RegisterFormId} class={Form} method="post" action={&action}>
@@ -548,6 +643,7 @@ fn MethodForm<'a>(p: Pilot, screen: &'a RegisterScreen) -> impl Render {
                         hint={None}
                         errors={&e}
                     />
+                    <Agreement p={p} terms={&screen.terms} raw={f.terms} agree={f.agree} />
                     <button type="submit" class={if sent { outline() } else { primary() }}>
                         {if sent { p.sign_in_link_again() } else { p.sign_in_register_link() }}
                     </button>
@@ -570,10 +666,19 @@ fn MethodForm<'a>(p: Pilot, screen: &'a RegisterScreen) -> impl Render {
                             focus={true}
                             errors={&e}
                         />
+                        // Agreed to before the code was sent; asked again when the API wants it.
+                        if agreed {
+                            <Agreed terms={&screen.terms} raw={f.terms} agree={f.agree} />
+                        } else {
+                            <Agreement p={p} terms={&screen.terms} raw={f.terms} agree={f.agree} />
+                        }
                         <button type="submit" class={primary()}>{p.sign_in_register_submit()}</button>
                     </form>
                     <form class={Form} method="post" action={&action}>
                         <input type="hidden" name={f.intent} value="phone-code-request">
+                        if agreed {
+                            <Agreed terms={&screen.terms} raw={f.terms} agree={f.agree} />
+                        }
                         <input type="hidden" name={f.display_name} value={&typed.display_name}>
                         <input type="hidden" name={f.phone} value={&typed.phone}>
                         <button type="submit" class={outline()}>{p.sign_in_code_again()}</button>
@@ -593,6 +698,7 @@ fn MethodForm<'a>(p: Pilot, screen: &'a RegisterScreen) -> impl Render {
                             hint={None}
                             errors={&e}
                         />
+                        <Agreement p={p} terms={&screen.terms} raw={f.terms} agree={f.agree} />
                         <button type="submit" class={primary()}>{p.sign_in_code_send()}</button>
                     </form>
                 }
@@ -621,6 +727,7 @@ fn MethodForm<'a>(p: Pilot, screen: &'a RegisterScreen) -> impl Render {
                         hint={Some(p.sign_in_new_password_hint())}
                         errors={&e}
                     />
+                    <Agreement p={p} terms={&screen.terms} raw={f.terms} agree={f.agree} />
                     <button type="submit" class={primary()}>{p.sign_in_register_submit()}</button>
                 </form>
             }
@@ -648,7 +755,7 @@ fn DisplayName<'a>(p: Pilot, typed: &'a RegisterForm, errors: &'a Within<'a, Reg
 /// Creating an account with a passkey: the passkey step creates one for the email and name typed and
 /// sends the form with its credential.
 #[component(css = SignInPage)]
-fn RegisterPasskey<'a>(p: Pilot, action: &'a url::Register, typed: &'a RegisterForm) -> impl Render {
+fn RegisterPasskey<'a>(p: Pilot, action: &'a url::Register, typed: &'a RegisterForm, terms: &'a Terms) -> impl Render {
     let f = RegisterForm::FIELDS;
     let e = Within::none(RegisterFormId);
     let (challenge_id, challenge, credential_id, response, button, warning) = refs();
@@ -699,6 +806,7 @@ fn RegisterPasskey<'a>(p: Pilot, action: &'a url::Register, typed: &'a RegisterF
                 title={p.sign_in_register_passkey_trouble()}
                 text={p.sign_in_register_passkey_trouble_about()}
             />
+            <Agreement p={p} terms={terms} raw={f.terms} agree={f.agree} />
             <button ref={button} type="submit" class={primary()}>{p.sign_in_register_passkey()}</button>
         </form>
     }
@@ -725,6 +833,7 @@ pub fn InvitePage<'a>(p: Pilot, screen: &'a InviteScreen) -> impl Render {
                         </header>
                         if screen.failed_safe {
                             let why = match screen.method {
+                                _ if screen.terms_needed => p.sign_in_terms_needed(),
                                 invite::Method::Passkey => p.sign_in_join_failed_passkey(),
                                 invite::Method::Password => screen.weak_password.unwrap_or_else(|| p.sign_in_join_failed_about()),
                             };
@@ -744,10 +853,15 @@ pub fn InvitePage<'a>(p: Pilot, screen: &'a InviteScreen) -> impl Render {
                                     </a>
                                 }
                             </nav>
-                            if screen.method == invite::Method::Passkey {
-                                <InvitePasskey p={p} action={&action} email={email} />
+                            if matches!(screen.terms, Terms::Unavailable) {
+                                <NoTerms
+                                    p={p}
+                                    again={&url::Invite { id: &screen.id, invited: screen.invited.with_method(screen.method) }.href()}
+                                />
+                            } else if screen.method == invite::Method::Passkey {
+                                <InvitePasskey p={p} action={&action} email={email} terms={&screen.terms} />
                             } else {
-                                <InvitePassword p={p} action={&action} />
+                                <InvitePassword p={p} action={&action} terms={&screen.terms} />
                             }
                         </section>
                     }
@@ -805,7 +919,7 @@ fn Ended<'a>(p: Pilot, invitation: &'a Invitation) -> impl Render {
 
 /// Accepting with a password, the one the user has or a new one.
 #[component(css = SignInPage)]
-fn InvitePassword<'a>(p: Pilot, action: &'a url::Invite<'a>) -> impl Render {
+fn InvitePassword<'a>(p: Pilot, action: &'a url::Invite<'a>, terms: &'a Terms) -> impl Render {
     let f = AcceptForm::FIELDS;
     let e = Within::none(AcceptFormId);
     html! {
@@ -820,6 +934,7 @@ fn InvitePassword<'a>(p: Pilot, action: &'a url::Invite<'a>) -> impl Render {
                 focus={false}
                 errors={&e}
             />
+            <Agreement p={p} terms={terms} raw={f.terms} agree={f.agree} />
             <button type="submit" class={primary()}>{p.sign_in_join_password()}</button>
         </form>
     }
@@ -828,7 +943,7 @@ fn InvitePassword<'a>(p: Pilot, action: &'a url::Invite<'a>) -> impl Render {
 /// Accepting with a passkey: the passkey step creates one for the invited email and sends the
 /// acceptance with its credential, as one attempt.
 #[component(css = SignInPage)]
-fn InvitePasskey<'a>(p: Pilot, action: &'a url::Invite<'a>, email: &'a str) -> impl Render {
+fn InvitePasskey<'a>(p: Pilot, action: &'a url::Invite<'a>, email: &'a str, terms: &'a Terms) -> impl Render {
     let f = AcceptForm::FIELDS;
     let (challenge_id, challenge, credential_id, response, button, warning) = refs();
     let parts = passkey::Parts { challenge_id, challenge, credential_id, response, button, warning };
@@ -852,6 +967,7 @@ fn InvitePasskey<'a>(p: Pilot, action: &'a url::Invite<'a>, email: &'a str) -> i
                 title={p.sign_in_register_passkey_trouble()}
                 text={p.sign_in_join_passkey_trouble_about()}
             />
+            <Agreement p={p} terms={terms} raw={f.terms} agree={f.agree} />
             <button ref={button} type="submit" class={primary()}>{p.sign_in_join_passkey()}</button>
         </form>
     }

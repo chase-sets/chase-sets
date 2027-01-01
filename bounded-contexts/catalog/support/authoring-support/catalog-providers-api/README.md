@@ -143,11 +143,15 @@ if the scopes still come to the same. `src/batch.rs` has the rules, and
    is not kept in the cache, but in the ledger like every other.
 3. A confirmation whose plan has changed since, or that something blocks, is 409 with the preview as it is now.
    Nothing is stored.
-4. The same confirmation again is told the batch of the first one, if that has ended with all it had to do and
-   nothing it asked for can have changed. `importAgain` with `previewedAt` starts another one, once for each preview.
+4. The same confirmation again is told the batch of the first one while that waits or runs, and after it if that
+   has ended with all it had to do and nothing it asked for can have changed. `importAgain` with `previewedAt`
+   starts another one, once for each preview.
 5. A batch is stored under the lock of the ledger, and only while no other work holds the account's credits and
    every count it was planned by is still the one that is kept. Otherwise it is 409 `count-acquisition-refused`.
-6. One batch is planned at a time in each process. Others wait for it, also while it waits for Scrydex.
+6. A set is imported from Scrydex by one batch at a time. While another batch, of any operator, holds the same unit
+   of a set and has not ended, or an import it started has not, it is 409 `scope_sync_batch_overlap` with its
+   `batchId`.
+7. One batch is planned at a time in each process. Others wait for it, also while it waits for Scrydex.
 
 A batch of more than 250 scopes is left to the TypeScript API, before a provider is asked. One for which the host
 has no room is left to it as well, as long as nothing was stored. That may be after the check, so that API may ask
@@ -172,8 +176,38 @@ Scrydex. With any other address the routes are handed over.
 The host has to have the settings that `EVIDENCE_SETTINGS` of the lane that promotes lists, each as the TypeScript
 API has it. One that is missing is told as one that nobody set.
 
-An environment lists `catalog-providers` only together with the release that brings both APIs' shared rule for
-confirming the same batch again.
+An environment lists `catalog-providers` only once its APIs and workers all run a release with point 6.
+
+## The connections to providers
+
+`GET /api/platform/provider-connections` tells operators of every connection the platform has. Its route is in
+[the reads over several contexts](../../../../platform-operations/features/projection-operations/api/platform-control-api/README.md),
+and `connections.rs` has the Catalog's part of it, from the same readiness document and the same check of the
+account. So the key stays with this mount, and both pages of one process
+share one check.
+
+That part can also be told where there is no key for Scrydex at all. `NATIVE_SCRYDEX_CREDENTIALS` says whether the
+TypeScript API has one, and holds no key itself:
+
+| `NATIVE_SCRYDEX_CREDENTIALS` | This host has a key and a team | The connections |
+| --- | --- | --- |
+| unset or `present` | yes, and the four points above hold | native, and Scrydex is asked |
+| `missing` | no | native in every environment; the key is `missing` and nobody is asked. Points 3 and 4 have to hold |
+| anything else | | the TypeScript API answers |
+
+1. `present` without a key leaves them to the TypeScript API: whether a key is good is only known to who asks with it.
+   This host never tells a key as `configured` that it does not have, or that Scrydex refused at the last check.
+   Only the last one counts, as in the TypeScript API: where it failed for another reason than the key, such as a
+   server that is down, a key that is set is `configured`. What is told is about the key of this host, which has to be
+   the one the TypeScript API has.
+2. `missing` with a key contradicts itself, and leaves them to the TypeScript API too. One of key and team without
+   the other is no key.
+3. Without `NATIVE_SCRYDEX_CREDENTIALS` a missing key is no answer, since the TypeScript API may have one.
+4. `missing` changes nothing for the routes above, which need the key. It has to be taken back when the TypeScript API
+   is given one. Until then that key is told as missing.
+
+An environment that names both `platform-control` and `catalog-providers` turns this route on, and naming only one of
+the two does not.
 
 ## Database access
 
@@ -244,4 +278,5 @@ These answers differ from those of the TypeScript API:
 `cargo test` runs the rules, the requests to a stand-in, and pins on the TypeScript that this follows.
 `deployables/platform-api/__tests__/native-catalog-providers-parity.test.ts` sends the same requests to the
 TypeScript API and to the native host, which both ask the stand-in of `native-parity/scrydex.ts`, and compares the
-answers, what was asked and what was kept.
+answers, what was asked and what was kept. `native-provider-connections-parity.test.ts` beside it does the same for the
+connections to providers.

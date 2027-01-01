@@ -10,9 +10,9 @@ import { signedIn } from "./settlement-adjusting";
 
 type Headers = Readonly<Record<string, string>>;
 
-const admin: CallerName = "platform admin";
-const own = "/api/public/catalog/operator-session";
-const table = "catalog_operator_session_grants";
+export const admin: CallerName = "platform admin";
+export const own = "/api/public/catalog/operator-session";
+export const table = "catalog_operator_session_grants";
 const minute = 60_000;
 /** Where the callers' pages are: a name under `.test` is reached in plaintext. */
 const page: Headers = { origin: `http://${publicHost}`, "sec-fetch-site": "same-origin" };
@@ -31,7 +31,7 @@ const unpair = (grant: string | undefined, more: Partial<Ask> = {}): Ask => ({
 });
 
 /** A process counts for itself how often it was asked. New ones have counted nothing. */
-const anew = (bench: Bench) => bench.waitForHandledEvents(false);
+export const anew = (bench: Bench) => bench.waitForHandledEvents(false);
 
 const grantOf = ({ json }: Answer) => {
   const { grant } = json<{ grant: string }>();
@@ -44,7 +44,7 @@ const without = ({ text }: Answer) =>
 const bySide = ({ typescript, native }: Answers) => ({ typescript: grantOf(typescript), native: grantOf(native) });
 
 /** Makes a grant on both sides, which only its maker is told, and of which only the hash is stored. */
-async function make(bench: Bench, name: string) {
+export async function make(bench: Bench, name: string) {
   const { compare, databases } = bench;
   const grants = bySide(await compare.same(name, 200, mint(bench), { told: without }));
   compare.note(`${name}, the grants`, grants.typescript === grants.native ? "are one" : null);
@@ -59,7 +59,7 @@ async function make(bench: Bench, name: string) {
 }
 
 /** Every grant there ever was. The hashes are looked at where one is made. */
-const stored = ({ compare, databases }: Bench, name: string) =>
+export const stored = ({ compare, databases }: Bench, name: string) =>
   compare.rows(
     name,
     (side) => databases.on(side, "catalog"),
@@ -72,7 +72,7 @@ const living = async ({ databases }: Bench, side: Side) =>
       .query<{ count: number }>(`SELECT count(*)::int AS count FROM ${table} WHERE revoked_at IS NULL`)
   ).rows[0]!.count;
 
-const append = async ({ databases }: Bench, member: number, eventType: string, payload: object) => {
+export const append = async ({ databases }: Bench, member: number, eventType: string, payload: object) => {
   for (const side of sides)
     await createPostgresEventStore({ pool: databases.on(side, "identity") }).appendToStream({
       streamId: `identity.membership-${id("mbr", member)}`,
@@ -84,7 +84,7 @@ const append = async ({ databases }: Bench, member: number, eventType: string, p
       events: [{ eventType: `identity.membership.${eventType}`, payload: payload as never }],
     });
 };
-const granted = (member: number, more: object = {}) => ({
+export const granted = (member: number, more: object = {}) => ({
   membershipId: id("mbr", member),
   userId: id("usr", member),
   accountId: accounts.platform,
@@ -366,8 +366,10 @@ export async function crowds(bench: Bench) {
   }
 }
 
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 /** Takes the lock everyone waits for, on both sides. */
-async function held({ databases }: Bench, during: () => Promise<void>) {
+export async function held({ databases }: Bench, during: () => Promise<void>) {
   const clients = await Promise.all(sides.map((side) => databases.on(side, "catalog").connect()));
   try {
     for (const client of clients) await client.query("SELECT pg_advisory_lock(84518450)");
@@ -380,18 +382,55 @@ async function held({ databases }: Bench, during: () => Promise<void>) {
   }
 }
 
+export const unknown = () => randomBytes(32).toString("base64url");
+
+/** What nobody has or what was ended needs no turn. What ran out does, because it may be renewed just then. */
+async function renewing(bench: Bench) {
+  const { compare, databases } = bench;
+  const ended = await make(bench, "a grant that is replaced");
+  const grants = await make(bench, "a grant that is being renewed");
+  const expire = `UPDATE ${table} SET idle_expires_at = clock_timestamp() - interval '1 second' WHERE revoked_at IS NULL`;
+  const renew = `UPDATE ${table} SET idle_expires_at = clock_timestamp() + interval '30 days' WHERE revoked_at IS NULL`;
+  const clients = await Promise.all(sides.map((side) => databases.on(side, "catalog").connect()));
+  const all = async (sql: string) => {
+    for (const client of clients) await client.query(sql);
+  };
+  try {
+    await all(expire);
+    await all("BEGIN");
+    await all("SELECT pg_advisory_xact_lock(84518450)");
+    await all(renew);
+    const began = Date.now();
+    await compare.same("the end of a grant nobody made, without a turn", 401, unpair(unknown()));
+    await compare.same("the end of one that was replaced, without a turn", 401, (side) => unpair(ended[side]));
+    compare.note("how long these wait", Date.now() - began < 4_000 ? null : `${Date.now() - began} ms`);
+    let isAnswered = false;
+    const end = compare
+      .same("the end of one that is renewed meanwhile", 200, (side) => unpair(grants[side]))
+      .finally(() => (isAnswered = true));
+    await pause(1_000);
+    compare.note("the end of one that is renewed meanwhile", isAnswered ? "did not wait" : null);
+    await all("COMMIT");
+    await end;
+  } finally {
+    await all("ROLLBACK");
+    for (const client of clients) client.release();
+  }
+}
+
 export async function waits(bench: Bench) {
   const { compare } = bench;
   await anew(bench);
-  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   let four: Promise<Answers>[] = [];
   await held(bench, async () => {
     four = [0, 1, 2, 3].map(() => compare.same("one that waits", 200, status(bench)));
     await pause(1_000);
     await compare.same("a fifth at once", 429, status(bench));
-    await compare.same("a fifth that has no grant", 429, unpair(undefined));
+    await compare.same("a fifth that has no grant", 401, unpair(undefined));
+    await compare.same("a fifth whose grant nobody made", 401, unpair(unknown()));
   });
   await Promise.all(four);
+  await renewing(bench);
   await held(bench, async () => {
     const began = Date.now();
     await compare.same("one that waits for too long", 503, mint(bench));
@@ -408,7 +447,13 @@ const adding: Caught = { table, on: `BEFORE INSERT ON ${table}`, when: "true" };
 export async function failures(bench: Bench) {
   const { compare, databases } = bench;
   await anew(bench);
-  await make(bench, "a grant whose end fails");
+  const unread = await make(bench, "a grant whose end fails");
+  const rename = async (from: string, to: string) => {
+    for (const side of sides) await databases.on(side, "catalog").query(`ALTER TABLE ${from} RENAME TO ${to}`);
+  };
+  await rename(table, `${table}_away`);
+  await compare.same("the end of a grant that cannot be looked up", 503, (side) => unpair(unread[side]));
+  await rename(`${table}_away`, table);
   for (const [name, write] of [
     ["the end of the last one", ending],
     ["the new one", adding],
@@ -449,30 +494,39 @@ export async function limits(bench: Bench) {
   await compare.same("another request", 200, status(bench));
 
   await anew(bench);
-  for (let n = 1; n <= 119; n += 1) await compare.ask(n % 2 ? unpair(undefined) : status(bench));
+  for (let n = 1; n <= 119; n += 1) await compare.ask(status(bench));
   await compare.same("the last one of a minute", 200, status(bench));
   await compare.same("one too many", 429, status(bench));
-  await compare.same("one too many without a grant", 429, unpair(undefined));
+  await compare.same("one too many with the grant", 429, (side) => unpair(grants[side]));
   // These are refused before they count.
+  await compare.same("one without a grant", 401, unpair(undefined));
+  await compare.same("one with a grant nobody made", 401, unpair(unknown()));
   await compare.same("one from another site", 403, mint(bench, {}));
   await compare.same("one by nobody", 401, status(bench, "nobody"));
+
+  await anew(bench);
+  const last = await make(bench, "a grant that ends after many that are none");
+  for (let n = 1; n <= 130; n += 1) {
+    const answers = await compare.ask((side) => unpair(n % 2 ? unknown() : grants[side]));
+    for (const side of sides)
+      compare.note(`one of many, ${side}`, answers[side].status === 401 ? null : `is ${answers[side].status}`);
+  }
+  await compare.same("the end of the live one after them", 200, (side) => unpair(last[side]));
   await anew(bench);
 }
 
-/** What the extension is asked for and sends is the TypeScript API's to answer. */
+/** What the extension sends is the TypeScript API's to answer. */
 export async function relayed(bench: Bench) {
   const { compare } = bench;
   const grant = randomBytes(32).toString("base64url");
   const headers = { authorization: `Bearer ${grant}` };
   const batch = "00000000-0000-4000-8000-000000000001";
   for (const [method, path] of [
-    ["GET", "/observation-requests/current"],
     ["PUT", `/observation-batches/${batch}/parts/0`],
     ["POST", `/observation-batches/${batch}/complete`],
-    ["POST", "/scope-observations/tcgplayer-set-names"],
     ["POST", "/catalog-observations/tcgplayer-sealed-products"],
   ] as const) {
-    const ask: Ask = { method, path: `${own}${path}`, headers, ...(method === "GET" ? {} : { body: {} }) };
+    const ask: Ask = { method, path: `${own}${path}`, headers, body: {} };
     const { typescript, native } = await compare.ask(ask);
     compare.note(
       `${method} ${path}`,

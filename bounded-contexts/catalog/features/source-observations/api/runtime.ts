@@ -46,7 +46,7 @@ import { createScryfallProviderAdapter } from "./provider-adapters/scryfall";
 import { createYgoprodeckProviderAdapter } from "./provider-adapters/ygoprodeck";
 import { createYgojsonProviderAdapter } from "./provider-adapters/ygojson";
 import { createScrydexOnePieceProviderAdapter } from "./provider-adapters/scrydex-one-piece";
-import { readBatchImportRefusal } from "../../scope-sync-batches/read-model/import-credits";
+import { storeBatchImport } from "../../scope-sync-batches/read-model/import-credits";
 import { createPgCatalogProviderOptionQueryCacheStore } from "./providers/provider-option-query-cache";
 import { runProviderSendRequest } from "./providers/provider-send-admission";
 import { fetchTcgdexSetFacts } from "./providers/tcgdex-client";
@@ -121,7 +121,7 @@ import {
   createSourceObservationMergeCandidateBulkJobRuntime,
   toCatalogMergeCandidateBulkJobEventSnapshot,
 } from "./source-observation-merge-candidate-bulk-job-runtime";
-import { readCatalogScopePromotion } from "./source-observation-scope-promotion";
+import { countNewerPromotedCards, readCatalogScopePromotion } from "./source-observation-scope-promotion";
 import { createSourceObservationIntegrationEngineRuntime } from "./source-observation-integration-engine-runtime";
 export {
   ensurePokemonReferenceHierarchy,
@@ -547,6 +547,7 @@ export function createSourceObservationRuntime(
       profileVersions,
       rolloutControlPolicy,
       integrationJobStore,
+      integrationJobStoreIn,
       integrationWorkUnitStore: integrationWorkUnitStoreIn(db),
       promotionReapply,
       scopeSyncState,
@@ -560,10 +561,11 @@ export function createSourceObservationRuntime(
       setNames,
       integrationJobs,
       enqueueIntegrationJob: integrationJobs.enqueueIntegrationJob,
-      batchImportRefusal:
+      storeBatchImport:
         extensionPool &&
         counts &&
-        ((input: Parameters<typeof readBatchImportRefusal>[2]) => readBatchImportRefusal(extensionPool, counts, input)),
+        (<T>(input: Parameters<typeof storeBatchImport>[2], store: (tx: PgQueryable) => Promise<T>) =>
+          storeBatchImport(extensionPool, counts, input, store)),
       enqueueSetNames: integrationJobs.enqueueSetNames,
     };
   }
@@ -663,6 +665,7 @@ export function createSourceObservationRuntime(
       ...bulkReviewJobs.services,
       ...mergeCandidateBulkJobs.services,
       getCatalogScopePromotion: (input) => readCatalogScopePromotion(deps.db, input),
+      countNewerPromotedCards: (scopeRecordId) => countNewerPromotedCards(deps.db, scopeRecordId),
       ...scopeSyncState.services,
       ...catalogSyncRuns.services,
       ...integrationJobs.services,

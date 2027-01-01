@@ -20,6 +20,7 @@ import {
   prepaidLotUnreservedAmount,
   prepaidRefundReservationId,
   prepaidSpendableAmount,
+  type PrepaidSpendRule,
   subtractPrepaidPortions,
   sumPrepaidPortions,
   takePrepaidPortions,
@@ -198,9 +199,9 @@ export const initialWalletState: WalletState = {
  * what holds already reserve from available, floored at zero. Money owed (a negative available
  * balance) comes off what prepaid money can buy.
  */
-export function walletSpendableBalanceAmount(state: WalletState): string {
+export function walletSpendableBalanceAmount(state: WalletState, rule?: PrepaidSpendRule): string {
   const spendable = subtractMoney(
-    addMoney(prepaidSpendableAmount(state), state.availableBalanceAmount),
+    addMoney(prepaidSpendableAmount(state, rule), state.availableBalanceAmount),
     state.heldBalanceAmount,
   );
   return compareMoney(spendable, "0.00") > 0 ? spendable : "0.00";
@@ -235,7 +236,8 @@ export type PostLedgerEntryCommand = Readonly<{
    * Marks an available debit as a wallet spend, which uses Prepaid Balance before available balance.
    * While the named hold is active the debit uses exactly what that hold reserved. Otherwise it uses
    * unreserved prepaid money, oldest lot first, and then available balance. A debit larger than
-   * its hold takes the excess the same way.
+   * its hold takes the excess the same way. Money that still waits under `prepaidSpendRule` comes last,
+   * after the available balance no other hold reserves.
    */
   spendHoldId?: string;
   /**
@@ -244,6 +246,8 @@ export type PostLedgerEntryCommand = Readonly<{
    * never uses Prepaid Balance.
    */
   spendFromPrepaid?: boolean;
+  /** When each lot's money can first be spent. It decides a wallet spend and is not recorded. */
+  prepaidSpendRule?: PrepaidSpendRule;
   /**
    * Marks an available credit as the return of an earlier spend. What that spend took from Prepaid
    * Balance goes back to the same lots first, so returned prepaid money never becomes payable.
@@ -287,12 +291,15 @@ export type PlaceSpendHoldCommand = Readonly<{
    * charges the rest elsewhere; a purchase with no other funding must never start part-paid.
    */
   fullAmountOnly?: boolean;
+  /** When each lot's money can first be spent. It decides this hold and is not recorded. */
+  prepaidSpendRule?: PrepaidSpendRule;
 }>;
 
 /**
  * Charges a purchase against the hold placed for it. The hold's release and the debit are one
  * decision, so the money is never spendable in between. The purchase has already happened, so a
- * hold that expired first does not stop the charge: it posts even below zero.
+ * hold that expired first does not stop the charge: it posts even below zero. An active hold decides
+ * where the money comes from, as for `spendHoldId`.
  */
 export type ChargeSpendHoldCommand = Readonly<{
   type: "ChargeSpendHold";
@@ -303,6 +310,8 @@ export type ChargeSpendHoldCommand = Readonly<{
   reason: "channel-label-purchased";
   description: string;
   chargedAt: string;
+  /** When each lot's money can first be spent. It decides what the hold does not cover and is not recorded. */
+  prepaidSpendRule?: PrepaidSpendRule;
 }>;
 
 /**
@@ -520,6 +529,8 @@ export type WalletLedgerEntryAvailableEvent = DomainEvent<
     ledgerEntryId: LedgerEntryId;
     amount: string;
     availableAt: string;
+    /** Present when a pending debit cleared: it takes its amount from available balance. Absent for a credit. */
+    direction?: "debit";
   }>
 >;
 
@@ -781,6 +792,33 @@ type PrepaidSpendSource = Readonly<{
   freshLimit?: string;
 }>;
 
+/** A spend no active hold covers. */
+const FRESH_SPEND: PrepaidSpendSource = { reserved: [], holdId: null, fresh: true };
+
+/**
+ * A spend of `amount` against its active hold: the prepaid money that hold reserved, and the rest of
+ * the hold from available balance. Only what is above the hold is fresh.
+ */
+function heldSpend(state: WalletState, hold: WalletState["spendHolds"][number], amount: string): PrepaidSpendSource {
+  const excess = state.prepaidLots.length === 0 ? "0.00" : subtractMoney(amount, hold.amount);
+  const hasExcess = compareMoney(excess, "0.00") > 0;
+  return {
+    reserved: hold.prepaidPortions ?? [],
+    holdId: hold.holdId,
+    fresh: hasExcess,
+    ...(hasExcess ? { freshLimit: excess } : {}),
+  };
+}
+
+/** Available balance that no hold but the spend's own reserves. */
+function availableForSpend(state: WalletState, ownHoldId: string | null): string {
+  const own = state.spendHolds.find((hold) => hold.holdId === ownHoldId);
+  return addMoney(
+    subtractMoney(state.availableBalanceAmount, state.heldBalanceAmount),
+    own ? (own.availableAmount ?? own.amount) : "0.00",
+  );
+}
+
 /** What a credit that returns an earlier spend gives back to the lots that spend used, prepaid first. */
 function returnedPrepaidPortions(
   state: WalletState,
@@ -800,6 +838,25 @@ function returnedPrepaidPortions(
     const part = minMoney(portion.amount, lot.spentAmount);
     return compareMoney(part, "0.00") > 0 ? [{ fundingId: portion.fundingId, amount: part }] : [];
   });
+}
+
+/** Why a payout is refused while a purchase or a label still reserves the earnings it would take. */
+export const PAYOUT_BALANCE_RESERVED_MESSAGE =
+  "Wallet balance is reserved for an in-flight checkout and is not yet payable.";
+
+/**
+ * A payout and its fee take only earnings that no active hold reserves. The wallet decides this itself,
+ * because a hold can be placed after the payout request read the balance. Every other debit records
+ * something that already happened (a refund, a lost dispute, postage, a correction) and may take them.
+ */
+function assertPayoutLeavesHeldEarnings(state: WalletState, command: PostLedgerEntryCommand, amount: string) {
+  const takesPayout = command.kind === "payout" || (command.kind === "fee" && command.payoutId != null);
+  if (!takesPayout || command.direction !== "debit" || command.fundsStatus !== "available") return;
+  assert(compareMoney(state.availableBalanceAmount, amount) >= 0, "Available balance is too low for this payout.");
+  assert(
+    compareMoney(subtractMoney(state.availableBalanceAmount, state.heldBalanceAmount), amount) >= 0,
+    PAYOUT_BALANCE_RESERVED_MESSAGE,
+  );
 }
 
 /**
@@ -829,11 +886,14 @@ function decideLedgerEntryPosting(
       reservedStillHeld: spendSource.holdId !== null,
       fresh: spendSource.fresh,
       ...(spendSource.freshLimit === undefined ? {} : { freshLimit: spendSource.freshLimit }),
+      rule: command.prepaidSpendRule,
+      waitingAfter: availableForSpend(state, spendSource.holdId),
     });
   } else if (movesAvailable && command.direction === "credit" && command.refundOfLedgerEntryId) {
     prepaidPortions = returnedPrepaidPortions(state, command.refundOfLedgerEntryId, ledgerAmount);
   }
   const availableAmount = subtractMoney(ledgerAmount, sumPrepaidPortions(prepaidPortions));
+  assertPayoutLeavesHeldEarnings(state, command, availableAmount);
   assert(
     command.direction !== "debit" ||
       command.fundsStatus !== "available" ||
@@ -993,29 +1053,54 @@ function hasLedgerEntry(entries: readonly WalletLedgerEntry[], ledgerEntryId: Le
   return entries.some((entry) => entry.ledgerEntryId === ledgerEntryId);
 }
 
+const isSaleCredit = (entry: WalletLedgerEntry) =>
+  entry.direction === "credit" && (entry.kind === "sale" || entry.kind === "rebate");
+
+const isRefundDebit = (entry: WalletLedgerEntry) => entry.direction === "debit" && entry.kind === "refund";
+
+/** One payment's sale to this account: what the order brought in and what was refunded of it. */
+function entriesOfSale(state: WalletState, { orderId, paymentId }: Pick<WalletLedgerEntry, "orderId" | "paymentId">) {
+  const entries =
+    orderId && paymentId
+      ? state.entries.filter((entry) => entry.orderId === orderId && entry.paymentId === paymentId)
+      : [];
+  const credits = entries.filter(isSaleCredit);
+  const refunds = entries.filter(isRefundDebit);
+  const isPending = (entry: WalletLedgerEntry) => entry.fundsStatus === "pending";
+  return { credits, refunds, pending: [...credits.filter(isPending), ...refunds.filter(isPending)] };
+}
+
+/** Clears pending entries: a credit adds to available balance, and a debit takes from it. */
+function clearedEntryEvents(
+  accountId: AccountId,
+  entries: readonly WalletLedgerEntry[],
+  availableAt: string,
+): WalletEvent[] {
+  return entries.map(({ ledgerEntryId, amount, direction }) => ({
+    type: "settlement.wallet.ledger-entry-available-recorded",
+    data: { accountId, ledgerEntryId, amount, availableAt, ...(direction === "debit" ? { direction } : {}) },
+  }));
+}
+
 /**
- * The still pending credits of the sale that this refund debit completes the refund of: its order's refund debits,
- * this one included, reach the order's sale and rebate credits. `listPendingCreditEntriesMaturedBy` applies the same
- * rule to refunds posted before the wallet did.
+ * What is still pending of the sale that this refund debit completes the refund of: its order's refund debits, this
+ * one included, reach the order's sale and rebate credits. `listPendingCreditEntriesMaturedBy` applies the same rule
+ * to refunds posted before the wallet did.
  */
-function pendingCreditsRefundedInFull(state: WalletState, command: PostLedgerEntryCommand): WalletLedgerEntry[] {
-  const { orderId, paymentId } = command;
+function pendingEntriesRefundedInFull(state: WalletState, command: PostLedgerEntryCommand): WalletLedgerEntry[] {
+  const { orderId = null, paymentId = null } = command;
   if (command.kind !== "refund" || command.direction !== "debit" || command.fundsStatus !== "available") return [];
   if (!orderId || !paymentId) return [];
-  const ofSale = state.entries.filter((entry) => entry.orderId === orderId && entry.paymentId === paymentId);
-  const credits = ofSale.filter(
-    (entry) => entry.direction === "credit" && (entry.kind === "sale" || entry.kind === "rebate"),
-  );
-  const refunds = ofSale.filter((entry) => entry.direction === "debit" && entry.kind === "refund");
+  const { credits, refunds, pending } = entriesOfSale(state, { orderId, paymentId });
   const total = (entries: readonly WalletLedgerEntry[]) =>
     entries.reduce((sum, entry) => addMoney(sum, entry.amount), "0.00");
   const refunded = addMoney(total(refunds), normalizeMoneyAmount(command.amount, { fieldName: "Ledger entry amount" }));
-  return compareMoney(refunded, total(credits)) >= 0 ? credits.filter((entry) => entry.fundsStatus === "pending") : [];
+  return compareMoney(refunded, total(credits)) >= 0 ? pending : [];
 }
 
 /**
  * Pays a full refund from its own sale's pending money first, so the seller's other money never covers it meanwhile.
- * Only the balance after the whole posting decides the wallet's standing: freeing the credits must not end a debt, or
+ * Only the balance after the whole posting decides the wallet's standing: freeing that money must not end a debt, or
  * start its grace period again, when nothing was paid.
  */
 function decideFullRefundPosting(
@@ -1024,14 +1109,8 @@ function decideFullRefundPosting(
   refunded: readonly WalletLedgerEntry[],
 ): WalletEvent[] {
   assert(state.accountId !== null, "Wallet must be opened first.");
-  const { accountId } = state;
   const availableAt = ensureIsoTimestamp(command.postedAt, "Ledger entry posting must record a timestamp.");
-  const freed = refunded.map(
-    ({ ledgerEntryId, amount }): WalletEvent => ({
-      type: "settlement.wallet.ledger-entry-available-recorded",
-      data: { accountId, ledgerEntryId, amount, availableAt },
-    }),
-  );
+  const freed = clearedEntryEvents(state.accountId, refunded, availableAt);
   return [...freed, ...decideLedgerEntryPosting(freed.reduce(evolveWallet, state), command, null)];
 }
 
@@ -1189,29 +1268,17 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
       return events;
     }
     case "PostLedgerEntry": {
-      const freshSpend: PrepaidSpendSource = { reserved: [], holdId: null, fresh: true };
-      const refunded = pendingCreditsRefundedInFull(state, command);
+      const refunded = pendingEntriesRefundedInFull(state, command);
       if (refunded.length > 0) return decideFullRefundPosting(state, command, refunded);
       if (command.spendHoldId === undefined) {
-        return decideLedgerEntryPosting(state, command, command.spendFromPrepaid === true ? freshSpend : null);
+        return decideLedgerEntryPosting(state, command, command.spendFromPrepaid === true ? FRESH_SPEND : null);
       }
       const hold = state.spendHolds.find(
         (candidate) => candidate.holdId === command.spendHoldId && candidate.status === "active",
       );
-      if (!hold) return decideLedgerEntryPosting(state, command, freshSpend);
-      // A debit larger than its hold takes the excess from unreserved prepaid money before available
-      // balance. What the hold itself reserved from available balance stays an available debit.
-      const excess =
-        state.prepaidLots.length === 0
-          ? "0.00"
-          : subtractMoney(normalizeMoneyAmount(command.amount, { fieldName: "Ledger entry amount" }), hold.amount);
-      const hasExcess = compareMoney(excess, "0.00") > 0;
-      return decideLedgerEntryPosting(state, command, {
-        reserved: hold.prepaidPortions ?? [],
-        holdId: hold.holdId,
-        fresh: hasExcess,
-        ...(hasExcess ? { freshLimit: excess } : {}),
-      });
+      if (!hold) return decideLedgerEntryPosting(state, command, FRESH_SPEND);
+      const amount = normalizeMoneyAmount(command.amount, { fieldName: "Ledger entry amount" });
+      return decideLedgerEntryPosting(state, command, heldSpend(state, hold, amount));
     }
     case "MarkLedgerEntryAvailable": {
       assert(state.accountId !== null, "Wallet must be opened first.");
@@ -1223,20 +1290,14 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
       assert(entry.direction === "credit", "Only pending credit entries can become available.");
 
       const availableAt = ensureIsoTimestamp(command.availableAt, "Ledger entry availability must record a timestamp.");
-      const nextAvailableBalanceAmount = addMoney(state.availableBalanceAmount, entry.amount);
+      // A sale with refunds that are pending against it clears as a whole. Otherwise its full proceeds could be paid
+      // out before the refunds are taken from them.
+      const { pending } = entriesOfSale(state, entry);
+      const clearsWithRefunds = isSaleCredit(entry) && pending.some(isRefundDebit);
+      const cleared = clearedEntryEvents(state.accountId, clearsWithRefunds ? pending : [entry], availableAt);
+      const { availableBalanceAmount } = cleared.reduce(evolveWallet, state);
 
-      return [
-        {
-          type: "settlement.wallet.ledger-entry-available-recorded",
-          data: {
-            accountId: state.accountId,
-            ledgerEntryId: entry.ledgerEntryId,
-            amount: entry.amount,
-            availableAt,
-          },
-        },
-        ...negativeBalanceTransitionEvents(state, nextAvailableBalanceAmount, availableAt),
-      ];
+      return [...cleared, ...negativeBalanceTransitionEvents(state, availableBalanceAmount, availableAt)];
     }
     case "EvaluateNegativeBalanceCollections": {
       assert(state.accountId !== null, "Wallet must be opened first.");
@@ -1300,7 +1361,7 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
       // append race re-loads, sees the winner's hold here, and is capped to the
       // balance still unheld. This -- not the read model -- is what closes the
       // double-spend race.
-      const heldAmount = minMoney(requestedAmount, walletSpendableBalanceAmount(state));
+      const heldAmount = minMoney(requestedAmount, walletSpendableBalanceAmount(state, command.prepaidSpendRule));
       if (compareMoney(heldAmount, "0.00") <= 0) {
         return [];
       }
@@ -1312,6 +1373,7 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
         reserved: [],
         reservedStillHeld: false,
         fresh: true,
+        rule: command.prepaidSpendRule,
       });
       return [
         {
@@ -1347,9 +1409,9 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
         );
         return [];
       }
-      const reserved =
-        state.spendHolds.find((candidate) => candidate.holdId === command.holdId && candidate.status === "active")
-          ?.prepaidPortions ?? [];
+      const hold = state.spendHolds.find(
+        (candidate) => candidate.holdId === command.holdId && candidate.status === "active",
+      );
       const release = decideWalletCommand(state, {
         type: "ReleaseSpendHold",
         holdId: command.holdId,
@@ -1358,8 +1420,8 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
       });
       return [
         ...release,
-        // The charge uses the prepaid money its hold reserved, then any other unreserved prepaid
-        // money, and only then available balance.
+        // The release comes first, so the debit no longer finds the hold active. What the hold set
+        // aside, from Prepaid Balance and from available balance, still pays for the charge.
         ...decideLedgerEntryPosting(
           release.reduce(evolveWallet, state),
           {
@@ -1373,8 +1435,9 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
             description: command.description,
             postedAt: command.chargedAt,
             allowNegativeBalance: true,
+            prepaidSpendRule: command.prepaidSpendRule,
           },
-          { reserved, holdId: null, fresh: true },
+          hold ? { ...heldSpend(state, hold, amount), holdId: null } : FRESH_SPEND,
         ),
       ];
     }
@@ -2039,11 +2102,13 @@ export const evolveWallet: AggregateEvolver<WalletState, WalletEvent> = (state, 
         updatedAt: event.data.postedAt,
       };
     }
-    case "settlement.wallet.ledger-entry-available-recorded":
+    case "settlement.wallet.ledger-entry-available-recorded": {
+      const [leavesPending, entersAvailable] =
+        event.data.direction === "debit" ? [addMoney, subtractMoney] : [subtractMoney, addMoney];
       return {
         ...state,
-        pendingBalanceAmount: addMoney(state.pendingBalanceAmount, `-${event.data.amount}`),
-        availableBalanceAmount: addMoney(state.availableBalanceAmount, event.data.amount),
+        pendingBalanceAmount: leavesPending(state.pendingBalanceAmount, event.data.amount),
+        availableBalanceAmount: entersAvailable(state.availableBalanceAmount, event.data.amount),
         entries: state.entries.map((entry) =>
           entry.ledgerEntryId === event.data.ledgerEntryId
             ? {
@@ -2055,6 +2120,7 @@ export const evolveWallet: AggregateEvolver<WalletState, WalletEvent> = (state, 
         ),
         updatedAt: event.data.availableAt,
       };
+    }
     case "settlement.wallet.negative-balance-entered":
       return {
         ...state,

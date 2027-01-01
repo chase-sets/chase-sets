@@ -18,13 +18,14 @@ use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_catalog_promotions_api::{
     ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, REAPPLY, Work, is_open,
 };
-use chase_sets_catalog_providers_api::NAME as CATALOG_PROVIDERS;
+use chase_sets_catalog_providers_api::{NAME as CATALOG_PROVIDERS, tells_connections};
 use chase_sets_event_store::{
     Limits,
     room::{SIZES, Sizes},
 };
 use chase_sets_notifications_api::webhooks;
 use chase_sets_operator_session_api::NAME as OPERATOR_SESSION;
+use chase_sets_platform_operations_api::policy_console::NAME as POLICY_CONSOLE;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
 use chase_sets_seller_desk_api::NAME as SELLER_DESK;
 use chase_sets_stripe::{
@@ -32,7 +33,7 @@ use chase_sets_stripe::{
 };
 use corten::http::Method;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
     num::NonZeroU32,
     time::Duration,
@@ -80,6 +81,19 @@ const ASKING_STRIPE: &[&[(Method, &str)]] = &[
     chase_sets_settlement_api::ASKING_STRIPE,
     chase_sets_payments_api::ASKING_STRIPE,
 ];
+/// The databases that only the changes of a context read, by its name. Its `reads` name them too. Where the TypeScript
+/// API makes all of its changes, this host starts without them.
+const READ_BY_CHANGES: &[(&str, &[&str])] = &[(
+    chase_sets_checkout_api::NAME,
+    chase_sets_checkout_api::READ_BY_CHANGES,
+)];
+
+/// What only the changes of this context read, as [`READ_BY_CHANGES`] has it.
+fn read_by_changes(context: &str) -> &'static [&'static str] {
+    let named = READ_BY_CHANGES.iter().find(|(name, _)| *name == context);
+    named.map_or(&[], |(_, databases)| databases)
+}
+
 /// What Stripe signs its reports of payouts and payout accounts with, and what it signed them with before, separated
 /// by commas. Without the first those reports stay with the TypeScript API, which may take another secret for it.
 const CONNECT_SECRET: &str = "STRIPE_CONNECT_WEBHOOK_SECRET";
@@ -112,14 +126,16 @@ pub(crate) fn database_setting(name: &str) -> String {
 }
 
 /// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 11] = [
+const NO_DATABASE: [&str; 13] = [
     AGENT_AUTHORIZATIONS,
     AGENT_COMMERCE,
     AGENT_DOCUMENTS,
     AGENT_TOOLS,
     CATALOG_PROMOTIONS,
     CATALOG_PROVIDERS,
+    chase_sets_channels_api::connector::NAME,
     OPERATOR_SESSION,
+    POLICY_CONSOLE,
     SELLER_DESK,
     local_files::NAME,
     realtime::NAME,
@@ -135,6 +151,8 @@ const CONTROLLED: [&str; 2] = [
 /// The names, defaults and fallback are the TypeScript API's.
 pub struct Databases {
     pub urls: BTreeMap<&'static str, String>,
+    /// Those that only changes read which the TypeScript API makes. Their handlers are made all the same.
+    pub left_out: BTreeSet<&'static str>,
     pub limits: Limits,
 }
 
@@ -143,6 +161,7 @@ impl fmt::Debug for Databases {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Databases")
             .field("contexts", &self.urls.keys())
+            .field("left_out", &self.left_out)
             .field("limits", &self.limits)
             .finish()
     }
@@ -345,6 +364,7 @@ impl Config {
             ),
             (cannot_search, Method::GET, SEARCH, wrong),
             (cannot_search, Method::POST, agent_commerce::SEARCH, wrong),
+            (cannot_search, Method::POST, agent_commerce::TALK, wrong),
         ];
         let handed_back = handed_back
             .into_iter()
@@ -366,6 +386,18 @@ impl Config {
         }
         if !is_open(Work::Activation, set) {
             ownership.hand_back(&Method::POST, ACTIVATED);
+        }
+
+        let photos = chase_sets_platform_operations_api::photos_left(set);
+        for (method, path) in photos.chain(chase_sets_fulfillment_api::pictures_left(set)) {
+            ownership.hand_back(&method, path);
+        }
+
+        // Only the mount that asks the Catalog's providers knows how they stand.
+        let mut named = ownership.contexts().iter();
+        let has_providers = named.any(|one| one.mount.name == CATALOG_PROVIDERS);
+        if !has_providers || !tells_connections(set) {
+            ownership.hand_back(&Method::GET, chase_sets_platform_control_api::CONNECTIONS);
         }
 
         if set(CURSOR_SECRET).is_some() {
@@ -456,25 +488,43 @@ impl Config {
                 None
             }
         };
+        // Who holds the streams tells of them.
+        let is_held = |path| ownership.answered().any(|rule| rule.path == path);
+        if ![realtime::ACCOUNT, realtime::PUBLIC]
+            .into_iter()
+            .all(is_held)
+        {
+            ownership.hand_back(&Method::GET, realtime::STATUS);
+        }
 
         let mut urls = BTreeMap::new();
+        let mut left_out = BTreeSet::new();
         if !ownership.contexts().is_empty() {
             if set(HOSTS).is_none() {
                 return Err(ConfigRefused::MissingHosts);
             }
             let shared = set("DATABASE_URL");
-            let read = ownership
-                .contexts()
-                .iter()
-                .flat_map(|context| context.reads.iter().chain([&context.mount.name]))
+            let mut read = Vec::new();
+            for context in ownership.contexts() {
+                let name = context.mount.name;
+                let unread = if ownership.makes_changes(name) {
+                    &[]
+                } else {
+                    read_by_changes(name)
+                };
+                left_out.extend(unread);
+                read.extend(context.reads.iter().filter(|one| !unread.contains(one)));
                 // Some read the databases of others, and the rest have none.
-                .filter(|name| !NO_DATABASE.contains(name));
-            for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
+                read.extend((!NO_DATABASE.contains(&name)).then_some(name));
+            }
+            read.extend([AUTH, IDENTITY, PLATFORM_OPERATIONS]);
+            left_out.retain(|name| !read.contains(name));
+            for context in read {
                 let own = database_setting(context);
                 let url = set(&own)
                     .or_else(|| shared.clone())
                     .ok_or(ConfigRefused::MissingDatabase(own))?;
-                urls.insert(*context, verified(url));
+                urls.insert(context, verified(url));
             }
         }
         let mut settings = HashMap::new();
@@ -497,6 +547,8 @@ impl Config {
             .map_err(ConfigRefused::NotPositive)?;
         grants_rule(|name| settings.get(name).map(String::as_str))
             .map_err(|(name, why)| ConfigRefused::UnusableSetting(name, why))?;
+        agent_commerce::window(|name| settings.get(name).map(String::as_str))
+            .map_err(ConfigRefused::NotPositive)?;
         let limits = Limits {
             connections: positive("DATABASE_POOL_MAX")?.map_or(10, |most| most.max(1.0) as usize),
             idle: duration("DATABASE_POOL_IDLE_TIMEOUT_MS")?.unwrap_or(ms(30_000)),
@@ -527,7 +579,11 @@ impl Config {
             upstream,
             ownership,
             handed_back,
-            databases: Databases { urls, limits },
+            databases: Databases {
+                urls,
+                left_out,
+                limits,
+            },
             settings,
             patience,
             room,
@@ -544,7 +600,7 @@ mod tests {
 
     use super::*;
     use chase_sets_api_mounts::{Access, Mount, Refusals, Rule, Setting, Waits};
-    use corten::http::HeaderMap;
+    use corten::http::{HeaderMap, HeaderValue, header::CONTENT_LENGTH};
 
     static LISTS: Context = Context {
         mount: &Mount {
@@ -868,7 +924,7 @@ mod tests {
             let expected = if is_native {
                 vec![]
             } else {
-                vec![agent_commerce::SEARCH]
+                vec![agent_commerce::SEARCH, agent_commerce::TALK]
             };
             assert_eq!(told, expected);
         }
@@ -988,10 +1044,134 @@ mod tests {
             beside,
             [
                 (CATALOG_PROVIDERS, "catalog"),
+                (chase_sets_channels_api::connector::NAME, "channels"),
                 (chase_sets_platform_control_api::NAME, PLATFORM_OPERATIONS),
+                (POLICY_CONSOLE, PLATFORM_OPERATIONS),
                 (SELLER_DESK, "marketplace"),
             ]
         );
+    }
+
+    /// How a host starts that answers Checkout, with every database but Pricing's.
+    fn without_pricing(except: &'static str) -> Result<Config, ConfigRefused> {
+        let asked = |setting: &str| {
+            let told = match setting {
+                CONTEXTS => "checkout",
+                EXCEPT => except,
+                "DATABASE_URL" | "DATABASE_URL_PRICING" => return None,
+                _ if setting.starts_with("DATABASE_URL_") => "postgresql://api@own:5432/one",
+                "STRIPE_PUBLISHABLE_KEY" | "CHASE_SETS_CHECKOUT_CLOSED" => "something",
+                _ => NATIVE.iter().find(|(key, _)| *key == setting)?.1,
+            };
+            Some(told.to_owned())
+        };
+        Config::from(asked, crate::CONTEXTS)
+    }
+
+    #[test]
+    fn a_database_that_only_changes_read_is_needed_once_one_of_them_is_made_here() {
+        let config = without_pricing("checkout:writes").unwrap();
+        assert!(!config.databases.urls.contains_key("pricing"));
+        assert_eq!(config.databases.left_out, BTreeSet::from(["pricing"]));
+
+        // All of them, and all but one.
+        for except in ["", "POST /api/marketplace/account/checkout-sessions"] {
+            assert_eq!(
+                without_pricing(except).unwrap_err(),
+                ConfigRefused::MissingDatabase("DATABASE_URL_PRICING".into()),
+                "{except}"
+            );
+        }
+    }
+
+    /// Another context reads the same database whether or not it makes changes.
+    #[test]
+    fn a_database_that_another_context_reads_is_opened_all_the_same() {
+        let asked = |setting: &str| {
+            let told = match setting {
+                CONTEXTS => "checkout,collections",
+                EXCEPT => "checkout:writes,collections:writes",
+                "STRIPE_PUBLISHABLE_KEY" | "CHASE_SETS_CHECKOUT_CLOSED" => "something",
+                _ => NATIVE.iter().find(|(key, _)| *key == setting)?.1,
+            };
+            Some(told.to_owned())
+        };
+        let databases = Config::from(asked, crate::CONTEXTS).unwrap().databases;
+        assert!(databases.urls.contains_key("pricing"));
+        assert!(databases.left_out.is_empty());
+    }
+
+    #[test]
+    fn what_only_changes_read_is_named_by_its_context_and_waited_for_by_none() {
+        for (name, databases) in READ_BY_CHANGES {
+            let context = crate::CONTEXTS.iter().find(|one| one.mount.name == *name);
+            let context = context.unwrap();
+            let subscriptions = context.mount.projections.iter();
+            let sources: Vec<_> = subscriptions
+                .flat_map(|projection| projection.subscriptions)
+                .map(|one| one.source)
+                .collect();
+            for database in *databases {
+                assert!(context.reads.contains(database), "{name} and {database}");
+                assert!(!sources.contains(database), "{name} waits for {database}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_policy_console_needs_the_database_of_every_context_with_policies() {
+        let owners = crate::policy_console::CONTEXT.reads;
+        let config = |without: Option<&str>| {
+            let asked = |setting: &str| {
+                let own = |context: &&str| database_setting(context) == setting;
+                let told = match setting {
+                    CONTEXTS => POLICY_CONSOLE,
+                    "DATABASE_URL" => return None,
+                    _ if without.is_some_and(|context| own(&context)) => return None,
+                    _ if owners.iter().any(own) => "postgresql://api@own:5432/one",
+                    "DATABASE_URL_AUTH" => "postgresql://api@own:5432/one",
+                    _ => NATIVE.iter().find(|(key, _)| *key == setting)?.1,
+                };
+                Some(told.to_owned())
+            };
+            Config::from(asked, crate::CONTEXTS)
+        };
+        // With Auth's.
+        let urls = config(None).unwrap().databases.urls;
+        assert_eq!(urls.len(), owners.len() + 1);
+        for context in owners {
+            assert!(config(Some(context)).is_err(), "{context}");
+        }
+    }
+
+    #[test]
+    fn connections_to_providers_are_native_only_where_it_is_known_how_they_stand() {
+        const KEY: [(&str, &str); 3] = [
+            ("SCRYDEX_API_KEY", "a"),
+            ("SCRYDEX_TEAM_ID", "b"),
+            ("DEPLOYMENT_ENVIRONMENT", "staging"),
+        ];
+        const MISSING: (&str, &str) = ("NATIVE_SCRYDEX_CREDENTIALS", "missing");
+        let native = |contexts: &str, more: &[(&str, &str)]| {
+            let vars = [&NATIVE[..], &[(CONTEXTS, contexts)], more].concat();
+            let var = |name: &str| {
+                let found = vars.iter().rev().find(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            let owned = Config::from(var, crate::CONTEXTS).unwrap().ownership;
+            let path = chase_sets_platform_control_api::CONNECTIONS;
+            owned
+                .route(&Method::GET, path, None, &HeaderMap::new())
+                .is_some()
+        };
+        let both = "platform-control,catalog-providers";
+        assert!(native(both, &KEY));
+        assert!(native(both, &[MISSING]));
+        assert!(!native(both, &[]));
+        assert!(!native(both, &KEY[1..]));
+        assert!(!native(both, &[KEY[0], KEY[1]]));
+        assert!(!native("platform-control", &KEY));
+        assert!(!native("platform-control", &[MISSING]));
     }
 
     #[test]
@@ -1032,9 +1212,56 @@ mod tests {
     }
 
     #[test]
+    fn photos_are_native_only_with_a_place_to_keep_them_and_a_program_to_draw_them() {
+        let shown = [
+            "/api/marketplace/support-requests/case/attachments/one",
+            "/api/marketplace/operations/return-intake/evidence/one",
+        ];
+        let taken = [
+            "/api/marketplace/support-requests/case/attachments",
+            "/api/marketplace/support-requests/participant-attempts/one/attachments",
+            "/api/marketplace/operations/return-intake/evidence",
+        ];
+        let native = |more: &[(&str, &str)]| {
+            let owned = built("fulfillment,platform-operations", more).ownership;
+            // One of unknown length is relayed for that alone.
+            let sent = HeaderMap::from_iter([(CONTENT_LENGTH, HeaderValue::from_static("0"))]);
+            let is_native =
+                |method: &Method, path: &str| owned.route(method, path, None, &sent).is_some();
+            // What a case is does not depend on any of it.
+            let case = "/api/marketplace/support-requests/case";
+            assert!(is_native(&Method::GET, case));
+            (
+                shown.map(|path| is_native(&Method::GET, path)),
+                taken.map(|path| is_native(&Method::POST, path)),
+            )
+        };
+        let bucket = [
+            ("MARKETPLACE_LISTING_PHOTO_STORAGE_KIND", "s3"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_BUCKET", "photos"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_REGION", "auto"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID", "id"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY", "secret"),
+        ];
+        let here = std::env::temp_dir();
+        let here = here.to_str().unwrap();
+        let program = [
+            ("NATIVE_LISTING_PICTURE_MAKER", here),
+            ("NATIVE_LISTING_PICTURE_LIBRARY", here),
+        ];
+        assert_eq!(native(&[]), ([false; 2], [false; 3]));
+        assert_eq!(native(&program), ([false; 2], [false; 3]));
+        assert_eq!(native(&bucket), ([true; 2], [false; 3]));
+        assert_eq!(
+            native(&[&bucket[..], &program].concat()),
+            ([true; 2], [true; 3])
+        );
+    }
+
+    #[test]
     fn streams_are_native_only_where_they_can_be_counted() {
         let told = |more: &[(&str, &str)]| {
-            let all = "catalog,discovery,inventory,pricing,realtime,settlement";
+            let all = "catalog,discovery,inventory,platform-control,pricing,realtime,settlement";
             let set = [
                 (CONTEXTS, all),
                 ("CHASE_SETS_TRUST_FORWARDED_HEADERS", "true"),
@@ -1047,6 +1274,15 @@ mod tests {
             };
             Config::from(var, crate::CONTEXTS)
         };
+        for left in [
+            "GET /api/realtime/account/events",
+            "GET /api/realtime/public/events",
+        ] {
+            let one_is_left = told(&[(CONTROL, URL), (EXCEPT, left)]).unwrap().ownership;
+            let none = HeaderMap::new();
+            let status = one_is_left.route(&Method::GET, realtime::STATUS, None, &none);
+            assert!(status.is_none(), "{left}");
+        }
         for (more, is_native) in [
             (&[][..], false),
             (&[(CONTROL, " ")], false),
@@ -1057,7 +1293,8 @@ mod tests {
         ] {
             let config = told(more).unwrap();
             assert_eq!(config.streams.is_some(), is_native, "{more:?}");
-            for route in streams::ROUTES {
+            // Who holds the streams tells of them.
+            for route in streams::ROUTES.iter().chain([&realtime::STATUS]) {
                 let path = route.replace(['{', '}'], "");
                 let none = HeaderMap::new();
                 let owned = config.ownership.route(&Method::GET, &path, None, &none);
@@ -1066,12 +1303,13 @@ mod tests {
         }
         let signed = told(&[(CONTROL, URL), (CURSOR_SECRET, "hidden")]).unwrap();
         assert!(!format!("{signed:?}").contains("hidden"));
-        for route in streams::ROUTES {
+        for route in streams::ROUTES.iter().chain([&realtime::STATUS]) {
             let path = route.replace(['{', '}'], "");
             let owned = signed
                 .ownership
                 .route(&Method::GET, &path, None, &HeaderMap::new());
-            let is_realtime = [realtime::ACCOUNT, realtime::PUBLIC].contains(&route);
+            let is_realtime =
+                [realtime::ACCOUNT, realtime::PUBLIC, realtime::STATUS].contains(route);
             assert_eq!(owned.is_some(), !is_realtime, "{path}");
         }
         let usual = told(&[(CONTROL, URL)]).unwrap();
@@ -1127,9 +1365,17 @@ mod tests {
 
     #[test]
     fn the_places_for_agents_are_positive_numbers() {
-        for name in crate::agent_tools::SETTINGS {
+        const OPEN: (&str, &str) = ("CHASE_SETS_CHECKOUT_CLOSED", "false");
+        // The last of the changes' settings is how old a signature may be.
+        let ages = agent_commerce::CHANGES
+            .last()
+            .map(|last| (AGENT_COMMERCE, last.name));
+        let places = crate::agent_tools::SETTINGS
+            .into_iter()
+            .flat_map(|name| [AGENT_TOOLS, AGENT_COMMERCE].map(|mount| (mount, name)));
+        for (mount, name) in places.chain(ages) {
             for (told, is_good) in [("3", true), ("0", false), ("-1", false), ("many", false)] {
-                let vars = [&NATIVE[..], &[(CONTEXTS, AGENT_TOOLS), (name, told)]].concat();
+                let vars = [&NATIVE[..], &[(CONTEXTS, mount), OPEN, (name, told)]].concat();
                 let var = |name: &str| {
                     let found = vars.iter().rfind(|(key, _)| *key == name);
                     found.map(|(_, value)| (*value).to_owned())

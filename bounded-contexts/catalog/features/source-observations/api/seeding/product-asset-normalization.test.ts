@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
-import { PRODUCT_ASSET_VARIANT_SPECS } from "../../../../support/runtime-support/product-assets";
+import { PRODUCT_ASSET_VARIANT_SPECS, type ProductAssetSet } from "../../../../support/runtime-support/product-assets";
 import type { CatalogAssetStoragePutInput } from "./asset-storage";
 import {
   extractApprovedLorcanaImageEvidence,
@@ -543,6 +544,7 @@ describe("product asset normalization", () => {
     const putObject = vi.fn();
     await expect(
       normalizeLorcanaImageAsset({
+        findExisting: () => null,
         shape: "lorcana-card-print",
         providerKey,
         imageUrls: [url],
@@ -616,6 +618,7 @@ describe("product asset normalization", () => {
     const storedAssets: CatalogAssetStoragePutInput[] = [];
 
     const assetSet = await normalizeLorcanaImageAsset({
+      findExisting: () => null,
       shape: "pokemon-card",
       providerKey: "lorcanajson",
       imageUrls: ["https://images.lorcanajson.org/cards/en/1/041.webp"],
@@ -655,10 +658,76 @@ describe("product asset normalization", () => {
     expect(JSON.stringify(assetSet)).not.toContain("https://images.lorcanajson.org/cards/en/1/041.webp");
   });
 
+  describe.each([
+    ["Yu-Gi-Oh!", "yugioh-card-print", "ygoprodeck", "https://images.ygoprodeck.com/images/cards/1.jpg"],
+    ["Lorcana", "lorcana-card-print", "lorcanajson", "https://images.lorcanajson.org/cards/en/1/041.jpg"],
+  ] as const)("a %s picture the Item may have already", (_game, shape, providerKey, url) => {
+    const observedAt = "2026-12-31T00:00:00.000Z";
+    const storageBaseKey = "synthetic";
+    const sha256 = (body: Uint8Array) => createHash("sha256").update(body).digest("hex");
+
+    async function normalize(received: Uint8Array, known: readonly ProductAssetSet[]) {
+      const puts: CatalogAssetStoragePutInput[] = [];
+      const input = {
+        shape,
+        providerKey,
+        observedAt,
+        storageBaseKey,
+        fetcher: async () =>
+          new Response(copyToArrayBuffer(received), { status: 200, headers: { "content-type": "image/jpeg" } }),
+        assetStorage: {
+          putObject: async (put: CatalogAssetStoragePutInput) => {
+            puts.push(put);
+            return { key: put.key, publicUrl: `https://assets.test/${put.key}` };
+          },
+        },
+        findExisting: (hash: string) => known.find(({ sourceHash }) => sourceHash === hash) ?? null,
+      };
+      const picture =
+        shape === "lorcana-card-print"
+          ? await normalizeLorcanaImageAsset({ ...input, imageUrls: [url] })
+          : await normalizePromotionImageAsset({ ...input, sourceUrl: url });
+      return { picture: picture!, puts };
+    }
+
+    it("keeps the picture whose source was encoded, and stores nothing", async () => {
+      const received = new Uint8Array(await drawnCard().jpeg().toBuffer());
+      const first = await normalize(received, []);
+      expect(first.puts).toHaveLength(7);
+      expect(first.picture.sourceHash).toBe(sha256(await sharp(received).webp({ quality: 100 }).toBuffer()));
+
+      const again = await normalize(received, [first.picture]);
+
+      expect(again.picture).toBe(first.picture);
+      expect(again.puts).toEqual([]);
+    });
+
+    it("keeps the picture whose source is the received file, and stores nothing", async () => {
+      const received = new Uint8Array(await drawnCard().jpeg().toBuffer());
+      const { picture } = await normalize(received, []);
+      const asReceived = { ...picture, sourceHash: sha256(received) };
+
+      const again = await normalize(received, [asReceived]);
+
+      expect(again.picture).toBe(asReceived);
+      expect(again.puts).toEqual([]);
+    });
+
+    it("makes another picture when the received file shows something else", async () => {
+      const { picture } = await normalize(new Uint8Array(await drawnCard().jpeg().toBuffer()), []);
+
+      const other = await normalize(new Uint8Array(await drawnCard("#224488").jpeg().toBuffer()), [picture]);
+
+      expect(other.picture.sourceHash).not.toBe(picture.sourceHash);
+      expect(other.puts).toHaveLength(7);
+    });
+  });
+
   it("stops waiting for a Lorcana picture that does not arrive in time", async () => {
     const limit = new AbortController();
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
     const picture = normalizeLorcanaImageAsset({
+      findExisting: () => null,
       shape: "pokemon-card",
       providerKey: "lorcanajson",
       imageUrls: ["https://images.lorcanajson.org/cards/en/1/041.webp"],

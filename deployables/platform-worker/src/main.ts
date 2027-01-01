@@ -31,16 +31,14 @@ import {
 } from "@chase-sets/notifications/server";
 import {
   createPaymentProcessorGateway,
+  createPaymentsPrepaidSpendWait,
   readWaitingRefundAges,
   type PrepaidBalanceSwitch,
+  type PrepaidHoldingsReader,
   type PrepaidRefundAuthority,
 } from "@chase-sets/payments/server";
 import { createPostageLabelProvider } from "./postage-provider-binding";
-import {
-  aliasSearchContributionEnabled,
-  createDiscoverySearchHostPorts,
-  isGoogleShoppingMarketplaceIndexingEnabled,
-} from "@chase-sets/discovery/server";
+import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import { createSupportEvidenceCleanupHostPort } from "@chase-sets/platform-operations/server";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import { module as settlementModule } from "@chase-sets/settlement";
@@ -57,6 +55,7 @@ import {
 } from "@chase-sets/inventory/server";
 import {
   createCommittedManualPayoutReviewBadgeReader,
+  createIdentityAccountCreatedAtReader,
   createIdentityTermsAcceptanceResolver,
   DENY_ALL_CAPABILITY_ADMINISTRATION_AUTHORITY,
   readIdentityAccounts,
@@ -70,6 +69,8 @@ import {
   createSettlementChannelLabelFunding,
   createSettlementCheckoutBalanceCreditResolver,
   createSettlementPrepaidBalanceSwitch,
+  createSettlementPrepaidHoldingsReader,
+  type PrepaidSpendWaitPort,
   createSettlementPrepaidRefundAuthority,
   type MarketplaceLabelPostageActivation,
 } from "@chase-sets/settlement/server";
@@ -118,10 +119,7 @@ import {
   summarizeProjectionInterestIndex,
 } from "@chase-sets/platform-runtime/projection-interest-index";
 import { listProjectionInterestOverridesForPushMigration } from "@chase-sets/platform-runtime/projection-push-migration";
-import {
-  createEventStoreWakeNotificationConfigForSourceContext,
-  listSourceContextWakeRelayConfigs,
-} from "@chase-sets/platform-runtime/source-context-wake-registry";
+import { listSourceContextWakeRelayConfigs } from "@chase-sets/platform-runtime/source-context-wake-registry";
 import {
   createPostgresWorkSignalStore,
   type ProjectionWakeIntentWorkSignalPayload,
@@ -188,14 +186,11 @@ import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
-import { nativeCatalogPictures, nativePictures } from "./native-catalog-jobs";
-import { nativeGoogleMerchant, nativeGoogleShopping, nativeVoyageAccount } from "./native-discovery-jobs";
 import { readsFirst } from "./native-group-order";
+import { nativeHostParts } from "./native-host-parts";
 import { nativeHostTelemetry } from "./native-host-telemetry";
 import {
   composedNativeJobs,
-  nativeEmail,
-  nativeEvidence,
   nativeJobRunsApart,
   nativeJobStandsAlone,
   nativeJobSchedules,
@@ -338,8 +333,13 @@ const pricingHostPorts = createPricingHostPorts({
     : {}),
 });
 const termsAcceptanceResolver = pools.identity ? createIdentityTermsAcceptanceResolver(pools.identity) : undefined;
+// Without both databases nobody can say when added money may be spent, and Settlement spends none of it.
+const prepaidSpendWait: PrepaidSpendWaitPort | undefined =
+  pools.payments && pools.identity
+    ? createPaymentsPrepaidSpendWait(pools.payments, createIdentityAccountCreatedAtReader(pools.identity))
+    : undefined;
 const balanceCreditResolver = pools.settlement
-  ? createSettlementCheckoutBalanceCreditResolver(pools.settlement, termsAcceptanceResolver)
+  ? createSettlementCheckoutBalanceCreditResolver(pools.settlement, termsAcceptanceResolver, prepaidSpendWait)
   : undefined;
 const checkoutProcessingFeePolicyResolver = pools["commercial-terms"]
   ? createCheckoutProcessingFeePolicyResolver(pools["commercial-terms"])
@@ -407,7 +407,7 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       postageLabelProvider,
       ...(pools.settlement
         ? ({
-            channelLabelFunding: createSettlementChannelLabelFunding(pools.settlement),
+            channelLabelFunding: createSettlementChannelLabelFunding(pools.settlement, prepaidSpendWait),
           } satisfies Readonly<{ channelLabelFunding: ChannelLabelFunding }>)
         : {}),
       // The worker settles refunds of added funds that an API request left unfinished, so it needs
@@ -416,11 +416,14 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
         ? ({
             prepaidRefundAuthority: createSettlementPrepaidRefundAuthority(pools.settlement),
             prepaidBalanceSwitch: createSettlementPrepaidBalanceSwitch(),
+            prepaidHoldings: createSettlementPrepaidHoldingsReader(pools.settlement),
           } satisfies Readonly<{
             prepaidRefundAuthority: PrepaidRefundAuthority;
             prepaidBalanceSwitch: PrepaidBalanceSwitch;
+            prepaidHoldings: PrepaidHoldingsReader;
           }>)
         : {}),
+      ...(prepaidSpendWait ? { prepaidSpendWait } : {}),
       // Before Settlement returns a failed refund to the balance from its fact, it asks Payments
       // whether a report that the refund was paid stands against the failure.
       ...(pools.settlement && pools.payments ? { walletFundingRefundAttention } : {}),
@@ -548,16 +551,6 @@ const composeJobs = (runtime: WorkerHostRuntime) =>
 
 // The listed jobs this worker schedules at all, checked before anything waits on the host.
 const listedNativeJobs = nativeJobSchedules(config.nativeJobs, config);
-const nativeJobEmail = nativeEmail(config.notificationEmail, config.mobileMessaging);
-const nativeJobVoyage = nativeVoyageAccount(config.discoverySearchEmbeddings);
-const nativeJobGoogleShopping = nativeGoogleShopping(config);
-const nativeJobGoogleMerchant = nativeGoogleMerchant(config.googleMerchant, (secretName) => process.env[secretName]);
-const nativeJobCatalogPictures = nativeCatalogPictures(config.catalogAssetStorage, process.env);
-const nativeJobListingPictures = nativePictures(config.supportEvidenceStorage);
-const nativeJobEvidence = nativeEvidence(
-  supportEvidenceCleanupHostPort.supportEvidenceCleanup,
-  config.supportEvidenceStorage,
-);
 
 // This worker's direct startup sessions (its Settlement bootstrap pool, then a
 // native category host's first verification) wait for the fleet-wide host
@@ -623,20 +616,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // the worker's startup.
   startup: discoveryCategoryStartup,
   projectionGroups: runtime.projectionGroups,
-  urls: config.discoveryCategoryHostUrls,
   control: pools.control,
   pools,
   logger,
-  // A development stack runs the host it built, against its own TLS Postgres.
-  ...(config.discoveryLocalHost ? { local: config.discoveryLocalHost } : {}),
-  // When native, the same host also serves the search-item group on its own
-  // socket, with the alias setting this worker's TypeScript projection would
-  // apply. A search dispatcher that refuses at boot fails startup too.
-  ...(config.discoverySearchHost === "native" ? { search: { aliases: aliasSearchContributionEnabled() } } : {}),
-  // Default off. When native, the same host also serves the Saved List picker
-  // group on a third socket, binding Collections. A dispatcher that refuses at
-  // boot leaves the picker on TypeScript.
-  ...(config.discoveryPickerHost === "native" ? { picker: true } : {}),
   // Default none. Each registered shared group listed (see
   // native-shared-groups.ts) is served by the same host on its own socket,
   // binding the contexts it reads and writes. A dispatcher that refuses at boot
@@ -646,90 +628,11 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // served by the same host on its own socket, binding the context it works on.
   // A job that refuses at boot stays on TypeScript.
   ...(nativeJobs.length > 0 ? { jobs: nativeJobs } : {}),
-  // Default off. When native, the same host also reads every context its projections use
-  // once a second, through this worker's own query pools, and caught-up groups rest on it.
-  // A development stack has no pooler; there the host reads over its verified URLs. A check
-  // that refuses at boot leaves every group polled as without it.
-  ...(config.nativeIdleCheck === "native"
-    ? { idle: config.discoveryLocalHost ? config.discoveryCategoryHostUrls : config.contextDatabaseUrls }
-    : {}),
-  // Default off. When native, the same host also schedules its groups itself on what that check
-  // reads: this worker polls none of them, and asks the host only for wakes, operator requests
-  // and jobs. A schedule that refuses at boot leaves the polling here.
-  ...(config.nativeScheduler === "native"
-    ? {
-        schedule: {
-          ownerId: config.workerId,
-          controlUrl: config.discoveryLocalHost ? config.discoveryCategoryHostUrls.control : config.controlDatabaseUrl,
-          pollIntervalMs: config.pollIntervalMs,
-          turns: config.nativeTurns,
-        },
-      }
-    : {}),
+  // What this worker's settings give that host.
+  ...nativeHostParts(config, { ...supportEvidenceCleanupHostPort, ...taxQuoteHostPort }),
   // Default off. When native, the host sends its own log lines to the collector this worker uses:
   // why it ended, and what a pass that did not finish ran into.
   ...(config.nativeTelemetry === "native" ? { telemetry: nativeHostTelemetry(process.env) } : {}),
-  // The marketplace indexing decision this worker's TypeScript market and feed
-  // row projections would apply; the host of each group that reads it is given
-  // it and attests it.
-  indexing: isGoogleShoppingMarketplaceIndexingEnabled(),
-  // Whether this worker's own event store for a context notifies the wake relay;
-  // the host of a reaction or a job appends to that context by the same rule.
-  commitWakes: (sourceContextName) =>
-    createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName }).enabled === true,
-  // The account this worker moves money and takes payments on; the host is given it only with
-  // a group or a job that asks Stripe. While either is a stand-in, such a one stays here.
-  ...(config.moneyMovement.kind === "stripe" && config.paymentProcessor.kind === "stripe"
-    ? { stripe: { secretKey: config.moneyMovement.secretKey, apiBaseUrl: config.moneyMovement.apiBaseUrl } }
-    : {}),
-  // The account this worker buys labels on, likewise only with a job that asks
-  // EasyPost. Without one such a job stays here, on the sandbox provider.
-  ...(config.postage.kind === "easypost"
-    ? {
-        easyPost: {
-          apiKey: config.postage.apiKey,
-          apiBaseUrl: config.postage.apiBaseUrl,
-          mode: config.postage.mode,
-        },
-      }
-    : {}),
-  // The account this worker embeds search texts with, likewise only with the job that
-  // asks Voyage. While this worker embeds none itself, no host does.
-  ...(nativeJobVoyage ? { voyage: nativeJobVoyage } : {}),
-  // What this worker's Google Shopping schedules queue, only with a job that queues it.
-  // While this worker schedules neither, no host does.
-  ...(nativeJobGoogleShopping ? { googleShopping: nativeJobGoogleShopping } : {}),
-  // The merchant account this worker syncs with and how far it may go, only with a lane that
-  // asks Google. A dry run is given nothing to send with.
-  ...(nativeJobGoogleMerchant ? { googleMerchant: nativeJobGoogleMerchant } : {}),
-  // How this worker sends email; the host is told only with a job that sends
-  // notifications. Without it such a job stays here.
-  ...(nativeJobEmail ? { email: nativeJobEmail } : {}),
-  // The bucket this worker keeps Catalog's pictures in; the host is told only with the lane that
-  // promotes the providers' records. Without it that lane stays here.
-  ...(nativeJobCatalogPictures ? { catalogPictures: nativeJobCatalogPictures } : {}),
-  // The binding this worker's own evidence cleanup runs under and the bucket it deletes from; the
-  // host is told only with the job that takes its place. Without them that job stays here.
-  ...(nativeJobEvidence ? { evidence: nativeJobEvidence } : {}),
-  // This worker's application at eBay and the keys of sellers' credentials, or that it has none;
-  // the host is told only with a job that works with sellers' eBay accounts.
-  ebay: { application: config.ebayOAuthConfiguration, keyring: config.channelCredentialKeyring },
-  // Whether this worker's own Settlement holds added funds as Prepaid Balance; the host is told
-  // only with the job that settles wallet fundings.
-  prepaidBalance: createSettlementPrepaidBalanceSwitch().acceptsFunding(),
-  // What sellers may do with the eBay listings they have, as this worker's own Channels is told;
-  // the host is told each only with the job that works by it.
-  ebayListings: {
-    labels: config.ebayListingLabelsEnabled,
-    stock: config.ebayListingStockEnabled,
-    photos: config.ebayListingPhotosEnabled,
-  },
-  // The bucket this worker keeps the photos of listings in; the host is told only with the job that
-  // brings those of eBay listings, while sellers may ask for them. Without it that job stays here.
-  ...(nativeJobListingPictures ? { listingPictures: nativeJobListingPictures } : {}),
-  // While this worker refuses the zero-tax quote, so must whoever turns accepted
-  // offers into orders: a group whose runner knows only that quote stays here.
-  zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,
 });
 // Wallet Funding facts kept while Prepaid Balance was off are applied when a worker starts with it
 // on; with it off this reads nothing. The worker does not wait for it: every step is safe to run

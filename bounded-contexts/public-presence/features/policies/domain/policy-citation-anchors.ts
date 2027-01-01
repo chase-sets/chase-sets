@@ -70,9 +70,9 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
   { ref: `${payoutRequest}#setup-required`, token: 'if (readiness.status !== "ready") {', after: 13 },
   {
     ref: `${payoutRequest}#payout-and-fee-debits`,
-    token: "ledgerEntryId: payoutDebitLedgerEntryId(payoutId),",
-    before: 4,
-    after: 29,
+    token: "ledgerEntryId: payoutDebitLedgerEntryId(params.payoutId),",
+    before: 6,
+    after: 20,
   },
   {
     ref: `${payoutRequestTests}#setup-required`,
@@ -219,9 +219,14 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
   },
   {
     ref: `${termsSeed}#seed-schedule-call`,
-    token: 'await seedMarketplaceSalesFeeScheduleIfMissing(services, context, "2026-07-03T00:00:00.000',
+    token: "await reconcileCriticalCommercialTermsPolicies(services, context);",
   },
-  { ref: `${termsSeed}#seed-schedule`, token: "async function seedMarketplaceSalesFeeScheduleIfMissing(", after: 19 },
+  {
+    ref: `${termsSeed}#seed-schedule`,
+    token: "value: MARKETPLACE_SALES_FEE_SCHEDULE_LAUNCH_POLICY_VALUE,",
+    before: 3,
+    after: 6,
+  },
   {
     ref: `${publicPolicyValuesTests}#schedule-values`,
     token: '"commercial-terms.marketplace-sales-fee-schedule": {',

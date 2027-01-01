@@ -64,6 +64,10 @@ GROUP BY activity.pid, activity.usename, activity.state, activity.wait_event_typ
 ORDER BY activity.xact_start NULLS LAST
 LIMIT 5`;
 const DISCARD_SCHEMA_BOOTSTRAP_CLIENT = true;
+// PostgreSQL finishes a statement whose bootstrap was killed, and its session keeps this lock until then. Its key is
+// not the bootstrap's own, because one of these databases also holds that one. native-schema-bootstrap takes it too.
+const WAIT_FOR_UNFINISHED_WORK_SQL =
+  "SELECT pg_advisory_lock(hashtextextended('chase_sets_schema_bootstrap_work:' || current_database(), 0))";
 
 export type SchemaBootstrapOptions = Readonly<{
   advisoryLockMode?: "acquire" | "held-by-caller";
@@ -137,6 +141,19 @@ const redundantEventStoreIndexesMigration = {
     "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_stream_idx;",
     "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_global_idx;",
     "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_type_idx;",
+  ],
+};
+
+// Projections read by event type or stream prefix in position order, which the two remaining indexes and the primary
+// key serve. Every append also had to write these four.
+const unneededEventStoreIndexesMigration = {
+  migrationId: "20270101_event_store_unneeded_indexes",
+  description: "Drop event indexes by tenant and by category, which no read needs.",
+  statements: [
+    "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_tenant_global_idx;",
+    "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_tenant_type_global_idx;",
+    "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_context_category_type_global_idx;",
+    "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_context_category_global_idx;",
   ],
 };
 
@@ -228,6 +245,7 @@ export const contextSchemaMigrations: readonly BcSchemaMigration[] = [
   contextBackfillMigration,
   concurrentEventStoreIndexesMigration,
   redundantEventStoreIndexesMigration,
+  unneededEventStoreIndexesMigration,
   eventStoreWriteHotFillfactorMigration,
   projectionRecoveryMarkerBackfillMigration,
   configurationEpochMigration,
@@ -435,7 +453,7 @@ export async function applyContextSchema(
 
   const elapsedMs = Date.now() - startedAt;
   throw new Error(
-    `Schema bootstrap hit PostgreSQL ${lastRetryCondition.condition} for ${attempts} attempts over ${elapsedMs}ms while applying idempotent schema SQL. Another database session may be holding a relation lock; retry the deploy after the lock clears or inspect active database sessions if this persists.`,
+    `Schema bootstrap hit PostgreSQL ${lastRetryCondition.condition} for ${attempts} attempts over ${elapsedMs}ms while applying idempotent schema SQL. Another database session may be holding a relation lock, or an earlier bootstrap's statement may still be running; retry the deploy after the lock clears or inspect active database sessions if this persists.`,
     { cause: lastRetryableError },
   );
 }
@@ -519,6 +537,8 @@ async function applyContextSchemaOnce(
     }
     await client.query(`SET lock_timeout TO '${schemaBootstrapLockTimeoutSetting(options)}'`);
     lockTimeoutSet = true;
+    // The caller has a session of its own, so this one ends with the work and may hold a lock until then.
+    if (!shouldAcquireLock) await client.query(WAIT_FOR_UNFINISHED_WORK_SQL);
     await client.query(createSchemaMigrationsTableSql());
     await client.query(schemaSql);
     for (const migration of [...contextSchemaMigrations, ...moduleSchemaMigrations]) {
@@ -542,7 +562,7 @@ async function applyContextSchemaOnce(
       });
     }
     // Session advisory locks make concurrent index bootstrap possible; discard the client so no session state returns to app traffic.
-    client.release(operationError ?? cleanupError ?? (lockAcquired ? DISCARD_SCHEMA_BOOTSTRAP_CLIENT : undefined));
+    client.release(operationError ?? cleanupError ?? DISCARD_SCHEMA_BOOTSTRAP_CLIENT);
   }
 
   if (operationError) {

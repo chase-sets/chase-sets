@@ -10,7 +10,7 @@ use crate::{
 };
 use chase_sets_easypost::{EasyPost, Mode, RefundStatus, Sold};
 use chase_sets_projection_runner::{
-    js,
+    js, notes,
     postgres::{
         Audit, Endpoint, Error, Handler,
         append::{Context, Decided, now},
@@ -20,8 +20,8 @@ use chase_sets_projection_runner::{
     },
 };
 use chase_sets_settlement_fulfillment_source_runner::{
-    postgres::stopped,
-    wallet::{self, Wallet},
+    postgres::{Asking, stopped},
+    wallet::{self, Rule, Wallet},
 };
 use serde_json::Value;
 use std::{
@@ -713,7 +713,16 @@ async fn pay(
                 let history = handler.target_stream(&stream).await?;
                 let wallet = Wallet::fold(&history).map_err(stopped)?;
                 let (events, unheld) = match label {
-                    Some(label) => funds.settle(&wallet, label, &at),
+                    Some(label) => {
+                        let asked = funds.fundings(&wallet, label).map_err(stopped)?;
+                        let mut asking = Asking {
+                            handler,
+                            is_from_payments: false,
+                        };
+                        let warn = |line: &str| notes::warn(line);
+                        let rule = Rule::asked(&mut asking, funds.seller, &at, &asked, warn);
+                        funds.settle(&wallet, label, &at, &rule.await)
+                    }
                     None => funds.release(&wallet, &at).map(|events| (events, false)),
                 }
                 .map_err(stopped)?;

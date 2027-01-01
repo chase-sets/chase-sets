@@ -438,6 +438,8 @@ The four texts are the terms of service, the privacy policy, the seller agreemen
 3. Neither a guest nor the system agrees to anything: 403 `consent_shared_principal_forbidden`.
 4. A history of a text that cannot be read is 503 `activation_unavailable`, and one that is too long is 409
    `history_too_long`. Nothing is stored then.
+5. At the policy console an operator sets `identity.terms-of-service-active-version`, which names a version and puts
+   no text in force. `POLICIES` has the rule for it.
 
 ## What an account may do beyond its role
 
@@ -478,6 +480,20 @@ None is needed for the host to start.
 | `SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON` | Who may say what an account may do beyond its role |
 | `CHASE_SETS_DEPLOYMENT_INSTANCE`, `CHASE_SETS_IMPLEMENTATION_SHA`, `DEPLOYMENT_ENVIRONMENT` or `NODE_ENV` | Whether that is meant for this deployment, and which release says so |
 | `CHASE_SETS_TRUST_FORWARDED_HEADERS` | Whether the proxy says which site was asked |
+
+## The platform's own administrator
+
+`platform_admin::ensure` makes the account, the user and the membership of whoever runs the platform, under ids that
+never change, where one of them is missing. No route leads there: the
+[host's command](../../../../../../deployables/platform-api/native/README.md#what-every-bootstrap-makes-sure-of) does.
+
+1. The address counts as proven, because it comes from the settings. What is there already stays as it is, also when the
+   settings name another address or another name.
+2. A membership with another role is given back the role of an administrator. One that was revoked with another role is
+   refused; one that was revoked as an administrator's stays revoked.
+3. The user is made in one append, where the TypeScript bootstrap needs three, so no run of it leaves somebody who cannot
+   sign in. The events are the same. One whom a run of the TypeScript bootstrap left without that way to sign in is not
+   repaired, by either.
 
 ## What Auth records here
 

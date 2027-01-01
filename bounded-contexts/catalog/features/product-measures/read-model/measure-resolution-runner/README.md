@@ -18,8 +18,9 @@ the snapshot of the first active Product Measure Profile it matches (status
 and then key. The reaction appends
 the result to
 `catalog.product-measures-<item>` unless the stream's latest complete publication
-already says the same. A result past 64,512 bytes is appended in parts, followed by
-a completion that counts and digests them.
+already says the same. A result past 1,000,000 bytes is refused. Earlier releases
+appended one past 64,512 bytes in parts, followed by a completion that counts and
+digests them, and those publications stay readable.
 
 The append, the stream head and the fact's ledger row commit together, and the
 checkpoint is saved right after. A crash between the two repeats nothing, because the
@@ -48,6 +49,11 @@ fact again within five polls. What earlier transactions of the page published st
 wait quarantines nothing, and it holds every later fact of the group, as the incumbent's
 does. An item that was removed, is not active or has no Blueprint needs no
 publication and does not wait for the last two.
+
+A fact takes one round trip to learn whether it has to wait and what its item is, and an
+active item one more for its stream, its rows again and the profiles, in that order. In each
+transaction the first of either has one more in front of it, which prepares its statements,
+and a publication has one for those of the append.
 
 Catalog's `catalog.product-measure-sweep` job publishes on the same streams. So the rows to resolve are read after the item's
 stream: a publication the job makes from newer rows in between fails the append, and
@@ -94,8 +100,8 @@ quarantine and the row count of every table through:
 - Blueprints with conditional, optional and no Dimensions, and profiles that differ
   by status, precedence, Blueprint, Category, Field value and Option
 - items that need no publication, and each wait with its resolution
-- publications in parts, one left unfinished, one whose stored parts the contract
-  refuses, and one that shrinks to a single event
+- publications an earlier release stored in parts, one left unfinished, one whose
+  parts the contract refuses, and a large one in a single event
 - handback in both directions with increasing fencing tokens
 - replays, an operator's rebuild, a stream that moves under the publication, and a
   failure after the append

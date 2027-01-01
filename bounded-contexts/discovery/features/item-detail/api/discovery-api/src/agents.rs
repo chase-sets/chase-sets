@@ -16,7 +16,10 @@ pub use addresses::{Addresses, PICTURES};
 pub use tools::TOOLS;
 
 use chase_sets_agent_documents_api::envelope::{Message, error, success};
-use chase_sets_api_mounts::{Failed, Hosted, Setting, coerce};
+use chase_sets_api_mounts::{
+    Failed, Hosted, Setting, coerce,
+    rows::{self, Bind},
+};
 use chase_sets_discovery_search_request::{AgentSearch, ItemSearch};
 use chase_sets_event_store::{Pool, Trace};
 use chase_sets_projection_runner::js;
@@ -25,6 +28,19 @@ use futures_util::{StreamExt, TryStreamExt, stream};
 use prices::{Bounds, Presentment, bound, currency, decimal};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
+
+/// A Listing, if anybody may buy it, and how many of it: `getDiscoveryPublicListingById`.
+const LISTING: &str = "SELECT listing.listing_id, listing.catalog_catalog_item_id, listing.product_id, \
+        listing.selected_options, stock.visible_quantity \
+    FROM discovery_market_listings AS listing \
+    JOIN discovery_market_accounts AS account ON account.account_id = listing.account_id \
+    CROSS JOIN LATERAL (SELECT LEAST(listing.quantity_cap, GREATEST( \
+        COALESCE(listing.supply_total_quantity, listing.quantity_cap) - COALESCE(listing.active_held_quantity, 0), \
+        0)) AS visible_quantity) AS stock \
+    WHERE listing.listing_id = $1 AND listing.status = 'active' AND account.status = 'active' \
+        AND listing.price_currency_code IS NOT NULL AND listing.listing_stream_version > 0 \
+        AND account.seller_listing_availability_status = 'available' \
+        AND listing.product_measure_snapshot IS NOT NULL AND stock.visible_quantity > 0";
 
 const NOT_APPLIED: &str = "Price filter was not applied where its currency was absent or unsupported, or where a product is not priced only in that currency.";
 const OMITTED: &str = "Some listings for this product were omitted because their price could not be presented in this product's currency.";
@@ -218,6 +234,12 @@ impl AgentCatalog {
         }
         let product = product(&item, &told, usize::MAX, addresses);
         Ok(success(fields([("product", product)]), warnings))
+    }
+
+    /// What a checkout has to know of a Listing: `getPublicListingById`. None for one nobody may buy.
+    pub async fn listing(&self, id: &str) -> Result<Option<Map<String, Value>>, Failed> {
+        let found = rows::all(&self.db, LISTING, &[Bind::Text(id)]).await?;
+        Ok(found.into_iter().next())
     }
 
     /// What `tell` makes of the page of each item, in the order they are named. A page goes before many

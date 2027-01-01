@@ -86,7 +86,7 @@ import { getSourceObservationDetail, listCatalogMergeCandidates } from "../read-
 import { furySliver, magicCandidate, magicObservation, registeredMagicProfile } from "./magic-provider-role-fixture";
 import { usePromotionPictures } from "./promotion-picture-fixture";
 import { useSeededCatalogDatabase } from "./seeded-catalog-database";
-import { stepwisePromotionSession } from "./stepwise-promotion-session";
+import { reserveKeys, stepwisePromotionSession } from "./stepwise-promotion-session";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -1413,7 +1413,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
               throw lostLease();
             },
           };
-          return stepwisePromotionSession(stopping, eventStore);
+          return stepwisePromotionSession(await reserveKeys(stopping, request.context), eventStore);
         }
         return {
           ...session,
@@ -1808,6 +1808,42 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       expect(await fieldsOf(catalogItemId)).toContain("Second Illustrator");
     });
 
+    it.each([
+      { kind: "a new", promotedBefore: false },
+      { kind: "a changed", promotedBefore: true },
+    ])(
+      "writes nothing from an earlier revision of $kind record when only its hash moved",
+      async ({ promotedBefore }) => {
+        const promote = () =>
+          services.sourceObservations.promoteObservation({ observationId: "obs_rehashed", context });
+        let said = await record("obs_rehashed", "246");
+        if (promotedBefore) {
+          await promote();
+          said = await record("obs_rehashed", "246", {}, "Second Illustrator");
+        }
+        // The import is stored, but what the promotion reads is still the earlier revision.
+        await services.sourceObservations.commandHandler({
+          streamId: "catalog.source-observation-obs_rehashed",
+          command: { type: "RecordSourceObservation", ...said, sourceRecordHash: "synthetic-next-hash" },
+          context,
+        });
+        const stored = async () =>
+          (await pool.query<{ count: number }>("SELECT count(*)::integer AS count FROM event_store_events")).rows[0]!
+            .count;
+        const before = await stored();
+        await expect(promote()).rejects.toMatchObject({ code: "concurrency_conflict", message: changedSince });
+        expect(await stored()).toBe(before);
+
+        await project();
+        await promote();
+        await project();
+        expect(await observation("obs_rehashed")).toMatchObject({
+          status: "promoted",
+          source_record_hash: "synthetic-next-hash",
+        });
+      },
+    );
+
     it("leaves a set open whose record changed, and its next promotion ends it", async () => {
       const set = magicObservation("mtgjson-set");
       const say = async (revision: string) => {
@@ -1857,6 +1893,335 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
           plan: { membership: [{ observationId: "obs_moved_candidate", sourceRecordHash: reviewed }] },
         },
       );
+    });
+  });
+
+  describe("the events of a promotion", () => {
+    /** How often the work stored each type of event. */
+    async function eventsOf(work: () => Promise<unknown>): Promise<Readonly<Record<string, number>>> {
+      const last = await pool.query<{ position: string }>(
+        "SELECT coalesce(max(global_position), 0)::text AS position FROM event_store_events",
+      );
+      await work();
+      const stored = await pool.query<{ event_type: string; count: number }>(
+        `SELECT event_type, count(*)::integer AS count FROM event_store_events
+         WHERE global_position > $1 GROUP BY event_type`,
+        [last.rows[0]!.position],
+      );
+      return Object.fromEntries(stored.rows.map((row) => [row.event_type, row.count]));
+    }
+    const bound = "catalog.promotion-target.bound";
+
+    it("are none when a record is promoted again unchanged, and only its change afterwards", async () => {
+      const promote = async () => {
+        await services.sourceObservations.promoteObservation({ observationId: "obs_counted", context });
+        await drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
+      };
+      await record("obs_counted", "251");
+      // The record itself, its card at the provider and the product it names.
+      expect(await eventsOf(promote)).toMatchObject({ [bound]: 3, "catalog.catalog-item.created": 1 });
+      expect(await eventsOf(promote)).toEqual({});
+
+      await record("obs_counted", "251", {}, "Second Illustrator");
+      expect(await eventsOf(promote)).toEqual({
+        "catalog.catalog-item.field-value-set": 1,
+        "catalog.source-observation.promoted": 1,
+      });
+      expect(await eventsOf(promote)).toEqual({});
+    });
+
+    it("are none when a candidate is promoted again unchanged, and only its change afterwards", async () => {
+      const promote = async () => {
+        await submit();
+        await drainWorker(services.sourceObservations);
+      };
+      await arrange("create", "obs_counted_card", "252");
+      expect(await eventsOf(promote)).toMatchObject({
+        [bound]: 3,
+        "catalog.catalog-item.created": 1,
+        "catalog.merge-candidate.promotion-applied": 1,
+      });
+      expect(await eventsOf(promote)).toEqual({});
+
+      await record("obs_counted_card", "252", { releaseYear: 2024 }, "Second Illustrator");
+      expect(await eventsOf(promote)).toEqual({ "catalog.catalog-item.field-value-set": 1 });
+      expect(await eventsOf(promote)).toEqual({});
+    });
+
+    it("let no candidate correct a value that a record promoted on its own said last", async () => {
+      const promoteCandidate = async () => {
+        await submit();
+        await drainWorker(services.sourceObservations);
+      };
+      const promoteRecord = async () => {
+        const promoted = await services.sourceObservations.promoteObservation({ observationId: "obs_said", context });
+        await drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
+        return promoted.catalogItemId!;
+      };
+      const { expectedTarget } = await arrange("create", "obs_said", "253");
+      const other = await arrange("create", "obs_unsaid", "254");
+      await promoteCandidate();
+      const before = await readItem(expectedTarget);
+      // The record says what the candidate wrote, so nothing changes but who said it last.
+      const repeated = await eventsOf(async () => expect(await promoteRecord()).toBe(expectedTarget));
+      expect(repeated["catalog.catalog-item.field-value-set"]).toBeGreaterThan(1);
+      const after = await readItem(expectedTarget);
+      const releaseYears = after.history.filter(
+        ({ payload }) => (payload as { fieldId?: string }).fieldId === catalogSeedIds.fields.releaseYear,
+      );
+      expect(releaseYears.map(({ metadata }) => metadata.promotedFromObservationId)).toEqual([undefined, "obs_said"]);
+      expect(releaseYears[1]!.payload).toEqual(releaseYears[0]!.payload);
+      expect(releaseYears[1]!.streamVersion).toBeGreaterThan(before.history.length);
+      expect(await eventsOf(promoteRecord)).toEqual({});
+
+      await record("obs_said", "253", { releaseYear: 2024 }, "Second Illustrator");
+      await record("obs_unsaid", "254", { releaseYear: 2024 }, "Second Illustrator");
+      expect(await eventsOf(promoteCandidate)).toEqual({ "catalog.catalog-item.field-value-set": 1 });
+      expect((await readItem(expectedTarget)).history).toEqual(after.history);
+      expect((await readItem(other.expectedTarget)).state.fieldValues).toContainEqual(
+        expect.objectContaining({ value: 2024 }),
+      );
+    });
+  });
+
+  describe("two promotion lanes", () => {
+    const lanesOf = (sourceObservations: Runtime) =>
+      catalogModule.workerJobFactories
+        .createCatalogBulkJobRunners({
+          services: { catalog: { sourceObservations } },
+          config: {
+            workerId: "two-lanes",
+            leaseTtlMs: 30_000,
+            sourceObservationBulkJobLaneCount: 2,
+            sourceObservationBulkJobWorkflowMaxActiveClaims: 2,
+            sourceObservationBulkJobMaxActiveClaimsPerJob: 2,
+          },
+        } as unknown as Parameters<typeof catalogModule.workerJobFactories.createCatalogBulkJobRunners>[0])
+        .filter((runner) => runner.name.includes("source-observation-bulk-jobs"));
+
+    /** Both lanes take passes, as the worker's two slots give them, until every job has ended. */
+    async function workInTwoLanes(sourceObservations: Runtime, jobIds: readonly string[]): Promise<void> {
+      const lanes = lanesOf(sourceObservations);
+      expect(lanes).toHaveLength(2);
+      const open = async () => {
+        const jobs = await Promise.all(jobIds.map((jobId) => requireJob(services.sourceObservations, jobId)));
+        return jobs.some((job) => job.status === "queued" || job.status === "running");
+      };
+      await Promise.all(
+        lanes.map(async (lane) => {
+          while (await open()) {
+            if ((await lane.runOnce()).processed === 0) await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+        }),
+      );
+    }
+
+    /** Holds the first lane where this runs until the other one comes there too, so the two cards overlap. */
+    function meeting(): () => Promise<void> {
+      let arrived = 0;
+      let meet = () => {};
+      const met = new Promise<void>((resolve) => (meet = resolve));
+      return async () => {
+        arrived += 1;
+        if (arrived === 2) meet();
+        await Promise.race([
+          met,
+          new Promise((_, reject) => setTimeout(() => reject(new Error("The other lane never came")), 20_000).unref()),
+        ]);
+      };
+    }
+
+    async function arrangeCards(prefix: string, firstLocalId: number, count: number): Promise<readonly string[]> {
+      const candidateIds: string[] = [];
+      for (const index of range(count)) {
+        candidateIds.push(
+          (await arrange("create", `obs_${prefix}_${index}`, String(firstLocalId + index))).candidateId,
+        );
+      }
+      return candidateIds;
+    }
+
+    async function expectAppliedOnce(candidateIds: readonly string[]): Promise<void> {
+      for (const candidateId of candidateIds) {
+        expect(await candidateEvents(candidateId)).toMatchObject({ approved: 1, planned: 1, applied: 1 });
+      }
+    }
+
+    /** No record of a set or series exists twice, whichever card came first. */
+    async function expectReferenceRecordsOnce(): Promise<void> {
+      const twice = await pool.query(
+        `SELECT payload->>'typeKey' AS type_key, payload->>'key' AS key FROM event_store_events
+         WHERE event_type = 'catalog.reference-record.created' GROUP BY 1, 2 HAVING count(*) > 1`,
+      );
+      expect(twice.rows).toEqual([]);
+    }
+
+    /** The counts only rise, reach the total, and the job ends once. */
+    async function expectOneEnding(jobId: string, total: number): Promise<void> {
+      const told = await pool.query<{ status: string; completed: number }>(
+        `SELECT snapshot->>'status' AS status, (snapshot->'progress'->>'completed')::integer AS completed
+         FROM catalog_source_observation_bulk_review_job_events WHERE job_id = $1 ORDER BY sequence`,
+        [jobId],
+      );
+      const counts = told.rows.map((row) => row.completed);
+      expect(counts).toEqual([...counts].sort((left, right) => left - right));
+      expect(counts.at(-1)).toBe(total);
+      expect(told.rows.filter((row) => row.status === "completed")).toHaveLength(1);
+      expect(told.rows.at(-1)!.status).toBe("completed");
+    }
+
+    it("apply each card of a new set once, with one set and one ending", async () => {
+      const candidateIds = await arrangeCards("lanes", 201, 6);
+      const job = await submit();
+      await workInTwoLanes(runtimeWith({ beforeItem: meeting() }), [job.jobId]);
+
+      const completed = await requireJob(services.sourceObservations, job.jobId);
+      expect(completed).toMatchObject({
+        status: "completed",
+        progress: { completed: 6, total: 6 },
+        result: { requested: 6, promoted: 6, failed: 0 },
+      });
+      expect(completed.result!.outcomes.map((outcome) => outcome.candidateId).sort()).toEqual([...candidateIds].sort());
+      await expectAppliedOnce(candidateIds);
+      expect(await itemCreations()).toBe(6);
+      await expectReferenceRecordsOnce();
+      await expectOneEnding(job.jobId, 6);
+    });
+
+    it("apply a card once that two jobs ask for at the same moment", async () => {
+      // Each job has this card only, so both lanes hold it, planned on the same history, when they meet.
+      const candidateIds = await arrangeCards("jobs", 211, 1);
+      const jobs = [await submit(), await submit()];
+      await workInTwoLanes(
+        runtimeWith({ beforeItem: meeting() }),
+        jobs.map((job) => job.jobId),
+      );
+
+      const ended = await Promise.all(jobs.map((job) => requireJob(services.sourceObservations, job.jobId)));
+      expect(ended.map((job) => job.result!.outcomes[0]!.status).sort()).toEqual(["promoted", "skipped-not-eligible"]);
+      await expectAppliedOnce(candidateIds);
+      expect(await itemCreations()).toBe(1);
+      expect(reconcileCatalogMergeCandidateApplications(ended).applied.size).toBe(1);
+      await expectReferenceRecordsOnce();
+      for (const job of jobs) await expectOneEnding(job.jobId, 1);
+    });
+
+    it("bring two cards to an item they share when both planned on the same history of it", async () => {
+      await record("obs_shared_first", "221");
+      await services.sourceObservations.promoteObservation({ observationId: "obs_shared_first", context });
+      const itemId = sourceObservationTargetId("obs_shared_first");
+      const candidateIds: string[] = [];
+      for (const [id, localId] of [
+        ["obs_shared_a", "222"],
+        ["obs_shared_b", "223"],
+      ] as const) {
+        await record(id, localId);
+        candidateIds.push(
+          await candidateFrom([id], (snapshot) => ({
+            ...snapshot,
+            promotionIntent: "update-catalog-item",
+            matches: { ...snapshot.matches, catalogItemId: itemId },
+          })),
+        );
+      }
+      const job = await submit();
+      await workInTwoLanes(runtimeWith({ beforeItem: meeting() }), [job.jobId]);
+
+      const { outcomes } = (await requireJob(services.sourceObservations, job.jobId)).result!;
+      expect(outcomes.map((outcome) => outcome.appliedCatalogItemId ?? outcome.reason)).toEqual([itemId, itemId]);
+      await expectAppliedOnce(candidateIds);
+      expect(await itemCreations()).toBe(1);
+      await expectOneEnding(job.jobId, 2);
+    });
+
+    it("bring two cards to one new item when each was about to make its own", async () => {
+      const candidateIds: string[] = [];
+      for (const [id, localId] of [
+        ["obs_shared_c", "224"],
+        ["obs_shared_d", "225"],
+      ] as const) {
+        await record(id, localId);
+        candidateIds.push(
+          await candidateFrom([id], (snapshot) => ({
+            ...snapshot,
+            proposedExternalCatalogItemReferences: snapshot.proposedExternalCatalogItemReferences.map((reference) => ({
+              ...reference,
+              externalKey: "product:synthetic-shared",
+            })),
+          })),
+        );
+      }
+      const job = await submit();
+      await workInTwoLanes(runtimeWith({ beforeItem: meeting() }), [job.jobId]);
+
+      const { outcomes } = (await requireJob(services.sourceObservations, job.jobId)).result!;
+      expect(outcomes.map((outcome) => outcome.reason ?? outcome.status)).toEqual(["promoted", "promoted"]);
+      expect(new Set(outcomes.map((outcome) => outcome.appliedCatalogItemId)).size).toBe(1);
+      await expectAppliedOnce(candidateIds);
+      expect(await itemCreations()).toBe(1);
+      await expectOneEnding(job.jobId, 2);
+    });
+
+    it.each(["lost", "new"] as const)(
+      "apply a card once when its lost owner still runs and the %s owner writes first",
+      async (writesFirst) => {
+        const candidateIds = await arrangeCards("late", 241, 1);
+        const job = await submit();
+        /** An owner that stops right before it writes the Item, until it is let go. */
+        function ownerThatWaits() {
+          let arrive = () => {};
+          let go = () => {};
+          const arrived = new Promise<void>((resolve) => (arrive = resolve));
+          const released = new Promise<void>((resolve) => (go = resolve));
+          const pass = processOne(
+            runtimeWith({
+              beforeItem: () => {
+                arrive();
+                return released;
+              },
+            }),
+          );
+          return { arrived, finish: () => (go(), pass) };
+        }
+        const lost = ownerThatWaits();
+        await lost.arrived;
+        await abandonUnitClaims(pool, job.jobId, candidateIds);
+        const next = ownerThatWaits();
+        await next.arrived;
+        for (const owner of writesFirst === "lost" ? [lost, next] : [next, lost]) await owner.finish();
+        await resumeWorker(pool, services.sourceObservations);
+
+        expect(await requireJob(services.sourceObservations, job.jobId)).toMatchObject({
+          status: "completed",
+          result: { requested: 1, promoted: 1, failed: 0 },
+        });
+        await expectAppliedOnce(candidateIds);
+        expect(await itemCreations()).toBe(1);
+        await expectOneEnding(job.jobId, 1);
+      },
+    );
+
+    it("finish a card that a lost worker left half applied, beside the other cards", async () => {
+      const candidateIds = await arrangeCards("half", 231, 4);
+      const job = await submit();
+      await expect(processOne(runtimeWith({ crash: "c" }))).resolves.toBe(0);
+      const planned = await Promise.all(candidateIds.map((candidateId) => candidateEvents(candidateId)));
+      const half = candidateIds.filter((_, index) => planned[index]!.planned === 1);
+      expect(half).toHaveLength(1);
+      expect(await itemCreations()).toBe(1);
+      await abandonUnitClaims(pool, job.jobId, half);
+
+      await workInTwoLanes(services.sourceObservations, [job.jobId]);
+
+      expect(await requireJob(services.sourceObservations, job.jobId)).toMatchObject({
+        status: "completed",
+        progress: { completed: 4, total: 4 },
+        result: { requested: 4, promoted: 4, failed: 0 },
+      });
+      await expectAppliedOnce(candidateIds);
+      expect(await itemCreations()).toBe(4);
+      await expectReferenceRecordsOnce();
+      await expectOneEnding(job.jobId, 4);
     });
   });
 
@@ -1986,6 +2351,11 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     expect((await readItem(expectedTarget)).history).toHaveLength(before + (archives ? 1 : 0));
   });
 
+  const itemChanged = {
+    code: "concurrency_conflict",
+    message: "This item changed while it was being promoted. Promote it again.",
+  };
+
   describe.each(["chosen", "beforeItem", "afterItem"] as const)("another writer of the same item (%s)", (moment) => {
     /** Runs the other writer once at the moment, and proves that it wrote the Item. */
     function interrupted(itemId: string, write: () => Promise<unknown>) {
@@ -2067,7 +2437,9 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       const itemId = await existingItem();
       await record("obs_shared_first", "221", {}, "Second Illustrator");
       const { runtime, interruption } = interrupted(itemId, () => edit(itemId));
-      await runtime.promoteObservation({ observationId: "obs_shared_first", context }).catch(() => undefined);
+      const promoted = runtime.promoteObservation({ observationId: "obs_shared_first", context });
+      if (moment === "afterItem") await promoted;
+      else await expect(promoted).rejects.toMatchObject(itemChanged);
       expect(interruption.ran).toBe(true);
       await drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
       await expect(
@@ -2142,9 +2514,9 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
         },
       });
       const itemId = sourceObservationTargetId("obs_set_moved");
-      await expect(runtime.promoteObservation({ observationId: "obs_set_moved", context })).rejects.toMatchObject({
-        code: "concurrency_conflict",
-      });
+      await expect(runtime.promoteObservation({ observationId: "obs_set_moved", context })).rejects.toMatchObject(
+        itemChanged,
+      );
       expect(moved).toBe(true);
       expect((await readItem(itemId)).history).toEqual([]);
       await services.sourceObservations.promoteObservation({ observationId: "obs_set_moved", context });

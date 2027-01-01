@@ -2,9 +2,10 @@
 //! see that nothing here depends on it, and then take the hash the failure names.
 
 use crate::{
-    CONTEXT, activity, clients, codes, consents, ending, grants, leading_number, limits,
+    CONTEXT, activity, clients, codes, consents, ending, grants, leading_number, limits, release,
     revocation, tokens, webhooks,
 };
+use chase_sets_auth_request_actor::oauth;
 use serde_json::{Map, Value, json};
 
 const OAUTH: &str = include_str!("../../oauth.ts");
@@ -49,7 +50,25 @@ const SCHEMA: &str =
 const APP: &str = include_str!("../../../../../../deployables/platform-api/src/app.ts");
 
 type Pin = (&'static str, &'static str, &'static str, u64);
-const PINS: [Pin; 103] = [
+const PINS: [Pin; 106] = [
+    (
+        REVOCATION,
+        "export function revocationBacklogAge(",
+        "\n}\n",
+        0x8943_ca03_9594_ce77,
+    ),
+    (
+        REVOCATION,
+        "export function readAgentGrantRevocationStatus(",
+        "\n}\n",
+        0x1513_fe85_0350_ac63,
+    ),
+    (
+        RELEASE,
+        "  const readActivation = ",
+        "\n  };\n",
+        0xc292_b0af_3f18_5c67,
+    ),
     (
         OAUTH,
         "async function consumeAuthorizationCode(",
@@ -736,6 +755,9 @@ fn the_statements_are_the_same() {
         (webhooks::CLIENT, OAUTH),
         (crate::HOLD, REVOCATION),
         (revocation::LOCK, REVOCATION),
+        (release::TURN, RELEASE),
+        (release::UNFINISHED, REVOCATION),
+        (release::OLDEST, REVOCATION),
         (ending::ADD_WORK, REVOCATION),
         (ending::ATTEMPTS, REVOCATION),
         (clients::REGISTERED, OAUTH),
@@ -744,7 +766,7 @@ fn the_statements_are_the_same() {
         (consents::MEMBERSHIPS, OAUTH),
         (consents::KEEP_CODE, OAUTH),
         (codes::USE, OAUTH),
-        (consents::ENDED, STORE),
+        (oauth::ENDED, STORE),
         (tokens::FOUND, GRANTS),
         (limits::DELETE_ENDED, COUNTS),
     ] {

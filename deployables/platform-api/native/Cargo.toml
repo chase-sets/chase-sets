@@ -26,6 +26,7 @@ chase-sets-event-store = { path = "../../../infrastructure/event-core-postgres/n
 chase-sets-fulfillment-api = { path = "../../../bounded-contexts/fulfillment/features/shipments/api/fulfillment-api" }
 chase-sets-identity-api = { path = "../../../bounded-contexts/identity/features/accounts/api/identity-api" }
 chase-sets-inventory-api = { path = "../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api" }
+chase-sets-managed-postgres = { path = "../../../infrastructure/event-core-postgres/native" }
 chase-sets-marketplace-api = { path = "../../../bounded-contexts/marketplace/features/listings/api/marketplace-api" }
 chase-sets-notifications-api = { path = "../../../bounded-contexts/notifications/features/notification-center/api/notifications-api" }
 chase-sets-observability = { path = "../../../infrastructure/observability/native" }
@@ -34,6 +35,7 @@ chase-sets-ordering-api = { path = "../../../bounded-contexts/ordering/features/
 chase-sets-payments-api = { path = "../../../bounded-contexts/payments/features/payments/api/payments-api" }
 chase-sets-platform-control-api = { path = "../../../bounded-contexts/platform-operations/features/projection-operations/api/platform-control-api" }
 chase-sets-platform-operations-api = { path = "../../../bounded-contexts/platform-operations/support/runtime-support/platform-operations-api" }
+chase-sets-policy-documents = { path = "../../../infrastructure/platform-policy/native-policy-documents" }
 chase-sets-pricing-api = { path = "../../../bounded-contexts/pricing/features/repricing-policies/api/pricing-api" }
 chase-sets-projection-runner = { path = "../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 chase-sets-public-presence-api = { path = "../../../bounded-contexts/public-presence/support/runtime-support/public-presence-api" }
@@ -45,11 +47,12 @@ chase-sets-stripe = { path = "../../../infrastructure/stripe-connect/native" }
 # The pilot's Corten revision. Move it with deployables/corten-pilot/Cargo.toml. It leaves compress out,
 # because the TypeScript API compresses nothing.
 corten = { git = "https://github.com/corten-run/corten", rev = "60b9ea013ff8eb736268950fcb4b6776ce5aeced", package = "corten-run", features = ["json"] }
-futures-util = { version = "0.3", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 http-body = "1"
 hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
 icu_collator = "=2.4.0"
 icu_locale_core = "2.4"
+ring = "0.17"
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
