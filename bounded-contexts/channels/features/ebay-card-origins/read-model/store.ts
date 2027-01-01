@@ -120,8 +120,7 @@ const searchLagSeconds = 60 * 60;
  * once a reading that began later is recorded. A check that moves listings reads twice under one `startedAt`, in order.
  * A managed listing is never missing: its sales were counted here until it ended. The next daily look is a day away.
  *
- * eBay's search can still show a listing for a while after it sold, so one found soon after a sale is not taken for live,
- * and a sale recorded since `startedAt` stands.
+ * eBay's search can still show a listing for a while after it sold, so one found soon after a sale is not taken for live.
  *
  * It comes after every change to order reads and sale links, which is the order in which eBay's orders are saved.
  */

@@ -630,7 +630,10 @@ describeDb("inventory capacity recovery through stored events and projections", 
         const f = await selling(5);
         await f.create("lst_typed", 1);
         await f.listings.pauseListing(
-          { ...listingTestCommand("listing.pause", { accountId: "acc_seller", listingId: "lst_typed", reason }), reason },
+          {
+            ...listingTestCommand("listing.pause", { accountId: "acc_seller", listingId: "lst_typed", reason }),
+            reason,
+          },
           context,
         );
         await f.sellOnChannel("sale_a", "lst_typed", 1);
