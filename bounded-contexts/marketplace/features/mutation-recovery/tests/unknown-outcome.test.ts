@@ -245,3 +245,18 @@ describe("a change nobody knows the result of", () => {
     expect(submitted).toHaveLength(1);
   });
 });
+  it("stays unknown when the record of the attempt can't be read either", async () => {
+    const { offers, acceptance, store } = await managedFixture(createInMemoryEventStore().eventStore);
+    const params = await acceptance();
+    loseNext(store);
+    const readStream = store.readStream.bind(store);
+    let lookedUp = 0;
+    vi.spyOn(store, "readStream").mockImplementation(async (input) => {
+      if (input.streamId.startsWith("marketplace.offer-attempt-v1-") && (lookedUp += 1) > 1)
+        throw new Error("Connection terminated unexpectedly");
+      return readStream(input);
+    });
+    await expect(offers.acceptOffer(params, as(params.sellerAccountId))).rejects.toSatisfy(isPgCommitOutcomeUnknown);
+    expect(lookedUp).toBe(2);
+  });
+

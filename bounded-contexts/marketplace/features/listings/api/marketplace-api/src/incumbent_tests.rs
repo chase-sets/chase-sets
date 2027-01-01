@@ -1904,7 +1904,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPT,
             "export function marketplaceAttemptBinding(",
             "",
-            0x4aed_4c6d_b470_5218,
+            0x210c_0bcf_123e_2c3e,
         ),
         (
             ATTEMPT_CONTRACTS,
