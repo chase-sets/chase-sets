@@ -674,7 +674,7 @@ describe("committed existing offer links", () => {
     const used = create({ ...unlimited, sellerChecksPerDay: 3 });
     const shown = await used.listingMatches(target);
     expect(shown).toMatchObject({ proof: first.proof, moveRefused: { reason: "seller-daily" } });
-    const at = (shown as { moveRefused: { at: string } }).moveRefused.at;
+    const { at } = Reflect.get(shown, "moveRefused") as { at: string };
     expect(Date.parse(at) - Date.now()).toBeGreaterThan(3_500_000);
     expect(Date.parse(at) - Date.now()).toBeLessThan(3_700_000);
     const adopt = { intent: "adopt", proof: first.proof, choices: [key], confirm: true };

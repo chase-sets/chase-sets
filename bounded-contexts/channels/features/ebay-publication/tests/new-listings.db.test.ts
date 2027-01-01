@@ -787,9 +787,8 @@ describe("listing on eBay what it does not have yet", () => {
     expect(await s.runCheck()).toBe(0);
   });
 
-  it("saves the setup and leaves the check to the seller when none are left today", async () => {
-    const s = await readyShop(["alpha"], { ...unlimited, sellerChecksPerDay: 1 });
-    await s.db.query("UPDATE channels_ebay_listing_census_reservations SET calls=10,used=10");
+  it("saves the setup and leaves the check to the seller when only the kept ones are left today", async () => {
+    const s = await readyShop(["alpha"], { ...unlimited, sellerChecksPerDay: 3 });
     await s.list("ready");
     await expect(s.choose(1)).resolves.toMatchObject({ selection: { setupGeneration: 2 } });
     expect(await s.checks()).toMatchObject([{ state: "complete" }]);
