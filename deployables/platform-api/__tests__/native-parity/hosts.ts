@@ -25,7 +25,6 @@ import {
 } from "@chase-sets/platform-runtime/control-plane";
 import { createTwilioMessagingWebhookGateway } from "@chase-sets/twilio-messaging";
 import { createPostgresAgentGrantConsentDirectory } from "@chase-sets/platform-runtime/agent-guardrails";
-import type { McpAuditSink } from "@chase-sets/platform-runtime/mcp";
 import { createPostgresMcpAuditLog } from "@chase-sets/platform-runtime/mcp-audit-log";
 import { createAgentGrantRateLimiter } from "@chase-sets/platform-runtime/agent-guardrails";
 import { createMcpToolCallLimiterFromRealtime } from "@chase-sets/platform-runtime/mcp-tool-call-limiter";
