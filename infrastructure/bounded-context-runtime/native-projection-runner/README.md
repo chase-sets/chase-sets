@@ -223,6 +223,9 @@ native lane and a TypeScript one take turns. A lane has to keep these rules:
 - **Name the kinds that can be left open.** A job whose units have all ended, but that
   nothing ended, stays open forever unless `Jobs::reconciled` names its kind and
   `Lane::reconcile` says how it ends.
+- **Count in `Lane::told`.** It hears how each claim ended once that is stored, and `signals` hands
+  a count to the host's metrics. It is not called for a claim that the pass keeps for the next one,
+  nor where the database did not say whether the end was stored.
 
 A claim that a pass kept for the next one belongs to `parked:<schedule name>` until then, or
 to `parked:<schedule name>~last` if it is a job's last attempt. The host runs each lane once
