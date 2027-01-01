@@ -169,7 +169,7 @@ export async function setsOfYugioh(bench: Bench) {
       { ...{ provider: "ygojson", ingestionUnitKey: FILE_SETS, setId: ID, setName: "Blue Eyes" }, ...given },
       more,
     );
-  const box = { ingestionUnitKey: SEALED, setId: null, setName: null, productId: BOX };
+  const box = { ingestionUnitKey: SEALED, language: "en", setId: null, setName: null, productId: BOX };
   provider.says({ [SET_FILE]: answer(file(ID)), [BOX_FILE]: answer(file(BOX, { boxOf: [ID, "another"] })) });
   await both("la-set", await files());
   await both("la-set-again", await files());
