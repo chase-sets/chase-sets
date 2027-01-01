@@ -1,11 +1,12 @@
 //! The schedule: with it the host polls, admits and recovers the groups the worker names
 //! instead of being asked for each pass (see the crate `chase-sets-projection-schedule`).
 //! Its socket takes two lines. `schedule.run`, then a JSON line for each group and one
-//! that starts them: the groups are scheduled until the worker sends another line or
-//! hangs up, and what happens to them is told as JSON lines meanwhile. `schedule.hold
-//! <group>`: the schedule leaves that group alone while the connection is open, so that a
-//! pass the worker asks for itself never meets a scheduled one. A third, `jobs.run`, starts
-//! the schedule of the host's jobs (see `job_schedule`).
+//! that starts them: the groups are scheduled until the worker sends `stop` or hangs up,
+//! and what happens to them is told as JSON lines meanwhile. The worker may tell of an event
+//! with `look <context>`, which only hurries the next look there. `schedule.hold <group>`:
+//! the schedule leaves that group alone while the connection is open, so that a pass the
+//! worker asks for itself never meets a scheduled one. A third, `jobs.run`, starts the
+//! schedule of the host's jobs (see `job_schedule`).
 //!
 //! A scheduled pass is a request to the group's own socket like any other, so one place
 //! decides what runs, and a pass that ends uncertainly retires the host as ever.
@@ -20,7 +21,7 @@ use chase_sets_projection_schedule::{
     decide::{Group, Member, Reset},
     places::{Places, Share},
     postgres::Databases,
-    schedule::{Event, Gate, Host, RunReply, Scheduled, StepReply, schedule},
+    schedule::{Event, Gate, Host, Looks, RunReply, Scheduled, StepReply, schedule},
     wire::{self, Asked},
 };
 use std::{
@@ -193,6 +194,8 @@ pub struct Scheduler<'a> {
     places: &'a Places,
     told: &'a Told,
     pub jobs: JobSchedule<'a>,
+    /// What the running schedule is told of its sources.
+    looks: Looks,
     running: Cell<bool>,
     /// The contexts the running schedule could not read when it last looked.
     unread: RefCell<Vec<&'static str>>,
@@ -222,6 +225,7 @@ impl<'a> Scheduler<'a> {
             places,
             told,
             jobs,
+            looks: Looks::default(),
             running: Cell::new(false),
             unread: RefCell::default(),
         }
@@ -429,7 +433,7 @@ impl<'a> Scheduler<'a> {
         let gone = Notify::new();
         let stop = async {
             tokio::select! {
-                _ = line(&mut read) => {}
+                () = self.listen(&mut read) => {}
                 () = wait_stop(stopping) => {}
                 () = gone.notified() => {}
             }
@@ -448,7 +452,9 @@ impl<'a> Scheduler<'a> {
                 // First, so that the worker knows which refuse before anything else.
                 biased;
                 () = self.tell_refused() => {}
-                () = schedule(&scheduled, &gates, &self.databases, &turns, poll, stop) => {}
+                () = schedule(
+                    &scheduled, &gates, &self.databases, &turns, poll, &self.looks, stop,
+                ) => {}
             }
             self.told.close();
         };
@@ -465,6 +471,16 @@ impl<'a> Scheduler<'a> {
             }
         };
         tokio::join!(scheduling, telling);
+    }
+
+    /// Passes on what the worker tells of its sources, until it says anything else or hangs up.
+    async fn listen(&self, read: &mut (impl AsyncBufRead + Unpin)) {
+        while let Some(line) = line(read).await {
+            let Some(source) = line.strip_prefix("look ") else {
+                return;
+            };
+            self.looks.look_now(source);
+        }
     }
 
     /// Tells which contexts refuse, now and whenever that changes. Never ends by itself.

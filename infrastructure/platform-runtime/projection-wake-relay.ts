@@ -26,6 +26,7 @@ import {
   type ProjectionInterestIndex,
 } from "./projection-interest-index";
 import type { PlatformControlPlane, PlatformLease, ProjectionWakeRelayCursorRecord } from "./control-plane";
+import type { ScheduledWakes } from "./projection-schedule-wakes";
 import { listSourceContextWakeRelayConfigs, type SourceContextWakeRelayConfig } from "./source-context-wake-registry";
 import type {
   EnqueueProjectionWakeIntentInput,
@@ -48,8 +49,9 @@ const DEFAULT_PROJECTION_WAKE_RELAY_RECONNECT_BACKOFF_MS = 1_000;
 export const DEFAULT_PROJECTION_WAKE_RELAY_LISTENER_STOP_TIMEOUT_MS = 15_000;
 
 export type ProjectionWakeRelayFanOutStatus = "enqueued" | "skipped";
-export type ProjectionWakeRelaySkippedReason = "source-disabled" | "no-interests";
-export type ProjectionWakeRelayCatchUpReason = "startup" | "notification" | "reconnect";
+export type ProjectionWakeRelaySkippedReason = "source-disabled" | "no-interests" | "scheduled";
+/** `schedule-ended`: the native host's schedule no longer finds its groups' events by itself. */
+export type ProjectionWakeRelayCatchUpReason = "startup" | "notification" | "reconnect" | "schedule-ended";
 export type ProjectionWakeRelayRoutingMode = "safe_over_wake" | "unspecified";
 export type ProjectionWakeRelayFanOutFailureReason =
   | "invalid-notification"
@@ -100,6 +102,8 @@ export type ProjectionWakeRelayActiveSessionInput = Readonly<{
   catchUpBatchSize?: number;
   reconnectBackoffMs?: number;
   listenerStopTimeoutMs?: number;
+  /** The native host's schedule of its own groups, which finds their events without stored wakes. */
+  scheduledWakes?: ScheduledWakes;
   signal?: AbortSignal;
   observer?: ProjectionWakeRelayRuntimeObserver;
   now?: () => Date;
@@ -121,6 +125,8 @@ export type ProjectionWakeRelayFanOutInput = Readonly<{
   workSignalStore: ProjectionWakeRelayWorkSignalStore;
   relayConfigs?: readonly SourceContextWakeRelayConfig[];
   metadata?: JsonRecord;
+  /** Which of the wakes to store; all by default. */
+  select?: (intents: readonly EnqueueProjectionWakeIntentInput[]) => readonly EnqueueProjectionWakeIntentInput[];
   observer?: ProjectionWakeRelayFanOutObserver;
 }>;
 
@@ -241,7 +247,7 @@ export type ProjectionWakeRelayFanOutSkippedEvent = Readonly<{
   streamCategory: string;
   lastGlobalPosition: string;
   requiredCursor: string;
-  reason: "no-interests";
+  reason: "no-interests" | "scheduled";
   routingMode: ProjectionWakeRelayRoutingMode;
   projectionInterestIndexVersion: string;
 }>;
@@ -370,6 +376,13 @@ export async function runProjectionWakeRelayActiveSession(
     }),
   );
 
+  const ignoreSchedule = input.scheduledWakes?.onDown(() => {
+    for (const state of sourceStates) {
+      state.owesScheduledWakes = true;
+      void enqueueSourceCatchUp(state, "schedule-ended", { fatal: false });
+    }
+  });
+
   const renewal = keepLeaseRenewed({
     ttlMs: input.leaseTtlMs,
     renewIntervalMs: Math.max(1_000, Math.min(input.leaseRenewIntervalMs, Math.floor(input.leaseTtlMs / 3))),
@@ -422,6 +435,7 @@ export async function runProjectionWakeRelayActiveSession(
     };
   } finally {
     input.signal?.removeEventListener("abort", abortFromInput);
+    ignoreSchedule?.();
     renewal.stop();
     abortController.abort();
     const stopWithinMs = remainingStopMs();
@@ -671,18 +685,20 @@ export async function fanOutEventStoreWakeNotification(
     throw error;
   }
 
+  const skippedReason = intentInputs.length === 0 ? "no-interests" : "scheduled";
+  intentInputs = input.select?.(intentInputs) ?? intentInputs;
   if (intentInputs.length === 0) {
     input.observer?.fanOutSkipped?.({
       ...notificationContext,
       requiredCursor,
-      reason: "no-interests",
+      reason: skippedReason,
       routingMode,
       projectionInterestIndexVersion: input.projectionInterestIndex.indexVersion,
     });
 
     return {
       status: "skipped",
-      skippedReason: "no-interests",
+      skippedReason,
       ...notificationContext,
       eventTypes: notification.payload.eventTypes,
       requiredCursor,
@@ -768,6 +784,9 @@ type ProjectionWakeRelaySourceState = {
   notificationListener: ((message?: Readonly<{ channel?: string; payload?: string }>) => void) | null;
   errorListener: ((message?: Readonly<{ channel?: string; payload?: string }>) => void) | null;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
+  // The schedule ended after the cursor had passed events that no wake was stored for.
+  owesScheduledWakes: boolean;
+  owedRetryTimer: ReturnType<typeof setTimeout> | null;
   // Connects and error-path disconnects still running. Stopping waits for them, up to the stop
   // deadline, so the session releases its lease only after none of them can LISTEN or hold a client.
   readonly inFlight: Set<Promise<unknown>>;
@@ -812,6 +831,9 @@ function createRelaySourceState(
     notificationListener: null,
     errorListener: null,
     reconnectTimer: null,
+    // Another worker's relay may have stored none while its own schedule still ran.
+    owesScheduledWakes: input.scheduledWakes?.isDown() ?? false,
+    owedRetryTimer: null,
     inFlight: new Set(),
     abandon: new AbortController(),
   };
@@ -872,6 +894,8 @@ async function openSourceListener(state: ProjectionWakeRelaySourceState): Promis
         channel,
         payloadBytes: message.payload ? byteLengthUtf8(message.payload) : 0,
       });
+      // Before this relay's own reads, which the schedule does not need.
+      state.input.scheduledWakes?.look(state.source.sourceContextName);
       void enqueueSourceCatchUp(state, "notification", { fatal: false });
     };
     const onError = (message?: Readonly<{ channel?: string; payload?: string }>) => {
@@ -920,10 +944,6 @@ function scheduleSourceListenerReconnect(state: ProjectionWakeRelaySourceState):
     return;
   }
 
-  const reconnectBackoffMs = Math.max(
-    100,
-    Math.floor(state.input.reconnectBackoffMs ?? DEFAULT_PROJECTION_WAKE_RELAY_RECONNECT_BACKOFF_MS),
-  );
   state.reconnectTimer = setTimeout(() => {
     state.reconnectTimer = null;
     void connectSourceListener(state)
@@ -935,8 +955,12 @@ function scheduleSourceListenerReconnect(state: ProjectionWakeRelaySourceState):
           error,
         });
       });
-  }, reconnectBackoffMs);
+  }, projectionWakeRelayReconnectBackoffMs(state.input));
   state.reconnectTimer.unref?.();
+}
+
+function projectionWakeRelayReconnectBackoffMs(input: ProjectionWakeRelayActiveSessionInput): number {
+  return Math.max(100, Math.floor(input.reconnectBackoffMs ?? DEFAULT_PROJECTION_WAKE_RELAY_RECONNECT_BACKOFF_MS));
 }
 
 function projectionWakeRelayListenerStopTimeoutMs(input: ProjectionWakeRelayActiveSessionInput): number {
@@ -963,6 +987,11 @@ async function stopSourceListener(state: ProjectionWakeRelaySourceState, timeout
   if (state.reconnectTimer) {
     clearTimeout(state.reconnectTimer);
     state.reconnectTimer = null;
+  }
+
+  if (state.owedRetryTimer) {
+    clearTimeout(state.owedRetryTimer);
+    state.owedRetryTimer = null;
   }
 
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1108,6 +1137,7 @@ function enqueueSourceCatchUp(
         reason,
         error,
       });
+      retryOwedScheduledWakes(state);
       if (options.fatal) {
         throw error;
       }
@@ -1115,6 +1145,92 @@ function enqueueSourceCatchUp(
 
   state.processing = operation.catch(() => undefined);
   return operation;
+}
+
+function retryOwedScheduledWakes(state: ProjectionWakeRelaySourceState): void {
+  if (!state.owesScheduledWakes || state.owedRetryTimer || sourceListenerStopping(state)) {
+    return;
+  }
+
+  state.owedRetryTimer = setTimeout(() => {
+    state.owedRetryTimer = null;
+    void enqueueSourceCatchUp(state, "schedule-ended", { fatal: false });
+  }, projectionWakeRelayReconnectBackoffMs(state.input));
+  state.owedRetryTimer.unref?.();
+}
+
+// Leaves out the wakes of groups whose schedule finds the events by itself.
+function selectStoredWakes(
+  state: ProjectionWakeRelaySourceState,
+  reason: ProjectionWakeRelayCatchUpReason,
+  storedAt: string,
+): ProjectionWakeRelayFanOutInput["select"] {
+  const { scheduledWakes } = state.input;
+  if (!scheduledWakes) {
+    return undefined;
+  }
+
+  return (intents) => {
+    // Only a notification comes at the time of its event.
+    if (reason === "notification") {
+      for (const intent of intents) {
+        scheduledWakes.expect(intent.checkpointKey, intent.requiredPosition, storedAt);
+      }
+    }
+    return scheduledWakes.isLooking() ? intents.filter((intent) => !scheduledWakes.has(intent.checkpointKey)) : intents;
+  };
+}
+
+// One wake for each scheduled group of the source, at the cursor: whatever lies before it was
+// fanned out, perhaps without one. The cursor does not move.
+async function storeOwedScheduledWakes(
+  state: ProjectionWakeRelaySourceState,
+  position: string,
+  metadata: JsonRecord,
+  now: () => Date,
+): Promise<void> {
+  const { scheduledWakes, projectionInterestIndex } = state.input;
+  // A schedule that looks again finds everything by itself.
+  if (!scheduledWakes || scheduledWakes.isLooking() || position === ZERO_GLOBAL_POSITION) {
+    state.owesScheduledWakes = false;
+    return;
+  }
+
+  const { sourceContextName } = state.source;
+  const eventTypes = projectionInterestIndex.entries
+    .filter(
+      (entry) =>
+        entry.enabled && entry.sourceContextName === sourceContextName && scheduledWakes.has(entry.checkpointKey),
+    )
+    // One without types takes every event, so any name finds it.
+    .flatMap((entry) => entry.eventTypes ?? ["*"]);
+  if (eventTypes.length > 0) {
+    const globalPosition = parseGlobalPosition(position);
+    await fanOutEventStoreWakeNotification({
+      notification: {
+        schemaVersion: EVENT_STORE_WAKE_NOTIFICATION_SCHEMA_VERSION,
+        payloadVersion: EVENT_STORE_WAKE_NOTIFICATION_PAYLOAD_VERSION,
+        kind: EVENT_STORE_WAKE_NOTIFICATION_KIND,
+        source: DEFAULT_EVENT_STORE_WAKE_NOTIFICATION_SOURCE,
+        emittedAt: parseIsoUtcTimestamp(now().toISOString()),
+        payload: {
+          sourceContextName,
+          streamCategory: sourceContextName,
+          firstGlobalPosition: globalPosition,
+          lastGlobalPosition: globalPosition,
+          eventCount: 1,
+          eventTypes: [...new Set(eventTypes)],
+        },
+      } satisfies EventStoreWakeNotificationEnvelope,
+      projectionInterestIndex,
+      workSignalStore: state.input.workSignalStore,
+      relayConfigs: [state.config],
+      metadata,
+      select: (intents) => intents.filter((intent) => scheduledWakes.has(intent.checkpointKey)),
+      observer: state.input.observer,
+    });
+  }
+  state.owesScheduledWakes = false;
 }
 
 async function catchUpRelaySource(
@@ -1143,6 +1259,13 @@ async function catchUpRelaySource(
     afterGlobalPosition,
   });
 
+  const wakeMetadata = {
+    projectionWakeRelayCatchUpReason: reason,
+    projectionWakeRelayLeaseName: state.lease.leaseName,
+    projectionWakeRelayOwnerId: state.lease.ownerId,
+    projectionWakeRelayFencingToken: state.lease.fencingToken,
+  };
+
   while (!state.signal.aborted) {
     const events = await state.source.eventStore.readAll({
       afterGlobalPosition: parseGlobalPosition(afterGlobalPosition),
@@ -1169,15 +1292,11 @@ async function catchUpRelaySource(
       });
       const fanOutResult = await fanOutEventStoreWakeNotification({
         notification,
+        select: selectStoredWakes(state, reason, notification.emittedAt),
         projectionInterestIndex: state.input.projectionInterestIndex,
         workSignalStore: state.input.workSignalStore,
         relayConfigs: [state.config],
-        metadata: {
-          projectionWakeRelayCatchUpReason: reason,
-          projectionWakeRelayLeaseName: state.lease.leaseName,
-          projectionWakeRelayOwnerId: state.lease.ownerId,
-          projectionWakeRelayFencingToken: state.lease.fencingToken,
-        },
+        metadata: wakeMetadata,
         observer: state.input.observer,
       });
       const advanced = await state.input.controlPlane.advanceProjectionWakeRelayCursor({
@@ -1215,6 +1334,10 @@ async function catchUpRelaySource(
     if (events.length < batchSize) {
       break;
     }
+  }
+
+  if (state.owesScheduledWakes && !state.signal.aborted) {
+    await storeOwedScheduledWakes(state, afterGlobalPosition, wakeMetadata, now);
   }
 
   state.input.observer?.sourceCatchUpCompleted?.({
