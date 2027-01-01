@@ -15,7 +15,10 @@ export async function lostCommitAnswer() {
     },
     async () => null,
   ).catch((error: unknown) => error);
-  return carryPgCommitOutcome(lost, createEventStoreError("concurrency_conflict", "Retryable Postgres conflict.", { postgresCode: null }));
+  return carryPgCommitOutcome(
+    lost,
+    createEventStoreError("concurrency_conflict", "Retryable Postgres conflict.", { postgresCode: null }),
+  );
 }
 
 /** A store that can lose the answer to its next append. What was sent is stored at once, or later by `arrive`. */
