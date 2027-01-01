@@ -634,7 +634,7 @@ The ninth step is ten groups that follow money and sold quantities. Staging list
 | Payments | `cancel-refund` | Ordering | Reserves the refund of a cancelled order that was paid |
 | Payments | `support-refund` | Platform Operations, Fulfillment | Reserves the refund that a support case ended in, less a return label where that applies |
 | Settlement | `hold-release` | Platform Operations, Payments | Ends the hold on a sale once what it waits for has happened, such as a refund that is paid and debited or a dispute the seller won |
-| Settlement | `payment-source` | Payments | Credits sellers for a captured payment, debits them for a refund or a dispute, and records what each order adds to the protection reserve |
+| Settlement | `payment-source` | Payments; asks Identity | Credits sellers for a captured payment, debits them for a refund or a dispute, and records what each order adds to the protection reserve |
 | Settlement | `funding-source` | Payments | Credits added funds to a wallet and takes back refunded or disputed ones |
 | Settlement | `coverage-reserve` | Platform Operations | Reserves the platform coverage a support case asks for, or records why not |
 | Settlement | `coverage-recover` | Inventory | Posts the value of a recovered item to the coverage of its remedy |
@@ -695,7 +695,7 @@ The twelfth step is three groups, and only staging lists them. It needs no bindi
 | Target | Group | Sources beyond the target | What it does |
 | --- | --- | --- | --- |
 | Marketplace | `channel-sold` | Inventory | Takes what TCGplayer and eBay sell from the quantity a seller typed, and gives the units back when the channel cancels the sale |
-| Settlement | `label-postage` | Fulfillment | Debits a label's postage from the seller's wallet once and credits it back when the label is refunded. Also keeps where each order's shipments stand (`settlement_order_fulfillment_sources`), and the seller funds job releases a sale's money only after that table says `delivered` |
+| Settlement | `label-postage` | Fulfillment; asks Payments and Identity | Debits a label's postage from the seller's wallet once and credits it back when the label is refunded. Also keeps where each order's shipments stand (`settlement_order_fulfillment_sources`), and the seller funds job releases a sale's money only after that table says `delivered` |
 | Customer Feedback | `case-delivery` | Notifications | Records on a feedback case whether its follow-up or attention report was sent, and what became of a digest |
 
 None of the three calls a provider. Their staging censuses were clean on 2026-12-31: `channel-sold` applied 32 facts and `label-postage` 47, and there was none for `case-delivery`, so that census says nothing about how it follows its first one. On that day each was at an active generation with no blocked stream and no unfinished rebuild. Read these again before an environment lists them.

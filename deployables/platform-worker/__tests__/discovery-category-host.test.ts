@@ -1448,7 +1448,11 @@ describe("Discovery category host configuration", () => {
           ? ["marketplace"]
           : name === "channel-order"
             ? ["ordering", "catalog", "inventory"]
-            : [],
+            : name === "label-postage"
+              ? ["payments", "identity"]
+              : name === "payment-source"
+                ? ["identity"]
+                : [],
       );
       const runners = graph(targetContextName).runners.filter((r) => r.projectionName === projectionName);
       expect(runners).toHaveLength(1);

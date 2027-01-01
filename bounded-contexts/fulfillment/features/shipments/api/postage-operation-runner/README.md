@@ -221,13 +221,18 @@ a handover and handback. They are the worker's tests because only a deployable m
 EasyPost adapter.
 
 For the label voids and the label purchases the host binds Fulfillment, Settlement and the
-control plane. The Fulfillment role needs SELECT and UPDATE on
+control plane, and for the purchases also Payments and Identity, which say when money the
+seller added by card can be spent. The Fulfillment role needs SELECT and UPDATE on
 `fulfillment_postage_label_operations`. For the purchases it also needs INSERT there, and
 SELECT on `event_store_events` and
 `fulfillment_channel_fulfillment_record_tenant_resolutions`. The Settlement role needs:
 
 - SELECT, INSERT and UPDATE on `event_store_streams`
 - SELECT and INSERT on `event_store_events`, and USAGE on its position sequence
+
+The Payments role needs SELECT on `platform_policy_documents` and
+`payments_wallet_funding_creation_reservations`, and the Identity role SELECT on
+`event_store_events`.
 
 For shipments' operations it binds Fulfillment and the control plane. The Fulfillment
 role needs:

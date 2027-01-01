@@ -535,6 +535,8 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeHostPassSessions("order-dispatch", true)).toBe(4);
     // One that reads three further contexts opens their sessions one at a time.
     expect(nativeHostPassSessions("channel-order", true)).toBe(4);
+    expect(nativeHostPassSessions("label-postage", true)).toBe(4);
+    expect(nativeHostPassSessions("payment-source", true)).toBe(4);
     // So does a job among these passes, and one that runs apart is counted there.
     for (const job of ["pricing.evaluated-decision-recovery", "auth.agent-webhook-dispatcher"])
       expect(nativeHostPassSessions("", true, job), job).toBe(3);
@@ -629,7 +631,8 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("catalog.provider-scope-refresh", true)).toBe(2);
     // And the wallets.
     expect(nativeDispatchPassSessions("fulfillment.postage-label-void-reconciliation", true)).toBe(3);
-    expect(nativeDispatchPassSessions("fulfillment.channel-label-purchase-reconciliation", true)).toBe(3);
+    // And Payments and Identity, which say when money added by card can be spent.
+    expect(nativeDispatchPassSessions("fulfillment.channel-label-purchase-reconciliation", true)).toBe(5);
     // And Marketplace, where the requests that hold an item's category end.
     expect(nativeDispatchPassSessions("job:catalog.authoring-bulk-jobs.lane-1", true)).toBe(3);
     expect(nativeDispatchPassSessions("job:catalog.source-observation-bulk-jobs.lane-1", true)).toBe(3);
