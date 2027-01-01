@@ -1022,7 +1022,7 @@ it.skipIf(!config)(
         // stream family. k keeps moving.
         await blueprint("bp_bad", [{ dimensionId: "d", allowedOptions: "raw" }], ["d"]);
         await blueprint("bp_huge", [], []);
-        await profile("huge", { note: "x".repeat(70_000) }, { blueprint: "bp_huge", precedence: 1 });
+        await profile("huge", { note: "x".repeat(1_000_000) }, { blueprint: "bp_huge", precedence: 1 });
         await item("q1", { blueprint: "bp_bad" });
         await item("q2", { blueprint: "bp_huge" });
         await item("k");

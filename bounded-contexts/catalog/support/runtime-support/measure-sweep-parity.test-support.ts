@@ -298,7 +298,7 @@ export async function measureSweeps(
   );
   await sized(30_000);
   await settled("f-large");
-  const large = (await eventsOf(native.db, PREFIX)).findLast((event) => event.stream_id === PREFIX + "slab_003");
+  const large = (await eventsOf(native.db, PREFIX)).filter((event) => event.stream_id === PREFIX + "slab_003").at(-1);
   const { products } = JSON.parse(String(large!.payload));
   const { parts, completion } = await syntheticPublication(products, 1, "slab_003", 2);
   await appended(
@@ -307,7 +307,7 @@ export async function measureSweeps(
   );
   await anew();
   await settled("f-parts");
-  await sized(600_000);
+  await sized(1_100_000);
   await agreed("f-too-large");
   await agreed("f-too-large-next");
   await agreed("f-too-large-not-before-an-hour");
