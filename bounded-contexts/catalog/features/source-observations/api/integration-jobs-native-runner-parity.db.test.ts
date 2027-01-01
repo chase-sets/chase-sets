@@ -78,6 +78,7 @@ import {
 } from "./integration-jobs-native-runner-parity.test-support";
 import { setsInOneFile } from "./integration-jobs-files-parity.test-support";
 import { setsOfTcgdex, type ItemEvent } from "./integration-jobs-tcgdex-parity.test-support";
+import { setsOfYugioh } from "./integration-jobs-yugioh-parity.test-support";
 
 const config = configuration();
 it.skipIf(!config)(
@@ -1282,6 +1283,7 @@ it.skipIf(!config)(
           ...{ review, item, linked, appliedTo, holder, choices },
         };
         await setsInOneFile(bench);
+        await setsOfYugioh(bench);
         // TCGdex, whose sets are read card by card.
         await setsOfTcgdex(bench);
 

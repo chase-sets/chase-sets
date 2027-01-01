@@ -9,7 +9,7 @@ use crate::{
     scryfall::{self, Plan},
     sync::{self, Unit},
     target::{Target, every_set, targets},
-    tcgdex,
+    tcgdex, ygojson, ygoprodeck,
 };
 use chase_sets_catalog_bulk_review_jobs_runner::postgres::{
     FURTHER, Settings as Promotions, keep_aliases, pictures::Studio, promote,
@@ -165,6 +165,8 @@ pub struct Settings {
     scryfall: Providers,
     tcgdex: Providers,
     mtgjson: Providers,
+    ygojson: Providers,
+    ygoprodeck: Providers,
     /// What brings promoted observations up to date.
     promotions: Promotions,
     /// How long the set it is at has waited for its provider. The host has to keep the settings
@@ -192,6 +194,8 @@ impl Settings {
             scryfall: below(scryfall::HOST)?,
             tcgdex: below(tcgdex::HOST)?,
             mtgjson: below(mtgjson::HOST)?,
+            ygojson: below(ygojson::HOST)?,
+            ygoprodeck: below(ygoprodeck::HOST)?,
             promotions: Promotions {
                 reapplies: Rollout::read(Work::Reapply, &variable)?,
                 ..Promotions::default()
@@ -495,8 +499,8 @@ impl Imports {
                 (observed, rows, Vec::new())
             }
             "tcgdex" => self.tcgdex(claim, turn, chosen).await?,
-            "mtgjson" => {
-                let (observed, rows) = self.mtgjson(claim, turn, chosen).await?;
+            "mtgjson" | "ygojson" | "ygoprodeck" => {
+                let (observed, rows) = self.files(claim, turn, chosen).await?;
                 (observed, rows, Vec::new())
             }
             provider => {

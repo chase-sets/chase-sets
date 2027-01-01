@@ -17,3 +17,5 @@ pub mod target;
 pub mod tcgdex;
 #[cfg(test)]
 mod tests;
+pub mod ygojson;
+pub mod ygoprodeck;

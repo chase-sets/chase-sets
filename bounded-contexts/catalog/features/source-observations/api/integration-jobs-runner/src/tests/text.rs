@@ -18,6 +18,8 @@ const DOMAIN: &str = include_str!("../../../../domain/domain.ts");
 const SCRYFALL: &str = include_str!("../../../providers/scryfall/adapter.ts");
 const TCGDEX: &str = include_str!("../../../providers/tcgdex/adapter.ts");
 const MTGJSON: &str = include_str!("../../../providers/mtgjson/adapter.ts");
+const YGOJSON: &str = include_str!("../../../providers/ygojson/adapter.ts");
+const YGOPRODECK: &str = include_str!("../../../providers/ygoprodeck/adapter.ts");
 const MTGJSON_SET: &str = include_str!("../../../../domain/mtgjson-set-summary.ts");
 const FINISHES: &str = include_str!("../../../providers/magic-finishes.ts");
 const OPTIONS: &str = include_str!("../../../providers/provider-option-query-resolver.ts");
@@ -417,6 +419,54 @@ fn the_rules_are_the_incumbent_text() {
             0x80c7_5079_2ee3_eb7d,
         ),
         (FINISHES, "", "magic-finishes.ts", 0x5177_f1f4_51a9_cdee),
+        (
+            YGOJSON,
+            "const YGOJSON_ID =",
+            "\ntype YgojsonLocalizedText",
+            0xbca7_f9fd_83b2_01ba,
+        ),
+        (
+            YGOJSON,
+            "    async planImport(scope) {",
+            "\n    async getCredentialReadiness(",
+            0x6f89_9a16_9d38_7ef5,
+        ),
+        (
+            YGOJSON,
+            "async function fetchJson<T>(",
+            "\nfunction ygojsonName(",
+            0xc5fc_ca20_cc61_76a3,
+        ),
+        (
+            YGOJSON,
+            "// YGOJSON lists sets by id,",
+            "\nfunction requireString(",
+            0x5a4b_f3db_1c74_eda6,
+        ),
+        (
+            YGOPRODECK,
+            "    async planImport(scope) {",
+            "\n    async getCredentialReadiness(",
+            0xc872_4ffc_f020_1f59,
+        ),
+        (
+            YGOPRODECK,
+            "async function fetchYgoprodeckCardSets(",
+            "\nfunction cardOptionItem(",
+            0xe637_3f00_10f5_737c,
+        ),
+        (
+            YGOPRODECK,
+            "function sanitizeYgoprodeckCard(",
+            "\nfunction assertYgoprodeckUnit(",
+            0x9428_5553_3853_c815,
+        ),
+        (
+            YGOPRODECK,
+            "function requireSetIdentity(",
+            "\nfunction optionalMetadata(",
+            0x30eb_ae61_9eee_3c6a,
+        ),
         (
             TCGDEX,
             "    async planImport(scope) {",

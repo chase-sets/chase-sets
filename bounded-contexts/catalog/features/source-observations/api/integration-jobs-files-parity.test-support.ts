@@ -35,7 +35,7 @@ const without = (of: JsonObject, ...members: readonly string[]): JsonObject =>
 /** Sets of a provider that sends each of them in one file. */
 export async function setsInOneFile(bench: Bench) {
   const { native, inc, provider, both, note, copy, gone, project, parity, worked, ts, placed, state, facts } = bench;
-  const imported = (given: JsonObject = {}, more?: { run?: string; row?: string }) =>
+  const imported = (given: JsonObject = {}, more?: Parameters<Bench["imported"]>[1]) =>
     bench.imported(
       { ...{ provider: "mtgjson", ingestionUnitKey: CARDS, setId: "tsp", setName: "Time Spiral" }, ...given },
       more,
@@ -106,7 +106,9 @@ export async function setsInOneFile(bench: Bench) {
   provider.says(file([], { code: null }));
   await both("jc-codeless-set", await imported(asSet));
   provider.says(file([card("1")]));
-  await both("jc-one-card", await imported({ setId: null, setName: null, productId: "1" }));
+  // No request can name one card.
+  const one = { provider: "mtgjson", ingestionUnitKey: CARDS, productId: "1" };
+  await both("jc-one-card", await imported({}, { payload: { scope: one } }));
   await gone();
   // JavaScript has words of its own for what it cannot read.
   const unreadable: Readonly<Record<string, World>> = {

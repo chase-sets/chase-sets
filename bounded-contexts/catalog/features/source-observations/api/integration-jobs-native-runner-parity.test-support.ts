@@ -44,7 +44,8 @@ export const schemas = [
 export const RUN = "run_imported";
 export const UNIT = "scryfall:mtg:single-card:reference-data";
 export const PICTURES = "scryfall:mtg:single-card:image-evidence";
-const SCRYFALL = "https://api.scryfall.com/";
+/** To these the incumbent says who asks. */
+const INTRODUCED = ["https://api.scryfall.com/", "https://db.ygoprodeck.com/"];
 export const SET = "https://api.scryfall.com/cards/search?q=set%3Atsp&unique=prints";
 export const CARD = "https://api.scryfall.com/cards/";
 
@@ -216,8 +217,8 @@ export async function startProvider() {
   const heard: string[] = [];
   const server = createServer((request, response) => {
     const address = "https:/" + (request.url ?? "");
-    // Only to Scryfall does the incumbent say who asks.
-    const says = address.startsWith(SCRYFALL) ? `${request.headers["user-agent"]} ${request.headers.accept} ` : "";
+    const isIntroduced = INTRODUCED.some((host) => address.startsWith(host));
+    const says = isIntroduced ? `${request.headers["user-agent"]} ${request.headers.accept} ` : "";
     const said = says + address;
     const earlier = heard.filter((one) => one === said).length;
     heard.push(said);

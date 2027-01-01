@@ -5,8 +5,8 @@ The opt-in `native-postgres` feature runs one leased pass of Catalog's durable j
 operator, or the sync of a scope, asks a provider for a set, and each of its cards becomes a Source
 Observation. Or the promoted observations of a scope are brought up to date with their Items.
 
-It is not finished. It serves imports of sets from Scryfall, TCGdex and MTGJSON and every `reapply`, and
-of the rest of the lane nothing yet:
+It is not finished. It serves imports of sets from Scryfall, TCGdex, MTGJSON, YGOPRODeck and YGOJSON and
+every `reapply`, and of the rest of the lane nothing yet:
 
 - the other providers: an import fails its set with "Imports from '...' are not served here.", and one
   that names no set fails its job where the profile lists the provider's sets
@@ -33,8 +33,8 @@ after another for up to five seconds. A pass ends within 70 seconds.
    all have one completes. A turn that ends a set and leaves others gives the job back and sets its
    attempts to none, so only ten turns in a row without progress fail it.
 3. All pages of a Scryfall set are asked for before anything is recorded. One that cannot be read
-   fails the set. MTGJSON sends a set in one file, and TCGdex card by card. See [MTGJSON](#mtgjson) and
-   [TCGdex](#tcgdex).
+   fails the set. So are those of YGOPRODeck. MTGJSON and YGOJSON send a set in one file, and TCGdex card by
+   card. See [MTGJSON](#mtgjson), [YGOPRODeck and YGOJSON](#ygoprodeck-and-ygojson) and [TCGdex](#tcgdex).
 4. The cards are read one at a time. The observations go to their streams 25 at a time, each batch in
    one transaction that renews the claim first. A card that cannot be read, and one whose observation
    refuses to be recorded, fail the set. Those before it stay.
@@ -44,11 +44,13 @@ after another for up to five seconds. A pass ends within 70 seconds.
    scope that asked for it are one transaction.
 
 A provider may send 64 MiB for a set and take 40 seconds. Only addresses below
-`https://api.scryfall.com/`, `https://api.tcgdex.net/` and `https://mtgjson.com/` are asked, each for its
-own sets: the next page's too, and each one a redirect leads to. A redirect to any other is not followed, and its status
-is the answer. A request to Scryfall that did not come through is repeated once, as the incumbent's
-client does. One to MTGJSON is not repeated. TCGdex is [asked again](#when-tcgdex-cannot-answer) after a
-pause.
+`https://api.scryfall.com/`, `https://api.tcgdex.net/`, `https://mtgjson.com/`,
+`https://db.ygoprodeck.com/api/v7/` and
+`https://raw.githubusercontent.com/iconmaster5326/YGOJSON/refs/heads/v1/` are asked, each for its own sets:
+the next page's too, and each one a redirect leads to. A redirect to any other is not followed, and its
+status is the answer. A request to Scryfall that did not come through is repeated once, as the
+incumbent's client does. One to MTGJSON, YGOPRODeck or YGOJSON is not repeated. TCGdex is
+[asked again](#when-tcgdex-cannot-answer) after a pause.
 
 A set that was interrupted is asked for again. Of its cards, those that an earlier pass of the job
 recorded, or an import of the same sync run, are counted and not recorded once more.
@@ -72,6 +74,17 @@ Those are not read either, so nothing wrong in them fails the import.
 
 MTGJSON is not asked for one card by its id. Such a job fails its set with "MTGJSON import planning
 requires setCode."
+
+## YGOPRODeck and YGOJSON
+
+YGOPRODeck is asked for the cards of a set by the set's name. Where the job gives only a code, the name is
+looked up in the list of all sets. Each rarity of a card's number in the set is a record of its own. A row
+whose rarity is only a note about the print counts where no other row has the number. Prices are left out.
+A card has a picture only if all pictures YGOPRODeck lists for it are the same. The other unit records the
+set itself, as it is on the list.
+
+YGOJSON is asked for a set or a sealed product by its id. A set's name alone is refused, because YGOJSON
+has no file under it.
 
 ## TCGdex
 
@@ -267,6 +280,8 @@ one records nothing twice and writes what is still missing.
   that a redirect leads elsewhere. A list of sets that is not written as one fails the job so.
 - An MTGJSON file that is no JSON, or whose `cards` are no list, fails the set with "MTGJSON set '...'
   cannot be read."
+- An answer of YGOPRODeck or YGOJSON that is no JSON, or holds something else than sets, cards or a
+  product, fails the set in words of its own. So does a next page of YGOPRODeck's at another address.
 - TCGdex is asked under the name that the native refresh of provider scopes uses.
 - The time a job's observations were made is never before the job started.
 - A provider that writes the same time of a card's last change in another way changed the card.
@@ -294,7 +309,8 @@ contexts, the stream heads, the jobs, what their readers were told, the commit w
 scopes and every row of every other table. Its cases include sets of several pages, every finish,
 languages, missing and very long texts, changed cards in each status, single cards and pictures, a
 provider that refuses, breaks off or sends something else, files of MTGJSON with cards of every finish and
-with what cannot be read, malformed jobs, each setting that stops
+with what cannot be read, cards of YGOPRODeck in every rarity it writes, over two pages and by name or code,
+sets and sealed products of YGOJSON, malformed jobs, each setting that stops
 an import, sync runs, jobs that hold outcomes, a stop, a worker that dies, a claim and a lease taken
 over, database errors that pass and that do not, two lanes at once and a job handed over in each
 direction. For Merge Candidates they include several languages and records of one card, scopes that
