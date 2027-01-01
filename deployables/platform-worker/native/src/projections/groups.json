@@ -2229,6 +2229,32 @@
       }
     },
     {
+      "group": "wallet-funding",
+      "resetStrategy": "truncate-owned-tables",
+      "cascadeBudgets": [0],
+      "status": {
+        "projectionName": "payments-wallet-funding-projection",
+        "handlerKind": "projection",
+        "projectionRevision": 1,
+        "targetContextName": "payments",
+        "sourceContextNames": ["payments"],
+        "ownedTables": ["payments_wallet_funding_pages"],
+        "requiredDuringBootstrap": false,
+        "subscriptions": [
+          {
+            "checkpointKey": "payments-wallet-funding-projection:payments:v1",
+            "subscriptionName": "payments.payments-wallet-funding-projection",
+            "handlerKind": "projection",
+            "projectionName": "payments-wallet-funding-projection",
+            "sourceContextName": "payments",
+            "targetContextName": "payments",
+            "subscriptionVersion": 1,
+            "processedEvents": 0
+          }
+        ]
+      }
+    },
+    {
       "group": "item-detail",
       "resetStrategy": "none",
       "cascadeBudgets": [500],
@@ -6020,32 +6046,6 @@
             "subscriptionName": "payments.payments-refund-projection",
             "handlerKind": "projection",
             "projectionName": "payments-refund-projection",
-            "sourceContextName": "payments",
-            "targetContextName": "payments",
-            "subscriptionVersion": 1,
-            "processedEvents": 0
-          }
-        ]
-      }
-    },
-    {
-      "group": "wallet-funding",
-      "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
-      "status": {
-        "projectionName": "payments-wallet-funding-projection",
-        "handlerKind": "projection",
-        "projectionRevision": 1,
-        "targetContextName": "payments",
-        "sourceContextNames": ["payments"],
-        "ownedTables": ["payments_wallet_funding_pages"],
-        "requiredDuringBootstrap": false,
-        "subscriptions": [
-          {
-            "checkpointKey": "payments-wallet-funding-projection:payments:v1",
-            "subscriptionName": "payments.payments-wallet-funding-projection",
-            "handlerKind": "projection",
-            "projectionName": "payments-wallet-funding-projection",
             "sourceContextName": "payments",
             "targetContextName": "payments",
             "subscriptionVersion": 1,
