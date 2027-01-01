@@ -364,6 +364,7 @@ describe("ordering order runtime: checkout supply and grouping", () => {
     const services = createOrderingOrderRuntimeForTest({
       eventStore,
       checkpointStore: createCheckpointStore(),
+      shippingQuotePolicy: defaultShippingQuotePolicy,
       db: createSupplyDb(() => [
         {
           listingId: "lst_1",
