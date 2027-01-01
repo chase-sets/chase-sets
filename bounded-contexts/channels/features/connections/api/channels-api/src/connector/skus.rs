@@ -2,6 +2,8 @@
 //! feed). Each question is answered once, by the pairing and the grant it was given to. Inventory makes of it what the
 //! SKU is.
 
+pub mod due;
+
 use super::{
     Connector, INVENTORY, Identity, Refusal, finish, grants::Grant, ingest::closed, pairings::Held,
 };
@@ -154,8 +156,13 @@ impl Connector {
             answers.take(&mut held, of).await
         };
         let taken = taken.await;
-        for read in finish(held.db, taken).await? {
-            let account = which.account.to_owned();
+        let read = finish(held.db, taken).await?;
+        self.keep(which.account, read).await
+    }
+
+    async fn keep(&self, account: &str, read: Vec<Read>) -> Result<(), Refusal> {
+        for read in read {
+            let account = account.to_owned();
             let keep =
                 async move |handler: &mut Handler<'_>| record(handler, &account, &read).await;
             on(&self.inventory, INVENTORY, keep).await?;
@@ -185,14 +192,16 @@ pub async fn rest(
     Ok(!db.query(REST, &params).await?.is_empty())
 }
 
-/// `pairingGrantsSkuReads` and `activeTcgplayerConnection`
+/// `pairingGrantsSkuReads`, for a connection that still is the account's
 async fn may_read(db: &mut Session, of: Scope<'_>) -> Result<bool, Failed> {
     let params: [Param<'_>; 2] = [(&of.connection, Type::TEXT), (&of.pairing, Type::TEXT)];
     let granted = db.query(GRANTED, &params).await?;
     let granted = granted.first().map(|row| column::<bool>(row, 0));
-    if granted.transpose()? != Some(true) {
-        return Ok(false);
-    }
+    Ok(granted.transpose()? == Some(true) && is_ours(db, of).await?)
+}
+
+/// `activeTcgplayerConnection`
+pub async fn is_ours(db: &mut Session, of: Scope<'_>) -> Result<bool, Failed> {
     let params: [Param<'_>; 2] = [(&of.connection, Type::TEXT), (&of.account, Type::TEXT)];
     Ok(!db.query(ACTIVE, &params).await?.is_empty())
 }

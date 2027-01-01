@@ -1,12 +1,14 @@
-//! What an extension asks for without taking work: a sign that it is there and is still let in, and its turn to send
-//! something to TCGplayer. Both are `POST /connections/{id}/claim` of `transport-routes.ts`, told from a claim that
-//! can take work by what is sent, before anything is looked at. Every other claim goes to the TypeScript API.
+//! What an extension asks for: `POST /connections/{id}/claim` of `transport-routes.ts`. It is a claim of work, which also
+//! says that the extension is there, or its turn to send something to TCGplayer. What is neither goes to the
+//! TypeScript API before anything is looked at, and so does one that would pull orders.
 
 use super::{
     ACCEPTED, Connector, Identity, Refusal, finish, grants,
     pairings::Held,
     policy::bearer,
     said::{self, plain},
+    skus::Scope,
+    work::{self, Beside, By, Claim},
 };
 use crate::{
     Row,
@@ -32,13 +34,15 @@ use serde_json::{Value, json};
 const CLAIM: &str = "claim";
 /// How long the body of a claim may be.
 pub const LARGEST: usize = 1024;
-/// A claim with one of these may take work, or says that the seller has signed in at the channel.
-const TAKING: [&str; 2] = ["x-channel-dispatch-protocol", "x-channel-seller-sign-in"];
+/// An extension that waits for its turn before it sends anything says 1. Work is only for those.
+const TAKES_TURNS: &str = "x-channel-dispatch-protocol";
+/// Whether the seller was signed in at TCGplayer when it was last there.
+const SIGNED_IN: &str = "x-channel-seller-sign-in";
 /// `connectorPolicyDefaults`
 pub const POLL_SECONDS: i64 = 60;
 pub const OPERATIONS: i64 = 100;
 /// How much longer than work the access has to last.
-const SPARE_MS: i64 = 30_000;
+pub const SPARE_MS: i64 = 30_000;
 /// What a turn is followed by, and the bounds of what an extension may ask for instead.
 const COOLDOWN_MS: i64 = 10_000;
 const LONGEST_COOLDOWN_MS: i64 = 600_000;
@@ -93,7 +97,7 @@ pub const ALIVE: &str =
 /// What a claim asks for.
 #[derive(Debug, Eq, PartialEq)]
 enum Asked {
-    Nothing,
+    Claim(Claim),
     Turn(Turn),
 }
 
@@ -107,13 +111,13 @@ struct Turn {
 }
 
 impl Asked {
-    /// None of a claim that is not known to be one of these two.
+    /// None of what is neither.
     fn of(body: &[u8]) -> Option<Self> {
         let Value::Object(sent) = serde_json::from_slice(body).ok()? else {
             return None;
         };
-        if sent.is_empty() {
-            return Some(Self::Nothing);
+        if !sent.contains_key("providerWindow") {
+            return Claim::of(&sent).map(Self::Claim);
         }
         let turn = said::record(sent.into(), &["providerWindow"]).ok()?;
         let turn = turn.get("providerWindow")?.clone();
@@ -155,11 +159,20 @@ fn is_random(text: &str) -> bool {
 /// The policy of claims as it is now, and the name it is kept under beside who was told of it.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Served {
-    lease_ms: i64,
-    poll_seconds: i64,
+    pub lease_ms: i64,
+    pub poll_seconds: i64,
+    /// How many changes one claim is given.
+    pub operations: i64,
     /// Of what it brings in.
     pub limits: Limits,
     identity: String,
+}
+
+impl Served {
+    /// The body of an answer without work.
+    pub fn nothing(&self) -> Value {
+        json!({ "reservation": null, "pollWindowSeconds": self.poll_seconds })
+    }
 }
 
 /// `decodeServedConnectorPolicy` and `deriveServedPolicyIdentity`. None of a document that is none.
@@ -204,6 +217,7 @@ fn served(found: &[Row]) -> Result<Option<Served>, Failed> {
     Ok(Some(Served {
         lease_ms: exports.lease_ms,
         poll_seconds: poll,
+        operations,
         limits: exports.limits,
         identity: hashed(&identity),
     }))
@@ -240,20 +254,28 @@ type Told = (&'static str, String);
 impl Connector {
     /// `POST /channel-connector/oauth/connections/{id}/claim`
     pub async fn claim(&self, call: Call) -> Answer {
-        // So one that can take work may still be handed on.
+        // So one there is no room for here may still be handed on.
         changes_only_databases();
         let authorization = call.header("authorization");
-        let takes = TAKING.iter().any(|name| call.header(name).is_some());
+        let takes_turns = call.header(TAKES_TURNS).as_deref() == Some("1");
+        let signed_in = call.header(SIGNED_IN);
         let connection = call.params.get("id").to_owned();
         let mut identity = Identity::default();
         let done = match authorization.as_deref().and_then(bearer) {
             None => Err(Refusal::InvalidCredential),
-            Some(_) if takes => return Answer::relayed(),
             Some(token) => match call.body.read_up_to(LARGEST).await {
-                Ok(body) => match Asked::of(&body) {
-                    None => return Answer::relayed(),
-                    Some(asked) => self.claimed(token, &connection, asked, &mut identity).await,
-                },
+                Ok(body) => {
+                    let Some((asked, beside)) = said(&body, takes_turns, signed_in.as_deref())
+                    else {
+                        return Answer::relayed();
+                    };
+                    let claimed = self.claimed(token, &connection, (&asked, beside), &mut identity);
+                    match claimed.await {
+                        Ok(None) => return Answer::relayed(),
+                        Ok(Some(answer)) => Ok(answer),
+                        Err(refusal) => Err(refusal),
+                    }
+                }
                 Err(unread) if unread.status == StatusCode::PAYLOAD_TOO_LARGE => {
                     Err(Refusal::InvalidRequest)
                 }
@@ -286,9 +308,9 @@ impl Connector {
         &self,
         token: &str,
         connection: &str,
-        asked: Asked,
+        (asked, beside): (&Asked, Beside),
         identity: &mut Identity,
-    ) -> Result<Answer, Refusal> {
+    ) -> Result<Option<Answer>, Refusal> {
         let policy = self.policy().await?;
         let (token, connection) = (plain(token)?, plain(connection)?);
         let grant = grants::by_access(&mut self.auth.session().await?, token).await?;
@@ -297,55 +319,55 @@ impl Connector {
         if of.connection != connection {
             return Err(Refusal::InvalidCredential);
         }
+        let turn = match asked {
+            Asked::Claim(claim) => {
+                let of = Scope {
+                    connection: of.connection,
+                    pairing: of.pairing,
+                    grant: grant.id()?,
+                    account: of.account,
+                };
+                let grant = &grant;
+                let by = By { token, grant, of };
+                return self.works(by, claim, &policy, beside, identity).await;
+            }
+            Asked::Turn(turn) => turn,
+        };
         let which = Which {
             account: of.account,
             id: of.connection,
         };
         let mut held = self.hold(which).await?;
         let done = async {
-            let until = self.let_in(&mut held, which, (token, &grant), identity);
-            let until = until.await?;
-            match &asked {
-                Asked::Nothing => stands(&mut held, which.id, of.pairing, &policy, until).await,
-                Asked::Turn(turn) => takes(&mut held, which.id, of.pairing, &policy, turn).await,
-            }
+            self.let_in(&mut held, which, (token, &grant), identity)
+                .await?;
+            takes(&mut held, which.id, of.pairing, &policy, turn).await
         };
         let done = done.await;
         let told = finish(held.db, done).await?;
-        let body = json!({ "reservation": null, "pollWindowSeconds": policy.poll_seconds });
-        Ok(with(Answer::ok(body), told)?)
+        Ok(Some(with(Answer::ok(policy.nothing()), told)?))
     }
 }
 
-fn with(mut answer: Answer, told: impl IntoIterator<Item = Told>) -> Result<Answer, Failed> {
+/// What is asked for, and what came with it. None of what is not as agreed, which the TypeScript API says.
+fn said(body: &[u8], takes_turns: bool, signed_in: Option<&str>) -> Option<(Asked, Beside)> {
+    let signed_in = match signed_in {
+        Some(said) => work::signed_in(said, grants::now_ms().ok()?)?,
+        None => None,
+    };
+    let beside = Beside {
+        takes_turns,
+        signed_in,
+    };
+    Some((Asked::of(body)?, beside))
+}
+
+pub fn with(mut answer: Answer, told: impl IntoIterator<Item = Told>) -> Result<Answer, Failed> {
     for (name, value) in told {
         let value = HeaderValue::from_str(&value).map_err(|_| rows::unread())?;
         answer.headers.push((HeaderName::from_static(name), value));
     }
     Ok(answer)
-}
-
-/// A sign that the extension is there. It learns whether its connection works, and when its access no longer lasts
-/// as long as work would.
-async fn stands(
-    held: &mut Held,
-    connection: &str,
-    pairing: &str,
-    policy: &Served,
-    until: i64,
-) -> Result<Vec<Told>, Refusal> {
-    seen(&mut held.db, connection, pairing, policy, &now()).await?;
-    let state = match held.standing.is_active() {
-        true => "active",
-        false => "inactive",
-    };
-    let mut told = vec![("x-channel-connection-state", state.to_owned())];
-    // An open connection that does not work is paused.
-    if held.standing.is_active() && until - SPARE_MS <= grants::now_ms()? + policy.lease_ms {
-        let lease = policy.lease_ms.to_string();
-        told.push(("x-channel-required-lease-ms", lease));
-    }
-    Ok(told)
 }
 
 /// Its turn to send something to TCGplayer, which one pairing of a connection has at a time.
@@ -381,7 +403,7 @@ async fn takes(
 }
 
 /// `recordConnectorHeartbeat`
-async fn seen(
+pub async fn seen(
     db: &mut Session,
     connection: &str,
     pairing: &str,
@@ -427,12 +449,11 @@ mod tests {
     }
 
     #[test]
-    fn a_claim_that_may_take_work_is_left() {
-        assert_eq!(asked(&json!({})), Some(Asked::Nothing));
+    fn what_is_no_claim_is_left() {
+        let nothing = Some(Asked::Claim(Claim::default()));
+        assert_eq!(asked(&json!({})), nothing);
         for body in [
-            json!({ "maxOperations": 0 }),
-            json!({ "capabilities": [] }),
-            json!({ "history": "required" }),
+            json!({ "capabilities": ["tcgplayer-order-pull"] }),
             json!([]),
             json!(null),
             json!("{}"),

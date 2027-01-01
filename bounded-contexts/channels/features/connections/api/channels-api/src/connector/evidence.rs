@@ -4,6 +4,7 @@
 //! can tell the seller of.
 
 mod batch;
+pub mod due;
 #[cfg(test)]
 mod tests;
 

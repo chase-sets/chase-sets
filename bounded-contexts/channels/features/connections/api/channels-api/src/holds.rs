@@ -466,6 +466,24 @@ pub async fn keeping(db: &Pool, account: &str, id: Option<&str>) -> Result<Vec<H
     in_order(&found, &stopped, raises(db, account, id).await?)
 }
 
+/// `readStagedHolds`: the first thing that stops changes of a connection, with how many listings it stops.
+pub async fn first(db: &Pool, account: &str, connection: &str) -> Result<Option<String>, Failed> {
+    let codes = REASONS
+        .each_ref()
+        .map(|reason| format!("staged-{}", reason.code));
+    let codes: Vec<&str> = codes.iter().map(String::as_str).collect();
+    let of = [
+        Bind::Text(account),
+        Bind::Text(connection),
+        Bind::Texts(&codes),
+    ];
+    let found = rows::all(db, STAGED, &of).await?;
+    let holds = in_order(&found, &[], Vec::new())?;
+    Ok(holds
+        .first()
+        .map(|hold| format!("{}:{}", hold.reason, hold.listings)))
+}
+
 /// What the seller has to clear, then what keeps quantities from going up and stops nothing else, then the rest.
 fn in_order(found: &[Row], stopped: &[Row], raises: Vec<Hold>) -> Result<Vec<Hold>, Failed> {
     let mut holds = Vec::new();

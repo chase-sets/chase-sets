@@ -56,9 +56,10 @@ const ROWS: &str = "SELECT external_key,condition_text,total_quantity,pending_qu
     WHERE snapshot_id=$1 AND external_key=ANY($2::text[]) ORDER BY row_number";
 pub const SEQUENCE: &str = "SELECT coalesce(max(sequence),0)+1 AS next_sequence FROM channel_sync_runs WHERE connection_id=$1";
 /// Whether the seller is still switching over to Inventory.
-pub const CUTOVER: &str = "SELECT status FROM inventory_switch_cutover_baselines WHERE account_id=$1";
+pub const CUTOVER: &str =
+    "SELECT status FROM inventory_switch_cutover_baselines WHERE account_id=$1";
 /// How many changes wait, as far as one run takes them.
-const WAITING: &str = "SELECT count(*) AS waiting FROM (SELECT 1 FROM channel_outbound_operations \
+pub const WAITING: &str = "SELECT count(*) AS waiting FROM (SELECT 1 FROM channel_outbound_operations \
     WHERE connection_id=$1 AND status='pending' LIMIT $2::bigint) AS waiting";
 /// The documents in force at a time, whose bounds are as exact as a JavaScript date.
 pub const POLICIES: &str = "SELECT DISTINCT ON (policy_key) policy_key,value,document_id,effective_from,effective_until \

@@ -3,6 +3,7 @@
 //! the orders' numbers, one order, or why there is none. An order is kept as it was read, and [`sale`] makes of it
 //! what it sold and what is to be packed.
 
+pub mod due;
 mod sale;
 #[cfg(test)]
 mod tests;
