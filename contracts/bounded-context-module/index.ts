@@ -50,13 +50,6 @@ export type WorkerRunner<TProjectionStatus = never> = Readonly<{
    * so exactly-once and the idle-lease yield stay intact.
    */
   refreshPriority?: () => Promise<void>;
-  /**
-   * Asks cheaply whether a run would find work. A loop asks once a poll while the runner is idle,
-   * and on a yes starts it ahead of the round, at most once between two of its own turns. So a
-   * yes that a run cannot act on takes no turns away from the others, and a no, a slow answer or
-   * a failure only leaves the runner to its own turn.
-   */
-  hasWork?: () => Promise<boolean>;
   projectionStatusSnapshot?: () => TProjectionStatus;
   /**
    * See BcProjectionGroupDeclaration.independentSources. A pass that ends because an event
@@ -68,7 +61,7 @@ export type WorkerRunner<TProjectionStatus = never> = Readonly<{
 export type ScheduledJobDeclaration = Readonly<{
   id: string;
   runnerExport: string;
-  group: "jobs" | "inventory-jobs" | "dispatch" | "scheduled";
+  group: "jobs" | "inventory-jobs" | "outbound-jobs" | "dispatch" | "scheduled";
   order: number;
   runtimeProfiles: readonly ("landing" | "proof" | "public")[];
   schedule: Readonly<
@@ -101,7 +94,7 @@ export function normalizeScheduledJobs(
       !Number.isFinite(job.order) ||
       typeof job.lockScope !== "string" ||
       !job.lockScope.trim() ||
-      !["jobs", "inventory-jobs", "dispatch", "scheduled"].includes(job.group) ||
+      !["jobs", "inventory-jobs", "outbound-jobs", "dispatch", "scheduled"].includes(job.group) ||
       !Array.isArray(job.runtimeProfiles) ||
       !job.runtimeProfiles.length ||
       job.runtimeProfiles.some((profile) => !["landing", "proof", "public"].includes(profile))

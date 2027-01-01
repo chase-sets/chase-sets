@@ -434,9 +434,9 @@ function getPoolSettingEnv(name: string) {
   throw new Error(`${name} must be a whole number from 1 to ${POOL_SETTING_MAX}.`);
 }
 
-export function loadPoolConfig(): PlatformPoolConfig {
+export function loadPoolConfig(defaultMax = 10): PlatformPoolConfig {
   return {
-    max: getPoolSettingEnv("DATABASE_POOL_MAX") ?? 10,
+    max: getPoolSettingEnv("DATABASE_POOL_MAX") ?? defaultMax,
     idleTimeoutMillis: getPoolSettingEnv("DATABASE_POOL_IDLE_TIMEOUT_MS") ?? 30_000,
     idleInTransactionSessionTimeoutMillis: getPoolSettingEnv("DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS"),
     connectionTimeoutMillis: getPoolSettingEnv("DATABASE_POOL_CONNECTION_TIMEOUT_MS") ?? 5_000,

@@ -84,7 +84,19 @@ describe("reported-content-attention-source", () => {
     });
     expect((await (await appFor(load, false).request("/")).json()).items).toEqual([]);
     expect(load).not.toHaveBeenCalled();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const queue = await (await appFor(load).request("/")).json();
+    expect(warn.mock.calls).toEqual([
+      [
+        "[platform-operations] a source of the operations attention queue could not be read",
+        {
+          type: "operations_attention.source_unavailable",
+          source: "reported-content-response",
+          error: "PRIVATE_REPORTER_TEXT",
+        },
+      ],
+    ]);
+    warn.mockRestore();
     expect(queue.items[0].id).toBe("reported-content-response:incomplete");
     expect(JSON.stringify(queue)).not.toContain("PRIVATE");
     const disposed = await (

@@ -2,6 +2,7 @@
 //! have to wait for, and the handlers behind them. It names no web framework, so a context's routes
 //! can be tested without one. README.md says what a request has passed when a handler runs.
 
+pub mod agent_tools;
 mod applied;
 pub mod coerce;
 mod commits;
@@ -49,7 +50,14 @@ use chase_sets_projection_runner::{
 };
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
-use std::{collections::HashMap, fmt, future::Future, pin::Pin, sync::Arc};
+use std::{
+    any::{Any, TypeId},
+    collections::HashMap,
+    fmt,
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 /// Who may call a route. Settled before a read waits and before a body is read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -66,21 +74,21 @@ pub enum Access {
     Permission(&'static str),
     /// A signed-in caller whose current permissions include at least one of these.
     AnyOf(&'static [&'static str]),
+    /// A signed-in caller whose current permissions include every one of these.
+    AllOf(&'static [&'static str]),
 }
 
 impl Access {
     /// Whether it lets this caller through.
     pub fn is_for(&self, caller: Option<&Caller>) -> bool {
-        let needed = match self {
-            Self::Open | Self::Optional => return true,
-            Self::SignedIn => &[],
-            Self::Permission(permission) => std::slice::from_ref(permission),
-            Self::AnyOf(permissions) => *permissions,
+        let may = |caller: &Caller| match self {
+            Self::Open | Self::Optional | Self::SignedIn => true,
+            Self::Permission(permission) => caller.may(permission),
+            Self::AnyOf(permissions) => permissions.iter().any(|one| caller.may(one)),
+            Self::AllOf(permissions) => permissions.iter().all(|one| caller.may(one)),
         };
-        caller.is_some_and(|caller| {
-            let may = needed.is_empty() || needed.iter().any(|permission| caller.may(permission));
-            !caller.account_id.is_empty() && may
-        })
+        matches!(self, Self::Open | Self::Optional)
+            || caller.is_some_and(|caller| !caller.account_id.is_empty() && may(caller))
     }
 }
 
@@ -183,6 +191,7 @@ pub struct Setting {
 pub struct Hosted {
     databases: HashMap<&'static str, Pool>,
     settings: HashMap<&'static str, String>,
+    shared: Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
     pub limits: Arc<Limits>,
 }
 
@@ -195,8 +204,20 @@ impl Hosted {
         Self {
             databases,
             settings,
+            shared: Mutex::default(),
             limits,
         }
+    }
+
+    /// The one `T` of this host, for handlers of several contexts that have to count or keep something
+    /// together. The first to ask makes it, and may not ask for another meanwhile.
+    pub fn shared<T: Any + Send + Sync>(&self, make: impl FnOnce() -> T) -> Arc<T> {
+        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let one = shared
+            .entry(TypeId::of::<T>())
+            .or_insert_with(|| Arc::new(make()))
+            .clone();
+        one.downcast().expect("it is kept under its own type")
     }
 
     /// What the environment says for a [`Setting`], trimmed. None when it is unset or empty.
@@ -301,8 +322,22 @@ pub struct Acting {
     pub grant_id: Option<String>,
     /// When that session began: `authenticatedAt`. A route that wants a recent sign-in refuses who has none.
     pub signed_in_at: Option<String>,
-    /// What an agent was granted, as the grant says it. None for a person.
-    pub scopes: Option<Vec<String>>,
+    /// What an agent was granted. None for a person.
+    pub scopes: Option<Scopes>,
+}
+
+/// What an agent's grant has of what the member it acts for may do.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Scopes {
+    pub granted: Vec<&'static str>,
+    /// `rolePermissions`: what the member may, whether a scope covers it or not.
+    pub of_role: Vec<&'static str>,
+}
+
+impl Scopes {
+    pub fn has(&self, scope: &str) -> bool {
+        self.granted.contains(&scope)
+    }
 }
 
 impl Acting {
@@ -844,6 +879,28 @@ mod tests {
     }
 
     #[test]
+    fn a_route_may_ask_for_every_permission_it_names() {
+        let both = Rule {
+            access: Access::AllOf(&["orders.view", "accounts.view"]),
+            ..RULE
+        };
+        let status = |permissions: &[&'static str]| {
+            both.refuse(Some(&caller("acc_1", permissions)))
+                .map(|answer| answer.status)
+        };
+        assert_eq!(status(&["accounts.view", "a", "orders.view"]), None);
+        assert_eq!(status(&["orders.view"]), Some(StatusCode::FORBIDDEN));
+        assert_eq!(status(&[]), Some(StatusCode::FORBIDDEN));
+        let nobody = both.refuse(None).map(|answer| answer.status);
+        assert_eq!(nobody, Some(StatusCode::UNAUTHORIZED));
+        assert!(
+            !both
+                .access
+                .is_for(Some(&caller("", &["orders.view", "accounts.view"])))
+        );
+    }
+
+    #[test]
     fn a_route_that_refuses_for_itself_turns_nobody_away() {
         let known = Rule {
             access: Access::Optional,
@@ -876,6 +933,22 @@ mod tests {
             assert_eq!(Asked::Multipart.by(None, &headers), is_form, "{kind}");
         }
         assert!(!is(Asked::Multipart, None));
+    }
+
+    #[test]
+    fn a_host_has_one_of_each_shared_type() {
+        let limits = chase_sets_event_store::Limits {
+            connections: 1,
+            idle: std::time::Duration::ZERO,
+            wait: std::time::Duration::ZERO,
+            idle_transaction: None,
+        };
+        let db = Pool::new("postgresql://nobody@localhost:1/none", limits);
+        let limits = Arc::new(Limits::new(db));
+        let hosted = Hosted::new(HashMap::new(), HashMap::new(), limits);
+        let number = hosted.shared(|| 1_u8);
+        assert!(Arc::ptr_eq(&number, &hosted.shared(|| 2_u8)));
+        assert_eq!((*number, *hosted.shared(|| 3_u16)), (1, 3));
     }
 
     #[test]

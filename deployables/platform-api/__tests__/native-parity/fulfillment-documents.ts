@@ -118,9 +118,9 @@ const expects = (bench: Bench, name: string, is: unknown, right: unknown) => {
 
 const real = { status: "effect-applied" };
 const test = { ...real, provider_mode: "test" };
-type Bought = Omit<Box, "orders">;
+export type Bought = Omit<Box, "orders">;
 /** A batch with a package for each of these, whose orders are named by it. */
-async function batch(bench: Bench, name: string, boxes: Readonly<Record<string, Bought>>, as?: Data) {
+export async function batch(bench: Bench, name: string, boxes: Readonly<Record<string, Bought>>, as?: Data) {
   for (const box of Object.keys(boxes)) await sold(bench, `${name}: ${box}`);
   await confirmed(bench, name, {
     as,
@@ -690,9 +690,14 @@ export async function withoutAccount(bench: Bench) {
 }
 
 /** Slips store nothing, and no address or number is in what the hosts tell others. */
-export async function stored({ compare, databases, hosts, carriers, fixture }: Bench) {
+export async function stored(
+  { compare, databases, hosts, carriers, fixture }: Bench,
+  at = path,
+  { hidden }: Readonly<{ hidden?: readonly string[] }> = {},
+) {
   for (const [name, key, row] of [
-    [table, "record_id", "to_jsonb(row)"],
+    // Only slips look at a correction.
+    ...(hidden ? [] : [[table, "record_id", "to_jsonb(row)"] as const]),
     // How long a claim holds that nobody needs any more is each side's own.
     [
       "fulfillment_postage_label_operations",
@@ -711,7 +716,7 @@ export async function stored({ compare, databases, hosts, carriers, fixture }: B
   }
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
-    ["what was exported", hosts.exported(), `/api/marketplace${path}`],
+    ["what was exported", hosts.exported(), `/api/marketplace${at}`],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
     for (const [n, secret] of [
@@ -722,6 +727,7 @@ export async function stored({ compare, databases, hosts, carriers, fixture }: B
       "Main St",
       "512 555",
       "9400 ",
+      ...(hidden ?? []),
     ].entries())
       compare.note(name, text.includes(secret) ? `hold secret ${n}` : null);
   }

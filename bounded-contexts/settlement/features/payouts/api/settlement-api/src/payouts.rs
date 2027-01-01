@@ -7,7 +7,7 @@ use crate::{
     seller, wallet,
 };
 use chase_sets_api_mounts::{Failed, Page, money};
-use chase_sets_event_store::{DbError, Row, Session, Type, column, now};
+use chase_sets_event_store::{DbError, Pool, Row, Session, Type, column, now};
 use chase_sets_projection_runner::{js, time};
 use chase_sets_settlement_payout_policy_windows::Policy;
 use serde_json::{Value, json};
@@ -161,13 +161,8 @@ pub async fn all(
         .await?;
     let items: Vec<_> = objects(&rows)?.into_iter().map(seller::payout).collect();
 
-    let open_total = count(db, OPEN_COUNT, &[(&account, Type::TEXT)]).await?;
-    let one_more = MOST as i64 + 1;
-    let rows = db
-        .query(OPEN, &[(&account, Type::TEXT), (&one_more, Type::INT8)])
-        .await?;
-    let open: Vec<_> = rows.iter().map(Open::of).collect::<Result<_, _>>()?;
-    let is_complete = open_total < one_more && open.len() <= MOST;
+    let (open, open_total) = opened(db, account).await?;
+    let is_complete = is_complete(&open, open_total);
 
     let wallet = wallet::read(db, account).await?;
     let readiness = crate::readiness::read(db, account).await?;
@@ -198,6 +193,35 @@ pub async fn all(
             now,
         )?,
     }))
+}
+
+/// `listPayoutSummaryRows`: the open ones, one more than are told of, and how many there are.
+async fn opened(db: &mut Session, account: &str) -> Result<(Vec<Open>, i64), DbError> {
+    let total = count(db, OPEN_COUNT, &[(&account, Type::TEXT)]).await?;
+    let one_more = MOST as i64 + 1;
+    let rows = db
+        .query(OPEN, &[(&account, Type::TEXT), (&one_more, Type::INT8)])
+        .await?;
+    let open: Vec<_> = rows.iter().map(Open::of).collect::<Result<_, _>>()?;
+    Ok((open, total))
+}
+
+fn is_complete(open: &[Open], total: i64) -> bool {
+    total <= MOST as i64 && open.len() <= MOST
+}
+
+/// What the seller's attention queue shows of an account's payouts: `blocked_payouts` of the page, the one
+/// changed last first. None when there are too many to tell.
+pub async fn blocked_at(
+    pool: &Pool,
+    account: &str,
+    now: i64,
+) -> Result<Option<Vec<Value>>, Failed> {
+    let (open, total) = opened(&mut pool.session().await?, account).await?;
+    if is_complete(&open, total) {
+        return Ok(Some(blocked(&open, now)?));
+    }
+    Ok(None)
 }
 
 /// What an account may be paid out of. Amounts are in cents.

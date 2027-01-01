@@ -64,7 +64,7 @@
         "laneCount": "channelsOutboundOperationLaneCount"
       },
       "runnerExport": "createChannelsOutboundRunners",
-      "group": "jobs",
+      "group": "outbound-jobs",
       "order": 60,
       "runtimeProfiles": [
         "proof",
