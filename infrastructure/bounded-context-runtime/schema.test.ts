@@ -368,13 +368,17 @@ describe("bounded context runtime schema", () => {
     expect(queryLog.filter((entry) => entry.sql.includes("UPDATE event_store_events")).length).toBe(1);
     expect(
       queryLog.filter((entry) => entry.sql.includes("CREATE INDEX CONCURRENTLY IF NOT EXISTS event_store_events_")),
-    ).toHaveLength(6);
+    ).toHaveLength(2);
     expect(
       queryLog.map((entry) => entry.sql).filter((sql) => sql.startsWith("DROP INDEX CONCURRENTLY IF EXISTS")),
     ).toEqual([
       "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_stream_idx;",
       "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_global_idx;",
       "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_type_idx;",
+      "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_tenant_global_idx;",
+      "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_tenant_type_global_idx;",
+      "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_context_category_type_global_idx;",
+      "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_context_category_global_idx;",
     ]);
     for (const table of [
       "event_store_events",
@@ -416,6 +420,7 @@ describe("bounded context runtime schema", () => {
         "20261228_event_store_table_upgrades",
         "20261228_event_store_redundant_indexes",
         "20261230_end_abandoned_statements",
+        "20270101_event_store_unneeded_indexes",
         "20260703_example_pages_concurrent_indexes",
       ]),
     );

@@ -77,7 +77,8 @@ deploys.
   smaller route topic sets, more API capacity, or narrower projections.
 - Use `/internal/realtime/status` from trusted internal networks to inspect active
   streams, configured topic families, route tuning, retention, wake-signal status,
-  and per-context outbox heads during incidents.
+  and per-context outbox heads during incidents. Where the native host holds the
+  streams, it tells the active streams, topics and outbox heads only.
 - During frequent deployments, watch `process_draining`,
   `too_many_realtime_streams`, and reconnect rates. A brief 429 window can occur
   after forced process exit while stream limiter TTLs expire; clients should retry
