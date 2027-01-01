@@ -460,6 +460,60 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
     ]);
   });
 
+  it("reads an item whose measures are all JSON null as unmeasured, where the product rows called it measured", async () => {
+    // Nothing writes a JSON null: a Product's measure is an object, or the Product has none and the column is SQL
+    // null. Here alone the two forms part ways, so the comparison that gates the release refuses a database that
+    // holds a JSON null or a measure that is no object, in either table.
+    const nulls = [
+      product("ci_none", { [dimensions.condition]: "opt_nm" }),
+      product("ci_none", { [dimensions.condition]: "opt_lp" }),
+    ];
+    for (const one of nulls)
+      await pool.query(
+        `INSERT INTO catalog_resolved_product_measures (product_id, catalog_item_id, selected_options, measure_snapshot)
+         VALUES ($1, 'ci_none', $2::jsonb, 'null'::jsonb)`,
+        [idOf(one), JSON.stringify(one.selectedOptions)],
+      );
+    await pool.query(
+      `INSERT INTO catalog_item_product_measures (catalog_item_id, measures, products)
+       VALUES ('ci_none', '[null]'::jsonb, $1::jsonb)`,
+      [JSON.stringify(Object.fromEntries(nulls.map((one) => [idOf(one), [0, one.selectedOptions]])))],
+    );
+    const { db } = compared(pool, true);
+    const ids = nulls.map(idOf).sort();
+    const unmeasuredNow = async () => {
+      const found: string[] = [];
+      await prepareRepresentativeCatalogUsageCandidates({
+        db,
+        productMeasures: { resolveCatalogItemMeasures: async (item) => void found.push(item) },
+      });
+      return found;
+    };
+
+    // By its id each Product is there without a measure, in both forms.
+    const none = ids.map((product_id) => ({ product_id, measure_snapshot: null }));
+    const byProduct = (rows: readonly { product_id: string }[]) =>
+      [...rows].sort((left, right) => (left.product_id < right.product_id ? -1 : 1));
+    expect(byProduct(await listResolvedProductMeasuresByProductIds(db, ids))).toEqual(none);
+    expect(byProduct((await pool.query(before.measuresByProduct, [ids])).rows)).toEqual(none);
+
+    // The item rows: no measure, so the item is unmeasured and the seed resolves its measures again.
+    expect(await loadRepresentativeCatalogUsageCandidatesByIds(db, ["ci_none"])).toEqual([]);
+    expect(await unmeasuredNow()).toEqual(["ci_emptied", "ci_none"]);
+
+    // The product rows: a measured item whose measures are two nulls.
+    const then = await pool.query(
+      before.measuredItems(
+        "\n       AND item.catalog_item_id = ANY($1::text[])",
+        "ORDER BY array_position($1::text[], item.catalog_item_id)",
+      ),
+      [["ci_none"]],
+    );
+    expect(then.rows.map((row) => [row.catalog_item_id, row.product_measure_snapshots])).toEqual([
+      ["ci_none", [null, null]],
+    ]);
+    expect((await pool.query(before.unmeasuredItems, [50])).rows).toEqual([{ catalog_item_id: "ci_emptied" }]);
+  });
   it("picks a Product of an item, and a channel's SKU of it, as the product rows do", async () => {
     const { db, statements } = compared(pool);
     const asked = everyProduct.flatMap((one, place) => [
@@ -516,6 +570,11 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
   it("lists the measured items, with each Product's measure in the order of the Product ids", async () => {
     const { db, statements } = compared(pool);
     const listed = await loadRepresentativeCatalogUsageCandidates(db, { limit: 50 });
+    // Fewer than there are: the newest measured items, and past a draft and an emptied row to the fifth.
+    for (const limit of [1, 4, 5])
+      expect(
+        (await loadRepresentativeCatalogUsageCandidates(db, { limit })).map(({ catalogItemId }) => catalogItemId),
+      ).toEqual(["ci_card", "ci_plain", "ci_sealed", "ci_twice", "ci_kept"].slice(0, limit));
     const byId = await loadRepresentativeCatalogUsageCandidatesByIds(db, [
       "ci_twice",
       "ci_none",
@@ -530,6 +589,9 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
       productMeasures: { resolveCatalogItemMeasures: async (item) => void unmeasured.push(item) },
     });
     expect(statements.map(({ read }) => read)).toEqual([
+      "measured items",
+      "measured items",
+      "measured items",
       "measured items",
       "measured items by id",
       "unmeasured items",
@@ -551,9 +613,9 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
   });
 
   it("finds an item's row by its key, whatever the number of items", async () => {
-    // Items enough that reading every row costs more than looking one up.
+    // Items enough that reading every row costs more than looking two hundred up.
     await pool.query(
-      `INSERT INTO catalog_items (catalog_item_id, status) SELECT 'ci_many_' || n, 'active' FROM generate_series(1, 4000) AS n`,
+      `INSERT INTO catalog_items (catalog_item_id, status) SELECT 'ci_many_' || n, 'active' FROM generate_series(1, 30000) AS n`,
     );
     await pool.query(
       `INSERT INTO catalog_item_product_measures (catalog_item_id, measures, products)
@@ -563,7 +625,7 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
                         jsonb_build_array(0, jsonb_build_array(jsonb_build_object(
                           'dimensionId', 'dim_condition', 'optionId', 'opt_' || choice))))
                FROM generate_series(1, 40) AS choice)
-       FROM generate_series(1, 4000) AS n`,
+       FROM generate_series(1, 30000) AS n`,
     );
     await pool.query("ANALYZE catalog_item_product_measures, catalog_items, catalog_external_product_references");
 
@@ -580,9 +642,23 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
       db,
       lines.map(({ productId }) => productId),
     );
+    // Two hundred Products of as many items, and two hundred of five items.
+    await listResolvedProductMeasuresByProductIds(
+      db,
+      Array.from({ length: 200 }, (_, place) => `ci_many_${place + 1}::dim_condition:opt_3`),
+    );
+    await listResolvedProductMeasuresByProductIds(
+      db,
+      Array.from(
+        { length: 200 },
+        (_, place) => `ci_many_${3000 + Math.floor(place / 40)}::dim_condition:opt_${1 + (place % 40)}`,
+      ),
+    );
     await readChannelPickProducts(db, lines);
     await loadRepresentativeCatalogUsageCandidatesByIds(db, ["ci_card", "ci_many_9"]);
     expect(statements.map(({ read }) => read)).toEqual([
+      "measures by product",
+      "measures by product",
       "measures by product",
       "measures by product",
       "pick by SKU",

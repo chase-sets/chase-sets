@@ -472,11 +472,21 @@ const itemProductMeasuresSql = `(
        FROM jsonb_each(kept.products) AS listed
      )`;
 
+/** Whether the Catalog Item `item` has a Product with a measure. */
+const itemHasProductMeasureSql = `EXISTS (
+         SELECT 1
+         FROM catalog_item_product_measures kept
+         CROSS JOIN LATERAL ${itemProductMeasuresSql} measure
+         WHERE kept.catalog_item_id = item.catalog_item_id
+           AND measure.measure_snapshot IS NOT NULL
+       )`;
+
 export async function loadRepresentativeCatalogUsageCandidates(
   db: RepresentativeQueryable,
   options: Readonly<{ limit?: number }> = {},
 ): Promise<readonly CatalogRepresentativeCatalogUsageCandidate[]> {
   const limit = normalizeRepresentativeCatalogCandidateLimit(options.limit);
+  // The items are chosen first, so that only their Products' measures are put together.
   const result = await db.query<CatalogRepresentativeCatalogItemRow>(
     `SELECT
        item.catalog_item_id,
@@ -491,12 +501,25 @@ export async function loadRepresentativeCatalogUsageCandidates(
          '[]'::jsonb
        ) AS product_measure_snapshots,
        item.updated_at
-     FROM catalog_items item
+     FROM (
+       SELECT
+         item.catalog_item_id,
+         item.language_code,
+         item.title,
+         item.subtitle,
+         item.blueprint_id,
+         item.status,
+         item.updated_at
+       FROM catalog_items item
+       WHERE item.status = 'active'
+         AND ${itemHasProductMeasureSql}
+       ORDER BY item.updated_at DESC, item.catalog_item_id ASC
+       LIMIT $1
+     ) item
      JOIN catalog_item_product_measures kept
        ON kept.catalog_item_id = item.catalog_item_id
      JOIN LATERAL ${itemProductMeasuresSql} measure
        ON measure.measure_snapshot IS NOT NULL
-     WHERE item.status = 'active'
      GROUP BY
        item.catalog_item_id,
        item.language_code,
@@ -505,8 +528,7 @@ export async function loadRepresentativeCatalogUsageCandidates(
        item.blueprint_id,
        item.status,
        item.updated_at
-     ORDER BY item.updated_at DESC, item.catalog_item_id ASC
-     LIMIT $1`,
+     ORDER BY item.updated_at DESC, item.catalog_item_id ASC`,
     [limit],
   );
 
@@ -1282,13 +1304,7 @@ async function loadCurrentRepresentativeCatalogItemIds(
     `SELECT item.catalog_item_id
      FROM catalog_items item
      WHERE item.status = 'active'
-       AND NOT EXISTS (
-         SELECT 1
-         FROM catalog_item_product_measures kept
-         CROSS JOIN LATERAL ${itemProductMeasuresSql} measure
-         WHERE kept.catalog_item_id = item.catalog_item_id
-           AND measure.measure_snapshot IS NOT NULL
-       )
+       AND NOT ${itemHasProductMeasureSql}
      ORDER BY item.updated_at DESC, item.catalog_item_id ASC
      LIMIT $1`,
     [options.limit],
