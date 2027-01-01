@@ -22,8 +22,9 @@ again in the same pass. A second time that finds work left ends the pass.
 2. For each Connection it ends the access of a paired connector in Auth, has Marketplace
    end what it may still write for the Connection, and then disconnects it in one
    transaction. Which cards were added to stock from eBay listings, and which of those
-   were managed here, is noted before that is forgotten. The one that ends the eBay Connections also deletes the seller's eBay setup
-   and clears what its checks found, which names the seller's policies and locations.
+   were managed here, is noted before that is forgotten. The one that ends the eBay
+   Connections also deletes the seller's eBay setup and clears what its checks found,
+   which names the seller's policies and locations.
 3. It deletes the TCGplayer data in statements of at most 5,000 rows, 200 of them for
    one closure.
 
