@@ -50,12 +50,24 @@ struct Choice {
 /// `GET /stock-intake/cards`: the ways to count each active card in, with what is on hand of each.
 pub async fn intake(db: &Pool, account: &str, asked: Option<&str>) -> Result<Answer, Failed> {
     let ids = asked.unwrap_or_default().split(',').map(js::trim);
-    let ids = distinct(ids.filter(|id| !id.is_empty()));
+    let told = ways(db, account, distinct(ids.filter(|id| !id.is_empty()))).await?;
+    Ok(told.map_or_else(
+        |problem| refused(&problem),
+        |cards| Answer::ok(json!({ "cards": cards })),
+    ))
+}
+
+/// `readIntakeCards`, or why there is no telling. Each id is asked about once.
+pub async fn ways(
+    db: &Pool,
+    account: &str,
+    ids: Vec<&str>,
+) -> Result<Result<Vec<Value>, String>, Failed> {
     if ids.len() > MOST {
-        return Ok(refused(TOO_MANY));
+        return Ok(Err(TOO_MANY.into()));
     }
     if ids.is_empty() {
-        return Ok(Answer::ok(json!({ "cards": [] })));
+        return Ok(Ok(Vec::new()));
     }
     let known = rows::all(db, CARDS, &[Bind::Texts(&ids)]).await?;
     let known = keyed(known, "catalog_item_id")?;
@@ -70,7 +82,7 @@ pub async fn intake(db: &Pool, account: &str, asked: Option<&str>) -> Result<Ans
         let ways = selection::ways(schema).unwrap_or_default();
         match choices(id, schema, ways).map_err(|_| rows::unread())? {
             Ok(choices) => cards.push((id, choices)),
-            Err(problem) => return Ok(refused(&problem)),
+            Err(problem) => return Ok(Err(problem)),
         }
     }
     let products = cards.iter().flat_map(|(_, choices)| choices);
@@ -91,7 +103,7 @@ pub async fn intake(db: &Pool, account: &str, asked: Option<&str>) -> Result<Ans
         });
         json!({ "catalogItemId": id, "choices": choices.collect::<Vec<_>>() })
     });
-    Ok(Answer::ok(json!({ "cards": cards.collect::<Vec<_>>() })))
+    Ok(Ok(cards.collect()))
 }
 
 type Choices = Result<Vec<Choice>, String>;

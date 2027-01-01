@@ -48,7 +48,7 @@ const HEALTH: &str = "/api/marketplace/account/pricing-health";
 const COMPUTE: &str = "/api/marketplace/account/pricing-health/{policyId}/compute";
 const COMPARE: &str = "/api/marketplace/account/pricing-health/{policyId}/compare";
 const APPLY_GOAL: &str = "/api/marketplace/account/pricing-health/{policyId}/apply-goal";
-const RECOMMENDATIONS: &str = "/api/marketplace/account/recommendations";
+pub(crate) const RECOMMENDATIONS: &str = "/api/marketplace/account/recommendations";
 const RECOMMENDATION: &str = "/api/marketplace/account/recommendations/{id}";
 const RECOMMENDATION_JOB: &str = "/api/marketplace/account/recommendation-jobs/{jobId}";
 const RECOMMENDATION_EVENTS: &str = "/api/marketplace/account/recommendation-jobs/{jobId}/events";
@@ -205,7 +205,10 @@ pub static CONTEXT: Context = Context {
             "pricing-seller-market-evidence-projection": "channels" "v1", "identity" "v1";
         },
     },
-    reads: &[CATALOG, MARKETPLACE, TERMS],
+    // The last only for the waits, which look there for the events of a change that Pricing handles. The other
+    // sources they look into are opened for the contexts that staging and previews answer beside this one, and
+    // `tests/environments.rs` of the host fails where one is not.
+    reads: &[CATALOG, MARKETPLACE, TERMS, "authenticity"],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };

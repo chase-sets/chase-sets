@@ -2,6 +2,7 @@
 //! native host. README.md lists them, those left to the TypeScript, and the database access they need.
 
 mod activity;
+pub mod agents;
 mod attention;
 mod authored;
 mod authoring;
@@ -36,6 +37,7 @@ mod suggestion;
 mod upload;
 mod writer;
 
+pub use attention::summary_at as repricing_attention;
 pub use routes::CONTEXT;
 
 use chase_sets_api_mounts::{Answer, Failed, rows};

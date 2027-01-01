@@ -4,7 +4,7 @@ import type { PublicPolicyPublicationRecord, PublicTermsOfServicePublicationMeta
 
 export const publicTermsOfServicePublicationRecord = {
   policyKey: "terms-of-service",
-  version: "v2",
+  version: "v3",
   locale: "en",
   href: "/terms",
   publicationStatus: "approved-not-in-effect",
@@ -13,13 +13,13 @@ export const publicTermsOfServicePublicationRecord = {
   ownerApprovalReference: "todd-ruling-4388-6115402920",
   rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
   launchRequired: true,
-  contentFingerprint: "sha256:caf90b89d780b295d7a9933ee6eba681c9c841db817a787e470f02b04a753323",
+  contentFingerprint: "sha256:5e5fb686850512093e7955175b6ff7593ac61f198a1e058d72cc8dc9913144f0",
   consentActivatable: false,
 } as const satisfies PublicPolicyPublicationRecord<"terms-of-service">;
 
 export const publicTermsOfServicePublicationMetadata = {
   policyKey: "terms-of-service",
-  version: "v2",
+  version: "v3",
   locale: "en",
   href: "/terms",
   publicationStatus: "approved-not-in-effect",

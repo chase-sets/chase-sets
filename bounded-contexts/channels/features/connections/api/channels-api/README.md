@@ -69,6 +69,17 @@ it does not. Whoever may not connect a channel is told of none either way.
 A read the TypeScript gains fails that test until it is added here or there. The connector's own routes and
 what channels send have prefixes of their own and stay with the TypeScript API.
 
+The [seller desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README.md) of
+Marketplace asks `attention.rs` for all connections of an account that wait for something, with the
+answer that the route of one connection gives.
+
+## What agents read
+
+At `/mcp`, `agents.rs` answers `channels.get-sale-earnings` with what `GET /api/channels/sale-earnings` finds, and says
+whose it is. The [host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who
+may call it, and answers it only while that route is native. It needs `orders.view`, `inventory.view` and `payouts.view`.
+The route also needs `channels.view`, for which there is no scope an agent could be granted; the tool does not ask for it.
+
 ## Who may read and change what
 
 1. Every read needs `channels.view` and tells only of the session's account. Another account's connection

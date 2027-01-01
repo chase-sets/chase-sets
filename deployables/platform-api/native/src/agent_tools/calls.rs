@@ -28,8 +28,16 @@ use std::{collections::HashMap, sync::Arc};
 /// What the contexts offer.
 pub const OFFERED: &[&Tools] = &[
     &agents::TOOLS,
+    &chase_sets_channels_api::agents::TOOLS,
     &chase_sets_checkout_api::agents::TOOLS,
+    &chase_sets_fulfillment_api::agents::TOOLS,
     &chase_sets_identity_api::agents::TOOLS,
+    &chase_sets_inventory_api::agents::TOOLS,
+    &chase_sets_marketplace_api::agents::TOOLS,
+    &chase_sets_ordering_api::agent_reads::TOOLS,
+    &chase_sets_platform_control_api::agents::TOOLS,
+    &chase_sets_platform_operations_api::agents::TOOLS,
+    &chase_sets_pricing_api::agents::TOOLS,
 ];
 
 /// What is said of arguments that do not fit, before each thing that does not.
@@ -72,7 +80,8 @@ impl Here {
     }
 
     fn answers(&self, tool: &Tool) -> bool {
-        self.routes.contains(&tool.same_as)
+        let mut reads = tool.reads_too.iter().map(|path| (Method::GET, *path));
+        self.routes.contains(&tool.same_as) && reads.all(|route| self.routes.contains(&route))
     }
 }
 
@@ -525,7 +534,7 @@ mod tests {
         super::catalog::{Boundary, Catalog},
         *,
     };
-    use chase_sets_api_mounts::{Access, Acting, Answers, Context, Limits};
+    use chase_sets_api_mounts::{Access, Acting, Answers, Context, Limits, Rule};
     use std::time::Duration;
 
     #[tokio::test]
@@ -711,11 +720,27 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 3] = [
+        const COMPARED: [&str; 11] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
+            include_str!("../../../__tests__/native-parity/agent-channels.ts"),
+            include_str!("../../../__tests__/native-parity/agent-economics.ts"),
+            include_str!("../../../__tests__/native-parity/agent-fulfillment.ts"),
             include_str!("../../../__tests__/native-parity/agent-identity.ts"),
+            include_str!("../../../__tests__/native-parity/agent-inventory.ts"),
+            include_str!("../../../__tests__/native-parity/agent-marketplace.ts"),
+            include_str!("../../../__tests__/native-parity/agent-ordering.ts"),
+            include_str!("../../../__tests__/native-parity/agent-pricing.ts"),
+            include_str!("../../../__tests__/native-parity/agent-support.ts"),
         ];
+        /// What only asks, by a route that is sent a body to say what about.
+        const ASKS: [&str; 2] = [
+            "inventory.preview-stock-cost",
+            "ordering.preview-postage-policy",
+        ];
+        /// What asks for all that it tells of, as its catalog says, and not for the permission of its route's
+        /// context, which no agent can be granted.
+        const ASKS_OTHERWISE: [&str; 1] = ["channels.get-sale-earnings"];
         let nowhere = std::path::Path::new("nowhere");
         let catalog = Catalog::new(nowhere, Some(&|_| true));
         let mut names = Vec::new();
@@ -732,17 +757,36 @@ mod tests {
                 let offer = catalog.offers().find(|offer| offer.name == tool.name);
                 let offer = offer.unwrap_or_else(|| panic!("{} is not let in", tool.name));
                 let asked = &offer.boundary;
-                let is_read = method == Method::GET && !answers.stores(rule);
+                let is_get = method == Method::GET;
+                assert!(!(is_get && ASKS.contains(&tool.name)), "{}", tool.name);
+                let is_read = (is_get && !answers.stores(rule)) || ASKS.contains(&tool.name);
                 assert_eq!(asked.is_read, is_read, "{} stores or does not", tool.name);
                 let asks_one_of =
                     |these: &[&str]| asked.permissions.iter().any(|it| these.contains(&&**it));
-                let is_as_strict = match rule.access {
+                let is_as_strict = |rule: &Rule| match rule.access {
                     Access::Open | Access::Optional => true,
                     Access::SignedIn => asked.scope != Scope::Public,
                     Access::Permission(permission) => asks_one_of(&[permission]),
                     Access::AnyOf(these) => asks_one_of(these),
+                    Access::AllOf(these) => these.iter().all(|it| asks_one_of(&[it])),
                 };
-                assert!(is_as_strict, "{} asks for less than its route", tool.name);
+                assert_ne!(
+                    is_as_strict(rule),
+                    ASKS_OTHERWISE.contains(&tool.name),
+                    "{} asks for less than its route, or for no less",
+                    tool.name
+                );
+                for path in tool.reads_too {
+                    let mut rules = context.mount.rules.iter();
+                    let read = rules.find(|it| it.method == Method::GET && it.path == *path);
+                    let read = read.unwrap_or_else(|| panic!("{path} is no route"));
+                    assert!(!answers.stores(read), "{path} stores");
+                    assert!(
+                        is_as_strict(read),
+                        "{} asks for less than {path}",
+                        tool.name
+                    );
+                }
                 assert!(!names.contains(&tool.name), "{} is there twice", tool.name);
                 names.push(tool.name);
                 let said = match tool.name.split_once('{') {

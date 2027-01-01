@@ -327,7 +327,7 @@ async function seedWallets(db: PgTransactionalPool) {
   for (let n = 41; n <= adjustments.last; n += 1) await insert(db, "settlement_wallet_adjustment_pages", adjustment(n));
 }
 
-async function seedPayouts(db: PgTransactionalPool) {
+export async function seedPayouts(db: PgTransactionalPool) {
   const pay = (n: number, change?: Row) => insert(db, "settlement_payout_pages", payout(n, change));
   const open = { completed_at: null, provider_status: null };
   const unsent = { ...open, status: "requested", sent_at: null, provider_payout_reference: null };

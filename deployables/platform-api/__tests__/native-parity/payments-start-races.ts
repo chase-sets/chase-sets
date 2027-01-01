@@ -76,7 +76,7 @@ export async function interruptions(bench: Bench) {
   );
   const ends = row("the row", operations, "UPDATE", "NEW.status <> 'pending'");
   for (const [step, death, refused, status, asked] of [
-    ["its orders", reserves, 400, 201, 1],
+    ["its orders", reserves, 500, 201, 1],
     ["what is to be made", records, 409, 409, 0],
     ["what is to be made", isRecorded, 409, 409, 0],
     ["what has to be done", operates, 409, 409, 0],

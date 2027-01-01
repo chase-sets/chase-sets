@@ -26,22 +26,23 @@ const ROWS: &str = "discovery.list-google-shopping-feed-rows";
 
 const NOT_FOUND: &str = "Item not found.";
 
-const fn tool(name: &'static str, path: &'static str) -> Tool {
+const fn tool(name: &'static str, path: &'static str, reads_too: &'static [&'static str]) -> Tool {
     Tool {
         name,
         same_as: (Method::GET, path),
+        reads_too,
     }
 }
 
 pub static TOOLS: Tools = Tools {
     context: NAME,
     tools: &[
-        tool(SEARCH, ITEMS),
-        tool(DETAIL, ITEM),
-        tool(FEED, ITEMS),
-        tool(RESOURCE, ITEM),
-        tool(JOB, SYNC_JOB),
-        tool(ROWS, FEED_ROWS),
+        tool(SEARCH, ITEMS, &[]),
+        tool(DETAIL, ITEM, &[]),
+        tool(FEED, ITEMS, &[ITEM]),
+        tool(RESOURCE, ITEM, &[]),
+        tool(JOB, SYNC_JOB, &[]),
+        tool(ROWS, FEED_ROWS, &[]),
     ],
     runs: |hosted| Arc::new(AgentCatalog::new(hosted)),
 };
