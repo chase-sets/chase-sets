@@ -33,7 +33,7 @@ import {
 } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as settlementModule } from "@chase-sets/settlement";
-import { createSettlementChannelLabelFunding } from "@chase-sets/settlement/server";
+import { createSettlementChannelLabelFunding, type PrepaidSpendWaitPort } from "@chase-sets/settlement/server";
 
 const name = "fulfillment_postage_operation_runner_parity";
 const job = "fulfillment.postage-label-void-reconciliation";
@@ -58,6 +58,10 @@ const schemas = [
   "incumbent_control",
   "incumbent_settlement",
 ] as const;
+/** Neither job is about the wait before added money can be spent, so none waits. */
+const noSpendWait: PrepaidSpendWaitPort = {
+  spendableAt: async ({ fundings }) => new Map(fundings.map(({ fundingId, capturedAt }) => [fundingId, capturedAt])),
+};
 /** Whoever moved the wallets before either job ran. */
 const context = {
   tenantId: "tnt_test",
@@ -236,7 +240,7 @@ function side(
   const services = (mode: Mode) =>
     fulfillmentModule.createServices(createProjectionAwarePool(db), {
       postageLabelProvider: createEasyPostPostageLabelProvider({ apiKey: key, apiBaseUrl: easypost.base, mode }),
-      channelLabelFunding: createSettlementChannelLabelFunding(wallets),
+      channelLabelFunding: createSettlementChannelLabelFunding(wallets, noSpendWait),
     }) as FulfillmentServices;
   return { db, control, wallets, services };
 }
@@ -589,7 +593,7 @@ it.skipIf(!config)(
       const pays = async (id: string, ...more: WalletFact[]) => {
         await wallet(id, funds(id), ...more);
         for (const { wallets } of sides) {
-          const funding = createSettlementChannelLabelFunding(wallets);
+          const funding = createSettlementChannelLabelFunding(wallets, noSpendWait);
           const purchase = {
             context,
             sellerAccountId: "acc_" + id,
@@ -696,7 +700,7 @@ it.skipIf(!config)(
           );
           const orderReferences = ["#" + id];
           const hold = { context, sellerAccountId: seller, operationId: "pop_" + id, orderReferences };
-          const funding = createSettlementChannelLabelFunding(wallets);
+          const funding = createSettlementChannelLabelFunding(wallets, noSpendWait);
           const price = { amountCents: 463, currency: "USD" };
           if (of.held !== false) await funding.reserve({ ...hold, ...price });
           if (of.charged)

@@ -12,6 +12,7 @@ import {
   PREPAID_FUNDING_CANDIDATES_PAGE_SIZE,
   type PrepaidFundingCandidatesRequest,
 } from "./prepaid-funding-candidates";
+import { waitingBalanceFields } from "./prepaid-spend-wait";
 import type { WalletServices } from "./runtime";
 
 /** A cursor travels with the revision its first page answered; one without the other is refused. */
@@ -156,7 +157,8 @@ export function createWalletRoutes(services: WalletServices, fundingRefunds?: Wa
 
     const wallet = await services.getWallet(access.actor.accountId);
     // One figure a page can offer for a purchase, so it never adds balances up itself.
-    return c.json({ ...wallet, spendable_balance_amount: await services.getSpendableBalanceAmount(wallet) });
+    const { spendableAmount, waiting } = await services.getWalletSpendable(wallet);
+    return c.json({ ...wallet, spendable_balance_amount: spendableAmount, ...waitingBalanceFields(waiting) });
   });
 
   /** Every lot of added funds the caller's own wallet holds, page by page. See `pagePrepaidFundingCandidates`. */

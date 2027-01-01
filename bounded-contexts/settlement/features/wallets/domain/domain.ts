@@ -20,6 +20,7 @@ import {
   prepaidLotUnreservedAmount,
   prepaidRefundReservationId,
   prepaidSpendableAmount,
+  type PrepaidSpendRule,
   subtractPrepaidPortions,
   sumPrepaidPortions,
   takePrepaidPortions,
@@ -198,9 +199,9 @@ export const initialWalletState: WalletState = {
  * what holds already reserve from available, floored at zero. Money owed (a negative available
  * balance) comes off what prepaid money can buy.
  */
-export function walletSpendableBalanceAmount(state: WalletState): string {
+export function walletSpendableBalanceAmount(state: WalletState, rule?: PrepaidSpendRule): string {
   const spendable = subtractMoney(
-    addMoney(prepaidSpendableAmount(state), state.availableBalanceAmount),
+    addMoney(prepaidSpendableAmount(state, rule), state.availableBalanceAmount),
     state.heldBalanceAmount,
   );
   return compareMoney(spendable, "0.00") > 0 ? spendable : "0.00";
@@ -235,7 +236,8 @@ export type PostLedgerEntryCommand = Readonly<{
    * Marks an available debit as a wallet spend, which uses Prepaid Balance before available balance.
    * While the named hold is active the debit uses exactly what that hold reserved. Otherwise it uses
    * unreserved prepaid money, oldest lot first, and then available balance. A debit larger than
-   * its hold takes the excess the same way.
+   * its hold takes the excess the same way. Money that still waits under `prepaidSpendRule` comes last,
+   * after the available balance no other hold reserves.
    */
   spendHoldId?: string;
   /**
@@ -244,6 +246,8 @@ export type PostLedgerEntryCommand = Readonly<{
    * never uses Prepaid Balance.
    */
   spendFromPrepaid?: boolean;
+  /** When each lot's money can first be spent. It decides a wallet spend and is not recorded. */
+  prepaidSpendRule?: PrepaidSpendRule;
   /**
    * Marks an available credit as the return of an earlier spend. What that spend took from Prepaid
    * Balance goes back to the same lots first, so returned prepaid money never becomes payable.
@@ -287,12 +291,15 @@ export type PlaceSpendHoldCommand = Readonly<{
    * charges the rest elsewhere; a purchase with no other funding must never start part-paid.
    */
   fullAmountOnly?: boolean;
+  /** When each lot's money can first be spent. It decides this hold and is not recorded. */
+  prepaidSpendRule?: PrepaidSpendRule;
 }>;
 
 /**
  * Charges a purchase against the hold placed for it. The hold's release and the debit are one
  * decision, so the money is never spendable in between. The purchase has already happened, so a
- * hold that expired first does not stop the charge: it posts even below zero.
+ * hold that expired first does not stop the charge: it posts even below zero. An active hold decides
+ * where the money comes from, as for `spendHoldId`.
  */
 export type ChargeSpendHoldCommand = Readonly<{
   type: "ChargeSpendHold";
@@ -303,6 +310,8 @@ export type ChargeSpendHoldCommand = Readonly<{
   reason: "channel-label-purchased";
   description: string;
   chargedAt: string;
+  /** When each lot's money can first be spent. It decides what the hold does not cover and is not recorded. */
+  prepaidSpendRule?: PrepaidSpendRule;
 }>;
 
 /**
@@ -781,6 +790,33 @@ type PrepaidSpendSource = Readonly<{
   freshLimit?: string;
 }>;
 
+/** A spend no active hold covers. */
+const FRESH_SPEND: PrepaidSpendSource = { reserved: [], holdId: null, fresh: true };
+
+/**
+ * A spend of `amount` against its active hold: the prepaid money that hold reserved, and the rest of
+ * the hold from available balance. Only what is above the hold is fresh.
+ */
+function heldSpend(state: WalletState, hold: WalletState["spendHolds"][number], amount: string): PrepaidSpendSource {
+  const excess = state.prepaidLots.length === 0 ? "0.00" : subtractMoney(amount, hold.amount);
+  const hasExcess = compareMoney(excess, "0.00") > 0;
+  return {
+    reserved: hold.prepaidPortions ?? [],
+    holdId: hold.holdId,
+    fresh: hasExcess,
+    ...(hasExcess ? { freshLimit: excess } : {}),
+  };
+}
+
+/** Available balance that no hold but the spend's own reserves. */
+function availableForSpend(state: WalletState, ownHoldId: string | null): string {
+  const own = state.spendHolds.find((hold) => hold.holdId === ownHoldId);
+  return addMoney(
+    subtractMoney(state.availableBalanceAmount, state.heldBalanceAmount),
+    own ? (own.availableAmount ?? own.amount) : "0.00",
+  );
+}
+
 /** What a credit that returns an earlier spend gives back to the lots that spend used, prepaid first. */
 function returnedPrepaidPortions(
   state: WalletState,
@@ -829,6 +865,8 @@ function decideLedgerEntryPosting(
       reservedStillHeld: spendSource.holdId !== null,
       fresh: spendSource.fresh,
       ...(spendSource.freshLimit === undefined ? {} : { freshLimit: spendSource.freshLimit }),
+      rule: command.prepaidSpendRule,
+      waitingAfter: availableForSpend(state, spendSource.holdId),
     });
   } else if (movesAvailable && command.direction === "credit" && command.refundOfLedgerEntryId) {
     prepaidPortions = returnedPrepaidPortions(state, command.refundOfLedgerEntryId, ledgerAmount);
@@ -1189,29 +1227,17 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
       return events;
     }
     case "PostLedgerEntry": {
-      const freshSpend: PrepaidSpendSource = { reserved: [], holdId: null, fresh: true };
       const refunded = pendingCreditsRefundedInFull(state, command);
       if (refunded.length > 0) return decideFullRefundPosting(state, command, refunded);
       if (command.spendHoldId === undefined) {
-        return decideLedgerEntryPosting(state, command, command.spendFromPrepaid === true ? freshSpend : null);
+        return decideLedgerEntryPosting(state, command, command.spendFromPrepaid === true ? FRESH_SPEND : null);
       }
       const hold = state.spendHolds.find(
         (candidate) => candidate.holdId === command.spendHoldId && candidate.status === "active",
       );
-      if (!hold) return decideLedgerEntryPosting(state, command, freshSpend);
-      // A debit larger than its hold takes the excess from unreserved prepaid money before available
-      // balance. What the hold itself reserved from available balance stays an available debit.
-      const excess =
-        state.prepaidLots.length === 0
-          ? "0.00"
-          : subtractMoney(normalizeMoneyAmount(command.amount, { fieldName: "Ledger entry amount" }), hold.amount);
-      const hasExcess = compareMoney(excess, "0.00") > 0;
-      return decideLedgerEntryPosting(state, command, {
-        reserved: hold.prepaidPortions ?? [],
-        holdId: hold.holdId,
-        fresh: hasExcess,
-        ...(hasExcess ? { freshLimit: excess } : {}),
-      });
+      if (!hold) return decideLedgerEntryPosting(state, command, FRESH_SPEND);
+      const amount = normalizeMoneyAmount(command.amount, { fieldName: "Ledger entry amount" });
+      return decideLedgerEntryPosting(state, command, heldSpend(state, hold, amount));
     }
     case "MarkLedgerEntryAvailable": {
       assert(state.accountId !== null, "Wallet must be opened first.");
@@ -1300,7 +1326,7 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
       // append race re-loads, sees the winner's hold here, and is capped to the
       // balance still unheld. This -- not the read model -- is what closes the
       // double-spend race.
-      const heldAmount = minMoney(requestedAmount, walletSpendableBalanceAmount(state));
+      const heldAmount = minMoney(requestedAmount, walletSpendableBalanceAmount(state, command.prepaidSpendRule));
       if (compareMoney(heldAmount, "0.00") <= 0) {
         return [];
       }
@@ -1312,6 +1338,7 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
         reserved: [],
         reservedStillHeld: false,
         fresh: true,
+        rule: command.prepaidSpendRule,
       });
       return [
         {
@@ -1347,9 +1374,9 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
         );
         return [];
       }
-      const reserved =
-        state.spendHolds.find((candidate) => candidate.holdId === command.holdId && candidate.status === "active")
-          ?.prepaidPortions ?? [];
+      const hold = state.spendHolds.find(
+        (candidate) => candidate.holdId === command.holdId && candidate.status === "active",
+      );
       const release = decideWalletCommand(state, {
         type: "ReleaseSpendHold",
         holdId: command.holdId,
@@ -1358,8 +1385,8 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
       });
       return [
         ...release,
-        // The charge uses the prepaid money its hold reserved, then any other unreserved prepaid
-        // money, and only then available balance.
+        // The release comes first, so the debit no longer finds the hold active. What the hold set
+        // aside, from Prepaid Balance and from available balance, still pays for the charge.
         ...decideLedgerEntryPosting(
           release.reduce(evolveWallet, state),
           {
@@ -1373,8 +1400,9 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
             description: command.description,
             postedAt: command.chargedAt,
             allowNegativeBalance: true,
+            prepaidSpendRule: command.prepaidSpendRule,
           },
-          { reserved, holdId: null, fresh: true },
+          hold ? { ...heldSpend(state, hold, amount), holdId: null } : FRESH_SPEND,
         ),
       ];
     }

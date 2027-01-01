@@ -31,7 +31,9 @@ import {
 } from "@chase-sets/notifications/server";
 import {
   createPaymentProcessorGateway,
+  createPaymentsPrepaidSpendWait,
   type PrepaidBalanceSwitch,
+  type PrepaidHoldingsReader,
   type PrepaidRefundAuthority,
 } from "@chase-sets/payments/server";
 import { createPostageLabelProvider } from "./postage-provider-binding";
@@ -56,6 +58,7 @@ import {
 } from "@chase-sets/inventory/server";
 import {
   createCommittedManualPayoutReviewBadgeReader,
+  createIdentityAccountCreatedAtReader,
   createIdentityTermsAcceptanceResolver,
   DENY_ALL_CAPABILITY_ADMINISTRATION_AUTHORITY,
   readIdentityAccounts,
@@ -69,6 +72,8 @@ import {
   createSettlementChannelLabelFunding,
   createSettlementCheckoutBalanceCreditResolver,
   createSettlementPrepaidBalanceSwitch,
+  createSettlementPrepaidHoldingsReader,
+  type PrepaidSpendWaitPort,
   createSettlementPrepaidRefundAuthority,
   type MarketplaceLabelPostageActivation,
 } from "@chase-sets/settlement/server";
@@ -335,8 +340,13 @@ const pricingHostPorts = createPricingHostPorts({
     : {}),
 });
 const termsAcceptanceResolver = pools.identity ? createIdentityTermsAcceptanceResolver(pools.identity) : undefined;
+// Without both databases nobody can say when added money may be spent, and Settlement spends none of it.
+const prepaidSpendWait: PrepaidSpendWaitPort | undefined =
+  pools.payments && pools.identity
+    ? createPaymentsPrepaidSpendWait(pools.payments, createIdentityAccountCreatedAtReader(pools.identity))
+    : undefined;
 const balanceCreditResolver = pools.settlement
-  ? createSettlementCheckoutBalanceCreditResolver(pools.settlement, termsAcceptanceResolver)
+  ? createSettlementCheckoutBalanceCreditResolver(pools.settlement, termsAcceptanceResolver, prepaidSpendWait)
   : undefined;
 const checkoutProcessingFeePolicyResolver = pools["commercial-terms"]
   ? createCheckoutProcessingFeePolicyResolver(pools["commercial-terms"])
@@ -404,7 +414,7 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       postageLabelProvider,
       ...(pools.settlement
         ? ({
-            channelLabelFunding: createSettlementChannelLabelFunding(pools.settlement),
+            channelLabelFunding: createSettlementChannelLabelFunding(pools.settlement, prepaidSpendWait),
           } satisfies Readonly<{ channelLabelFunding: ChannelLabelFunding }>)
         : {}),
       // The worker settles refunds of added funds that an API request left unfinished, so it needs
@@ -413,11 +423,14 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
         ? ({
             prepaidRefundAuthority: createSettlementPrepaidRefundAuthority(pools.settlement),
             prepaidBalanceSwitch: createSettlementPrepaidBalanceSwitch(),
+            prepaidHoldings: createSettlementPrepaidHoldingsReader(pools.settlement),
           } satisfies Readonly<{
             prepaidRefundAuthority: PrepaidRefundAuthority;
             prepaidBalanceSwitch: PrepaidBalanceSwitch;
+            prepaidHoldings: PrepaidHoldingsReader;
           }>)
         : {}),
+      ...(prepaidSpendWait ? { prepaidSpendWait } : {}),
       // Before Settlement returns a failed refund to the balance from its fact, it asks Payments
       // whether a report that the refund was paid stands against the failure.
       ...(pools.settlement && pools.payments ? { walletFundingRefundAttention } : {}),
