@@ -189,6 +189,10 @@ A card marked in reverse foil has no plain reverse foil if all the reverse foils
 jumbo ones aside, are Poke Ball or Master Ball patterns without a stamp and TCGplayer's prices, as
 TCGdex tells them, name none. If that mark was the card's own, no other variant takes its key.
 
+A card that details an ordinary print with one 1st Edition stamp was also printed in the 1st Edition,
+whatever its mark says: TCGdex leaves that mark out for most Japanese sets that have one. The stamp counts
+as `1st-edition` or `1st edition` in any letter case. One that says more, such as `1st-edition-error`, is another.
+
 Japanese cards of sixteen sets that TCGdex has no rarity for, or says `None` of, get the printed one
 that is listed by number in `src/tcgdex/variants.rs`. A rarity TCGdex states stands.
 
