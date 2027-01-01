@@ -11,7 +11,7 @@ Platform Operations owns internal operator workflows for cross-context platform 
 - Platform operation admin route modules
 - Platform operation API clients
 - Platform operation workflow tests
-- Cross-context analytical KPI dashboard-read-model contracts and dashboard query language (`features/insights-dashboards`)
+- Platform-wide ops dashboard reads and GMV reconciliation runs (`features/insights-dashboards`)
 - Platform feedback submission, prompt dismissal, review queue status, reporting read models, and internal admin review surfaces (`features/platform-feedback`)
 - Public Help Article policy-revision review queue, visible aging, and confirmation workflow inside Policy Console (`features/public-doc-reviews`)
 - Reported content moderation queue read models and internal Trust & Safety surfaces (`features/reported-content`)
