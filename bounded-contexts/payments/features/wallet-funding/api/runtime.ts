@@ -452,7 +452,8 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
     const claimedAt = await creationClaimedAt(fundingId);
     if (!claimedAt || !(Date.parse(now()) - Date.parse(claimedAt) > FUNDING_WAIT_MS)) return false;
     const ended = await command(fundingId, { type: "FailNeverCreated", at: now() }, context);
-    if (!walletFundingClosed(ended.state)) return false;
+    // A webhook can name the payment between our failure event and releasing its room.
+    if (!walletFundingClosed(ended.state) || !walletFundingClosed(await stateFor(fundingId))) return false;
     await releaseWalletFundingCreation(deps.pool, fundingId);
     return true;
   }
@@ -1269,8 +1270,6 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       const asked = { amount: state.quote.grossAmount, currencyCode: state.quote.currencyCode };
       const bank = state.quote.paymentMethodCategory === "bank-account";
       if (!state.processorPaymentReference) {
-        // Reconciliation needs the reservation as soon as an unexpected debit is identified.
-        if (bank && state.status === "failed") await restoreWalletFundingCreation(db, fundingId);
         await command(
           fundingId,
           {
@@ -1281,6 +1280,8 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
           context,
         );
         state = await stateFor(fundingId);
+        // A never-created finding may have released the room since the webhook's first read.
+        if (bank && state.status === "failed") await restoreWalletFundingCreation(db, fundingId);
       }
       fundingRule(
         state.processorPaymentReference === event.processorPaymentReference,

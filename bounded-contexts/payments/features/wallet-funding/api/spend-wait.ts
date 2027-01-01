@@ -52,8 +52,12 @@ export function createFundingSpendWait(
       if (needsAge.size) {
         try {
           createdAt = await deps.accountCreatedAt(accountId);
-        } catch {
+        } catch (error) {
           // Leave only the age-dependent payments out of Settlement's spendable set.
+          console.warn("[payments] account age could not be read, so payments that need it must wait", {
+            accountId,
+            error: error instanceof Error ? error.name : typeof error,
+          });
           createdAt = undefined;
         }
       }

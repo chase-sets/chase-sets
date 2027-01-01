@@ -366,31 +366,50 @@ describe("adding money by US bank account", () => {
     },
   );
 
-  it("restores room held by a debit found processing after a never-created finding", async () => {
-    let clock = new Date(at);
-    const h = harness({
-      now: () => clock,
-      resolveLimits: async () => ({ ...defaultWalletFundingLimits, allowedMethods: ["card", "bank-account"] }),
-    });
-    vi.mocked(h.gateway.createPaymentSession).mockRejectedValueOnce(new Error("no answer"));
-    const quote = await h.runtime.create(bank, context);
-    if (quote.outcome !== "quoted") throw new Error("Expected a bank quote");
-    await h.runtime.create({ ...bank, quoteFingerprint: quote.quote.quote_fingerprint }, context);
-    clock = new Date(Date.parse(at) + 2 * day);
-    h.gateway.retrievePaymentResultByPaymentId = vi.fn(async () => null);
-    await h.runtime.reconcile(context);
-    expect((await h.runtime.stateFor(fundingId)).status).toBe("failed");
-    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "2000.00" });
-    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("pending", "processing", { amount: "10.06" }));
-    await h.runtime.processWebhook(
-      refundWebhook({ kind: "payment-authorized", processorStatus: "processing" }),
-      context,
-    );
-    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
-    await h.runtime.check(identity.accountId, fundingId, context);
-    expect((await h.runtime.stateFor(fundingId)).status).toBe("authorized");
-    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
-  });
+  it.each(["before", "during"])(
+    "restores the reservation when a never-created finding lands %s the webhook",
+    async (when) => {
+      let clock = new Date(at);
+      const memory = createInMemoryEventStore().eventStore;
+      let afterRead: (() => Promise<void>) | undefined;
+      const h = harness({
+        eventStore: {
+          ...memory,
+          readStream: async (input) => {
+            const snapshot = await memory.readStream(input);
+            const intervene = afterRead;
+            afterRead = undefined;
+            await intervene?.();
+            return snapshot;
+          },
+        },
+        now: () => clock,
+        resolveLimits: async () => ({ ...defaultWalletFundingLimits, allowedMethods: ["card", "bank-account"] }),
+      });
+      vi.mocked(h.gateway.createPaymentSession).mockRejectedValueOnce(new Error("no answer"));
+      const quote = await h.runtime.create(bank, context);
+      if (quote.outcome !== "quoted") throw new Error("Expected a bank quote");
+      await h.runtime.create({ ...bank, quoteFingerprint: quote.quote.quote_fingerprint }, context);
+      clock = new Date(Date.parse(at) + 2 * day);
+      h.gateway.retrievePaymentResultByPaymentId = vi.fn(async () => null);
+      const close = async () => {
+        await h.runtime.reconcile(context);
+        expect((await h.runtime.stateFor(fundingId)).status).toBe("failed");
+        expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "2000.00" });
+      };
+      if (when === "before") await close();
+      else afterRead = close;
+      h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("pending", "processing", { amount: "10.06" }));
+      await h.runtime.processWebhook(
+        refundWebhook({ kind: "payment-authorized", processorStatus: "processing" }),
+        context,
+      );
+      expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+      await h.runtime.check(identity.accountId, fundingId, context);
+      expect((await h.runtime.stateFor(fundingId)).status).toBe("authorized");
+      expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+    },
+  );
 
   it("uses a fresh processing check after the provider rejected the cancellation", async () => {
     const h = await start();
@@ -1089,6 +1108,31 @@ describe("wallet-funding-never-created", () => {
     });
     expect((await h.runtime.reconcile(context)).attention).toEqual([unknown]);
     expect(await h.failures()).toEqual([]);
+    expect(h.released).toEqual([]);
+  });
+  it("does not release room when a payment is recorded just after the never-created event", async () => {
+    const memory = createInMemoryEventStore().eventStore;
+    let recordPayment: () => Promise<void>;
+    const h = await unanswered({
+      eventStore: {
+        ...memory,
+        appendToStream: async (input) => {
+          const appended = await memory.appendToStream(input);
+          if (input.events.some((event) => event.eventType === "payments.wallet-funding-failed")) await recordPayment();
+          return appended;
+        },
+      },
+    });
+    recordPayment = async () => {
+      await h.runtime.command(
+        fundingId,
+        { type: "RecordCreated", processorPaymentReference: "pi_synthetic", processorRedirectUrl: null },
+        context,
+      );
+    };
+    h.wait(48);
+    expect((await h.runtime.reconcile(context)).attention).toEqual([unknown]);
+    expect((await h.runtime.stateFor(fundingId)).processorPaymentReference).toBe("pi_synthetic");
     expect(h.released).toEqual([]);
   });
   it("still counts a payment the processor reports after the funding was ended", async () => {

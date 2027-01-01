@@ -566,14 +566,26 @@ describe("how long added money waits", () => {
     ];
     expect((await spend.spendableAt({ accountId, at, fundings })).get("wfp_card")).toBe(at);
     expect(accountCreatedAt).not.toHaveBeenCalled();
-    const mixed = await spend.spendableAt({
-      accountId,
-      at,
-      fundings: [fundings[0]!, { fundingId: "wfp_bank", capturedAt: at }],
-    });
-    expect(accountCreatedAt).toHaveBeenCalledOnce();
-    expect(mixed.get("wfp_card")).toBe(at);
-    expect(mixed.has("wfp_bank")).toBe(false);
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      accountCreatedAt.mockRejectedValueOnce(Object.assign(new TypeError("private details"), { code: "internal" }));
+      const mixed = await spend.spendableAt({
+        accountId,
+        at,
+        fundings: [fundings[0]!, { fundingId: "wfp_bank", capturedAt: at }],
+      });
+      expect(accountCreatedAt).toHaveBeenCalledOnce();
+      expect(mixed.get("wfp_card")).toBe(at);
+      expect(mixed.has("wfp_bank")).toBe(false);
+      expect(warned.mock.calls).toEqual([
+        [
+          "[payments] account age could not be read, so payments that need it must wait",
+          { accountId, error: "TypeError" },
+        ],
+      ]);
+    } finally {
+      warned.mockRestore();
+    }
   });
 
   it("uses the method at start, the age at start, and the time of capture", async () => {
