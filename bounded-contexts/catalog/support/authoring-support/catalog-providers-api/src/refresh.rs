@@ -10,7 +10,7 @@ use chase_sets_catalog_provider_scope_refresh_runner::{
 };
 use chase_sets_event_store::{
     Pool, Trace,
-    room::{changes_only_databases, makes},
+    room::{changes_only_databases, makes, sends},
 };
 use chase_sets_projection_runner::{
     js,
@@ -89,6 +89,8 @@ pub async fn run(
         let ran = runtime.block_on(run_now(&mut place, &settings, order));
         let _ = tell.send((ran, place.stored));
     };
+    // From here on something may be stored, which the thread does not say for the request.
+    sends();
     let thread = thread::Builder::new().name("provider-refresh".into());
     thread
         .spawn(run)

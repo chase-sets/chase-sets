@@ -153,7 +153,7 @@ has, and refuses to search without them.
     the change.
 20. A sync whose scope names no set, or a set that no provider can be asked for, is 400 `invalid_scope` and stores
     nothing. While a sync of the caller's for the same set and plan is under way, the same request is told of that
-    one. Two that are sent at the same moment do not see each other, and each may start a sync.
+    one. Two that are sent at the same moment may each start a sync.
 21. To import a set again needs `previewedAt`, when the operator read it. What was asked for since then counts as
     imported again, so the same request twice starts one sync. Such requests take turns. One that waits for more
     than five seconds is 503 `sync_run_busy` and can be sent again.

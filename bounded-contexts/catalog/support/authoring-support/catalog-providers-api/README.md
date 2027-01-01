@@ -242,7 +242,8 @@ asked, what of it is kept and what is proposed.
    after the usual time. Nothing more is stored after 60 seconds. What was kept until then stays, and the turn is given
    back, so that the worker goes on at its next pass, unless the schedule is paused.
 4. It goes on when whoever asked has left. No connection is held while a provider is asked. It takes 16 MiB of the
-   host's room, so two do not run at once. The one that finds no room in time is handed over.
+   host's room, so two are not begun while both callers wait. The one that finds no room in time is handed over.
+   The refresh of a caller who has left goes on without that room, at most one for each provider.
 5. The body is not read. `failed` is 502, and its `errorMessage` says why, as the schedule's row does. What a provider
    wrote is in neither.
 
