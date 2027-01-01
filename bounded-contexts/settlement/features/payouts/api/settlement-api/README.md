@@ -259,8 +259,8 @@ Of a payout:
    request changes that.
 3. An `Idempotency-Key` of up to 255 characters stands for one payout of one amount. It is taken just before the
    payout is stored. Whoever sends it again is told of that payout as it is now, and nothing else happens; with
-   another amount it is 400. It is free again when nothing can have been stored for it: the payout is refused, or
-   others were first each time. When storing it fails in another way, the key is kept, because nobody knows whether
+   another amount it is 400. It is free again when nothing can have been stored for it: the payout is refused,
+   what decides it cannot be read, or others were first each time. When storing it fails in another way, the key is kept, because nobody knows whether
    it was: until the payout is there, the same key is answered 400 after half a second. Without a key every request
    is a payout.
 4. The month that counts the payout, the payout, and what it takes from the wallet are stored together, at the

@@ -88,7 +88,7 @@ impl Wallet {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wallet::{HOLD_PLACED, HOLD_RELEASED, OPENED};
+    use crate::wallet::{HOLD_PLACED, HOLD_RELEASED, OPENED, prepaid::FUNDED};
     use serde_json::json;
 
     const AT: &str = "2027-01-02T03:04:05.006Z";
@@ -174,6 +174,27 @@ mod tests {
         assert_eq!(left(&ended, &both(4_999, 1)), Ok(0));
         let nobodys = Wallet::default();
         assert_eq!(left(&nobodys, &[debit("payout", 1)]), Err(Unpaid::Unopened));
+    }
+
+    #[test]
+    fn a_hold_on_money_added_by_card_reserves_only_the_rest_of_its_amount() {
+        let mut wallet = earned();
+        let funded = json!({
+            "accountId": "acc_1", "fundingId": "wfp_1", "ledgerEntryId": "led_wallet_funding_wfp_1",
+            "requestedAmount": "15.00", "feeAmount": "0.50", "grossAmount": "15.50", "currencyCode": "usd",
+            "capturedAt": AT,
+        });
+        let placed = json!({
+            "accountId": "acc_1", "holdId": "hold_1", "paymentId": "pmt_1", "amount": "20.00",
+            "currencyCode": "usd", "placedAt": AT, "expiresAt": null,
+            "prepaidPortions": [{ "fundingId": "wfp_1", "amount": "15.00" }],
+        });
+        wallet
+            .record(&[(FUNDED, funded), (HOLD_PLACED, placed)])
+            .unwrap();
+        assert_eq!(left(&wallet, &[debit("payout", 4_500)]), Ok(500));
+        let more = [debit("payout", 4_501)];
+        assert_eq!(left(&wallet, &more), Err(Unpaid::Reserved));
     }
 
     #[test]
