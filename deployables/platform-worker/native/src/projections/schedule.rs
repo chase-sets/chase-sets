@@ -324,7 +324,7 @@ impl<'a> Scheduler<'a> {
 
     /// The groups, as these lines name them to the schedule. None when it would refuse one.
     pub async fn groups(&self, lines: &str) -> Option<Vec<(usize, Scheduled)>> {
-        let (selected, scheduled, _) = self.named(&mut lines.as_bytes()).await.ok()?;
+        let (selected, scheduled, ..) = self.named(&mut lines.as_bytes()).await.ok()?;
         Some(selected.into_iter().zip(scheduled).collect())
     }
 

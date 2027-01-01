@@ -60,7 +60,10 @@ pub fn warning(job: &str) -> Option<(&'static str, &'static str)> {
 mod tests {
     use super::*;
     use crate::shared::{GROUPS, MULTI_GROUPS};
-    use chase_sets_projection_schedule::wire::{Asked, asked};
+    use chase_sets_projection_schedule::{
+        schedule::Beside,
+        wire::{Asked, asked},
+    };
 
     #[test]
     fn groups_are_named_in_the_order_of_their_first_turns() {
@@ -69,7 +72,8 @@ mod tests {
         let is = |at: usize, of: &str| matches!(&names[at], Some(Asked::Group { name, .. }) if name == of);
         assert_eq!(lines.len(), 3);
         assert!(is(0, "category") && is(1, "search"), "{names:?}");
-        assert!(matches!(names[2], Some(Asked::Start { beside: true, .. })));
+        let beside = Beside::Small;
+        assert!(matches!(names[2], Some(Asked::Start { beside: of, .. }) if of == beside));
         assert_eq!(schedule(&["category", "nobody"], 1, "one"), Err("nobody"));
     }
 

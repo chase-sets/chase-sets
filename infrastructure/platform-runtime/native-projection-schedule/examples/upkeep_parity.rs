@@ -53,8 +53,9 @@ async fn main() {
                 metadata: None,
             };
             let began = Instant::now();
+            let control = Control::new(address);
             let session = run_worker_lease_session(
-                &Control::new(address),
+                &control,
                 request,
                 10_000,
                 || u64::try_from(began.elapsed().as_millis()).expect("a short time"),
