@@ -31,7 +31,7 @@ pub const RESOLVED: &str = "catalog.catalog-item.product-measures-resolved";
 pub const PART_RECORDED: &str = "catalog.catalog-item.product-measures-publication-part-recorded";
 pub const COMPLETED: &str = "catalog.catalog-item.product-measures-publication-completed";
 /// `publicationPayloadBudgetBytes`.
-const BUDGET: usize = 64_512;
+const BUDGET: usize = 1_000_000;
 const ITEM_STREAM: &str = "catalog.item-";
 
 pub const REPLAY: Replay = Replay {
@@ -63,9 +63,8 @@ pub enum Stop {
     Data,
     /// The incumbent's handler throws, which quarantines the stream.
     Poison,
-    /// `ProductMeasurePublicationTooLargeError`, with the Product no event can hold,
-    /// or without one when it is the completion. It quarantines the stream too.
-    TooLarge(Option<String>),
+    /// `ProductMeasurePublicationTooLargeError`. It quarantines the stream too.
+    TooLarge,
     /// A stored value this port does not evaluate: an id that is a list or an
     /// object, or a profile snapshot that is neither an object nor null.
     Shape,
@@ -480,11 +479,6 @@ fn same(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// `payloadBytes`.
-fn bytes(value: &Value) -> usize {
-    js::stringify(value).len()
-}
-
 /// `productMeasuresAreCurrent`: whether `history`, or its last publication's events,
 /// ends in these measures.
 pub fn is_current(item: &str, history: &[Fact], products: &[Value]) -> bool {
@@ -496,62 +490,16 @@ fn payload(item: &str, products: &[Value]) -> Value {
     json!({ "catalogItemId": item, "products": products })
 }
 
-/// `publishProductMeasures`: the events that publish these measures over the
+/// `publishProductMeasures`: the event that publishes these measures over the
 /// stream's `history`, none when its latest publication already says the same.
 pub fn publish(item: &str, history: &[Fact], products: Vec<Value>) -> Result<Vec<Decision>, Stop> {
     if is_current(item, history, &products) {
         return Ok(Vec::new());
     }
     let payload = payload(item, &products);
-    if bytes(&payload) <= BUDGET {
-        let kind = RESOLVED;
-        return Ok(vec![Decision { kind, payload }]);
+    if js::stringify(&payload).len() > BUDGET {
+        return Err(Stop::TooLarge);
     }
-    split(item, products)
-}
-
-/// `publicationEvents` past the budget: parts in Product order, then the
-/// completion that counts and digests them. A Product or a completion no event
-/// can hold is `Stop::TooLarge`.
-fn split(item: &str, products: Vec<Value>) -> Result<Vec<Decision>, Stop> {
-    let part = |index: usize, products: Vec<Value>| json!({ "catalogItemId": item, "partIndex": index, "products": products });
-    let recorded = |payload| Decision {
-        kind: PART_RECORDED,
-        payload,
-    };
-    let count = products.len();
-    let digest = measures::digest(&products);
-    let mut events = Vec::new();
-    let mut held = Vec::new();
-    let mut size = bytes(&part(0, Vec::new()));
-    for product in products {
-        let own = bytes(&product);
-        if !held.is_empty() && size + own + 1 > BUDGET {
-            events.push(recorded(part(events.len(), std::mem::take(&mut held))));
-            size = bytes(&part(events.len(), Vec::new()));
-        }
-        size += own + usize::from(!held.is_empty());
-        if size > BUDGET {
-            let product = product.get("productId").and_then(Value::as_str);
-            return Err(Stop::TooLarge(product.map(str::to_owned)));
-        }
-        held.push(product);
-    }
-    if !held.is_empty() {
-        events.push(recorded(part(events.len(), held)));
-    }
-    let payload = json!({
-        "catalogItemId": item,
-        "partCount": events.len(),
-        "productCount": count,
-        "productsDigest": digest,
-    });
-    if bytes(&payload) > BUDGET || events.is_empty() {
-        return Err(Stop::TooLarge(None));
-    }
-    events.push(Decision {
-        kind: COMPLETED,
-        payload,
-    });
-    Ok(events)
+    let kind = RESOLVED;
+    Ok(vec![Decision { kind, payload }])
 }
