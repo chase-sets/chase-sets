@@ -205,7 +205,7 @@ fn the_rules_are_the_incumbent_text() {
             REVIEWS,
             "async function promoteAliasesForObservation(",
             "  // What a review will say of an observation",
-            0xcc6b_6990_03c1_e861,
+            0xcaa5_6b25_3a0b_f8fb,
         ),
         (
             READINESS,
@@ -229,7 +229,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "    case \"PromoteSourceObservation\":",
             "    case \"RejectSourceObservation\":",
-            0x485e_1da7_587c_0ce3,
+            0xd223_dfe7_c585_7aa1,
         ),
         (
             ALIASES,

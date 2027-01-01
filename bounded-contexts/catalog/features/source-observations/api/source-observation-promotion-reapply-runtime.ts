@@ -26,6 +26,7 @@ import {
   type SourceObservationYugiohSetReferenceNormalized,
   type SourceObservationPromotionProfileEvidence,
   type SourceObservationCommand,
+  type SourceObservationRevision,
 } from "../domain/domain";
 import {
   getSourceObservationDetail,
@@ -357,6 +358,7 @@ export function createSourceObservationPromotionReapplyRuntime({
           catalogItemId,
           promotedAt,
           ...promotionEvidence,
+          appliedRevision: revisionOf(input.observation),
         },
         context: input.context,
       });
@@ -405,6 +407,7 @@ export function createSourceObservationPromotionReapplyRuntime({
           referenceRecordId: targetReferenceRecordId,
           promotedAt: new Date().toISOString(),
           ...promotionEvidence,
+          appliedRevision: revisionOf(input.observation),
         },
         context: input.context,
       });
@@ -632,6 +635,7 @@ export function createSourceObservationPromotionReapplyRuntime({
         type: "RecordSourceObservationPromotionPlan",
         catalogItemId,
         ...promotionEvidence,
+        appliedRevision: revisionOf(input.observation),
       },
       context: input.context,
     });
@@ -685,6 +689,7 @@ export function createSourceObservationPromotionReapplyRuntime({
         type: "RecordSourceObservationReferencePromotionPlan",
         referenceRecordId: targetReferenceRecordId,
         ...promotionEvidence,
+        appliedRevision: revisionOf(input.observation),
       },
       context: input.context,
     });
@@ -1129,6 +1134,15 @@ export type PlannedObservationReview = Readonly<{
   outcome: BulkSourceObservationPromotionOutcome;
   command: SourceObservationCommand | null;
 }>;
+
+function revisionOf(observation: SourceObservationDetailRow): SourceObservationRevision {
+  return {
+    sourceRecordHash: observation.source_record_hash,
+    sourceProfileKey: observation.source_profile_key,
+    sourceProfileVersion: observation.source_profile_version,
+    sourceMappingFingerprint: observation.source_mapping_fingerprint,
+  };
+}
 
 function failedObservationReview(observationId: string, reason: string): BulkSourceObservationPromotionOutcome {
   return { observationId, status: "failed", catalogItemId: null, reason };
