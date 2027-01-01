@@ -288,6 +288,14 @@ affinity:
 {{- fail "nativeHost.upstreamDrainDelaySeconds must be longer than nativeHost.drainDelaySeconds" -}}
 {{- end -}}
 {{- end -}}
+{{- if hasKey $component "preStopSleepSeconds" -}}
+{{- if or $nativeHost.enabled (lt (int $component.preStopSleepSeconds) 1) (not (hasKey $component "terminationGracePeriodSeconds")) -}}
+{{- fail "preStopSleepSeconds needs at least a second and a terminationGracePeriodSeconds, and no nativeHost" -}}
+{{- end -}}
+{{- if le (int $component.terminationGracePeriodSeconds) (int $component.preStopSleepSeconds) -}}
+{{- fail "terminationGracePeriodSeconds must be longer than preStopSleepSeconds" -}}
+{{- end -}}
+{{- end -}}
 {{- $nativeHostPreviewCa := and $nativeHost.enabled $nativeHost.componentEnv $root.Values.previewPostgres.enabled -}}
 {{- $portName := ternary "upstream" "http" (default false $nativeHost.enabled) -}}
 {{- if $isQuiesceJob }}
@@ -408,6 +416,15 @@ containers:
       preStop:
         exec:
           command: ["sleep", {{ int $nativeHost.upstreamDrainDelaySeconds | quote }}]
+    {{- else if hasKey $component "preStopSleepSeconds" }}
+    {{- /*
+      The ingress still sends requests here until it has heard that the pod is going. The kubelet
+      does the waiting, so the image needs no sleep program.
+    */}}
+    lifecycle:
+      preStop:
+        sleep:
+          seconds: {{ int $component.preStopSleepSeconds }}
     {{- end }}
     {{- with $component.resources }}
     resources:
