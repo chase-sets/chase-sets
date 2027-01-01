@@ -900,6 +900,8 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
   ],
+  // Whether labels for channel orders cost money here.
+  fulfillment: ["CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED"],
   identity: [
     "CHASE_SETS_DEPLOYMENT_INSTANCE",
     "CHASE_SETS_IMPLEMENTATION_SHA",
@@ -1469,6 +1471,8 @@ export const doksProductionWorkerEnvOverrides = { ...workerJobRunnerSlots, DATAB
 // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
 const productionApiEnvOverrides = {
   CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+  // Sellers can buy real labels for their TCGplayer and eBay orders. Only the API sells them (postage-operations.md).
+  CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED: "true",
   SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: supportPhotoAccessAuthority("production"),
 };
 

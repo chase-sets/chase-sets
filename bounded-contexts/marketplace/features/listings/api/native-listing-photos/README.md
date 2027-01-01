@@ -7,6 +7,8 @@ It selects nothing and has no route or job of its own.
 
 - `photos` folds the photos a listing was ever given from its events, `hydrated` reads one that was
   stored without the newer members, and `recorded` is a new one as an upload records it.
+- `elsewhere` reads the addresses at which a marketplace can fetch the photos of a seller's listings that are on sale.
+- `sides` tells a seller the photos of a draft, and takes their word on which show the front and the back.
 - `draft` says whether a draft is open, how many more photos it takes, and whether it has a photo
   already, by the hash of its bytes.
 - `limits` reads the `marketplace.listing-gate` policy document in force, or the launch values

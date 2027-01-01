@@ -220,6 +220,8 @@ The census is strictly read-only: its script permits only `kubectl get` and kube
 
 ## Rollback
 
+Never roll back to a commit before the Wallet's [rollback floor](./money-operations.md#charge-and-funds-strategy). The workflow's own target is the `production` marker, which is past it, but nothing checks a Helm revision that you choose by hand, in production or for the staging drill.
+
 Use the immutable release reference and rollback target recorded by the workflow. A Helm rollback does not alter managed Postgres or DNS. After rollback, rerun workload readiness, ingress, projection-readiness, admin-shell, and money-path smoke before moving the production marker.
 
 If bootstrap failed, distinguish an advisory-lock wait from a migration error. Never run a second bootstrap writer manually against the same environment.
@@ -677,6 +679,8 @@ pnpm run smoke:platform -- https://chasesets.com https://admin.chasesets.com
 
 If public marketplace is enabled, set `SMOKE_REQUIRE_MARKETPLACE=true`, set the topology to `public-marketplace`, include `https://marketplace.chasesets.com`, and run the approved money-path smoke. Verify projection readiness against the restored event-store head; rebuild only derived read models using [Projection Operations](./projection-operations.md). Never replay provider side effects, outboxes, idempotency ledgers, or other non-derived state.
 
+After a restore to a time before 2027-01-01 08:30 UTC, also follow [Item Shipping Measures](#item-shipping-measures) before you reopen.
+
 For a drill, roll forward to the originally captured Helm revision with the same command and repeat every probe; this creates a new Helm revision that restores the original release content. For a real incident, remain on the recovered revision until a reviewed revert or fix-forward passes Platform Deploy. Restore the pre-incident lock values only after the incident owner accepts the recovered database/compute evidence and one of these two states is read from production:
 
 1. The `production` marker names the served commit: the tag in `helm get values chase-sets-platform --namespace chase-sets-platform --all --output json` equals `git rev-parse refs/remotes/origin/production`. The emergency Helm rollback in section 4 produces this state, because its target is the marker commit.
@@ -685,6 +689,31 @@ For a drill, roll forward to the originally captured Helm revision with the same
 Do not unlock in any other state. A served release whose verification did not finish, or a served commit that is neither the marker nor an eligible release ahead of it, is repaired under the lock first, by making Helm match the marker.
 
 Delete local Secret snapshots and kubeconfig files when evidence capture is complete. Retain only support-safe histories, image digests, workflow URLs, probe results, recovery timestamps, cluster IDs/names, and JSON records.
+
+#### Item Shipping Measures
+
+Production finished writing `catalog_item_product_measures`, one row per Catalog Item, at 2027-01-01 08:29:53 UTC, and postage reads only this table. After any restore to a time before 08:30 UTC that day, rebuild its projection group before you reopen, even if the rows are there: some can be old or incomplete. The workers also start to rebuild the groups of a restored fork by themselves, because a fork has no recovery markers. Request this rebuild anyway and wait for it.
+
+1. If the table does not exist, the recovery time is before the release that added it, and a Helm rollback runs no bootstrap. Leave the [incident lock](#1-open-the-incident-and-freeze-promotion) on. With the incident owner's approval, deploy the recovery pull request of [section 3](#3-move-doks-to-a-recovered-database) through an emergency Platform Deploy (`emergency_release=true` with its `emergency_reference`), never an ordinary dispatch. Its bootstrap creates the table.
+2. Wait until the group `catalog-item-projection` of context `catalog` is caught up.
+3. Rebuild `catalog-product-measures-projection` of context `catalog`, and no other group, in [Projection Operations](./projection-operations.md#rebuild). The same request is `POST /api/platform/projections/groups/catalog/catalog-product-measures-projection/rebuild` with the JSON body `{"confirm":"rebuild"}`. Both need the grant `projection-operations.rebuild`. The rebuild writes every item's row from its stored events. It cannot finish while one of the group's streams is blocked.
+4. Check that the operation succeeded, the group is caught up and none of its streams is blocked. Then count, in the Catalog database, the items whose events have measures but which have no row, and expect 0:
+
+   ```sql
+   SELECT count(DISTINCT event.payload ->> 'catalogItemId')
+   FROM event_store_events AS event
+   WHERE event.event_type IN (
+       'catalog.catalog-item.product-measures-resolved',
+       'catalog.catalog-item.product-measures-publication-completed'
+     )
+     AND coalesce((event.payload ->> 'productCount')::int, jsonb_array_length(event.payload -> 'products')) > 0
+     AND NOT EXISTS (
+       SELECT FROM catalog_item_product_measures AS item
+       WHERE item.catalog_item_id = event.payload ->> 'catalogItemId'
+     );
+   ```
+
+Every item that had measures in production on 2027-01-01 also had them in its events, so this is enough there. On staging, run the scenario seed again if one of its items still has no measures.
 
 ### Rehearsed Evidence (#4054)
 

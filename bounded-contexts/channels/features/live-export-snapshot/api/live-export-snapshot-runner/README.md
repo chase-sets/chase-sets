@@ -73,9 +73,10 @@ Marketplace's. The parity spec grants exactly these:
 - A step begins nothing more after its first five seconds, nothing begins after a pass's
   first 30, and a pass is stopped at 60. An item that was begun goes on until 40 seconds
   into the pass, but Inventory is told of an export for the first 25 only, so that the
-  later steps have their turns. An export that Inventory was not told of by then, or has
-  not checked, is offered again. A statement ends after 15 seconds, and one that records a
-  listing after five, as the incumbent's does. What a step had no time for is due again in
+  later steps have their turns. An export that Inventory was not told of by then, or whose
+  check is not queued, is offered again, and the rows of a large one that Inventory has by
+  then stay. A statement ends after 15 seconds, and one that records a listing after
+  five, as the incumbent's does. What a step had no time for is due again in
   the next pass. A connection in the middle of its exports keeps its cursor. The incumbent
   has no such limits.
 - Exports that an earlier pass stored before it stopped are not loaded again, except the
@@ -130,7 +131,9 @@ covers:
 - connections that fail in every pass, in both parts of the first step, beside ones that wait
   behind them
 - more than a hundred exports, twenty connections, two hundred listings and twenty syncs,
-  a slow database, an export that Inventory cannot check in time, the first three steps
+  a slow database, an export that Inventory cannot check in time, a large one that a later
+  pass of either runtime goes on with, that a newer one replaces, whose location changes
+  and one of whose parts fails, the first three steps
   failing in the pass whose fourth does its work, and the first three steps run by both
   runtimes at once over the same databases
 
@@ -142,7 +145,8 @@ pure rules with answers taken from the incumbent.
 
 Cutover needs the three databases' bindings and the grants above. While it reads an export
 of 65,000 rows, about the largest that the default policy admits, a pass holds half a
-gigabyte of memory. Checking one took 7 seconds of the 25 there are on a development
-machine. A store whose export takes a slower database longer than that is named with
-`snapshots.<connection>:record-unavailable` in pass after pass. If one is, hand the job
-back.
+gigabyte of memory. A slower database needs more passes for it: Inventory keeps the
+rows a pass staged, and its check begins once all are there. The statements that store an
+export here and queue its check are single ones and have 15 seconds each. A store that is
+named with `snapshots.<connection>:record-unavailable` in pass after pass needs the job
+handed back.
