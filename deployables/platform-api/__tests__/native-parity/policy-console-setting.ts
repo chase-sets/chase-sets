@@ -5,6 +5,7 @@ import type { Answer } from "./compare";
 import { sides, type Side } from "./databases";
 import { expected } from "./payments-reads";
 import { all, documentOf, forget, known, one, operator, type Overview, type Policy, type Row } from "./policy-console";
+import { kept } from "./policy-console-subject";
 import { deaths, writesIn } from "./writes";
 
 type Door = "front" | "back";
@@ -81,7 +82,7 @@ const post = ({ at }: Bench, key: string, body: unknown) =>
 
 /** Every page has what was stored, and the TypeScript API looks at it again, which it does once a second. */
 async function seen(bench: Bench, contexts: readonly PlatformApiContextName[]) {
-  for (const context of contexts) await (context === "platform-operations" ? bench.sync() : bench.sync(context));
+  for (const context of contexts) await bench.sync(context, kept);
   await pause(1_100);
 }
 

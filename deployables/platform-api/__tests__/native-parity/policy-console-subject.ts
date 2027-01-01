@@ -30,6 +30,9 @@ const set: readonly PlatformApiContextName[] = [
   "discovery",
 ];
 
+/** What keeps the documents of each context. Its others may follow contexts that are not part of the test. */
+export const kept = ["platform-policy-document-projection"];
+
 /** The policies of every context, and how they are set, under their own name in the native host. */
 export const policyConsole: Subject = {
   ...platformOperations,

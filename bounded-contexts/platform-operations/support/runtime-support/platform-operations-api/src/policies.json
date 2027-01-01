@@ -186,7 +186,7 @@
     "schemaSummary": "{ label, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, marketplaceSalesFeeCapAmount, shippingAllowancePercentageBps }",
     "defaultValue": {
       "label": "Standard seller terms",
-      "marketplaceSalesFeePercentageBps": 500,
+      "marketplaceSalesFeePercentageBps": 299,
       "marketplaceSalesFeeFixedAmount": "0.00",
       "marketplaceSalesFeeCapAmount": "25.00",
       "shippingAllowancePercentageBps": 500

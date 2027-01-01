@@ -167,9 +167,10 @@ fn the_console_uses_the_same_words() {
 #[test]
 fn the_changes_of_the_console_are_the_same() {
     let changes = ["post", "put", "patch", "delete", "on", "all"];
-    let offered: Vec<&str> = changes
+    let starts = changes.map(|how| format!("  app.{how}(\""));
+    let offered: Vec<&str> = starts
         .iter()
-        .flat_map(|how| CONSOLE.split(&format!("  app.{how}(\"")).skip(1))
+        .flat_map(|start| CONSOLE.split(start.as_str()).skip(1))
         .filter_map(|rest| rest.split('"').next())
         .collect();
     assert_eq!(offered, ["/:policyKey/revisions"]);

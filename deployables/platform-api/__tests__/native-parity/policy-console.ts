@@ -7,7 +7,7 @@ import { sides, type Side } from "./databases";
 import { after, applied } from "./freshness";
 import { expected, unread } from "./payments-reads";
 import { noted } from "./platform-operations-fixtures";
-import { owners } from "./policy-console-subject";
+import { kept, owners } from "./policy-console-subject";
 import { ago, day } from "./times";
 
 export type Row = Readonly<Record<string, unknown>>;
@@ -203,7 +203,7 @@ export async function revised(bench: Bench) {
       const title = `${key} ${when}`;
       const ask = at(`${one(key)}/revisions`, operator, { method: "POST", body: { value, ...body } });
       const made = await compare.same(title, 201, ask, { relayed: true });
-      await bench.sync(contextName);
+      await bench.sync(contextName, kept);
       const { native } = await compare.same(`${title}, as it is told`, 200, at(one(key), operator));
       expected(bench, title, native, () => native.json<Overview>().upcoming.length, upcoming);
       const path = (side: Side) => documentOf(key, String(made[side].json<Row>().id));
