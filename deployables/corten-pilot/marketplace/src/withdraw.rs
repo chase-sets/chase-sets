@@ -249,9 +249,10 @@ async fn recorded(config: &Shared, headers: &HeaderMap, lots: &[PrepaidLot]) -> 
         .filter(older)
         .filter(needed)
         .chain(lots.iter().filter(older).filter(|lot| !needed(lot)).filter(held).take(OLDER))
+        .map(|lot| lot.funding_id.clone())
         .collect();
-    let reads = older.into_iter().map(|lot| caller.funding(&lot.funding_id));
-    let mut reads = futures_util::stream::iter(reads).buffer_unordered(5);
+    let caller = &caller;
+    let mut reads = futures_util::stream::iter(older).map(|id| async move { caller.funding(&id).await }).buffer_unordered(5);
     while let Some(answer) = reads.next().await {
         match answer {
             Ok(funding) => fundings.extend(funding),
