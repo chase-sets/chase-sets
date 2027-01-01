@@ -61,7 +61,7 @@ export type WorkerRunner<TProjectionStatus = never> = Readonly<{
 export type ScheduledJobDeclaration = Readonly<{
   id: string;
   runnerExport: string;
-  group: "jobs" | "inventory-jobs" | "dispatch" | "scheduled";
+  group: "jobs" | "inventory-jobs" | "outbound-jobs" | "dispatch" | "scheduled";
   order: number;
   runtimeProfiles: readonly ("landing" | "proof" | "public")[];
   schedule: Readonly<
@@ -94,7 +94,7 @@ export function normalizeScheduledJobs(
       !Number.isFinite(job.order) ||
       typeof job.lockScope !== "string" ||
       !job.lockScope.trim() ||
-      !["jobs", "inventory-jobs", "dispatch", "scheduled"].includes(job.group) ||
+      !["jobs", "inventory-jobs", "outbound-jobs", "dispatch", "scheduled"].includes(job.group) ||
       !Array.isArray(job.runtimeProfiles) ||
       !job.runtimeProfiles.length ||
       job.runtimeProfiles.some((profile) => !["landing", "proof", "public"].includes(profile))
@@ -909,6 +909,12 @@ export type BcSchemaMigration = Readonly<{
    * nor `statements` may use `CONCURRENTLY`.
    */
   readonly dataStep?: (db: BcSchemaMigrationClient) => Promise<void>;
+  /**
+   * What leaves an empty database, one without any event or applied migration, as `dataStep` would: the
+   * same schema and the same rows. A bootstrap that cannot run TypeScript applies these there, and refuses
+   * the migration in any other database. Every migration with a `dataStep` names them, if only as none.
+   */
+  readonly emptyDatabaseStatements?: readonly string[];
 }>;
 
 /**

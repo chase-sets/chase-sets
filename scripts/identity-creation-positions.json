@@ -202,6 +202,20 @@
       "reason": "This is the authoritative Membership command declaration from which the guard derives the GrantMembership token."
     },
     {
+      "path": "bounded-contexts/identity/features/users/api/contact-proof.test.ts",
+      "command": "CreateUser",
+      "occurrences": 1,
+      "disposition": "test-fixture",
+      "reason": "This fixture makes the User whose confirmed contact methods the test reads from history; no registration surface is involved."
+    },
+    {
+      "path": "bounded-contexts/identity/features/users/api/route.test.ts",
+      "command": "CreateUser",
+      "occurrences": 1,
+      "disposition": "test-fixture",
+      "reason": "This fixture makes the User whose registered email the test confirms; no registration surface is involved."
+    },
+    {
       "path": "bounded-contexts/identity/features/users/api/route.ts",
       "command": "CreateUser",
       "occurrences": 1,

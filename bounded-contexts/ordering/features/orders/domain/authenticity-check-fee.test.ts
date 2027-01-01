@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { quoteAuthenticityCheckFee, type AuthenticityCheckFeePolicyValue } from "./authenticity-check-fee";
+import { OrderingDomainError } from "./common";
 
 // The policy value these tests quote against unless a test states its own: offered from $100.00,
 // $8.00 plus 2% of the order value, capped at $50.00.
@@ -150,6 +151,20 @@ describe("quoteAuthenticityCheckFee", () => {
     expect(quote.fee_amount).toBe("0.00");
     expect(quote.quote_fingerprint).toBe("authenticity-check-fee-v1|ineligible|150.00|100.00|any|0.00");
   });
+
+  it.each(["", "ten", "-1.00"])(
+    "does not call an order refused when the policy's threshold is %j",
+    (optInThresholdAmount) => {
+      let error: unknown;
+      try {
+        quoteAuthenticityCheckFee({ orderValueAmount: "150.00" }, { optInThresholdAmount, bands: [] });
+      } catch (thrown) {
+        error = thrown;
+      }
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(OrderingDomainError);
+    },
+  );
 
   it("declares the policy value as a required parameter and exports no policy value of its own", async () => {
     expect(quoteAuthenticityCheckFee.length).toBe(2);

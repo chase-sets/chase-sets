@@ -210,7 +210,7 @@ fn ordered(given: Option<&Value>) -> Result<Vec<String>, Failed> {
 }
 
 /// `LISTING_PHOTO_SLOT_TOKEN_PATTERN`
-fn is_token(text: &str) -> bool {
+pub fn is_token(text: &str) -> bool {
     let is_one = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
     (2..=64).contains(&text.len())
         && text.starts_with(|first: char| first.is_ascii_lowercase())

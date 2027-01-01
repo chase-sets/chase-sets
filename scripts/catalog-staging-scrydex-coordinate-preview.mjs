@@ -30,7 +30,7 @@ import {
   scrydexCacheCaptureCoordinate,
 } from "../bounded-contexts/catalog/features/scope-sync-batches/domain/scrydex-cache-capture.ts";
 import { buildCatalogPrimaryWorkbenchSourceOptionRequests } from "../bounded-contexts/catalog/features/source-observations/ui/primary-workbench-source-options.ts";
-import { addCookieMarkers, watchSessionMarkers } from "./catalog-staging-count-lifecycle.mjs";
+import { addCookieMarkers, watchSessionMarkers } from "./lib/session-markers.mjs";
 import { selectStagingDeployGeneration } from "./staging-deploy-generation.mjs";
 
 const origin = scrydexCacheCaptureOrigin;

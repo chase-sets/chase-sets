@@ -256,12 +256,17 @@ export function isSellerAttentionItem(
 
 export type SellerAttentionSourceStatus = "available" | "unavailable";
 
+export type SellerAttentionSourceReason = "source unavailable" | "source returned a non-conforming item";
+
+/** Told why a source is unavailable, so its caller can log it. */
+export type SellerAttentionSourceFailure = (source: SellerAttentionSourceId, error: unknown) => void;
+
 export type SellerAttentionSourceHealth = Readonly<{
   id: SellerAttentionSourceId;
   status: SellerAttentionSourceStatus;
   itemCount: number;
-  // Present only when unavailable — the visible "source unavailable" marker.
-  reason?: string;
+  // Present only when unavailable: fixed words, never the error itself, which goes to `onFailure`.
+  reason?: SellerAttentionSourceReason;
 }>;
 
 export type SellerAttentionRollup = Readonly<{
@@ -280,14 +285,8 @@ export type SellerAttentionQueue = Readonly<{
   degraded: boolean;
 }>;
 
-function reasonFrom(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  if (typeof error === "string") {
-    return error;
-  }
-  return "source unavailable";
+function unavailable(id: SellerAttentionSourceId, reason: SellerAttentionSourceReason): LoadedSource {
+  return { health: { id, status: "unavailable", itemCount: 0, reason }, items: [] };
 }
 
 type LoadedSource = Readonly<{
@@ -295,24 +294,25 @@ type LoadedSource = Readonly<{
   items: readonly SellerAttentionItem[];
 }>;
 
-async function loadSource(source: SellerAttentionSource, context: SellerAttentionContext): Promise<LoadedSource> {
+async function loadSource(
+  source: SellerAttentionSource,
+  context: SellerAttentionContext,
+  onFailure: SellerAttentionSourceFailure,
+): Promise<LoadedSource> {
   try {
     const loaded = await source.load(context);
     if (!Array.isArray(loaded) || !loaded.every((item) => isSellerAttentionItem(item, source.id))) {
-      return {
-        health: { id: source.id, status: "unavailable", itemCount: 0, reason: "source returned a non-conforming item" },
-        items: [],
-      };
+      const reason = "source returned a non-conforming item";
+      onFailure(source.id, new Error(reason));
+      return unavailable(source.id, reason);
     }
     return {
       health: { id: source.id, status: "available", itemCount: loaded.length },
       items: loaded,
     };
   } catch (error) {
-    return {
-      health: { id: source.id, status: "unavailable", itemCount: 0, reason: reasonFrom(error) },
-      items: [],
-    };
+    onFailure(source.id, error);
+    return unavailable(source.id, "source unavailable");
   }
 }
 
@@ -342,8 +342,9 @@ function rollup(items: readonly SellerAttentionItem[]): SellerAttentionRollup {
 export async function aggregateSellerAttentionQueue(
   sources: readonly SellerAttentionSource[],
   context: SellerAttentionContext,
+  onFailure: SellerAttentionSourceFailure = () => undefined,
 ): Promise<SellerAttentionQueue> {
-  const loaded = await Promise.all(sources.map((source) => loadSource(source, context)));
+  const loaded = await Promise.all(sources.map((source) => loadSource(source, context, onFailure)));
 
   const items = loaded
     .flatMap((entry) => entry.items)

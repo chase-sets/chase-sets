@@ -25,7 +25,7 @@ export type ProvenContact = Readonly<{ type: "email" | "phone"; value: string }>
 /**
  * - `continue`: nothing had to end.
  * - `ended`: this proof is the User's first, and what was set up before it no longer signs anybody in.
- * - `refused`: the contact method was entered before the first proof and nobody confirmed it since.
+ * - `refused`: the contact method was there before the first proof of another one, and nobody confirmed it since.
  *
  * It is also the evidence of the sign-in that follows.
  */
@@ -43,7 +43,8 @@ type FirstProof = Readonly<{
  * one, nobody knows who set it up, so the first proof decides whose it is:
  * unless the same browser is already signed in as that User, the User's
  * passkeys, linked logins, Sessions, extensions and agents from before end, and
- * the password waits until the person confirms or replaces it.
+ * the password waits until the person confirms or replaces it. A contact method
+ * that an operator confirmed is verified, but the person has not proven it.
  *
  * Every way of proving a contact method calls this before it verifies the method
  * with Identity and before it starts a Session. One stored row decides which
@@ -58,8 +59,6 @@ export async function applyFirstProof(
   input: Readonly<{
     userId: string;
     contact: ProvenContact;
-    /** Whether the contact method is already known to be verified. */
-    verified: boolean;
     /** Who the browser is signed in as, if anybody. */
     actor: ResolvedActor | null | undefined;
     context: EventStoreContext;
@@ -69,10 +68,9 @@ export async function applyFirstProof(
   // Read first: a proof recorded after this moment is one this request has not been compared with.
   const began = await readSignInClock(services.db);
   let proof = await readFirstProof(services.db, userId);
-  if (input.verified && !isUnfinished(proof)) return { outcome: "continue", since: began };
   if (!proof) {
     const known = await identity.readContactProof({ userId });
-    if (known.proven) return { outcome: "continue", since: began };
+    if (known.provenByPerson ?? known.proven) return { outcome: "continue", since: began };
     const ownSession = actor?.userId === userId && !actor.agentGrant && currentAuthSessionIdOf(actor);
     const unconfirmed = known.contactMethods
       .filter((method) => method.type !== input.contact.type || method.value !== input.contact.value)
@@ -91,7 +89,7 @@ export async function applyFirstProof(
   return { outcome: "ended", since: await readSignInClock(services.db), finishesFirstProof: true };
 }
 
-/** Whether a contact method was entered before the first proof and nobody has confirmed it since. */
+/** Whether a contact method was there before the first proof of another one and nobody has confirmed it since. */
 async function isUnconfirmed(
   identity: Pick<FirstProofIdentity, "readContactProof">,
   userId: string,
@@ -102,7 +100,10 @@ async function isUnconfirmed(
   if (unconfirmedIds.length === 0) return false;
   const { contactMethods } = await identity.readContactProof({ userId });
   const own = contactMethods.find((method) => method.type === contact.type && method.value === contact.value);
-  return own !== undefined && !own.verified && unconfirmedIds.includes(own.contactMethodId);
+  if (!own || !unconfirmedIds.includes(own.contactMethodId)) return false;
+  return (
+    !own.verified || (own.confirmedAt != null && Date.parse(own.confirmedAt) <= new Date(proof.proven_at).getTime())
+  );
 }
 
 /** Whether a first proof ended what came before it and no sign-in has followed yet. */

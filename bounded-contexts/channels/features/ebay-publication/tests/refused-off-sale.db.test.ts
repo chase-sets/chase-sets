@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
-import { recordEbayLink } from "../../ebay-connection/api/listing-matches";
+import { createEbayListingMatches, recordEbayLink } from "../../ebay-connection/api/listing-matches";
 import { createEbaySellerSetupRuntime } from "../../ebay-connection/api/setup-runtime";
 import type { Scan } from "../../ebay-connection/domain/listing-matches";
 import { ebayVariation } from "../../ebay-connection/domain/sku";
@@ -9,6 +10,7 @@ import { context, fixture, owner } from "../../ebay-connection/tests/db-support"
 import { choice, setupRead } from "../../ebay-connection/tests/setup-fixtures";
 import { startEbayListingSales } from "../../ebay-orders/read-model/store";
 import { createChannelListingCompositionRuntime } from "../../listing-composition/api/runtime";
+import { CHANNEL_STOCK_ALLOCATION_BUFFER_POLICY_FALLBACK } from "../../listing-composition/domain/allocation";
 import {
   createChannelCompositionProfileRegistry,
   deriveChannelListingId,
@@ -19,12 +21,27 @@ import { buildChannelListingStateProjectionHandlers } from "../../listing-compos
 import { createOutboundSyncRuntime } from "../../outbound-sync/api/runtime";
 import { createChannelListingPublicationOutcomeRecorder } from "../../outbound-sync/integrations/listing-composition";
 import { createChannelProviderRegistry } from "../../publication-port/api/registry";
+import { createEbayNewListings } from "../api/new-listings";
 import { createEbayPublicationRuntime } from "../api/runtime";
 import { ebayCompositionProfiles, ebayOutboundBudgets } from "../domain/profile";
 import { fakeEbay } from "./fake-ebay";
 
 const f = fixture("refused_off_sale");
 const refused = { status: 400, body: { errors: [{ errorId: 25002 }] } };
+
+/** A call to eBay that stays open until the test ends it. */
+function openCall() {
+  let begin!: () => void;
+  let end!: () => void;
+  const begun = new Promise<void>((resolve) => (begin = resolve));
+  const ended = new Promise<void>((resolve) => (end = resolve));
+  const call = async (): Promise<never> => {
+    begin();
+    await ended;
+    throw new TypeError("synthetic network failure");
+  };
+  return { begun, end, call };
+}
 
 /** A seller whose listing 123 is on sale here and on eBay with one unit, and an eBay that refuses to set it to zero. */
 async function shop() {
@@ -151,10 +168,69 @@ async function shop() {
     await outboundSync.processNextInlineOperation({ registry, claimOwnerId: "worker" });
     await follow();
   };
+  const target = { accountId: owner, connectionId };
   const s = {
     db,
     ebay,
     send,
+    /** Starts a check of the seller's eBay listings, and gives its pass. */
+    check: async (call: () => Promise<never>) => {
+      const matches = createEbayListingMatches({
+        db,
+        eventStore: r.eventStore,
+        ebayConnection: r.service,
+        read: call,
+        post: call,
+      });
+      await matches.listingMatches(target, { context: context(), value: { intent: "scan" } });
+      return () => matches.processListingCheck();
+    },
+    /** Puts another card of the seller up for eBay, and gives the pass that lists it there. */
+    list: async (call: () => Promise<never>) => {
+      const { form, condition } = catalogSeedIds.dimensions;
+      // New cards go up only after a finished check, which found no slab here.
+      await db.query(
+        `INSERT INTO channels_ebay_listing_checks (binding_id,account_id,connection_id,fence,state,result)
+         VALUES ($1,$2,$3,'synthetic','complete','{"rows":[]}')`,
+        [link.bindingId, owner, connectionId],
+      );
+      await db.query(
+        `INSERT INTO channels_catalog_item_category_facts
+         (catalog_item_id,category_id,assigned,updated_at,catalog_item_stream_version) VALUES ('printing',$1,true,now(),1)
+         ON CONFLICT DO NOTHING`,
+        [catalogSeedIds.categories.singles],
+      );
+      await db.query(
+        `INSERT INTO channels_inventory_item_facts
+         (item_id,account_id,catalog_item_id,storage_location_id,total_quantity,updated_at,item_stream_version)
+         VALUES ('item-b',$1,'printing','storage-1',2,now(),1)`,
+        [owner],
+      );
+      await db.query(
+        `INSERT INTO channels_listing_publication_facts
+         (listing_id,account_id,inventory_item_id,catalog_item_id,price_amount,price_currency_code,quantity_cap,
+          selected_options,selected_option_key,listing_status,item_title,updated_at,listing_stream_version)
+         VALUES ('listing-b',$1,'item-b','printing','20.00','USD',2,$2,'near-mint','active','Espeon 1/99',now(),1)`,
+        [
+          owner,
+          JSON.stringify([
+            { dimensionId: form.dimensionId, optionId: form.optionIds.raw },
+            { dimensionId: condition.dimensionId, optionId: condition.optionIds.nearMint },
+          ]),
+        ],
+      );
+      const listings = createEbayNewListings({
+        db,
+        eventStore: r.eventStore,
+        ebayConnection: r.service,
+        readHold: async () => ({ held: false, sources: [] }) as never,
+        resolveBuffer: async () => CHANNEL_STOCK_ALLOCATION_BUFFER_POLICY_FALLBACK,
+        readPhotos: async () => new Map([["listing-b", ["https://photos.example/listing-b.webp"]]]),
+        transport: call,
+      });
+      await listings.newListings(target, { context: context(), value: { listings: "ready" } });
+      return () => listings.processNewListings();
+    },
     /** What Marketplace's and Inventory's events do to a listing: its facts change, then it is composed again. */
     change: async (sql: string) => {
       await db.query(sql);
@@ -225,4 +301,35 @@ describe("a listing eBay keeps up after refusing to take it off sale", () => {
     await s.db.query("UPDATE channel_outbound_lanes SET blocked_at=now()-interval '7 hours'");
     expect(await s.resume()).toBe(1);
   });
+});
+
+describe("the job that sends changes, beside another eBay job of the same seller", () => {
+  it.each(["check", "list"] as const)(
+    "lowers a listing's quantity while eBay has yet to answer the other: %s",
+    async (other) => {
+      const s = await shop();
+      s.ebay.fail("change", null);
+      // A change that is made during a check waits for its end, so this one comes before.
+      await s.change(lastSold);
+      expect(await s.pending()).toBe(1);
+      const open = openCall();
+      const pass = await s[other](open.call);
+      const running = pass();
+      try {
+        await Promise.race([
+          open.begun,
+          running.then(() => {
+            throw new Error("The other job asked eBay nothing.");
+          }),
+        ]);
+        await s.send();
+        expect(s.ebay.offer).toMatchObject({ quantity: 0, price: "15.00" });
+        expect(await s.pending()).toBe(0);
+        expect(await s.lane()).toBeNull();
+      } finally {
+        open.end();
+        await running;
+      }
+    },
+  );
 });

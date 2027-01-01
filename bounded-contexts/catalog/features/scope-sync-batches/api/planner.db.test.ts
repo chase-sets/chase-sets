@@ -11,8 +11,7 @@ import { module as catalogModule } from "../../../index";
 import { createScopeSyncBatchPlanner, resolveScopeSyncCountMembership } from "./planner";
 import { listProviderScopeMappingsByScopeRecord } from "../../provider-scope-mapping/read-model/queries";
 import { assertScopeSyncBatchPreviewCurrent, ScopeSyncBatchStalePreviewError } from "../domain/batch";
-import { countCaptureUnitKeys } from "../domain/count-capture-plan";
-import { createCapturePlannerFixture, captureContext } from "../tests/count-capture-planner-fixture";
+import { countContext, countUnitKeys, createCountPlannerFixture } from "../tests/count-planner-fixture";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 const describeDb = databaseBaseUrl ? describe : describe.skip;
@@ -75,7 +74,7 @@ describeDb("scope-sync batch language edition selection", () => {
         await client.query("SET LOCAL TIME ZONE 'Asia/Kolkata'");
         expect((await client.query<{ TimeZone: string }>("SHOW TIME ZONE")).rows[0]!.TimeZone).toBe("Asia/Kolkata");
         const scopeRecordId = "scope-one-piece-unstamped";
-        for (const [index, unitKey] of countCaptureUnitKeys.entries())
+        for (const [index, unitKey] of countUnitKeys.entries())
           await client.query(
             `INSERT INTO catalog_provider_scope_mappings
               (mapping_id, scope_record_id, provider_key, unit_key, set_id, confidence, review_status, policy_version, updated_at)
@@ -85,9 +84,9 @@ describeDb("scope-sync batch language edition selection", () => {
         const planner = createScopeSyncBatchPlanner({
           db: client,
           now: () => "2026-10-13T08:04:10.000Z",
-          previewCatalogSyncScope: createCapturePlannerFixture(async () => null).previewCatalogSyncScope,
+          previewCatalogSyncScope: createCountPlannerFixture(async () => null).previewCatalogSyncScope,
         });
-        const input = { selection: { mode: "ids" as const, scopeRecordIds: [scopeRecordId] }, context: captureContext };
+        const input = { selection: { mode: "ids" as const, scopeRecordIds: [scopeRecordId] }, context: countContext };
         const coverage = await listProviderScopeMappingsByScopeRecord(client, scopeRecordId);
         const membership = await resolveScopeSyncCountMembership(client, input.selection);
         const before = await planner.resolve(input);

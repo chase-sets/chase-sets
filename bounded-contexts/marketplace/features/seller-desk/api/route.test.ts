@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { MarketplaceApiEnv } from "../../../api";
 import type { SellerAttentionQueuePort } from "../read-model/runtime";
+import { createSellerAttentionQueueRuntime } from "../read-model/runtime";
 import { createSellerAttentionQueueRoutes } from "./route";
 
 const permissions = [
@@ -38,6 +39,37 @@ describe("Seller Desk canonical queue HTTP route", () => {
     const response = await app(loadQueue, permissions).request("http://local/account/seller-attention-queue");
     expect(response.status).toBe(200);
     expect(loadQueue).toHaveBeenCalledWith(expect.objectContaining({ accountId: "acc_owner" }));
+  });
+
+  it("answers fixed words for a source that failed and logs the cause", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const queue = createSellerAttentionQueueRuntime([
+        {
+          id: "listing-action",
+          load: async () => {
+            throw new Error('relation "marketplace_listing_pages" does not exist');
+          },
+        },
+      ]);
+      const response = await app(queue.loadQueue, permissions).request("http://local/account/seller-attention-queue");
+      expect(response.status).toBe(200);
+      expect((await response.json()).sources).toEqual([
+        { id: "listing-action", status: "unavailable", itemCount: 0, reason: "source unavailable" },
+      ]);
+      expect(warn.mock.calls).toEqual([
+        [
+          "[marketplace] a source of the seller attention queue could not be read",
+          {
+            source: "listing-action",
+            accountId: "acc_owner",
+            error: 'relation "marketplace_listing_pages" does not exist',
+          },
+        ],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("refuses a caller missing Channels visibility before the queue read", async () => {

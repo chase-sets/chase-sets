@@ -8,6 +8,7 @@ import {
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import { reservationIdentity } from "@chase-sets/event-core/owner-stream-reservation";
 import type { AppendToStreamInput, EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
+import { isPgCommitOutcomeUnknown } from "@chase-sets/event-core-postgres";
 import { toJsonValue } from "@chase-sets/primitives/json";
 import { z } from "zod";
 import type { ListingAuthorizationEvidence, ListingPreparation, ListingTargetPrincipal } from "./target-contracts";
@@ -167,6 +168,8 @@ export function createListingRequestExecutor(eventStore: EventStore) {
         !(
           error instanceof Error &&
           "code" in error &&
+          // A COMMIT without an answer may still be stored, whatever the error is called.
+          !isPgCommitOutcomeUnknown(error) &&
           (error.code === "concurrency_conflict" || error.code === "payload_too_large")
         )
       )
