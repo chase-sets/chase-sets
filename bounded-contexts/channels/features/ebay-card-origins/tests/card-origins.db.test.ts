@@ -285,7 +285,7 @@ describe("a card that was added from an eBay listing", () => {
           externalListingId: onEbay.card,
           state: "ended",
           missingAt: expect.any(Date),
-          seen: expect.stringMatching(/^\\d{16}$/u),
+          seen: expect.stringMatching(/^\d{16}$/u),
           listingId: "listing-card",
           listingStatus: "paused",
           staysOnSale: false,
@@ -299,7 +299,10 @@ describe("a card that was added from an eBay listing", () => {
     expect(s.engage).toHaveBeenCalledOnce();
 
     await expect(s.confirm(card, "acc_other")).rejects.toMatchObject({ code: "generation-conflict" });
-    for (const asked of [{ itemId: card, seen: null }, { itemId: card, confirm: true }])
+    for (const asked of [
+      { itemId: card, seen: null },
+      { itemId: card, confirm: true },
+    ])
       await expect(s.origins.confirmStillHere(owner, asked)).rejects.toMatchObject({ code: "invalid-selection" });
     expect(await s.confirm(card)).toEqual({ total: 0, cards: [] });
     expect(await s.confirm(card)).toEqual({ total: 0, cards: [] });
@@ -404,7 +407,7 @@ describe("a card that was added from an eBay listing", () => {
       // Managed by a process of the previous release, which notes nothing.
       await s.db.query("UPDATE channels_ebay_card_origins SET managed_at=NULL");
     }
-    await s.r.service.disconnect(s.target, context());
+    await s.r.feed.disconnectChannelConnection(s.target, context());
     await s.db.query("UPDATE channels_connection_facts SET status='disconnected'");
     expect(await s.onSale()).toEqual([managed]);
     expect(await s.mayGoOnSale(managed)).toBe(false);
@@ -548,6 +551,7 @@ describe("a card that was added from an eBay listing", () => {
       "SELECT binding_id AS binding FROM channels_ebay_seller_bindings",
     );
     const binding = rows[0]!.binding;
+    await s.check();
     const soldAt = new Date();
     const order = () => recordOriginSales(s.db, binding, [{ listingId: onEbay.card, soldAt: soldAt.toISOString() }]);
     const found = (minutes: number) =>

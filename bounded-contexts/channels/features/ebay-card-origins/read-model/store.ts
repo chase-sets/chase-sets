@@ -164,7 +164,7 @@ export async function recordOriginSales(
   if (!sales.length) return;
   await db.query(
     `UPDATE channels_ebay_card_origins origin SET sold_at=sale.sold_at,
-       missing_at=CASE WHEN origin.confirmed_at>=sale.sold_at THEN origin.missing_at ELSE greatest(now(),sale.sold_at) END,
+       missing_at=CASE WHEN coalesce(origin.confirmed_at,origin.missing_at)>=sale.sold_at THEN origin.missing_at ELSE greatest(now(),sale.sold_at) END,
        confirmed_at=CASE WHEN origin.confirmed_at>=sale.sold_at THEN origin.confirmed_at END,
        retry_at=now(),attempts=0
      FROM (SELECT listing_id,max(sold_at) AS sold_at FROM unnest($2::text[],$3::timestamptz[]) line(listing_id,sold_at)
