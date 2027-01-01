@@ -741,6 +741,7 @@ mod tests {
                     Access::SignedIn => asked.scope != Scope::Public,
                     Access::Permission(permission) => asks_one_of(&[permission]),
                     Access::AnyOf(these) => asks_one_of(these),
+                    Access::AllOf(these) => these.iter().all(|it| asks_one_of(&[it])),
                 };
                 assert!(is_as_strict, "{} asks for less than its route", tool.name);
                 assert!(!names.contains(&tool.name), "{} is there twice", tool.name);

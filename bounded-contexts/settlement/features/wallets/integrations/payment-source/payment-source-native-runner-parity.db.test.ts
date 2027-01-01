@@ -1758,6 +1758,65 @@ it.skipIf(!config)(
         ]);
         console.info("z: a refund of a whole sale takes the sale's own money first");
 
+        // A dispute the processor withdrew nothing for takes nothing, however it ends, and gives
+        // back what was taken for it before. Only the word that nothing was withdrawn says so.
+        const spared = { fundsWithdrawn: false };
+        for (const account of ["vc", "vd", "ve"]) {
+          await opened(account);
+          await stored(wallet(account), "settlement.wallet.ledger-entry-posted", entry(account, {}));
+        }
+        await wasDebited("vc", "v2", "7.00");
+        await wasDebited("vd", "v3_1", "2.50");
+        const withdrawn = await size();
+        for (const [id, end] of [
+          ["v1", lost],
+          ["v4", won],
+        ] as const) {
+          await created(id, [payout(id, "va", 1500)]);
+          await inquiry(id, "needs_response");
+          await disputed(id, 1000, spared);
+          await disputed(id, 1000, { ...end, ...spared });
+        }
+        await created("v2", [payout("v2", "vc", 1500)]);
+        await disputed("v2", 1000, { ...lost, ...spared });
+        await disputed("v2", 1000, { ...won, ...spared });
+        await created("v3", [payout("v3_1", "vd", 1500), payout("v3_2", "ve", 1500)]);
+        await disputed("v3", 1000, spared);
+        // A debit of a later time than the report stays, and one of the same time does not.
+        await created("v5", [payout("v5", "vf", 1500)]);
+        await disputed("v5", 1000);
+        await disputed("v5", 1000, { ...spared, disputedAt: at(5) });
+        await created("v6", [payout("v6", "vg", 1500)]);
+        await disputed("v6", 1000);
+        await disputed("v6", 1000, spared);
+        for (const [id, account, fundsWithdrawn] of [
+          ["v7", "vh", true],
+          ["v8", "vi", null],
+          ["v9", "vj", "false"],
+        ] as const) {
+          await created(id, [payout(id, account, 1500)]);
+          await disputed(id, 1000, { fundsWithdrawn });
+        }
+        note("v", await probe());
+        await ts();
+        for (const db of [native, inc]) await reposition(db);
+        await parity();
+        const taken = (account: string) => [
+          `${account} opened`,
+          `${account} ledger-entry-posted debit 1.00`,
+          `${account} negative-balance-entered -1.00`,
+        ];
+        expect(await moved(withdrawn)).toEqual([
+          "vc ledger-entry-posted credit 7.00",
+          "vd ledger-entry-posted credit 2.50",
+          ...taken("vf"),
+          ...taken("vg"),
+          "vg ledger-entry-posted credit 1.00",
+          "vg negative-balance-recovered 0.00",
+          ...["vh", "vi", "vj"].flatMap(taken),
+        ]);
+        console.info("v: a dispute nothing was withdrawn for takes nothing");
+
         // One whose second seller has a wallet nobody can read, so neither gets anything. It has
         // a pass of its own: the incumbent credits the first seller before it is refused, and
         // that spends a position.
@@ -1853,7 +1912,8 @@ it.skipIf(!config)(
         "z-sold=applied 207 26",
         "z=applied 224 17",
         "z-returned=applied 225 1",
-        "x-unread=applied 229 4",
+        "v=applied 250 25",
+        "x-unread=applied 254 4",
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'settlement.settlement-payment-input-projection' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

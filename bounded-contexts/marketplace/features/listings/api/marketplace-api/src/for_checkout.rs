@@ -260,10 +260,15 @@ fn sent(body: &Value) -> Body {
     Body::new(async { Ok(body) })
 }
 
-/// `isDefiniteMarketplaceCommandResponse`: whether Marketplace says what became of it.
+/// `isDefiniteMarketplaceCommandResponse`: whether Marketplace says what became of it. Of the failures only one
+/// does: that no offer can be accepted right now, which is said before one is.
 fn is_definite(answer: &Answer) -> bool {
-    answer.status < StatusCode::INTERNAL_SERVER_ERROR
-        && answer.body["error"]["code"] != "history_incomplete"
+    let code = &answer.body["error"]["code"];
+    if answer.status < StatusCode::INTERNAL_SERVER_ERROR {
+        code != "history_incomplete"
+    } else {
+        code == "offer_order_admission_unavailable"
+    }
 }
 
 fn heard(told: Result<Answer, Failed>) -> Result<Value, Missed> {
@@ -314,6 +319,10 @@ mod tests {
         assert!(is_definite(&answer(429, "rate_limited")));
         assert!(!is_definite(&answer(409, "history_incomplete")));
         assert!(!is_definite(&answer(503, "unavailable")));
+        assert!(is_definite(&answer(
+            503,
+            "offer_order_admission_unavailable"
+        )));
     }
 
     #[test]

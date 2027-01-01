@@ -540,7 +540,7 @@ fn evolve(payment: &mut Payment, (kind, fact): &Event) -> Result<(), Trouble> {
 
 impl Held {
     /// The payment as a refund sees it.
-    fn paid(&self) -> Result<Payment, Trouble> {
+    pub(super) fn paid(&self) -> Result<Payment, Trouble> {
         let payment = paid::fold(&self.history)?;
         payment.ok_or(Trouble::Refused("Payment must be created first."))
     }

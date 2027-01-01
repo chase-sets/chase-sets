@@ -8,7 +8,7 @@ import type { Answer, Ask, Door } from "./compare";
 import { sides } from "./databases";
 import { align, blocking, committing, events, inserted, waiting } from "./identity-attempts";
 import { policy, policyKey, rules } from "./marketplace-fixtures";
-import { begin as beginAccepts, limitTo } from "./marketplace-offer-accepts";
+import { begin as beginAccepts, inOrdering, limitTo } from "./marketplace-offer-accepts";
 import { everywhere, inForce } from "./marketplace-offer-changes";
 import { mostAccepted } from "./marketplace-offer-limits";
 import { matches } from "./marketplace-offer-reads";
@@ -343,6 +343,14 @@ export async function sellStopped(bench: Bench) {
   await stopped(bench, "a sale with room for one", half, `${interrupted}: completed not-attempted`, "back");
   await limitTo(bench, null);
   await sold(bench, "the rest of it", half);
+
+  // Ordering does not answer, which is found out before the offer is accepted.
+  const silent = await start("silent", [offers[8]!]);
+  await inOrdering(bench, "ALTER TABLE ordering_listing_quantities RENAME TO ordering_listing_quantities_gone");
+  for (const door of ["front", "back"] as const)
+    await stopped(bench, `a sale that Ordering says nothing of, ${door}`, silent, `${interrupted}: not-attempted`, door);
+  await inOrdering(bench, "ALTER TABLE ordering_listing_quantities_gone RENAME TO ordering_listing_quantities");
+  await sold(bench, "the same once it answers", silent);
   await sellStored(bench);
 }
 

@@ -13,7 +13,7 @@ export const PROJECTION_HOT_LAG_EVIDENCE_VERSION = "projection-hot-lag-evidence/
 
 const DEFAULT_OUT_PATH = "artifacts/projection-hot-lag-evidence.json";
 const HOT_LANE_STATES = new Set(["queued", "failed"]);
-const BACKGROUND_LOOP_NAMES = new Set(["jobs", "inventory-jobs", "dispatch", "scheduled"]);
+const BACKGROUND_LOOP_NAMES = new Set(["jobs", "inventory-jobs", "outbound-jobs", "dispatch", "scheduled"]);
 const BACKGROUND_WORKLOAD_CONTROL_REQUIREMENTS = Object.freeze([
   {
     key: "representative-commerce-refresh",

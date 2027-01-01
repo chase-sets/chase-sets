@@ -1751,7 +1751,7 @@ fn the_typescript_is_the_one_this_follows() {
             CLIENT,
             "function isDefiniteMarketplaceCommandResponse(",
             "\n}\n",
-            0x10c8_eb03_5529_2390,
+            0xa252_c129_9231_6aa5,
         ),
         (
             ATTEMPT_CLIENT,
@@ -3346,7 +3346,7 @@ fn a_listing_is_read_with_the_same_columns() {
 
 const BASE: &str = "/api/marketplace";
 
-/// The seller's desk, which asks other contexts.
+/// The seller's desk, which has a crate of its own.
 const LEFT: [&str; 1] = ["GET /account/seller-attention-queue"];
 
 /// What the TypeScript still changes.

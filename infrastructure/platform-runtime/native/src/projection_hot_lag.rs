@@ -44,7 +44,7 @@ pub fn attribute_projection_hot_lag(
         };
         match name {
             "wakes" => wakes = Some(entry),
-            "jobs" | "inventory-jobs" | "dispatch" | "scheduled" => {
+            "jobs" | "inventory-jobs" | "outbound-jobs" | "dispatch" | "scheduled" => {
                 // As in Object.fromEntries, the last value wins but retains its first position.
                 let saturated = loop_saturated(entry);
                 if let Some((_, previous)) = groups.iter_mut().find(|(key, _)| *key == name) {

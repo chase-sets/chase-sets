@@ -13314,7 +13314,7 @@ async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
     for (order, buyer, seller) in [
         (
             "inquiry",
-            "Your order goes on as usual. Any refund from us waits",
+            "Your order goes on as usual. If we refund only part of this payment",
             "You can still ship. The bank’s question doesn’t take any money",
         ),
         (
@@ -13331,7 +13331,11 @@ async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
         ),
         ("won_started", "Your bank closed it without returning the money.", "If you haven’t shipped this order, you can now."),
         ("lost_started", "If the seller hasn’t sent this order yet, they can’t now.", "shipped this order, you can’t now."),
-        ("inquiry_done", "Any refund from us waits", "Any refund to the buyer waits until the bank has closed"),
+        (
+            "inquiry_done",
+            "If you paid for several orders together, this refund waits",
+            "A refund of only part of the payment waits",
+        ),
         ("open_done", "Any refund from us waits until then.", "Any refund to the buyer waits until the bank has decided."),
         ("won_done", "Your bank closed it without returning the money.", "without returning the money to the buyer."),
         ("lost_done", "returned the disputed amount.", "The bank returned the money to the buyer. "),
@@ -38916,6 +38920,8 @@ async fn an_ebay_setup_that_stopped_working_says_what_is_wrong_and_opens_the_for
     // The seller desk's "Connection setup" item opens the connection, which leads to the setup.
     let (_, _, html) = pilot.send(get("/account/channels/conn_ebay", Some("channeler"))).await;
     assert_eq!(hrefs(&html, "eBay setup"), ["/account/channels/ebay?connectionId=conn_ebay"]);
+    // The manual sync is TCGplayer's alone, whether or not it can be read.
+    assert!(!text(&html).contains("TCGplayer sync") && !html.contains("manual-sync"), "{html}");
 }
 
 #[tokio::test]
