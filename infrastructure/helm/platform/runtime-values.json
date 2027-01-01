@@ -1882,6 +1882,10 @@
           "value": "false"
         },
         {
+          "name": "CHASE_SETS_NATIVE_SCHEMA_LOOK",
+          "value": "false"
+        },
+        {
           "name": "CHASE_SETS_RUNTIME_PROFILE",
           "value": "public"
         },

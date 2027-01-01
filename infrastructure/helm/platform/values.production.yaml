@@ -186,6 +186,14 @@ components:
         memory: "512Mi"
     podAnnotations: {}
     podLabels: {}
+  platform-bootstrap:
+    envOverrides:
+      CHASE_SETS_NATIVE_SCHEMA_LOOK: "true"
+    job:
+      ttlSecondsAfterFinished: 3600
+      hook:
+        deletePolicy:
+          - "before-hook-creation"
   platform-api:
     resources:
       requests:

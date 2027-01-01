@@ -1,6 +1,6 @@
-//! Bootstraps the databases of the comparison with the TypeScript bootstrap, and nothing else: they are on
+//! Bootstraps or looks at the databases of the comparison with the TypeScript bootstrap, and nothing else: they are on
 //! this machine and named for it.
-use chase_sets_schema_bootstrap::{Limits, Schema, bootstrap};
+use chase_sets_schema_bootstrap::{Limits, Schema, bootstrap, look};
 use std::{collections::HashMap, io::Read, process::ExitCode, time::Duration};
 
 const PREFIX: &str = "/schema_bootstrap_";
@@ -13,6 +13,8 @@ struct Asked {
     urls: HashMap<String, String>,
     table_lock_ms: u64,
     retry_ms: u64,
+    /// Only say what is there, a line of JSON for each database.
+    looks: bool,
 }
 
 fn is_fixture(url: &str) -> bool {
@@ -51,12 +53,29 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let url_of = |name: &str| asked.urls.get(name).cloned();
+    if asked.looks {
+        let patience = Duration::from_millis(asked.table_lock_ms);
+        look(&schema, url_of, patience, |answer| {
+            let line = match answer {
+                Ok(found) => serde_json::json!({
+                    "database": found.database,
+                    "missing": found.missing,
+                    "needsTypescript": found.needs_typescript,
+                    "unknown": found.unknown,
+                }),
+                Err(failure) => serde_json::json!({ "problem": failure.to_string() }),
+            };
+            println!("{line}");
+        })
+        .await;
+        return ExitCode::SUCCESS;
+    }
     let limits = Limits {
         table_lock: Duration::from_millis(asked.table_lock_ms),
         retry_for: Duration::from_millis(asked.retry_ms),
         ..Limits::default()
     };
-    let url_of = |name: &str| asked.urls.get(name).cloned();
     match bootstrap(&schema, &asked.lock, url_of, &limits, |note| {
         println!("{note}")
     })
