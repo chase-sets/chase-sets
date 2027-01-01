@@ -8,7 +8,7 @@
 //! name on a phone, and the manual sync's facts wrap to as many columns as fit.
 use crate::text::{
     channels_msg::EbayMatchesProgress,
-    pilot::{EbayPhotosPhoto, EbayPhotosPlace},
+    pilot::{EbayGoneShown, EbayPhotosPhoto, EbayPhotosPlace},
 };
 use corten::{
     i18n::{Currency, Decimal},
@@ -2806,7 +2806,7 @@ pub fn EbayGonePage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a ebay
                 Some(gone) => {
                     if !screen.allowed { <p class={Callout::INFO}>{p.ebay_gone_not_allowed()}</p> }
                     if (gone.cards.len() as u64) < gone.total {
-                        <p class={Muted}>{p.ebay_gone_shown(gone.cards.len(), gone.total)}</p>
+                        <p class={Muted}>{p.ebay_gone_shown(EbayGoneShown { count: gone.cards.len(), total: gone.total })}</p>
                     }
                     <ul class={Cards} role="list">
                         for card in &gone.cards {
