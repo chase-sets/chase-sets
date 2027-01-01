@@ -446,6 +446,7 @@ const CHANGES: &[&str] = &[
     "POST /api/public-presence/waitlist/emails",
     "POST /api/public-presence/waitlist/{signupId}/cohort-quality",
     "POST /api/public/catalog/operator-session/scope-observations/tcgplayer-set-names",
+    "POST /mcp",
     "PUT /api/catalog/blueprints/{id}",
     "PUT /api/catalog/blueprints/{id}/dimensions",
     "PUT /api/catalog/blueprints/{id}/fields",
@@ -533,6 +534,21 @@ const TOOLS_NOT_IN_PREVIEWS: &[&str] = &[
     "fulfillment.void-label",
     // Without `seller-desk`.
     "marketplace.get-seller-attention-queue",
+];
+
+/// Those that staging leaves besides.
+const TOOLS_NOT_IN_STAGING: &[&str] = &[
+    // Without `auth`.
+    "auth.get-session",
+    "auth.list-sessions",
+    "auth.revoke-session",
+    "auth.switch-session-account",
+    // With the item search, which asks Voyage.
+    "discovery.get-chatgpt-product-feed",
+    "discovery.search-market",
+    // Without `auth`, which sends the link.
+    "identity.create-and-send-invitation",
+    "identity.resend-and-send-invitation",
 ];
 
 /// The reads production answers natively, by context. A context's next read reaches production with the
@@ -968,11 +984,15 @@ fn no_environment_answers_with_a_stream() {
 
 /// What a tool needs and a host lacks leaves the tool to the TypeScript API without a word, so it is said here.
 #[tokio::test]
-async fn agents_are_answered_in_previews_by_every_tool_but_these() {
+async fn agents_are_answered_by_every_tool_but_these() {
     let [answered, left] = called(&configured(PREVIEW)).unwrap();
     assert_eq!(left, TOOLS_NOT_IN_PREVIEWS);
     assert!(answered.len() > 200, "{}", answered.len());
-    for values in [STAGING, PRODUCTION] {
-        assert_eq!(called(&configured(values)), None);
-    }
+    let [answered, left] = called(&configured(STAGING)).unwrap();
+    let more = left
+        .iter()
+        .filter(|name| !TOOLS_NOT_IN_PREVIEWS.contains(name));
+    assert_eq!(more.copied().collect::<Vec<_>>(), TOOLS_NOT_IN_STAGING);
+    assert!(answered.len() > 200, "{}", answered.len());
+    assert_eq!(called(&configured(PRODUCTION)), None);
 }

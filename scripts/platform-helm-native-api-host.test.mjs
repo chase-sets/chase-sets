@@ -255,6 +255,8 @@ describe("the platform API's native host in its pod", () => {
 
   it("makes the changes of these contexts alone in staging, and of all it answers in a preview", () => {
     const changed = [
+      // Its one POST runs the tools, and a tool that changes something only where its route does here.
+      "agent-tools",
       "catalog",
       "catalog-promotions",
       "channels",
@@ -287,15 +289,15 @@ describe("the platform API's native host in its pod", () => {
       "POST {id}/photos/views",
     ].map((route) => route.replace(" ", " /api/marketplace/account/listings/"));
     const stock = "POST /api/inventory/checkout-reservations";
-    const except = ["GET /api/marketplace/items", ...photos, ...manualSyncRoutes, ...connections, stock, ...writes];
+    const reads = ["GET /api/marketplace/items"];
+    const except = [...reads, ...photos, ...manualSyncRoutes, ...connections, stock, ...nativeApiStreamRoutes, ...writes];
     expect(nativeApiStagingExcept).toEqual(except);
     expect(nativeApiPreviewHost.nativeHost.env.PLATFORM_API_NATIVE_EXCEPT).toBe(nativeApiStreamRoutes.join(","));
   });
 
-  it("signs people in, registers them and answers agents' calls in previews only", () => {
-    const { auth, "agent-tools": tools, ...others } = nativeApiPreviewContexts;
+  it("signs people in and registers them in previews only, and answers agents nowhere in production", () => {
+    const { auth, ...others } = nativeApiPreviewContexts;
     expect(auth).toBeDefined();
-    expect(tools).toBeDefined();
     expect(others).toEqual(nativeApiContexts);
     expect(nativeApiProductionContexts).not.toHaveProperty("auth");
     expect(nativeApiProductionContexts).not.toHaveProperty("agent-tools");

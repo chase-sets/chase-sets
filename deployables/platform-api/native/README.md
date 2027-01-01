@@ -330,8 +330,7 @@ it then says itself how it is, and is ready only once its databases have answere
 ## What agents find
 
 The mount `agent-tools` (`src/agent_tools.rs`) tells an agent which tools and resources there are for it, and
-answers some of them. Previews name it. In staging and in production the TypeScript API goes on answering all of
-`/mcp`.
+answers some of them. Staging and previews name it. In production the TypeScript API goes on answering all of `/mcp`.
 
 | Request                                                                     | Answer                                           |
 | --------------------------------------------------------------------------- | ------------------------------------------------ |

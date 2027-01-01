@@ -150,7 +150,7 @@ The platform smoke script checks native `/mcp` anonymous discovery on every run.
 
 ### Which server answers `/mcp`
 
-Two servers can answer a native `/mcp` request. The API's native host stands in front and sends on what it does not answer. It answers once `agent-tools` is in `PLATFORM_API_NATIVE_CONTEXTS`, which previews have and staging and production do not. Then:
+Two servers can answer a native `/mcp` request. The API's native host stands in front and sends on what it does not answer. It answers once `agent-tools` is in `PLATFORM_API_NATIVE_CONTEXTS`, which staging and previews have and production does not. Then:
 
 1. It answers discovery, the lists, and every call of a tool whose routes it answers itself. What `PLATFORM_API_NATIVE_EXCEPT` names is left to the TypeScript API, and with a route every tool that does the same. `<context>:writes` leaves all changes of a context.
 2. Everything else goes to the TypeScript API as it came: the other tools, requests of web pages, and bodies over 64 KiB. [What agents find](../../deployables/platform-api/native/README.md#what-agents-find) lists both.

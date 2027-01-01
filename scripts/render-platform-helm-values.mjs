@@ -712,6 +712,9 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // it back to the TypeScript API; its `<context>:writes`, where the exceptions name it, has to go with it, or the
 // host does not start.
 export const nativeApiContexts = {
+  // What agents ask at `/mcp`. Each tool also needs the routes that it does the same as, so an exception for one of
+  // those leaves the tool to the TypeScript API too.
+  "agent-tools": [],
   catalog: ["marketplace"],
   // What a promotion from a provider's record decides, and putting a profile version in force.
   "catalog-promotions": ["catalog"],
@@ -786,11 +789,8 @@ export function nativeApiReads(contexts, except = []) {
   return new Set(["auth", "identity", "platform-operations", ...reads]);
 }
 
-// Those a preview's host answers. Signing in, registering and the tools of agents are tried there before staging
-// names them.
+// Those a preview's host answers. Signing in and registering are tried there before staging names them.
 export const nativeApiPreviewContexts = {
-  // Each tool also needs the routes that it does the same as.
-  "agent-tools": [],
   auth: ["identity", "marketplace", "public-presence"],
   ...nativeApiContexts,
 };
@@ -846,6 +846,7 @@ export const nativeApiStagingExcept = [
   "POST /api/channels/connections/{id}/disconnect",
   // Keeps stock for a checkout. It stays with the TypeScript API for now; extending and releasing it are native.
   "POST /api/inventory/checkout-reservations",
+  ...nativeApiStreamRoutes,
   "payments:writes",
   "settlement:writes",
 ];
