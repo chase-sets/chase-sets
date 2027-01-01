@@ -2,10 +2,12 @@
 //! lets it go on, or tries one of its sets again. `scope-sync-batches/read-model/store.ts` and
 //! `api/runtime.ts`.
 //!
-//! A change of a batch is one transaction that takes its sets before the batch itself, as the worker
-//! does that carries it out.
+//! A change of a batch is one transaction that takes the ledger of what is paid for, the batch and then
+//! its sets, in that order, as the worker does that carries it out. So whoever starts a paid import, takes
+//! a set up again or stores a batch sees what the one before it did.
 
 use crate::{Stop, import_changes, imports, jobs, keys::Open, queue::context, table::Row};
+use catalog_scope_sync_count_quote::{COUNT_LEDGER_LOCK_SQL, CountAccountSlot, count_ledger_lock};
 use catalog_source_observation_run_status::import_credits::is_refusal;
 use chase_sets_api_mounts::{Answer, Caller, rows::unread};
 use chase_sets_event_store::{Param, Pool, Session, Trace, Type, create_id};
@@ -37,6 +39,30 @@ const QUEUE: &str = "UPDATE catalog_scope_sync_batches SET status = 'queued', co
 const COMPLETED: &str = "SELECT batch_id, selection, budget, plan_fingerprint, preview, status, fast_no_op, created_at, updated_at, completed_at FROM catalog_scope_sync_batches WHERE plan_fingerprint = $1 AND status = 'completed' AND event_context->'audit'->>'forAccountId' = $2 AND event_context->'audit'->>'performedByUserId' = $3 ORDER BY completed_at DESC LIMIT 1";
 /// What a preview to import sets again has started already, or found under way.
 const AGAIN: &str = "SELECT batch_id, selection, budget, plan_fingerprint, preview, status, fast_no_op, created_at, updated_at, completed_at FROM catalog_scope_sync_batches WHERE plan_fingerprint = $1 AND preview->>'importAgain' = 'true' AND event_context->'audit'->>'forAccountId' = $2 AND event_context->'audit'->>'performedByUserId' = $3 AND (preview->>'confirmedPreviewAt' = $4::text OR status IN ('queued', 'running') OR completed_at >= $4::text::timestamptz) ORDER BY (preview->>'confirmedPreviewAt' = $4::text) DESC NULLS LAST, created_at DESC LIMIT 1";
+/// What its caller has under way of the same plan: `findUnderWay`.
+const UNDER_WAY: &str = "SELECT batch_id, selection, budget, plan_fingerprint, preview, status, fast_no_op, created_at, updated_at, completed_at FROM catalog_scope_sync_batches WHERE plan_fingerprint = $1 AND status IN ('queued', 'running') AND event_context->'audit'->>'forAccountId' = $2 AND event_context->'audit'->>'performedByUserId' = $3 ORDER BY created_at, batch_id LIMIT 1";
+const HOLD: &str = "SELECT 1 FROM catalog_scope_sync_batches WHERE batch_id = $1 FOR UPDATE";
+
+/// Every Scrydex import that has not ended, and the batch that started it: the one its run names. A run
+/// stored before runs did is of the batch that is linked to it, else of the last one with the set that was
+/// there before the run.
+macro_rules! paid_imports {
+    ($before:literal, $after:literal) => {
+        concat!(
+            $before,
+            "SELECT job.job_id, batch.batch_id, batch.scope_record_id, job.payload->'scope'->>'ingestionUnitKey' AS unit_key FROM catalog_source_observation_integration_durable_jobs job JOIN catalog_source_observation_integration_durable_jobs run ON run.job_id = job.payload->>'syncRunId' AND run.job_kind = 'catalog-sync-scope' CROSS JOIN LATERAL (SELECT unit.batch_id, unit.scope_record_id FROM catalog_scope_sync_batch_units unit JOIN catalog_scope_sync_batches starter ON starter.batch_id = unit.batch_id WHERE unit.scope_record_id = run.payload->'scope'->'reference'->>'scopeRecordId' AND CASE WHEN run.payload ? 'batchId' THEN unit.batch_id = run.payload->>'batchId' ELSE starter.created_at <= run.created_at END AND unit.plan->'participationPreview'->'units' @> jsonb_build_array(jsonb_build_object('unitKey', job.payload->'scope'->'ingestionUnitKey', 'selected', true)) ORDER BY (unit.sync_run_id = run.job_id) IS TRUE DESC, starter.created_at DESC LIMIT 1) AS batch WHERE job.job_kind = 'import' AND job.status IN ('queued', 'running') AND lower(btrim(job.payload->'scope'->>'provider')) = 'scrydex'",
+            $after
+        )
+    };
+}
+/// The paid imports of a batch, also one that it does not know of yet.
+const PAID_IMPORTS: &str = paid_imports!("SELECT job_id FROM (", ") AS import WHERE batch_id = $1");
+/// Another batch, of any operator, that holds a paid unit of a set that this one still has to import: it
+/// has not ended, or an import it started has not.
+const OVERLAP: &str = paid_imports!(
+    "WITH own AS (SELECT unit.scope_record_id, paid->>'unitKey' AS unit_key FROM catalog_scope_sync_batch_units unit CROSS JOIN LATERAL jsonb_array_elements(unit.plan->'participationPreview'->'units') AS paid WHERE unit.batch_id = $1 AND unit.state = 'queued' AND ($2::text IS NULL OR unit.scope_record_id = $2) AND paid->'selected' = 'true'::jsonb AND lower(paid->>'providerKey') = 'scrydex'), import AS MATERIALIZED (",
+    ") SELECT holder.batch_id FROM own JOIN catalog_scope_sync_batch_units other ON other.scope_record_id = own.scope_record_id AND other.batch_id <> $1 AND other.plan->'participationPreview'->'units' @> jsonb_build_array(jsonb_build_object('unitKey', own.unit_key, 'selected', true)) JOIN catalog_scope_sync_batches holder ON holder.batch_id = other.batch_id WHERE holder.status IN ('queued', 'running') OR EXISTS (SELECT FROM import WHERE import.batch_id = holder.batch_id AND import.scope_record_id = own.scope_record_id AND import.unit_key = own.unit_key) ORDER BY holder.created_at, holder.batch_id LIMIT 1"
+);
 const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 const ADD: &str = "INSERT INTO catalog_scope_sync_batches ( batch_id, selection, budget, plan_fingerprint, preview, status, event_context ) VALUES ($1, $2::jsonb, $3::jsonb, $4, $5::jsonb, 'queued', $6::jsonb)";
 const ADD_UNITS: &str = "INSERT INTO catalog_scope_sync_batch_units ( batch_id, scope_record_id, ordinal, plan, provider_keys ) SELECT $1, unit->>'scopeRecordId', (unit->>'ordinal')::integer, unit->'plan', ARRAY(SELECT jsonb_array_elements_text(unit->'providerKeys')) FROM jsonb_array_elements($2::jsonb) AS unit";
@@ -211,6 +237,59 @@ pub async fn importing_again(
     found(db, AGAIN, &binds).await
 }
 
+/// The batch of this plan that its caller has under way, which a repeated confirmation is told.
+pub async fn under_way(
+    db: &mut Session,
+    fingerprint: &str,
+    caller: &Caller,
+) -> Result<Option<Value>, Stop> {
+    let binds: [Param<'_>; 3] = [
+        (&fingerprint, Type::TEXT),
+        (&caller.account_id, Type::TEXT),
+        (&caller.user_id, Type::TEXT),
+    ];
+    found(db, UNDER_WAY, &binds).await
+}
+
+/// Until this transaction ends, nobody else stores a batch, takes one up again or starts a paid import
+/// for this environment: `lockCountHeadroom`.
+pub async fn lock_ledger(db: &mut Session, environment: &str) -> Result<(), Stop> {
+    /// The Catalog's one revision of the account, `countAccountRevision`.
+    const REVISION: &str = "runtime";
+    let slot = CountAccountSlot::from_configuration(environment, REVISION);
+    let key = count_ledger_lock(&slot);
+    db.query(COUNT_LEDGER_LOCK_SQL, &[(&key, Type::TEXT)])
+        .await?;
+    Ok(())
+}
+
+/// What an operator is told when another batch still imports one of the sets from a paid provider, or this
+/// one set. Each batch has its own limit of credits, so a set is imported by one at a time.
+pub async fn overlap(
+    db: &mut Session,
+    id: &str,
+    set: Option<&str>,
+) -> Result<Option<Answer>, Stop> {
+    let binds: [Param<'_>; 2] = [(&id, Type::TEXT), (&set, Type::TEXT)];
+    let holder = rows(db, OVERLAP, &binds).await?.pop();
+    let Some(holder) = holder else {
+        return Ok(None);
+    };
+    let holder = holder["batch_id"].as_str().ok_or_else(unread)?;
+    let told = json!({ "error": {
+        "code": "scope_sync_batch_overlap",
+        "message": still_importing(holder),
+        "batchId": holder,
+    } });
+    Ok(Some(Answer::new(StatusCode::CONFLICT, told)))
+}
+
+pub fn still_importing(holder: &str) -> String {
+    format!(
+        "Scope Sync Batch {holder} is still importing one of these sets from Scrydex. Wait until it has finished, or cancel it first."
+    )
+}
+
 /// Stores a batch that the workers carry out, in the transaction that `db` has open, and tells it.
 pub async fn add(
     db: &mut Session,
@@ -273,20 +352,23 @@ pub async fn one(db: &Pool, id: &str, caller: &Caller) -> Result<Answer, Stop> {
 
 /// Each of the three. A batch that already is what its operator asks for is told as it is.
 pub async fn command(
-    db: &Pool,
+    pool: &Pool,
+    environment: &str,
     path: &str,
     (id, set): (&str, &str),
     caller: &Caller,
 ) -> Result<Answer, Stop> {
     let asked = Asked { id, caller };
     if path == CANCEL {
-        let batch = asked.read(&mut db.session().await?).await?;
+        let batch = asked.read(&mut pool.session().await?).await?;
         let Some(batch) = batch else {
             return Ok(answer(None));
         };
-        asked.stop_imports(db, &batch).await?;
+        asked.stop_imports(pool, &batch).await?;
     }
-    let Open(mut db) = Open::begin(db).await?;
+    let Open(mut db) = Open::begin(pool).await?;
+    lock_ledger(&mut db, environment).await?;
+    db.query(HOLD, &[(&id, Type::TEXT)]).await?;
     let Some(batch) = asked.read(&mut db).await? else {
         db.rollback().await?;
         return Ok(answer(None));
@@ -318,7 +400,26 @@ pub async fn command(
     } else {
         Some(batch)
     };
+    if path != CANCEL {
+        // Of a batch that goes on each of its sets counts, of one set that is tried again only that one.
+        let set = (path == RETRY).then_some(set);
+        if let Some(refused) = overlap(&mut db, id, set).await? {
+            db.rollback().await?;
+            return Ok(refused);
+        }
+        db.commit().await?;
+        return Ok(answer(batch));
+    }
+    // No import starts for the batch from here on. One that started before, while its set was not linked
+    // to its run yet, is among these. Read later, one that the batch started once it went on could be too.
+    let started = rows(&mut db, PAID_IMPORTS, &[(&id, Type::TEXT)]).await?;
     db.commit().await?;
+    drop(db);
+    for import in &started {
+        let import = import["job_id"].as_str().ok_or_else(unread)?;
+        // It may have ended meanwhile.
+        let _ = import_changes::command(pool, import_changes::CANCEL, import, caller).await;
+    }
     Ok(answer(batch))
 }
 
