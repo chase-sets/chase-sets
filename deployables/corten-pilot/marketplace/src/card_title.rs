@@ -255,19 +255,19 @@ impl Card {
         }
         let says_set = set.is_some_and(|set| self.says_set(found, set, sets));
         let sure = says_set || set.is_some_and(|set| self.size.is_some() && self.size == set.set_size);
-        let named = match both_names(&found.title) {
-            Some(_) if set.is_some_and(|set| self.has_code_of_another(found, set)) => false,
+        // The names the title may give the card by, in whole or in part.
+        let names = match both_names(&found.title) {
+            Some(_) if set.is_some_and(|set| self.has_code_of_another(found, set)) => return Match::No,
             // An English card may have the same name, number and even size, and its title seldom says it is English.
-            Some((english, own)) => {
-                let foreign = says_set || set.is_some_and(|set| self.says_language_of(set));
-                self.has_name(found, own) || (foreign && self.has_name(found, english))
-            }
-            None => self.may_be(found),
+            Some((english, own)) if says_set || set.is_some_and(|set| self.says_language_of(set)) => vec![own, english],
+            Some((_, own)) => vec![own],
+            None => vec![found.title.as_str()],
         };
+        let named = names.iter().any(|name| self.has_name(found, name));
         match (named || set.is_some_and(|set| self.has_code_of(found, set)), sure) {
             (true, true) => Match::Sure,
             (true, false) => Match::Whole,
-            (false, _) if self.nearly(found) => Match::Near,
+            (false, _) if names.iter().any(|name| self.nearly(found, name)) => Match::Near,
             (false, _) => Match::No,
         }
     }
@@ -287,11 +287,6 @@ impl Card {
     fn of_year(&self, found: &Suggestion, sets: &CardSets) -> bool {
         let released = sets.of(&found.catalog_item_id).and_then(|set| set.release_year);
         self.year.zip(released).is_some_and(|(said, known)| said.abs_diff(known) <= 1)
-    }
-
-    /// Whether the title has all of a result's name, and its number when the result states one.
-    fn may_be(&self, found: &Suggestion) -> bool {
-        self.has_name(found, &found.title)
     }
 
     /// Whether the title has all of one of a result's names, and its number when the result states one.
@@ -317,11 +312,11 @@ impl Card {
 
     /// Whether a result may be this card although the title leaves out part of its name: few cards share a number
     /// with letters, as GG67. Sets do repeat them, so this is only for a title that no whole name matches.
-    fn nearly(&self, found: &Suggestion) -> bool {
+    fn nearly(&self, found: &Suggestion, name: &str) -> bool {
         stated(found).is_some_and(|number| {
             number.starts_with(|c: char| c.is_ascii_alphabetic())
                 && self.numbers.iter().any(|own| own.eq_ignore_ascii_case(number))
-        }) && plain(&found.title).iter().any(|word| self.names.contains(word))
+        }) && plain(name).iter().any(|word| self.names.contains(word))
     }
 
     /// Whether a result is this card by its set's code and its number. An English name has to be in the title as
@@ -500,7 +495,8 @@ mod tests {
 
     #[test]
     fn a_result_is_the_titles_card_only_by_its_whole_name_and_number() {
-        let found = |title: &str, name: &str, subtitle: Option<&str>| Card::read(title).unwrap().may_be(&result(name, subtitle));
+        let found =
+            |title: &str, name: &str, subtitle: Option<&str>| Card::read(title).unwrap().has_name(&result(name, subtitle), name);
         assert!(found("1999 Pokemon Base Set Ponyta 60/102 PSA 9", "Ponyta", Some("Base Set #60")));
         assert!(found("Koga’s Beedrill Holo 9/132 Gym Challenge", "Koga's Beedrill", Some("Gym Challenge #9")));
         assert!(found("Okidogi ex #090/064", "Okidogi ex", Some("Shrouded Fable #90")));
@@ -514,8 +510,8 @@ mod tests {
     fn part_of_a_name_is_nearly_the_titles_card_only_with_the_same_lettered_number() {
         let nearly = |title: &str, name: &str, subtitle: &str| {
             let (card, result) = (Card::read(title).unwrap(), result(name, Some(subtitle)));
-            assert!(!card.may_be(&result), "{name}: not the whole name and number");
-            card.nearly(&result)
+            assert!(!card.has_name(&result, name), "{name}: not the whole name and number");
+            card.nearly(&result, name)
         };
         let palkia = "2023 Pokemon Crown Zenith Palkia VSTAR GG67/GG70 Secret PSA 9";
         assert_eq!(searches(palkia).first().map(String::as_str), Some("palkia GG67"));
@@ -741,6 +737,22 @@ mod tests {
             let own = Card::read("グレイシアVSTAR 211/172").unwrap();
             assert_eq!(own.is(&glaceon, &sets), Match::Whole, "its own name needs no language");
         }
+    }
+
+    #[test]
+    fn part_of_a_name_counts_by_the_same_rules_as_the_whole() {
+        const GALLERY: Known = ("ja", "ギャラリー", &["s12a"], None, Some(2022));
+        let is = |title: &str| means(title, "Origin Articuno (オリジン フリーザー)", "GG67", GALLERY, &[]);
+        assert_eq!(is("Articuno GG67 Japanese"), Match::Near);
+        assert_eq!(is("フリーザー GG67"), Match::Near, "its own name");
+        assert_eq!(is("Articuno GG67 Japanese SV4K"), Match::No, "another set's code");
+        assert_eq!(is("フリーザー GG67 SV4K"), Match::No);
+        assert_eq!(is("Articuno GG67"), Match::No, "nothing says it is not an English card");
+        // The card's language is not known.
+        let card = result("Origin Articuno (オリジン フリーザー)", Some("ギャラリー #GG67"));
+        let unknown = |title: &str| Card::read(title).unwrap().is(&card, &CardSets::default());
+        assert_eq!(unknown("Articuno GG67 Japanese"), Match::No);
+        assert_eq!(unknown("フリーザー GG67"), Match::Near);
     }
 
     #[test]
