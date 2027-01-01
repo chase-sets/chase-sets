@@ -1,6 +1,6 @@
 //! The Public Presence API's calls the home page makes, with no session: the public policy values,
 //! the promo bar's messages, the waitlist counter and a waitlist signup; and the welcome page's: a
-//! signup's referral summary and its cohort-quality saves.
+//! signup's referral summary and its cohort-quality saves; and the unsubscribe page's.
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -190,6 +190,9 @@ pub trait Presence {
     /// A signup's referrals and place in line. Its limiter keys on the visitor's address too.
     async fn referrals(&self, signup: &str, client: Option<&str>) -> Result<Referrals, ApiError>;
     async fn save_cohort(&self, signup: &str, cohort: &Cohort<'_>, client: Option<&str>) -> Result<(), ApiError>;
+    /// Stops or resumes the waitlist's emails to the address the link's key belongs to. 404 for a key
+    /// nobody has and for a text that is no key.
+    async fn set_waitlist_emails(&self, key: &str, wanted: bool, client: Option<&str>) -> Result<(), ApiError>;
 }
 
 /// The visitor's address, which the API's limiters key on, on a request the app sends for them.
@@ -235,6 +238,13 @@ impl Presence for Caller<'_> {
     async fn save_cohort(&self, signup: &str, cohort: &Cohort<'_>, client: Option<&str>) -> Result<(), ApiError> {
         let path = format!("/api/public-presence/waitlist/{}/cohort-quality", platform::api::segment(signup));
         let (_, _): (Value, _) = self.write(for_client(self.request(Method::POST, &path, CONTEXT).json(cohort), client)).await?;
+        Ok(())
+    }
+
+    async fn set_waitlist_emails(&self, key: &str, wanted: bool, client: Option<&str>) -> Result<(), ApiError> {
+        let body = serde_json::json!({ "key": key, "wanted": wanted });
+        let req = self.request(Method::POST, "/api/public-presence/waitlist/emails", CONTEXT).json(&body);
+        let (_, _): (Value, _) = self.write(for_client(req, client)).await?;
         Ok(())
     }
 }

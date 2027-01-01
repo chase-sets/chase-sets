@@ -19,12 +19,16 @@ connection:
    staged before this transaction, which only makes sure that all are there.
 3. An export Inventory cannot read keeps the reason on its marker. That is an outcome,
    not an error.
-4. It clears away up to 20 of the connection's replaced checks that are over: finished, or
-   ended early at least five minutes ago.
 
-Another transaction after it ends the checks of the connection that are still open and that a newer
-export replaced. It waits for the row a worker is storing, so it holds no marker meanwhile.
-If the pass stops before it, the next export or Inventory's periodic import cleanup ends them.
+More transactions follow, for what the export replaced:
+
+1. Up to 20 of the connection's replaced checks that are over are cleared away, each in a
+   transaction of its own: those finished, or ended early at least five minutes ago. When one
+   fails, or the time for rows is up, the export stays queued and the rest waits for the next
+   export or Inventory's periodic import cleanup.
+2. One ends the checks of the connection that are still open. It waits for the row a worker is
+   storing, so it holds no marker meanwhile. If the pass stops before it, the next export or
+   the periodic import cleanup ends them.
 
 The same export always names the same batch, job and input, so checking it again changes
 nothing, and an end that is not confirmed is safe to repeat. The caller says how far into
@@ -45,8 +49,8 @@ every export comes to its check, however large it is and however slow the databa
 - The parts are the input and rows the incumbent writes, and both runtimes skip a row that
   is there. So either can go on with what the other began.
 - The hash covers the seller's first active storage location. When that changes before the
-  export is queued, this library stages the rows again. The incumbent refuses such an input,
-  and checks the connection's next export.
+  export is queued, or a release stores rows otherwise, this library stages the rows
+  again. The incumbent refuses such an input, and checks the connection's next export.
 - An export that a newer one replaces before it is queued is not gone on with. Inventory's
   import cleanup removes its input a day after it was begun.
 

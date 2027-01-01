@@ -1906,7 +1906,7 @@ spec:
     ).toEqual({
       "platform-api": 136,
       "platform-bootstrap": 61,
-      "platform-worker": 133,
+      "platform-worker": 134,
     });
     const retiredNames = Object.values(values.components).flatMap((component) =>
       component.env.filter(

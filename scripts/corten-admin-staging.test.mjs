@@ -75,7 +75,8 @@ describe("Corten admin staging deployment", () => {
       // Then for reading the eBay consent address real seller accounts connect through (#9305).
       // Then for naming the production branch in full when it reads the restore point's marker.
       // Then for reading the topic that email delivery notices come from.
-      "deploy-production": "acc8cb596bed0f7c1d60fe7b468ec3854961660638a5172a0ef4cfb9353b8b54",
+      // Then for dropping step conditions on a value that only Deploy Staging can set.
+      "deploy-production": "7fb0b890761d257488f4ed930227b33f576cc8b36cf49f025de2c0a5b168ee0d",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       // Then for skipping superseded releases instead of closing incidents nothing opens.
