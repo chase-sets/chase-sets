@@ -82,6 +82,27 @@ pub const SIZES: Sizes = Sizes {
     files: 64 * MIB,
 };
 
+impl Sizes {
+    /// The same parts of more memory: each grows with it, but not how much a small request may hold and
+    /// what is left to others, nor the room of files. None is less than [`SIZES`] share, which the
+    /// fixed ones need, or more than can be counted.
+    pub fn of(answers: usize) -> Option<Self> {
+        let usual = SIZES.small + SIZES.large + SIZES.later;
+        let most = PIECE * (u32::MAX as usize).min(Semaphore::MAX_PERMITS);
+        if !(usual..=most).contains(&answers) {
+            return None;
+        }
+        let large = answers / 2;
+        Some(Self {
+            small: answers / 4,
+            large,
+            most: large / 4 * 3,
+            later: answers / 4,
+            ..SIZES
+        })
+    }
+}
+
 /// What a row costs, by its columns and their bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Weight {
@@ -1409,5 +1430,25 @@ mod tests {
         assert_eq!(small + large + later, 64 * MIB);
         assert!(first < small_each && 8 * first <= kept && 2 * kept < small);
         assert!(small_each < most && most <= large && 8 * small_each <= small);
+    }
+
+    #[test]
+    fn more_memory_is_shared_as_the_usual_is() {
+        assert_eq!(Sizes::of(64 * MIB), Some(SIZES));
+        let twice = Sizes {
+            small: 32 * MIB,
+            large: 64 * MIB,
+            most: 48 * MIB,
+            later: 32 * MIB,
+            ..SIZES
+        };
+        assert_eq!(Sizes::of(128 * MIB), Some(twice));
+        for wrong in [0, 64 * MIB - 1, usize::MAX] {
+            assert_eq!(Sizes::of(wrong), None, "{wrong}");
+        }
+        // The largest there is can be made.
+        let most = PIECE * (u32::MAX as usize).min(Semaphore::MAX_PERMITS);
+        let sizes = Sizes::of(most).expect("the most that can be counted");
+        Room::new(sizes, Duration::ZERO);
     }
 }

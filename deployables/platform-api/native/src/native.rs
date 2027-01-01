@@ -16,7 +16,7 @@ use chase_sets_api_mounts::{
 use chase_sets_auth_request_actor::{Actors, Credentials};
 use chase_sets_event_store::{
     Pool, Trace,
-    room::{self, Full, Held, Kept, Room, SIZES, holds, takes_files, takes_in},
+    room::{self, Full, Held, Kept, Room, holds, takes_files, takes_in},
 };
 use corten::{
     Answer, AnyAnswer, Params, Signal,
@@ -125,7 +125,7 @@ impl Native {
             patience: config.patience,
             freshness: Freshness::for_service(),
             streams,
-            room: Room::new(SIZES, config.databases.limits.wait),
+            room: Room::new(config.room, config.databases.limits.wait),
             turns: Arc::new(Semaphore::new(TURNS)),
         }))
     }

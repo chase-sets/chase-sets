@@ -135,7 +135,11 @@ only a write that has to wait may take some of those. A small answer therefore d
    keeps its place, because nothing limits the whole time of an answer.
 10. The texts of streams have room of their own, 8 MiB (see [streams](#streams)).
 
-The sizes are constants for the memory the chart gives the host. Change both together.
+The sizes are constants for the memory the chart gives the host. A host with more memory is told so with
+`PLATFORM_API_NATIVE_ANSWERS_MIB`: how much answers may hold in all, in MiB. 64 is the default and the least. The three parts and
+the most a read may hold grow with it in the proportions above (16, 32, 16 and 24 of 64); what a small request holds, what is left to
+others, and the room of files and streams stay as they are. The container has to have at least as much again. Sizes that a
+route states itself don't change with it, such as the 8 MiB from which Inventory leaves a file to the TypeScript API.
 
 ## How a route moves
 
