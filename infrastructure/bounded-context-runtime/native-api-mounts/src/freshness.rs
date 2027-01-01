@@ -347,15 +347,20 @@ async fn until_fresh(
     waited: &mut Waited,
 ) -> Result<(), Unfresh> {
     let wanted = wanted(mount, rule.waits, sources);
+    // A mount that is no context waits for the projections of one.
+    let context = mount
+        .projections
+        .first()
+        .map_or(mount.name, |one| one.context);
     let mut following = match rule.waits {
-        Waits::Through { reaction, .. } => Following::of(mount.name, reaction, sources),
+        Waits::Through { reaction, .. } => Following::of(context, reaction, sources),
         Waits::None | Waits::On(_) | Waits::All => None,
     };
     if wanted.is_empty() && following.is_none() {
         return Ok(());
     }
     waited.has_looked = true;
-    let db = hosted.database(mount.name);
+    let db = hosted.database(context);
     let mut keys: Vec<&str> = wanted.iter().map(|one| one.checkpoint).collect();
     keys.extend(following.iter().flat_map(Following::checkpoints));
     keys.sort_unstable();
@@ -961,6 +966,13 @@ mod tests {
         assert!(matches!(waited.outcome, Err(Unfresh::Failed(_))));
         assert_eq!((waited.has_looked, waited.handled), (true, None));
         assert_eq!(waited.audit, None);
+        // One that is no context looks where the projections are.
+        let beside = Mount {
+            name: "beside",
+            ..MOUNT
+        };
+        let same = wait(&beside, &read, &headers, &hosted, patience).await;
+        assert_eq!(same, waited);
         // A second receipt makes neither one the caller's.
         headers.append(READ_AFTER_WRITE, receipt(&now, ONE).parse().unwrap());
         assert_eq!(

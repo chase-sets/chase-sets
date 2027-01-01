@@ -101,6 +101,10 @@ Pricing Health is told from these parts:
    the [round planner's](../../../repricing-engine/domain/round-planner-native/README.md), and the
    Economics those of the [resolver](../../../economics/api/economics-resolver-native/README.md).
 
+The [seller desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README.md) of
+Marketplace asks `attention.rs` for the same summary. It is told of a halt from the halt's own events,
+and the route from the row that a projection keeps.
+
 ## Who may read what
 
 1. Everything about repricing needs `pricing.view`, and an upload needs `listings.manage`. Whether

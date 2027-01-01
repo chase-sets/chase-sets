@@ -194,6 +194,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  const requireHaltReleased =",
             0x653f_7352_1653_9610,
         ),
+        (RUNTIME, "    getHalt: async (", "\n", 0x57f4_c9be_4504_663c),
         (
             RUNTIME,
             "    getPolicyConfigurationStatus: async (",

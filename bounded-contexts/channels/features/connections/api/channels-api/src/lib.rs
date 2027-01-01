@@ -27,6 +27,7 @@ mod routes;
 mod sale_changes;
 mod sales;
 
+pub use attention::of_account as attention_of;
 pub use routes::CONTEXT;
 
 use chase_sets_api_mounts::{Answer, Body, Caller, Failed, coerce, rows};
