@@ -119,6 +119,7 @@ fn a_seller_whose_sale_stopped_is_told_to_review_it_again_only_where_that_helps(
         let interrupted = Interrupted {
             message: "No.".into(),
             is_stale,
+            sold_nothing: false,
             lines: vec![json!({ "lineId": "sll_1" })],
         };
         stopped(interrupted).body

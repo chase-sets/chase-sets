@@ -34,13 +34,7 @@ import {
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { createPostgresEventStore, type PgQueryable } from "@chase-sets/event-core-postgres";
 import type { AppendToStreamInput } from "@chase-sets/event-core/storage";
-import {
-  assembleProductMeasurePublication,
-  parseProductMeasurePublicationPart,
-  productMeasurePublicationCompleted,
-  productMeasurePublicationPartRecorded,
-  type ProductMeasureSnapshot,
-} from "@chase-sets/product-measures";
+import { productMeasurePublicationCompleted, type ProductMeasureSnapshot } from "@chase-sets/product-measures";
 import { buildPlatformApiApp, createPlatformApiHost } from "../src/app";
 import type { PlatformApiContextName } from "../src/config";
 import { closePlatformApiPools, createPlatformApiPools } from "../src/database-pools";
@@ -1773,39 +1767,16 @@ describe("platform api bootstrap production reconciliation", () => {
       const authored = measureAppendTrace.inputs.filter((input) => input.streamId === streamId);
       expect(authored).toHaveLength(1);
       expect(authored[0]!.expectedVersion).toBe(version);
-      expect(authored[0]!.events.length).toBeGreaterThanOrEqual(3);
+      expect(authored[0]!.events).toHaveLength(1);
     } finally {
       measureAppendTrace.inputs = null;
     }
     const publication = await store.readStream({ streamId, fromVersion: version + 1 });
-    const completion = publication.at(-1)!;
-    const parts = publication.slice(0, -1);
-    expect(completion.eventType).toBe(productMeasurePublicationCompleted);
-    expect(parts.length).toBeGreaterThanOrEqual(2);
-    expect(parts.every((event) => event.eventType === productMeasurePublicationPartRecorded)).toBe(true);
-    expect(parts.map(({ streamVersion }) => streamVersion)).toEqual(
-      parts.map((_, index) => completion.streamVersion - parts.length + index),
-    );
-    expect(completion.streamVersion).toBe(version + parts.length + 1);
-    const ledger = publication.map((event) => ({
-      version: event.streamVersion,
-      bytes: Buffer.byteLength(JSON.stringify(event.payload), "utf8"),
-      productIds:
-        event.eventType === productMeasurePublicationPartRecorded
-          ? parseProductMeasurePublicationPart(event.payload).products.map(({ productId }) => productId)
-          : [],
-    }));
-    expect(
-      ledger.every(({ bytes }) => bytes <= 64_512),
-      JSON.stringify(ledger),
-    ).toBe(true);
-    const products = await assembleProductMeasurePublication(
-      { ...completion, data: completion.payload },
-      parts.map((event) => ({ ...event, data: event.payload })),
-    );
+    expect(publication.map(({ eventType }) => eventType)).toEqual(["catalog.catalog-item.product-measures-resolved"]);
+    const payload = publication[0]!.payload;
+    expect(Buffer.byteLength(JSON.stringify(payload), "utf8")).toBeGreaterThan(65_536);
+    const products = payload.products as unknown as ProductMeasureSnapshot[];
     expect(products).toHaveLength(85);
-    console.info("[8396-publication-ledger]", JSON.stringify(ledger));
-    expect(Buffer.byteLength(JSON.stringify({ catalogItemId, products }), "utf8")).toBeGreaterThan(65_536);
     await drainWithoutNativeHost(runtime);
     const catalog = await pools.catalog.query<{ measure_snapshot: ProductMeasureSnapshot }>(
       "SELECT measure_snapshot FROM catalog_resolved_product_measures WHERE catalog_item_id = $1 ORDER BY product_id",

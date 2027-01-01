@@ -25,6 +25,7 @@ import {
   applyKeptSettlementWalletFundingFacts,
   createMountedWalletFundingRefundAttentionPort,
   createSettlementPrepaidBalanceSwitch,
+  createSettlementPrepaidHoldingsReader,
   createSettlementPrepaidRefundAuthority,
 } from "@chase-sets/settlement/server";
 
@@ -180,8 +181,15 @@ describe("wallet-funding-refund-return", () => {
     const payments = paymentsModule.createServices(pools.payments, {
       prepaidRefundAuthority: createSettlementPrepaidRefundAuthority(pools.settlement),
       prepaidBalanceSwitch: createSettlementPrepaidBalanceSwitch(),
+      prepaidHoldings: createSettlementPrepaidHoldingsReader(pools.settlement),
       processorGateway: processor.gateway,
-      walletFundingEligibilityResolver: { resolve: async () => ({ goodStanding: true, paymentsTerms: "not-active" }) },
+      walletFundingEligibilityResolver: {
+        resolve: async () => ({
+          goodStanding: true,
+          accountCreatedAt: "2020-01-01T00:00:00.000Z",
+          paymentsTerms: "not-active",
+        }),
+      },
       checkoutProcessingFeePolicyResolver: {
         resolveCheckoutProcessingFeePolicy: async () => ({
           value: {

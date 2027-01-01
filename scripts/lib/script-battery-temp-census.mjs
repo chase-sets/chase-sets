@@ -12,7 +12,8 @@ function temporaryEnvironmentKeys() {
 export async function setupScriptBatteryTempCensus() {
   const originalTmpdir = os.tmpdir();
   const previous = new Map(temporaryEnvironmentKeys().map((key) => [key, process.env[key]]));
-  const privateDirectory = await mkdtemp(path.join(originalTmpdir, "chase-sets-script-battery-"));
+  // Short, as tests listen on sockets below it, whose whole path may have no more than 107 bytes.
+  const privateDirectory = await mkdtemp(path.join(originalTmpdir, "cs-battery-"));
   if (process.env.NODE_COMPILE_CACHE === undefined) {
     process.env.NODE_COMPILE_CACHE = path.join(originalTmpdir, "node-compile-cache");
   }

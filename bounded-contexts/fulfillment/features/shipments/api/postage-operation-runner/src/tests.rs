@@ -795,7 +795,9 @@ mod purchases {
         };
         let hold = "hold_channel_label_pop_1";
         let settle = |wallet: &Wallet, of: Value| {
-            let (events, unheld) = funds.settle(wallet, &label(of), AT).unwrap();
+            let (events, unheld) = funds
+                .settle(wallet, &label(of), AT, &Rule::default())
+                .unwrap();
             (told(events), unheld)
         };
         let charged =
@@ -825,7 +827,10 @@ mod purchases {
             settle(&fold(vec![held(&again)]), json!({})),
             (vec![ended(&again, bought), charged("4.63")], false)
         );
-        let events = funds.settle(&open, &label(json!({})), AT).unwrap().0;
+        let events = funds
+            .settle(&open, &label(json!({})), AT, &Rule::default())
+            .unwrap()
+            .0;
         assert_eq!(
             events[1].1["description"],
             "Shipping label for order A-1, A-2"
@@ -849,7 +854,10 @@ mod purchases {
             assert_eq!(release(&never), Ok(vec![]));
         }
         let foreign = label(json!({ "postageCurrency": "cad" }));
-        assert_eq!(funds.settle(&open, &foreign, AT), Err(Stop::Poison));
+        assert_eq!(
+            funds.settle(&open, &foreign, AT, &Rule::default()),
+            Err(Stop::Poison)
+        );
     }
 
     #[test]
@@ -883,13 +891,16 @@ mod purchases {
         };
         let at = day("20T12:00:00");
         let reserve = |wallet: &Wallet| {
-            let (events, reserved) = funds.reserve(wallet, &at).unwrap();
+            let (events, reserved) = funds.reserve(wallet, &at, &Rule::default()).unwrap();
             (told(events), reserved)
         };
         let placed = |id: &str| format!("spend-hold-placed {id} 4.50 -");
         let expired = |id: &str| format!("spend-hold-released {id} 4.50 expired");
         assert_eq!(reserve(&fold(vec![])), (vec![placed(hold)], Reserved::Held));
-        let events = funds.reserve(&fold(vec![]), &at).unwrap().0;
+        let events = funds
+            .reserve(&fold(vec![]), &at, &Rule::default())
+            .unwrap()
+            .0;
         assert_eq!(events[0].1["expiresAt"], day("21T12:00:00"));
         // What it has an hour more is still its own.
         let last = day("20T13:00:00");
@@ -914,9 +925,33 @@ mod purchases {
         let other = fold(vec![holding("hold_channel_label_pop_2", &last)]);
         assert_eq!(reserve(&other), (vec![], Reserved::Insufficient));
         // A seller without a wallet gets one, and nothing is held in it.
-        let (events, reserved) = funds.reserve(&Wallet::default(), &at).unwrap();
+        let (events, reserved) = funds
+            .reserve(&Wallet::default(), &at, &Rule::default())
+            .unwrap();
         assert_eq!((events.len(), events[0].0), (1, wallet::OPENED));
         assert_eq!(reserved, Reserved::Insufficient);
+        // Money added by card buys a label from the moment it stops waiting, and nobody who cannot say when spends it.
+        let funded = fact(
+            "settlement.wallet.prepaid-funded.v1",
+            json!({
+                "accountId": "acc_1", "fundingId": "wfp_1", "ledgerEntryId": "led_wallet_funding_wfp_1",
+                "requestedAmount": "60.00", "feeAmount": "0.50", "grossAmount": "60.50", "currencyCode": "usd",
+                "capturedAt": day("17T12:00:00"),
+            }),
+        );
+        let added = Wallet::fold(&[opened(), funded]).unwrap();
+        for (spendable, reserved) in [
+            (Some(at.clone()), Reserved::Held),
+            (
+                Some("2026-12-20T12:00:00.001Z".into()),
+                Reserved::Insufficient,
+            ),
+            (None, Reserved::Insufficient),
+        ] {
+            let known = spendable.map(|from| ("wfp_1".to_owned(), from));
+            let rule = Rule::new(&at, known);
+            assert_eq!(funds.reserve(&added, &at, &rule).unwrap().1, reserved);
+        }
     }
 
     #[test]
@@ -1331,7 +1366,7 @@ mod sql {
         let funding = include_str!(
             "../../../../../../settlement/features/wallets/api/channel-label-funding.ts"
         );
-        assert_eq!(fnv(&read(funding)), 0xce2c_1777_6c54_71a9);
+        assert_eq!(fnv(&read(funding)), 0x5d59_a35e_7753_c444);
         let worker = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
         let schedule = LabelPurchases::SCHEDULE;
         assert!(schedule.valid());
@@ -1398,5 +1433,41 @@ mod sql {
             + chase_sets_easypost::LIMIT * chase_sets_easypost::REFUND_REQUESTS;
         assert!(longest < schedule.pass_timeout);
         assert_eq!(crate::postgres::STARTING, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_void_nobody_can_tell_the_end_of_stores_what_is_known_of_it() {
+        use chase_sets_easypost::{Error, Unclear};
+        use serde_json::{Value, json};
+        let stored = |error, status, code: Option<&str>| {
+            let code = code.map(str::to_owned);
+            let unanswered = crate::carrier::Unanswered::from(Unclear {
+                error,
+                status,
+                code,
+            });
+            (unanswered.code, unanswered.result["failure"].clone())
+        };
+        let failure = |error: &str, status: Value, code: Value| json!({ "error": error, "httpStatus": status, "providerCode": code });
+        let provider = "postage_provider_error";
+        assert_eq!(
+            stored(Error::Refused(503), Some(503), Some("DOWN")),
+            (
+                "carrier-refused-503".into(),
+                failure(provider, json!(503), json!("DOWN"))
+            )
+        );
+        assert_eq!(
+            stored(Error::Unreadable, Some(200), None),
+            (
+                "carrier-unreadable".into(),
+                failure(provider, json!(200), Value::Null)
+            )
+        );
+        let none = "carrier-unreachable";
+        assert_eq!(
+            stored(Error::Unreachable, None, None),
+            (none.into(), failure(none, Value::Null, Value::Null))
+        );
     }
 }
