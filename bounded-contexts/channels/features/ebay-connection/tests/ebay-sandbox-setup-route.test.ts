@@ -30,7 +30,7 @@ function harness(permissions = ["channels.view", "channels.manage"]) {
 }
 
 describe("cards whose eBay listing is gone", () => {
-  const answer = { itemId: "item-1", confirm: true };
+  const answer = { itemId: "item-1", seen: null, confirm: true };
   const post = { method: "POST", body: JSON.stringify(answer), headers: { "content-type": "application/json" } };
   function cardHarness(permissions: string[]) {
     const test = harness(permissions);

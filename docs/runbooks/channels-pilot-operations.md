@@ -799,8 +799,9 @@ counted here.
 
 The seller finds the cards under Channels, **Cards to check from eBay**. They record the sale on the item's page, or say
 that they still have the card, and then the job puts back the listings it paused. That answer is refused while the
-last finished check saw the eBay listing for sale. A card is not listed there while the seller is still asked about its
-order, or once none is in stock.
+last finished check saw the eBay listing for sale. A card is not listed there while an order of it is
+still being recorded or asked about, or once none is in stock. An answer from a page that was opened before a later sale
+is refused too.
 
 After a disconnect nothing can say what became of the listings, so every card that was added from that account is
 listed there. Those that were managed stay on sale, because their sales were counted until then. The others are paused.

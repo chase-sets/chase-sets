@@ -220,6 +220,13 @@ async function shop() {
     context,
   });
   const authority = createEbayCardOriginAuthority(db);
+  // What the seller's page showed last of each card.
+  const page = new Map<string, string | null>();
+  const open = async () => {
+    for (const { itemId, seen } of (await origins.missingCards(owner)).cards) page.set(itemId, seen);
+  };
+  const answer = (itemId: string, accountId = owner) =>
+    origins.confirmStillHere(accountId, { itemId, seen: page.get(itemId) ?? null, confirm: true });
   return {
     db,
     r,
@@ -239,7 +246,13 @@ async function shop() {
       );
       return rows.map(({ id }) => id);
     },
-    confirm: (itemId: string, accountId = owner) => origins.confirmStillHere(accountId, { itemId, confirm: true }),
+    open,
+    /** From a page opened earlier. */
+    answer,
+    confirm: async (itemId: string, accountId = owner) => {
+      await open();
+      return answer(itemId, accountId);
+    },
     due: () => db.query("UPDATE channels_ebay_card_origins SET retry_at=now()"),
   };
 }
@@ -272,6 +285,7 @@ describe("a card that was added from an eBay listing", () => {
           externalListingId: onEbay.card,
           state: "ended",
           missingAt: expect.any(Date),
+          seen: expect.stringMatching(/^\\d{16}$/u),
           listingId: "listing-card",
           listingStatus: "paused",
           staysOnSale: false,
@@ -285,9 +299,8 @@ describe("a card that was added from an eBay listing", () => {
     expect(s.engage).toHaveBeenCalledOnce();
 
     await expect(s.confirm(card, "acc_other")).rejects.toMatchObject({ code: "generation-conflict" });
-    await expect(s.origins.confirmStillHere(owner, { itemId: card })).rejects.toMatchObject({
-      code: "invalid-selection",
-    });
+    for (const asked of [{ itemId: card, seen: null }, { itemId: card, confirm: true }])
+      await expect(s.origins.confirmStillHere(owner, asked)).rejects.toMatchObject({ code: "invalid-selection" });
     expect(await s.confirm(card)).toEqual({ total: 0, cards: [] });
     expect(await s.confirm(card)).toEqual({ total: 0, cards: [] });
     expect(await s.mayGoOnSale(card)).toBe(true);
@@ -367,6 +380,34 @@ describe("a card that was added from an eBay listing", () => {
     expect((await s.origins.missingCards(owner)).cards).toContainEqual(
       expect.objectContaining({ itemId: managed, state: "unknown", listingStatus: "active", staysOnSale: true }),
     );
+  });
+
+  it.each(["the release", "Manage"])("stays on sale when eBay is disconnected right after %s", async (after) => {
+    const s = await shop();
+    s.ebay.offers[onEbay.managed] = { quantity: 1 };
+    delete s.ebay.search[onEbay.managed];
+    const linked = await s.check();
+    if (!("rows" in linked)) throw new Error("expected a screen, not " + JSON.stringify(linked));
+    await s.ask({ intent: "manage", proof: linked.proof, choices: [] });
+    const managedAt = async () =>
+      (
+        await s.db.query<{ at: Date | null }>(
+          "SELECT managed_at AS at FROM channels_ebay_card_origins WHERE item_id='managed'",
+        )
+      ).rows[0]!.at;
+    expect(await managedAt()).not.toBeNull();
+    if (after === "the release") {
+      await s.db.query("DELETE FROM channels_ebay_card_origins");
+      await s.db.query(backfill);
+      expect(await managedAt()).not.toBeNull();
+    } else {
+      // Managed by a process of the previous release, which notes nothing.
+      await s.db.query("UPDATE channels_ebay_card_origins SET managed_at=NULL");
+    }
+    await s.r.service.disconnect(s.target, context());
+    await s.db.query("UPDATE channels_connection_facts SET status='disconnected'");
+    expect(await s.onSale()).toEqual([managed]);
+    expect(await s.mayGoOnSale(managed)).toBe(false);
   });
 
   it("goes back on sale when its listing is found after all", async () => {
@@ -489,6 +530,45 @@ describe("a card that was added from an eBay listing", () => {
     await sell(new Date(Date.now() + 1000));
     expect(await s.mayGoOnSale(card)).toBe(false);
     expect(await s.onSale()).toEqual([managed]);
+    // The page that answered the earlier sale can't answer this one.
+    await expect(s.answer(card)).rejects.toMatchObject({ code: "generation-conflict" });
+    // Neither can one that was opened before yet another sale.
+    await s.open();
+    await sell(new Date(Date.now() + 2000));
+    await expect(s.answer(card)).rejects.toMatchObject({ code: "generation-conflict" });
+    await s.open();
+    await sell(new Date(Date.now() + 1000));
+    await s.answer(card);
+    expect(await s.onSale()).toEqual([card, managed]);
+  });
+
+  it("takes a listing found soon after its sale for a search that lags, and the same order only once", async () => {
+    const s = await shop();
+    const { rows } = await s.db.query<{ binding: string }>(
+      "SELECT binding_id AS binding FROM channels_ebay_seller_bindings",
+    );
+    const binding = rows[0]!.binding;
+    const soldAt = new Date();
+    const order = () => recordOriginSales(s.db, binding, [{ listingId: onEbay.card, soldAt: soldAt.toISOString() }]);
+    const found = (minutes: number) =>
+      recordOriginReading(
+        s.db,
+        binding,
+        { live: [onEbay.card, onEbay.managed], unclear: [] },
+        new Date(soldAt.getTime() + minutes * 60_000),
+      );
+    await order();
+    await found(30);
+    expect((await s.origins.missingCards(owner)).total).toBe(1);
+    await s.confirm(card);
+    // Neither that search nor the order asks the seller again.
+    await found(30);
+    await order();
+    expect(await s.mayGoOnSale(card)).toBe(true);
+    expect((await s.origins.missingCards(owner)).total).toBe(0);
+    // Long after the sale, it is for sale on eBay again.
+    await found(90);
+    expect(await s.mayGoOnSale(card)).toBe(false);
   });
 
   it("waits for the seller's word alone once eBay is disconnected, and is forgotten with the account", async () => {

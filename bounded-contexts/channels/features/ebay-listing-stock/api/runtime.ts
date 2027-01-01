@@ -13,7 +13,7 @@ import {
   spendListingCensusCall,
 } from "../../ebay-connection/read-model/listing-census-budget";
 import { CensusRefused, failure, naming } from "../../ebay-listing-labels/api/runtime";
-import { rememberAddedCards } from "../../ebay-card-origins/read-model/store";
+import { rememberCardToAdd } from "../../ebay-card-origins/read-model/store";
 import { readListedSlabs } from "../../ebay-publication/read-model/new-listings";
 import {
   groupSkipped,
@@ -55,6 +55,8 @@ export type ListedSlabPort = Readonly<{
   readKnownSlabs: (
     params: Readonly<{ accountId: string; certificationNumbers: readonly string[] }>,
   ) => Promise<readonly Readonly<{ gradingCompany: string; certificationNumber: string }>[]>;
+  /** The item that `addListedSlab` makes of this source. */
+  listedSlabItemId: (slab: Readonly<{ accountId: string; source: string }>) => string;
   /** A repeat for the same source answers with the same item. */
   addListedSlab: (
     slab: Readonly<{
@@ -265,14 +267,21 @@ export function createEbayListingStock(deps: {
     const until = Date.now() + (deps.addMs ?? addMs);
     for (const row of await readStockRows(deps.db, target)) {
       if (row.status !== "waiting") continue;
-      if (Date.now() >= until) break;
+      if (Date.now() >= until) return;
       const { listing } = row;
+      const source = ["ebay", deps.ebayConnection.environment, listing.listingId].join(":");
       try {
+        const itemId = slabs.listedSlabItemId({ accountId: target.accountId, source });
+        if (
+          listed.has(listing.certificate) &&
+          !(await rememberCardToAdd(deps.db, target, { listingId: row.listingId, itemId }))
+        )
+          throw new EbaySetupError("generation-conflict");
         const result = listed.has(listing.certificate)
           ? await slabs.addListedSlab(
               {
                 accountId: target.accountId,
-                source: ["ebay", deps.ebayConnection.environment, listing.listingId].join(":"),
+                source,
                 catalogItemId: row.catalogItemId,
                 selectedOptions: slabOptions(listing.companyId, row.gradeId),
                 certificationNumber: listing.certificate,
@@ -299,7 +308,6 @@ export function createEbayListingStock(deps: {
         });
       }
     }
-    await rememberAddedCards(deps.db, target.accountId);
   }
 
   /** Reads the list that waits longest. Returns how much was done, so the job asks again until it is none. */

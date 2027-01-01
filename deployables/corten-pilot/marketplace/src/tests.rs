@@ -40299,7 +40299,7 @@ fn missing_cards(session: &str, body: &str) -> Response {
         json!({
             "itemId": item, "title": title, "subtitle": title.map(|_| "Base Set #58"), "certificate": title.map(|_| "70000001"),
             "externalListingId": (state == "ended").then(|| format!("11000-{item}")), "state": state,
-            "missingAt": (state == "ended").then_some("2026-12-30T10:00:00.000Z"), "listingId": title.map(|_| "lst_1"),
+            "missingAt": (state == "ended").then_some("2026-12-30T10:00:00.000Z"), "seen": (state == "ended").then_some("1798624800000000"), "listingId": title.map(|_| "lst_1"),
             "listingStatus": listing, "staysOnSale": state == "unknown",
         })
     };
@@ -40338,6 +40338,7 @@ async fn ebay_gone_names_each_card_and_takes_the_sellers_word() {
     }
     let sales = hrefs(&html, "It sold: record the sale");
     assert_eq!(sales.len(), 4, "{html}");
+    assert_eq!(html.matches(r#"name="seen" value="1798624800000000""#).count(), 3, "{html}");
     assert!(sales[0].starts_with("/account/inventory/items/inv_off#"), "{sales:?}");
 
     let (_, _, html) = pilot.send(get(path, Some("gone_none"))).await;
@@ -40354,7 +40355,7 @@ async fn ebay_gone_names_each_card_and_takes_the_sellers_word() {
 
     for (body, status, expected) in [
         ("itemId=inv_off", StatusCode::UNPROCESSABLE_ENTITY, "Tick the box to confirm"),
-        ("itemId=sold&offEbay=yes", StatusCode::CONFLICT, "eBay may be selling this card again."),
+        ("itemId=sold&offEbay=yes", StatusCode::CONFLICT, "eBay may be selling this card again, or it just sold there."),
         ("itemId=lost&offEbay=yes", StatusCode::CONFLICT, "We couldn’t confirm that."),
     ] {
         let (answered, _, html) = pilot.send(post(path, "gone_cards", body, false)).await;
@@ -40362,14 +40363,14 @@ async fn ebay_gone_names_each_card_and_takes_the_sellers_word() {
         let words = text(&html);
         assert!(words.contains(expected) && words.contains("Pikachu"), "{expected}: {words}");
     }
-    let (status, headers, _) = pilot.send(post(path, "gone_cards", "itemId=inv_off&offEbay=yes", false)).await;
+    let (status, headers, _) = pilot.send(post(path, "gone_cards", "itemId=inv_off&seen=1798624800000000&offEbay=yes", false)).await;
     assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, path));
     let calls = pilot.stand.calls.lock().unwrap();
     let writes = calls.iter().filter(|call| call.method == Method::POST && call.path == MISSING_CARDS);
     let bodies: Vec<Value> = writes.map(|call| serde_json::from_str(&call.body).unwrap()).collect();
     // Without the tick nothing was asked.
-    let said = |item: &str| json!({ "itemId": item, "confirm": true });
-    assert_eq!(bodies, [said("sold"), said("lost"), said("inv_off")]);
+    let said = |item: &str, seen: Option<&str>| json!({ "itemId": item, "seen": seen, "confirm": true });
+    assert_eq!(bodies, [said("sold", None), said("lost", None), said("inv_off", Some("1798624800000000"))]);
 }
 
 #[tokio::test]

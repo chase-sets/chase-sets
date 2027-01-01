@@ -42,6 +42,8 @@ pub struct Card {
     /// `ended`, or `unknown` once eBay is no longer connected.
     pub state: String,
     pub missing_at: Option<String>,
+    /// What the answer repeats, so it counts only for what the seller saw.
+    pub seen: Option<String>,
     /// Its listing here: `draft`, `active`, `paused`, or none.
     pub listing_status: Option<String>,
     /// Its eBay sales were counted here until eBay was disconnected, so nothing takes it off sale.
@@ -74,6 +76,7 @@ impl Card {
 #[serde(rename_all = "camelCase", default)]
 pub struct GoneForm {
     pub item_id: String,
+    pub seen: String,
     /// `yes`: the card isn't for sale on eBay any more.
     pub off_ebay: String,
 }
@@ -131,7 +134,8 @@ pub(crate) async fn write(
         return show(&req, &viewer, &config, &headers, Some(Refused::NotTicked)).await;
     }
     let caller = config.platform.caller(&headers, config.proto, None);
-    let body = serde_json::json!({ "itemId": form.item_id, "confirm": true });
+    let seen = Some(&form.seen).filter(|seen| !seen.is_empty());
+    let body = serde_json::json!({ "itemId": form.item_id, "seen": seen, "confirm": true });
     let refused = match caller.write::<Gone>(caller.request(Method::POST, PATH, "channels").json(&body)).await {
         // The page's own address, so Back never sends again.
         Ok(_) => {

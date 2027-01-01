@@ -3,7 +3,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { CommittedExternalChannelSalePayload } from "@chase-sets/event-core/public-event-payloads";
 import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import { reconcileOrderAttention } from "../../connection-attention/read-model/order-contributions";
-import { recordOriginSales } from "../../ebay-card-origins/read-model/store";
+import { recordOriginSales, rememberCardsOfConnection } from "../../ebay-card-origins/read-model/store";
 import { openEbayOrderSql } from "../../order-fulfillment-observations/read-model/schema";
 import {
   ebayOrderReading,
@@ -117,6 +117,7 @@ export async function forgetEbayOrders(db: PgQueryable, connectionId: string) {
   const unfinished = rows[0];
   if (unfinished && (unfinished.openOrders || unfinished.unrecordedSales))
     console.warn("[channels] a disconnect forgets unfinished eBay orders", { connectionId, ...unfinished });
+  await rememberCardsOfConnection(db, connectionId);
   for (const table of ["channels_ebay_order_lines", "channels_ebay_sale_links", "channel_order_attention"])
     await db.query(`DELETE FROM ${table} WHERE connection_id=$1`, [connectionId]);
   // Orders already handed to shipping keep their identity but are no longer work to do here.

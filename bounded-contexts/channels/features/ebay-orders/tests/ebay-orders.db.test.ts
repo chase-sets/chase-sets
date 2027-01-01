@@ -17,7 +17,7 @@ import {
 import { createSaleEarnings } from "../../sale-earnings/api/runtime";
 import { buildTrackingWriteBackProjectionHandlers } from "../../outbound-sync/read-model/tracking-writeback-projection";
 import { createEbayOrderRuntime } from "../api/runtime";
-import { cardMayGoOnSale, readMissingCards } from "../../ebay-card-origins/read-model/store";
+import { cardMayGoOnSale, confirmCardStillHere, readMissingCards } from "../../ebay-card-origins/read-model/store";
 import { openEbayListingChangesSql } from "../../ebay-publication/read-model/outside-changes";
 import { ebayOrderSaleKey } from "../domain/orders";
 import { endEbayListingSales, readEbaySalesStatus, startEbayListingSales } from "../read-model/store";
@@ -816,14 +816,19 @@ describe("eBay sales", () => {
          SELECT account_id,'item-b',binding_id,'456',now()-interval '20 minutes' FROM channels_ebay_seller_bindings`,
         );
         const missing = async () => (await readMissingCards(shop.db, owner)).cards.map(({ itemId }) => itemId);
+        // The seller's page is open from when a check missed the listing, after the sale and before its order was read.
+        await shop.db.query("UPDATE channels_ebay_card_origins SET missing_at=now()");
+        const [shown] = (await readMissingCards(shop.db, owner)).cards;
         await shop.service.readDueOrders();
         expect(shop.recorder).toHaveBeenCalledTimes(stock === 1 ? 1 : 0);
         expect(await cardMayGoOnSale(shop.db, owner, "item-b")).toBe(false);
         if (stock === 1) return;
         expect(await missing()).toEqual([]);
+        expect(await confirmCardStillHere(shop.db, owner, shown!)).toBe(false);
         // The seller counted the sale, so what became of the copy that is left is the next question.
         await shop.service.answerOrder(shop.target, answer("card", "handled"));
         expect(await missing()).toEqual(["item-b"]);
+        expect(await confirmCardStillHere(shop.db, owner, shown!)).toBe(true);
       },
     );
 

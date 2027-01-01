@@ -2855,6 +2855,7 @@ fn GoneCard<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, card: &'a ebay_gone::Car
             <Fold title={p.ebay_gone_kept()} note={None} open={false}>
                 <form class={Form} method="post" action={url::EbayGone}>
                     <input type="hidden" name={f.item_id} value={&card.item_id}>
+                    <input type="hidden" name={f.seen} value={card.seen.as_deref().unwrap_or_default()}>
                     <label class={Check}>
                         <input type="checkbox" name={f.off_ebay} value="yes" required>
                         <span>{p.ebay_gone_off_ebay()}</span>

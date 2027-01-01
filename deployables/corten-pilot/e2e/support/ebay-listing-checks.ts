@@ -398,6 +398,7 @@ export function registerEbayListingCheckTests() {
       externalListingId: "110002",
       state: "ended",
       missingAt: "2026-12-30T10:00:00.000Z",
+      seen: "1798624800000000",
       listingId: "lst_1",
       listingStatus,
       staysOnSale: false,
@@ -448,7 +449,7 @@ export function registerEbayListingCheckTests() {
       await expect(page.getByRole("link", { name: "Pikachu", exact: true })).toHaveCount(0);
       await expect(page.getByRole("link", { name: "Mew", exact: true })).toBeVisible();
       await page.reload();
-      expect(writes).toEqual([{ itemId: "inv_1", confirm: true }]);
+      expect(writes).toEqual([{ itemId: "inv_1", seen: "1798624800000000", confirm: true }]);
     });
   });
 

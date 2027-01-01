@@ -708,9 +708,9 @@
     "kept_unlisted": "It stays off sale here. You can publish it after you confirm.",
     "keep": "Confirm",
     "keep_named": "Confirm that you still have {title}",
-    "kept_notice": "Saved. If we paused its listing, it goes back on sale within a few minutes.",
+    "kept_notice": "Saved. If we paused its listing, it goes back on sale soon.",
     "not_ticked": "Nothing was changed. Tick the box to confirm that the card isn’t for sale on eBay.",
-    "changed": "Nothing was changed. eBay may be selling this card again. Check your eBay listings, then look here again.",
+    "changed": "Nothing was changed. eBay may be selling this card again, or it just sold there. Check your eBay listings and orders, then look here again.",
     "unconfirmed": "We couldn’t confirm that. This is how it stands now, and you can try again.",
     "not_allowed": "You need permission to manage inventory and listings to answer here.",
     "end_first": "To sell it here, end that listing on eBay first, then check your cards under Channels."

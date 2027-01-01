@@ -10,7 +10,6 @@ import {
   forgetCardOrigins,
   readMissingCards,
   rememberAddedCards,
-  rememberManagedCards,
   type OriginHold,
 } from "../read-model/store";
 
@@ -26,10 +25,12 @@ export function createEbayCardOriginAuthority(db: PgQueryable) {
 }
 
 function parseConfirmation(value: unknown) {
-  const { itemId, confirm } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const { itemId, seen, confirm } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   if (typeof itemId !== "string" || !itemId || itemId.length > 256 || confirm !== true)
     throw new EbaySetupError("invalid-selection");
-  return itemId;
+  if (seen !== null && (typeof seen !== "string" || !/^\d{1,18}$/u.test(seen)))
+    throw new EbaySetupError("invalid-selection");
+  return { itemId, seen };
 }
 
 /** Keeps a card from being sold here after the eBay listing it was added from has sold or ended. */
@@ -55,7 +56,6 @@ export function createEbayCardOrigins(deps: {
       await rememberAddedCards(deps.db);
       sweepFrom = Date.now() + sweepMs;
     }
-    await rememberManagedCards(deps.db);
     if (deps.marketplaceClamp.kind !== "available") return 0;
     let done = 0;
     for (; done < holdsPerPass; done++) {
