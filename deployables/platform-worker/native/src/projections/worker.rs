@@ -4,10 +4,6 @@
 //! a part the host cannot serve and runs it itself; this one has nobody to leave it to, so it does not
 //! start. And it always serves search, the Saved List picker, the idle check and the schedule, which
 //! are switches there.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "The binary without Node is not built yet.")
-)]
 
 use crate::{
     config::{self, Config, identifier, owner_name, pool_name},
@@ -60,6 +56,13 @@ pub struct Start {
     pub given: Given,
     /// The listed jobs that run in no worker with these settings, as in the TypeScript one: for a switch
     /// that is off, an interval that is none, or an account there is no need for.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "For the log of a worker without Node, which is not built yet."
+        )
+    )]
     pub left_out: Vec<&'static str>,
 }
 
@@ -345,6 +348,11 @@ impl Worker<'_> {
         listed
     }
 
+    /// Whether the TypeScript worker runs the job that this native one stands for.
+    pub fn composes(&self, name: &str) -> bool {
+        interval(name, self.settings).is_some() && self.runs(name)
+    }
+
     /// Whether any worker with these settings runs this job.
     fn runs(&self, name: &str) -> bool {
         let settings = self.settings;
@@ -626,7 +634,7 @@ fn is_apart(name: &str) -> bool {
     name.starts_with("job:")
         || jobs::sends(name)
         || jobs::POSTAL.contains(&name)
-        || name.ends_with(".realtime-outbox-cleanup")
+        || name.ends_with(jobs::ALONE)
         || [
             "marketplace.unlisted-stock-work",
             "settlement.payout-reconciliation",
@@ -1068,4 +1076,4 @@ fn ebay(worker: &Worker<'_>) -> Option<Given> {
 
 #[cfg(all(test, unix))]
 #[path = "worker_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -25,7 +25,7 @@ import {
 
 const casesPath = path.join(repoRoot, "infrastructure/platform-runtime/native-worker-settings/cases.json");
 
-const lanes = "how many TypeScript lanes a durable job has, and what they claim at once";
+const lanes = "what the TypeScript lanes of a durable job claim at once, and how many of them run together";
 const loops = "how many runner loops the Node process has";
 const pools = "Node's own pools; the native host has its own limits";
 const host = "how the Node process starts the native host, which is the worker itself without Node";
@@ -46,7 +46,6 @@ const nodeOnly = {
   WORKER_JOB_MAX_CONCURRENT_RUNNERS: loops,
   WORKER_DISPATCH_MAX_CONCURRENT_RUNNERS: loops,
   WORKER_SCHEDULED_MAX_CONCURRENT_RUNNERS: loops,
-  CHANNELS_OUTBOUND_OPERATION_LANE_COUNT: lanes,
   ...Object.fromEntries(
     [
       "SOURCE_OBSERVATION_BULK_JOB",
@@ -57,15 +56,13 @@ const nodeOnly = {
       "PRICING_BULK_REPRICE_JOB",
       "SETTLEMENT_PAYOUT_RECONCILIATION_JOB",
     ].flatMap((job) =>
-      ["LANE_COUNT", "WORKFLOW_MAX_ACTIVE_CLAIMS", "MAX_ACTIVE_CLAIMS_PER_JOB"].map((name) => [
+      ["WORKFLOW_MAX_ACTIVE_CLAIMS", "MAX_ACTIVE_CLAIMS_PER_JOB"].map((name) => [
         `${job}_${name}`,
         lanes,
       ]),
     ),
   ),
   INVENTORY_IMPORT_BATCH_JOB_MAX_CONCURRENT_RUNNERS: lanes,
-  PRICING_REPRICING_EVALUATION_JOB_LANE_COUNT: lanes,
-  PRICING_REPRICING_DRY_RUN_JOB_LANE_COUNT: lanes,
   WORKER_DISCOVERY_CATEGORY_HOST: host,
   WORKER_DISCOVERY_SEARCH_HOST: host,
   WORKER_DISCOVERY_PICKER_HOST: host,
@@ -236,6 +233,7 @@ function named(config, env, { embeds, ...decisions }) {
       backoffAtMost: relay.failureBackoffMaxMs,
     },
     intervals: intervals(config),
+    lanes: laneCounts(config),
     googleShopping: {
       maintenanceBatch: config.googleShoppingMaintenanceBatchSize,
       refreshDays: config.googleShoppingRefreshWindowDays,
@@ -320,6 +318,19 @@ const intervals = (config) => ({
   GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS: config.googleShoppingMaintenanceIntervalMs,
   GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS: config.googleShoppingDiagnosticsIntervalMs,
   DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS: config.discoverySearchEmbeddings.intervalMs,
+});
+
+const laneCounts = (config) => ({
+  CHANNELS_OUTBOUND_OPERATION_LANE_COUNT: config.channelsOutboundOperationLaneCount,
+  SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT: config.sourceObservationBulkJobLaneCount,
+  CATALOG_AUTHORING_BULK_JOB_LANE_COUNT: config.catalogAuthoringBulkJobLaneCount,
+  SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT: config.sourceObservationIntegrationJobLaneCount,
+  INVENTORY_IMPORT_BATCH_JOB_LANE_COUNT: config.inventoryImportBatchJobLaneCount,
+  PRICING_RECOMMENDATION_JOB_LANE_COUNT: config.pricingRecommendationJobLaneCount,
+  PRICING_REPRICING_EVALUATION_JOB_LANE_COUNT: config.pricingRepricingEvaluationJobLaneCount,
+  PRICING_REPRICING_DRY_RUN_JOB_LANE_COUNT: config.pricingRepricingDryRunJobLaneCount,
+  PRICING_BULK_REPRICE_JOB_LANE_COUNT: config.pricingBulkRepriceJobLaneCount,
+  SETTLEMENT_PAYOUT_RECONCILIATION_JOB_LANE_COUNT: config.settlementPayoutReconciliationJobLaneCount,
 });
 
 const dev = { DATABASE_URL: "postgres://localhost/all" };

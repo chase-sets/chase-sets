@@ -58,6 +58,8 @@ use tokio::{
     time::{Instant, timeout},
 };
 
+#[path = "../projections/check.rs"]
+mod check;
 #[path = "../projections/config.rs"]
 mod config;
 #[path = "../projections/guard.rs"]
@@ -2058,7 +2060,35 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
     served.into_iter().fold(remove_all(), Result::and)
 }
 
+/// `--check` says what keeps the worker with this environment from running without Node.
 fn main() -> ExitCode {
+    let given: Vec<_> = std::env::args_os().skip(1).collect();
+    match given.as_slice() {
+        [] => hosting(),
+        [one] if one == "--check" => checking(),
+        _ => ExitCode::FAILURE,
+    }
+}
+
+/// Succeeds with nothing to say when nothing is in the way.
+fn checking() -> ExitCode {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    let Ok(runtime) = runtime else {
+        return ExitCode::FAILURE;
+    };
+    let lines = runtime.block_on(check::check(&|name| std::env::var(name).ok()));
+    for line in &lines {
+        println!("{line}");
+    }
+    match lines.as_slice() {
+        [] => ExitCode::SUCCESS,
+        _ => ExitCode::FAILURE,
+    }
+}
+
+fn hosting() -> ExitCode {
     // Its exporters keep blocking clients, which start and end outside of the runtime.
     let _exporting = telemetry::start(BUILD);
     let runtime = tokio::runtime::Builder::new_current_thread()

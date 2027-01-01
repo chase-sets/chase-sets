@@ -5,7 +5,7 @@
 //   node --import tsx ./scripts/native-worker-host.mjs           report; exit 1 when something does not hold
 //   node --import tsx ./scripts/native-worker-host.mjs --write   write the file
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -17,7 +17,12 @@ import { getPlatformWorkerContextsForRuntimeProfile, loadConfig } from "../deplo
 import { workerContextRegistry } from "../deployables/platform-worker/src/context-registry.ts";
 import { startDiscoveryCategoryNative } from "../deployables/platform-worker/src/discovery-category-host.ts";
 import { nativeHostParts } from "../deployables/platform-worker/src/native-host-parts.ts";
-import { composedNativeJobs, NATIVE_JOBS, nativeJobSchedules } from "../deployables/platform-worker/src/native-jobs.ts";
+import {
+  composedNativeJobs,
+  NATIVE_JOBS,
+  nativeJobIncumbent,
+  nativeJobSchedules,
+} from "../deployables/platform-worker/src/native-jobs.ts";
 import { NATIVE_SHARED_GROUPS } from "../deployables/platform-worker/src/native-shared-groups.ts";
 import { createPlatformWorkerJobComposition } from "../deployables/platform-worker/src/worker-job-composition.ts";
 import { repoRoot } from "./lib/repo.mjs";
@@ -45,6 +50,8 @@ function channels(parts) {
   );
   return { ...members, closeAccountConnections: () => {}, projectors: [] };
 }
+
+const byBytes = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 
 /** The jobs this worker runs in TypeScript, as its settings leave them. */
 function composed(config, { supportEvidenceCleanup, voyage }) {
@@ -103,10 +110,8 @@ async function tell(env) {
       ...createTaxQuoteHostPort(config),
     };
     const parts = nativeHostParts(config, ports, () => true);
-    const jobs = composedNativeJobs(
-      nativeJobSchedules(config.nativeJobs, config),
-      composed(config, { ...ports, ...parts }),
-    );
+    const incumbents = composed(config, { ...ports, ...parts });
+    const jobs = composedNativeJobs(nativeJobSchedules(config.nativeJobs, config), incumbents);
     const refused = [];
     let environment;
     const admission = whole();
@@ -138,6 +143,10 @@ async function tell(env) {
     if (!environment) refused.push(["host", "binding"]);
     const names = new Set(jobs.map(({ name }) => name));
     return {
+      runs: Object.values(incumbents)
+        .flat()
+        .map(({ name }) => natives.get(name) ?? name)
+        .sort(byBytes),
       leftOut: config.nativeJobs.filter((name) => !names.has(name)),
       ...(refused.length > 0 ? { refused } : { given: settled(environment, env) }),
     };
@@ -146,6 +155,21 @@ async function tell(env) {
     rmSync(directory, { recursive: true, force: true });
   }
 }
+
+/** The native jobs, by the names of the TypeScript runners they stand for. */
+const natives = new Map(Object.keys(NATIVE_JOBS).map((name) => [nativeJobIncumbent(name), name]));
+
+/** Every projection group of the worker, as its contexts' contracts have them. */
+const projections = [
+  ...new Set(
+    [...contexts].flatMap((name) => {
+      const contract = path.join(repoRoot, "bounded-contexts", name, "tests/worker-graph.contract.json");
+      if (!existsSync(contract)) return [];
+      const { runners } = JSON.parse(readFileSync(contract, "utf8"));
+      return runners.map(({ targetContextName, projectionName }) => `${targetContextName}:${projectionName}`);
+    }),
+  ),
+].sort(byBytes);
 
 const keyring = JSON.stringify({
   activeKeyId: "a",
@@ -313,6 +337,12 @@ const written = {
     CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE: "record-1",
     CATALOG_INTEGRATION_PROMOTION_DISABLED: "true",
   },
+  "a second lane of each": Object.fromEntries(
+    Object.keys(settings.defaults)
+      .filter((name) => name.startsWith("lanes."))
+      .map((name) => [name.slice("lanes.".length), "2"]),
+  ),
+  "listings that are checked again": { CHANNEL_LISTING_RECHECK_ENABLED: "true" },
   "send windows": { CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true" },
   "services at other addresses": {
     STRIPE_API_BASE_URL: "http://127.0.0.1:1",
@@ -413,10 +443,17 @@ if (base.leftOut.length > 0 || base.refused)
   throw new Error(`Not everything runs with everything: ${JSON.stringify([base.leftOut, base.refused])}`);
 const cases = [];
 for (const [name, others] of Object.entries(written)) {
-  const { given, ...answer } = await tell(changed(everything, others));
-  cases.push({ name, env: others, ...answer, ...(given && { given: changes(base.given, given) }) });
+  const { given, runs, ...answer } = await tell(changed(everything, others));
+  cases.push({
+    name,
+    env: others,
+    begins: runs.filter((job) => !base.runs.includes(job)),
+    ends: base.runs.filter((job) => !runs.includes(job)),
+    ...answer,
+    ...(given && { given: changes(base.given, given) }),
+  });
 }
-const file = { everything: { env: everything, ...base }, cases };
+const file = { projections, everything: { env: everything, ...base }, cases };
 const text = `${JSON.stringify(file, null, 2)}\n`;
 if (process.argv.includes("--write")) {
   writeFileSync(casesPath, text);

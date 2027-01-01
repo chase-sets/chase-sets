@@ -10,6 +10,7 @@ mod contexts;
 mod decisions;
 mod env;
 mod intervals;
+mod lanes;
 mod work;
 
 pub use accounts::{
@@ -107,6 +108,8 @@ pub struct Settings {
     pub jobs: Vec<String>,
     pub turns: Turns,
     pub intervals: Intervals,
+    /// How many lanes a kind of durable job has, by the variable that says so.
+    pub lanes: Vec<(&'static str, f64)>,
     /// None is a worker that cancels no order for a dispute.
     pub lost_dispute_cancellation_from: Option<String>,
     pub attention_recipients: Vec<String>,
@@ -185,6 +188,7 @@ impl Settings {
             jobs,
             turns,
             intervals: Intervals::read(env),
+            lanes: lanes::read(env),
             lost_dispute_cancellation_from,
             attention_recipients,
             recomputes_display_identities,

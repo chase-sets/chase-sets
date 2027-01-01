@@ -10,7 +10,7 @@ const SOCKETS: &str = "/run/worker";
 
 type Texts = BTreeMap<String, String>;
 
-fn file() -> Value {
+pub(crate) fn file() -> Value {
     serde_json::from_str(include_str!("worker_cases.json")).expect("the cases")
 }
 
@@ -22,7 +22,7 @@ fn texts(value: &Value) -> Texts {
 }
 
 /// These with the changes a case makes to them; null takes one away.
-fn changed(before: &Texts, changes: &Map<String, Value>) -> Texts {
+pub(crate) fn changed(before: &Texts, changes: &Map<String, Value>) -> Texts {
     let mut after = before.clone();
     for (name, value) in changes {
         match value.as_str() {
@@ -47,7 +47,7 @@ fn started(env: &Texts, has_files: bool) -> Result<Start, Vec<Refused>> {
 }
 
 /// The variables of everything there is, with a key of this run.
-fn everything() -> Texts {
+pub(crate) fn everything() -> Texts {
     let mut env = texts(&file()["everything"]["env"]);
     let key = env.get_mut("CHANNELS_CREDENTIAL_KEYRING_JSON").unwrap();
     assert_eq!(key, "{keyring}");
@@ -55,7 +55,7 @@ fn everything() -> Texts {
     env
 }
 
-fn with(edits: &[(&str, Option<&str>)]) -> Texts {
+pub(crate) fn with(edits: &[(&str, Option<&str>)]) -> Texts {
     let mut env = everything();
     for (name, value) in edits {
         match value {

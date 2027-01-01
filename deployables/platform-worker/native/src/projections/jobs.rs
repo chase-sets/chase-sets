@@ -220,6 +220,10 @@ jobs! {
     "settlement.notification-dispatcher" => dispatchers::run_settlement, Settlement, FURTHER;
 }
 
+/// How the jobs end that stand for no TypeScript runner of a worker: the platform API has a timer for
+/// them.
+pub const ALONE: &str = ".realtime-outbox-cleanup";
+
 /// The one job that addresses people also takes whom from the worker
 /// (`RECIPIENTS`), before its first pass.
 pub const ADDRESSED: &str = "customer-feedback.attention-digest";

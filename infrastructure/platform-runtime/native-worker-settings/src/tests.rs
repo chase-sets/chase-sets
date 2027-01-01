@@ -26,6 +26,7 @@ fn told(settings: &Settings) -> Map<String, Value> {
         jobs,
         turns,
         intervals,
+        lanes,
         lost_dispute_cancellation_from,
         attention_recipients,
         recomputes_display_identities,
@@ -113,6 +114,9 @@ fn told(settings: &Settings) -> Map<String, Value> {
     put("voyage", json!({ "embeds": voyage.embeds() }));
     for (variable, interval) in intervals.named() {
         put("intervals", json!({ variable: interval }));
+    }
+    for (variable, count) in lanes {
+        put("lanes", json!({ *variable: count }));
     }
     databases_told(databases, &mut put);
     pace_told(pace, operations, wakes, relay, &mut put);

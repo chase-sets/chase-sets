@@ -45,8 +45,8 @@ names each part with the reason. A group or job that it does not know is refused
 - What needs a registry or a parser of its own is handed on as it was given: whether a group or job exists, the keyring
   of sales channels, and what allows evidence files to be deleted. Who uses it refuses it, and the worker's host refuses
   a keyring that it cannot read even when none of its jobs needs one.
-- Only the Node process needs the sizes of its pools (`DATABASE_POOL_*`), the number of its lanes and loops, the time
-  limit of a query's embedding, and how it starts the native host. They are not read, so a wrong value there stops only
-  the Node worker.
+- Only the Node process needs the sizes of its pools (`DATABASE_POOL_*`), the number of its loops, what its lanes claim
+  at once, the time limit of a query's embedding, and how it starts the native host. They are not read, so a wrong value
+  there stops only the Node worker.
 - `WORKER_NATIVE_TELEMETRY` only says whether the host that Node starts sends its own log lines. A worker without Node is
   that host, so whoever builds it has to decide whether the setting still has a meaning.
