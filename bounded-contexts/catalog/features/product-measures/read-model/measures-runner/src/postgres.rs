@@ -1,6 +1,6 @@
 use crate::{
-    BATCH_SQL, CHECKPOINT, DELETE_SQL, ITEM_DELETE_SQL, ITEM_INSERT_SQL, ITEM_STATEMENTS, REPLAY,
-    STREAM_PREFIXES, Statement, Stop, UPSERT_SQL, batches, replacement, subscribed,
+    BATCH_SQL, CHECKPOINT, DELETE_SQL, ITEM_INSERT_SQL, ITEM_STATEMENTS, REPLAY, STREAM_PREFIXES,
+    Statement, Stop, UPSERT_SQL, batches, replacement, subscribed,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -59,7 +59,7 @@ const ITEM_INSERT_PARAMS: [Type; 2] = [Type::TEXT, Type::JSONB];
 /// None for a statement this port does not run, which stalls the group.
 fn params(sql: &'static str) -> Option<&'static [Type]> {
     match sql {
-        DELETE_SQL | ITEM_DELETE_SQL => Some(&DELETE_PARAMS),
+        DELETE_SQL => Some(&DELETE_PARAMS),
         UPSERT_SQL => Some(&UPSERT_PARAMS),
         ITEM_INSERT_SQL => Some(&ITEM_INSERT_PARAMS),
         _ => None,
@@ -216,7 +216,6 @@ mod tests {
         let len = |sql| params(sql).map(<[Type]>::len);
         assert_eq!(len(DELETE_SQL), Some(1));
         assert_eq!(len(UPSERT_SQL), Some(4));
-        assert_eq!(len(ITEM_DELETE_SQL), Some(1));
         assert_eq!(len(ITEM_INSERT_SQL), Some(2));
         assert_eq!(len("SELECT 1"), None);
     }

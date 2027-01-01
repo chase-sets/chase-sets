@@ -34,14 +34,18 @@ itself, a number or boolean through `String`, undefined and null as NULL. The
 plan is `replacement` in `src/lib.rs`.
 
 The replacement ends, as the incumbent's does, with the item's one row in
-`catalog_item_product_measures`: it is deleted and written again from the
-same products, sent once more as `JSON.stringify` of the list. The row holds
-each different measure once, without its product's id and selected options,
-and for each product id the place of its measure and its selected options; a
-product named twice keeps its last entry, and an item with no products keeps
-no row. These two statements run after the product rows, so whatever those
-refuse is refused first, and both tables change in the fact's one
-transaction. Every reader still uses the product rows.
+`catalog_item_product_measures`, written from the same products, sent once
+more as `JSON.stringify` of the list. The row holds each different measure
+once, without its product's id and selected options, and for each product id
+the place of its measure and its selected options; a product named twice
+keeps its last entry. The statement writes over the row the item has, after
+waiting for one another transaction has not committed, and gives it the time
+of the write and not of the transaction: the fill of the item rows replaces a
+row only from product rows later than the row. For that reason an item with
+no products keeps a row without products; an item Catalog does not have gets
+none. The statement runs after the product rows, so whatever those refuse is
+refused first, and both tables change in the fact's one transaction. Every
+reader still uses the product rows.
 
 The incumbent's throws quarantine the stream on both sides: a part or
 completion the shared staging refuses (identity, shape, digest or a
@@ -84,7 +88,8 @@ with its item's id.
 `measures-native-runner-parity.db.test.ts` runs the example binary against
 the incumbent on separate schemas of one disposable database over the same
 stored facts. It compares the resolved measures and each item's one row
-(their `now()` time by its relation to the write), the staged parts, the checkpoint, ledger and
+(their time by its relation to the write, and the item row's to its product
+rows'), the staged parts, the checkpoint, ledger and
 quarantine on both sides, and checks where the native checkpoint stops. The
 scenarios cover a resolved publication, a multi-part publication and its
 completion, a republication that drops a product, an unfinished staged part,

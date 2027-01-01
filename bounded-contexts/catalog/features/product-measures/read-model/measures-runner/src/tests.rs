@@ -33,7 +33,7 @@ fn only_its_three_types_are_subscribed_and_a_non_object_stalls() {
 }
 
 #[test]
-fn a_replacement_deletes_the_item_upserts_each_product_in_order_then_replaces_the_item_row() {
+fn a_replacement_deletes_the_item_upserts_each_product_in_order_then_writes_the_item_row() {
     let products = json!([
         {"productId": "ci_1::d1:o1", "selectedOptions": [{"dimensionId": "d1", "optionId": "o1"}], "unitWeightOunces": 0.5},
         {"productId": "ci_1::", "measureVersion": "p:v1"}
@@ -65,11 +65,9 @@ fn a_replacement_deletes_the_item_upserts_each_product_in_order_then_replaces_th
         ]
     );
     // The item's one row last, from the whole list as JSON.stringify writes it.
-    assert_eq!(plan[3].sql, ITEM_DELETE_SQL);
-    assert_eq!(values(&plan[3]), [Some("ci_1")]);
-    assert_eq!(plan[4].sql, ITEM_INSERT_SQL);
+    assert_eq!(plan[3].sql, ITEM_INSERT_SQL);
     assert_eq!(
-        values(&plan[4]),
+        values(&plan[3]),
         [
             Some("ci_1"),
             Some(
@@ -118,17 +116,16 @@ fn an_empty_or_missing_item_still_deletes_and_writes_what_it_binds() {
     let plan = replacement(None, Some(&json!([]))).unwrap();
     assert_eq!(plan.len(), 1 + ITEM_STATEMENTS);
     assert_eq!(values(&plan[0]), [None]);
-    // No products: the item's row is removed and the insert finds nothing to write.
-    assert_eq!(values(&plan[1]), [None]);
-    assert_eq!(values(&plan[2]), [None, Some("[]")]);
+    // No products and no item: the item row's statement finds nothing to write.
+    assert_eq!(plan[1].sql, ITEM_INSERT_SQL);
+    assert_eq!(values(&plan[1]), [None, Some("[]")]);
     let plan = replacement(Some(&json!(7)), Some(&json!([{"productId": 8}]))).unwrap();
     assert_eq!(values(&plan[0]), [Some("7")]);
     assert_eq!(
         values(&plan[1]),
         [Some("8"), Some("7"), None, Some(r#"{"productId":8}"#)]
     );
-    assert_eq!(values(&plan[2]), [Some("7")]);
-    assert_eq!(values(&plan[3]), [Some("7"), Some(r#"[{"productId":8}]"#)]);
+    assert_eq!(values(&plan[2]), [Some("7"), Some(r#"[{"productId":8}]"#)]);
 }
 
 #[test]
@@ -137,7 +134,7 @@ fn a_string_iterates_its_code_points_and_a_primitive_product_has_no_members() {
     assert_eq!(plan.len(), 3 + ITEM_STATEMENTS);
     assert_eq!(values(&plan[1]), [None, Some("ci_1"), None, Some(r#""a""#)]);
     assert_eq!(values(&plan[2]), [None, Some("ci_1"), None, Some(r#""é""#)]);
-    assert_eq!(values(&plan[4]), [Some("ci_1"), Some(r#"["a","é"]"#)]);
+    assert_eq!(values(&plan[3]), [Some("ci_1"), Some(r#"["a","é"]"#)]);
     let plan = replacement(Some(&json!("ci_1")), Some(&json!([true, 2]))).unwrap();
     assert_eq!(values(&plan[1]), [None, Some("ci_1"), None, Some("true")]);
     assert_eq!(values(&plan[2]), [None, Some("ci_1"), None, Some("2")]);
@@ -310,14 +307,14 @@ fn the_group_and_handler_set_are_the_incumbents() {
 #[test]
 fn the_statements_are_the_incumbent_text() {
     let runtime = include_str!("../../../api/runtime.ts");
-    for sql in [DELETE_SQL, UPSERT_SQL, ITEM_DELETE_SQL, ITEM_INSERT_SQL] {
+    for sql in [DELETE_SQL, UPSERT_SQL, ITEM_INSERT_SQL] {
         assert_eq!(runtime.matches(&format!("`{sql}`")).count(), 1, "{sql}");
     }
     assert_eq!(
         runtime.matches("catalog_resolved_product_measures").count(),
         2
     );
-    assert_eq!(runtime.matches("catalog_item_product_measures").count(), 2);
+    assert_eq!(runtime.matches("catalog_item_product_measures").count(), 1);
     assert!(runtime.contains(&format!("await db.query(`{DELETE_SQL}`, [catalogItemId]);")));
     assert!(runtime.contains(
         "[measure.productId, catalogItemId, JSON.stringify(measure.selectedOptions), JSON.stringify(measure)],"
@@ -329,11 +326,8 @@ fn the_statements_are_the_incumbent_text() {
         "  const written: ProductMeasureSnapshot[] = [];\n  for (const measure of resolvedProducts) {\n",
     );
     let pushed = at("    written.push(measure);\n  }\n");
-    let removed = at(&format!(
-        "  await db.query(`{ITEM_DELETE_SQL}`, [catalogItemId]);\n"
-    ));
     let inserted = at(&format!(
         "  await db.query(\n    `{ITEM_INSERT_SQL}`,\n    [catalogItemId, JSON.stringify(written)],\n  );\n}}\n"
     ));
-    assert!(listed < pushed && pushed < removed && removed < inserted);
+    assert!(listed < pushed && pushed < inserted);
 }

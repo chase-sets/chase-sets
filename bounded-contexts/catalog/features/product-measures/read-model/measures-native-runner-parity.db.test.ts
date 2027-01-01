@@ -250,7 +250,7 @@ async function rows(db: PgQueryable) {
     ).rows,
     items: (
       await db.query(
-        "SELECT catalog_item_id,measures::text AS measures,products::text AS products,updated_at<=now() AS stamped,updated_at=(SELECT max(product.updated_at) FROM catalog_resolved_product_measures product WHERE product.catalog_item_id=item.catalog_item_id) AS level FROM catalog_item_product_measures item ORDER BY catalog_item_id",
+        "SELECT catalog_item_id,measures::text AS measures,products::text AS products,updated_at<=now() AS stamped,updated_at>(SELECT max(product.updated_at) FROM catalog_resolved_product_measures product WHERE product.catalog_item_id=item.catalog_item_id) AS later FROM catalog_item_product_measures item ORDER BY catalog_item_id",
       )
     ).rows,
     parts: (
@@ -461,8 +461,8 @@ it.skipIf(!config)(
         expect(a.measures.every((r) => r.stamped && r.missing_reason === null)).toBe(true);
         expect(JSON.parse(a.measures[0]!.measure_snapshot as string)).toMatchObject({ unitWeightOunces: 0.07 });
         // Each item's one row holds the same products: 260 of them share one
-        // measure, and the row carries the time of its product rows.
-        expect(a.items.map((r) => [r.catalog_item_id, r.stamped, r.level])).toEqual([
+        // measure, and the row is written after its product rows.
+        expect(a.items.map((r) => [r.catalog_item_id, r.stamped, r.later])).toEqual([
           ["ci_1", true, true],
           ["ci_2", true, true],
         ]);

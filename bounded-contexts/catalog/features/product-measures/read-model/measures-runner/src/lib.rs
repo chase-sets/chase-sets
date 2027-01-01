@@ -90,16 +90,14 @@ pub const BATCH_SQL: &str = r#"INSERT INTO catalog_resolved_product_measures (
 /// The most products one statement writes. A card has about 85.
 const BATCH: usize = 500;
 
-/// `replaceResolvedProductMeasures`'s statement that removes the item's one row.
-pub const ITEM_DELETE_SQL: &str =
-    "DELETE FROM catalog_item_product_measures WHERE catalog_item_id = $1";
 /// `replaceResolvedProductMeasures`'s last statement: the item's one row, built from the
-/// products it has just written. It writes nothing for an item with no products.
+/// products it has just written, over whatever row the item has. An item with no products
+/// keeps a row without products; an item Catalog does not have gets none.
 pub const ITEM_INSERT_SQL: &str = r#"INSERT INTO catalog_item_product_measures (catalog_item_id, measures, products, updated_at)
      SELECT $1::text,
-            jsonb_agg(numbered.shared ORDER BY numbered.measure_no) FILTER (WHERE numbered.first_of_measure),
-            jsonb_object_agg(numbered.product_id, jsonb_build_array(numbered.measure_no, numbered.selected_options)),
-            now()
+            COALESCE(jsonb_agg(numbered.shared ORDER BY numbered.measure_no) FILTER (WHERE numbered.first_of_measure), '[]'::jsonb),
+            COALESCE(jsonb_object_agg(numbered.product_id, jsonb_build_array(numbered.measure_no, numbered.selected_options)), '{}'::jsonb),
+            clock_timestamp()
      FROM (
        SELECT named.product_id,
               named.selected_options,
@@ -115,9 +113,13 @@ pub const ITEM_INSERT_SQL: &str = r#"INSERT INTO catalog_item_product_measures (
          ORDER BY listed.product ->> 'productId', listed.place DESC
        ) AS named
      ) AS numbered
-     HAVING count(*) > 0"#;
+     HAVING count(*) > 0 OR EXISTS (SELECT FROM catalog_items AS item WHERE item.catalog_item_id = $1::text)
+     ON CONFLICT (catalog_item_id) DO UPDATE SET
+       measures = EXCLUDED.measures,
+       products = EXCLUDED.products,
+       updated_at = EXCLUDED.updated_at"#;
 /// How many statements end a replacement for the item's one row.
-pub const ITEM_STATEMENTS: usize = 2;
+pub const ITEM_STATEMENTS: usize = 1;
 
 /// The upserts of a replacement as the runs that one statement can write. A list that
 /// names a product twice is written one by one, because the later row replaces the
@@ -195,8 +197,8 @@ fn json(value: Option<&Value>) -> Option<String> {
 
 /// The incumbent's `replaceResolvedProductMeasures(db, catalogItemId,
 /// products)`: delete the item's rows, upsert each product in order, then
-/// replace the item's one row from the same products (the last
-/// `ITEM_STATEMENTS` statements), as `JSON.stringify` of the list it iterated.
+/// write the item's one row from the same products (the last
+/// `ITEM_STATEMENTS` statement), as `JSON.stringify` of the list it iterated.
 ///
 /// The whole handler rolls back when any step throws, so a throw decides the
 /// outcome before any bind this port refuses: products that `for...of`
@@ -235,10 +237,6 @@ pub fn replacement(item: Option<&Value>, products: Option<&Value>) -> Result<Vec
             ],
         });
     }
-    statements.push(Statement {
-        sql: ITEM_DELETE_SQL,
-        values: vec![item.clone()],
-    });
     statements.push(Statement {
         sql: ITEM_INSERT_SQL,
         values: vec![item, Some(js::stringify(&Value::Array(products)))],

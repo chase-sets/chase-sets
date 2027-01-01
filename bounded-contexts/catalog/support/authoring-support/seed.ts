@@ -24,7 +24,7 @@ import {
 import { seedFields } from "../../features/fields/api/seed";
 import type { FieldIds } from "../../features/fields/api/seed";
 import { seedProductMeasureProfiles } from "../../features/product-measures/api/seed";
-import { fillItemProductMeasures } from "../../features/product-measures/read-model/item-measures-fill";
+import { fillItemProductMeasuresAtBootstrap } from "../../features/product-measures/read-model/item-measures-fill";
 import { seedProductContentConfiguration, seedProductContentScenario } from "../../features/product-contents/api/seed";
 import { seedReferenceData } from "../../features/reference-data/api/seed";
 import type { CatalogReferenceIds } from "../../features/reference-data/api/seed";
@@ -52,7 +52,8 @@ export async function seedCatalogDatabase(
 ) {
   options?.signal?.throwIfAborted();
   // Every bootstrap, whatever it seeds: a worker of the release before the item rows writes the product rows alone.
-  await fillItemProductMeasures(pool, { signal: options?.signal });
+  // The fill keeps to its time budget and does not fail the bootstrap; the next one goes on with what is left.
+  await fillItemProductMeasuresAtBootstrap(pool, { signal: options?.signal });
   const services = providedServices ?? createCatalogServices(createProjectionAwarePool(pool));
   let replaySummaries: Awaited<ReturnType<typeof replayRepresentativeCatalogPacks>> | undefined;
   const shouldSeedIntegrationProfile = profileEnabled(options, "catalog-integration-bootstrap");

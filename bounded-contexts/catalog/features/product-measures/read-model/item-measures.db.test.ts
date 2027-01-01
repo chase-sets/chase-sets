@@ -13,13 +13,16 @@ import {
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { module as catalogModule } from "../../../index";
 import { seedCatalogDatabase } from "../../../support/authoring-support/seed";
 import { createProductMeasureRuntime } from "../api/runtime";
 import {
   compareItemProductMeasuresSql,
   fillItemProductMeasures,
+  fillItemProductMeasuresAtBootstrap,
+  fillItemProductMeasuresBatchSql,
+  removeItemProductMeasuresWithoutProductsSql,
   type ItemProductMeasuresFillLine,
 } from "./item-measures-fill";
 import { saveTestProfile } from "./profile-rows.test-support";
@@ -68,6 +71,12 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
   beforeEach(async () => {
     await resetMultiContextTestSchemas({ catalog: pool });
     await pool.query(composeModuleSchemaSql(catalogModule));
+  });
+
+  // A transaction a failed test left open would hold the next test's reset.
+  const heldOpen = new Set<() => Promise<void>>();
+  afterEach(async () => {
+    for (const undo of [...heldOpen]) await undo().catch(() => undefined);
   });
 
   afterAll(async () => closeMultiContextTestPools({ catalog: pool }));
@@ -134,23 +143,33 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
   }
   const level = (products: number) => ({ products, only_products: 0, only_items: 0, different: 0 });
 
-  /** Each item row, and whether it carries the time of the item's newest product row. */
+  /**
+   * Each item row, and how its time stands to the item's newest product row: a publication writes its row after
+   * its product rows, the fill gives a row their time.
+   */
   async function itemRows() {
     const result = await pool.query<{
       catalog_item_id: string;
       measures: Product[];
       products: Record<string, [number, unknown]>;
-      stamped: boolean | null;
+      time: "published" | "filled" | "behind" | "no products";
     }>(
       `SELECT item.catalog_item_id, item.measures, item.products,
-         item.updated_at = (
-           SELECT max(product.updated_at) FROM catalog_resolved_product_measures AS product
-           WHERE product.catalog_item_id = item.catalog_item_id
-         ) AS stamped
-       FROM catalog_item_product_measures AS item ORDER BY item.catalog_item_id`,
+         CASE WHEN newest.updated_at IS NULL THEN 'no products'
+              WHEN item.updated_at > newest.updated_at THEN 'published'
+              WHEN item.updated_at = newest.updated_at THEN 'filled'
+              ELSE 'behind' END AS time
+       FROM catalog_item_product_measures AS item
+       LEFT JOIN LATERAL (
+         SELECT max(product.updated_at) AS updated_at FROM catalog_resolved_product_measures AS product
+         WHERE product.catalog_item_id = item.catalog_item_id
+       ) AS newest ON true
+       ORDER BY item.catalog_item_id`,
     );
     return result.rows;
   }
+  /** The rows without their time. */
+  const contents = (rows: Awaited<ReturnType<typeof itemRows>>) => rows.map(({ time: _time, ...row }) => row);
 
   async function productIds(item: string) {
     const result = await pool.query<{ product_id: string }>(
@@ -158,6 +177,46 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
       [item],
     );
     return result.rows.map((row) => row.product_id);
+  }
+
+  /** Resolves once a statement that starts with `text` waits for a lock. */
+  async function waitsForLock(text: string) {
+    for (let tries = 0; tries < 500; tries += 1) {
+      const blocked = await pool.query(
+        "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND left(query, $2) = $1",
+        [text, text.length],
+      );
+      if (blocked.rows.length > 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error(`No statement waited for a lock: ${text}`);
+  }
+  const fillBatchStart = "WITH behind AS";
+  const itemRowStart = "INSERT INTO catalog_item_product_measures";
+
+  /** Runs `work` in a transaction that stays open until `finish` is called, or until the test ends. */
+  async function held<T>(work: (db: PgQueryable) => Promise<T>) {
+    const client = await pool.connect();
+    let ended = false;
+    const end = async (statement: "COMMIT" | "ROLLBACK") => {
+      if (ended) return;
+      ended = true;
+      heldOpen.delete(undo);
+      try {
+        await client.query(statement);
+      } finally {
+        client.release();
+      }
+    };
+    const undo = () => end("ROLLBACK");
+    heldOpen.add(undo);
+    try {
+      await client.query("BEGIN");
+      return { result: await work(client), finish: () => end("COMMIT") };
+    } catch (error) {
+      await undo().catch(() => undefined);
+      throw error;
+    }
   }
 
   it("writes the item row from the products it writes as rows", async () => {
@@ -176,7 +235,7 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
       catalog_item_id: "ci_plain",
       measures: [shared(plain)],
       products: { "ci_plain::": [0, []] },
-      stamped: true,
+      time: "published",
     });
     // Two of the three products share a measure, which is kept once. A dimension that was left out is in the
     // product's id and not among its selected options.
@@ -195,10 +254,10 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
         ],
       ],
     });
-    expect(forms!.stamped).toBe(true);
+    expect(forms!.time).toBe("published");
     expect(await compared()).toEqual(level(4));
 
-    // A later publication replaces the row, and one without products removes it.
+    // A later publication replaces the row, and one without products leaves a row without products.
     await write("ci_forms", [sleeved]);
     expect((await itemRows())[0]).toMatchObject({
       measures: [shared(sleeved)],
@@ -206,8 +265,17 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
     });
     expect(await compared()).toEqual(level(2));
     await write("ci_forms", []);
-    expect((await itemRows()).map((row) => row.catalog_item_id)).toEqual(["ci_plain"]);
+    expect((await itemRows())[0]).toEqual({
+      catalog_item_id: "ci_forms",
+      measures: [],
+      products: {},
+      time: "no products",
+    });
     expect(await compared()).toEqual(level(1));
+
+    // A publication without products for an item Catalog does not have writes nothing, as before.
+    await write("ci_unknown", []);
+    expect((await itemRows()).map((row) => row.catalog_item_id)).toEqual(["ci_forms", "ci_plain"]);
   });
 
   it("keeps the last entry of a product that a publication names twice", async () => {
@@ -272,9 +340,9 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
     await pool.query("ALTER TABLE catalog_item_product_measures DROP CONSTRAINT refused");
     await runtime().resolveCatalogItemMeasures("ci_whole");
     expect(await productIds("ci_whole")).toEqual(["ci_whole::form:raw", "ci_whole::form:sleeved"]);
-    expect(
-      (await itemRows()).map((row) => [Object.keys(row.products).sort(), row.measures.length, row.stamped]),
-    ).toEqual([[["ci_whole::form:raw", "ci_whole::form:sleeved"], 1, true]]);
+    expect((await itemRows()).map((row) => [Object.keys(row.products).sort(), row.measures.length, row.time])).toEqual([
+      [["ci_whole::form:raw", "ci_whole::form:sleeved"], 1, "published"],
+    ]);
     expect(await compared()).toEqual(level(2));
   });
 
@@ -293,10 +361,10 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
     return { items, products };
   }
 
-  it("fills the item rows in batches, and a second run finds nothing to do", async () => {
+  it("fills the items that are behind in batches, and a second run finds nothing to do", async () => {
     const { products } = await seedPreviousRelease();
-    // One item this release has already written, and so is level.
-    await addItems("ci_0000");
+    // One item this release has already written, and so is level, and one without any measures.
+    await addItems("ci_0000", "ci_none");
     await write("ci_0000", [product("ci_0000", { form: "raw" }), product("ci_0000", { form: "sleeved" })]);
     const written = await itemRows();
     expect(await compared()).toMatchObject({ products: products + 2, only_products: products, only_items: 0 });
@@ -304,28 +372,26 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
     const lines: ItemProductMeasuresFillLine[] = [];
     const summary = await fillItemProductMeasures(pool, { batchSize: 5, log: (line) => lines.push(line) });
 
-    expect(summary).toMatchObject({ batches: 5, items: 24, written: 23, removed: 0 });
-    expect(lines.map((line) => [line.type, line.batchSize, line.batches, line.items, line.written])).toEqual([
-      ["catalog.item-product-measures-fill.batch", 5, 1, 5, 4],
-      ["catalog.item-product-measures-fill.batch", 5, 2, 10, 9],
-      ["catalog.item-product-measures-fill.batch", 5, 3, 15, 14],
-      ["catalog.item-product-measures-fill.batch", 5, 4, 20, 19],
-      ["catalog.item-product-measures-fill.batch", 5, 5, 24, 23],
-      ["catalog.item-product-measures-fill.complete", 5, 5, 24, 23],
+    expect(summary).toMatchObject({ complete: true, batches: 5, items: 23, written: 23, removed: 0, itemsLeft: 0 });
+    expect(lines).toMatchObject([
+      { type: "catalog.item-product-measures-fill.batch", batchSize: 5, batches: 1, items: 5, written: 5 },
+      { type: "catalog.item-product-measures-fill.batch", batches: 2, items: 10, lastItemId: "ci_0010" },
+      { type: "catalog.item-product-measures-fill.batch", batches: 3, items: 15, written: 15 },
+      { type: "catalog.item-product-measures-fill.batch", batches: 4, items: 20, written: 20 },
+      { type: "catalog.item-product-measures-fill.batch", batches: 5, items: 23, lastItemId: "ci_0023" },
+      { type: "catalog.item-product-measures-fill.complete", batchSize: 5, batches: 5, items: 23, removed: 0 },
     ]);
-    expect(lines[1]).toMatchObject({ lastItemId: "ci_0009" });
-    expect(lines.at(-1)).toMatchObject({ removed: 0 });
     expect(await compared()).toEqual(level(products + 2));
     const filled = await itemRows();
-    expect(filled).toHaveLength(24);
-    expect(filled.every((row) => row.stamped)).toBe(true);
+    expect(filled.map((row) => row.time)).toEqual(["published", ...Array.from({ length: 23 }, () => "filled")]);
     // The row this release wrote is untouched.
     expect(filled[0]).toEqual(written[0]);
 
     const again: ItemProductMeasuresFillLine[] = [];
     expect(await fillItemProductMeasures(pool, { batchSize: 5, log: (line) => again.push(line) })).toMatchObject({
-      batches: 5,
-      items: 24,
+      complete: true,
+      batches: 0,
+      items: 0,
       written: 0,
       removed: 0,
     });
@@ -347,7 +413,47 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
     await pool.query("DELETE FROM catalog_item_product_measures");
     expect(await fillItemProductMeasures(pool, { log: () => undefined })).toMatchObject({ items: 1, written: 1 });
 
-    expect(await itemRows()).toEqual(written);
+    const filled = await itemRows();
+    expect(contents(filled)).toEqual(contents(written));
+    expect(filled[0]!.time).toBe("filled");
+  });
+
+  it("stops after the batch that passes its budget, and the next run goes on with what is left", async () => {
+    const { products } = await seedPreviousRelease();
+
+    // No time at all: each run still does one batch, says what is left and where it stopped.
+    const runs: ItemProductMeasuresFillLine[][] = [];
+    const left: (number | null)[] = [];
+    for (;;) {
+      const lines: ItemProductMeasuresFillLine[] = [];
+      const summary = await fillItemProductMeasures(pool, {
+        batchSize: 5,
+        budgetMs: 0,
+        log: (line) => lines.push(line),
+      });
+      runs.push(lines);
+      left.push(summary.itemsLeft);
+      if (summary.complete) break;
+      expect(summary).toMatchObject({ batches: 1, items: 5, written: 5, removed: null });
+      expect(runs.length).toBeLessThan(10);
+    }
+
+    expect(left).toEqual([18, 13, 8, 3, 0]);
+    expect(runs[0]).toMatchObject([
+      { type: "catalog.item-product-measures-fill.batch", items: 5, lastItemId: "ci_0005" },
+      { type: "catalog.item-product-measures-fill.paused", budgetMs: 0, lastItemId: "ci_0005", itemsLeft: 18 },
+    ]);
+    // A later run starts where rows are missing, not at the first item.
+    expect(runs[3]).toMatchObject([
+      { type: "catalog.item-product-measures-fill.batch", items: 5, lastItemId: "ci_0020" },
+      { type: "catalog.item-product-measures-fill.paused", itemsLeft: 3 },
+    ]);
+    // The run that ends the fill has passed its budget too, and leaves the check for rows without products.
+    expect(runs[4]).toMatchObject([
+      { type: "catalog.item-product-measures-fill.batch", items: 3, written: 3 },
+      { type: "catalog.item-product-measures-fill.complete", items: 3, removed: null },
+    ]);
+    expect(await compared()).toEqual(level(products));
   });
 
   it("goes on after it was stopped", async () => {
@@ -365,46 +471,136 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
       "ci_0004",
       "ci_0005",
     ]);
+    // A bootstrap that is being stopped is told so, and not that the fill failed.
+    await expect(
+      fillItemProductMeasuresAtBootstrap(pool, { batchSize: 5, signal: stop.signal, log: () => undefined }),
+    ).rejects.toThrow();
 
     expect(await fillItemProductMeasures(pool, { batchSize: 5, log: () => undefined })).toMatchObject({
-      items: 23,
+      items: 18,
       written: 18,
     });
     expect(await compared()).toEqual(level(products));
   });
 
-  it("keeps the row of a publication that commits while the fill waits for it", async () => {
-    await addItems("ci_race");
-    await writeAsThePreviousRelease("ci_race", [product("ci_race", { form: "raw" })]);
-    const later = [product("ci_race", { form: "raw" }, { unitWeightOunces: 0.5 })];
+  describe("beside a publication of the same item", () => {
+    const earlier = (item: string) => [product(item, { form: "raw" })];
+    const later = (item: string) => [product(item, { form: "raw" }, { unitWeightOunces: 0.5 })];
 
-    const publication = await pool.connect();
-    try {
-      await publication.query("BEGIN");
-      await apply(publication, "ci_race", later);
+    it("keeps the row of a publication that commits while the fill waits for it", async () => {
+      await addItems("ci_race");
+      await writeAsThePreviousRelease("ci_race", earlier("ci_race"));
+
+      const publication = await held((db) => apply(db, "ci_race", later("ci_race")));
       // The fill builds the row from the product rows it can see, the earlier ones, and then has to wait.
-      let settled = false;
-      const fill = fillItemProductMeasures(pool, { log: () => undefined }).finally(() => {
-        settled = true;
-      });
-      let waiting = false;
-      while (!settled && !waiting) {
-        const blocked = await pool.query(
-          "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'WITH batch AS%'",
-        );
-        waiting = blocked.rows.length > 0;
-        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-      expect(waiting).toBe(true);
-      await publication.query("COMMIT");
-      expect(await fill).toMatchObject({ items: 1, written: 0, removed: 0 });
-    } finally {
-      await publication.query("ROLLBACK").catch(() => undefined);
-      publication.release();
-    }
+      const fill = fillItemProductMeasures(pool, { log: () => undefined });
+      await waitsForLock(fillBatchStart);
+      await publication.finish();
 
-    expect(await itemRows()).toMatchObject([{ measures: [shared(later[0]!)], stamped: true }]);
-    expect(await compared()).toEqual(level(1));
+      expect(await fill).toMatchObject({ complete: true, items: 1, written: 0, removed: 0 });
+      expect(await itemRows()).toMatchObject([{ measures: [shared(later("ci_race")[0]!)], time: "published" }]);
+      expect(await compared()).toEqual(level(1));
+    });
+
+    it("lets a publication write over a row the fill has not committed", async () => {
+      await addItems("ci_new", "ci_old");
+      // One item has no row yet. The other has a row that the release before has left behind.
+      await writeAsThePreviousRelease("ci_new", earlier("ci_new"));
+      await write("ci_old", earlier("ci_old"));
+      await writeAsThePreviousRelease("ci_old", [product("ci_old", { form: "sleeved" })]);
+
+      const fill = await held((db) => db.query(fillItemProductMeasuresBatchSql, ["", 100]));
+      expect(fill.result.rows).toEqual([{ items: 2, last_item_id: "ci_old", written: 2 }]);
+      const publications = Promise.all([write("ci_new", later("ci_new")), write("ci_old", later("ci_old"))]);
+      await waitsForLock(itemRowStart);
+      await fill.finish();
+      await publications;
+
+      expect(await itemRows()).toMatchObject([
+        { catalog_item_id: "ci_new", measures: [shared(later("ci_new")[0]!)], time: "published" },
+        { catalog_item_id: "ci_old", measures: [shared(later("ci_old")[0]!)], time: "published" },
+      ]);
+      expect(await compared()).toEqual(level(2));
+      // The fill finds both level afterwards.
+      expect(await fillItemProductMeasures(pool, { log: () => undefined })).toMatchObject({ items: 0, written: 0 });
+    });
+
+    it("does not bring back the products of an item that a publication has emptied", async () => {
+      await addItems("ci_first", "ci_second", "ci_third");
+      for (const item of ["ci_first", "ci_second", "ci_third"]) {
+        await writeAsThePreviousRelease(item, earlier(item));
+      }
+
+      // The publication first: the fill waits for it and then keeps its row.
+      const publication = await held((db) => apply(db, "ci_first", []));
+      const waiting = fillItemProductMeasures(pool, { batchSize: 1, budgetMs: 0, log: () => undefined });
+      await waitsForLock(fillBatchStart);
+      await publication.finish();
+      expect(await waiting).toMatchObject({ complete: false, items: 1, written: 0 });
+
+      // The fill first: the publication waits for it and then writes over its row.
+      const fill = await held((db) => db.query(fillItemProductMeasuresBatchSql, ["ci_first", 1]));
+      expect(fill.result.rows).toEqual([{ items: 1, last_item_id: "ci_second", written: 1 }]);
+      const emptied = write("ci_second", []);
+      await waitsForLock(itemRowStart);
+      await fill.finish();
+      await emptied;
+
+      expect(await itemRows()).toEqual([
+        { catalog_item_id: "ci_first", measures: [], products: {}, time: "no products" },
+        { catalog_item_id: "ci_second", measures: [], products: {}, time: "no products" },
+      ]);
+      // A whole run fills the third item and removes the two rows without products.
+      expect(await fillItemProductMeasures(pool, { log: () => undefined })).toMatchObject({ written: 1, removed: 2 });
+      expect((await itemRows()).map((row) => row.catalog_item_id)).toEqual(["ci_third"]);
+      expect(await compared()).toEqual(level(1));
+    });
+
+    it("keeps a row without product rows that a publication fills while the removal waits for it", async () => {
+      await addItems("ci_back");
+      await write("ci_back", earlier("ci_back"));
+      await writeAsThePreviousRelease("ci_back", []);
+
+      const publication = await held((db) => apply(db, "ci_back", later("ci_back")));
+      const removal = pool.query(removeItemProductMeasuresWithoutProductsSql);
+      await waitsForLock("DELETE FROM catalog_item_product_measures");
+      await publication.finish();
+
+      expect((await removal).rowCount).toBe(0);
+      expect(await itemRows()).toMatchObject([{ measures: [shared(later("ci_back")[0]!)], time: "published" }]);
+      expect(await compared()).toEqual(level(1));
+    });
+
+    it("gives up a statement that waits longer than its time limit, and a bootstrap goes on", async () => {
+      await addItems("ci_free", "ci_held");
+      await writeAsThePreviousRelease("ci_free", earlier("ci_free"));
+      await writeAsThePreviousRelease("ci_held", earlier("ci_held"));
+      const timeoutBefore = (await pool.query("SHOW statement_timeout")).rows;
+
+      const publication = await held((db) => apply(db, "ci_held", later("ci_held")));
+      const options = { batchSize: 1, statementTimeoutMs: 250 };
+      await expect(fillItemProductMeasures(pool, { ...options, log: () => undefined })).rejects.toMatchObject({
+        code: "57014",
+      });
+      // What the batch before wrote stays.
+      expect((await itemRows()).map((row) => row.catalog_item_id)).toEqual(["ci_free"]);
+
+      const lines: ItemProductMeasuresFillLine[] = [];
+      expect(await fillItemProductMeasuresAtBootstrap(pool, { ...options, log: (line) => lines.push(line) })).toBe(
+        null,
+      );
+      expect(lines).toMatchObject([{ type: "catalog.item-product-measures-fill.failed", code: "57014" }]);
+      await publication.finish();
+
+      // The time limit ended with each statement's transaction.
+      const sessions = await Promise.all(Array.from({ length: 4 }, () => pool.query("SHOW statement_timeout")));
+      expect(sessions.map((session) => session.rows)).toEqual(Array.from({ length: 4 }, () => timeoutBefore));
+      expect(await fillItemProductMeasuresAtBootstrap(pool, { ...options, log: () => undefined })).toMatchObject({
+        complete: true,
+        written: 0,
+      });
+      expect(await compared()).toEqual(level(2));
+    });
   });
 
   it("is not stopped by a product row without a measure", async () => {
@@ -450,10 +646,10 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
     await seedCatalogDatabase(pool, undefined, { enabledDataProfiles: [] });
 
     expect(await compared()).toEqual(level(4));
-    expect((await itemRows()).map((row) => [row.catalog_item_id, row.stamped])).toEqual([
-      ["ci_back_1", true],
-      ["ci_back_3", true],
-      ["ci_back_4", true],
+    expect((await itemRows()).map((row) => [row.catalog_item_id, row.time])).toEqual([
+      ["ci_back_1", "filled"],
+      ["ci_back_3", "published"],
+      ["ci_back_4", "filled"],
     ]);
   });
 });
