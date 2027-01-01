@@ -838,6 +838,52 @@ export async function races(bench: Bench) {
   }
 }
 
+const windows = ["x-evidence-window-id", "x-evidence-window-sub-invocation"] as const;
+const windowed = (
+  { at }: Bench,
+  what: unknown,
+  headers: Readonly<Record<string, string>> = { [windows[0]]: "0123456789abcdef0123456789abcdef" },
+  caller: CallerName = "owner",
+) => at(confirmPath, caller, { method: "POST", body: what, headers });
+
+/** A confirm that names an evidence window orders nothing, whatever else is in it. */
+export async function evidenceWindows(bench: Bench) {
+  const { compare } = bench;
+  const asked = body(830, [locked("plain")]);
+  const before = await count(bench);
+  const both = (value: string) => ({ [windows[0]]: value, [windows[1]]: value });
+  for (const [name, headers] of [
+    ["both", both("2a")],
+    ["the window alone", { [windows[0]]: "2a" }],
+    ["its part alone", { [windows[1]]: "2a" }],
+    ["both, empty", both("")],
+  ] as const)
+    for (const door of ["front", "back"] as const) {
+      const { native } = await compare.same(`${name}, ${door}`, 409, windowed(bench, asked, headers), { door });
+      must(bench, `${name}, ${door}`, native.text, '{"error":{"code":"evidence-window-source-failed"}}');
+    }
+  for (const [name, what] of [
+    ["nothing in it", {}],
+    ["a source nobody knows", { ...asked, sourceType: "other" }],
+    ["no lines", { ...asked, lines: 7 }],
+    ["a line without a quantity", body(830, [{ ...locked("plain"), quantity: 0 }])],
+    ["an address nobody can read", { ...asked, shippingAddress: { country: noText } }],
+  ] as const)
+    await compare.same(`a window and ${name}`, 409, windowed(bench, what));
+  for (const [name, what] of [
+    ["no body", ""],
+    ["no JSON", "{"],
+    ["null", "null"],
+    ["a list", []],
+  ] as const)
+    await refused(bench, `a window and ${name}`, windowed(bench, what), noObject);
+  for (const caller of ["checkout guest", "stranger"] as const)
+    await compare.same(`a window by ${caller}`, 409, windowed(bench, asked, undefined, caller));
+  await compare.same("a window by nobody", 401, windowed(bench, asked, undefined, "nobody"));
+  must(bench, "the events of what names a window", await count(bench), before);
+  must(bench, "what is left of what names a window", await left(bench, 830), "");
+}
+
 /** Nobody checks out before launch, or learns what it would come to, whatever is asked. */
 export async function closed(bench: Bench) {
   const { databases } = bench;
@@ -861,6 +907,7 @@ export async function closed(bench: Bench) {
         await shut.compare.same(`${path} with ${name}`, 503, post(shut, path, what));
       await shut.compare.same(`${path} by nobody`, 401, post(shut, path, large, "nobody"));
     }
+    await shut.compare.same("a window", 503, windowed(shut, asked));
     shut.compare.settle();
     must(bench, "what is left of one that was refused", await left(bench, 801), "");
   } finally {

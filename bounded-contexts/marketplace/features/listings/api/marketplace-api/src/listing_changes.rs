@@ -96,6 +96,10 @@ pub enum Refused {
     /// Not as many are left as would be on sale.
     Full,
     SoldOut,
+    /// The item may sell in a listing outside Chase Sets.
+    Elsewhere,
+    /// Nothing says whether it may.
+    Unknown,
     Uncertified,
 }
 
@@ -108,10 +112,12 @@ impl Refused {
     fn told(self) -> Answer {
         let status = match self {
             Self::SoldOut
+            | Self::Elsewhere
             | Self::Uncertified
             | Self::Unmeasured
             | Self::Unplaced
             | Self::Loading => StatusCode::CONFLICT,
+            Self::Unknown => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::BAD_REQUEST,
         };
         let (code, words) = match self {
@@ -142,6 +148,8 @@ impl Refused {
             Self::NoItem => return previews::missing(),
             Self::Full => ("listing_quantity_exceeds_stock", FULL),
             Self::SoldOut => ("listing_quantity_sold", SOLD_OUT),
+            Self::Elsewhere => ("listing_listed_elsewhere", ELSEWHERE),
+            Self::Unknown => ("listing_outside_check_unavailable", UNKNOWN),
             Self::Uncertified => (
                 "listing_certification_number_required",
                 "Add a certification number before publishing this Listing.",
@@ -161,6 +169,11 @@ pub const STILL_LOADING: &str = "We're still loading this item's details. Nothin
     few minutes.";
 const FULL: &str = "You don't have enough stock for this. Active listings of the same item can't offer more \
     than you have in total. Lower the quantity or add stock, then try again.";
+const ELSEWHERE: &str = "This card came from one of your eBay listings, and it could sell there too. Move \
+    that listing to Chase Sets first. If the listing has ended or eBay isn't connected, open Channels and \
+    check your cards.";
+const UNKNOWN: &str = "We couldn't check whether this card can still sell on eBay, so it wasn't published. \
+    Try again in a few minutes.";
 const SOLD_OUT: &str = "Every unit you offered here has sold. Set how many are for sale now to put this \
     listing back on sale.";
 
@@ -722,7 +735,7 @@ fn numbered(typed: &str, formats: &[Digits]) -> Result<String, Refused> {
 
 /// What each refusal is called in `listingErrorContract`, and how it is told.
 #[cfg(test)]
-pub fn told() -> [(&'static str, Answer); 14] {
+pub fn told() -> [(&'static str, Answer); 16] {
     [
         ("unknown-field", Refused::Field),
         ("price-currency-invalid", Refused::Currency),
@@ -738,6 +751,8 @@ pub fn told() -> [(&'static str, Answer); 14] {
         ("quantity-exceeds-stock", Refused::Full),
         ("quantity-sold", Refused::SoldOut),
         ("certification-number-required", Refused::Uncertified),
+        ("listed-elsewhere", Refused::Elsewhere),
+        ("outside-listing-unavailable", Refused::Unknown),
     ]
     .map(|(name, refused)| (name, refused.told()))
 }

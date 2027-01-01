@@ -111,14 +111,14 @@ impl Native {
         });
         let hosted = pool(PLATFORM_OPERATIONS).map(|policies| {
             let limits = Arc::new(Limits::new(policies));
-            let hosted = Hosted::new(pools.clone(), config.settings.clone(), limits);
+            let hosted = Hosted::new(pools.clone(), config.settings.clone(), limits)
+                .with_patience(config.patience);
             // Before any handler asks for it.
             hosted.shared(|| Here::new(&config.ownership, streams.as_ref()));
             hosted
         });
         let answers = |hosted: &Hosted| {
-            let ready =
-                |context: &&'static Context| (context.mount.name, (context.answers)(hosted));
+            let ready = |context: &&'static Context| (context.mount.name, hosted.answers(context));
             config.ownership.contexts().iter().map(ready).collect()
         };
         Self(Arc::new(Shared {
@@ -759,7 +759,7 @@ mod tests {
                 EXCEPT => "checkout:writes",
                 "HOSTS" => "chasesets.test",
                 "STRIPE_PUBLISHABLE_KEY" | "CHASE_SETS_CHECKOUT_CLOSED" => "something",
-                "DATABASE_URL_PRICING" => return None,
+                "DATABASE_URL_PRICING" | "DATABASE_URL_CHANNELS" => return None,
                 _ if name.starts_with("DATABASE_URL_") => "postgresql://api@own:5432/one",
                 _ => return None,
             };
@@ -767,8 +767,11 @@ mod tests {
         };
         let config = Config::from(var, crate::CONTEXTS).unwrap();
         assert!(Native::new(&config).0.contexts.contains_key("checkout"));
-        let opened = pools(&config)["pricing"].session().await;
-        assert!(matches!(opened, Err(DbError::Unavailable)));
+        let opened = pools(&config);
+        for name in ["pricing", "channels"] {
+            let opened = opened[name].session().await;
+            assert!(matches!(opened, Err(DbError::Unavailable)), "{name}");
+        }
     }
 
     #[test]
