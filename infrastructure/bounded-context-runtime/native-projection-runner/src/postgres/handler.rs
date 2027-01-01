@@ -3,6 +3,7 @@ use super::{
     append::Context,
     clock::{self, Clock},
     later::Later,
+    lease::together,
     source::{Audit, PROJECTION_APPLIED, Source},
     statements::{self, Question, Statements},
 };
@@ -156,6 +157,14 @@ pub(super) fn next_version(history: &[Fact]) -> Result<i64, Error> {
     Ok(next)
 }
 
+/// A prepared statement and its values.
+pub type Sent<'a> = (&'a Statement, &'a [&'a (dyn ToSql + Sync)]);
+/// A read by its text, and its values.
+pub type Read<'a> = (&'static str, &'a [&'a (dyn ToSql + Sync)]);
+
+/// A statement that may not be prepared, and its values.
+pub(super) type Asked<'a> = (&'a Question, &'a [&'a (dyn ToSql + Sync)]);
+
 /// A write kept past the rollback of the fact whose handler rejected it.
 pub(super) struct OnRejection {
     pub event: String,
@@ -168,7 +177,7 @@ pub struct Handler<'a> {
     db: Store<'a>,
     /// The pass's source session and the fact this handler applies.
     source: Option<(&'a Source, &'a Fact)>,
-    /// Whether this fact may leave work to its stream's next one, and the facts
+    /// Whether this fact may leave work to the next one, and the facts
     /// that have left theirs to this one.
     may_leave: bool,
     left: &'a [Fact],
@@ -234,6 +243,16 @@ fn outdated(code: &str, routine: Option<&str>) -> bool {
 /// `createTransientProjectionError`: its SQLSTATE and constraint name match.
 fn retried(code: &str, constraint: Option<&str>, retry: (&str, &str)) -> bool {
     code == retry.0 && constraint == Some(retry.1)
+}
+
+fn has_applied(rows: &[Row]) -> Result<bool, Error> {
+    match rows {
+        [row] => row
+            .try_get::<_, Option<bool>>(0)
+            .map(|applied| applied == Some(true))
+            .map_err(|_| Error::Database),
+        _ => Err(Error::Database),
+    }
 }
 
 fn typed<'p>(
@@ -391,14 +410,14 @@ impl<'a> Handler<'a> {
         self
     }
 
-    /// Whether `Projection::leaves` let this fact leave work to its stream's next.
+    /// Whether `Projection::leaves` let this fact leave work to the next.
     /// That one does it even when this handler did it too.
     pub fn may_leave(&self) -> bool {
         self.may_leave
     }
 
-    /// The facts right before this one on its stream, in order, that this transaction
-    /// has applied without the work they left to it.
+    /// The facts right before this one, in order, that this transaction has applied without
+    /// the work they left to it: of its stream alone, unless `LEAVES_ACROSS_STREAMS`.
     pub fn left(&self) -> &'a [Fact] {
         self.left
     }
@@ -478,7 +497,7 @@ impl<'a> Handler<'a> {
     }
 
     /// `limited` ahead of a statement that runs after every write that still waits.
-    async fn ready(&self) -> Result<(), Error> {
+    pub(super) async fn ready(&self) -> Result<(), Error> {
         self.limited().await?;
         match self.later {
             Some(later) if !later.is_empty() => later.send(self.db.client()?).await,
@@ -614,6 +633,29 @@ impl<'a> Handler<'a> {
         answer.map_err(rejection)
     }
 
+    /// `prepare` of each, in one round trip for those not prepared yet.
+    pub async fn prepare_all(&self, texts: &[&'static str]) -> Result<Vec<Statement>, Error> {
+        let prepared = together(texts.iter().map(|sql| self.prepare(sql))).await;
+        prepared.into_iter().collect()
+    }
+
+    /// The rows each statement answers, and none for a write without RETURNING. All are sent
+    /// at once and run in this order, and share the time that is left now. So none may need
+    /// another's answer. After one that fails PostgreSQL refuses the rest, and the first
+    /// that failed is the failure.
+    pub async fn all(&self, sent: &[Sent<'_>]) -> Result<Vec<Vec<Row>>, Error> {
+        if sent.is_empty() {
+            return Ok(Vec::new());
+        }
+        let client = self.db.client()?;
+        let answers = sent
+            .iter()
+            .map(|(stmt, params)| client.query(*stmt, params));
+        let answers = self.behind(async { Ok(together(answers).await) }).await?;
+        let answers = answers.into_iter();
+        answers.map(|rows| rows.map_err(rejection)).collect()
+    }
+
     /// Makes a statement ready to be sent. Within a transaction that keeps its statements, this is
     /// `prepare`. Anyone else prepares it once in the process, to learn the types of its
     /// parameters, and from then on asks nothing here.
@@ -630,6 +672,12 @@ impl<'a> Handler<'a> {
         Ok(Question::Prepared(statement))
     }
 
+    /// `question` of each, in one round trip for those that have to be prepared.
+    pub(super) async fn questions(&self, texts: &[&'static str]) -> Result<Vec<Question>, Error> {
+        let asked = together(texts.iter().map(|sql| self.question(sql))).await;
+        asked.into_iter().collect()
+    }
+
     /// `query` of it.
     pub(super) async fn ask(
         &self,
@@ -644,6 +692,30 @@ impl<'a> Handler<'a> {
         let params = typed(params, types)?;
         let asked = self.db.client()?.query_typed(sql, &params).await;
         asked.map_err(|error| self.reread(sql, error))
+    }
+
+    /// `ask` of each, all sent at once and run in this order, as `all` does with statements that
+    /// are prepared.
+    pub(super) async fn ask_all(&self, asked: &[Asked<'_>]) -> Result<Vec<Vec<Row>>, Error> {
+        self.ready().await?;
+        let answers = asked.iter().map(|asked| self.answer(*asked));
+        together(answers).await.into_iter().collect()
+    }
+
+    /// `ask` behind the `ready` of the caller, for statements it sends at once.
+    pub(super) async fn answer(&self, (question, params): Asked<'_>) -> Result<Vec<Row>, Error> {
+        let client = self.db.client()?;
+        match question {
+            Question::Prepared(statement) => {
+                let rows = client.query(statement, params).await;
+                rows.map_err(rejection)
+            }
+            Question::Typed(sql, types) => {
+                let params = typed(params, types)?;
+                let rows = client.query_typed(sql, &params).await;
+                rows.map_err(|error| self.reread(sql, error))
+            }
+        }
     }
 
     /// `execute` of it.
@@ -794,6 +866,46 @@ impl<'a> Handler<'a> {
             .await
     }
 
+    /// `target_projection_applied`, and after it the rows that `reads` answer, as `all` asks
+    /// them: in the same round trip, and one before it where a text has to be prepared.
+    pub async fn target_projection_applied_then(
+        &self,
+        key: &str,
+        reads: &[Read<'_>],
+    ) -> Result<(bool, Vec<Vec<Row>>), Error> {
+        let (_, fact) = self.source.ok_or(Error::State)?;
+        let values: [&(dyn ToSql + Sync); 4] = [&key, &fact.id, &fact.stream, &fact.position];
+        let texts = reads.iter().map(|(sql, _)| *sql);
+        let texts: Vec<_> = [PROJECTION_APPLIED].into_iter().chain(texts).collect();
+        self.prepare_all(&texts).await?;
+        self.projection_applied().await?;
+        let mut answers = self.read_all((PROJECTION_APPLIED, &values), reads).await?;
+        let applied = has_applied(&answers.remove(0))?;
+        Ok((applied, answers))
+    }
+
+    /// `all` of these texts, each prepared first if it is not yet.
+    pub(super) async fn read_all(
+        &self,
+        first: Read<'_>,
+        reads: &[Read<'_>],
+    ) -> Result<Vec<Vec<Row>>, Error> {
+        let reads: Vec<_> = std::iter::once(&first).chain(reads).collect();
+        let texts: Vec<_> = reads.iter().map(|(sql, _)| *sql).collect();
+        let prepared = self.prepare_all(&texts).await?;
+        let sent = prepared.iter().zip(reads);
+        let sent: Vec<Sent<'_>> = sent.map(|(stmt, (_, params))| (stmt, *params)).collect();
+        self.all(&sent).await
+    }
+
+    async fn projection_applied(&self) -> Result<Statement, Error> {
+        let statement = self.prepare(PROJECTION_APPLIED).await?;
+        if *statement.params() != [Type::TEXT, Type::TEXT, Type::TEXT, Type::INT8] {
+            return Err(Error::State);
+        }
+        Ok(statement)
+    }
+
     /// The same asked of another event, which the applied fact names: its id,
     /// its stream and its global position.
     pub async fn target_projection_applied_event(
@@ -803,26 +915,11 @@ impl<'a> Handler<'a> {
         stream: &str,
         position: i64,
     ) -> Result<bool, Error> {
-        let statement = self.prepare(PROJECTION_APPLIED).await?;
-        let types = statement.params();
-        if types.len() != 4
-            || types[..3]
-                .iter()
-                .any(|t| *t != tokio_postgres::types::Type::TEXT)
-            || types[3] != tokio_postgres::types::Type::INT8
-        {
-            return Err(Error::State);
-        }
+        let statement = self.projection_applied().await?;
         let rows = self
             .query(&statement, &[&key, &event, &stream, &position])
             .await?;
-        match rows.as_slice() {
-            [row] => row
-                .try_get::<_, Option<bool>>(0)
-                .map(|applied| applied == Some(true))
-                .map_err(|_| Error::Database),
-            _ => Err(Error::Database),
-        }
+        has_applied(&rows)
     }
 
     /// The stored audit and tenant of the fact this handler applies (the

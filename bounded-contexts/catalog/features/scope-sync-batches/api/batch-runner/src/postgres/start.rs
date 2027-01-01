@@ -61,6 +61,8 @@ const DISPATCHED: &str = "SELECT job_id,
 /// `getCatalogScopeRecord`
 const RECORD: &str = "SELECT lifecycle_status, scope_kind, product_domain
      FROM catalog_scope_records WHERE scope_record_id = $1";
+const HELD_RECORD: &str = "SELECT lifecycle_status, scope_kind, product_domain
+     FROM catalog_scope_records WHERE scope_record_id = $1 FOR SHARE";
 /// `catalogScopesHoldConflictedMergeCandidates`
 const CONFLICTS: &str = "SELECT EXISTS (SELECT FROM catalog_merge_candidates
      WHERE scope_record_id = $1 AND status = 'has-conflicts')";
@@ -215,7 +217,7 @@ pub async fn start(
     if takes_turns && handler.change(TAKE, &texts([&lease])).await? == 0 {
         return Ok(Started::Later);
     }
-    if asks_the_browser && !is_active(handler, &plan["scope"]).await? {
+    if asks_the_browser && !is_active(handler, &plan["scope"], false).await? {
         handler.change(RELEASE, &texts([&lease])).await?;
         let words = "Set-name discovery requires an active Catalog scope.";
         return Ok(Started::Refused(words.into()));
@@ -273,12 +275,17 @@ fn asker(context: &Value) -> [&str; 3] {
     })
 }
 
-/// `isActiveExtensionScope`
-async fn is_active(handler: &impl Writes, scope: &Value) -> Result<bool, Error> {
+/// `isActiveExtensionScope`. A record that is `held` stays as it is until the transaction ends.
+pub(super) async fn is_active(
+    handler: &impl Writes,
+    scope: &Value,
+    held: bool,
+) -> Result<bool, Error> {
     let said = |of: &Value| of.as_str().unwrap_or_default().to_owned();
     let reference = &scope["reference"];
     let record = said(&reference["scopeRecordId"]);
-    let rows = handler.read(RECORD, &texts([&record])).await?;
+    let sql = if held { HELD_RECORD } else { RECORD };
+    let rows = handler.read(sql, &texts([&record])).await?;
     let Some(row) = rows.first() else {
         return Ok(false);
     };
@@ -510,6 +517,7 @@ impl Fan<'_> {
             "scope": scope,
             "selectedUnits": self.units.iter().map(|unit| &unit.value).collect::<Vec<_>>(),
             "preview": self.plan,
+            "batchId": self.start.purse.batch,
         });
         if let Some(purse) = &self.start.purse {
             payload["batchId"] = json!(purse.batch);

@@ -1714,6 +1714,7 @@ dependencies = [
 name = "chase-sets-fulfillment-carrier-event-retry-runner"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-easypost",
  "chase-sets-fulfillment-order-source-runner",
  "chase-sets-fulfillment-postage-operation-runner",
  "chase-sets-fulfillment-return-label-runner",
@@ -2437,11 +2438,11 @@ dependencies = [
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-runner",
  "chase-sets-object-storage",
+ "chase-sets-picture-maker",
  "chase-sets-projection-runner",
  "futures-util",
  "serde_json",
  "sha2 0.11.3",
- "tokio",
 ]
 
 [[package]]
@@ -3182,6 +3183,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-picture-maker"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-platform-feedback-runner"
 version = "0.1.0"
 dependencies = [
@@ -3516,6 +3525,7 @@ dependencies = [
  "chase-sets-support-request-page-runner",
  "chase-sets-support-return-label-runner",
  "chase-sets-support-shipment-source-runner",
+ "chase-sets-worker-settings",
  "getrandom 0.4.4",
  "libc",
  "serde_json",
@@ -4331,6 +4341,10 @@ dependencies = [
  "tokio-postgres",
  "url",
 ]
+
+[[package]]
+name = "chase-sets-worker-settings"
+version = "0.1.0"
 
 [[package]]
 name = "chrono"

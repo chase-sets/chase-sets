@@ -1,14 +1,15 @@
 //! The lane: its statements and transactions, and how a set is read.
 use crate::{
     candidates::Row as Matchable,
-    job::{self, Outcome, RETIRED, Scope, Told, UNCLAIMED, progress},
+    job::{self, Estimate, Outcome, RETIRED, Scope, Told, UNCLAIMED, progress},
+    lorcanajson, lorcast, mtgjson,
     normalize::{Contract, Observation},
     profile::{self, Stored},
     record::{STREAM, State},
     scryfall::{self, Plan},
     sync::{self, Unit},
     target::{Target, every_set, targets},
-    tcgdex,
+    tcgdex, ygojson, ygoprodeck,
 };
 use chase_sets_catalog_bulk_review_jobs_runner::postgres::{
     FURTHER, Settings as Promotions, keep_aliases, pictures::Studio, promote,
@@ -41,7 +42,7 @@ use chase_sets_projection_runner::{
 use serde_json::{Value, value::RawValue};
 use std::{
     borrow::Cow,
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     num::NonZeroU32,
     sync::{Arc, Mutex},
@@ -55,11 +56,12 @@ use tokio_postgres::{
 
 mod candidates;
 mod cards;
+mod files;
 mod listed;
 mod patience;
 mod reads;
 mod reapply;
-pub use listed::listed;
+pub use listed::{held, listed};
 use patience::Patience;
 pub use reads::{Reads, Writes, texts};
 
@@ -165,6 +167,11 @@ pub struct Settings {
     works: bool,
     scryfall: Providers,
     tcgdex: Providers,
+    mtgjson: Providers,
+    ygojson: Providers,
+    ygoprodeck: Providers,
+    lorcast: Providers,
+    lorcanajson: Providers,
     /// What brings promoted observations up to date.
     promotions: Promotions,
     /// How long the set it is at has waited for its provider. The host has to keep the settings
@@ -191,6 +198,11 @@ impl Settings {
             works: rollout::may_work(&variable)?,
             scryfall: below(scryfall::HOST)?,
             tcgdex: below(tcgdex::HOST)?,
+            mtgjson: below(mtgjson::HOST)?,
+            ygojson: below(ygojson::HOST)?,
+            ygoprodeck: below(ygoprodeck::HOST)?,
+            lorcast: below(lorcast::HOST)?,
+            lorcanajson: below(lorcanajson::HOST)?,
             promotions: Promotions {
                 reapplies: Rollout::read(Work::Reapply, &variable)?,
                 ..Promotions::default()
@@ -315,6 +327,39 @@ struct Turn<'a> {
     version: &'a Version,
     target: &'a Target,
     pace: Pace,
+    asked: RefCell<Asked>,
+}
+
+/// What the provider of a set was asked for it, where that one says what a question costs.
+#[derive(Default)]
+struct Asked {
+    estimate: Option<Estimate>,
+    /// The addresses its records came from.
+    addresses: HashSet<String>,
+}
+
+impl Turn<'_> {
+    fn plans(&self, estimate: Estimate) {
+        self.asked.borrow_mut().estimate = Some(estimate);
+    }
+
+    /// A record that the provider sent, before anything is made of it.
+    fn was_sent(&self, payload: &Value) {
+        let mut asked = self.asked.borrow_mut();
+        let address = payload["sourceUrl"].as_str().map(js::trim);
+        if let Some(address) = address.filter(|address| !address.is_empty())
+            && asked.estimate.is_some()
+            && !asked.addresses.contains(address)
+        {
+            asked.addresses.insert(address.to_owned());
+        }
+    }
+
+    fn evidence(&self) -> Option<Value> {
+        let asked = self.asked.borrow();
+        let estimate = asked.estimate.as_ref()?;
+        Some(estimate.evidence(&self.version.unit, asked.addresses.len()))
+    }
 }
 
 /// How long a turn has taken, and what the next one will find done.
@@ -391,7 +436,7 @@ impl Imports {
         if scope.is_tcgplayer() {
             // The scope is told of the one set that failed, and the job keeps no result.
             let provider = scope.of("provider").unwrap_or_default();
-            let failed = Outcome::failed(RETIRED).value(provider, "", "");
+            let failed = Outcome::failed(RETIRED).value([provider, "", ""], None);
             let told = job::result(1, &[failed]);
             let stopped = progress((1, 1), None, Some("failed"), "failed");
             return end_failed(claim, &stopped, RETIRED, Some(&told)).await;
@@ -443,6 +488,7 @@ impl Imports {
             version,
             target,
             pace,
+            asked: RefCell::default(),
         };
         let outcome = match self.import(claim, &turn, chosen).await {
             Ok(outcome) => outcome,
@@ -464,7 +510,8 @@ impl Imports {
             Err(halt) => return Err(halt),
         };
         self.forget_patience();
-        outcomes.push(outcome.value(&version.provider, &target.language, &target.id));
+        let of = [version.provider.as_str(), &target.language, &target.id];
+        outcomes.push(outcome.value(of, turn.evidence()));
         if left.len() == 1 {
             return complete(claim, requested, &outcomes).await;
         }
@@ -494,6 +541,10 @@ impl Imports {
                 (observed, rows, Vec::new())
             }
             "tcgdex" => self.tcgdex(claim, turn, chosen).await?,
+            "mtgjson" | "ygojson" | "ygoprodeck" | "lorcast" | "lorcanajson" => {
+                let (observed, rows) = self.files(claim, turn, chosen).await?;
+                (observed, rows, Vec::new())
+            }
             provider => {
                 let words = format!("Imports from '{provider}' are not served here.");
                 return Err(Halt::Fail(words));

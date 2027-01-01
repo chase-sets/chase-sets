@@ -352,7 +352,12 @@ async function seedCards(catalog: PgTransactionalPool) {
     const [catalog_item_id, selected_options] = [itemOf(card), card === "sealed" ? [form] : [condition]];
     await insert(catalog, "catalog_items", { catalog_item_id, title: card, ...item });
     const product_id = productOf(card);
-    await insert(catalog, "catalog_resolved_product_measures", { product_id, catalog_item_id, selected_options });
+    // The item's one row: its Product with its selected options, and no measure known for it.
+    await insert(catalog, "catalog_item_product_measures", {
+      catalog_item_id,
+      measures: [null],
+      products: { [product_id]: [0, selected_options] },
+    });
     await insert(catalog, "catalog_external_product_references", {
       provider_key: "tcgplayer",
       external_key: `sku:${cards[card].sku}`,

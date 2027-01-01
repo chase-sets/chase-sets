@@ -28,6 +28,12 @@ const PLANNED: &str =
 const SCOPES: &str = include_str!("../../../../../scope-sync-state/read-model/queries.ts");
 const OBSERVED: &str = include_str!("../../../../../source-observations/read-model/queries.ts");
 const MAPPINGS: &str = include_str!("../../../../../provider-scope-mapping/read-model/queries.ts");
+const COORDINATES: &str = include_str!(
+    "../../../../../source-observations/api/providers/tcgplayer/sealed-request-coordinates.ts"
+);
+const PROFILES: &str = include_str!(
+    "../../../../../source-observations/api/providers/provider-integration-profile-store.ts"
+);
 const DURABLE: &str =
     include_str!("../../../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
 
@@ -232,6 +238,66 @@ fn the_rules_are_the_incumbent_text() {
             "    enqueue: (input: {",
             "\n      }),\n",
             0x8a73_537c_2b15_0732,
+        ),
+        (
+            REQUESTS,
+            "  async function assertLiveGrant(",
+            "\n  }\n",
+            0xf04e_7c91_cbca_69af,
+        ),
+        (
+            REQUESTS,
+            "  const current: CatalogObservationRequestSource = ",
+            "\n    });\n",
+            0xf99e_9754_2908_be88,
+        ),
+        (
+            REQUESTS,
+            "function logFailure(",
+            "\n}\n",
+            0xe72b_274a_1ef6_8503,
+        ),
+        (
+            ANSWERS,
+            "export async function hasSealedRequestParts(",
+            "\n}\n",
+            0x52b5_73f8_509d_1f55,
+        ),
+        (
+            RUNS,
+            "export function createCatalogSetNameRequestRecheck(",
+            "\n}\n",
+            0x1ffc_ebf4_b910_3e24,
+        ),
+        (
+            ENTRY,
+            "      recheck: createCatalogSetNameRequestRecheck(",
+            "\n      }),\n",
+            0xdf8b_883b_df11_dffc,
+        ),
+        (
+            MAPPINGS,
+            "export async function lockCurrentAcceptedProviderScopeMapping(",
+            "\n}\n",
+            0x8b46_4108_7ac6_3ba8,
+        ),
+        (
+            COORDINATES,
+            "export function setProductsRequestLine(",
+            "\n}\n",
+            0xfa53_68ec_32d3_a733,
+        ),
+        (
+            COORDINATES,
+            "export async function resolveSealedRequestCoordinates(",
+            "\n}\n",
+            0xe13a_16ee_fbe6_e407,
+        ),
+        (
+            PROFILES,
+            "export async function lockActiveCatalogProviderProfileVersion(",
+            "\n}\n",
+            0x127a_9380_0e47_65e4,
         ),
         (
             ANSWERS,
