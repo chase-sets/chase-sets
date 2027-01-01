@@ -4,7 +4,7 @@ import { seedSettlement } from "./settlement-fixtures";
 export const settlement: Subject = {
   context: "settlement",
   // A read may wait for the events of the first and not for those of the second.
-  others: ["payments", "fulfillment"],
+  others: ["payments", "fulfillment", "marketplace", "inventory"],
   projections: ["platform-policy-document-projection", "settlement-wallet-projection"],
   grants: {
     identity: [

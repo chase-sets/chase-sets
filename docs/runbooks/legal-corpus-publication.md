@@ -1,6 +1,6 @@
 # Legal Corpus Publication
 
-This is an operator procedure, not approval to publish or activate. Terms of Service `v2` is approved by the owner and is on its page to read; it is not in effect. The other six policy artifacts remain pending review. A syntactically valid approval reference is necessary but never sufficient evidence of an approval. No environment variable, seed, payout attestation, or synthetic test supplies approval.
+This is an operator procedure, not approval to publish or activate. Five documents are approved by the owner and are on their pages to read; none is in effect: Terms of Service `v3`, Payments Terms `v3`, Seller Agreement `v2`, Privacy Policy `v2` and Agent Connector Terms `v2`. The Authenticity Service Terms and the Founders Offer Terms remain drafts pending review. A syntactically valid approval reference is necessary but never sufficient evidence of an approval. No environment variable, seed, payout attestation, or synthetic test supplies approval.
 
 ## Two Kinds Of Approval
 
@@ -22,7 +22,7 @@ Set `published` and a valid UTC `effectiveAt` in its own release, just before th
 
 1. The sign-up pages show the server's registration bundle and send the person's own agreement (#6119). Activating Terms or Privacy before that refuses every new registration.
 2. The native Auth, Identity and Payments hosts ask for the consent as the TypeScript hosts do. Their tests fail on `consentActivatable: true` until they do; port the rule, never edit the expectation alone.
-3. The version is one nobody has a recorded consent for that they gave to another text. Acceptance matches the exact version, so an earlier version's consents never count for a later one. Terms `v1` has old recorded consents and must not be activated.
+3. The version is one nobody has a recorded consent for that they gave to another text. Acceptance matches the exact version, so an earlier version's consents never count for a later one. `v1` of the Terms, and of any other document that has recorded consents, must not be activated.
 
 Before activation, capture the exact source/compiled fingerprint, deployed commit/image, canonical rendered metadata and effective posture at the public route. Confirm serving builds converge; do not activate against pending, stale, mixed or withdrawn content. Structural readiness is not approval or an activation decision. If activation does not follow, go back to `approved-not-in-effect` without a date in the next release, so the page does not claim an effect the text does not have.
 

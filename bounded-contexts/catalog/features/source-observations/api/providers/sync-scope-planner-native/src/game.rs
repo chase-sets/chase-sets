@@ -62,6 +62,12 @@ pub fn set_names_line(unit: &str) -> Option<u32> {
     Some(known.2)
 }
 
+/// The unit that asks for the set names of this game.
+pub fn set_names_unit(domain: &str) -> Option<&'static str> {
+    let mut units = SET_NAMES.iter().map(|(_, unit, _)| *unit);
+    units.find(|unit| is_of_domain(unit, domain))
+}
+
 /// The line of a unit that asks for a set's sealed products.
 pub fn sealed_line(unit: &str) -> Option<u32> {
     let known = SET_NAMES.iter().find(|(game, key, _)| {

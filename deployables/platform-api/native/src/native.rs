@@ -41,6 +41,8 @@ use tracing::Instrument;
 /// them whole.
 const TURNS: usize = 4;
 const TURN_WAIT: Duration = Duration::from_secs(5);
+/// How long a context may take at the start. A container that does not listen for a minute is ended without a word.
+const TO_BEGIN: Duration = Duration::from_secs(20);
 
 struct Shared {
     /// Each context's handlers, by the name of its mount.
@@ -138,6 +140,16 @@ impl Native {
             Some(health) => health::is_ready(Arc::clone(health)).await,
             None => true,
         }
+    }
+
+    /// What the contexts do before the first request. The host does not start where one of them fails or takes long.
+    pub async fn begin(&self) -> Result<(), String> {
+        for (name, answers) in &self.0.contexts {
+            let begun = tokio::time::timeout(TO_BEGIN, answers.clone().begin()).await;
+            let begun = begun.map_err(|_| format!("{name} could not begin within {TO_BEGIN:?}"))?;
+            begun.map_err(|failed| format!("{name} could not begin: {failed}"))?;
+        }
+        Ok(())
     }
 
     pub fn streams(&self) -> Option<Streams> {
@@ -701,6 +713,7 @@ mod tests {
             ("collections", None),
             ("identity", Some("identity")),
             ("platform-operations", Some("platform-operations")),
+            ("pricing", None),
         ];
         assert_eq!(announced, BTreeMap::from(expected));
     }

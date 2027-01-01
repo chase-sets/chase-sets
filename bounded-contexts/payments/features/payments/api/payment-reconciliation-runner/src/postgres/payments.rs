@@ -123,7 +123,7 @@ async fn reconcile(
 pub(super) struct Applied {
     /// Whether anything was recorded.
     pub repaired: bool,
-    /// Whether what Stripe said is of another payment, or a capture that is not this one's.
+    /// Whether what Stripe said is of another payment, or of other money than this one's.
     pub other: bool,
     /// Why an operator has to look at it, or that it still waits.
     pub left: Option<Reason>,
@@ -151,7 +151,7 @@ pub(super) async fn apply(
         return Ok(Applied::default());
     }
     let mismatch = held.payment.mismatch(seen);
-    if let Some(reason) = mismatch.or_else(|| held.payment.capture_mismatch(seen)) {
+    if let Some(reason) = mismatch.or_else(|| held.payment.amount_mismatch(seen)) {
         return Ok(Applied {
             other: true,
             ..left(reason)
