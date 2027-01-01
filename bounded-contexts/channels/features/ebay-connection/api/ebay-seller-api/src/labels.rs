@@ -141,8 +141,10 @@ async fn done(handler: &Handler<'_>, of: &Of, wanted: &Wanted) -> Result<bool, E
             listings,
             user,
         } => {
-            let confirmed = handler.rows(CONFIRM, &[connection, account, proof, listings, user]);
-            Ok(confirmed.await?.len() == 1)
+            let confirmed = handler
+                .rows(CONFIRM, &[connection, account, proof, listings, user])
+                .await?;
+            Ok(confirmed.len() == 1)
         }
     }
 }

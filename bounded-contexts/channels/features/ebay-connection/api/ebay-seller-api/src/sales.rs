@@ -171,8 +171,10 @@ async fn answer(handler: &Handler<'_>, of: &Of, said: &Said) -> Result<(), Error
     let now = now();
     handler.rows(LOCK, &[connection, account]).await?;
     let change = if said.is_handled { HANDLED } else { RECORDED };
-    let line = handler.rows(change, &[connection, account, &said.order, &said.line]);
-    if line.await?.is_empty() {
+    let lines = handler
+        .rows(change, &[connection, account, &said.order, &said.line])
+        .await?;
+    if lines.is_empty() {
         return Ok(());
     }
     if said.is_handled {
