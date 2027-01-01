@@ -1672,6 +1672,18 @@ fn the_typescript_is_the_one_this_follows() {
             0x8b29_2787_ecdc_d4f2,
         ),
         (
+            BATCHES,
+            "    async work(",
+            "\n    },\n",
+            0xeb16_1b02_b629_4993,
+        ),
+        (
+            PICK_ORDERS,
+            "export async function countUnshippedChannelPackages(",
+            "\n}\n",
+            0x8d0f_9bf3_53f8_a916,
+        ),
+        (
             PICK_ORDERS,
             "const unshippedLabels =",
             "\n\n",
