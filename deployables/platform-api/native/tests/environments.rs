@@ -558,6 +558,10 @@ const TOOLS_NOT_IN_STAGING: &[&str] = &[
     // Without `auth`, which sends the link.
     "identity.create-and-send-invitation",
     "identity.resend-and-send-invitation",
+    // With `settlement:writes`.
+    "settlement.release-support-hold",
+    "settlement.return-kept-funding-facts",
+    "settlement.set-aside-kept-funding-fact",
 ];
 
 /// The tools staging answers natively that change something or tell what not everybody may know. A tool whose route is
