@@ -1457,6 +1457,8 @@ export const doksProductionWorkerEnvOverrides = { ...workerJobRunnerSlots, DATAB
 // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
 const productionApiEnvOverrides = {
   CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+  // Sellers can buy real labels for their TCGplayer and eBay orders. Only the API sells them (postage-operations.md).
+  CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED: "true",
   SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: supportPhotoAccessAuthority("production"),
 };
 
