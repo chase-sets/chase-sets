@@ -454,7 +454,7 @@ export const inputs = {
   largest: 11,
   largestToo: 12,
 } as const;
-const input = (n: number, change: Row = {}) => ({
+export const input = (n: number, change: Row = {}) => ({
   order_id: orderId(n),
   buyer_account_id: accounts.owner,
   buyer_email: `${ownWords}@example.test`,

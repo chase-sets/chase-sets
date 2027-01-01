@@ -127,10 +127,11 @@ export async function same(bench: Bench, name: string, events?: number) {
       ORDER BY regexp_replace(stream_id, 'pyo_.*', ''), global_position`,
   );
   bench.compare.note(name, events === undefined || are === events ? null : `stored ${are} events, not ${events}`);
+  // By kind first: two of them may be of the same millisecond on one side only.
   await rows(
     "requests",
     `SELECT (to_jsonb(row) - 'error_message' || jsonb_build_object('failed', error_message IS NOT NULL))::text AS row
-      FROM settlement_provider_operations row WHERE account_id = '${account}' ORDER BY created_at, operation_kind`,
+      FROM settlement_provider_operations row WHERE account_id = '${account}' ORDER BY operation_kind, created_at`,
   );
   await rows(
     "names at Stripe",

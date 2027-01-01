@@ -16,7 +16,6 @@ import {
   normalizeCatalogScopeProductDomain,
 } from "../../scope-registry/domain/contract";
 import { sealedRequestProductLine } from "../../source-observations/api/providers/tcgplayer/sealed-request-coordinates";
-import { observeCountCapturePlan } from "./count-capture-context";
 import {
   buildScopeSyncBatchPreview,
   normalizeScopeSyncBatchSelection,
@@ -141,7 +140,7 @@ export function createScopeSyncBatchPlanner(deps: {
       });
     }
 
-    const result = {
+    return {
       preview: buildScopeSyncBatchPreview({
         selection,
         budget: input.budget,
@@ -152,8 +151,6 @@ export function createScopeSyncBatchPlanner(deps: {
       }),
       plans,
     };
-    observeCountCapturePlan(result);
-    return result;
   }
 
   return { resolve };

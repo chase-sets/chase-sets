@@ -227,4 +227,41 @@ describe("curated TCGdex card facts", () => {
     };
     expect(correctTcgdexCard(card, "sm3", "en")).toEqual(card);
   });
+
+  const standard = [["Standard Set"]];
+  const foil = [["Standard Set Foil"]];
+  const foilAndReverse = [["Standard Set Foil"], ["Parallel Set - Reverse Foil"]];
+  const unknown = [["Unclassified Variant - Unknown Finish"]];
+  it.each<[string, string, string, string, readonly (readonly string[])[]]>([
+    ["sma", "SV1", "Scyther", "Shiny rare", foil],
+    ["sma", "SV87", "Silvally", "Secret Rare", foil],
+    ["sma", "SV46", "Charizard-GX", "Shiny rare", foil],
+    ["xyp", "XY01", "Chespin", "Promo", foil],
+    ["xyp", "XY33", "Regirock", "Promo", standard],
+    ["xyp", "XY150a", "Yveltal-EX", "Promo", foil],
+    ["xyp", "XY176", "Champions Festival", "Promo", unknown],
+    ["bwp", "BW14", "Tepig", "Common", standard],
+    ["bwp", "BW77", "Victini", "Common", unknown],
+    ["sm9", "10", "Shaymin \u25c7", "Rare", foil],
+    ["sm9", "133", "Bill's Analysis", "Rare", foilAndReverse],
+    ["sm115", "51", "Bill's Analysis", "Rare", standard],
+    ["sm9", "172", "Misty's Favor", "Ultra Rare", foil],
+    ["sm9", "54", "Nidoran", "Common", standard],
+    ["sm9", "127", "Farfetch'd", "Uncommon", standard],
+    ["xy12", "109", "Exeggutor", "Secret Rare", standard],
+    ["xy4", "24a", "M Manectric-EX", "Rare", foil],
+    ["xy10", "105a", "N", "Ultra Rare", unknown],
+    ["xy6", "92a", "Trainers' Mail", "Uncommon", unknown],
+    ["xy4", "5", "A card nobody has looked up", "Rare", unknown],
+    ["mep", "1", "A promo nobody has looked up", "Common", unknown],
+  ])("reads the finish of the unpriced card %s-%s, %s (%s)", (setId, localId, name, rarity, printings) => {
+    expect(read(setId, { ...filledIn, localId, name, rarity })).toEqual(printings);
+  });
+
+  it("makes a Radiant Collection card a foil though TCGdex details an ordinary version", () => {
+    const version = { type: "normal", size: "standard", variantId: "3takscxpcqodqyjzqnsbuwq6" };
+    const card = { variants: ordinaryOnly, variants_detailed: [version] };
+    expect(read("bw11", { ...card, localId: "RC4" })).toEqual(foil);
+    expect(read("bw11", { ...card, localId: "RC1" })).toEqual(standard);
+  });
 });

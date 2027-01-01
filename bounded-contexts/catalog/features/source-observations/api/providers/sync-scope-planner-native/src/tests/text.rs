@@ -36,7 +36,7 @@ fn the_rules_are_the_incumbent_text() {
             PLANNER,
             "export async function previewCatalogSyncProviderParticipation(",
             "export function normalizeCatalogSyncScope(",
-            0x8a5b_2728_6595_3cf2,
+            0x3f0e_2902_1503_7e2f,
         ),
         (
             PLANNER,
@@ -106,7 +106,7 @@ fn the_rules_are_the_incumbent_text() {
             0xf6f1_8b73_0884_de08,
         ),
         (REFERENCE_CARDS, PLAN, PLAN_END, 0xb3e2_7574_eb98_5646),
-        (SCRYDEX, PLAN, PLAN_END, 0x670f_0991_8339_660b),
+        (SCRYDEX, PLAN, PLAN_END, 0xb83f_dba5_d0d3_e817),
         (
             SCRYDEX,
             "const scrydexCardPageSize",

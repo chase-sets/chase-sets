@@ -23,7 +23,7 @@ export const MARKETPLACE_SALES_FEE_SCHEDULE_POLICY_KEY = "commercial-terms.marke
 /** The single published seller-side fee schedule and compiled fallback. */
 export const MARKETPLACE_SALES_FEE_SCHEDULE_LAUNCH_POLICY_VALUE: MarketplaceSalesFeeSchedulePolicyValue = {
   label: "Standard seller terms",
-  marketplaceSalesFeePercentageBps: 500,
+  marketplaceSalesFeePercentageBps: 299,
   marketplaceSalesFeeFixedAmount: "0.00",
   marketplaceSalesFeeCapAmount: "25.00",
   shippingAllowancePercentageBps: DEFAULT_SHIPPING_ALLOWANCE_PERCENTAGE_BPS,

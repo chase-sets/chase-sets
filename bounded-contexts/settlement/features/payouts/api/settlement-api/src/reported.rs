@@ -8,8 +8,8 @@
 use crate::{NAME, signals::Signal, snapshot::Snapshot};
 use chase_sets_api_mounts::Commits;
 use chase_sets_event_store::{
-    Append, Context, DbError, Expected, NewEvent, Param, Pool, Row, Session, StoreError, Stored,
-    Type, append_all, column, now,
+    Append, Context, DbError, Expected, NewEvent, Param, Pool, Session, StoreError, Stored, Type,
+    append_all, column, fold_stream, now,
 };
 use chase_sets_projection_runner::{Fact, js};
 use chase_sets_settlement_fulfillment_source_runner::wallet;
@@ -178,30 +178,14 @@ pub async fn history(db: &mut Session, stream: &str) -> Result<Vec<Fact>, DbErro
     }
 }
 
-/// What the wallet of a payout says of it, and the length of the wallet's history. That can be long, so nothing of
-/// a page is kept once it is read.
+/// What the wallet of a payout says of it, and the length of the wallet's history.
 async fn ledger(db: &mut Session, payout: &Payout) -> Result<(Ledger, i64), Trouble> {
     let stream = wallet::stream(&payout.account);
-    let (mut tally, mut length) = (Tally::of(&payout.id), 0_i64);
-    loop {
-        let after = length;
-        let params: [Param<'_>; 2] = [(&stream, Type::TEXT), (&after, Type::INT8)];
-        let read = |rows: Vec<Row>| {
-            for row in &rows {
-                length = column(row, 0)?;
-                let (kind, payload): (String, serde_json::Value) =
-                    (column(row, 1)?, column(row, 2)?);
-                tally.apply(&kind, &payload)?;
-            }
-            Ok::<_, Trouble>(())
-        };
-        db.query_into(HISTORY, &params, read).await??;
-        if length == after {
-            return Ok((tally.ledger(), length));
-        }
-    }
+    let mut tally = Tally::of(&payout.id);
+    let length = fold_stream(db, &stream, |kind, payload| tally.apply(kind, payload));
+    let length = length.await??;
+    Ok((tally.ledger(), length))
 }
-
 /// Events for the end of one stream.
 pub struct Write {
     pub stream: String,

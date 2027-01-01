@@ -36,16 +36,22 @@ import {
 } from "../../../../payments/tests/test-support/checkout-processing-fee-policy";
 import { module as ordering } from "../../../index";
 import { createOrderingServices } from "../../../support/runtime-support/services";
-import { createOrderingLostDisputeRunners } from "../../../support/runtime-support/worker-jobs";
+import {
+  createOrderingLostDisputeRunners,
+  createOrderingRefundedOrderRunners,
+} from "../../../support/runtime-support/worker-jobs";
 import { buildOrderingOrderProjectionHandlers } from "../read-model/projection";
 import type { LostDisputeCancellationResult, ReadLostPaymentCoverage } from "./lost-dispute-cancellation";
+import type { ReadOrderRefundedInFull, RefundedOrderCancellationResult } from "./refunded-order-cancellation";
 import { shipFromAddress, shippingAddress, taxSnapshot } from "./runtime-test-harness";
 
-// The fixture of the crate's other job, whose binary runs both.
+// The fixture of the crate's job over payment deadlines, whose binary runs all three.
 const name = "ordering_payment_deadline_runner_parity";
-const job = "ordering.payment-dispute-lost";
+const lostJob = "ordering.payment-dispute-lost";
+const refundedJob = "ordering.refunded-order-cancellation";
+type Job = typeof lostJob | typeof refundedJob;
 const worker = "dispute-worker";
-const intervalMs = 300_000;
+const intervalOf = { [lostJob]: 300_000, [refundedJob]: 60_000 } as const;
 const roles = [
   "payment_deadline_target_writer",
   "payment_deadline_payments_writer",
@@ -177,6 +183,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await orders.query(`${appends(target)}
         GRANT SELECT ON ordering_order_pages,ordering_order_line_pages TO ${target};
         GRANT SELECT ON ordering_order_payment_disputes,ordering_fulfillment_cancellation_inputs TO ${target};
+        GRANT SELECT ON ordering_order_refund_totals,ordering_order_refund_timeline_pages TO ${target};
         GRANT SELECT,UPDATE ON ordering_listing_purchase_limit_claims,ordering_listing_purchase_limit_usage TO ${target}`);
   await paid.query("GRANT SELECT ON event_store_events,event_store_streams TO " + paying);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO ${lease};
@@ -228,21 +235,27 @@ type Told = Readonly<{ due: number; cancelled: number; kept: string[]; unclear: 
 /** Passes of one worker's own scheduled runner. `asked` happens before Payments answers. */
 async function incumbent(
   { orders, paid, control }: Side,
-  { passes = 1, interval = intervalMs }: Readonly<{ passes?: number; interval?: number }> = {},
+  { job = lostJob, passes = 1, interval = intervalOf[job] }: Pick<Input, "job" | "passes" | "interval"> = {},
   asked: () => Promise<unknown> = async () => {},
 ) {
-  const log: LostDisputeCancellationResult[] = [];
+  type Result = LostDisputeCancellationResult | RefundedOrderCancellationResult;
+  const log: Result[] = [];
   const ports = createOrderPaymentDeadlineWorkerPorts({ payments: paymentsOf(paid) });
   const readLostPaymentCoverage: ReadLostPaymentCoverage = async (order) => {
     await asked();
     return ports.readLostPaymentCoverage!(order as never);
   };
-  const runners = createOrderingLostDisputeRunners({
+  const readOrderRefundedInFull: ReadOrderRefundedInFull = async (order) => {
+    await asked();
+    return ports.readOrderRefundedInFull!(order);
+  };
+  const createRunners = job === lostJob ? createOrderingLostDisputeRunners : createOrderingRefundedOrderRunners;
+  const runners = createRunners({
     services: { ordering: orderingOf(orders) },
     config: { lostDisputeCancellationFrom: from },
     controlPlane: createPostgresPlatformControlPlane(control),
-    logger: { info: (_: string, { result }: { result: LostDisputeCancellationResult }) => void log.push(result) },
-    ports: { readLostPaymentCoverage },
+    logger: { info: (_: string, { result }: { result: Result }) => void log.push(result) },
+    ports: { readLostPaymentCoverage, readOrderRefundedInFull },
   } as never);
   expect(runners.map(({ name, kind, leaseName }) => ({ name, kind, leaseName }))).toEqual([
     { name: job, kind: "job", leaseName: undefined },
@@ -264,12 +277,13 @@ async function incumbent(
     told.push({
       due: result.checked,
       cancelled: result.cancelled,
-      kept: result.keptForStaff.map(namedIn),
-      unclear: result.waiting.map(namedIn),
+      // Of the orders refunded in part this job names none, in either runtime.
+      kept: "keptForStaff" in result ? result.keptForStaff.map(namedIn) : [],
+      unclear: "waiting" in result ? result.waiting.map(namedIn) : [],
       failed: result.failed,
     });
   }
-  if (interval !== intervalMs)
+  if (interval !== intervalOf[job])
     await control.query(
       "UPDATE platform_scheduled_runners SET interval_ms=$1::int,next_run_at=last_started_at+$1::int*interval '1 millisecond'",
       [interval],
@@ -330,7 +344,14 @@ const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-
 
 type Started = Readonly<{ receipt: Promise<string>; kill: () => void }>;
 /** `unnamed` is a host that names no database for the payments. */
-type Input = Readonly<{ interval?: number; owner?: string; passes?: number; unnamed?: boolean; since?: string }>;
+type Input = Readonly<{
+  job?: Job;
+  interval?: number;
+  owner?: string;
+  passes?: number;
+  unnamed?: boolean;
+  since?: string;
+}>;
 type Start = (input?: Input) => Started;
 
 /** What the worker reads of a pass, which it otherwise takes for a failed one (`parseJobReply`). */
@@ -367,7 +388,8 @@ async function withProbe(
         return u.href;
       });
       const start: Start = ({
-        interval = intervalMs,
+        job = lostJob,
+        interval = intervalOf[job],
         owner = worker,
         passes = 1,
         unnamed = false,
@@ -391,7 +413,8 @@ async function withProbe(
         });
         proc.stdin.on("error", () => proc.kill());
         const named = unnamed ? {} : { payments };
-        const input = { target, ...named, control, marker: config.marker, interval, owner, passes, from: since };
+        const does = job === lostJob ? { from: since } : { refunded: true };
+        const input = { target, ...named, control, marker: config.marker, interval, owner, passes, ...does };
         proc.stdin.end(JSON.stringify(input));
         const receipt = async () => {
           if (!(await done)) return "no receipt";
@@ -447,7 +470,7 @@ async function copy(raw: PgTransactionalPool) {
 
 const config = configuration();
 it.skipIf(!config)(
-  "gives up natively on the unshipped orders whose payment was lost in a dispute, with the incumbent's facts",
+  "gives up natively on the unshipped orders whose payment was lost in a dispute or refunded, with the incumbent's facts",
   async () => {
     if (!config) throw new Error("missing lost dispute fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
@@ -492,7 +515,9 @@ it.skipIf(!config)(
       /** Takes every order out of the job's sight, so that the next ones are on their own. */
       const forget = async () => {
         await project();
-        await inc.query("TRUNCATE ordering_order_payment_disputes");
+        await inc.query(
+          "TRUNCATE ordering_order_payment_disputes,ordering_order_refund_totals,ordering_order_refund_timeline_pages",
+        );
       };
       const decides = (of: string, command: object) =>
         deciding.commandHandler({ streamId: "ordering.order-ord_" + of, command: command as never, context });
@@ -578,11 +603,29 @@ it.skipIf(!config)(
           ["ord_" + of, id, "pay_" + payment, state, ended],
         );
       type Report = readonly [id: string, state: string, amount: string, at?: string];
-      type Paid = Readonly<{ for?: readonly string[]; refunded?: string; disputes?: readonly Report[]; odd?: true }>;
+      type Share = readonly [order: string, amount: string];
+      type Paid = Readonly<{
+        for?: readonly string[];
+        refunded?: string;
+        disputes?: readonly Report[];
+        /** What each order can be refunded, which is all of the payment where it does not say. */
+        caps?: readonly Share[];
+        /** The refunds that were completed, each of one order. */
+        refunds?: readonly Share[];
+        odd?: boolean;
+      }>;
+      const cents = (amount: string) => Math.round(Number(amount) * 100);
       /** The payment `of` as Payments has it: 25.00 for these orders, what was refunded of it, and its disputes. */
       const pays = async (
         of: string,
-        { for: paidFor = [of], refunded, disputes = [["dp_" + of, "lost", "25.00"]], odd }: Paid = {},
+        {
+          for: paidFor = [of],
+          refunded,
+          disputes = [["dp_" + of, "lost", "25.00"]],
+          caps,
+          refunds = [],
+          odd,
+        }: Paid = {},
       ) => {
         const [paymentId, at] = ["pay_" + of, "2026-12-01T00:00:00.000Z"];
         const orderIds = paidFor.map((order) => "ord_" + order);
@@ -604,11 +647,24 @@ it.skipIf(!config)(
             sourceContext: "checkout",
             sourceReferenceId: "chk_" + of,
             createdAt: at,
+            ...(caps ? { orderRefundCaps: caps.map(([order, amount]) => ({ orderId: "ord_" + order, amount })) } : {}),
           }),
           says("captured", { processorStatus: "succeeded", capturedAt: at }),
           ...(refunded
             ? [says("refunded", { refundId: "rfd_" + of, amount: refunded, refundedAmount: refunded, refundedAt: at })]
             : []),
+          ...refunds.map(([order, amount], i) => {
+            const before = refunds.slice(0, i + 1).reduce((sum, [, amount]) => sum + cents(amount), 0);
+            const orderRefundAmounts = [{ orderId: "ord_" + order, amount }];
+            const refundedAmount = (before / 100).toFixed(2);
+            return says("refunded", {
+              refundId: `rfd_${of}_${i}`,
+              amount,
+              refundedAmount,
+              orderRefundAmounts,
+              refundedAt: at,
+            });
+          }),
           ...disputes.map(([providerDisputeId, disputeLifecycleState, amount, disputedAt = at]) =>
             says("disputed", { providerDisputeId, disputeLifecycleState, amount, disputedAt }),
           ),
@@ -633,6 +689,57 @@ it.skipIf(!config)(
       const loses = async (...names: string[]) => {
         await waitsFor(...names);
         for (const of of names) await pays(of);
+      };
+      type Parcel = Readonly<{ shipment?: string; parcel?: string; prepared?: string; cancelled?: string }>;
+      /** Fulfillment told Ordering that nobody has packed the order yet, unless it says more. */
+      const awaits = (
+        of: string,
+        { shipment = "awaiting-package", parcel = "awaiting-package", prepared, cancelled }: Parcel = {},
+        db: PgQueryable = inc,
+      ) =>
+        db.query(
+          `INSERT INTO ordering_fulfillment_cancellation_inputs
+            (order_id,shipment_id,shipment_status,package_status,package_prepared_at,cancelled_at,created_at,updated_at)
+            VALUES ($1,$2,$3,$4,$5,$6,'2026-12-01T00:00:00Z','2026-12-02T03:04:05.678912Z')
+            ON CONFLICT (order_id) DO UPDATE SET shipment_status=EXCLUDED.shipment_status,package_status=EXCLUDED.package_status,
+              package_prepared_at=EXCLUDED.package_prepared_at,cancelled_at=EXCLUDED.cancelled_at`,
+          ["ord_" + of, "shp_" + of, shipment, parcel, prepared ?? null, cancelled ?? null],
+        );
+      type Refund = Readonly<{ payment?: string; status?: string; at?: string; id?: string }>;
+      /** Payments told Ordering of a refund of the order. */
+      const refunded = async (
+        of: string,
+        amount: string,
+        { payment = of, status = "issued", at = ago(2), id = "rfd_" + of }: Refund = {},
+      ) => {
+        await inc.query(
+          `INSERT INTO ordering_order_refund_timeline_pages (refund_id,order_id,payment_id,amount,currency_code,status,requested_at)
+            VALUES ($1,$2,$3,$4,'usd',$5,'2026-12-01T00:00:00Z')`,
+          [id, "ord_" + of, "pay_" + payment, amount, status],
+        );
+        await inc.query(
+          `INSERT INTO ordering_order_refund_totals (order_id,refunded_amount,currency_code,refunded_at) VALUES ($1,$2,'usd',$3)
+            ON CONFLICT (order_id) DO UPDATE SET refunded_amount=ordering_order_refund_totals.refunded_amount+EXCLUDED.refunded_amount`,
+          ["ord_" + of, amount, at],
+        );
+      };
+      type Given = Pick<Paid, "caps" | "refunds" | "odd"> &
+        Readonly<{ unpaid?: boolean; silent?: boolean; unheard?: boolean }>;
+      /**
+       * Paid orders that wait for their package, with what was refunded of their payment: all of it, unless it says
+       * how much. Ordering has heard of it unless it is `unheard`, and Payments knows it unless it is `silent`.
+       */
+      const refunds = async (of: string, { unpaid, silent, unheard, caps, refunds: given, odd }: Given = {}) => {
+        const shares = given ?? [[of, "25.00"] as const];
+        const named = [...new Set([of, ...shares.map(([order]) => order)])];
+        for (const order of named) {
+          await place(order, { unpaid });
+          await awaits(order);
+        }
+        if (!silent) await pays(of, { for: named, caps, refunds: shares, disputes: [], odd });
+        if (unheard) return;
+        for (const [i, [order, amount]] of shares.entries())
+          await refunded(order, amount, { payment: of, id: `rfd_${of}_${i}` });
       };
       /** What the buyer took of the listing's limit with this order: two of the five units they bought today. */
       const limits = async (...names: string[]) => {
@@ -688,12 +795,13 @@ it.skipIf(!config)(
 
       await prepare();
       await withProbe(config, passwords, async (start) => {
-        const probe = (input?: Input) => start(input).receipt;
+        let job: Job = lostJob;
+        const probe = (input?: Input) => start({ job, ...input }).receipt;
         /** The native job and the incumbent's over the same orders. */
         const both = async (tag: string, input: Pick<Input, "passes" | "interval"> = {}) => {
           const ran = await probe(input);
           note(tag, ran, await news());
-          expect(inOneForm(ran), tag).toEqual(await incumbent(theirs, input));
+          expect(inOneForm(ran), tag).toEqual(await incumbent(theirs, { job, ...input }));
           await parity();
         };
         /** The native job on its own. The incumbent then does the same work in one pass. */
@@ -703,7 +811,7 @@ it.skipIf(!config)(
         };
         const follows = async () => {
           await comeDue([otherControl]);
-          await incumbent(theirs);
+          await incumbent(theirs, { job });
           await parity();
           await forget();
         };
@@ -848,72 +956,179 @@ it.skipIf(!config)(
         await forget();
         console.info("d: meanwhile");
 
-        // A pass that dies while it cancels an order leaves it as it was, limits included.
-        await loses("killed");
-        await limits("killed");
-        await prepare();
-        await holding(orders, async (busy) => {
-          await busy.query(streamOf("killed") + " FOR UPDATE");
-          const cancelling = start();
-          await waits();
-          cancelling.kill();
-          note("e-killed", await cancelling.receipt, await news(), await leftOf(orders, "killed"));
-        });
-        await control.query("UPDATE platform_control_leases SET expires_at=now()-interval '1 second'");
-        await alone("e-again");
-        note("e-again-limits", await leftOf(orders, "killed"));
-        await follows();
-        // A worker that lost its lease cancels nothing more.
-        await loses("stolen");
-        await prepare();
-        const { losing } = await holding(orders, async (busy) => {
-          await busy.query(streamOf("stolen") + " FOR UPDATE");
-          const losing = start();
-          await waits();
-          await control.query(
-            "UPDATE platform_control_leases SET owner_id='thief',fencing_token=fencing_token+1,expires_at=now()+interval '1 hour'",
-          );
-          await wait(2500);
-          return { losing };
-        });
-        note("e-lost-lease", await losing.receipt, await news());
-        await control.query("DELETE FROM platform_control_leases");
-        // Of two workers at once one runs the job.
-        await comeDue([control]);
-        const two = await Promise.all([probe(), probe({ owner: "second-worker" })]);
-        const idle = two.map((said) => (said === "not due" ? "contended" : said)).sort();
-        note("e-two-workers", idle.join(" / "), await news());
-        await follows();
-        // Somebody will not let go of an order. The others have their turn, and the pass does not count.
-        await loses("locked", "unlocked");
-        await prepare();
-        await holding(orders, async (busy) => {
-          await busy.query(streamOf("locked") + " FOR UPDATE");
-          await alone("e-locked");
-        });
-        expect(await schedules(control)).toMatchObject([{ completed: false }]);
-        await alone("e-let-go");
-        expect(await schedules(control)).toMatchObject([{ completed: true }]);
-        await follows();
-        // The worker's host names no database for the payments.
-        await loses("unnamed");
-        await prepare();
-        await alone("e-unnamed", { unnamed: true });
-        await alone("e-named");
-        await follows();
-        console.info("e: failures");
+        /** What holds of either job, over orders that `gives` has it cancel. Their names begin with `p`. */
+        const failures = async (e: string, f: string, p: string, gives: (...names: string[]) => Promise<void>) => {
+          // A pass that dies while it cancels an order leaves it as it was, limits included.
+          await gives(p + "killed");
+          await limits(p + "killed");
+          await prepare();
+          await holding(orders, async (busy) => {
+            await busy.query(streamOf(p + "killed") + " FOR UPDATE");
+            const cancelling = start({ job });
+            await waits();
+            cancelling.kill();
+            note(e + "-killed", await cancelling.receipt, await news(), await leftOf(orders, p + "killed"));
+          });
+          await control.query("UPDATE platform_control_leases SET expires_at=now()-interval '1 second'");
+          await alone(e + "-again");
+          note(e + "-again-limits", await leftOf(orders, p + "killed"));
+          await follows();
+          // A worker that lost its lease cancels nothing more.
+          await gives(p + "stolen");
+          await prepare();
+          const { losing } = await holding(orders, async (busy) => {
+            await busy.query(streamOf(p + "stolen") + " FOR UPDATE");
+            const losing = start({ job });
+            await waits();
+            await control.query(
+              "UPDATE platform_control_leases SET owner_id='thief',fencing_token=fencing_token+1,expires_at=now()+interval '1 hour'",
+            );
+            await wait(2500);
+            return { losing };
+          });
+          note(e + "-lost-lease", await losing.receipt, await news());
+          await control.query("DELETE FROM platform_control_leases");
+          // Of two workers at once one runs the job.
+          await comeDue([control]);
+          const two = await Promise.all([probe(), probe({ owner: "second-worker" })]);
+          const idle = two.map((said) => (said === "not due" ? "contended" : said)).sort();
+          note(e + "-two-workers", idle.join(" / "), await news());
+          await follows();
+          // Somebody will not let go of an order. The others have their turn, and the pass does not count.
+          await gives(p + "locked", p + "unlocked");
+          await prepare();
+          await holding(orders, async (busy) => {
+            await busy.query(streamOf(p + "locked") + " FOR UPDATE");
+            await alone(e + "-locked");
+          });
+          expect(await schedules(control)).toMatchObject([{ completed: false }]);
+          await alone(e + "-let-go");
+          expect(await schedules(control)).toMatchObject([{ completed: true }]);
+          await follows();
+          // The worker's host names no database for the payments.
+          await gives(p + "unnamed");
+          await prepare();
+          await alone(e + "-unnamed", { unnamed: true });
+          await alone(e + "-named");
+          await follows();
+          console.info(e + ": failures");
 
-        // Both workers know the job while one hands it to the other, and one of them runs each interval. The page
-        // of the order they cancelled lags behind, and neither cancels it twice.
-        await loses("handed");
+          // Both workers know the job while one hands it to the other, and one of them runs each interval. The page
+          // of the order they cancelled lags behind, and neither cancels it twice.
+          await gives(p + "handed");
+          await prepare();
+          await alone(f + "-native");
+          expect(await incumbent(ours, { job })).toEqual(["not due"]);
+          await comeDue([control]);
+          expect(await incumbent(ours, { job })).toMatchObject([{ due: 1, cancelled: 0, failed: 0 }]);
+          note(f + "-native-waits", await probe());
+          await alone(f + "-native-again");
+          console.info(f + ": handover and handback");
+        };
+        await failures("e", "f", "", loses);
+
+        // The same worker's job over the orders that were refunded before anybody packed them.
+        job = refundedJob;
+        await forget();
         await prepare();
-        await alone("f-native");
-        expect(await incumbent(ours)).toEqual(["not due"]);
-        await comeDue([control]);
-        expect(await incumbent(ours)).toMatchObject([{ due: 1, cancelled: 0, failed: 0 }]);
-        note("f-native-waits", await probe());
-        await alone("f-native-again");
-        console.info("f: handover and handback");
+        for (const c of [control, otherControl]) await c.query("DELETE FROM platform_scheduled_runners");
+        await both("g-empty");
+        await both("g-again");
+        // Refunded whole: at once, in two steps, or with another order of its payment that keeps a part.
+        await refunds("rwhole");
+        await limits("rwhole");
+        await refunds("rtwice", {
+          refunds: [
+            ["rtwice", "10.00"],
+            ["rtwice", "15.00"],
+          ],
+        });
+        await refunds("rpaira", {
+          caps: [
+            ["rpaira", "10.00"],
+            ["rpairb", "15.00"],
+          ],
+          refunds: [
+            ["rpaira", "10.00"],
+            ["rpairb", "5.00"],
+          ],
+        });
+        // In part, by as little as a cent, or of a payment that Payments does not know or that is not the order's.
+        await refunds("rpart", { refunds: [["rpart", "24.99"]] });
+        await refunds("runknown", { silent: true });
+        await place("rstranger");
+        await awaits("rstranger");
+        await refunded("rstranger", "25.00", { payment: "rwhole" });
+        // Nobody can read the facts of this payment.
+        await refunds("rdamaged", { odd: true });
+        // The page of the first says that it was paid, which its facts do not, and the second was cancelled.
+        await refunds("rahead", { unpaid: true });
+        await refunds("rgone");
+        await limits("rgone");
+        // Somebody has begun to pack these, or their shipment was cancelled or is not known.
+        const begun = ["rpacking", "rlabel", "rprepared", "rclosed", "runheard"];
+        for (const of of begun) await refunds(of);
+        await awaits("rpacking", { shipment: "packing" });
+        await awaits("rlabel", { parcel: "packed" });
+        await awaits("rprepared", { prepared: ago(3) });
+        await awaits("rclosed", { cancelled: ago(3) });
+        await inc.query("DELETE FROM ordering_fulfillment_cancellation_inputs WHERE order_id='ord_runheard'");
+        // The refund of these was asked for, was for nothing, or was completed a moment ago.
+        for (const of of ["rasked", "rnothing", "rfresh"]) await refunds(of, { unheard: true });
+        await refunded("rasked", "25.00", { status: "requested" });
+        await refunded("rnothing", "0.00");
+        await project();
+        await decides("rgone", { type: "CancelOrder", cancelledAt: ago(1), reason: "buyer-request" });
+        await inc.query("UPDATE ordering_order_pages SET status='ready-for-fulfillment' WHERE order_id='ord_rahead'");
+        await refunded("rfresh", "25.00", { at: ago(0) });
+        await share();
+        await both("g-first");
+        for (const of of ["rwhole", "rgone"]) note("g-limits-" + of, await leftOf(orders, of));
+        await inc.query(
+          "UPDATE ordering_order_refund_totals SET refunded_at=now()+interval '1 hour' WHERE order_id='ord_rfresh'",
+        );
+        await prepare();
+        await both("g-second");
+        await forget();
+        console.info("g: refunds");
+
+        for (let i = 1; i <= 101; i++) await refunds("rmany" + String(i).padStart(3, "0"));
+        await refunds("rmany000", { refunds: [["rmany000", "1.00"]] });
+        await prepare();
+        await both("h-many", { passes: 3, interval: 1 });
+        await forget();
+        console.info("h: many refunds");
+
+        // While Payments is asked the seller begins to pack, or somebody cancels the shipment.
+        const packs = async (db: PgQueryable) => {
+          await awaits("rbegun", { shipment: "packing" }, db);
+          await awaits("rstopped", { cancelled: ago(1) }, db);
+        };
+        for (const of of ["rbegun", "rstill", "rstopped"]) await refunds(of);
+        await prepare();
+        const packing = await holding(paid, async (busy) => {
+          await busy.query("LOCK TABLE event_store_events");
+          const asking = start({ job });
+          await waits();
+          await packs(orders);
+          return asking;
+        });
+        note("i-meanwhile", await packing.receipt, await news());
+        let packed = false;
+        await incumbent(theirs, { job }, async () => {
+          if (!packed) await packs(inc);
+          packed = true;
+        });
+        // The two wrote down the cancelled shipment at times of their own.
+        for (const db of [orders, inc])
+          await db.query("UPDATE ordering_fulfillment_cancellation_inputs SET cancelled_at=NULL");
+        await parity();
+        await forget();
+        console.info("i: meanwhile");
+
+        await failures("j", "k", "r", async (...names) => {
+          for (const of of names) await refunds(of);
+        });
       });
       expect(receipts).toEqual(RECEIPTS);
     } finally {
@@ -949,4 +1164,24 @@ const RECEIPTS: readonly string[] = [
   "f-native=ran 1 1 1 | handed",
   "f-native-waits=not due",
   "f-native-again=ran 1 1 0 | handed",
+  "g-empty=ran 0 0 0 | ",
+  "g-again=not due | ",
+  "g-first=ran 10 9 4 rdamaged=record-refused | rahead:support-cancel-order rpaira:support-cancel-order rtwice:support-cancel-order rwhole:support-cancel-order",
+  "g-limits-rwhole=3 7 released",
+  "g-limits-rgone=3 7 released",
+  "g-second=ran 5 4 0 rdamaged=record-refused | ",
+  "h-many=ran 100 100 99 / ran 2 2 2 / ran 100 100 0 | 101 cancelled",
+  "i-meanwhile=ran 3 3 1 | rstill:support-cancel-order",
+  "j-killed=no receipt |  | 5 9 claimed",
+  "j-again=ran 1 1 1 | rkilled:support-cancel-order",
+  "j-again-limits=3 7 released",
+  "j-lost-lease=lease lost | ",
+  "j-two-workers=contended / ran 1 1 1 | rstolen:support-cancel-order",
+  "j-locked=ran 2 1 1 rlocked=record-unavailable | runlocked:support-cancel-order",
+  "j-let-go=ran 2 2 1 | runlocked:support-cancel-order rlocked:support-cancel-order",
+  "j-unnamed=ran 1 0 0 runnamed=record-unavailable | ",
+  "j-named=ran 1 1 1 | runnamed:support-cancel-order",
+  "k-native=ran 1 1 1 | rhanded:support-cancel-order",
+  "k-native-waits=not due",
+  "k-native-again=ran 1 1 0 | rhanded:support-cancel-order",
 ];

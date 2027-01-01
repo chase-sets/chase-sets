@@ -6,9 +6,6 @@ import { createScopeSyncCountRuntime } from "./count-runtime";
 import { ScopeSyncBatchStalePreviewError } from "../domain/batch";
 import { heldSetExportContract } from "../domain/held-set-export";
 import type { ResolvedActor } from "@chase-sets/auth-context";
-import { CountCaptureStopped } from "../../source-observations/api/providers/count-capture-transport";
-import type { CountCaptureLifecycle } from "./count-capture-lifecycle";
-import { syntheticCountCaptureCollection } from "../tests/count-lifecycle-receipt-fixture";
 import { CountAcquisitionRefused, CountPeriodCapRefused } from "../domain/count-acquisition";
 import { periodAt, periodReserve, syntheticPeriod } from "../tests/scrydex-period-fixture";
 import { periodHistoryPool, periodUsage } from "../tests/count-period-store-fixture";
@@ -140,15 +137,10 @@ describe("Scope Sync Batch routes", () => {
       expect(response.status, name).toBe(409);
       expect(await response.json(), name).toMatchObject({ error: { code: "usage-period-cap", decision: null } });
     }
-    // HTTP can never express a capture run: a body carrying period authority is not a count request.
-    for (const periodAuthority of [
-      { kind: "capture-run", runId: "capture-run-1" },
-      { kind: "reserve", reserve },
-    ]) {
-      const response = await post(staging.admin, { ...body, periodAuthority });
-      expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: { code: "invalid-count-request" } });
-    }
+    // A body carrying the in-process period authority is not a count request.
+    const direct = await post(staging.admin, { ...body, periodAuthority: { kind: "reserve", reserve } });
+    expect(direct.status).toBe(400);
+    expect(await direct.json()).toEqual({ error: { code: "invalid-count-request" } });
     expect(staging.store.loadQuote).not.toHaveBeenCalled();
     expect((await post(staging.admin, { ...body, periodReserve: reserve })).status).toBe(409);
     expect(staging.store.loadQuote).toHaveBeenCalledOnce();
@@ -746,183 +738,3 @@ function concatBytes(left: Uint8Array, right: Uint8Array) {
   result.set(right, left.byteLength);
   return result;
 }
-
-describe("count-capture steps", () => {
-  const stagingAdmin = "https://admin.staging.chasesets.com";
-  const base = `${stagingAdmin}/scope-sync-batches`;
-  function captureApp(
-    capture: Readonly<Record<keyof CountCaptureLifecycle, unknown>> | null,
-    actor: ResolvedActor | null = countActor("platform-admin"),
-  ) {
-    const root = new Hono<{ Variables: { context: EventStoreContext; actor: ResolvedActor | null } }>();
-    root.use("*", async (c, next) => {
-      c.set("context", context);
-      c.set("actor", actor);
-      await next();
-    });
-    root.route("/scope-sync-batches", scopeSyncBatchRoutes({} as never, capture as CountCaptureLifecycle | null));
-    return root;
-  }
-  const lifecycle = () => ({
-    baseline: vi.fn(async () => ({ providerSends: 0 })),
-    initialNotice: vi.fn(async () => ({ notice: { fingerprint: "a".repeat(64) } })),
-    usage: vi.fn(async () => ({ usage: { state: "skipped" } })),
-    quote: vi.fn(),
-    quoteReadback: vi.fn(),
-    finalNotice: vi.fn(),
-    acquire: vi.fn(),
-    preview: vi.fn(),
-    preConfirm: vi.fn(),
-    freeze: vi.fn(),
-    complete: vi.fn(),
-  });
-  const post = (
-    root: ReturnType<typeof captureApp>,
-    path: string,
-    body: unknown,
-    headers: Record<string, string> = { "x-catalog-count-capture": "1" },
-  ) =>
-    root.request(`${base}${path}`, {
-      method: "POST",
-      headers: { "content-type": "application/json", origin: stagingAdmin, ...headers },
-      body: JSON.stringify(body),
-    });
-  const baselineBody = { scopeRecordId: "scope-synthetic-op01", authority: { dispatchId: "synthetic-dispatch" } };
-  const seal = { dispatchId: "synthetic-dispatch", runnerRunId: "300", runnerRunAttempt: 1 };
-  const captureRunId = "00000000-0000-4000-8000-0000000000aa";
-  const collection = syntheticCountCaptureCollection("2026-10-13T08:06:00.000Z");
-
-  it("refuses the superseded seal-and-assemble freeze and a completion without its collection", async () => {
-    const capture = lifecycle();
-    const root = captureApp(capture);
-    for (const [path, body] of [
-      ["/count-capture/freeze", { ...seal, collection }],
-      ["/count-capture/freeze", { runnerRunId: "300", runnerRunAttempt: 1 }],
-      ["/count-capture/complete", { ...seal, runId: captureRunId }],
-      ["/count-capture/complete", { ...seal, runId: captureRunId, collection: { ...collection, pageCount: -1 } }],
-    ] as const) {
-      const response = await post(root, path, body);
-      expect(response.status).toBe(409);
-      expect(response.headers.get("cache-control")).toBe("no-store");
-      await expect(response.json()).resolves.toEqual({ error: { code: "capture-stopped" } });
-    }
-    expect(capture.freeze).not.toHaveBeenCalled();
-    expect(capture.complete).not.toHaveBeenCalled();
-  });
-
-  it("reaches each handler with the authenticated session, uncacheable", async () => {
-    const capture = lifecycle();
-    const root = captureApp(capture);
-    const responses = [
-      await post(root, "/count-capture/baseline", baselineBody),
-      await post(root, "/count-capture/initial-notice", {}),
-      await post(root, "/count-capture/usage", {}),
-    ];
-    expect(responses.map((response) => response.status)).toEqual([200, 200, 200]);
-    expect(responses.every((response) => response.headers.get("cache-control") === "no-store")).toBe(true);
-    await expect(responses[0]!.json()).resolves.toEqual({ providerSends: 0 });
-    const session = expect.objectContaining({
-      actor: countActor("platform-admin"),
-      context,
-      request: expect.any(Request),
-    });
-    expect(capture.baseline).toHaveBeenCalledExactlyOnceWith(session, baselineBody);
-    expect(capture.initialNotice).toHaveBeenCalledExactlyOnceWith(session);
-    expect(capture.usage).toHaveBeenCalledExactlyOnceWith(session);
-  });
-
-  it("leaves unmarked capture paths unrouted, exactly as before", async () => {
-    const capture = lifecycle();
-    const root = captureApp(capture);
-    const unrouted = await root.request(`${base}/not-a-route/at-all`, { method: "POST" });
-    for (const path of ["/count-capture/baseline", "/count-capture/initial-notice", "/count-capture/usage"]) {
-      const response = await post(root, path, path.endsWith("baseline") ? baselineBody : {}, {});
-      expect(response.status).toBe(unrouted.status);
-      expect(await response.text()).toBe(await unrouted.clone().text());
-    }
-    expect(unrouted.status).toBe(404);
-    expect(Object.values(capture).every((handler) => handler.mock.calls.length === 0)).toBe(true);
-  });
-
-  it("routes the eight marked spend/read/seal/complete steps and refuses effectful commands", async () => {
-    const capture = lifecycle();
-    for (const handler of Object.values(capture)) handler.mockResolvedValue({ retained: true } as never);
-    const root = captureApp(capture);
-    const planner = {
-      selection: { mode: "ids", scopeRecordIds: ["scope-synthetic-op01"] },
-      budget: { creditedProviderRequestLimits: { scrydex: 10 } },
-    };
-    const acquisition = { quoteId: "00000000-0000-4000-8000-000000000001", fingerprint: "a".repeat(64) };
-    const steps = [
-      ["/counts/quote", "quote", planner],
-      ["/count-capture/quote-readback", "quoteReadback", {}],
-      ["/count-capture/final-notice", "finalNotice", {}],
-      ["/counts/acquire", "acquire", acquisition],
-      ["/preview", "preview", planner],
-      ["/count-capture/pre-confirm", "preConfirm", { ...planner, planFingerprint: "b".repeat(64) }],
-      ["/count-capture/freeze", "freeze", seal],
-      ["/count-capture/complete", "complete", { ...seal, runId: captureRunId, collection }],
-    ] as const;
-    for (const [path, method, body] of steps) {
-      const response = await post(root, path, body);
-      expect(response.status).toBe(200);
-      expect(response.headers.get("cache-control")).toBe("no-store");
-      if (method === "quoteReadback" || method === "finalNotice")
-        expect(capture[method]).toHaveBeenCalledExactlyOnceWith(
-          expect.objectContaining({ request: expect.any(Request) }),
-        );
-      else
-        expect(capture[method]).toHaveBeenCalledExactlyOnceWith(
-          expect.objectContaining({ request: expect.any(Request) }),
-          body,
-        );
-    }
-    for (const path of ["/confirm", "/batch-1/cancel", "/batch-1/resume", "/batch-1/retry-unit"]) {
-      const response = await post(root, path, {});
-      expect(response.status).toBe(409);
-      await expect(response.json()).resolves.toEqual({ error: { code: "capture-stopped" } });
-    }
-    for (const [path, , body] of steps) {
-      const response = await post(root, path, { ...body, runId: "untrusted" });
-      expect(response.status).toBe(409);
-    }
-    for (const [path] of steps.filter(([path]) => path.startsWith("/count-capture/")))
-      expect((await post(root, path, {}, {})).status).toBe(404);
-  });
-
-  const refusals: Record<string, Readonly<{ headers?: Record<string, string>; body: unknown }>> = {
-    "a malformed marker": { headers: { "x-catalog-count-capture": "true" }, body: baselineBody },
-    "an absent capture composition": { body: baselineBody },
-    "an open body": { body: { ...baselineBody, runId: "client-supplied" } },
-    "a handler refusal": { body: baselineBody },
-  };
-  it.each(Object.keys(refusals))("refuses %s with one support-safe 409", async (name) => {
-    const { headers, body } = refusals[name]!;
-    const capture = lifecycle();
-    if (name === "a handler refusal") capture.baseline.mockRejectedValueOnce(new CountCaptureStopped());
-    const root = captureApp(name === "an absent capture composition" ? null : capture);
-    const response = await post(root, "/count-capture/baseline", body, headers);
-    expect(response.status).toBe(409);
-    expect(response.headers.get("cache-control")).toBe("no-store");
-    await expect(response.json()).resolves.toEqual({ error: { code: "capture-stopped" } });
-    if (name !== "a handler refusal") expect(capture.baseline).not.toHaveBeenCalled();
-  });
-
-  it("mirrors the count access guard before any handler runs", async () => {
-    const capture = lifecycle();
-    expect((await post(captureApp(capture, null), "/count-capture/usage", {})).status).toBe(401);
-    expect((await post(captureApp(capture, countActor("seller")), "/count-capture/usage", {})).status).toBe(403);
-    const foreign = await post(
-      captureApp(capture),
-      "/count-capture/usage",
-      {},
-      {
-        "x-catalog-count-capture": "1",
-        origin: "https://foreign.invalid",
-      },
-    );
-    expect(foreign.status).toBe(403);
-    expect(foreign.headers.get("cache-control")).toBe("no-store");
-    expect(capture.usage).not.toHaveBeenCalled();
-  });
-});

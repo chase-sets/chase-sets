@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+chase-sets-agent-documents-api = { path = "../../../../../../infrastructure/platform-runtime/native-agent-documents" }
 chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-discovery-account-detail = { path = "../../../../support/market-support/account-detail-backend" }
 chase-sets-discovery-category-list = { path = "../../../categories/read-model/category-list-backend" }
@@ -32,6 +33,7 @@ serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 tracing = "0.1"
+url = "2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt", "sync", "test-util"] }

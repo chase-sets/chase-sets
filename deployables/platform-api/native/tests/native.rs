@@ -239,6 +239,7 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "STRIPE_CONNECT_WEBHOOK_SECRET" => Some("whsec_fixture".into()),
         "STRIPE_WEBHOOK_SECRET" => Some("whsec_fixture".into()),
         "PLATFORM_INTERNAL_AUTH_SECRET" => Some("something".into()),
+        "DEPLOYMENT_ENVIRONMENT" => Some("test".into()),
         "VOYAGE_API_KEY" => Some("fixture-voyage-key".into()),
         "CHASE_SETS_TRUST_FORWARDED_HEADERS" => Some("true".into()),
         "CHASE_SETS_CHECKOUT_CLOSED" => Some("false".into()),
@@ -293,11 +294,13 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
         names,
         [
             "agent-authorizations",
+            "agent-commerce",
             "agent-documents",
             "agent-tools",
             "auth",
             "catalog",
             "catalog-promotions",
+            "catalog-providers",
             "channels",
             "checkout",
             "collections",
@@ -383,7 +386,7 @@ fn a_context_that_sells_is_told_whether_checkout_is_open() {
         assert!(setting.is_some_and(|setting| setting.is_needed), "{name}");
         sellers.push(name);
     }
-    assert_eq!(sellers, ["checkout", "ordering"]);
+    assert_eq!(sellers, ["checkout", "ordering", "payments"]);
 }
 
 /// They are the only routes outside `/api`, and need nothing of a database that does not answer.

@@ -75,11 +75,20 @@ function literalUrl(node, bindings = new Map(), seen = new Set()) {
   return null;
 }
 
+// The structure check reads each file for three rules in turn.
+let lastParsed;
+function parse(file) {
+  if (lastParsed?.file !== file) {
+    lastParsed = { file, ast: ts.createSourceFile(file.path, file.source, ts.ScriptTarget.Latest, true) };
+  }
+  return lastParsed.ast;
+}
+
 export function enumerateMarketplaceAttemptCallers(sources, listing = false, reviewReport = false) {
   const activeMethods = reviewReport ? reviewReportMethods : listing ? listingMethods : methods;
   const callers = [];
   for (const file of sources) {
-    const ast = ts.createSourceFile(file.path, file.source, ts.ScriptTarget.Latest, true);
+    const ast = parse(file);
     const imports = ast.statements.filter(ts.isImportDeclaration).map((node) => node.moduleSpecifier.text);
     const isTest = imports.some((name) => /^(vitest|node:test|@playwright\/test)$/.test(name));
     const policy = imports.some((name) => /offer-policy.*runtime/.test(name));

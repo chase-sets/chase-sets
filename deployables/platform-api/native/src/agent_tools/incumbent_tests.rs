@@ -3,6 +3,8 @@
 //! say is not here: `services.json` is written from the TypeScript catalog.
 
 const MCP: &str = include_str!("../../../../../infrastructure/platform-runtime/mcp.ts");
+const GUARDRAILS: &str =
+    include_str!("../../../../../infrastructure/platform-runtime/agent-guardrails.ts");
 const CONTRACTS: &str =
     include_str!("../../../../../infrastructure/platform-runtime/mcp-contracts.ts");
 const PROTOCOL: &str =
@@ -11,15 +13,28 @@ const UCP: &str = include_str!("../../../../../infrastructure/platform-runtime/u
 const AUTHORITY: &str = include_str!(
     "../../../../../bounded-contexts/identity/features/memberships/api/operator-authority.ts"
 );
+const LIMITER: &str =
+    include_str!("../../../../../infrastructure/platform-runtime/mcp-tool-call-limiter.ts");
+const LOG: &str = include_str!("../../../../../infrastructure/platform-runtime/mcp-audit-log.ts");
+const WIDGETS: &str =
+    include_str!("../../../../../infrastructure/platform-runtime/mcp-widget-resources.ts");
+const TELEMETRY: &str = include_str!("../../../../../infrastructure/observability/index.ts");
 const MAIN: &str = include_str!("../../../src/main.ts");
+const CONFIG: &str = include_str!("../../../src/config.ts");
 const APP: &str = include_str!("../../../src/app.ts");
+const ACTORS: &str = include_str!("../../../../../contracts/auth-context/index.ts");
 
-/// From the one place where a source says `from` to where it next says `to`.
+/// From the one place where a source says `from` to where it next says `to`, or to its end.
 fn part(source: &str, from: &str, to: &str) -> String {
     let source = source.replace('\r', "");
     assert_eq!(source.matches(from).count(), 1, "{from}");
     let (_, rest) = source.split_once(from).unwrap();
-    let length = rest.find(to).unwrap_or_else(|| panic!("no end of {from}"));
+    let end = if to.is_empty() {
+        Some(rest.len())
+    } else {
+        rest.find(to)
+    };
+    let length = end.unwrap_or_else(|| panic!("no end of {from}"));
     format!("{from}{}", &rest[..length])
 }
 
@@ -70,13 +85,184 @@ fn the_typescript_is_the_one_this_follows() {
             0xf634_1da5_81f2_a0da,
         ),
         (function(MCP, "mcpServerDiscovery("), 0xccf8_c951_ac8c_fda0),
+        (function(MCP, "createMcpRoutes("), 0xa060_e75c_5759_eec0),
+        (
+            function(MCP, "readMcpStringArgument("),
+            0xf03a_4213_6a33_cf4b,
+        ),
+        (
+            function(MCP, "mcpToolSuccessResult("),
+            0xd0c6_a5d8_bb1d_5254,
+        ),
+        (function(MCP, "mcpToolErrorResult("), 0x4324_bd05_85ae_3196),
+        (function(MCP, "normalizeArguments("), 0xabc0_0b57_0541_0867),
+        (function(MCP, "typeName("), 0x6e3e_5e23_51cd_b0c5),
+        (
+            function(MCP, "validatePrimitiveType("),
+            0x22bd_7e4d_d12d_910e,
+        ),
+        (
+            function(MCP, "validateSchemaProperty("),
+            0xde62_d1b8_61a1_e827,
+        ),
+        (
+            function(MCP, "validateObjectProperties("),
+            0x6a20_809d_1671_3add,
+        ),
+        (
+            function(MCP, "validateToolArguments("),
+            0x1630_6960_e540_3fb7,
+        ),
+        (
+            function(MCP, "formatToolArgumentValidationDiagnostic("),
+            0xb87c_6d07_48b2_ef1a,
+        ),
+        (
+            function(MCP, "validateToolAccountOwnership("),
+            0x157d_43b4_edec_2ea8,
+        ),
+        (
+            function(MCP, "validateResourceAccountOwnership("),
+            0x3dd2_b70b_7504_1759,
+        ),
+        (
+            function(MCP, "protectedToolRequiresAuthentication("),
+            0xa4a8_f4fb_3bf3_08b6,
+        ),
+        (
+            function(MCP, "protectedResourceRequiresAuthentication("),
+            0x0fa2_f572_1011_e6e6,
+        ),
+        (
+            function(MCP, "mcpProtectedResourceChallenge("),
+            0x5502_91ea_6e87_86ac,
+        ),
+        (
+            function(MCP, "mcpProtectedResourceMetadataUrl("),
+            0xe59f_1875_0c5d_c8ed,
+        ),
+        (
+            function(MCP, "mcpProtectedInvocationAuthenticationRequiredResponse("),
+            0x90a4_8d3c_9c3d_6e7a,
+        ),
+        (
+            part(MCP, "const MCP_OPERATOR_CAPABILITY_UNAVAILABLE", ";\n"),
+            0xbae9_7b6e_bcde_6d58,
+        ),
+        (
+            function(CONTRACTS, "missingOAuthScopesForAuthorization("),
+            0x0987_68b9_101d_ca52,
+        ),
+        (
+            function(ACTORS, "agentOAuthScopesForPermission("),
+            0xc261_3f02_b529_c6b0,
+        ),
+        (
+            function(ACTORS, "agentOAuthScopesForPermissions("),
+            0x054f_a79c_e40c_95bd,
+        ),
+        (
+            function(ACTORS, "missingAgentOAuthScopesForPermissions("),
+            0xcfc9_c072_e4f6_aef5,
+        ),
+        (function(MCP, "decodeUriSegment("), 0x1c20_ac6d_db3e_669e),
+        (function(MCP, "matchResourceUri("), 0x4afc_edee_51d6_1da5),
+        (function(MCP, "mcpAuditActor("), 0xca69_4eb9_b3f5_f070),
+        (function(MCP, "mcpToolLimitKind("), 0xec3f_3962_ace3_4190),
+        (
+            function(MCP, "acquireMcpToolCallLease("),
+            0x6d84_d09b_8000_8b7e,
+        ),
+        (function(MCP, "callTool("), 0xe176_18de_1580_7057),
+        (
+            function(MCP, "readMcpTypedIdArgument<"),
+            0x81b4_3243_48fc_d1f6,
+        ),
+        (
+            function(MCP, "readOptionalMcpTypedIdArgument<"),
+            0xbcd9_81c6_21b0_631d,
+        ),
+        (
+            function(MCP, "ensureMcpActorAccount("),
+            0xe753_d0ce_a434_7c2a,
+        ),
+        (
+            part(MCP, "const CANONICAL_OWNER_UUID_V4", ";\n"),
+            0xad90_b4c0_dbc9_e275,
+        ),
+        (
+            function(MCP, "normalizeConfirmation("),
+            0xb90a_f84d_fac4_f5c8,
+        ),
+        (
+            function(MCP, "idempotencyKeyRefusal("),
+            0x94f8_6974_ef17_aab5,
+        ),
+        (
+            function(MCP, "enforceMcpAgentGrantRateLimit("),
+            0x447a_384b_e959_6e60,
+        ),
         (
             part(
-                MCP,
-                "export function createMcpRoutes(",
-                "      case \"tools/call\": {",
+                GUARDRAILS,
+                "export const DEFAULT_AGENT_GRANT_RATE_LIMIT_RULE",
+                ";\n",
             ),
-            0x7ffc_9573_ba99_6f30,
+            0x1969_6422_e1d7_4895,
+        ),
+        (
+            function(GUARDRAILS, "agentGrantIdFromActor("),
+            0xbf71_2c3f_ccc0_41bb,
+        ),
+        (
+            function(GUARDRAILS, "createAgentGrantRateLimiter("),
+            0xec22_509e_d735_b96a,
+        ),
+        (
+            function(GUARDRAILS, "agentGrantRateLimitKey("),
+            0x10f3_4fd9_e072_b8d6,
+        ),
+        (
+            part(CONFIG, "    agentGrantRateLimit: {", "\n    },\n"),
+            0x51e6_f9ec_994c_4e72,
+        ),
+        (function(MCP, "describeMcpFailure("), 0x9bb5_3c56_7f1f_c0f2),
+        (function(MCP, "readResource("), 0xdc7d_872a_50ba_f69c),
+        (
+            function(CONTRACTS, "authorizeMcpToolInvocation("),
+            0x48d3_30b6_957d_514f,
+        ),
+        (
+            part(LIMITER, "export const MCP_PRINCIPAL_BUSY_REASON", ""),
+            0xf709_76de_5b7d_b867,
+        ),
+        (
+            part(LOG, "    record: async (", "\n    listForGrant:"),
+            0xab77_331e_082e_2c45,
+        ),
+        (
+            part(WIDGETS, "const originMarker", ""),
+            0xf87f_1473_6bc2_e529,
+        ),
+        (
+            function(TELEMETRY, "recordMcpAuditRecord("),
+            0x9347_53b1_7537_378e,
+        ),
+        (
+            function(TELEMETRY, "normalizeReason("),
+            0xa908_6796_9e2e_b9f4,
+        ),
+        (
+            function(TELEMETRY, "boundedMetricLabel("),
+            0x52df_9c09_27c4_b53c,
+        ),
+        (
+            part(
+                MAIN,
+                "  const mcpAudit = (",
+                "\n  const realtimeStreamLimiter",
+            ),
+            0x8810_7201_3acc_2752,
         ),
         (
             function(CONTRACTS, "getMcpCapabilityAvailability("),

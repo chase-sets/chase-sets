@@ -8,7 +8,7 @@ mod permissions;
 mod session;
 
 pub use credentials::Credentials;
-pub use permissions::of_role;
+pub use permissions::{of_role, scopes_for};
 
 use chase_sets_event_store::{Pool, Session, StoreError, Type, column, read_recorded, read_stream};
 use permissions::User;
@@ -80,8 +80,17 @@ pub struct Actor {
     pub agent_grant_id: Option<String>,
     /// When their Session's start was stored. None for who has no Session, or one that says it twice.
     pub signed_in_at: Option<String>,
-    /// What that grant allows, as its row says it.
-    pub agent_scopes: Option<Vec<String>>,
+    /// What that grant allows.
+    pub agent_reach: Option<Reach>,
+}
+
+/// How far an agent's grant reaches.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Reach {
+    /// Of the scopes there are, those the grant has, in order.
+    pub scopes: Vec<&'static str>,
+    /// `rolePermissions`: what the member the agent acts for holds, whether the scopes cover it or not.
+    pub role_permissions: Vec<&'static str>,
 }
 
 impl Actor {
@@ -354,11 +363,10 @@ impl Actors {
             provenance: Provenance::LinkedPlatform,
             tenant_id: TENANT.to_owned(),
             permissions: permissions::of_agent(&grant.scopes, &membership.role, user.as_ref()),
-            agent_scopes: Some(
-                permissions::granted(&grant.scopes)
-                    .map(str::to_owned)
-                    .collect(),
-            ),
+            agent_reach: Some(Reach {
+                scopes: permissions::scopes(&grant.scopes),
+                role_permissions: permissions::of_member(&membership.role, user.as_ref()),
+            }),
             user_id: grant.user_id.clone(),
             account_id: grant.account_id.clone(),
             membership_id: membership.id,
@@ -449,7 +457,7 @@ async fn member(db: &mut Session, token: &str, of: Of) -> Result<Option<Found>, 
         role_key: membership.role,
         agent_grant_id: None,
         signed_in_at: live.signed_in_at,
-        agent_scopes: None,
+        agent_reach: None,
     };
     Ok(Some(Found {
         actor,
@@ -517,7 +525,7 @@ async fn checkout_guest(db: &mut Session, token: &str) -> Result<Option<Found>, 
         withheld: Vec::new(),
         agent_grant_id: None,
         signed_in_at: None,
-        agent_scopes: None,
+        agent_reach: None,
     };
     Ok(Some(Found {
         actor,

@@ -162,6 +162,8 @@ export type PlatformWorkerConfig = Readonly<{
    * `small` a second one that has little to do and shares no database with the first.
    */
   nativeTurns: "one" | "small";
+  /** Whether that schedule also runs the native jobs. */
+  nativeJobSchedule: "off" | "native";
   /** Whether the native host sends its own log lines to this worker's collector. */
   nativeTelemetry: "off" | "native";
   /**
@@ -415,7 +417,8 @@ export function loadConfig(): PlatformWorkerConfig {
     deploymentEnvironment,
     taxProviderBackedQuotesRequired: getBooleanEnv("TAX_PROVIDER_BACKED_QUOTES_REQUIRED", false),
     ...databaseConfig,
-    pool: loadPoolConfig(),
+    // One for each slot of the runner groups at their defaults.
+    pool: loadPoolConfig(11),
     catalogAssetStorage,
     supportEvidenceStorage: loadSupportEvidenceStorageConfig(port, productionLike, catalogAssetStorage),
     // The same trusted release tuple and environment scope S-A2's administration authority uses.
@@ -575,6 +578,7 @@ export function loadConfig(): PlatformWorkerConfig {
     nativeIdleCheck,
     nativeScheduler,
     nativeTurns: loadNativeTurns(process.env.WORKER_NATIVE_TURNS, nativeScheduler),
+    nativeJobSchedule: loadNativeJobSchedule(process.env.WORKER_NATIVE_JOB_SCHEDULE, nativeScheduler),
     nativeTelemetry: loadNativeTelemetryMode(process.env.WORKER_NATIVE_TELEMETRY, discoveryCategoryHost),
     discoveryCategoryHostUrls: loadDiscoveryCategoryHostUrls(process.env),
     ...optionalDiscoveryLocalHost(loadDiscoveryLocalHost(process.env, deploymentEnvironment)),
@@ -969,6 +973,15 @@ export function loadNativeTurns(value: string | undefined, scheduler: "off" | "n
     throw new Error("WORKER_NATIVE_TURNS must be one or small.");
   }
   return scheduler === "native" ? turns : "one";
+}
+
+/** The host runs its jobs by itself only beside its groups' schedule. Without that this has no effect either. */
+export function loadNativeJobSchedule(value: string | undefined, scheduler: "off" | "native"): "off" | "native" {
+  const mode = value?.trim() || "off";
+  if (mode !== "off" && mode !== "native") {
+    throw new Error("WORKER_NATIVE_JOB_SCHEDULE must be off or native.");
+  }
+  return scheduler === "native" ? mode : "off";
 }
 
 /** Whether the category host's process says for itself what it does, so it needs that host. */
