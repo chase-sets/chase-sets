@@ -1725,9 +1725,41 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
         promoted_catalog_item_id: catalogItemId,
       });
       // The proof of what was recorded still holds.
-      await expect(
-        services.sourceObservations.promoteObservation({ observationId: "obs_moved_new", context }),
-      ).resolves.toMatchObject({ catalogItemId });
+      const again = await services.sourceObservations.reapplyObservations({
+        observationIds: ["obs_moved_new"],
+        context,
+        reapplyProfileMode: "current-active-profile",
+      });
+      expect(again.outcomes).toMatchObject([{ status: "reapplied", catalogItemId }]);
+    });
+
+    it("keeps an operator's edit when only the provider's date moved after a worker stopped", async () => {
+      const said = await record("obs_redated", "245");
+      const stopping = runtimeWith({ afterItem: () => Promise.reject(new Error("worker stopped")) });
+      await expect(stopping.promoteObservation({ observationId: "obs_redated", context })).rejects.toThrow(
+        "worker stopped",
+      );
+      const catalogItemId = sourceObservationTargetId("obs_redated");
+      await services.items.commandHandler({
+        streamId: `catalog.item-${catalogItemId}`,
+        command: { type: "SetCatalogItemTags", tags: ["operator-choice"] },
+        context,
+      });
+      const edited = await readItem(catalogItemId);
+      await services.sourceObservations.commandHandler({
+        streamId: "catalog.source-observation-obs_redated",
+        command: { type: "RecordSourceObservation", ...said, sourceUpdatedAt: "2026-11-01T00:00:00.000Z" },
+        context,
+      });
+      await project();
+
+      await services.sourceObservations.promoteObservation({ observationId: "obs_redated", context });
+      await project();
+      expect((await readItem(catalogItemId)).history).toEqual(edited.history);
+      expect(await observation("obs_redated")).toMatchObject({
+        status: "promoted",
+        promoted_catalog_item_id: catalogItemId,
+      });
     });
 
     it("keeps the plan of a reapplied record with the revision it was made from", async () => {

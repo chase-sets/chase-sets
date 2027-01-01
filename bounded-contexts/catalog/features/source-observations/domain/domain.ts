@@ -1219,18 +1219,25 @@ function requirePromotable(state: SourceObservationState): void {
   );
 }
 
+/** A record that an import repeats with only a newer provider date is still the same revision. */
+export function isSameSourceObservationRevision(
+  left: SourceObservationRevision,
+  right: SourceObservationRevision,
+): boolean {
+  return (
+    left.sourceRecordHash === right.sourceRecordHash &&
+    left.sourceProfileKey === right.sourceProfileKey &&
+    left.sourceProfileVersion === right.sourceProfileVersion &&
+    left.sourceMappingFingerprint === right.sourceMappingFingerprint
+  );
+}
+
 /**
  * A plan is proven later against the revision it was recorded after, so one of an earlier revision would block the
  * record for good, and what the import recorded since would never be applied.
  */
 function requireAppliedRevision(state: SourceObservationState, applied: SourceObservationRevision | undefined): void {
-  if (
-    applied &&
-    (applied.sourceRecordHash !== state.sourceRecordHash ||
-      applied.sourceProfileKey !== state.sourceProfileKey ||
-      applied.sourceProfileVersion !== state.sourceProfileVersion ||
-      applied.sourceMappingFingerprint !== state.sourceMappingFingerprint)
-  ) {
+  if (applied && !isSameSourceObservationRevision(applied, state)) {
     throw createEventStoreError(
       "concurrency_conflict",
       "An import changed this source observation while it was being applied. Apply it again.",

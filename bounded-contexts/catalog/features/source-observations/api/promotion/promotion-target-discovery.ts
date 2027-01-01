@@ -13,6 +13,7 @@ import {
   evolveSourceObservation,
   evolveSourceObservationWithoutSourcePayload,
   initialSourceObservationState,
+  isSameSourceObservationRevision,
   SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
   sourceObservationLinkExternalKey,
   type SourceObservationEvent,
@@ -210,40 +211,50 @@ export function locatedPromotionSourceTargets(
 }
 
 /**
- * Whether a plan of an earlier revision of this record created the Item in full. That promotion stopped before it
- * marked the record, so what the record says now is a refresh of the Item and can never complete the older plan.
+ * Whether the Item was created in full by a plan that was bound before this record changed. That promotion stopped
+ * before it marked the record, so what the record says now is a refresh of the Item and can never complete that plan.
  */
 export function createdByEarlierRevision(
   evidence: PromotionTargetDiscovery,
   observationId: string,
   targetId: string,
 ): boolean {
-  const revised = (evidence.histories.get(`${sourceStreamPrefix}${observationId}`) ?? [])
-    .filter((event) => sourceRevisionEventTypes.includes(event.eventType))
-    .at(-1);
+  const source = evidence.sources.get(observationId);
   const item = (evidence.histories.get(`catalog.item-${targetId}`) ?? []).map(({ eventType, payload }) => ({
     eventType,
     payload,
   }));
-  if (!revised || item.length === 0) return false;
-  return [...evidence.keys.values()].some((key) => {
-    // Later attempts bind an older execution again, so only the events before the revision tell what it was made from.
-    return (evidence.histories.get(promotionTargetBindingStream(key)) ?? []).some((event) => {
-      if (
-        event.eventType !== "catalog.promotion-target.bound" ||
-        compareGlobalPosition(event.globalPosition, revised.globalPosition) > 0
-      )
-        return false;
+  if (!source || item.length === 0) return false;
+  const recordedAt = new Map(
+    evidence.histories
+      .get(`${sourceStreamPrefix}${observationId}`)
+      ?.map((event) => [event.streamVersion, event.globalPosition]),
+  );
+  const changedSince = (bound: StoredEvent) => {
+    const later = source.revisionVersions.findIndex(
+      (version) => compareGlobalPosition(recordedAt.get(version)!, bound.globalPosition) > 0,
+    );
+    const planned = source.revisions[later - 1];
+    return (
+      planned !== undefined &&
+      source.revisions.slice(later).some((revision) => !isSameSourceObservationRevision(planned, revision))
+    );
+  };
+  // Later attempts bind an older execution again, so each of a key's events may be the one that first made it.
+  return [...evidence.keys.values()].some((key) =>
+    (evidence.histories.get(promotionTargetBindingStream(key)) ?? []).some((event) => {
+      if (event.eventType !== "catalog.promotion-target.bound") return false;
       const { targetId: bound, execution } = promotionTargetBindingSchema.parse(event.payload);
       const created = execution?.batches.flat() ?? [];
       return (
         bound === targetId &&
         execution?.baselineVersion === 0 &&
         created.length > 0 &&
-        isDeepStrictEqual(item.slice(0, created.length), created)
+        isDeepStrictEqual(item.slice(0, created.length), created) &&
+        changedSince(event)
       );
-    });
-  });
+    }),
+  );
 }
 
 function referencePair({ providerKey, externalKey }: Readonly<{ providerKey: string; externalKey: string }>) {
@@ -614,16 +625,11 @@ export function foldPromotionTargetSource(id: string, history: readonly StoredEv
   return { state, revisions, revisionVersions };
 }
 
-/** The events that change what a record says. A `refreshed` one repeats it. */
-const sourceRevisionEventTypes: readonly string[] = [
+const sourceRecordEventTypes: readonly string[] = [
   "catalog.source-observation.recorded",
   "catalog.source-observation.changed",
+  "catalog.source-observation.refreshed",
 ] satisfies readonly SourceObservationEvent["type"][];
-
-const sourceRecordEventTypes: readonly string[] = [
-  ...sourceRevisionEventTypes,
-  "catalog.source-observation.refreshed" satisfies SourceObservationEvent["type"],
-];
 
 /** The provider payload that the revision completed at `revisionVersion` was recorded with. */
 export async function readPromotionTargetSourcePayload(

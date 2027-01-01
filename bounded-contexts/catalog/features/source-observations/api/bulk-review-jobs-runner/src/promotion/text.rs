@@ -104,7 +104,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-target-discovery.ts",
-            0x3c67_ce49_7113_ace5
+            0x5644_c54f_1f46_26c1
         ),
         whole!(
             "promotion/",
