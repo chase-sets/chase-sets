@@ -334,12 +334,13 @@ describe("Platform Deploy's live host steps", () => {
   it("waits before it smokes, on every deploy, and ignores neither result", () => {
     const names = steps.map(({ name }) => name);
     expect(names.indexOf("Wait for staging ingress URLs")).toBeLessThan(names.indexOf("Smoke check"));
-    for (const checked of [
-      step("Wait for staging ingress URLs"),
-      step("Smoke check"),
-      step("Smoke check", "deploy-production"),
+    // Only a staging deploy can be turned off, when its release has left main.
+    for (const [checked, condition] of [
+      [step("Wait for staging ingress URLs"), "env.SHOULD_DEPLOY != 'false'"],
+      [step("Smoke check"), "env.SHOULD_DEPLOY != 'false'"],
+      [step("Smoke check", "deploy-production"), undefined],
     ]) {
-      expect(checked.if, checked.name).toBe("env.SHOULD_DEPLOY != 'false'");
+      expect(checked.if, checked.name).toBe(condition);
       expect(checked, checked.name).not.toHaveProperty("continue-on-error");
     }
   });

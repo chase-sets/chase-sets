@@ -238,8 +238,8 @@ describe("the production rollback target steps", () => {
     expect(check).toBe(position("Create production database restore point") - 1);
     expect(position("Capture production rollback target")).toBe(position("Terraform apply") - 1);
     // A retry's marker may still need the repair that the capture step makes first.
-    expect(checkStep.if).toBe("env.SHOULD_DEPLOY != 'false' && env.PRODUCTION_MARKER_RETRY_ATTEMPT == 'false'");
-    expect(captureStep.if).toBe("env.SHOULD_DEPLOY != 'false'");
+    expect(checkStep.if).toBe("env.PRODUCTION_MARKER_RETRY_ATTEMPT == 'false'");
+    expect(captureStep.if).toBeUndefined();
     expect(Object.keys(checkStep.env)).toEqual(["DIGITALOCEAN_ACCESS_TOKEN"]);
     for (const { env } of [checkStep, captureStep]) {
       expect({ ...workflow.env, ...job.env, ...env }).toMatchObject(

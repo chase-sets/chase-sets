@@ -43,11 +43,8 @@ type CatalogItemRow = Readonly<{
 
 type ResolvedMeasureRow = Readonly<{
   product_id: string;
-  catalog_item_id: string;
   selected_options: unknown;
   measure_snapshot: unknown;
-  missing_reason: string | null;
-  updated_at: string;
 }>;
 
 function parseJson(value: unknown) {
@@ -89,32 +86,16 @@ function createMeasureDb(item: CatalogItemRow) {
         };
       }
 
-      if (sql.includes("DELETE FROM catalog_resolved_product_measures")) {
-        for (const [productId, row] of [...resolved.entries()]) {
-          if (row.catalog_item_id === params?.[0]) {
-            resolved.delete(productId);
-          }
+      if (sql.includes("INSERT INTO catalog_item_product_measures")) {
+        resolved.clear();
+        for (const measure of parseJson(params?.[1]) as ProductMeasureSnapshot[]) {
+          resolved.set(measure.productId, {
+            product_id: measure.productId,
+            selected_options: measure.selectedOptions,
+            measure_snapshot: measure,
+          });
         }
         return { rows: [] as T[] };
-      }
-
-      if (sql.includes("INSERT INTO catalog_resolved_product_measures")) {
-        const row: ResolvedMeasureRow = {
-          product_id: String(params?.[0] ?? ""),
-          catalog_item_id: String(params?.[1] ?? ""),
-          selected_options: parseJson(params?.[2]),
-          measure_snapshot: parseJson(params?.[3]),
-          missing_reason: typeof params?.[4] === "string" ? String(params[4]) : null,
-          updated_at: "2026-05-21T00:00:00.000Z",
-        };
-        resolved.set(row.product_id, row);
-        return { rows: [] as T[] };
-      }
-
-      if (sql.includes("FROM catalog_resolved_product_measures")) {
-        return {
-          rows: [...resolved.values()].sort((left, right) => left.product_id.localeCompare(right.product_id)) as T[],
-        };
       }
 
       return { rows: [] as T[] };
@@ -539,7 +520,6 @@ describe("product measure runtime", () => {
     const omitted = resolved.get("cat_1::form:raw|finish:-");
     expect(omitted?.selected_options).toEqual([{ dimensionId: "form", optionId: "raw" }]);
     expect(omitted?.measure_snapshot).toMatchObject({ productId: "cat_1::form:raw|finish:-", unitWeightOunces: 0.064 });
-    expect(omitted?.missing_reason).toBeNull();
     expect(resolved.get("cat_1::form:raw|finish:foil")?.selected_options).toEqual([
       { dimensionId: "form", optionId: "raw" },
       { dimensionId: "finish", optionId: "foil" },
@@ -568,63 +548,6 @@ describe("product measure runtime", () => {
 
     expect([...resolved.keys()]).toEqual(["cat_1::form:raw|finish:-"]);
   });
-  it("runs direct repair replacement in one database transaction when supported", async () => {
-    const { db, resolved } = createMeasureDb({
-      catalog_item_id: "cat_1",
-      blueprint_id: "bp_card",
-      category_ids: ["cat_pokemon"],
-      canonical_dimension_order: ["form"],
-      dimension_rules: [
-        {
-          dimensionId: "form",
-          required: true,
-          allowedOptions: [{ optionId: "raw" }],
-        },
-      ],
-    });
-    const transactionStatements: string[] = [];
-    const transactionalDb = {
-      ...db,
-      connect: vi.fn(async () => ({
-        query: vi.fn(async (sql: string, params?: readonly unknown[]) => {
-          transactionStatements.push(sql);
-          return db.query(sql, params);
-        }),
-        release: vi.fn(),
-      })),
-    };
-    const { eventStore } = createEventStore();
-    const services = createProductMeasureRuntime({
-      db: transactionalDb,
-      eventStore,
-      checkpointStore: createCheckpointStore(),
-    });
-
-    await saveTestProfile(db, {
-      profileId: "p_raw",
-      key: "pokemon-raw",
-      name: "Pokemon raw single",
-      matchCategoryIds: ["cat_pokemon"],
-      matchSelectedOptions: [{ dimensionId: "form", optionId: "raw" }],
-      precedence: 100,
-      unitLengthInches: 3.5,
-      unitWidthInches: 2.5,
-      unitHeightInches: 0.012,
-      unitWeightOunces: 0.064,
-      physicalFlags: ["bendable"],
-      stackBehavior: "stackable-thickness",
-      confidence: "measured",
-    });
-
-    await services.resolveCatalogItemMeasures("cat_1");
-
-    expect(transactionStatements[0]).toBe("BEGIN");
-    expect(transactionStatements).toContain("COMMIT");
-    expect(transactionStatements.join("\n")).toContain("DELETE FROM catalog_resolved_product_measures");
-    expect(transactionStatements.join("\n")).toContain("INSERT INTO catalog_resolved_product_measures");
-    expect(resolved.get("cat_1::form:raw")).toBeDefined();
-  });
-
   it("measures an imported sealed product by the form it records, and one of unknown size not at all", async () => {
     const { blueprints, categories, fields } = catalogSeedIds;
     const measured = async (

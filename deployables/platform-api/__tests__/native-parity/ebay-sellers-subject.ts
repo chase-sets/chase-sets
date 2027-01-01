@@ -4,9 +4,11 @@ import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { Subject } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
+import { briefly, sellerTokens } from "./ebay-grants";
 import { places, seedListedSlabs } from "./ebay-listed-slabs-seed";
 import { seedNewListings } from "./ebay-new-listings-seed";
-import { briefly, ebayPorts, ebaySettings, sellerTokens } from "./ebay-notices";
+import { seedSetups } from "./ebay-setups-seed";
+import { ebayPorts, ebaySettings } from "./ebay-notices";
 import { composeTypeScriptApi } from "./hosts";
 
 type Kind = Readonly<{
@@ -43,9 +45,29 @@ const kinds = {
   slabs: {},
   /** The one whose photos at eBay go into drafts here. */
   pictured: {},
+  /** The one whose listings at eBay are matched to what is here. */
+  matched: {},
+  /** Those whose sellers choose what they list with, for the first time and again. */
+  beginning: { then: [], setup: 0 },
+  located: { then: [], setup: 0 },
+  choosing: {},
+  dying: {},
 } as const satisfies Readonly<Record<string, Kind>>;
 export type ConnectionName = keyof typeof kinds;
 export const connectionNames = Object.keys(kinds) as readonly ConnectionName[];
+/** Those whose seller can be asked about at eBay. */
+export const readable: readonly ConnectionName[] = [
+  "open",
+  "busy",
+  "read-only",
+  "stopped",
+  "shop",
+  "slabs",
+  "pictured",
+  "matched",
+  "choosing",
+  "dying",
+];
 
 /** Their ids, which the seed has given them by the time a case asks. */
 const ids = new Map<string, string>();
@@ -299,14 +321,33 @@ export const ebaySellers: Subject = {
         channel_order_attention, channels_ebay_new_listings, channels_ebay_listing_checks, channels_ebay_setup_cycles,
         channels_connection_publication_settings, channels_inventory_item_facts, channels_inventory_hold_facts,
         channels_inventory_allocation_facts, channels_seller_availability_facts, channels_catalog_item_category_facts,
-        channels_catalog_category_facts, channels_external_product_reference_facts, platform_policy_documents`,
+        channels_catalog_category_facts, channels_external_product_reference_facts, platform_policy_documents,
+        channels_ebay_closed_accounts, channels_ebay_account_deletion_leases`,
       // A row that is locked needs the right to change it.
+      "INSERT, UPDATE ON channels_ebay_listing_checks",
+      "SELECT, INSERT, UPDATE ON channels_ebay_listing_census_reservations",
       `UPDATE ON event_store_streams, channels_ebay_seller_bindings, channels_ebay_oauth_attempts,
         channels_ebay_order_lines, channels_ebay_order_reads, channels_ebay_sale_links, channels_ebay_label_runs,
         channel_order_attention, channels_ebay_new_listings`,
       "SELECT, INSERT, UPDATE ON channels_ebay_stock_runs",
       "SELECT, INSERT, UPDATE, DELETE ON channels_ebay_listing_stock, channels_ebay_listing_photos",
       "INSERT ON channels_ebay_label_runs, channel_order_attention, channels_ebay_new_listings",
+      // Who signs in, and what they let us do.
+      "INSERT ON channels_ebay_oauth_attempts, channels_ebay_seller_bindings, channels_ebay_credential_refresh_outcomes",
+      "INSERT, UPDATE ON channels_connection_credentials",
+      "INSERT, DELETE ON channels_ebay_credential_refresh",
+      // What a seller chooses, and what follows from it.
+      "INSERT, UPDATE ON channels_ebay_seller_setup",
+      "UPDATE ON channels_ebay_setup_cycles",
+      "INSERT ON event_store_streams, event_store_events",
+      "USAGE ON SEQUENCE event_store_events_global_position_seq",
+      "SELECT, INSERT, UPDATE ON channel_connection_health, channel_connection_attention",
+      "SELECT, INSERT ON channel_health_observations",
+      "SELECT ON platform_policy_document_history",
+      "UPDATE ON platform_policy_documents",
+      // The grants that end before a connection changes.
+      "SELECT, INSERT ON event_configuration_store_identity, event_configuration_guard_history",
+      "SELECT, INSERT, UPDATE ON event_configuration_journal_heads",
       `SELECT ON event_projection_blocked_streams, event_projection_poison_events, event_projection_recovery_markers,
         event_subscription_applications, event_subscription_checkpoints`,
     ],
@@ -321,8 +362,9 @@ export const ebaySellers: Subject = {
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
     marketplace: [
-      `SELECT ON marketplace_listing_pages, platform_policy_documents, event_store_events,
-        event_configuration_store_identity`,
+      "SELECT ON marketplace_listing_pages, platform_policy_documents, event_store_events",
+      "SELECT, INSERT ON event_configuration_store_identity, event_configuration_guard_history",
+      "SELECT, INSERT, UPDATE ON event_configuration_journal_heads",
       "SELECT, INSERT, UPDATE ON event_store_streams",
       "SELECT, UPDATE ON event_request_terminals",
       "INSERT ON event_store_events",
@@ -379,6 +421,7 @@ export const ebaySellers: Subject = {
         shop("pictured", accounts.owner),
         accounts.stranger,
       );
+      await seedSetups(db, pools.inventory!, shop("choosing", accounts.owner));
       const { callers, tokens } = await seedCallers(pools.auth!, pools.identity!);
       return { callers, secrets: [...tokens, ...states.values(), ...Object.values(sellerTokens)] };
     } finally {

@@ -7,6 +7,7 @@
 //! | `POST /appearance` | choose a theme for this browser on this host |
 //! | `POST /` | join the waitlist (reads the visitor's address, so it is private), then the welcome page |
 //! | `GET /welcome`, `POST /welcome` | a signup's welcome page and its wave-placement answers (private, `noindex`) |
+//! | `GET /unsubscribe`, `POST /unsubscribe` | the link in a waitlist email: a button, and what it did, or that the link does not work (private, `noindex`) |
 //! | `GET /terms`, `/privacy`, `/founders`, `/seller-agreement`, `/payments-terms`, `/agent-terms`, `/authenticity-terms` | a policy document |
 //! | `GET /help`, `/help/{category}`, `/help/{category}/{slug}`, `/sales-fees`, `/press` | the help center and its articles |
 //! | `GET /compare/tcgplayer`, `/compare/ebay` | a comparison with the fee calculator (with a script the calculator's GET answers with its section) |
@@ -140,6 +141,14 @@ pub mod url {
         pub struct Welcome {
             #[route(query)]
             pub arrival: crate::welcome::Arrival,
+        }
+
+        /// The link in a waitlist email. Its POST is also a mail program's own unsubscribe button.
+        #[derive(Clone, Debug, Default)]
+        #[route("/unsubscribe", get = crate::unsubscribe::page, post = crate::unsubscribe::set)]
+        pub struct Unsubscribe {
+            #[route(query)]
+            pub link: crate::unsubscribe::Link,
         }
 
         /// public-web's old addresses for three articles, moved for good.

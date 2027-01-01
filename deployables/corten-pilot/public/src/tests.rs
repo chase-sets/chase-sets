@@ -128,6 +128,9 @@ static SIGNUPS: Mutex<Vec<(serde_json::Value, Option<String>)>> = Mutex::new(Vec
 /// What the stand-in's cohort-quality saves received: each body and the address it was sent for.
 static COHORTS: Mutex<Vec<(serde_json::Value, Option<String>)>> = Mutex::new(Vec::new());
 
+/// What the stand-in was asked about waitlist emails: each body and the address it was sent for.
+static CHOICES: Mutex<Vec<(serde_json::Value, Option<String>)>> = Mutex::new(Vec::new());
+
 /// Public Presence: live fee terms (card 3.25% + $0.30, bank 0%), two titled promo messages and an
 /// untitled one, a counter of 1200, and a waitlist that refuses `refused@`, limits `limited@`
 /// and fails `down@`, knows `again@` already and answers `before@` without a key; `wls_01`'s referral summary (12th of 40, one of three referrals) and
@@ -160,6 +163,18 @@ fn presence(path: &str, headers: &HeaderMap, body: &[u8]) -> Response {
             let client = headers.get("x-forwarded-for").map(|v| v.to_str().unwrap().to_owned());
             COHORTS.lock().unwrap().push((serde_json::from_slice(body).unwrap(), client));
             Json(json!({ "id": "wls_01", "version": 2, "status": "saved" })).into_response()
+        }
+        "/api/public-presence/waitlist/emails" => {
+            let choice: serde_json::Value = serde_json::from_slice(body).unwrap();
+            let client = headers.get("x-forwarded-for").map(|v| v.to_str().unwrap().to_owned());
+            let status = match choice["key"].as_str().unwrap() {
+                "down" => StatusCode::INTERNAL_SERVER_ERROR,
+                "limited" => StatusCode::TOO_MANY_REQUESTS,
+                "nobody" | "k-1 cut" => StatusCode::NOT_FOUND,
+                _ => StatusCode::OK,
+            };
+            CHOICES.lock().unwrap().push((choice, client));
+            (status, Json(json!({ "status": "off" }))).into_response()
         }
         "/api/public-presence/waitlist" => {
             let signup: serde_json::Value = serde_json::from_slice(body).unwrap();
@@ -1377,6 +1392,94 @@ async fn a_wave_answer_saves_one_field_with_a_script_and_every_answered_field_wi
     assert!(page.contains("That didn&#39;t save."), "{page}");
     let (status, _, _) = site.post("/welcome?signup=nope", "field=all", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_unsubscribe_page_stops_emails_only_when_its_button_is_pressed() {
+    let site = Site::new(true, "https://chasesets.com").await;
+    let taken = || std::mem::take(&mut *CHOICES.lock().unwrap());
+    let (ask, off, on) = ("Stop waitlist emails?</h1>", "Waitlist emails are off</h1>", "Waitlist emails are on</h1>");
+    let stop = r#"<form method="post" action="/unsubscribe?key=k-1">"#;
+    let resume = r#"<form method="post" action="/unsubscribe?key=k-1&amp;again=1">"#;
+
+    // Opening the link, as a mail scanner does, asks and changes nothing.
+    let (status, headers, page) = site.get("/unsubscribe?key=k-1", None).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(cache(&headers), "private, no-cache");
+    assert!(page.contains("<title>Waitlist emails | Chase Sets</title>"), "{page}");
+    assert!(page.contains(r#"<meta name="robots" content="noindex, nofollow""#), "{page}");
+    assert!(page.contains(r#"<meta name="referrer" content="strict-origin""#), "{page}");
+    assert!(page.contains(ask) && page.contains(stop) && !page.contains(resume), "{page}");
+    // Nor does the address of the button that asks again, which choosing a theme comes back to.
+    let (status, _, page) = site.get("/unsubscribe?key=k-1&again=1", None).await;
+    assert!(status == StatusCode::OK && page.contains(ask) && page.contains(stop), "{page}");
+    assert_eq!(taken(), []);
+
+    // The button stops them, as often as it is pressed, and the page offers them again.
+    let visitor = Some(("203.0.113.9", "203.0.113.9"));
+    for _ in 0..2 {
+        let (status, _, page) = site.post("/unsubscribe?key=k-1", "", visitor).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert!(page.contains(off) && page.contains(resume) && !page.contains(stop), "{page}");
+    }
+    let sent = (json!({ "key": "k-1", "wanted": false }), Some("203.0.113.9".to_owned()));
+    assert_eq!(taken(), [sent.clone(), sent]);
+    let (status, _, page) = site.post("/unsubscribe?key=k-1&again=1", "", visitor).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(on) && page.contains(stop) && !page.contains(resume), "{page}");
+    assert_eq!(taken()[0].0, json!({ "key": "k-1", "wanted": true }));
+
+    // A mail program presses it from nowhere, with a form of its own in either of two kinds.
+    for (kind, body) in [
+        ("application/x-www-form-urlencoded", "List-Unsubscribe=One-Click"),
+        (
+            "multipart/form-data; boundary=b",
+            "--b\r\nContent-Disposition: form-data; name=\"List-Unsubscribe\"\r\n\r\nOne-Click\r\n--b--\r\n",
+        ),
+    ] {
+        let req = Request::post("/unsubscribe?key=k-1").header(header::HOST, "localhost:7797");
+        let req = req.header(header::CONTENT_TYPE, kind).body(Body::from(body)).unwrap();
+        let res = site.router.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "{kind}");
+        assert_eq!(taken()[0].0, json!({ "key": "k-1", "wanted": false }), "{kind}");
+    }
+
+    // What failed can be tried again.
+    for (key, wanted) in [("down", StatusCode::BAD_GATEWAY), ("limited", StatusCode::TOO_MANY_REQUESTS)] {
+        for (more, button) in [("", "Stop waitlist emails</button>"), ("&again=1", "Send them again</button>")] {
+            let (status, _, page) = site.post(&format!("/unsubscribe?key={key}{more}"), "", None).await;
+            assert_eq!(status, wanted, "{page}");
+            assert!(page.contains(r#"role="alert""#) && page.contains(button), "{page}");
+            assert!(!page.contains(off) && !page.contains(on), "{page}");
+        }
+    }
+    taken();
+
+    // A link nobody has, one that was cut off and one without a key are all answered alike, with no button.
+    let main = |page: &str| {
+        let (from, to) = (page.find("<main").unwrap(), page.find("</main>").unwrap());
+        page[from..to].to_owned()
+    };
+    let (status, _, refused) = site.post("/unsubscribe?key=nobody", "", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    let refused = main(&refused);
+    assert!(refused.contains("This link doesn&#39;t work</h1>"), "{refused}");
+    assert!(refused.contains("Use the unsubscribe link in your latest email from us."), "{refused}");
+    assert!(refused.contains(r#"href="/contact""#) && !refused.contains("<form"), "{refused}");
+    for path in ["/unsubscribe?key=nobody&again=1", "/unsubscribe?key=k-1%20cut"] {
+        let (status, _, page) = site.post(path, "", None).await;
+        assert_eq!((status, main(&page)), (StatusCode::NOT_FOUND, refused.clone()), "{path}");
+    }
+    assert_eq!(taken().len(), 3);
+    for path in ["/unsubscribe", "/unsubscribe?key=", "/unsubscribe?key=%20"] {
+        for (status, _, page) in [site.get(path, None).await, site.post(path, "", None).await] {
+            assert_eq!((status, main(&page)), (StatusCode::NOT_FOUND, refused.clone()), "{path}");
+        }
+    }
+    assert_eq!(taken(), []);
+    // Opening one says nothing of it, as no key is looked up.
+    let (status, _, page) = site.get("/unsubscribe?key=nobody", None).await;
+    assert!(status == StatusCode::OK && page.contains(ask), "{page}");
 }
 
 #[tokio::test]
