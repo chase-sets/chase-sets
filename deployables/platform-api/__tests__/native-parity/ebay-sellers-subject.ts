@@ -1,4 +1,5 @@
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { module as channelsModule } from "@chase-sets/channels";
+import type { EventStoreContext, JsonObject } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { Subject } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
@@ -82,12 +83,12 @@ async function settle(db: PgTransactionalPool, name: string, kind: Kind) {
   const { account = "owner", then = ["activated"], setup = 1, credential } = kind;
   const [connectionId, accountId] = [ids.get(name)!, accounts[account]];
   const store = createPostgresEventStore({ pool: db });
-  const append = (streamId: string, expectedVersion: number | "no_stream", eventType: string, payload: object) =>
+  const append = (streamId: string, expectedVersion: number | "no_stream", eventType: string, payload: JsonObject) =>
     store.appendToStream({
       streamId,
       expectedVersion,
       context: contextOf(accountId),
-      events: [{ eventType, payload: payload as Record<string, unknown> }],
+      events: [{ eventType, payload }],
     });
   const { rows } = await db.query<{ row_id: string }>(
     "SELECT row_id FROM channels_connection_credentials WHERE connection_id = $1",
@@ -305,15 +306,15 @@ export const ebaySellers: Subject = {
     );
     try {
       const db = pools.channels!;
-      const { ebayConnection } = runtime.services.channels;
+      const { ebayConnection } = runtime.services.channels as ReturnType<typeof channelsModule.createServices>;
       const begin = async (account: string, lists: boolean) => {
-        const { authorizationUrl } = await ebayConnection.start(account, lists);
+        const { authorizationUrl } = await ebayConnection!.start(account, lists);
         return new URL(authorizationUrl).searchParams.get("state")!;
       };
       for (const [name, kind] of Object.entries<Kind>(kinds)) {
         const account = accounts[kind.account ?? "owner"];
         const state = await begin(account, !kind.reads);
-        const { connectionId } = await ebayConnection.callback(account, state, name, contextOf(account));
+        const { connectionId } = await ebayConnection!.callback(account, state, name, contextOf(account));
         ids.set(name, connectionId);
         await settle(db, name, kind);
       }
