@@ -638,8 +638,8 @@ export const doksWorkerNativeSchedulerEnv = [{ name: "WORKER_NATIVE_SCHEDULER", 
 // That schedule may pass a group with little to do beside a long pass over other databases. The two open no more
 // sessions than the widest group does alone, so the connection envelope stays.
 export const doksWorkerNativeTurnsEnv = [{ name: "WORKER_NATIVE_TURNS", value: "small" }];
-// The host also runs the jobs listed for it: it reads which are due and takes their leases and admissions. Staging only.
-export const doksStagingWorkerNativeJobScheduleEnv = [{ name: "WORKER_NATIVE_JOB_SCHEDULE", value: "native" }];
+// The host also runs the jobs listed for it: it reads which are due and takes their leases and admissions.
+export const doksWorkerNativeJobScheduleEnv = [{ name: "WORKER_NATIVE_JOB_SCHEDULE", value: "native" }];
 // The host sends its own log lines and metrics to the worker's collector. Staging only.
 export const doksStagingWorkerNativeTelemetryEnv = [{ name: "WORKER_NATIVE_TELEMETRY", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
@@ -652,7 +652,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
   ...doksWorkerNativeIdleCheckEnv,
   ...doksWorkerNativeSchedulerEnv,
   ...doksWorkerNativeTurnsEnv,
-  ...doksStagingWorkerNativeJobScheduleEnv,
+  ...doksWorkerNativeJobScheduleEnv,
   ...doksStagingWorkerNativeTelemetryEnv,
 ];
 
@@ -1202,6 +1202,7 @@ export function buildPlatformHelmValues(options = {}) {
             ...doksWorkerNativeIdleCheckEnv,
             ...doksWorkerNativeSchedulerEnv,
             ...doksWorkerNativeTurnsEnv,
+            ...doksWorkerNativeJobScheduleEnv,
           ]
         : []),
     ];
