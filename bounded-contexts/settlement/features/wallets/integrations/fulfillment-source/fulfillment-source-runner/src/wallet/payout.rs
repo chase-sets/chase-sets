@@ -229,8 +229,21 @@ mod tests {
         };
         assert_eq!((*sent, *fee), (POSTED, POSTED));
         assert_eq!(
-            first.to_string(),
-            r#"{"accountId":"acc_1","ledgerEntryId":"led_payout_pyo_1","kind":"payout","direction":"debit","amount":"9.72","currencyCode":"usd","fundsStatus":"available","orderId":null,"paymentId":null,"payoutId":"pyo_1","description":"The payout","postedAt":"2027-01-02T03:04:05.006Z"}"#
+            *first,
+            serde_json::json!({
+                "accountId": "acc_1",
+                "ledgerEntryId": "led_payout_pyo_1",
+                "kind": "payout",
+                "direction": "debit",
+                "amount": "9.72",
+                "currencyCode": "usd",
+                "fundsStatus": "available",
+                "orderId": null,
+                "paymentId": null,
+                "payoutId": "pyo_1",
+                "description": "The payout",
+                "postedAt": "2027-01-02T03:04:05.006Z",
+            })
         );
         assert_eq!(second["payoutId"], "pyo_1");
         assert_eq!(second["amount"], "0.28");

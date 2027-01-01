@@ -808,7 +808,7 @@ impl Requester<'_> {
 
     /// Puts on record that Stripe moved the money to the seller's account.
     async fn transferred(&self, order: &Order, transfer: &str) -> Result<Snapshot, Trouble> {
-        self.made(order, transfer).await?;
+        self.took_effect(order, transfer).await?;
         let at = now();
         let named = |payout: &Payout| payout.referenced(Some(transfer), None, None, &at);
         let shown = self.books.change(&order.payout.id, named).await?;
@@ -825,7 +825,7 @@ impl Requester<'_> {
         last: &mut Snapshot,
     ) -> Result<(), Trouble> {
         let (reference, status) = (&*made.reference, &*made.status);
-        self.made(order, reference).await?;
+        self.took_effect(order, reference).await?;
         let (books, id) = (&self.books, &order.payout.id);
         let at = now();
         let named =
@@ -838,7 +838,7 @@ impl Requester<'_> {
         Ok(())
     }
 
-    async fn made(&self, order: &Order, reference: &str) -> Result<(), Trouble> {
+    async fn took_effect(&self, order: &Order, reference: &str) -> Result<(), Trouble> {
         let mut db = self.books.db.session().await?;
         db.begin().await?;
         succeeded(&mut db, order, reference).await?;
