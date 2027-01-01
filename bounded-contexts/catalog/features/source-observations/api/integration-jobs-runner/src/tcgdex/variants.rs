@@ -230,6 +230,8 @@ const JAPANESE_RARITIES: [Rarities; 16] = [
 ];
 const ACE_SPEC: &str = "ACE SPEC Rare";
 
+/// TCGdex's mark for the 1st Edition.
+const FIRST_EDITION: &str = "firstEdition";
 /// Versions TCGdex names only in the detailed list, by the words it uses there.
 const DETAILED: [&str; 4] = [
     "shadowless",
@@ -560,6 +562,14 @@ fn stamps(detail: &Value) -> Vec<&Value> {
     }
 }
 
+/// `isFirstEditionStamp`: TCGdex writes the stamp in several ways. One that says more is another stamp.
+fn is_first_edition(stamp: &str) -> bool {
+    let stamp = js::trim(stamp);
+    ["1st-edition", "1st edition"]
+        .iter()
+        .any(|of| stamp.eq_ignore_ascii_case(of))
+}
+
 fn is_logo_reverse(detail: &Value) -> bool {
     matches!(stamps(detail)[..], [stamp] if stamp == "set-logo")
 }
@@ -597,7 +607,7 @@ pub fn printed(profile: &Value, card: &Value) -> Vec<Variant> {
     let known: HashSet<String> = marked.iter().map(|name| rules.key(name)).collect();
     let versions = rules.versions(card);
     let ordinary = versions.iter().filter(|of| of.rank == Rank::Ordinary);
-    let ordinary = ordinary.filter(|of| is_detailed(&of.source));
+    let ordinary = ordinary.filter(|of| is_by_detail(&of.source));
     let mut detailed = rules.distinct(ordinary.map(|of| of.source.clone()).collect());
     detailed.retain(|name| !known.contains(&rules.key(name)));
 
@@ -645,6 +655,12 @@ fn has_only_balls(card: &Value, versions: &[Version<'_>]) -> bool {
 /// `detailedOnly`: whether nothing recorded for the whole card is about it.
 pub fn is_detailed(source: &str) -> bool {
     DETAILED.contains(&source)
+}
+
+/// `isVariantByDetail`: whether a version on the detailed list makes its variant without a mark for it.
+/// TCGdex leaves the mark of the 1st Edition out for most Japanese sets that have one.
+fn is_by_detail(source: &str) -> bool {
+    source == FIRST_EDITION || is_detailed(source)
 }
 
 impl<'a> Rules<'a> {
@@ -755,14 +771,14 @@ impl<'a> Rules<'a> {
             .filter(|stamp| !stamp.is_empty())
             .collect();
         let is_plain = stamps.is_empty();
-        let (source, rank) = if stamps == ["1st-edition"] {
+        let (source, rank) = if matches!(stamps[..], [stamp] if is_first_edition(stamp)) {
             let is_ordinary = FIRST_EDITIONS.contains(&subtype) && foil.is_empty();
             let rank = if is_ordinary {
                 Rank::Ordinary
             } else {
                 Rank::Special
             };
-            ("firstEdition", rank)
+            (FIRST_EDITION, rank)
         } else if is_plain && DETAILED[..2].contains(&subtype) {
             (subtype, Rank::Ordinary)
         } else if is_plain
@@ -799,7 +815,8 @@ impl<'a> Rules<'a> {
             .map(|detail| {
                 let finish = self.key(&plain(&detail["type"]).unwrap_or_default());
                 let is_own_reverse = finish == reverse && is_logo_reverse(detail);
-                let is_stamped = stamps(detail).iter().any(|stamp| **stamp != "1st-edition");
+                let is_other = |stamp: &&Value| !stamp.as_str().is_some_and(is_first_edition);
+                let is_stamped = stamps(detail).iter().any(is_other);
                 (finish, !is_own_reverse && is_stamped)
             })
             .collect();
@@ -824,7 +841,8 @@ impl<'a> Rules<'a> {
     pub fn keys_beside(self, marks: &Value) -> Vec<String> {
         let marks = marks.as_object().into_iter().flatten();
         let marked = marks.filter(|(_, mark)| **mark == true);
-        let names = marked.map(|(name, _)| name.as_str()).chain(DETAILED);
+        let names = marked.map(|(name, _)| name.as_str());
+        let names = names.chain([FIRST_EDITION]).chain(DETAILED);
         let mut known = HashSet::new();
         let keys = names.map(|name| self.key(name));
         keys.filter(|key| known.insert(key.clone())).collect()

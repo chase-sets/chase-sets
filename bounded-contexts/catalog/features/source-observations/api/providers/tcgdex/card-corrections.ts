@@ -575,7 +575,7 @@ export function specialCopyFinishes(
     .map((detail) => ({ detail, finish: variantKeyOf(String(detail.type ?? "")) }));
   const isSpecialCopy = ({ detail, finish }: (typeof versions)[number]) =>
     !(finish === variantKeyOf("reverse") && isLogoReverseFoil(detail)) &&
-    [detail.stamp ?? []].flat().some((stamp) => stamp !== "1st-edition");
+    [detail.stamp ?? []].flat().some((stamp) => !isFirstEditionStamp(stamp));
   const ordinary = new Set(versions.filter((version) => !isSpecialCopy(version)).map((version) => version.finish));
   if (ordinary.size === 0) return new Set();
   const sold = soldPrintings(card.pricing);
@@ -585,6 +585,11 @@ export function specialCopyFinishes(
       .map(variantKeyOf)
       .filter((finish) => !ordinary.has(finish) && versions.some((version) => version.finish === finish)),
   );
+}
+
+/** TCGdex writes the stamp "1st-edition", "1st edition" and "1st Edition". A stamp that says more is another one. */
+export function isFirstEditionStamp(stamp: unknown): boolean {
+  return typeof stamp === "string" && /^1st[ -]edition$/i.test(stamp.trim());
 }
 
 function isLogoReverseFoil(detail: Readonly<Record<string, unknown>>): boolean {

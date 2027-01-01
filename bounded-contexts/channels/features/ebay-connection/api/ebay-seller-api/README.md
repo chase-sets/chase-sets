@@ -26,9 +26,11 @@ It follows `ebay-connection/api/route.ts` and what that calls, which `src/incumb
 
 1. **Whose it is.** A connection of another account is answered as one that is not there: null where it is shown, and
    nothing changes where an answer is sent.
-2. **An order's answer.** `handled` leaves stock alone and has the listing compared with eBay soon. `record` has a sale
-   that was made during the matching check recorded like any other. An answer to a line that no longer waits for one
-   changes nothing, and the sales are told as they are.
+2. **Orders.** What went wrong with reading them is told while a listing at eBay is linked to one here or ended within
+   30 days, and when a card was added from a listing. In an answer about a line, `handled` leaves stock alone and has
+   the listing compared with eBay soon if it is sold through Chase Sets. `record` has a sale that was made during the
+   matching check recorded like any other. An answer to a line that no longer waits for one changes nothing, and the
+   sales are told as they are.
 3. **Labels.** A list is confirmed by its proof and by the keys of its listings, 1 to 200 of them. Once it is gone the
    answer is `generation-conflict`. Reading the listings and sending the labels are the worker's.
 4. **New listings.** Each listing with a photo is judged by what the worker judges it by before it lists it
