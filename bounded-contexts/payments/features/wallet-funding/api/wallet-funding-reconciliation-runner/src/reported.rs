@@ -48,24 +48,31 @@ pub struct Refund<'a> {
 
 impl Funding {
     /// That a report of the payment `reference` is of this funding. The answer that told its name may have been lost, and
-    /// then the report tells it as well.
+    /// then the report tells it as well. Of a debit that had been given up by then the amount counts again.
     pub fn named(&mut self, reference: &str) -> Result<(), Wrong> {
         rule(self.quote().is_some(), "funding_webhook_target_not_ready")?;
         let Some(own) = self.reference() else {
             let is_name = !js::trim(reference).is_empty();
             rule(is_name, "funding_provider_reference_required")?;
-            return Ok(self.created(reference)?);
+            self.created(reference)?;
+            self.restored = self.is_bank() && self.status() == Some("failed");
+            return Ok(());
         };
         rule(own == reference, "funding_provider_reference_conflict")
     }
 
-    /// `ObserveFunding`: a capture is recorded whatever was seen before it, and nothing after it.
-    pub fn saw(&mut self, seen: Seen, at: &str) -> Result<(), Refused> {
-        let settled = matches!(self.status(), Some("failed" | "cancelled"));
-        if !self.captured() && (!settled || seen == Seen::Captured) {
-            self.went(seen, at)?;
+    /// `ObserveFunding`: a capture is recorded whatever was seen before it, and nothing after it. A debit that failed
+    /// can still be cancelled. `failure` is Stripe's word for why it failed.
+    pub fn saw(&mut self, seen: Seen, failure: Option<&str>, at: &str) -> Result<(), Refused> {
+        let is_cancelled = matches!(seen, Seen::Cancelled | Seen::Expired);
+        let is_open = match self.status() {
+            Some("failed") => is_cancelled && self.is_bank(),
+            status => status != Some("cancelled"),
+        };
+        if !self.captured() && (is_open || seen == Seen::Captured) {
+            self.went(seen, failure, at)?;
         }
-        self.freed = !self.captured() && matches!(seen, Seen::Cancelled | Seen::Expired);
+        self.freed = !self.captured() && is_cancelled;
         Ok(())
     }
 

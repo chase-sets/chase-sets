@@ -2527,6 +2527,8 @@ export async function startDiscoveryCategoryNative(
      * being asked for each pass. It then admits its own passes, under this worker's owner id.
      */
     schedule?: HostSchedule & Readonly<{ pollIntervalMs: number; turns: "one" | "small" }>;
+    /** Called once the host has taken the schedule; what it returns is told how long a group has waited. */
+    trackWait?: () => (waitedMs: number) => void;
     /** What the host sends its own log lines by (see nativeHostTelemetry); without it, it sends none. */
     telemetry?: Readonly<Record<string, string>>;
     /** Whether this worker's own order commands accept the zero-tax quote, for a group whose runner knows only that one. */
@@ -2853,6 +2855,7 @@ export async function startDiscoveryCategoryNative(
           ...scheduler,
           pollIntervalMs: schedule.pollIntervalMs,
           turns: schedule.turns,
+          onLooked: input.trackWait?.(),
           ...scheduleReports(input.logger),
         });
       } else if (input.local) throw new Error("Native schedule attestation refused.");
