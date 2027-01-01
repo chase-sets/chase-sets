@@ -44,7 +44,8 @@ fn untracked(over: Value) -> Value {
 
 /// A letter that can have a message for its buyer.
 fn messaged(over: Value) -> Value {
-    let second = json!({ "version": 2, "publicUrl": PAGE, "shippedMessage": format!("Track: {PAGE}") });
+    let second =
+        json!({ "version": 2, "publicUrl": PAGE, "shippedMessage": format!("Track: {PAGE}") });
     untracked(with(second, over))
 }
 
