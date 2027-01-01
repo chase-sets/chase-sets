@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 /// `sweepVersion`.
 const VERSION: u32 = 1;
 /// `publicationPayloadBudgetBytes`, for its message.
-const BUDGET: usize = 64_512;
+const BUDGET: usize = 1_000_000;
 const ERROR_UNITS: usize = 500;
 
 /// A Product Measure Profile as `listProductMeasureProfiles` returns it.
@@ -175,10 +175,7 @@ pub fn is_settled(item: &Item, newest: &[Fact], profiles: &[Profile]) -> Result<
 /// Why an item could not be published.
 pub fn words(stop: Stop) -> String {
     match stop {
-        Stop::TooLarge(product) => {
-            let of = product.map_or_else(String::new, |id| format!(" for Product {id}"));
-            format!("Product Measure Publication exceeds {BUDGET} bytes{of}.")
-        }
+        Stop::TooLarge => format!("Product Measure Publication exceeds {BUDGET} bytes."),
         Stop::Data | Stop::Poison | Stop::Shape => {
             "Its Blueprint, Options or Product Measure Profiles cannot be read.".into()
         }

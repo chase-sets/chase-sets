@@ -45,6 +45,7 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_catalog_api::CONTEXT,
     &chase_sets_catalog_promotions_api::CONTEXT,
     &chase_sets_catalog_providers_api::CONTEXT,
+    &chase_sets_channels_api::connector::CONTEXT,
     &chase_sets_channels_api::CONTEXT,
     &chase_sets_checkout_api::CONTEXT,
     &chase_sets_collections_api::CONTEXT,
@@ -142,6 +143,7 @@ fn built(config: config::Config, native: Native) -> (App, Option<Streams>) {
         .api(|api| native::shopping::api(api).errors(errors::shape))
         .api(|api| native::assets::api(api).errors(errors::shape))
         .api(|api| native::photos::api(api).errors(errors::shape))
+        .api(|api| native::extension::api(api).errors(errors::shape))
         .api(|api| {
             let slow = native::slow::api(api).errors(errors::shape);
             slow.deadline(native::SLOWLY)

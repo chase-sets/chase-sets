@@ -87,7 +87,7 @@ const REFUSALS: Refusals = Refusals {
 };
 
 /// A read of the seller's own.
-const fn read(path: &'static str, waits: Waits) -> Rule {
+pub const fn read(path: &'static str, waits: Waits) -> Rule {
     Rule {
         method: Method::GET,
         path,
@@ -98,7 +98,7 @@ const fn read(path: &'static str, waits: Waits) -> Rule {
 }
 
 /// A change of the seller's own.
-const fn change(method: Method, path: &'static str) -> Rule {
+pub const fn change(method: Method, path: &'static str) -> Rule {
     Rule {
         method,
         path,
@@ -121,6 +121,25 @@ macro_rules! projections {
         }),+]
     };
 }
+
+/// In the order the TypeScript API runs them, which is how it names those that are behind.
+pub const PROJECTIONS: &[Projection] = projections! {
+    "channel-connection-projection": "channels" "v1";
+    "ebay-seller-setup-reconciliation": "channels" "v1";
+    "platform-policy-document-projection": "channels" "v1";
+    "channel-marketplace-publication-facts": "marketplace" "v1";
+    "channel-catalog-publication-facts": "catalog" "v2";
+    "channel-inventory-publication-facts": "inventory" "v2";
+    "channel-fulfillment-item-facts": "inventory" "v1";
+    "channel-owned-publication-state": "channels" "v1";
+    "tcgplayer-csv-projection": "channels" "v1";
+    "channel-tracking-writeback": "fulfillment" "v1";
+    "channel-listing-desired-state-reaction":
+        "marketplace" "v1", "catalog" "v1", "inventory" "v2", "channels" "v1";
+    "channel-fulfillment-observation-retry": "inventory" "v1", "channels" "v1";
+    "channel-seller-market-evidence-erasure": "identity" "v1";
+    "channel-account-closure": "identity" "v1";
+};
 
 pub static CONTEXT: Context = Context {
     mount: &Mount {
@@ -175,24 +194,7 @@ pub static CONTEXT: Context = Context {
             path: INGEST,
             asked: Some(Asked::Larger(manual::LARGEST)),
         }],
-        // In the order the TypeScript API runs them, which is how it names those that are behind.
-        projections: projections! {
-            "channel-connection-projection": "channels" "v1";
-            "ebay-seller-setup-reconciliation": "channels" "v1";
-            "platform-policy-document-projection": "channels" "v1";
-            "channel-marketplace-publication-facts": "marketplace" "v1";
-            "channel-catalog-publication-facts": "catalog" "v2";
-            "channel-inventory-publication-facts": "inventory" "v2";
-            "channel-fulfillment-item-facts": "inventory" "v1";
-            "channel-owned-publication-state": "channels" "v1";
-            "tcgplayer-csv-projection": "channels" "v1";
-            "channel-tracking-writeback": "fulfillment" "v1";
-            "channel-listing-desired-state-reaction":
-                "marketplace" "v1", "catalog" "v1", "inventory" "v2", "channels" "v1";
-            "channel-fulfillment-observation-retry": "inventory" "v1", "channels" "v1";
-            "channel-seller-market-evidence-erasure": "identity" "v1";
-            "channel-account-closure": "identity" "v1";
-        },
+        projections: PROJECTIONS,
     },
     reads: &[
         AUTH,

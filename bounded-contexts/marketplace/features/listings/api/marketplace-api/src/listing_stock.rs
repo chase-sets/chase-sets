@@ -602,7 +602,7 @@ fn offered(
 }
 
 /// The terms of the units a listing offers, the newest last.
-fn locks(facts: &[Fact]) -> Result<Vec<Value>, Stop> {
+pub fn locks(facts: &[Fact]) -> Result<Vec<Value>, Stop> {
     let said = [listing::CREATED, price::UPDATED, CAPPED];
     let last = facts
         .iter()

@@ -16,6 +16,7 @@ mod priced;
 mod sent;
 
 pub(crate) use asked::Buyer;
+pub(crate) use made::Authentication;
 
 use crate::{
     Row, changes,

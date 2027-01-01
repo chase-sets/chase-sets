@@ -2274,7 +2274,13 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "  app.post(\"/listings/preview\", ",
             "\n  });\n",
-            0xe4a9_9d1c_12d3_403f,
+            0x48a5_1803_38f3_81a4,
+        ),
+        (
+            ROUTES,
+            "function previewedListingId(",
+            "\n}\n",
+            0x3347_2744_2fb7_d7ec,
         ),
         (
             ROUTES,
@@ -2310,7 +2316,13 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    previewListingTerms: async (",
             "\n    createAnonymousListingDraftIntent,",
-            0xef90_f888_1e4b_6e63,
+            0xdbe7_e953_82c1_0acc,
+        ),
+        (
+            FEE_QUOTES,
+            "export function previewListingUnits(",
+            "\n}\n",
+            0xf8af_8fc4_89e1_3c54,
         ),
         (
             FEE_QUOTES,
