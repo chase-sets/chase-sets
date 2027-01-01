@@ -35,7 +35,7 @@ WHERE profile_id IN (
     migrationId: "20270102_catalog_resolved_product_measures_dropped",
     description:
       "Drop the table with one row per product: catalog_item_product_measures holds the same measures in one row per Catalog Item.",
-    statements: ["DROP TABLE IF EXISTS catalog_resolved_product_measures;"],
+    statements: ["SET LOCAL lock_timeout = '5s';", "DROP TABLE IF EXISTS catalog_resolved_product_measures;"],
   },
 ];
 
