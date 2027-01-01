@@ -195,7 +195,7 @@ function startRefusal(error: unknown) {
     console.error("A payment could not be started at the provider:", loggableProviderFailure(error));
     return {
       code: "validation_failed",
-      message: "The payment provider couldn't start this payment. Try again in a moment.",
+      message: t("payments.features.payments.api.route.payment.not.started"),
     };
   }
   if (
