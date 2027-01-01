@@ -1,7 +1,7 @@
 //! The routes themselves: who may call each, and the handler behind it.
 
 use crate::{
-    CATALOG, NAME, batches, confirm, ledger, overview, queue,
+    CATALOG, NAME, batches, confirm, ledger, overview, queue, scopes,
     scrydex::Scrydex,
     units,
     usage::Account,
@@ -12,7 +12,9 @@ use chase_sets_api_mounts::{
     Relayed, Rule, Setting, Waits,
 };
 use chase_sets_catalog_api::{
-    PROJECTIONS, SEND_WINDOW, dates,
+    PROJECTIONS, SEND_WINDOW,
+    creating::CREATE,
+    dates,
     requests::{ATTENTION_QUEUE, Stop, any},
 };
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{Controls, EVIDENCE_SETTINGS};
@@ -31,7 +33,7 @@ const KEY: &str = "SCRYDEX_API_KEY";
 const TEAM: &str = "SCRYDEX_TEAM_ID";
 /// A plain HTTP address on this machine that is asked instead of Scrydex, for a test.
 const STAND_IN: &str = "NATIVE_SCRYDEX_ACCOUNT_BASE_URL";
-const OWN: [&str; 4] = [KEY, TEAM, STAND_IN, SEND_WINDOW];
+const OWN: [&str; 5] = [KEY, TEAM, STAND_IN, SEND_WINDOW, scopes::STAND_IN];
 
 /// Each may be missing, which has a meaning of its own.
 const SETTINGS: [Setting; EVIDENCE_SETTINGS.len() + OWN.len()] = {
@@ -88,6 +90,7 @@ pub static CONTEXT: Context = Context {
             of_an_operator(SOURCE_OPTIONS, Waits::All),
             rule(Method::POST, PREVIEW, "catalog.manage", Waits::None),
             rule(Method::POST, CONFIRM, "catalog.manage", Waits::None),
+            rule(Method::POST, CREATE, "catalog.manage", Waits::None),
         ],
         relayed: &[
             // The Catalog's other context answers it.
@@ -97,11 +100,35 @@ pub static CONTEXT: Context = Context {
     },
     reads: &[CATALOG],
     settings: &SETTINGS,
-    answers: |hosted| Arc::new(Routes(Asking::of(hosted))),
+    answers: |hosted| {
+        Arc::new(Routes {
+            asking: Asking::of(hosted),
+            scopes: scopes::Desk::of(hosted),
+        })
+    },
 };
 
-/// None where the TypeScript API answers.
-struct Routes(Option<Asking>);
+/// Each is none where the TypeScript API answers.
+struct Routes {
+    asking: Option<Asking>,
+    scopes: Option<scopes::Desk>,
+}
+
+/// A setting without what stands around it. None for one that says nothing.
+pub fn set(hosted: &Hosted, name: &str) -> Option<String> {
+    let value = js::trim(hosted.setting(name)?);
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+/// Whether a request to a provider needs a permit, which nothing here asks for.
+pub fn needs_permits(hosted: &Hosted) -> bool {
+    set(hosted, SEND_WINDOW).is_some_and(|value| value != "false")
+}
+
+/// What the settings stop. None where one cannot be read.
+pub fn controls(hosted: &Hosted) -> Option<Controls> {
+    Controls::read(|name| hosted.setting(name).map(str::to_owned)).ok()
+}
 
 /// What a process needs to ask Scrydex for the Catalog.
 pub struct Asking {
@@ -118,11 +145,8 @@ impl Asking {
     /// None without a key and a team, with a setting that cannot be read, where a check may not be kept,
     /// and where a request to a provider needs a permit.
     fn of(hosted: &Hosted) -> Option<Self> {
-        let set = |name: &str| {
-            let value = js::trim(hosted.setting(name)?);
-            (!value.is_empty()).then(|| value.to_owned())
-        };
-        if set(SEND_WINDOW).is_some_and(|value| value != "false") {
+        let set = |name: &str| set(hosted, name);
+        if needs_permits(hosted) {
             return None;
         }
         let environment = set("DEPLOYMENT_ENVIRONMENT").or_else(|| set("NODE_ENV"))?;
@@ -130,7 +154,7 @@ impl Asking {
         let scrydex = Scrydex::new(&set(KEY)?, &set(TEAM)?, set(STAND_IN).as_deref())?;
         let catalog = hosted.database(CATALOG);
         Some(Self {
-            controls: Controls::read(|name| hosted.setting(name).map(str::to_owned)).ok()?,
+            controls: controls(hosted)?,
             since: time::iso(dates::now())?,
             account: Arc::new(Account::new(scrydex, slot, catalog.clone())),
             catalog,
@@ -163,7 +187,14 @@ impl Answers for Routes {
         acting: Option<Acting>,
     ) -> Answering {
         Box::pin(async move {
-            let Some(asking) = &self.0 else {
+            if let (CREATE, Some(desk)) = (rule.path, &self.scopes) {
+                return match scopes::asked(desk, call).await {
+                    Ok(answer) | Err(Stop::Told(answer)) => Ok(answer),
+                    Err(Stop::Failed(failed)) => Err(failed),
+                };
+            }
+            let asking = self.asking.as_ref();
+            let Some(asking) = asking.filter(|_| rule.path != CREATE) else {
                 if rule.method == Method::POST {
                     // Nothing is changed here, and what was sent goes along.
                     changes_only_databases();

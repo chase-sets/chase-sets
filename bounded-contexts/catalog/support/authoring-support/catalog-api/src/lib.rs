@@ -21,6 +21,7 @@ mod components;
 mod contents;
 pub mod counts;
 mod coverage;
+pub mod creating;
 pub mod dates;
 mod dimensions;
 mod discoveries;
