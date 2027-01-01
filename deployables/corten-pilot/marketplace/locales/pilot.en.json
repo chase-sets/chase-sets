@@ -723,7 +723,7 @@
     "missed_unavailable": "eBay didn’t send photo {number}.",
     "fail_not_listed": "This listing isn’t active on eBay any more, so we can’t get its photos.",
     "fail_no_photos": "This listing has no photos that eBay stores.",
-    "fail_no_draft": "This card has no draft listing yet. We keep trying to make it, or you can create the listing from the card’s inventory page. Then bring the photos again.",
+    "fail_no_draft": "This card has no draft listing yet. If none shows up in your listings, create the listing from the card’s inventory page. Then bring the photos again.",
     "fail_access": "We couldn’t use your eBay access. Check your eBay connection, then try again.",
     "fail_incomplete": "We couldn’t get its photos from eBay. Try again.",
     "fail_unreadable": "eBay sent this listing in a way we can’t read. Try again later.",
