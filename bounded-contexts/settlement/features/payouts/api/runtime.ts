@@ -68,8 +68,8 @@ export type PayoutRuntimeDeps = Readonly<{
   closedAccounts?: ClosedAccountsPort;
   /** The Settlement-owned resolver dependency for payout policies; standalone usage retains compiled fallbacks. */
   policies?: Pick<PolicyRuntime, "resolvePolicy">;
-  /** Synthetic domain-control hook used only to prove recovery from a post-net/pre-fee interruption. */
-  payoutPostingFault?: (stage: "after-net-debit") => Promise<void> | void;
+  /** Test hook: runs once a request's payout and debits are committed and before anything is asked of the provider. */
+  afterPayoutCommitted?: () => Promise<void> | void;
 }>;
 
 export type PayoutDestinationFrictionPolicy = Readonly<{
