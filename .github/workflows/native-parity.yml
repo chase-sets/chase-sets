@@ -102,7 +102,7 @@ jobs:
     strategy:
       fail-fast: false
       # Leaves hosted runners for required checks.
-      max-parallel: 6
+      max-parallel: 8
       matrix:
         run: ${{ fromJSON(needs.plan.outputs.runs) }}
     env:
