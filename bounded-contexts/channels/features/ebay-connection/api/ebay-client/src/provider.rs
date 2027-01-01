@@ -412,6 +412,7 @@ pub struct Answered {
     /// What a success says. Null after a `Put`, and for a refusal.
     pub body: Value,
     said: Option<String>,
+    errors: Value,
 }
 
 impl Answered {
@@ -421,11 +422,12 @@ impl Answered {
             ids: Vec::new(),
             body: Value::Null,
             said: None,
+            errors: Value::Null,
         }
     }
 
     /// An answer as `Ebay::send` gives it, which a stand-in for eBay can give too.
-    pub fn read(status: u16, answer: Value) -> Self {
+    pub fn read(status: u16, mut answer: Value) -> Self {
         let mut answered = Self::bare(status);
         let errors = &answer["errors"];
         answered.ids = error_ids(errors);
@@ -433,6 +435,9 @@ impl Answered {
             answered.body = answer;
         } else {
             answered.said = explanation(errors);
+            if let Some(errors) = answer.get_mut("errors") {
+                answered.errors = errors.take();
+            }
         }
         answered
     }
@@ -446,6 +451,12 @@ impl Answered {
     /// what they sell, so they belong in no log and no error.
     pub fn explanation(&self) -> Option<&str> {
         self.said.as_deref()
+    }
+
+    /// All that eBay lists as wrong in a refusal, in its own words. Only the log of refused
+    /// changes to a listing takes them, which keeps them short.
+    pub fn errors(&self) -> &Value {
+        &self.errors
     }
 }
 

@@ -469,6 +469,18 @@ async function kept(side: Side) {
 
 type Probe = (host?: Host) => Promise<string>;
 
+const refusal = /^(\[channels\] eBay(?: refused|'s answer to) [^{]+) (\{.*\})$/u;
+/** What a runtime logged of eBay's refusals, in any order. Only the native lane says that no answer came at all. */
+const refusals = (lines: readonly string[]) =>
+  lines
+    .map((line) => {
+      const [, words, said] = refusal.exec(line) ?? [];
+      if (!words) throw new Error("logged something else");
+      return [words, JSON.parse(said!)] as [string, Record<string, unknown>];
+    })
+    .filter(([, said]) => said.refused || said.status)
+    .sort(([, a], [, b]) => String(a.operationId).localeCompare(String(b.operationId)));
+
 /** The file the managed client trusts under RUNNER_TEMP in CI mode. */
 const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
 
@@ -476,7 +488,7 @@ async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
   passwords: string[],
   ebay: Ebay,
-  work: (probe: Probe, kill: () => void) => Promise<void>,
+  work: (probe: Probe, kill: () => void, logged: () => string[]) => Promise<void>,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "channels-outbound-pass-"));
   try {
@@ -501,6 +513,7 @@ async function withProbe(
         keys: [...keyring.keys].map(([keyId, bytes]) => ({ keyId, keyBase64: bytes.toString("base64") })),
       });
       let running: ChildProcess | undefined;
+      const lines: string[] = [];
       const probe: Probe = async (host = {}) => {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
@@ -511,14 +524,15 @@ async function withProbe(
         });
         running = proc;
         let result = "";
-        let complained = false;
+        let complaints = "";
         proc.stdout.setEncoding("utf8");
         proc.stdout.on("data", (chunk: string) => {
           result += chunk;
           if (result.length > 128) proc.kill();
         });
-        proc.stderr.on("data", () => {
-          complained = true;
+        proc.stderr.setEncoding("utf8");
+        proc.stderr.on("data", (chunk: string) => {
+          complaints += chunk;
         });
         const done = new Promise<boolean>((resolve) => {
           proc.once("error", () => resolve(false));
@@ -543,7 +557,13 @@ async function withProbe(
         if (!(await done)) throw new Error("channels outbound pass runner exited without receipt");
         const receipt: unknown = JSON.parse(result);
         // Counts and fixed codes only: nothing of a seller's or a buyer's.
-        if (complained || typeof receipt !== "string" || !/^(?:[a-z ]+|ran \d+ \d+ \d+)$/u.test(receipt))
+        const said = complaints.split("\n").filter(Boolean);
+        lines.push(...said);
+        if (
+          said.some((line) => !refusal.test(line)) ||
+          typeof receipt !== "string" ||
+          !/^(?:[a-z ]+|ran \d+ \d+ \d+)$/u.test(receipt)
+        )
           throw new Error("invalid runner receipt");
         return receipt;
       };
@@ -551,7 +571,11 @@ async function withProbe(
       await copyFile(cert.caB, fixtureCaPath(dir));
       expect(await probe()).toBe("pass refused");
       await copyFile(cert.caA, fixtureCaPath(dir));
-      await work(probe, () => running?.kill("SIGKILL"));
+      await work(
+        probe,
+        () => running?.kill("SIGKILL"),
+        () => lines.splice(0),
+      );
     } finally {
       await proxy.close();
     }
@@ -961,6 +985,7 @@ it.skipIf(!config)(
           [job],
         );
       const said: string[] = [];
+      const reasons = new Set<string>();
       /** Passes that had nothing to do although the worker is told to run one. */
       const idle: string[] = [];
       const note = (tag: string, ...receipt: string[]) => {
@@ -968,7 +993,9 @@ it.skipIf(!config)(
         console.info(said.at(-1));
       };
 
-      await withProbe(config, passwords, ebay, async (probe, kill) => {
+      const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const warnings = () => warned.mock.calls.splice(0).map((words) => words.join(" "));
+      await withProbe(config, passwords, ebay, async (probe, kill, logged) => {
         // An endpoint it could not trust kept it from asking anything.
         expect(ebay.asked()).toEqual([]);
         // The order of a request's headers says nothing.
@@ -992,16 +1019,21 @@ it.skipIf(!config)(
           const mark = await position(native.channels);
           const waits = (await all(native.channels, outboundWorkWaitingSql)).length > 0;
           const found = ebay.kept();
+          logged();
           const ran = await timed(native, () => happens(native, () => probe(host)));
           // The worker leaves out a pass when nothing waits, so whatever a pass does must have been found.
           const does = !ran.startsWith("ran 0 ");
           expect(waits || !does, tag).toBe(true);
           if (waits && !does) idle.push(tag);
           const asked = ebay.asked();
+          const told = refusals(logged());
           const { offers } = ebay.kept();
           ebay.again(found);
+          warnings();
           const processed = await timed(inc, () => happens(inc, () => incumbent(inc, host)));
           const askedToo = ebay.asked();
+          expect(told, tag).toEqual(refusals(warnings().filter((line) => refusal.test(line))));
+          for (const [words] of told) reasons.add(words);
           note(
             tag,
             ran,
@@ -2010,9 +2042,14 @@ it.skipIf(!config)(
         console.info("x and y: clear-ups that fail");
       });
       expect(said).toEqual(RECEIPTS);
+      expect([...reasons].sort()).toEqual([
+        "[channels] eBay refused a change to a listing",
+        "[channels] eBay's answer to a change of a listing could not be read",
+      ]);
       expect(idle).toEqual(IDLE);
     } finally {
       vi.unstubAllGlobals();
+      vi.restoreAllMocks();
       await ebay.close();
       await closeMultiContextTestPools(pools);
     }
