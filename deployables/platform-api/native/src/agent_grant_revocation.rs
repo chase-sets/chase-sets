@@ -159,7 +159,7 @@ mod tests {
 
     /// Whether it is fine, what it says and what it complains of.
     async fn told(arguments: &[&str], settings: &[(&str, &str)]) -> (bool, String, Vec<String>) {
-        let (said, complaints) = (RefCell::default(), RefCell::default());
+        let (said, complaints) = (RefCell::new(Vec::new()), RefCell::new(Vec::new()));
         let arguments: Vec<String> = arguments.iter().map(|one| (*one).to_owned()).collect();
         let setting = |name: &str| {
             let found = settings.iter().find(|(known, _)| *known == name);
@@ -170,8 +170,11 @@ mod tests {
             |line: String| complaints.borrow_mut().push(line),
         );
         let is_fine = run(&arguments, setting, say, complain).await;
-        let said: Vec<String> = said.into_inner();
-        (is_fine, said.join("\n"), complaints.into_inner())
+        (
+            is_fine,
+            said.into_inner().join("\n"),
+            complaints.into_inner(),
+        )
     }
 
     #[tokio::test]
