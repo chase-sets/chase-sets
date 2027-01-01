@@ -455,9 +455,9 @@ For its changes it also needs:
    `inventory_switch_parts` and `inventory_switch_members`, and `DELETE` on `inventory_switch_runs`.
 5. `UPDATE` on `inventory_import_batches` and `inventory_import_batch_rows`, and `INSERT` and `UPDATE` on
    `inventory_import_account_sku_mappings`. `INSERT` on `inventory_import_batch_job_inputs`,
-   `inventory_import_snapshot_rows`, `inventory_import_batches`, `inventory_import_commit_inputs` and
-   `inventory_import_batch_jobs`, and `SELECT` and `INSERT` on `inventory_import_batch_job_events` and
-   `inventory_import_batch_work_units`.
+   `inventory_import_snapshot_rows`, `inventory_import_batches` and `inventory_import_batch_jobs`, `SELECT`
+   and `INSERT` on `inventory_import_batch_job_events` and `inventory_import_batch_work_units`, and
+   `SELECT`, `INSERT` and `UPDATE` on `inventory_import_commit_inputs`.
 6. In Marketplace's database, `SELECT` on `event_configuration_store_identity`, and `SELECT` and
    `UPDATE` on `event_request_terminals`.
 
