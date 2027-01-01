@@ -2,6 +2,7 @@
 //! (`createEbayDeletionKeyAuthority`).
 
 use crate::{
+    names::Names,
     notice::{self, Text},
     settings::Application,
     signature::{Digest, is_ecdsa, unwrapped},
@@ -13,7 +14,7 @@ use p256::{ecdsa::VerifyingKey, pkcs8::DecodePublicKey};
 use reqwest::{Client, RequestBuilder, StatusCode, header, redirect::Policy};
 use serde_json::Value;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
@@ -24,14 +25,15 @@ use tokio::{
 use zeroize::Zeroizing;
 
 /// The longest one request to eBay may take, its answer included, and the most bytes that may have.
-const LONGEST: Duration = Duration::from_secs(5);
+pub const LONGEST: Duration = Duration::from_secs(5);
 const LARGEST: usize = 64 * 1024;
 /// How many keys are kept, and for how long each is used.
 const KEPT: usize = 128;
 const KEPT_FOR: Duration = Duration::from_secs(60 * 60);
 /// For how long eBay is not asked again for a key it does not have.
 const REFUSED_FOR: Duration = Duration::from_secs(10 * 60);
-/// How often eBay is asked in a minute: for each known key, and for all others together.
+/// How often eBay is asked in a minute: for each known key, and for all others together. As often the names that are
+/// kept are read, until that succeeds.
 const TIMES: u32 = 5;
 const MINUTE: Duration = Duration::from_secs(60);
 /// An access token is not used in its last five minutes.
@@ -108,6 +110,18 @@ struct Key {
     id: String,
     authority: Authority,
     since: Instant,
+    /// Whether this host kept its name since eBay gave it, or is about to.
+    is_named: bool,
+}
+
+/// What is counted for a minute.
+#[derive(Eq, Hash, PartialEq)]
+enum Counted {
+    Known(String),
+    /// All names that are not known, together.
+    Others,
+    /// Reading the names that are kept.
+    Names,
 }
 
 /// What eBay said of its keys, and how often it was asked.
@@ -115,10 +129,14 @@ struct Key {
 struct Book {
     /// The newest last. The name of one that is too old to be used is still known.
     keys: VecDeque<Key>,
+    /// The names that were kept before this host started. They are known as well.
+    earlier: HashSet<String>,
+    /// Whether those were read, for everybody who waits for it. None where nobody does and they were not.
+    reading: Option<Arc<OnceCell<bool>>>,
     /// The names eBay has no key for, and since when. The newest last.
     refused: VecDeque<(String, Instant)>,
-    /// When a minute began and how often eBay was asked in it: for each known name, and under None for all others.
-    minutes: HashMap<Option<String>, (Instant, u32)>,
+    /// When a minute began and how often this was done in it.
+    minutes: HashMap<Counted, (Instant, u32)>,
     /// The keys eBay is being asked for, by their names.
     asking: HashMap<String, watch::Receiver<Told>>,
 }
@@ -140,7 +158,7 @@ impl Book {
         if let Some(key) = key.filter(|key| now - key.since < KEPT_FOR) {
             return Next::Use(key.authority.clone());
         }
-        let is_known = key.is_some();
+        let is_known = key.is_some() || self.earlier.contains(id);
         if let Some(running) = self.asking.get(id) {
             return Next::Wait(running.clone());
         }
@@ -148,14 +166,38 @@ impl Book {
         if refused.any(|(name, since)| name == id && now - *since < REFUSED_FOR) {
             return Next::Stop(Outcome::Refused);
         }
-        self.minutes.retain(|_, (since, _)| now - *since < MINUTE);
-        let name = is_known.then(|| id.to_owned());
-        let (_, times) = self.minutes.entry(name).or_insert((now, 0));
-        if *times >= TIMES {
-            return Next::Stop(Outcome::Limited);
+        let what = match is_known {
+            true => Counted::Known(id.to_owned()),
+            false => Counted::Others,
+        };
+        match self.counts(what, now) {
+            true => Next::Ask { is_known },
+            false => Next::Stop(Outcome::Limited),
         }
-        *times += 1;
-        Next::Ask { is_known }
+    }
+
+    /// Whether this may be done once more in its minute. It is counted then.
+    fn counts(&mut self, what: Counted, now: Instant) -> bool {
+        self.minutes.retain(|_, (since, _)| now - *since < MINUTE);
+        let (_, times) = self.minutes.entry(what).or_insert((now, 0));
+        let is_left = *times < TIMES;
+        *times += u32::from(is_left);
+        is_left
+    }
+
+    /// Where a notice with this key has to wait for the names that are kept, what it waits for.
+    fn reading(&mut self, id: &str, now: Instant) -> Option<Arc<OnceCell<bool>>> {
+        if self.keys.iter().any(|key| key.id == id) {
+            return None;
+        }
+        if self.reading.is_none() && self.counts(Counted::Names, now) {
+            self.reading = Some(Arc::default());
+        }
+        self.reading.clone()
+    }
+
+    fn key(&mut self, id: &str) -> Option<&mut Key> {
+        self.keys.iter_mut().find(|key| key.id == id)
     }
 
     fn keep(&mut self, id: &str, authority: Authority, now: Instant) {
@@ -167,11 +209,13 @@ impl Book {
             id: id.to_owned(),
             authority,
             since: now,
+            is_named: false,
         });
     }
 
     fn refuse(&mut self, id: &str, now: Instant) {
         self.keys.retain(|key| key.id != id);
+        self.earlier.remove(id);
         self.refused.retain(|(name, _)| name != id);
         if self.refused.len() >= KEPT {
             self.refused.pop_front();
@@ -185,6 +229,7 @@ type Token = Arc<Zeroizing<String>>;
 pub struct Keys {
     client: Client,
     application: Application,
+    names: Option<Names>,
     token: Mutex<Option<(Token, Instant)>>,
     /// The one request for a token there is at a time. All that wait for it are told the same.
     minting: Mutex<Arc<OnceCell<Result<Token, Fault>>>>,
@@ -198,7 +243,7 @@ fn locked<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Keys {
     /// # Panics
     /// Where no HTTPS client can be made, which does not depend on what this is given.
-    pub fn new(application: Application) -> Self {
+    pub fn new(application: Application, names: Option<Names>) -> Self {
         let client = Client::builder()
             .no_proxy()
             .redirect(Policy::none())
@@ -207,6 +252,7 @@ impl Keys {
         Self {
             client: client.expect("an HTTPS client with the roots it is built with"),
             application,
+            names,
             token: Mutex::default(),
             minting: Mutex::default(),
             book: Mutex::default(),
@@ -217,6 +263,7 @@ impl Keys {
     ///
     /// What has begun goes on without the one who asked, so that its answer is kept for the next.
     pub async fn of(self: &Arc<Self>, id: &str, asked: &mut Asked) -> Option<Authority> {
+        self.read_names(id).await;
         let (running, is_own) = {
             let mut book = locked(&self.book);
             match book.next(id, Instant::now()) {
@@ -234,6 +281,54 @@ impl Keys {
             *asked = by_it;
         }
         authority
+    }
+
+    /// Learns what was known before this host started, once. Where that cannot be read, the host knows no name, as at
+    /// its very first start.
+    async fn read_names(&self, id: &str) {
+        let Some(names) = &self.names else {
+            return;
+        };
+        let Some(reading) = locked(&self.book).reading(id, Instant::now()) else {
+            return;
+        };
+        let read = async {
+            let names = names.read().await;
+            let is_read = names.is_some();
+            locked(&self.book)
+                .earlier
+                .extend(names.into_iter().flatten());
+            is_read
+        };
+        if !*reading.get_or_init(|| read).await {
+            // Whoever comes now reads anew.
+            let mut book = locked(&self.book);
+            if book
+                .reading
+                .as_ref()
+                .is_some_and(|it| Arc::ptr_eq(it, &reading))
+            {
+                book.reading = None;
+            }
+        }
+    }
+
+    /// Keeps the name of a key once a notice it signed is kept, and again each time eBay has given it anew. A notice
+    /// counts without that too.
+    pub async fn keep_name(&self, id: &str) {
+        let Some(names) = &self.names else {
+            return;
+        };
+        match locked(&self.book).key(id) {
+            Some(key) if !key.is_named => key.is_named = true,
+            _ => return,
+        }
+        let mut naming = Naming {
+            book: &self.book,
+            id,
+            is_kept: false,
+        };
+        naming.is_kept = names.keep(id).await;
     }
 
     fn begun(self: &Arc<Self>, book: &mut Book, id: &str, is_known: bool) -> watch::Receiver<Told> {
@@ -307,7 +402,9 @@ impl Keys {
     }
 
     async fn minted(&self) -> Result<Token, Fault> {
-        let Application { id, secret, base } = &self.application;
+        let Application {
+            id, secret, base, ..
+        } = &self.application;
         let pair = Zeroizing::new(format!("{id}:{}", secret.as_str()));
         let request = self
             .client
@@ -324,6 +421,21 @@ impl Keys {
         let until = Instant::now() + Duration::from_secs(lasts.saturating_sub(MARGIN));
         *locked(&self.token) = Some((token.clone(), until));
         Ok(token)
+    }
+}
+
+/// A name that is being kept. Unless that succeeds, the next notice tries again.
+struct Naming<'a> {
+    book: &'a Mutex<Book>,
+    id: &'a str,
+    is_kept: bool,
+}
+
+impl Drop for Naming<'_> {
+    fn drop(&mut self) {
+        if let Some(key) = locked(self.book).key(self.id) {
+            key.is_named = self.is_kept;
+        }
     }
 }
 
@@ -527,9 +639,10 @@ mod tests {
         let application = Application {
             id: "c".into(),
             secret: Zeroizing::new("s".into()),
+            environment: "sandbox",
             base,
         };
-        (Arc::new(Keys::new(application)), tokens, keys)
+        (Arc::new(Keys::new(application, None)), tokens, keys)
     }
 
     #[tokio::test]
@@ -683,6 +796,59 @@ mod tests {
             assert_eq!(next(&mut book, "new", later), "wait");
         }
         assert_eq!(next(&mut book, "newer", later), "ask");
+    }
+
+    #[test]
+    fn a_name_that_was_kept_before_is_known() {
+        let mut book = Book::default();
+        let now = Instant::now();
+        book.earlier = ["a", "b"].map(str::to_owned).into();
+        for number in 0..TIMES {
+            assert_eq!(next(&mut book, &format!("new-{number}"), now), "ask");
+            assert_eq!(next(&mut book, "a", now), "ask again");
+        }
+        for (id, said) in [("new", "limited"), ("a", "limited"), ("b", "ask again")] {
+            assert_eq!(next(&mut book, id, now), said, "{id}");
+        }
+        // eBay no longer has it.
+        book.refuse("b", now);
+        assert_eq!(next(&mut book, "b", now), "refused");
+        assert_eq!(next(&mut book, "b", now + REFUSED_FOR), "ask");
+    }
+
+    #[test]
+    fn the_names_are_read_together_and_not_for_a_key_that_is_here() {
+        let mut book = Book::default();
+        let now = Instant::now();
+        book.keep("a", Authority::Foreign, now);
+        assert!(book.reading("a", now).is_none());
+        let one = book.reading("b", now).unwrap();
+        assert!(Arc::ptr_eq(&one, &book.reading("c", now).unwrap()));
+        for _ in 1..TIMES {
+            book.reading = None;
+            assert!(book.reading("b", now).is_some());
+        }
+        book.reading = None;
+        assert!(book.reading("b", now).is_none());
+        assert!(book.reading("b", now + MINUTE).is_some());
+    }
+
+    #[test]
+    fn a_name_that_was_not_kept_is_tried_again() {
+        let book = Mutex::new(Book::default());
+        locked(&book).keep("a", Authority::Foreign, Instant::now());
+        for is_kept in [false, true] {
+            locked(&book).key("a").unwrap().is_named = true;
+            drop(Naming {
+                book: &book,
+                id: "a",
+                is_kept,
+            });
+            assert_eq!(locked(&book).key("a").unwrap().is_named, is_kept);
+        }
+        // eBay gave it anew.
+        locked(&book).keep("a", Authority::Foreign, Instant::now());
+        assert!(!locked(&book).key("a").unwrap().is_named);
     }
 
     #[test]

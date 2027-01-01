@@ -170,6 +170,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-runner",
+ "chase-sets-marketplace-public-gallery",
  "chase-sets-object-storage",
  "chase-sets-picture-maker",
  "chase-sets-projection-runner",
@@ -200,6 +201,15 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-marketplace-public-gallery"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
  "url",
 ]
 

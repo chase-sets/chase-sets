@@ -20,7 +20,7 @@ The worker refuses to start when its runner group concurrencies add up to more t
 - Worker count: the base `replicas` is `1`. In staging KEDA scales between the bounds in `doksStagingWorkerAutoscaling`, `1` and `2`.
 - `DATABASE_POOL_MAX`: `15` in staging, `11` in production and `10` in previews. In staging and production the slots add up to exactly that, so any further slot needs a higher maximum first.
 - `WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS`: `4` per worker in staging and `1` elsewhere.
-- `WORKER_JOB_MAX_CONCURRENT_RUNNERS`: `3` in staging and production, so that two promotion lanes and an import run side by side, and `1` in previews. The lanes that send listing changes are not in this group; they have one slot of their own, without a setting.
+- `WORKER_JOB_MAX_CONCURRENT_RUNNERS`: `3` in staging and production, so that two promotion lanes and an import run side by side, and `1` in previews. The lanes that send listing changes are not in this group; they have one slot of their own, without a setting. A set's promotion claims no further card while the admin item list, search or the item pages are more than 1,000 Catalog events behind, and goes on once all three are within 500; it does not wait for a reader that is being rebuilt or that has not moved for five minutes. The worker log says when it waits and for which reader (`catalog.promotion.reader_wait_started`, `reader_wait_ended`, `reader_stalled`).
 - `WORKER_DISPATCH_MAX_CONCURRENT_RUNNERS`: `1`.
 - `WORKER_SCHEDULED_MAX_CONCURRENT_RUNNERS`: `1`.
 
