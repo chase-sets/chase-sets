@@ -492,12 +492,6 @@ pub static CONTEXT: Context = Context {
             ACTIVATING,
         ],
         relayed: &[
-            // A listing that comes with its photos.
-            Relayed {
-                method: Method::POST,
-                path: LISTINGS,
-                asked: Some(Asked::Multipart),
-            },
             // Photos this host never has room for.
             too_large(PHOTOS),
             too_large(PHOTO_REPLACED),
@@ -677,9 +671,10 @@ impl Answers for Routes {
         rule.path == PHOTO_JPEG
     }
 
-    /// Pictures are made one after the other.
+    /// Pictures are made one after the other. A new listing can come with some.
     fn is_slow(&self, rule: &Rule) -> bool {
-        matches!(rule.path, PHOTOS | PHOTO_REPLACED | PHOTO_JPEG)
+        let is_new = rule.path == LISTINGS && rule.method == Method::POST;
+        is_new || matches!(rule.path, PHOTOS | PHOTO_REPLACED | PHOTO_JPEG)
     }
 
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
@@ -743,7 +738,14 @@ impl Routes {
                     terms: &self.terms,
                     stock: &self.stock,
                 };
-                return listing_create::create(db, of, &maker, &call.headers, call.body).await;
+                let (headers, body) = (&call.headers, call.body);
+                return match listing_photo_files::form_kind(headers) {
+                    None => listing_create::create(db, of, &maker, headers, body).await,
+                    Some(kind) => {
+                        let photos = &self.studio;
+                        listing_create::sent(db, of, &maker, photos, headers, &kind, body).await
+                    }
+                };
             }
             PRICES | BATCHED | PREPARE | RETRY => {
                 let caller = call.signed_in()?;
