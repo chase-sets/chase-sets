@@ -276,7 +276,7 @@ fn the_rules_are_the_incumbent_text() {
             POLICY_TS,
             "export const MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION",
             "",
-            0x2f41_c495_04d9_4e6f,
+            0x6c6d_57dd_6112_4d14,
         ),
         (
             RUNTIME,
@@ -354,7 +354,13 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "/** What a credit that returns an earlier spend",
             "function hasLedgerEntry(",
-            0x4270_ab63_d717_631e,
+            0x02fc_0205_08f9_453d,
+        ),
+        (
+            RUNTIME,
+            "    async planPayoutDebits(",
+            "\n    },\n",
+            0xe702_18ef_0055_f6a0,
         ),
         (
             DOMAIN,

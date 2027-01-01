@@ -46,6 +46,8 @@ export type CheckoutSessionRow = Readonly<{
    * orders recorded before it was kept.
    */
   order_acknowledged_material_changes?: boolean | null;
+  /** The cart lines the orders do not hold, which stayed in the cart, read from the aggregate. Present when there are any. */
+  cart_line_ids_left_out?: readonly string[];
 }>;
 
 type CheckoutSessionPageRow = Omit<

@@ -10,7 +10,7 @@ A **Payout Review Hold** is a Settlement-owned, account-scoped event stream reco
 
 A **Wallet** is the balance container for an account within the marketplace ledger.
 
-A **Spend Hold** reserves available Wallet balance for a Payment without moving money. Ordinary placement expires after 72 hours. **Expiry suspension** means the hold has no expiry and the expiry sweep cannot release it. `SetSpendHoldExpiry` restores expiry 72 hours after placement, only while the hold is active and has no expiry.
+A **Spend Hold** reserves available Wallet balance for a Payment without moving money. A payout and its fee never take what an active hold reserves; a refund, a lost dispute, postage and a correction can, because they record something that already happened. Ordinary placement expires after 72 hours. **Expiry suspension** means the hold has no expiry and the expiry sweep cannot release it. `SetSpendHoldExpiry` restores expiry 72 hours after placement, only while the hold is active and has no expiry.
 
 A **Retired Hold ID** is a Payment's spend hold ID that can no longer reserve balance. `RetireSpendHold` releases an active hold or records a zero-amount released marker when the ID has not been seen. The marker does not represent a placement. An ordinary release of an unknown ID does not retire it.
 
@@ -171,7 +171,7 @@ Notes:
 
 - A successful provider refund creates one linked, opposite-direction `platform-purchase` entry; a void request or non-successful refund status never moves Wallet funds.
 - Facts without an amount are typed skips. Facts whose currency differs from the Wallet currency are typed refusals recorded for operator review; Settlement never converts label postage.
-- The Settlement-owned, policy-versioned activation is one immutable database-authored worker-start record. Facts recorded before it remain historical; equality and later are eligible, so replay never chooses a boundary from a worker or deployment clock.
+- The Settlement-owned, policy-versioned activation is one immutable record with the database's own time, written by the release bootstrap or, where that has not run, by the first worker to start. Facts recorded before it remain historical; equality and later are eligible, so replay never chooses a boundary from a worker or deployment clock.
 
 ## Negative Balance
 

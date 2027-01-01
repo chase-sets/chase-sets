@@ -173,6 +173,21 @@ export interface MarketplaceListingTermsPreview {
   fee_quote_fingerprint: string;
 }
 
+/** Units of a listing that pay the same at a price, by the fee terms they were put on sale with. */
+export type MarketplaceListingUnitsPreview = Readonly<{
+  unit_count: number;
+  marketplace_sales_fee_unit_amount: string;
+  seller_net_unit_amount: string;
+}>;
+
+/**
+ * A new price for a listing. `listing_units` is what its own units would pay, which is what saving the
+ * price gives; it is empty for a sold out listing. The rest is for units put on sale today, and is left
+ * out when today's sales fee is above the price.
+ */
+export type MarketplaceListingPricePreview = (MarketplaceListingTermsPreview | Readonly<{ basis_amount: string }>) &
+  Readonly<{ listing_units: readonly MarketplaceListingUnitsPreview[] }>;
+
 /**
  * One listing's price-update input to the bulk chunked-append path
  * (`applyBulkListingPriceUpdates`), part of the m113 repricing-at-scale

@@ -211,14 +211,12 @@ fn a_failed_item_is_named_with_the_reason() {
         failed: 1,
         error: None,
     };
-    position.fail("cat_1", &words(Stop::TooLarge(Some("prd_1".into()))));
-    let error = "cat_1: Product Measure Publication exceeds 64512 bytes for Product prd_1.";
+    position.fail("cat_1", &words(Stop::TooLarge));
+    let error = "cat_1: Product Measure Publication exceeds 1000000 bytes.";
     assert_eq!(
         (position.failed, position.error.as_deref()),
         (2, Some(error))
     );
-    let whole = words(Stop::TooLarge(None));
-    assert_eq!(whole, "Product Measure Publication exceeds 64512 bytes.");
     position.fail("cat_1", &"x".repeat(600));
     assert_eq!(position.error.unwrap().len(), 500);
 }
