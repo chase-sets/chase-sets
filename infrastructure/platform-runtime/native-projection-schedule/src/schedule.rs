@@ -300,6 +300,10 @@ struct Track {
     /// Waits for its turn, or has it.
     queued: bool,
     due: Option<Instant>,
+    /// It is not due yet only because its last turn left nothing to do.
+    quiet: bool,
+    /// Somebody has told of an event in one of its sources since its last turn began.
+    told_of: bool,
     /// Where the checkpoints that it awaits were when its turn began. Kept until the next one
     /// if an event waited.
     waited: Option<Vec<Awaited>>,
@@ -334,6 +338,12 @@ struct Track {
 }
 
 impl Track {
+    /// Whether an event that was told of ends the time in which the group is left alone. The
+    /// time after a failure, or beside another worker's pass, goes on.
+    fn ends_rest(&self) -> bool {
+        self.quiet && self.told_of
+    }
+
     /// Whether the group is further than was last told, and nowhere behind that.
     fn went_on(&self, stored: &Stored) -> bool {
         let mut told = stored.members.iter().zip(&self.told_to);
@@ -564,6 +574,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             track.wants = None;
         }
         track.due = Some(Instant::now() + Duration::from_millis(wait));
+        track.quiet = ended == Ended::Quiet;
         track.queued = false;
         if matches!(ended, Ended::Moved) {
             track.slow = took >= LONG_TURN;
@@ -580,9 +591,10 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         if wait == 0 {
             self.enqueue(i, &mut track);
         }
-        if track.waited.is_some() {
+        if track.waited.is_some() || track.ends_rest() {
             drop(track);
-            // What the event waits for may have been done during the turn.
+            // What the event waits for may have been done during the turn, or the turn began
+            // before the event that was told of had been read.
             self.consider(i);
         }
         self.beside.notify_one();
@@ -731,7 +743,10 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                     self.consider(i);
                 }
                 // Another worker has it, and may do the same.
-                Some(Advance::Contended) => track.due = Some(Instant::now() + self.poll),
+                Some(Advance::Contended) => {
+                    track.due = Some(Instant::now() + self.poll);
+                    track.quiet = false;
+                }
                 Some(Advance::Refused) | None => self.enqueue(i, &mut track),
             }
         }
@@ -948,12 +963,9 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             }
             while at.behind() || at.unscanned() {
                 let began = Instant::now();
-                let read = match at.behind() {
-                    true => {
-                        at.told.set(false);
-                        self.read_head(name).await
-                    }
-                    false => Ok(()),
+                let (told, read) = match at.behind() {
+                    true => (at.told.replace(false), self.read_head(name).await),
+                    false => (false, Ok(())),
                 };
                 let rest = (began.elapsed() * EARLY_REST).clamp(EARLY_INTERVAL, LOOK_INTERVAL);
                 early = Instant::now() + rest;
@@ -961,6 +973,14 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                     self.scan(name, at).await;
                 }
                 for i in &at.feeds {
+                    if told {
+                        // To move a checkpoint past events that nobody handles can wait for the
+                        // next look, or every such read would bring a write for each group.
+                        if matches!(self.ahead(*i), Ahead::Ignored(_)) {
+                            continue;
+                        }
+                        self.tracks[*i].borrow_mut().told_of = true;
+                    }
                     self.consider(*i);
                 }
                 match (read, at.crowded.get()) {
@@ -1135,7 +1155,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             track.due = None;
         }
         let early = track.due.is_some_and(|due| Instant::now() < due);
-        if early && !self.waited_enough(i, track) {
+        if early && !track.ends_rest() && !self.waited_enough(i, track) {
             return;
         }
         if self.unread(group).is_none() {
@@ -1322,6 +1342,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             return Ended::Contended { recovering: false };
         };
         let group = &self.groups[i].group;
+        self.tracks[i].borrow_mut().told_of = false;
         self.tracks[i].borrow_mut().waited = Some(self.awaited(i));
         // Asking a context that does not answer again would keep every other group waiting.
         if self.tracks[i].borrow().recovering.is_some() {

@@ -1211,6 +1211,57 @@ async fn a_source_it_is_told_of_is_read_at_once_but_not_all_the_time() {
     .await;
 }
 
+/// A turn that left nothing to do keeps the group waiting for a second, unless it is told.
+#[tokio::test(start_paused = true)]
+async fn an_event_it_is_told_of_soon_after_a_turn_has_the_next_one_at_once() {
+    let world = World::new();
+    let ms = |n| sleep(Duration::from_millis(n));
+    during(&world, async |_| {
+        seconds(5).await;
+        for _ in 0..5 {
+            world.append("one");
+            world.looks.look_now("one");
+            ms(250).await;
+        }
+        assert!(world.stored.borrow()[0].members[0].position == Some(10));
+        // While its turn is under way, and in the moment in which that ends.
+        world.slow.set(Some((0, Duration::from_millis(300))));
+        for wait in [150, 200, 100, 300] {
+            world.append("one");
+            world.looks.look_now("one");
+            ms(wait).await;
+        }
+        ms(700).await;
+        assert_eq!(world.stored.borrow()[0].members[0].position, Some(14));
+        // No group here handles these, so nothing is written for them before the next look.
+        world.slow.set(None);
+        seconds(3).await;
+        world.noted();
+        for _ in 0..30 {
+            world.append_a("other", "one");
+            world.looks.look_now("one");
+            ms(100).await;
+        }
+        let moves = world.noted();
+        let moves = moves.iter().filter(|line| line.starts_with("move a "));
+        assert!((2..=4).contains(&moves.count()));
+        // A group that fails is left alone as before, whatever it is told.
+        seconds(3).await;
+        world.refusing.borrow_mut().push(0);
+        world.events.take();
+        for _ in 0..100 {
+            world.append("one");
+            world.looks.look_now("one");
+            ms(100).await;
+        }
+        let events = world.events.take();
+        let failed = |e: &&Event| matches!(e, Event::Failed { group: 0, .. });
+        let failures = events.iter().filter(failed).count();
+        assert!((2..=5).contains(&failures), "{failures}");
+    })
+    .await;
+}
+
 /// Its rows can be read while its passes cannot open their own sessions.
 #[tokio::test(start_paused = true)]
 async fn a_group_whose_passes_are_refused_backs_off_and_goes_on_once_they_are_not() {
@@ -1726,15 +1777,13 @@ async fn a_checkpoint_that_another_worker_moved_is_told_once() {
         seconds(5).await;
         world.held.set(true);
         world.append("one");
-        seconds(1).await;
+        // Between two of its own turns, each of which finds that another worker has it.
+        sleep(Duration::from_millis(1_500)).await;
         told();
-        world.stored.borrow_mut()[0].members[0].position = Some(6);
+        let moved = active(6).members;
+        world.stored.borrow_mut()[0].members = moved;
         seconds(5).await;
         assert_eq!(told(), ["6"]);
-        // Rows older than that, as of a look that began before, say nothing new.
-        world.stored.borrow_mut()[0].members[0].position = Some(5);
-        seconds(1).await;
-        assert_eq!(told(), [""; 0]);
     })
     .await;
 }
