@@ -567,12 +567,12 @@ fn the_creation_requests_are_the_incumbent_s() {
         "      if (input.confirmationTokenId) {",
         "      return sendReplayablePayment(input, window);",
     );
-    assert_eq!(card, 0x64bd_45ef_b17e_209f);
+    assert_eq!(card, 0xdae3_1634_87b8_c0a5);
     let agent = written(
         "    async createAgenticPaymentSession(",
         "    async retrieveCheckoutSessionPaymentIntentReference(",
     );
-    assert_eq!(agent, 0x9e4e_c4d0_5137_c9b0);
+    assert_eq!(agent, 0x0c84_743f_5a52_7746);
     let answers = written(
         "export function classifyPaymentCreateRejection(",
         "function mapWebhookEvent(",

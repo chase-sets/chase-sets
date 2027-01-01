@@ -1099,12 +1099,13 @@ describe("render platform Helm values", () => {
       "job:inventory.import-batch-jobs.lane-1",
       "channels-live-export-snapshots",
       "retention-sweeps",
+      "channels-tcgplayer-orders",
       "inventory.checkout-hold-expiry",
       "catalog.product-measure-sweep",
       "auth.session-closure-recovery",
       "fulfillment.carrier-event-retry",
     ]);
-    expect(new Set(doksStagingNativeJobs).size).toBe(54);
+    expect(new Set(doksStagingNativeJobs).size).toBe(55);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
