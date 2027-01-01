@@ -432,9 +432,8 @@ For its changes it also needs:
 13. A change of stock needs a reason, which `return-restocked` is not: only a restock decision makes such
     a change. An item has 2,147,483,647 at most, and no more is taken away or sold at once. Anything else
     is 400 `validation_failed`. Events that were stored with a blank reason are still read.
-14. A change of stock that waited 5 seconds for another one is always 409 `conflict` here. Where a checkout
-    asks for stock to be kept, that is 500 here, and so is another change that was first each time. The
-    TypeScript answers 409 `conflict` to most of these.
+14. A change of stock that waited 5 seconds for another one is always 409 `conflict` here. Stock that a
+    checkout asks for is the exception: that is 500 in both.
 15. A choice of channels in a body that is no JSON is 400 here.
 16. A sale whose key was taken and never ended is 503 `offline_sale_unconfirmed` here. The TypeScript looks
     for its event first. No sale leaves such a key: it is taken and ended in one transaction.

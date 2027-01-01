@@ -1762,7 +1762,7 @@ fn the_typescript_is_the_one_this_follows() {
             HOLD_ROUTES,
             "export function inventoryCheckoutReservationRoutes(",
             "",
-            0x0b0a_d5f8_eca3_c319,
+            0x6442_8e98_feba_79af,
         ),
         (
             HOLD_QUERIES,
