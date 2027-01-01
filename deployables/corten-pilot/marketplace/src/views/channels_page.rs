@@ -376,13 +376,13 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen:
                     }
                 </section>
             }
-            if let Some(panel) = &screen.manual {
+            if let Some(Ok(panel)) = &screen.manual {
                 if let Some(status) = &panel.staged_status {
                     <StagedStatus t={t} id={&connection.connection_id} status={status} />
                 }
             }
             match &screen.manual {
-                Some(panel) => {
+                Some(Ok(panel)) => {
                     <ManualSync
                         t={t}
                         p={p}
@@ -394,12 +394,13 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen:
                         leads={!screen.sync_waits}
                     />
                 }
-                None => {
+                Some(Err(_)) => {
                     <div class={Callout::DANGER} role="alert">
                         <p class={Strong}>{t.manual_sync_error_title()}</p>
                         <p>{t.manual_sync_error_description()}</p>
                     </div>
                 }
+                None => {}
             }
         </div>
     }
