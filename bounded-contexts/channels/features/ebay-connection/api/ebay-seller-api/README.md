@@ -4,23 +4,24 @@ What a seller sees of their eBay connection and answers there, for the routes th
 platform API's native host (`deployables/platform-api/native`). It is the mount `ebay-sellers`. No environment names it
 in `PLATFORM_API_NATIVE_CONTEXTS`, so the TypeScript API goes on answering all of them.
 
-| Route under `/api/channels/ebay`        | What it does                                                                             | Needs                                                    |
-| --------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `GET /consent`                          | Says what a seller is asked to allow at eBay                                             | `channels.view`                                          |
-| `POST /declined`                        | Ends a sign-in the seller did not finish                                                 | `channels.manage`                                        |
-| `GET /connections/{id}`                 | Tells how the connection stands, and its sales to who may see them                       | `channels.view`, `orders.view` for the sales             |
-| `POST /connections/{id}/orders/checked` | Takes the seller's answer about one line of an order                                     | `channels.manage`, `orders.view`, `orders.manage`        |
-| `GET /connections/{id}/listing-labels`  | Shows the custom labels and the list to confirm                                          | `channels.view`, `channels.manage`                       |
-| `POST /connections/{id}/listing-labels` | Asks for a list, or confirms listings of it                                              | `channels.manage`                                        |
-| `GET /connections/{id}/new-listings`    | Tells which listings can go to eBay, which wait and what is wrong                        | `channels.view`, `channels.manage`                       |
-| `POST /connections/{id}/new-listings`   | Asks for listings to be put on eBay                                                      | `channels.manage`                                        |
-| `GET /connections/{id}/listing-stock`   | Tells which graded cards at eBay can become stock here, and what came of those confirmed | `channels.view`, `channels.manage`                       |
-| `POST /connections/{id}/listing-stock`  | Asks for the list, adds cards of it, or goes on adding                                   | `channels.manage`, `inventory.manage`, `listings.manage` |
-| `GET /connections/{id}/listing-photos`  | Shows the photos that came from eBay with the drafts they are in                         | `channels.view`, `channels.manage`                       |
-| `POST /connections/{id}/listing-photos` | Asks for photos, or says which show the front and the back                               | `channels.manage`, `inventory.manage`, `listings.manage` |
+| Route under `/api/channels/ebay`         | What it does                                                                             | Needs                                                    |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `GET /consent`                           | Says what a seller is asked to allow at eBay                                             | `channels.view`                                          |
+| `POST /declined`                         | Ends a sign-in the seller did not finish                                                 | `channels.manage`                                        |
+| `GET /connections/{id}`                  | Tells how the connection stands, and its sales to who may see them                       | `channels.view`, `orders.view` for the sales             |
+| `POST /connections/{id}/orders/checked`  | Takes the seller's answer about one line of an order                                     | `channels.manage`, `orders.view`, `orders.manage`        |
+| `GET /connections/{id}/listing-labels`   | Shows the custom labels and the list to confirm                                          | `channels.view`, `channels.manage`                       |
+| `POST /connections/{id}/listing-labels`  | Asks for a list, or confirms listings of it                                              | `channels.manage`                                        |
+| `GET /connections/{id}/listing-matches`  | Shows how the last check of the seller's listings stands, or what it found               | `channels.view`, `channels.manage`                       |
+| `POST /connections/{id}/listing-matches` | Asks for a check, or answers what one found                                              | `channels.manage`                                        |
+| `GET /connections/{id}/new-listings`     | Tells which listings can go to eBay, which wait and what is wrong                        | `channels.view`, `channels.manage`                       |
+| `POST /connections/{id}/new-listings`    | Asks for listings to be put on eBay                                                      | `channels.manage`                                        |
+| `GET /connections/{id}/listing-stock`    | Tells which graded cards at eBay can become stock here, and what came of those confirmed | `channels.view`, `channels.manage`                       |
+| `POST /connections/{id}/listing-stock`   | Asks for the list, adds cards of it, or goes on adding                                   | `channels.manage`, `inventory.manage`, `listings.manage` |
+| `GET /connections/{id}/listing-photos`   | Shows the photos that came from eBay with the drafts they are in                         | `channels.view`, `channels.manage`                       |
+| `POST /connections/{id}/listing-photos`  | Asks for photos, or says which show the front and the back                               | `channels.manage`, `inventory.manage`, `listings.manage` |
 
-These stay with the TypeScript API: `start` and `callback`, which sign a seller in, and `listing-matches` and `setup` of
-a connection.
+These stay with the TypeScript API: `start` and `callback`, which sign a seller in, and `setup` of a connection.
 
 It follows `ebay-connection/api/route.ts` and what that calls, which `src/incumbent_tests.rs` pins.
 
@@ -47,9 +48,17 @@ It follows `ebay-connection/api/route.ts` and what that calls, which `src/incumb
    listing on it. The worker brings them. A seller names two photos of a draft as its front and its back, for 1 to 25
    drafts at once. Each draft is recorded by itself, at the version it was judged at and up to five times anew when it
    changed meanwhile, and the answer names those that were not. A page has 25 cards.
-7. **Credentials.** The labels, the new listings, the cards that become stock and asking for photos need the seller's
+7. **Matches.** The worker reads the seller's listings at eBay and says which is which here
+   ([`listing-check-runner`](../listing-check-runner/README.md)). A seller asks for that, says what a listing is, has
+   those that are matched managed from here, or has up to 50 moved to where they can be, which they confirm each time.
+   All but the first need the proof of the last list, and leave to change listings at eBay. One check of a seller goes on
+   at a time: the same wish again is told how it stands, and another is `generation-conflict`. A check that reads the
+   listings reserves the calls it may make. Where the seller's or the application's day has no room left, or the last
+   look was less than two minutes ago, nothing begins, and the last results are told with the reason and the time when
+   there is room again. Some checks of a seller's day are kept for a move and for managing.
+8. **Credentials.** The labels, the matches, the new listings, the cards that become stock and asking for photos need the seller's
    credential to open and to be current. Nothing of it is told or logged.
-8. Refusals are 409 with a code. A failure is 409 `unavailable`, and its cause is logged.
+9. Refusals are 409 with a code. A failure is 409 `unavailable`, and its cause is logged.
 
 ## Where it differs
 
@@ -95,6 +104,8 @@ In the database of Channels the login needs, besides what every wait needs:
   `channels_inventory_allocation_facts`, `channels_seller_availability_facts`, `channels_catalog_item_category_facts`,
   `channels_catalog_category_facts`, `channels_external_product_reference_facts` and `platform_policy_documents`, and
   `SELECT, INSERT, UPDATE` on `channels_ebay_new_listings`.
+- For the matches, `SELECT, INSERT, UPDATE` on `channels_ebay_listing_checks` and
+  `channels_ebay_listing_census_reservations`.
 - For cards that become stock and for photos, `SELECT, INSERT, UPDATE` on `channels_ebay_stock_runs`, and these with
   `DELETE` on `channels_ebay_listing_stock` and `channels_ebay_listing_photos`.
 - `UPDATE` on `event_store_streams` and `channels_ebay_seller_bindings`, whose rows are locked.
