@@ -70,7 +70,12 @@ describe("the eBay condition a product is sold in", () => {
       expect(ebayCardConditionKey(other.descriptors)).toBe(ebayConditionKey(own));
       return other.descriptors;
     });
-    expect(values).toEqual([[["40001", "400010"]], [["40001", "400011"]], [["40001", "400012"]], [["40001", "400013"]]]);
+    expect(values).toEqual([
+      [["40001", "400010"]],
+      [["40001", "400011"]],
+      [["40001", "400012"]],
+      [["40001", "400013"]],
+    ]);
   });
   it("keeps the grader and grade of a card of no game, but for a grader eBay lists for games only", () => {
     const { psa, bgs, cgc, sgc, tag, ace } = gradingCompany.optionIds;

@@ -80,45 +80,50 @@ const text = (en: string) => ({ defaultLocale: "en", values: { en } });
       "Steve Stunt",
       "Old Maid, Card game card",
     ],
-  ] as const)("is published, named and measured raw and graded: %s", async (_what, language, values, title, subtitle) => {
-    const itemId = "cat_collectible";
-    await make(itemId, language, values);
-    await send(itemId, { type: "PublishCatalogItem" });
-    await drainLocalProjectionHandlerSets("catalog", pool, services.items.projectors);
-    await services.productMeasures.resolveCatalogItemMeasures(itemId);
+  ] as const)(
+    "is published, named and measured raw and graded: %s",
+    async (_what, language, values, title, subtitle) => {
+      const itemId = "cat_collectible";
+      await make(itemId, language, values);
+      await send(itemId, { type: "PublishCatalogItem" });
+      await drainLocalProjectionHandlerSets("catalog", pool, services.items.projectors);
+      await services.productMeasures.resolveCatalogItemMeasures(itemId);
 
-    const item = await pool.query(
-      `SELECT item.status, item.language_code, item.category_ids, page.title, page.subtitle
+      const item = await pool.query(
+        `SELECT item.status, item.language_code, item.category_ids, page.title, page.subtitle
        FROM catalog_items item JOIN catalog_admin_catalog_item_list_pages page USING (catalog_item_id)
        WHERE item.catalog_item_id = $1`,
-      [itemId],
-    );
-    expect(item.rows).toEqual([
-      { status: "active", language_code: language, category_ids: [categories.collectibleCards], title, subtitle },
-    ]);
+        [itemId],
+      );
+      expect(item.rows).toEqual([
+        { status: "active", language_code: language, category_ids: [categories.collectibleCards], title, subtitle },
+      ]);
 
-    const measured = await pool.query<{ version: string; products: number }>(
-      `SELECT measure_snapshot->>'measureVersion' AS version, count(*)::int AS products
+      const measured = await pool.query<{ version: string; products: number }>(
+        `SELECT measure_snapshot->>'measureVersion' AS version, count(*)::int AS products
        FROM catalog_resolved_product_measures WHERE catalog_item_id = $1 GROUP BY 1 ORDER BY 1`,
-      [itemId],
-    );
-    expect(measured.rows.map(({ version }) => version)).toEqual([
-      "collectible-card-graded-slab:v1",
-      "collectible-card-raw-single:v1",
-    ]);
-    const { condition, gradingCompany, grade } = catalogSeedIds.dimensions;
-    const count = (options: object) => Object.keys(options).length;
-    expect(measured.rows.map(({ products }) => products)).toEqual([
-      count(gradingCompany.optionIds) * count(grade.optionIds),
-      count(condition.optionIds),
-    ]);
-  });
+        [itemId],
+      );
+      expect(measured.rows.map(({ version }) => version)).toEqual([
+        "collectible-card-graded-slab:v1",
+        "collectible-card-raw-single:v1",
+      ]);
+      const { condition, gradingCompany, grade } = catalogSeedIds.dimensions;
+      const count = (options: object) => Object.keys(options).length;
+      expect(measured.rows.map(({ products }) => products)).toEqual([
+        count(gradingCompany.optionIds) * count(grade.optionIds),
+        count(condition.optionIds),
+      ]);
+    },
+  );
 
   it("is not published before it says what it is", async () => {
     await make("cat_unsaid", "en", [
       [fields.cardName, text("Pikachu")],
       [fields.setName, text("Pok\u00e9mon Stickers")],
     ]);
-    await expect(send("cat_unsaid", { type: "PublishCatalogItem" })).rejects.toThrow("Missing required field values: Product Kind.");
+    await expect(send("cat_unsaid", { type: "PublishCatalogItem" })).rejects.toThrow(
+      "Missing required field values: Product Kind.",
+    );
   });
 });

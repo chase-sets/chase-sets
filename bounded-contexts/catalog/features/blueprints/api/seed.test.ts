@@ -235,7 +235,8 @@ describe("blueprint seed", () => {
     const blueprints = await seedBlueprints(services, components, dims, fields);
 
     expect(blueprints["collectible-card"]).toBe(catalogSeedIds.blueprints.collectibleCard);
-    const sent = (stream: string) => commands.filter(({ streamId }) => streamId === stream).map(({ command }) => command);
+    const sent = (stream: string) =>
+      commands.filter(({ streamId }) => streamId === stream).map(({ command }) => command);
     const own = sent(`catalog.blueprint-${blueprints["collectible-card"]}`);
     const fieldRules = [
       { fieldId: "fld_card-name", required: true },

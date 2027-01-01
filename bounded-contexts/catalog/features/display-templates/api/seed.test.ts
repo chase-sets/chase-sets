@@ -233,13 +233,27 @@ describe("seeded collectible card display identity", () => {
   it.each([
     [
       "a sticker",
-      { "card-name": "Pikachu", "card-number": "25", publisher: "Merlin", "set-name": "Pokémon Stickers", "release-year": 1998, "product-kind": "Sticker" },
+      {
+        "card-name": "Pikachu",
+        "card-number": "25",
+        publisher: "Merlin",
+        "set-name": "Pokémon Stickers",
+        "release-year": 1998,
+        "product-kind": "Sticker",
+      },
       "Pikachu 25",
       "1998 Merlin Pokémon Stickers, Sticker",
     ],
     [
       "a playing card",
-      { "card-name": "Queen of Hearts", "card-variant": "Green back", publisher: "Nintendo", "set-name": "Pokémon Playing Cards", "release-year": 1996, "product-kind": "Playing card" },
+      {
+        "card-name": "Queen of Hearts",
+        "card-variant": "Green back",
+        publisher: "Nintendo",
+        "set-name": "Pokémon Playing Cards",
+        "release-year": 1996,
+        "product-kind": "Playing card",
+      },
       "Queen of Hearts",
       "1996 Nintendo Pokémon Playing Cards Green back, Playing card",
     ],
