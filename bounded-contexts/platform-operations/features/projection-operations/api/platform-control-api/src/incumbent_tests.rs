@@ -154,7 +154,7 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             function(ROUTES, "withoutConsumedEventTypes"),
-            ,
+            0xd617_0c06_3124_1c1b,
         ),
         (function(ROUTES, "readJsonBody"), 0xf95e_0f9b_b0b8_d95f),
         (function(ROUTES, "readLimit"), 0xccd7_5619_9c52_d37e),
