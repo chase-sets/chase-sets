@@ -7,6 +7,7 @@ mod sale;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
 pub use sale::{ABSORBS, COUNT, KEEP, LAST, SOLD};
 
 use super::{
