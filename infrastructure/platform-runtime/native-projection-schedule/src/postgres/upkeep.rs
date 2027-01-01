@@ -7,7 +7,8 @@ use tokio_postgres::{
     types::{ToSql, Type},
 };
 
-/// How many are deleted in one transaction. A projection's own writes wait for none of them.
+/// How many are deleted in one transaction. It waits for no row, and a rebuild that deletes them all
+/// waits for one batch at most.
 const BATCH: u64 = 10_000;
 
 /// What was applied so long before the checkpoint that no repeated pass asks for it.
@@ -18,7 +19,9 @@ WHERE (projection_key, event_id) IN (
     SELECT last_global_position - 10000 FROM event_subscription_checkpoints
     WHERE checkpoint_key = $1 AND last_global_position > 10000
   )
+  ORDER BY global_position
   LIMIT 10000
+  FOR UPDATE SKIP LOCKED
 )";
 
 /// A group's earlier rows may be read only for some time after it has moved to new ones.
@@ -43,12 +46,14 @@ impl<'a> Upkeep<'a> {
     }
 
     /// Deletes what these checkpoints no longer need of the events they have applied. Each batch
-    /// stays deleted, whatever comes of the next.
-    pub async fn compact(&self, checkpoints: &[&str]) -> Result<(), Failure> {
-        for checkpoint in checkpoints {
-            while self.run(COMPACT, &[checkpoint]).await? >= BATCH {}
-        }
-        Ok(())
+    /// stays deleted, whatever comes of the next. `goes_on` is asked before each one.
+    pub async fn compact(
+        &self,
+        checkpoints: &[&str],
+        goes_on: &dyn Fn() -> bool,
+    ) -> Result<(), Failure> {
+        let delete = async |checkpoint: &str| self.run(COMPACT, &[&checkpoint]).await;
+        batches(checkpoints, goes_on, delete).await
     }
 
     /// Forgets the earlier generations that nobody may read any more.
@@ -83,9 +88,21 @@ impl<'a> Upkeep<'a> {
     }
 }
 
+async fn batches(
+    checkpoints: &[&str],
+    goes_on: &dyn Fn() -> bool,
+    delete: impl AsyncFn(&str) -> Result<u64, Failure>,
+) -> Result<(), Failure> {
+    for checkpoint in checkpoints {
+        while goes_on() && delete(checkpoint).await? >= BATCH {}
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
 
     /// The parity spec compares what both leave.
     #[test]
@@ -97,6 +114,43 @@ mod tests {
         assert!(groups.contains(&words(FORGET)));
         let store = include_str!("../../../../bounded-context-runtime/subscription-store.ts");
         assert!(store.contains("_LEDGER_RETAIN_APPLIED_EVENTS = 10_000n;"));
+        let compacts = "const compactThrough = BigInt(checkpoint) - SUBSCRIPTION_APPLICATION_LEDGER_RETAIN_APPLIED_EVENTS;
+  if (compactThrough <= 0n) {
+    return;
+  }
+
+  await db.query(
+    `DELETE FROM event_subscription_applications
+     WHERE projection_key = $1
+       AND status = 'applied'
+       AND global_position <= $2::bigint`,
+    [projectionKey, compactThrough.toString()],
+  );
+}";
+        assert!(words(store).contains(&words(compacts)));
         assert_eq!(COMPACT.matches(&format!("LIMIT {BATCH}\n")).count(), 1);
+    }
+
+    #[tokio::test]
+    async fn it_deletes_until_a_batch_is_not_full_or_it_may_not_go_on() {
+        let compacted = async |most: usize| {
+            let deleted = RefCell::new(Vec::new());
+            let goes_on = || deleted.borrow().len() < most;
+            let delete = async |checkpoint: &str| {
+                let mut deleted = deleted.borrow_mut();
+                deleted.push(checkpoint.to_owned());
+                let of_long = deleted.iter().filter(|one| *one == "long").count();
+                Ok(if checkpoint == "long" && of_long < 3 {
+                    BATCH
+                } else {
+                    BATCH - 1
+                })
+            };
+            let done = batches(&["long", "short"], &goes_on, delete).await;
+            assert_eq!(done, Ok(()));
+            deleted.into_inner()
+        };
+        assert_eq!(compacted(9).await, ["long", "long", "long", "short"]);
+        assert_eq!(compacted(2).await, ["long", "long"]);
     }
 }

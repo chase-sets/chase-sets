@@ -200,6 +200,12 @@ impl Program {
         let requests = Requests::new(targets.collect(), scheduler.databases());
         let control = config.schedule_control().ok_or(())?;
         let contexts = config.schedule_contexts().ok_or(())?;
+        let is_read = |context: &str| contexts.iter().any(|(name, _)| *name == context);
+        let mut unread = groups.iter();
+        if let Some((i, _)) = unread.find(|(_, scheduled)| !is_read(scheduled.group.context)) {
+            telemetry::refused_group(names[*i]);
+            return Err(());
+        }
         let limits = self.limits();
         let store = Operations::new(control, &self.owner, limits);
         let leased = || Leased {
@@ -250,24 +256,20 @@ impl Program {
         let hear_groups = |line: &str| self.hear_group(line);
         let hear_jobs = |line: &str| hear_job(line, config);
         let jobs = self.jobs(scheduler.jobs.names());
-        let compact = async || {
-            for (context, address) in &contexts {
-                let checkpoints = checkpoints(&groups, context);
-                if !checkpoints.is_empty() {
-                    let tables = Upkeep::new(*address).ok_or(Cause::Refused)?;
-                    tables.compact(&checkpoints).await?;
-                }
-            }
-            Ok(())
+        let tables = contexts.iter().map(|(context, address)| {
+            let checkpoints = checkpoints(&groups, context);
+            (*context, (*address, checkpoints))
+        });
+        let tables: Vec<(&str, Tables<'_>)> = tables
+            .filter(|(_, (_, checkpoints))| !checkpoints.is_empty())
+            .collect();
+        let compact = async |(address, checkpoints): &Tables<'_>, goes_on: &dyn Fn() -> bool| {
+            let upkeep = Upkeep::new(*address).ok_or(Cause::Refused)?;
+            upkeep.compact(checkpoints, goes_on).await
         };
-        let forget = async || {
-            for (context, address) in &contexts {
-                if !checkpoints(&groups, context).is_empty() {
-                    let tables = Upkeep::new(*address).ok_or(Cause::Refused)?;
-                    tables.forget().await?;
-                }
-            }
-            Ok(())
+        let forget = async |(address, _): &Tables<'_>| {
+            let upkeep = Upkeep::new(*address).ok_or(Cause::Refused)?;
+            upkeep.forget().await
         };
         let refunds = async {
             let payments = contexts.iter().find(|(context, _)| *context == "payments");
@@ -288,7 +290,7 @@ impl Program {
                     stop.subscribe(),
                     &telemetry::worked
                 ),
-                care::upkeep(&care, stop.subscribe(), compact, forget),
+                care::upkeep(&care, stop.subscribe(), &tables, compact, forget),
                 refunds,
                 relay.serve(stop.subscribe(), |source| scheduler.look(source)),
             );
@@ -412,6 +414,9 @@ fn hear_job(line: &str, config: &Config) {
         None => telemetry::refused_job(line),
     }
 }
+
+/// Where a context's tables are, and the checkpoints of the groups that write it.
+type Tables<'a> = (Address<'a>, Vec<&'a str>);
 
 /// Those of the groups that write a context.
 fn checkpoints<'g>(groups: &'g [(usize, Scheduled)], context: &str) -> Vec<&'g str> {

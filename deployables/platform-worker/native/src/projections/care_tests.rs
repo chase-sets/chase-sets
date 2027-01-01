@@ -22,8 +22,21 @@ fn the_waits_are_the_typescript_workers_and_go_on_rising() {
     assert!(unread.0 == "unread" && (60.0..65.0).contains(&unread.1));
 }
 
-/// What was looked after, and when, in `seconds`.
-async fn kept(fake: &Fake, seconds: u64, compacts: bool) -> Vec<(&'static str, u64)> {
+#[test]
+fn the_tables_are_looked_after_as_often_as_in_the_typescript_worker() {
+    let worker = include_str!("../../../../../infrastructure/platform-runtime/worker.ts");
+    assert!(worker.contains("const PROJECTION_CLEANUP_INTERVAL_MS = 600_000;"));
+    assert!(worker.contains("dueAt = Date.now() + PROJECTION_CLEANUP_INTERVAL_MS;"));
+    assert_eq!(EVERY, Duration::from_millis(600_000));
+}
+
+/// What was looked after, and when, in `seconds`. The first context can fail, and the second one has
+/// `batches` to delete, each of which takes four seconds.
+async fn kept(
+    fake: &Fake,
+    seconds: u64,
+    (compacts, batches): (bool, usize),
+) -> Vec<(&'static str, u64)> {
     let leased = Leased {
         board: fake,
         owner: "worker-1",
@@ -38,22 +51,34 @@ async fn kept(fake: &Fake, seconds: u64, compacts: bool) -> Vec<(&'static str, u
         let kept: &RefCell<Vec<_>> = &kept;
         kept.borrow_mut().push((what, began.elapsed().as_secs()));
     };
-    let compact = async || {
-        keep("ledger");
-        match compacts {
-            true => Ok(()),
-            false => Err(Cause::Connect.into()),
+    let tables = [("catalog", "first"), ("payments", "second")];
+    let compact = async |of: &&'static str, goes_on: &dyn Fn() -> bool| match *of {
+        "first" if compacts => Ok(()),
+        "first" => Err(Cause::Connect.into()),
+        _ => {
+            keep("ledger");
+            for _ in 0..batches {
+                if !goes_on() {
+                    keep("ended");
+                    break;
+                }
+                sleep(Duration::from_secs(4)).await;
+            }
+            Ok(())
         }
     };
-    let forget = async || {
-        keep("generations");
+    let forget = async |of: &&'static str| {
+        if *of == "second" {
+            keep("generations");
+        }
         Ok(())
     };
     let stops = async {
         sleep(Duration::from_secs(seconds)).await;
         stop.send_replace(true);
     };
-    tokio::join!(upkeep(&leased, stop.subscribe(), compact, forget), stops);
+    let upkeep = upkeep(&leased, stop.subscribe(), &tables, compact, forget);
+    tokio::join!(upkeep, stops);
     kept.into_inner()
 }
 
@@ -66,23 +91,40 @@ async fn the_tables_are_looked_after_every_ten_minutes_by_one_worker() {
         ("ledger", 600),
         ("generations", 600),
     ];
-    let mut looked = kept(&fake, 700, true).await;
+    let mut looked = kept(&fake, 700, (true, 0)).await;
     // At one time in either order.
     looked.sort_by_key(|(what, at)| (*at, *what != "ledger"));
     assert_eq!(looked, twice);
     assert!(fake.held.borrow().is_empty());
     let elsewhere = ["job:projection-ledger-compaction".to_owned()];
     fake.elsewhere.replace(elsewhere.into());
-    assert_eq!(kept(&fake, 10, true).await, [("generations", 0)]);
+    assert_eq!(kept(&fake, 10, (true, 0)).await, [("generations", 0)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_round_ends_with_the_worker_or_its_lease() {
+    let ledger = |kept: Vec<(&'static str, u64)>| -> Vec<(&'static str, u64)> {
+        let of_ledger = kept.into_iter().filter(|(what, _)| *what != "generations");
+        of_ledger.collect()
+    };
+    let fake = Fake::default();
+    let stopped = kept(&fake, 11, (true, 1_000)).await;
+    assert_eq!(ledger(stopped), [("ledger", 0), ("ended", 12)]);
+    assert!(fake.held.borrow().is_empty());
+    // The first renewal is refused, ten seconds in.
+    fake.loses.set(true);
+    let lost = ledger(kept(&fake, 14, (true, 1_000)).await);
+    assert_eq!(lost[..2], [("ledger", 0), ("ended", 12)]);
 }
 
 #[tokio::test(start_paused = true)]
 async fn what_failed_is_tried_again_sooner() {
     let fake = Fake::default();
-    let kept = kept(&fake, 20, false).await;
+    let kept = kept(&fake, 20, (false, 0)).await;
     let ledger: Vec<_> = kept.iter().filter(|(what, _)| *what == "ledger").collect();
     assert_eq!(ledger, [&("ledger", 0), &("ledger", 5), &("ledger", 15)]);
-    let words = "The tables could not be kept: connect.";
+    // The other context is looked after all the same.
+    let words = "The tables of these contexts could not be kept: catalog (connect).";
     let lines = fake.lines.borrow();
     assert!(
         lines

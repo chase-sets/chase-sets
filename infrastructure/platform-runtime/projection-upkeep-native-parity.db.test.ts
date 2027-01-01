@@ -30,8 +30,9 @@ const seed = `INSERT INTO event_subscription_checkpoints
   CROSS JOIN LATERAL generate_series(0, last) AS position;
   INSERT INTO event_projection_group_generations
     (target_context_name, projection_name, active_generation, previous_generation, previous_generation_retain_until, state, updated_at)
-  SELECT 'catalog', name, 3, previous, now() + until, 'active', now() - interval '1 day'
-  FROM (VALUES ('over', 2, interval '-1 s'), ('kept', 2, interval '1 day'), ('only', NULL, NULL)) AS of (name, previous, until)`;
+  SELECT 'catalog', name, 3, previous, now() + until, state, now() - interval '1 day'
+  FROM (VALUES ('over', 2, interval '-1 s', 'active'), ('rebuilt', 2, interval '-1 s', 'rebuilding'),
+    ('kept', 2, interval '1 day', 'active'), ('only', NULL, NULL, 'active')) AS of (name, previous, until, state)`;
 
 async function left(db: PgTransactionalPool) {
   const ledger = await db.query(
@@ -88,10 +89,10 @@ it.skipIf(!config)(
         await db.query(seed);
         await db.query(platformControlPlaneSchemaSql);
         await db.query(relay);
-        await db.query(`GRANT SELECT, DELETE ON event_subscription_applications TO ${roles[i]};
+        await db.query(`GRANT SELECT, UPDATE, DELETE ON event_subscription_applications TO ${roles[i]};
         GRANT SELECT ON event_subscription_checkpoints TO ${roles[i]};
         GRANT SELECT, UPDATE ON event_projection_group_generations TO ${roles[i]};
-        GRANT SELECT ON platform_control_leases TO ${roles[i]};
+        GRANT SELECT, INSERT, UPDATE, DELETE ON platform_control_leases TO ${roles[i]};
         GRANT SELECT, INSERT, UPDATE ON platform_projection_wake_relay_cursors TO ${roles[i]}`);
       }
       const mountedContexts = [{ contextName: "catalog", pool: incumbent }] as never;
@@ -104,7 +105,7 @@ it.skipIf(!config)(
           mountedContexts,
           projectionGroups: [{ targetContextName: "catalog" }],
         }),
-      ).toBe(1);
+      ).toBe(2);
 
       const plane = createPostgresPlatformControlPlane(incumbent);
       const moved = await Promise.all(
@@ -129,6 +130,21 @@ it.skipIf(!config)(
           tell(JSON.stringify({ ...at, ...move }));
           expect(await next()).toEqual({ answer: moved[i] !== null });
         }
+        // Where both are on one database, only one of them has a runner's lease.
+        const both = createPostgresPlatformControlPlane(native);
+        const leaseName = "job:projection-ledger-compaction";
+        const request = { leaseName, ownerId: "worker-typescript", ttlMs: 30_000 };
+        const held = await both.acquireLease(request);
+        if (!held) throw new Error("The lease was not free.");
+        tell(JSON.stringify({ ...at, hold: leaseName }));
+        expect(await next()).toEqual({ answer: false, held: false });
+        await both.releaseLease(held);
+        tell(JSON.stringify({ ...at, hold: leaseName }));
+        expect(await next()).toEqual({ answer: true });
+        expect(await both.acquireLease(request)).toBeNull();
+        tell("{}");
+        expect(await next()).toEqual({ answer: false, held: true });
+        expect(await both.acquireLease(request)).not.toBeNull();
         // It hears of commits in any schema of the database, once for what came before it listened.
         tell(JSON.stringify({ ...at, listen: true }));
         expect(await next()).toEqual({ heard: true });
@@ -164,6 +180,7 @@ it.skipIf(!config)(
       expect(expected.generations.map(({ over, written }) => [over, written])).toEqual([
         [false, false],
         [true, false],
+        [true, true],
         [true, true],
       ]);
     } finally {

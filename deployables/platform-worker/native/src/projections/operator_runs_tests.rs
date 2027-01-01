@@ -23,7 +23,7 @@ pub(crate) struct Fake {
     pub(crate) elsewhere: RefCell<HashSet<String>>,
     pub(crate) held: RefCell<Vec<String>>,
     /// No renewal of a lease is accepted any more.
-    loses: Cell<bool>,
+    pub(crate) loses: Cell<bool>,
     pub(crate) lines: RefCell<Vec<(String, &'static str, Option<String>)>>,
     given_back: RefCell<Vec<Failed>>,
 }

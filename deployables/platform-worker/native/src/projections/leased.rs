@@ -67,12 +67,13 @@ pub struct Leased<'a, B> {
 }
 
 impl<B: Board> Leased<'_, B> {
-    /// Ends after `stopping`, once the look under way has ended.
+    /// Ends after `stopping`, once the look under way has ended. A look that takes long can ask whether
+    /// it may go on: not once the worker stops or the lease is lost.
     pub async fn serve(
         &self,
         name: &str,
         stopping: watch::Receiver<bool>,
-        look: impl AsyncFn() -> Looked,
+        look: impl AsyncFn(&dyn Fn() -> bool) -> Looked,
     ) {
         let lease = format!("job:{name}");
         let began = Instant::now();
@@ -111,14 +112,15 @@ impl<B: Board> Leased<'_, B> {
         held: &Held<'_>,
         status: &mut WorkerRunnerStatus<'_>,
         stopping: &watch::Receiver<bool>,
-        look: &impl AsyncFn() -> Looked,
+        look: &impl AsyncFn(&dyn Fn() -> bool) -> Looked,
     ) {
         use LeasedRunnerStatus::{Completed, Failed, Starting};
         let mut failures = 0;
-        while !*stopping.borrow() && held.is_active() {
+        let goes_on = || !*stopping.borrow() && held.is_active();
+        while goes_on() {
             // A line that cannot be written keeps nobody from the work.
             let _ = self.publish(held, status, Starting).await;
-            let looked = look().await;
+            let looked = look(&goes_on).await;
             let pause = match &looked {
                 Ok((processed, pause)) => {
                     failures = 0;
@@ -135,7 +137,7 @@ impl<B: Board> Leased<'_, B> {
                 }
             };
             let until = Instant::now() + pause;
-            while !*stopping.borrow() && held.is_active() && Instant::now() < until {
+            while goes_on() && Instant::now() < until {
                 let step = Duration::from_millis(self.pace.renew_ms);
                 rest(step.min(until - Instant::now()), stopping).await;
             }

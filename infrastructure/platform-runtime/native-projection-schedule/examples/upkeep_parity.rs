@@ -1,11 +1,22 @@
 //! Marked loopback fixture only. Looks after the projections' tables and the wake relay's cursors of a
 //! database that the opt-in spec made: one line of JSON for each question and each answer. Asked to
-//! listen, it tells of each time it hears of commits, until its connection is lost.
-use chase_sets_platform_runtime::WorkerLeaseRow;
+//! listen, it tells of each time it hears of commits, until its connection is lost. Asked to hold a
+//! lease, it says whether it has it, and keeps it until the next line.
+use chase_sets_platform_runtime::{
+    WorkerLeaseRequest, WorkerLeaseRow, WorkerLeaseSession, WorkerLeaseWork,
+    run_worker_lease_session,
+};
 use chase_sets_projection_schedule::postgres::{Address, Control, upkeep::Upkeep, wakes};
 use serde_json::{Value, json};
-use std::io::Write;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use std::{
+    future::pending,
+    io::Write,
+    time::{Duration, Instant},
+};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    time::sleep,
+};
 
 fn text<'a>(given: &'a Value, name: &str) -> &'a str {
     given[name].as_str().expect("a text")
@@ -34,6 +45,31 @@ async fn main() {
             tell(&json!({ "ended": failure.cause.word() }));
             continue;
         }
+        if let Some(name) = asked["hold"].as_str() {
+            let request = WorkerLeaseRequest {
+                lease_name: name,
+                owner_id: "worker-native",
+                ttl_ms: 30_000,
+                metadata: None,
+            };
+            let began = Instant::now();
+            let session = run_worker_lease_session(
+                &Control::new(address),
+                request,
+                10_000,
+                || u64::try_from(began.elapsed().as_millis()).expect("a short time"),
+                |ms| sleep(Duration::from_millis(ms)),
+                pending(),
+                async |_| {
+                    tell(&json!({ "answer": true }));
+                    lines.next_line().await.expect("a line");
+                    WorkerLeaseWork::Drained(())
+                },
+            );
+            let held = matches!(session.await, Ok(WorkerLeaseSession::Held { .. }));
+            tell(&json!({ "answer": false, "held": held }));
+            continue;
+        }
         if let Some(source) = asked["source"].as_str() {
             let number = |name: &str| asked[name].as_i64().expect("a number");
             let lease = WorkerLeaseRow {
@@ -55,7 +91,7 @@ async fn main() {
                     .iter()
                     .map(|key| key.as_str().expect("a key"))
                     .collect();
-                upkeep.compact(&keys).await
+                upkeep.compact(&keys, &|| true).await
             }
             None => upkeep.forget().await,
         };

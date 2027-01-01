@@ -37,7 +37,7 @@ impl<B: Board, S: Store, G: Groups> Runners<'_, B, S, G> {
                 };
                 let stopping = stopping.clone();
                 Box::pin(async move {
-                    let look = async || self.look(&name, &stopping, told).await;
+                    let look = async |_: &dyn Fn() -> bool| self.look(&name, &stopping, told).await;
                     self.leased.serve(&name, stopping.clone(), look).await;
                 })
             })

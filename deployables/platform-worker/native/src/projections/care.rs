@@ -14,28 +14,45 @@ use tokio::sync::watch;
 
 const EVERY: Duration = Duration::from_secs(600);
 
-/// Both runners, each of which one worker at a time is. `compact` and `forget` go through every
-/// context once.
-pub async fn upkeep<B: Board>(
+/// Both runners, each of which one worker at a time is. `compact` and `forget` look after the tables
+/// of one context. A long compaction asks whether it may go on.
+pub async fn upkeep<B: Board, T>(
     leased: &Leased<'_, B>,
     stopping: watch::Receiver<bool>,
-    compact: impl AsyncFn() -> Result<(), Failure>,
-    forget: impl AsyncFn() -> Result<(), Failure>,
+    tables: &[(&str, T)],
+    compact: impl AsyncFn(&T, &dyn Fn() -> bool) -> Result<(), Failure>,
+    forget: impl AsyncFn(&T) -> Result<(), Failure>,
 ) {
-    let compaction = async || looked(compact().await);
-    let retention = async || looked(forget().await);
+    let compaction = async |goes_on: &dyn Fn() -> bool| {
+        round(tables, goes_on, async |of: &T| compact(of, goes_on).await).await
+    };
+    let retention = async |goes_on: &dyn Fn() -> bool| round(tables, goes_on, &forget).await;
     tokio::join!(
         leased.serve("projection-ledger-compaction", stopping.clone(), compaction),
         leased.serve("projection-generation-retention", stopping, retention),
     );
 }
 
-fn looked(done: Result<(), Failure>) -> Looked {
-    match done {
-        Ok(()) => Ok((0, EVERY)),
-        Err(failure) => Err(format!(
-            "The tables could not be kept: {}.",
-            failure.cause.word()
+/// Goes through every context once. One whose tables could not be kept does not hold up the others.
+async fn round<T>(
+    tables: &[(&str, T)],
+    goes_on: &dyn Fn() -> bool,
+    keep: impl AsyncFn(&T) -> Result<(), Failure>,
+) -> Looked {
+    let mut failed = Vec::new();
+    for (context, of) in tables {
+        if !goes_on() {
+            break;
+        }
+        if let Err(failure) = keep(of).await {
+            failed.push(format!("{context} ({})", failure.cause.word()));
+        }
+    }
+    match failed.as_slice() {
+        [] => Ok((0, EVERY)),
+        failed => Err(format!(
+            "The tables of these contexts could not be kept: {}.",
+            failed.join(", ")
         )),
     }
 }
