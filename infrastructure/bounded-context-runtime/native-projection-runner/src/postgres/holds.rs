@@ -32,7 +32,7 @@ pub fn watch(watcher: fn(Hold)) {
 pub(super) struct Held {
     replay: Replay,
     holder: &'static str,
-    since: Option<Instant>,
+    since: OnceLock<Instant>,
 }
 
 impl Held {
@@ -44,13 +44,14 @@ impl Held {
             } else {
                 "projection"
             },
-            since: None,
+            since: OnceLock::new(),
         }
     }
 
-    /// Since when a handler has had the lock. The first of a transaction counts.
-    pub(super) fn since(&mut self, taken: Option<Instant>) {
-        self.since = self.since.or(taken);
+    /// Where the first append of the transaction says when it has the lock. It is said at once, so a
+    /// handler that is given up while it appends has said it too.
+    pub(super) fn since(&self) -> &OnceLock<Instant> {
+        &self.since
     }
 
     pub(super) fn ended(&mut self, outcome: &'static str) {
@@ -112,15 +113,16 @@ mod tests {
         let mut held = Held::new(replay, true);
         held.ended("committed");
         let first = Instant::now();
-        held.since(Some(first));
-        held.since(Some(first + Duration::from_secs(60)));
-        held.since(None);
+        let took = |held: &Held, at| *held.since().get_or_init(|| at);
+        assert_eq!(took(&held, first), first);
+        // A second append has the lock already.
+        assert_eq!(took(&held, first + Duration::from_secs(60)), first);
         held.ended("committed");
         held.ended("rolled_back");
-        held.since(Some(Instant::now()));
+        took(&held, Instant::now());
         drop(held);
         let mut other = Held::new(replay, false);
-        other.since(Some(Instant::now()));
+        took(&other, Instant::now());
         other.ended("rolled_back");
         drop(other);
         let told = TOLD.lock().unwrap();

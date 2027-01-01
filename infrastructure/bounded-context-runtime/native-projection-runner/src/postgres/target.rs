@@ -598,12 +598,12 @@ impl<'a> Target<'a> {
         .with_source(self.source.map(|s| (s, row)))
         .reacting(self.member.reaction)
         .only_reading(self.member.only_reads)
-        .signalling(self.member.signals);
+        .signalling(self.member.signals)
+        .telling(self.held.since());
         let applied = self.member.apply(&mut handler, row).await;
         let applied = applied.map_err(|error| self.clock.fault(error));
         let refreshed = handler.refreshed();
         self.unsettled = handler.take_unsettled();
-        self.held.since(handler.append_locked);
         // A fact that applies clears nothing: the facts before a page's first
         // rejection are applied again, alone, before that rejection is
         // quarantined without calling its handler a second time.

@@ -493,7 +493,9 @@ impl Handler<'_> {
         };
 
         self.rows(SHARE_APPEND, &[&APPEND_LOCK]).await?;
-        self.append_locked.get_or_insert_with(Instant::now);
+        if let Some(since) = self.append_locked {
+            since.get_or_init(Instant::now);
+        }
         let mut positions = Vec::with_capacity(rows.len());
         for part in parts(rows.iter().map(|row| (row.size(), row.occurred.is_some()))) {
             self.insert(context, &insert, &now, &rows[part], &mut positions)
