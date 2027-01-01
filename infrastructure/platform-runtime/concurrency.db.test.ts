@@ -865,6 +865,44 @@ describe("platform runtime Postgres concurrency guards", () => {
     await expect(read()).resolves.toEqual(["never-ran", "later", "mine", "lapsed", "late"]);
   });
 
+  it("takes a job's status from the runtime that runs it now, once the other has left its row", async () => {
+    const controlPlane = createPostgresPlatformControlPlane(pools.platform);
+    const rows = async () => {
+      const names = ["pricing.market-rollups-closer", "projection-group:catalog.items"];
+      const statuses = await controlPlane.listRunnerStatuses();
+      return names.map((name) => statuses.find((status) => status.runner_name === name)?.owner_id);
+    };
+    const record = async (ownerId: string, fencingToken: string) => {
+      const status = { ownerId, fencingToken, state: "caught-up" as const };
+      await controlPlane.recordRunnerStatus({
+        ...status,
+        runnerName: "pricing.market-rollups-closer",
+        runnerKind: "job",
+      });
+      await controlPlane.recordRunnerStatus({
+        ...status,
+        runnerName: "projection-group:catalog.items",
+        runnerKind: "projection-group",
+      });
+      return rows();
+    };
+    const left = (seconds: number) =>
+      pools.platform.query(
+        "UPDATE platform_runner_statuses SET updated_at = now() - make_interval(secs => $1::double precision)",
+        [seconds],
+      );
+
+    await expect(record("typescript", "5138")).resolves.toEqual(["typescript", "typescript"]);
+    await expect(record("native", "7")).resolves.toEqual(["typescript", "typescript"]);
+    await left(90);
+    await expect(record("native", "7")).resolves.toEqual(["typescript", "typescript"]);
+    await left(150);
+    // A group has one lease in both, so a lower number there is always an earlier holder's.
+    await expect(record("native", "7")).resolves.toEqual(["native", "typescript"]);
+    await expect(record("late", "6")).resolves.toEqual(["native", "typescript"]);
+    await expect(record("typescript", "5139")).resolves.toEqual(["typescript", "typescript"]);
+  });
+
   it("keeps the scheduled group lease fenced while every operation runner contends", async () => {
     const controlPlane = createPostgresPlatformControlPlane(pools.platform);
     const leaseName = "projection-group:catalog.catalog-scope-registry-projection";

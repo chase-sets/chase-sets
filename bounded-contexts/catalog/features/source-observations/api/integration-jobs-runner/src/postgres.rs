@@ -37,6 +37,7 @@ use chase_sets_projection_runner::{
             Claim, DurableJobStatus, Ended, Halt, Held, Jobs, Lane, Parent, Reconciled, Record,
             Unit as WorkUnit, UnitState, Units, run_lane_fenced,
         },
+        steps::{Steps, run_steps_fenced},
     },
 };
 use serde_json::{Value, value::RawValue};
@@ -44,8 +45,10 @@ use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
+    future::Future,
     num::NonZeroU32,
-    sync::{Arc, Mutex},
+    pin::Pin,
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 use tokio::time::Instant;
@@ -155,6 +158,14 @@ const KEEP_UNIT: &str = "INSERT INTO catalog_scope_sync_state (
 /// The setting that lets a provider send window be armed.
 pub const WINDOWS: &str = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
 
+/// Every variable that `Settings::read` asks for, beside those that name the environment.
+pub fn settings() -> impl Iterator<Item = &'static str> {
+    let stops = rollout::IMPORT_SETTINGS.into_iter();
+    stops
+        .chain(rollout::REAPPLIES)
+        .chain([rollout::WORKER_MODE, WINDOWS])
+}
+
 /// What the worker is set up with.
 #[derive(Clone)]
 pub struct Settings {
@@ -216,8 +227,53 @@ impl Settings {
     }
 }
 
-/// One leased pass for the parity fixture. No host has the lane before it serves all that the
-/// incumbent's does.
+static SETTINGS: OnceLock<Settings> = OnceLock::new();
+
+/// Names the settings once, before the first pass. False if they were named already.
+pub fn set_up(settings: Settings) -> bool {
+    SETTINGS.set(settings).is_ok()
+}
+
+/// What the lane sees to before each job it claims, for the worker it is told.
+pub type Before = for<'a> fn(
+    &'a mut Steps<'_>,
+    &'a str,
+) -> Pin<Box<dyn Future<Output = Result<Done, Error>> + 'a>>;
+
+/// One leased pass of `catalog.source-observation-integration-jobs`, after the host has named the
+/// settings.
+pub async fn run_imports(
+    before: Before,
+    interval_ms: i32,
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+) -> Result<Done, Error> {
+    let settings = SETTINGS.get().ok_or(Error::Session)?.clone();
+    run_joined(before, interval_ms, target, control, owner, settings).await
+}
+
+/// The same with the settings at hand, for the parity fixture.
+pub async fn run_joined(
+    before: Before,
+    interval_ms: i32,
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+    settings: Settings,
+) -> Result<Done, Error> {
+    if !settings.works {
+        // What comes before the jobs goes on.
+        let work = async |steps: &mut Steps<'_>| before(steps, owner).await;
+        let schedule = &<Imports as Lane>::SCHEDULE;
+        return run_steps_fenced(schedule, interval_ms, target, control, owner, work).await;
+    }
+    let before = Some((before, owner.to_owned()));
+    let lane = Imports { settings, before };
+    run_lane_fenced(&lane, interval_ms, target, control, owner).await
+}
+
+/// One leased pass of the jobs alone, for the parity fixture.
 pub async fn run_served(
     interval_ms: i32,
     target: Endpoint<'_>,
@@ -228,12 +284,14 @@ pub async fn run_served(
     if !settings.works {
         return Ok(JobPass::NotDue.into());
     }
-    let lane = Imports { settings };
+    let before = None;
+    let lane = Imports { settings, before };
     run_lane_fenced(&lane, interval_ms, target, control, owner).await
 }
 
 pub struct Imports {
     settings: Settings,
+    before: Option<(Before, String)>,
 }
 
 impl Lane for Imports {
@@ -265,6 +323,13 @@ impl Lane for Imports {
     /// An Item that a reapply has join or leave a category closes what repricing requests have
     /// reserved of it.
     const TERMINALS: Option<&'static str> = Some(FURTHER[0]);
+
+    async fn before(&self, steps: &mut Steps<'_>) -> Result<Done, Error> {
+        match &self.before {
+            Some((before, owner)) => before(steps, owner).await,
+            None => Ok(JobPass::NotDue.into()),
+        }
+    }
 
     /// `processIntegrationImportJobTurn`, and what its caller makes of its end.
     async fn run(&self, claim: &mut Claim<'_, '_>) -> Result<Ended, Halt> {

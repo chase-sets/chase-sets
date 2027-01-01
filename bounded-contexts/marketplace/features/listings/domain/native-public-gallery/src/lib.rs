@@ -41,6 +41,11 @@ impl Base {
         Self::of(setting(PHOTO_BASE)?, in_files && is_developer_s)
     }
 
+    /// Whether anybody can be sent there, and not only who is on this machine.
+    pub fn is_public(&self) -> bool {
+        self.0.starts_with("https:")
+    }
+
     /// None for what buyers cannot be sent to: anything but a hosted name over https. This machine
     /// counts only where `allow_local` says so.
     pub fn of(given: &str, allow_local: bool) -> Option<Self> {
