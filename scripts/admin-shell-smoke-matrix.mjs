@@ -739,6 +739,14 @@ export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
     answerKey: "userId",
   },
   {
+    id: "SMOKE-READ-AUTH-PASSKEYS",
+    context: "auth",
+    path: "/api/auth/passkeys",
+    needs: null,
+    status: 200,
+    answerKey: "items",
+  },
+  {
     id: "SMOKE-READ-INVENTORY-RECOVERED-ITEMS",
     context: "inventory",
     path: "/api/inventory/recovered-items?limit=1",

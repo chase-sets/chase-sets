@@ -4,6 +4,7 @@
 use crate::{
     agent_commerce::{self, NAME as AGENT_COMMERCE},
     agent_tools::{Most, NAME as AGENT_TOOLS, grants_rule},
+    local_files,
     ownership::{Ownership, OwnershipRefused},
     realtime,
     relay::{Upstream, UpstreamRefused},
@@ -18,7 +19,10 @@ use chase_sets_catalog_promotions_api::{
     ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, REAPPLY, Work, is_open,
 };
 use chase_sets_catalog_providers_api::NAME as CATALOG_PROVIDERS;
-use chase_sets_event_store::Limits;
+use chase_sets_event_store::{
+    Limits,
+    room::{SIZES, Sizes},
+};
 use chase_sets_notifications_api::webhooks;
 use chase_sets_operator_session_api::NAME as OPERATOR_SESSION;
 use chase_sets_platform_operations_api::policy_console::NAME as POLICY_CONSOLE;
@@ -41,6 +45,9 @@ pub const CONTEXTS: &str = "PLATFORM_API_NATIVE_CONTEXTS";
 pub const EXCEPT: &str = "PLATFORM_API_NATIVE_EXCEPT";
 /// The TypeScript API.
 pub const UPSTREAM: &str = "PLATFORM_API_UPSTREAM";
+/// How much memory the answers under way may hold together, in MiB. Unset, half of what the chart gives
+/// this process. A process that is given more can be told so here.
+const ANSWERS: &str = "PLATFORM_API_NATIVE_ANSWERS_MIB";
 /// Corten's own setting: the names it answers to. An owned route refuses any other.
 const HOSTS: &str = "HOSTS";
 
@@ -116,6 +123,7 @@ const NO_DATABASE: [&str; 11] = [
     OPERATOR_SESSION,
     POLICY_CONSOLE,
     SELLER_DESK,
+    local_files::NAME,
     realtime::NAME,
     webhooks::NAME,
 ];
@@ -152,6 +160,8 @@ pub struct Config {
     /// What the enabled contexts read of the environment themselves.
     pub settings: HashMap<&'static str, String>,
     pub patience: Patience,
+    /// How much answers may hold.
+    pub room: Sizes,
     pub wakes: Wakes,
     /// None where streams stay with the TypeScript API.
     pub streams: Option<Control>,
@@ -169,6 +179,7 @@ impl fmt::Debug for Config {
             .field("databases", &self.databases)
             .field("settings", &self.settings.keys())
             .field("patience", &self.patience)
+            .field("room", &self.room)
             .field("wakes", &self.wakes)
             .finish()
     }
@@ -502,6 +513,18 @@ impl Config {
             poll: duration("READ_CONSISTENCY_POLL_INTERVAL_MS")?.unwrap_or(ms(75)),
             handled_events_only: is_on("READ_CONSISTENCY_HANDLED_EVENTS_ENABLED")?,
         };
+        let room = match set(ANSWERS) {
+            None => SIZES,
+            Some(mib) => {
+                let mib: Option<usize> = mib.parse().ok();
+                mib.and_then(|mib| mib.checked_mul(1024 * 1024))
+                    .and_then(Sizes::of)
+                    .ok_or(ConfigRefused::UnusableSetting(
+                        ANSWERS,
+                        "must be a whole number of MiB, 64 or more",
+                    ))?
+            }
+        };
         Ok(Self {
             upstream,
             ownership,
@@ -509,6 +532,7 @@ impl Config {
             databases: Databases { urls, limits },
             settings,
             patience,
+            room,
             wakes: Wakes::from(var),
             streams,
             stripe,
@@ -1185,6 +1209,18 @@ mod tests {
                 ConfigRefused::NotPositive("DATABASE_POOL_MAX")
             );
         }
+        for wrong in ["63", "64.5", "-64", "much", "99999999999999999999"] {
+            assert!(
+                matches!(
+                    with(&[(ANSWERS, wrong)]).unwrap_err(),
+                    ConfigRefused::UnusableSetting(ANSWERS, _)
+                ),
+                "{wrong}"
+            );
+        }
+        assert_eq!(with(&[]).unwrap().room, SIZES);
+        let twice = with(&[(ANSWERS, "128")]).unwrap().room;
+        assert_eq!(Some(twice), Sizes::of(128 * 1024 * 1024));
         // More than a duration holds.
         assert_eq!(
             with(&[("READ_CONSISTENCY_TIMEOUT_MS", "1e300")]).unwrap_err(),

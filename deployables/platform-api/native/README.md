@@ -4,9 +4,9 @@ The Rust host for `deployables/platform-api`. It answers the bounded contexts it
 relays every other request to the TypeScript API, unchanged apart from per-connection headers. The
 platform image holds it as `/usr/local/bin/chase-sets-platform-api`. The
 [chart](../../../infrastructure/helm/platform/README.md) runs it beside the TypeScript API in the same
-pod. In previews and staging it answers the contexts `nativeApiContexts` names in
-`scripts/render-platform-helm-values.mjs`: in previews with every change they have natively, in staging
-without those of `nativeApiStagingExcept`. In production it answers the reads of
+pod. In staging it answers the contexts `nativeApiContexts` names in
+`scripts/render-platform-helm-values.mjs`, without what `nativeApiStagingExcept` names. In previews it
+answers those of `nativeApiPreviewContexts`, with every change they have natively. In production it answers the reads of
 `nativeApiProductionContexts` and relays everything else, every write included.
 
 ## What a request passes
@@ -135,7 +135,11 @@ only a write that has to wait may take some of those. A small answer therefore d
    keeps its place, because nothing limits the whole time of an answer.
 10. The texts of streams have room of their own, 8 MiB (see [streams](#streams)).
 
-The sizes are constants for the memory the chart gives the host. Change both together.
+The sizes are constants for the memory the chart gives the host. A host with more memory is told so with
+`PLATFORM_API_NATIVE_ANSWERS_MIB`: how much answers may hold in all, in MiB. 64 is the default and the least. The three parts and
+the most a read may hold grow with it in the proportions above (16, 32, 16 and 24 of 64); what a small request holds, what is left to
+others, and the room of files and streams stay as they are. The container has to have at least as much again. Sizes that a
+route states itself don't change with it, such as the 8 MiB from which Inventory leaves a file to the TypeScript API.
 
 ## How a route moves
 
@@ -161,7 +165,8 @@ Per context:
 2. The host is deployed as a relay only: `nativeHost` in the chart's values gives it the port the
    callers already use. This happens once, and undoing it is `nativeHost.enabled: false`.
 3. `PLATFORM_API_NATIVE_CONTEXTS` names the context, in previews and staging first: add it to
-   `nativeApiContexts` with the contexts it reads, then render the values. A setting only this context
+   `nativeApiContexts` with the contexts it reads, or to `nativeApiPreviewContexts` for previews alone,
+   then render the values. A setting only this context
    needs also goes in `nativeApiContextSettings` there. What staging is to leave to
    the TypeScript API goes in `nativeApiStagingExcept`: `<context>:writes` for every write a context has
    or gains, or a single route. `tests/environments.rs` starts from the values as they are rendered and
@@ -270,7 +275,15 @@ a context taken out takes its exceptions with it.
    `CATALOG_ASSET_PUBLIC_BASE_URL`, `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`, `CHASE_SETS_CHECKOUT_CLOSED`, which is
    required, `DEPLOYMENT_ENVIRONMENT` and `TAX_PROVIDER_BACKED_QUOTES_REQUIRED`. All are the TypeScript API's settings
    of the same names.
-17. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+17. `local-files` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself for stacks on one machine, without a
+   database of its own (`src/local_files.rs`). It answers `GET /catalog-assets/*` and
+   `GET /marketplace-listing-photos/*` from the folders that `CATALOG_ASSET_LOCAL_ROOT` and
+   `MARKETPLACE_LISTING_PHOTO_LOCAL_ROOT` name, where `CATALOG_ASSET_STORAGE_KIND` and
+   `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND` are `filesystem` or not set. All are the TypeScript API's settings of
+   the same names, with its defaults. Where `DEPLOYMENT_ENVIRONMENT` is `production` it serves no folder. A path with an
+   escape, or with a part that begins with a point, is left to the TypeScript API. Nothing here writes such files yet: the
+   native routes that take pictures need a bucket.
+18. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the
@@ -535,7 +548,9 @@ to the other with the cursor it has. These differ:
 4. A batch ends at 100 patches or 384 KiB, whichever comes first, and the rest follows at once.
 5. The first `heartbeat` names only the contexts of the stream's topics, also when the page's cursor named others.
 6. These settings of the TypeScript API are not read, and its defaults hold: the batch size, the poll and heartbeat
-   intervals, the number of full batches and of topics. Its `realtime.*` metrics and log lines are not written.
+   intervals, the number of full batches and of topics.
+7. Its metrics are written, but for the three of its wakes and of the reads its streams share. Of its log lines,
+   those of each batch and of topics that were put in order are not, and none names the caller's account.
 
 ## What a caller sees
 
