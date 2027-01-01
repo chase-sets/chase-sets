@@ -26,6 +26,8 @@ mod paid;
 pub mod planned;
 mod requests;
 mod start;
+#[cfg(test)]
+pub(crate) use paid::ASKED_ALREADY;
 use paid::Purse;
 use requests::{Advanced, advance};
 pub use requests::{
@@ -98,17 +100,24 @@ const LEAVE: &str = "UPDATE catalog_scope_sync_batch_units
          attempt_count = attempt_count + $4, updated_at = now()
      WHERE batch_id = $1 AND scope_record_id = $2 AND state IN ('queued', 'running')";
 
-/// `claimCandidate`: the running scope that nobody has seen to for the longest time.
-pub(crate) const LOOK: &str = since!(
+/// `claimCandidate`: the running scopes that nobody has seen to for the longest time.
+const UNSEEN: &str = "SELECT u.batch_id, u.scope_record_id
+     FROM catalog_scope_sync_batch_units u
+     JOIN catalog_scope_sync_batches b ON b.batch_id = u.batch_id
+     WHERE u.state = 'running' AND b.status IN ('queued', 'running')
+       AND (u.claimed_until IS NULL OR u.claimed_until < now())
+     ORDER BY u.updated_at ASC, b.created_at ASC, u.ordinal ASC
+     LIMIT 10";
+/// Takes one of them, unless somebody else has it or saw to it meanwhile.
+const LOOK: &str = since!(
     "WITH candidate AS (
        SELECT u.batch_id, u.scope_record_id
        FROM catalog_scope_sync_batch_units u
        JOIN catalog_scope_sync_batches b ON b.batch_id = u.batch_id
-       WHERE u.state = 'running' AND b.status IN ('queued', 'running')
+       WHERE u.batch_id = $2 AND u.scope_record_id = $3
+         AND u.state = 'running' AND b.status IN ('queued', 'running')
          AND (u.claimed_until IS NULL OR u.claimed_until < now())
-       ORDER BY u.updated_at ASC, b.created_at ASC, u.ordinal ASC
        FOR UPDATE OF u SKIP LOCKED
-       LIMIT 1
      )
      UPDATE catalog_scope_sync_batch_units u
      SET claim_owner_id = $1,
@@ -121,8 +130,15 @@ pub(crate) const LOOK: &str = since!(
             u.plan->'scope', u.attempt_count, u.state = 'queued', ",
     ", u.plan->'participationPreview'->'units'"
 );
-/// Whoever takes this row before ending a scope finds the batch's other scopes as they are.
+/// Whoever has this row finds the batch's scopes as they are, and changes what it stands at in turn.
 const HOLD: &str = "SELECT FROM catalog_scope_sync_batches WHERE batch_id = $1 FOR UPDATE";
+/// Has a scope that still stands as this worker read it: on the same attempt, with the same run.
+const STANDS: &str = "SELECT FROM catalog_scope_sync_batch_units u
+     JOIN catalog_scope_sync_batches b ON b.batch_id = u.batch_id
+     WHERE u.batch_id = $1 AND u.scope_record_id = $2 AND u.state IN ('queued', 'running')
+       AND b.status IN ('queued', 'running')
+       AND u.attempt_count = $3 AND u.sync_run_id IS NOT DISTINCT FROM $4
+     FOR UPDATE OF u";
 /// `recordTerminal`
 const END: &str = "UPDATE catalog_scope_sync_batch_units
      SET state = $3, error_message = $4, claim_owner_id = NULL, claimed_until = NULL,
@@ -252,8 +268,9 @@ async fn pass(steps: &mut Steps<'_>, owner: &str, settings: &Settings) -> Result
             // The next pass takes another, and an operator sees which one this was.
             (Err(Error::Database | Error::Handler | Error::State), Some(scope)) => {
                 let item = format!("{}/{}", scope.batch, scope.id);
-                let leave =
-                    async |handler: &mut Handler<'_>| hindered(handler, owner, &scope).await;
+                let leave = async |handler: &mut Handler<'_>| {
+                    hindered(handler, owner, settings, &scope).await
+                };
                 ended += u64::from(steps.on(CATALOG, leave).await?);
                 seen += 1;
                 failed.push(Failed {
@@ -322,16 +339,17 @@ enum Begun {
 }
 
 /// `claimNext` and `processClaim` in one transaction, so a scope has always told its batch how it
-/// stands, and a worker that dies leaves it as it was.
+/// stands, and a worker that dies leaves it as it was. An operator who stops the batch, or takes up one
+/// with the same sets, comes before the turn or after it.
 async fn turn(
     handler: &mut Handler<'_>,
     owner: &str,
     settings: &Settings,
     taken: &RefCell<Option<Scope>>,
 ) -> Result<Option<Turned>, Error> {
-    let scope = match queued(handler).await? {
+    let scope = match queued(handler, settings).await? {
         Some(scope) => scope,
-        None => match read(&handler.rows(LOOK, &[&owner]).await?)? {
+        None => match unseen(handler, owner, settings).await? {
             Some(scope) => scope,
             None => return Ok(None),
         },
@@ -351,8 +369,31 @@ async fn turn(
     }))
 }
 
+/// What a turn takes before a scope: the ledger of what is paid for, and the batch. Everybody takes them
+/// in this order, and the scope last.
+async fn hold(handler: &Handler<'_>, settings: &Settings, batch: &str) -> Result<(), Error> {
+    paid::hold(handler, settings).await?;
+    handler.rows(HOLD, &[&batch]).await.map(drop)
+}
+
+/// The running scope whose turn it is to be looked at.
+async fn unseen(
+    handler: &Handler<'_>,
+    owner: &str,
+    settings: &Settings,
+) -> Result<Option<Scope>, Error> {
+    for row in handler.rows(UNSEEN, &[]).await? {
+        let (batch, id): (String, String) = (at(&row, 0)?, at(&row, 1)?);
+        hold(handler, settings, &batch).await?;
+        if let Some(scope) = read(&handler.rows(LOOK, &[&owner, &batch, &id]).await?)? {
+            return Ok(Some(scope));
+        }
+    }
+    Ok(None)
+}
+
 /// The first queued scope whose providers have room, and whose batch may go on.
-async fn queued(handler: &Handler<'_>) -> Result<Option<Scope>, Error> {
+async fn queued(handler: &Handler<'_>, settings: &Settings) -> Result<Option<Scope>, Error> {
     let candidates = handler.rows(QUEUED, &[]).await?;
     if candidates.is_empty() {
         return Ok(None);
@@ -386,6 +427,7 @@ async fn queued(handler: &Handler<'_>) -> Result<Option<Scope>, Error> {
         {
             continue;
         }
+        hold(handler, settings, &batch).await?;
         if let Some(scope) = read(&handler.rows(TAKE, &[&batch, &id]).await?)? {
             return Ok(Some(scope));
         }
@@ -471,8 +513,20 @@ async fn started(handler: &Handler<'_>, scope: &Scope, run: Option<&str>) -> Res
 }
 
 /// Leaves a scope whose turn the database did not take, and whether it has failed with that. It had
-/// its attempts if it never started; one whose run goes on is only looked at again.
-async fn hindered(handler: &mut Handler<'_>, owner: &str, scope: &Scope) -> Result<bool, Error> {
+/// its attempts if it never started; one whose run goes on is only looked at again. What somebody else
+/// has made of it since stays.
+async fn hindered(
+    handler: &mut Handler<'_>,
+    owner: &str,
+    settings: &Settings,
+    scope: &Scope,
+) -> Result<bool, Error> {
+    hold(handler, settings, &scope.batch).await?;
+    let stands: [&(dyn tokio_postgres::types::ToSql + Sync); 4] =
+        [&scope.batch, &scope.id, &scope.attempts, &scope.run];
+    if handler.rows(STANDS, &stands).await?.is_empty() {
+        return Ok(false);
+    }
     let is_new = scope.run.is_none();
     if is_new && scope.attempts + 1 >= ATTEMPTS {
         started(handler, scope, None).await?;
@@ -584,7 +638,7 @@ impl LinkedRunRead for Answer<'_> {
     }
 }
 
-/// `recordTerminal`
+/// `recordTerminal`, for who has the batch and the scope.
 async fn finish(
     handler: &mut Handler<'_>,
     batch: &str,
@@ -592,8 +646,6 @@ async fn finish(
     state: &str,
     words: Option<&str>,
 ) -> Result<(), Error> {
-    let hold = handler.prepare(HOLD).await?;
-    handler.query(&hold, &[&batch]).await?;
     let end = handler.prepare(END).await?;
     if handler
         .execute(&end, &[&batch, &scope, &state, &words])

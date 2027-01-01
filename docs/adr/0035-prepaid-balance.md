@@ -19,11 +19,43 @@ channel has no sale proceeds here, so the Wallet is empty and no label can be bo
 charge a card for a Wallet Funding Payment, but until now Settlement had nowhere to hold that
 money.
 
-Money added by card is not earnings. It must be spendable on the platform, returnable to the card
-it came from, and never payable to a bank. [ADR 0020](./0020-wallet-adjustment-authority-and-balance-types.md)
+Money added by card or US bank debit is not earnings. It must be spendable on the platform,
+returnable to its source and never paid out as earnings. [ADR 0020](./0020-wallet-adjustment-authority-and-balance-types.md)
 already requires that such value never be summed into available balance.
 
 ## Decision
+
+### US bank debits
+
+Cards remain the default. Where Payments also allows `bank-account`, Stripe's Payment Element
+collects the debit mandate and verifies the account immediately, as for orders. This does not make
+the payment immediate. A debit can take up to four business days to clear. Its reservation counts
+against the same limits as a card from the start. Even after 30 days an unresolved debit still
+counts toward the rolling limit. Processing means authorized, never captured.
+Only success credits a lot. The checkout policy for this method charges 0.5% of the gross debit,
+rounded up to cents: adding $10 costs $10.06. The fee is not credited or refunded.
+
+The reservation records the method alongside the start time, so the spend wait does not depend
+on projection order. Missing starts take the longer new-account wait. The method defaults to card
+on older Payments quotes and reservations. No Wallet event or public funding fact changes.
+The default bank wait is 72 hours after capture for new accounts and zero for others.
+
+A failed debit leaves a reusable Stripe intent. Payments closes it and releases the reservation
+only after confirmed cancellation. An unknown result keeps its room. A return after success is
+an uncontestable bank dispute: Stripe's lost determination goes through the same clawback as a
+lost card dispute. Existing holds are preserved and available balance can become negative.
+
+For a bank debit, request a refund before 180 days from the start of the payment (the confirmed
+quote, not the potentially much later observation of capture). An older request is still tracked
+to its outcome. A card has no assumed local deadline; the processor decides. In the accounting
+rules below, a refund to the original source is never a payout, even when the source is a bank.
+
+We allow a refund as soon as the debit clears, even during the hold on spending. We accept
+the risk that the bank may later return the debit as unauthorized even after we have refunded
+it. That can cost Chase Sets the same amount twice. The lost-dispute clawback still applies and
+can take the account below zero. The funding limits bound the exposure per account, not the
+time the bank has to return a debit. Before enabling bank funding, verify a return after a
+refund in Stripe test mode, including both movements of money and the resulting Wallet balance.
 
 ### One authority
 
@@ -38,7 +70,7 @@ Each captured Wallet Funding Payment becomes one **Prepaid Lot**, keyed by its f
 is credited with the requested amount. The Wallet Funding Fee was charged on top of that amount
 and is never credited. A capture delivered again credits nothing.
 
-What is left of a lot is its requested amount less what was spent from it, refunded to the card
+What is left of a lot is its requested amount less what was spent from it, refunded to the original payment method
 and clawed back. Prepaid Balance is the sum of what is left of every lot. Amounts are decimal
 strings with two fractional digits and all arithmetic is in whole cents
 ([ADR 0034](./0034-money-representation-and-arithmetic.md)).
@@ -59,7 +91,7 @@ purchase may hold, but stays a debt of available balance.
 
 ### Limits and the wait before new money can be spent
 
-Payments decides how much an account may add, because it owns the card payment. Its policy holds
+Payments decides how much an account may add, because it owns the payment. Its policy holds
 the numbers, and it asks Settlement, through the `prepaidHoldings` port, what is left of each lot.
 
 - An account may hold at most a set amount of added money. A quote and the start of a payment are
@@ -72,7 +104,7 @@ the numbers, and it asks Settlement, through the `prepaidHoldings` port, what is
   fit together at least the later one sees both, and two payments at once cannot both pass; when
   they look at the same moment, both may be refused. Money that came back to a lot since the quote
   is counted, and a funding credited between the two reads counts too much and never too little. A
-  start that no longer fits is closed as never created, its amount is released, and the card is not
+  start that no longer fits is closed as never created, its amount is released, and the person is not
   charged. Each read uses one database connection with no transaction open on another, so Payments
   and Settlement may share a pool.
 - What an account holds must be known before it can add money. The transaction waits at most five
@@ -103,7 +135,7 @@ Payments cannot answer, is not spent on a guess. Available balance and active ho
 in that time, and a purchase that asks for no wallet balance reads none of this.
 
 Waiting concerns new holds only. Waiting money is the account's: it is part of Prepaid Balance, counts
-toward the most it may hold, can go back to its card, and is taken back by a lost dispute like any
+toward the most it may hold, can go back to its source, and is taken back by a lost dispute like any
 other. A hold that is already active is charged as it was placed: what it reserved of each lot and of
 available balance pays for the charge. Only the amount above the hold, and a debit whose hold is
 missing or has ended, is decided afresh. Such a debit is for something that has already happened (a
@@ -115,7 +147,7 @@ When a spend is returned (a voided or refunded label), what it took from each lo
 lot, and the rest to available balance. Across several partial returns a spend gives back no more prepaid
 money than it took.
 
-### Refund to the card
+### Refund to the original payment method
 
 Payments asks Settlement before it refunds added funds, through the `prepaidRefundAuthority` port.
 
@@ -123,7 +155,7 @@ Payments asks Settlement before it refunds added funds, through the `prepaidRefu
    It never takes from another lot or from available balance. A repeat with the same facts answers
    with the same reservation, also after that reservation was committed: the port has no other
    answer for a granted refund. The repeat does not pay twice, because Payments sends a refund to
-   the card processor only in the step that claims its submission, and a refund is claimed once;
+   the processor only in the step that claims its submission, and a refund is claimed once;
    later passes look the refund up and never send it again. A repeat with another amount is
    refused.
 2. `commit` turns the reservation of a refund the processor paid into one debit of that lot. The
@@ -138,24 +170,24 @@ Payments asks Settlement before it refunds added funds, through the `prepaidRefu
    failed or cancelled. The `payments.wallet-funding-refund-failed` fact drives the same command.
    Payments publishes that fact after the refund's own fact, so the commit is decided first. The
    credit needs the committed reservation and the same processor refund the commit named. The
-   card fee was never part of the lot and is not returned.
+   processing fee was never part of the lot and is not returned.
 
 A reservation ends only by commit or release, never on a timer, and neither ending is undone. The
 credit is the one step that can follow a commit, and nothing follows it: the refund is over, and
-sending that money to the card again takes a new refund. A paid refund that matches no exact open
+sending that money to the same account again takes a new refund. A paid refund that matches no exact open
 reservation debits nothing, a failed refund that matches no exact committed reservation credits
 nothing, and each is recorded on the Wallet as a **Refund Exception** for an operator.
 
 A Spend Hold and a Refund Reservation draw on the same unreserved money in the same commit
 boundary, so no cent is given to both, whichever is asked for first.
 
-Money the account owes comes off what can go back to the card, the same way it comes off what a
+Money the account owes comes off what can go back to the person, the same way it comes off what a
 purchase can use. When available balance is negative, or holds reserve more of it than it has,
 that shortfall of prepaid money stays in the Wallet to cover the debt, and a refund is granted only
 from the rest. An account that owes 4.00 and holds 10.00 of added money can have 6.00 back on its
-card. A request above that is refused whole (`insufficient-unspent`), never granted in part.
+original payment method. A request above that is refused whole (`insufficient-unspent`), never granted in part.
 
-### Lost card disputes
+### Lost disputes
 
 When the processor reports a Wallet Funding Payment's dispute as lost, Settlement takes back the
 disputed amount: from what is left of that lot, then from other lots' unreserved money, then from
@@ -164,14 +196,14 @@ dispute fee is passed through as a separate `fee` debit of available balance.
 
 A dispute on a lot nothing was spent from therefore leaves available balance below zero by the
 Wallet Funding Fee plus the processor's dispute fee: the lot covers only the requested amount, the
-card was charged that amount plus the fee, and the bank takes back all of it. For 25.00 added with
+person was charged that amount plus the fee, and the bank takes back all of it. For 25.00 added with
 a 0.89 fee and a 15.00 dispute fee, the lot gives 25.00 and available balance ends 15.89 lower.
 The ruling in the decision above makes the account bear both fees.
 
 Money that a Spend Hold or a Refund Reservation set aside before the dispute was recorded is not
 taken from under it. The lot is closed to new spending and refunds, and the clawback is applied in
 the commit that ends the last such hold or reservation. A lot that lost a dispute is never
-refundable to the card afterwards. An opened or won dispute moves no money.
+refundable afterwards. An opened or won dispute moves no money.
 
 ### Reads
 
@@ -282,7 +314,7 @@ failing one and its own stream goes on; it is applied, in order, when the accoun
 again. A fact that fails with nothing kept before it fails in the projection as any event does.
 
 Facts are ordered per account, not per funding, so a fact that cannot be applied also delays the
-account's other fundings: they are charged to the card and not yet shown. When such a fact can
+account's other fundings: they are charged and not yet shown. When such a fact can
 never be applied, an operator with `payouts.reconcile` sets it aside with
 `POST /wallet/prepaid/kept-facts/{eventId}/set-aside`. Only a waiting fact that has failed three
 times in a row can be set aside, so one that failed once and would have applied on the next try
@@ -318,20 +350,20 @@ listed as held.
 Setting a fact aside is a choice about who carries the money in the meantime. It depends on the
 fact:
 
-- A captured funding: the card was charged and the Wallet shows nothing. The account is owed the
+- A captured funding: the person was charged and the Wallet shows nothing. The account is owed the
   requested amount until the funding is returned and credited, or settled by hand.
 - A lost dispute: the processor has already taken the disputed amount and its fee from the
   platform, and the Wallet does not know. The funding's lot stays in the Wallet and can be spent,
-  and a refund of it to the card can still be reserved, and the dispute fee is not charged. The
+  and a refund of it to the original payment method can still be reserved, and the dispute fee is not charged. The
   platform is exposed for the disputed amount plus the dispute fee for as long as the fact is set
   aside. Returning it takes the whole amount back as any lost dispute does, from that lot, then
   other lots, then available balance, which may go below zero and is then recovered as any Negative
   Balance is.
-- A paid refund: the money has gone back to the card. Its Refund Reservation stays active, so that
+- A paid refund: the money has gone back to the original payment method. Its Refund Reservation stays active, so that
   part of the lot cannot be spent or refunded a second time, but the Wallet's Prepaid Balance and
   the liability total still include it until the refund is committed. Nothing more can leave, and
   both figures are too high by the refund amount.
-- A failed refund: the money did not reach the card and is not back in the Prepaid Balance. The
+- A failed refund: the money did not reach the original payment method and is not back in the Prepaid Balance. The
   account is owed the refund amount until the fact is returned and credited. A returned fact is
   still checked with Payments before any credit.
 
@@ -347,7 +379,7 @@ capture time suggests. Totals are not affected.
 One case cannot be made exact by order and is refused instead. Payments reports a paid refund only
 for a reservation Settlement granted, and Settlement grants one only against a credited lot. A paid
 refund of a funding that still waits to be credited is therefore a refund nothing here authorized,
-and crediting that funding in full would show money that has gone back to the card. That funding
+and crediting that funding in full would show money that has gone back to the original payment method. That funding
 is not credited. Its kept facts, and any later fact about it, are held with the reason
 `refund-without-reservation`. A held fact is never applied automatically and the account's other
 fundings still apply. The operator read lists held facts; an operator works out what the account is
@@ -362,10 +394,10 @@ failure. The scheduled pass and a worker's start also write it to the worker's
 failure itself cannot be recorded, that is logged too, the account is tried again on the next pass
 without a wait, and the pass goes on to other accounts.
 
-A refund made at the card processor outside Payments produces no refunded fact, whether the setting
+A refund made at the processor outside Payments produces no refunded fact, whether the setting
 is on or off. Payments shows it to operators beside any refund creation the processor refuses for
 that payment, and keeps that creation's reservation while the other refund is live, because its
-money went to the card and was never taken off the lot.
+money went to the original payment method and was never taken off the lot.
 
 With a creation held, an operator settles it ([#14116 Let an operator settle an outside refund that keeps a refused card refund on hold](https://github.com/chase-sets/chase-sets/issues/14116)):
 the operator names every outside refund, Payments checks that they are the whole difference
@@ -402,10 +434,13 @@ Turning the setting off after it has been on hides nothing and takes nothing bac
   spendable, until the setting is on again and its refund is finished.
 - Payments asks Settlement for this setting (`prepaidBalanceSwitch`, bound in the API and the worker).
   While it is off, or where nothing binds it, Payments quotes and starts no funding, and its
-  reconciliation cancels payments not yet paid. A card form open at the switch can still charge until
+  reconciliation closes idle forms but not a bank debit in processing. A form open at the switch can still charge until
   that run; the capture is kept, so the Wallet does not show it until the setting is on again.
 
 ### Rolling back
+
+After the first bank payment starts, run a bank-aware reader and reconciler even after taking
+bank accounts out of the policy. The steps below describe the original prepaid rollout only.
 
 This release is the first that can read prepaid events, and it ships with the setting off. The
 setting is turned on by a later deployment, so the readers are in place one release before any
@@ -449,15 +484,15 @@ money moved. Existing rows default the new columns to zero.
 ## Consequences
 
 - A label or checkout credit can be paid from added funds by an account with no sales.
-- An account with a negative available balance can neither spend nor take back to its card the
+- An account with a negative available balance can neither spend nor take back to its source the
   added funds that cover what it owes.
 - Native runners that fold the Wallet stream or mirror the changed SQL must be updated before the
   setting is turned on anywhere they run.
 - A refund asked for while the setting was off was refused before anything was reserved or sent to
-  the card processor, and that answer is final for that refund ID. Whoever called
-  `POST /account/wallet-fundings/{id}/refunds` meets it: the Money page's Withdraw to card, or
+  the processor, and that answer is final for that refund ID. Whoever called
+  `POST /account/wallet-fundings/{id}/refunds` meets it: the Money page's Withdraw, or
   another client. They ask again with a new refund ID once the setting is on and the funding is
   credited; each new Withdraw form does that. No operator action is needed.
 - The Money page, checkout and the label review offer adding funds only where Payments says the
-  account can. The Money page also leads to Withdraw to card, which asks for one refund of each
-  card payment that has unspent money.
+  account can. The Money page also leads to Withdraw, which asks for one refund of each
+  payment that has unspent money.

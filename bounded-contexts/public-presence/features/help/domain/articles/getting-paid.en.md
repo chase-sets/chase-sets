@@ -79,6 +79,12 @@ For 24 hours after you change your payout destination, you can't request a payou
 
 Every sale carries a seller-funded fulfillment allowance. The allowance funds the order's Order Protection contribution first and shipping second, and your order payout detail itemizes both. See [Marketplace sales and checkout fees](/sales-fees) for the published rates.
 
+## Money you add yourself
+
+Where Add funds is available, choose an amount in Money. Check the fee and total for each available payment method before continuing. A US bank payment can take up to four business days to clear, even when Stripe verifies your account right away. It counts toward your limits while you wait. Check Money instead of paying again. A new account may have to wait longer after the payment clears; the page shows the wait.
+
+This money pays for purchases and shipping labels, not payouts. Withdraw added money asks for the unspent amount back on the original card or bank account. For a bank payment, ask within 180 days. The processing fee is not refunded. Contact support if you can no longer request a refund. If your bank returns a payment after you spent it, your balance can go below zero.
+
 ## If your balance goes negative
 
 Refunds, chargebacks, and payout recoveries can push a wallet below zero. New sale proceeds then offset the negative balance first, before any remainder enters the normal clearance pipeline. Payout requests stay paused until the balance recovers, and a large negative balance that lasts moves the account to collections, which also makes your listings unavailable to buyers. Listings do not come back by themselves when the balance recovers, so choose **End time away** on [your listings](/account/listings).

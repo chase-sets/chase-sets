@@ -217,7 +217,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORTS,
             "  async function enqueueIntegrationJob(",
             "\n  }\n",
-            0xfd3f_5412_536d_a5b0,
+            0xe541_9490_bcab_6589,
         ),
         (
             VERSIONS,

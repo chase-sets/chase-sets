@@ -29494,6 +29494,7 @@ fn funding_api(stand: &Stand, session: &str, method: &Method, path: &str, body: 
         });
     }
     let rest = path.strip_prefix(FUNDINGS)?;
+    let bank = matches!(session, "funder_bank" | "funder_bank_only");
     let refused = |status: StatusCode, code: &str| (status, Json(json!({ "error": { "code": code } }))).into_response();
     let off = match session {
         "funder_off" => Some("funding_prepaid_balance_off"),
@@ -29509,11 +29510,27 @@ fn funding_api(stand: &Stand, session: &str, method: &Method, path: &str, body: 
     };
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
     Some(match (method.as_str(), rest) {
+        ("GET", "") => {
+            let payments = if bank {
+                json!([
+                    {"fundingId":"wfp_processing","status":"authorized","paymentMethodCategory":"bank-account","grossAmount":"50.26"},
+                    {"fundingId":"wfp_closed","status":"cancelled","paymentMethodCategory":"bank-account","grossAmount":"13.26",
+                        "bankFailure":"insufficient-funds","bankFailedAt":jiff::Timestamp::now().to_string()},
+                    {"fundingId":"wfp_old","status":"cancelled","paymentMethodCategory":"bank-account","grossAmount":"21.26",
+                        "bankFailure":"account-unavailable","bankFailedAt":"2020-01-01T00:00:00Z"}
+                ])
+            } else {
+                json!([])
+            };
+            Json(json!({"items": payments})).into_response()
+        }
         ("GET", "/availability") => {
             let mut answer = json!({
                 "available": off.is_none(), "reason": off, "currencyCode": "usd", "minimumAmount": "5.00", "maximumAmount": "250.00",
             });
             let limits = match session {
+                "funder_bank" => json!({"allowedMethods":["card","bank-account"], "spendWaitHours":{"card":0,"bank-account":72}}),
+                "funder_bank_only" => json!({"allowedMethods":["bank-account"], "spendWaitHours":{"bank-account":0}}),
                 "funder_new" => json!({
                     "maximumAmount": "100.00", "maximumBalanceAmount": "2000.00", "balanceRemainingAmount": "1940.00",
                     "newAccount": {
@@ -29534,14 +29551,16 @@ fn funding_api(stand: &Stand, session: &str, method: &Method, path: &str, body: 
             if let Some(code) = off {
                 return Some(refused(StatusCode::BAD_REQUEST, code));
             }
-            assert_eq!((&sent["currencyCode"], &sent["paymentMethodCategory"]), (&json!("usd"), &json!("card")), "{sent}");
+            let debit = bank && sent["paymentMethodCategory"] == "bank-account";
+            let category = if debit { "bank-account" } else { "card" };
+            assert_eq!((&sent["currencyCode"], &sent["paymentMethodCategory"]), (&json!("usd"), &json!(category)), "{sent}");
             let amount = sent["requestedAmount"].as_str().expect("an amount");
-            let print = format!("fq_{amount}");
-            let total = format!("{:.2}", amount.parse::<f64>().unwrap() + 1.0);
+            let print = if debit { format!("bank_{amount}") } else { format!("fq_{amount}") };
+            let total = format!("{:.2}", amount.parse::<f64>().unwrap() + if debit { 0.26 } else { 1.0 });
             let Some(agreed) = sent["quoteFingerprint"].as_str() else {
                 return Some(
                     Json(json!({ "fundingId": sent["fundingId"].as_str().unwrap_or("wfp_new"), "quote": {
-                        "payment_method_category": "card", "marketplace_checkout_fee_amount": "1.00", "total_amount": total,
+                        "payment_method_category": category, "marketplace_checkout_fee_amount": if debit {"0.26"} else {"1.00"}, "total_amount": total,
                         "processor_amount": total, "quote_fingerprint": print,
                     } }))
                     .into_response(),
@@ -29564,6 +29583,7 @@ fn funding_api(stand: &Stand, session: &str, method: &Method, path: &str, body: 
                 return Some(StatusCode::BAD_GATEWAY.into_response());
             }
             let state = match id {
+                "wfp_new" if bank => "ready",
                 "wfp_new" if count(Method::GET, &format!("{FUNDINGS}/wfp_new")) > 1 => "adding",
                 "wfp_new" if count(Method::POST, &format!("{FUNDINGS}/wfp_new/check")) > 1 => "processing",
                 "wfp_new" => "ready",
@@ -29584,6 +29604,14 @@ fn funding_api(stand: &Stand, session: &str, method: &Method, path: &str, body: 
                 },
                 "paymentStarted": state != "quoted",
             });
+            if bank {
+                funding["paymentMethodCategory"] = json!("bank-account");
+                funding["grossAmount"] = json!("50.26");
+                funding["feeAmount"] = json!("0.26");
+                if matches!(state, "closed" | "unknown") {
+                    funding["bankFailure"] = json!("insufficient-funds");
+                }
+            }
             if !matches!(
                 state,
                 "ready" | "declined" | "retried" | "processing" | "closed" | "unavailable" | "unknown" | "quoted" | "unanswered"
@@ -29686,6 +29714,14 @@ impl Prepaid {
                 (1..=4).map(|n| lot(&n.to_string(), 1000, "pending")).collect()
             }
             "funder_empty" => vec![],
+            "funder_deadlines" => {
+                vec![
+                    lot("card", 500, "committed"),
+                    lot("expired", 1100, "committed"),
+                    PrepaidPayment { disputed: true, ..lot("heldbank", 800, "committed") },
+                    lot("recent", 700, "committed"),
+                ]
+            }
             _ if session == "funder_many" || session.starts_with("funder_pages_") => (0..130)
                 .map(|n| match n {
                     5 => lot("005", 1000, "pending"),
@@ -29716,7 +29752,12 @@ impl Prepaid {
             .filter(|refund| refund.payment == id)
             .map(|r| json!({ "refundId": r.id, "amount": crate::add_funds::text(r.cents), "status": r.payments, "exception": null }))
             .collect();
-        json!({ "fundingId": id, "status": "captured", "paymentStarted": true, "refundedAmount": "0.00", "refunds": refunds })
+        let mut payment = json!({ "fundingId": id, "status": "captured", "paymentStarted": true, "refundedAmount": "0.00", "refunds": refunds });
+        if matches!(id, "wfp_expired" | "wfp_heldbank" | "wfp_recent") {
+            payment["paymentMethodCategory"] = json!("bank-account");
+            payment["refundBefore"] = json!(if id == "wfp_expired" { "2020-01-01T00:00:00Z" } else { "2099-06-22T10:00:00Z" });
+        }
+        payment
     }
 }
 
@@ -30446,12 +30487,12 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
     // Money this account added by card is its own figure beside the available balance, with its activity.
     assert!(shown.contains(" Balance $26.83 "), "added money is not part of what can be paid out: {shown}");
     assert!(
-        shown.contains("Prepaid balance $40.00 Money you added by card. It pays for purchases and shipping labels first. It isn’t paid out to your bank."),
+        shown.contains("Prepaid balance $40.00 Money you added. It pays for purchases and shipping labels first. It isn’t paid out as earnings."),
         "{shown}"
     );
-    assert!(shown.contains("Money added by card Oct 23, 2026 +$40.00"), "{shown}");
+    assert!(shown.contains("Money added Oct 23, 2026 +$40.00"), "{shown}");
     // A card refund of added money that failed after it was paid is named, not shown as "Other".
-    assert!(shown.contains("Card refund failed, money returned to your balance Oct 23, 2026 +$3.00"), "{shown}");
+    assert!(shown.contains("Refund failed, money returned to your balance Oct 23, 2026 +$3.00"), "{shown}");
     // An account that never added money sees no such line.
     let (_, _, html) = pilot.send(get(MONEY, Some("banker"))).await;
     assert!(!text(&html).contains("Prepaid balance"), "{html}");
@@ -30503,6 +30544,46 @@ async fn money_and_checkout_offer_add_funds_only_where_payments_lets_the_account
     let (status, headers, _) = pilot.send(get(ADD_FUNDS, None)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/sign-in?returnTo=%2Faccount%2Fdesk%2Fmoney%2Fadd"));
+}
+
+#[tokio::test]
+async fn bank_funding_requires_an_offer_and_a_separate_confirmation_and_waits_for_success() {
+    let pilot = Pilot::new().await;
+    let review = format!("{ADD_FUNDS}?amount=50.00");
+    let (_, _, html) = pilot.send(get(&review, Some("funder"))).await;
+    assert!(!html.contains("bank-account") && !html.contains("Continue to bank payment"), "{html}");
+    let (_, _, html) = pilot.send(get(&review, Some("funder_bank"))).await;
+    let shown = text(main_of(&html));
+    assert!(
+        shown.contains("Card fee $1.00 Card total $51.00") && shown.contains("Bank payment fee $0.26 Bank payment total $50.26"),
+        "{shown}"
+    );
+    assert!(shown.contains("4 business days") && shown.contains("72 hours"), "{shown}");
+    let form = html.split("<form").find(|form| form.contains("Continue to bank payment")).unwrap();
+    assert_eq!(hidden(form, "method"), "bank-account");
+    assert_eq!(hidden(form, "quote"), "bank_50.00");
+    let body = "funding=wfp_new&amount=50.00&method=bank-account&quote=bank_50.00";
+    let (status, _, _) = pilot.send(post(ADD_FUNDS, "funder_bank", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    for (id, says) in [
+        ("ready", "authorize Chase Sets to debit $50.26"),
+        ("processing", "Allow up to 4 business days"),
+        ("closed", "There wasn’t enough money"),
+    ] {
+        let (_, _, html) = pilot.send(get(&format!("{ADD_FUNDS}/wfp_{id}"), Some("funder_bank"))).await;
+        assert!(text(main_of(&html)).contains(says), "{html}");
+        assert_eq!(html.contains("data-payment-confirm"), id == "ready", "{html}");
+    }
+    let (_, _, html) = pilot.send(get(MONEY, Some("funder_bank"))).await;
+    let shown = text(main_of(&html));
+    assert!(shown.contains("There wasn’t enough money") && shown.contains("Try adding money again"), "{shown}");
+    assert!(!shown.contains("This bank account can’t be used"), "{shown}");
+    let (_, _, closing) = pilot.send(get(&format!("{ADD_FUNDS}/wfp_unknown"), Some("funder_bank"))).await;
+    let closing = text(main_of(&closing));
+    assert!(closing.contains("We’re closing this payment") && !closing.contains("on its way"), "{closing}");
+    assert!(text(main_of(&html)).contains("Check bank payment of $50.26") && html.contains("wfp_processing"), "{html}");
+    let (_, _, html) = pilot.send(get(&review, Some("funder_bank_only"))).await;
+    assert!(html.contains("Continue to bank payment") && !html.contains("Continue to card payment"), "{html}");
 }
 
 #[tokio::test]
@@ -30631,6 +30712,29 @@ fn asked_refunds(pilot: &Pilot) -> Vec<(String, String, String)> {
 }
 
 #[tokio::test]
+async fn withdrawing_leaves_an_expired_bank_payment_out_of_the_offer_and_the_refunds() {
+    let pilot = Pilot::new().await;
+    let session = "funder_deadlines";
+    let (_, _, html) = pilot.send(get(WITHDRAW, Some(session))).await;
+    let shown = text(main_of(&html));
+    assert!(
+        shown.contains("You can withdraw $12.00")
+            && shown.contains("We can no longer send this money back to your bank automatically."),
+        "{shown}"
+    );
+    assert!(shown.contains("Contact support") && shown.contains("or past its bank refund deadline"), "{shown}");
+    assert_eq!(shown.matches("Request a bank refund before").count(), 1, "{shown}");
+    assert!(shown.contains("Request a bank refund before") && shown.contains("2099"), "{shown}");
+    let (status, _, _) = pilot.send(post(WITHDRAW, session, &format!("amount=23.00&attempt={KEPT_REVIEW}"), false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(asked_refunds(&pilot).is_empty());
+    let (status, _, _) = pilot.send(post(WITHDRAW, session, &format!("amount=12.00&attempt={KEPT_REVIEW}"), false)).await;
+    assert_eq!(status, StatusCode::OK);
+    let asked = asked_refunds(&pilot);
+    assert_eq!(asked.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["wfp_card", "wfp_recent"]);
+}
+
+#[tokio::test]
 async fn withdrawing_asks_for_every_unspent_payment_once_past_the_first_page() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(WITHDRAW, Some("funder_many"))).await;
@@ -30640,7 +30744,7 @@ async fn withdrawing_asks_for_every_unspent_payment_once_past_the_first_page() {
     assert!(shown.contains("$5.00 of your Prepaid Balance can’t be withdrawn."), "the disputed payment: {shown}");
     assert!(
         shown.contains(
-            "Withdraw requests a refund of your unspent Prepaid Balance to the card you used to add it. The processing fee isn’t \
+            "Withdraw requests a refund of your unspent Prepaid Balance to the card or bank account you used to add it. The processing fee isn’t \
              refunded. If a refund is confirmed as refused or failed, its unspent amount returns to your Prepaid Balance. It is \
              available to spend after that return is recorded, subject to other holds."
         ),
@@ -30655,7 +30759,7 @@ async fn withdrawing_asks_for_every_unspent_payment_once_past_the_first_page() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(main_of(&html));
     assert!(shown.contains("We requested $30.00 in refunds The list below shows where each one stands."), "{shown}");
-    assert!(shown.contains("Refund in progress $10.00") && shown.contains("Refund submitted to your card $20.00"), "{shown}");
+    assert!(shown.contains("Refund in progress $10.00") && shown.contains("Refund submitted $20.00"), "{shown}");
     assert!(shown.contains("You have nothing to withdraw right now"), "{shown}");
     assert!(shown.contains("$15.00 of your Prepaid Balance can’t be withdrawn."), "on hold and disputed: {shown}");
     assert!(shown.contains("Refunds submitted $20.00 Left $0.00"), "{shown}");
@@ -30775,7 +30879,7 @@ async fn a_refund_says_its_money_is_back_only_once_settlement_put_it_there() {
     // The money page leads here only with added money and only a member who may ask.
     let link = format!(r#"href="{WITHDRAW}""#);
     let (_, _, html) = pilot.send(get(MONEY, Some("funder_history"))).await;
-    assert!(text(&html).contains("Withdraw to card") && text(&html).contains("See refunds"), "{html}");
+    assert!(text(&html).contains("Withdraw added money") && text(&html).contains("See refunds"), "{html}");
     assert_eq!(html.matches(&link).count(), 2, "{html}");
     for session in ["funder", "busy_banker"] {
         let (_, _, html) = pilot.send(get(MONEY, Some(session))).await;
@@ -30803,6 +30907,12 @@ fn withdrawing_promises_no_time_and_no_arrival() {
     let words: Value = serde_json::from_str(include_str!("../locales/pilot.en.json")).unwrap();
     for (key, says) in words["withdraw"].as_object().expect("the page's words") {
         let says = says.as_str().unwrap().to_lowercase();
+        // A cutoff for requesting a refund is not a promise of when the money will arrive.
+        let says = if key == "held" {
+            says.strip_suffix(" or past its bank refund deadline.").expect("the eligibility cutoff")
+        } else {
+            &says
+        };
         for promise in [
             "minute",
             "hour",

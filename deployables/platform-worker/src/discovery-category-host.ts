@@ -12,6 +12,7 @@ import {
   validNativePictures,
   type NativePictures,
 } from "./native-catalog-jobs";
+import { nativeHostLines } from "./native-host-lines";
 import {
   isNativeJobName,
   isNativeJobReason,
@@ -1147,9 +1148,11 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
     // A pipe host drains and exits once its standard input closes.
     const current = launch(binary, [], {
       env: { ...options.telemetry, ...environment() },
-      stdio: pipes ? ["pipe", "ignore", "ignore"] : "ignore",
+      stdio: [pipes ? "pipe" : "ignore", "ignore", "pipe"],
       windowsHide: true,
     });
+    const lines = nativeHostLines(options.logger);
+    current.stderr?.setEncoding("utf8").on("data", lines.read).on("end", lines.end).on("error", lines.end);
     // A host that already exited closes its end; the write side then errors, not the worker.
     current.stdin?.on("error", () => {});
     const startedAt = Date.now();
@@ -2523,7 +2526,9 @@ export async function startDiscoveryCategoryNative(
      * Also let the host schedule its groups itself, on what the idle check reads, instead of
      * being asked for each pass. It then admits its own passes, under this worker's owner id.
      */
-    schedule?: HostSchedule & Readonly<{ pollIntervalMs: number; turns: "one" | "small" }>;
+    schedule?: HostSchedule & Readonly<{ pollIntervalMs: number; turns: "one" | "small" | "any" }>;
+    /** Called once the host has taken the schedule; what it returns is told how long a group has waited. */
+    trackWait?: () => (waitedMs: number) => void;
     /** What the host sends its own log lines by (see nativeHostTelemetry); without it, it sends none. */
     telemetry?: Readonly<Record<string, string>>;
     /** Whether this worker's own order commands accept the zero-tax quote, for a group whose runner knows only that one. */
@@ -2850,6 +2855,7 @@ export async function startDiscoveryCategoryNative(
           ...scheduler,
           pollIntervalMs: schedule.pollIntervalMs,
           turns: schedule.turns,
+          onLooked: input.trackWait?.(),
           ...scheduleReports(input.logger),
         });
       } else if (input.local) throw new Error("Native schedule attestation refused.");

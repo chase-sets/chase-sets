@@ -1912,32 +1912,16 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
-          KUBECONFIG: ${{ runner.temp }}/chase-sets-staging.kubeconfig
-          EXPECTED_RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
-          EXPECTED_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL }}
           PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
-          # A managed-Postgres failover can truncate Catalog's UNLOGGED replay tables.
-          # Give only a detected Catalog recovery one bounded cold-replay window; ordinary
-          # representative commerce runs keep the 600s per-step budget.
-          REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS: ${{ vars.STAGING_CATALOG_PROJECTION_RECOVERY_TIMEOUT_MS || '1800000' }}
           PROJECTION_CONVERGENCE_BUDGET_MS: ${{ vars.STAGING_PROJECTION_CONVERGENCE_BUDGET_MS || '300000' }}
           PROJECTION_CONVERGENCE_POLL_INTERVAL_MS: ${{ vars.STAGING_PROJECTION_CONVERGENCE_POLL_INTERVAL_MS || '5000' }}
           PROJECTION_CONVERGENCE_PROJECTION_NAMES: ${{ vars.STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES || 'checkout.session-projection' }}
         run: |
           set -euo pipefail
-          cd ../../..
-          # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
-          seeder="$RUNNER_TEMP/staging-commerce-seed"
-          mkdir -p "$seeder"
-          git archive "$GITHUB_SHA" scripts/staging-commerce-seed.mjs | tar -x -C "$seeder"
-          cd "$seeder"
-          node scripts/staging-commerce-seed.mjs "$GITHUB_WORKSPACE"
-
-          cd "$GITHUB_WORKSPACE/infrastructure/digitalocean/platform"
           admin_domain="$(terraform output -raw admin_domain)"
           if [ -z "$admin_domain" ]; then
             echo "Required staging admin domain was not present in Terraform outputs." >&2
@@ -2010,7 +1994,6 @@ jobs:
           name: staging-buy-now-freshness-probes
           path: |
             artifacts/release-health/staging-projection-convergence-gate.json
-            artifacts/release-health/staging-representative-commerce-state
             artifacts/release-health/guest-buy-now-freshness-probe.json
             artifacts/release-health/account-buy-now-freshness-probe.json
           if-no-files-found: error

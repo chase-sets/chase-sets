@@ -599,6 +599,8 @@ const steps = {
   /** Settlement never heard of this one's money. */
   captured_alone: (of) => seen(of, "captured"),
   failed: (of) => seen(of, "failed"),
+  refused_by_bank: (of) => ({ ...seen(of, "failed"), reason: "insufficient-funds" }),
+  never_created: () => ({ type: "FailNeverCreated", at }),
   cancelled: (of) => seen(of, "cancelled"),
   requested: (of, id) => ({ type: "RequestRefund", identity: identity(of, id), at }),
   reserved: (of, id) => ({
@@ -725,8 +727,9 @@ it.skipIf(!config)(
        * A funding quoted so many hours ago, and what happened to it and to its refund of the same name since. Whether its
        * money came back is not asked until `ask` says so.
        */
-      const funds = async (id: string, hours: number, then: readonly Step[] = []) => {
+      const funds = async (id: string, hours: number, then: readonly Step[] = [], isBank = false) => {
         made += 1;
+        const category = isBank ? "bank-account" : "card";
         const quote = {
           fundingId: funding(id),
           accountId: "acc_1" as const,
@@ -737,11 +740,12 @@ it.skipIf(!config)(
           quoteFingerprint: "fp_1",
           quotedAt: new Date(Date.now() - hours * 3_600_000).toISOString(),
           savedInstrumentId: null,
+          ...(isBank ? { paymentMethodCategory: "bank-account" as const } : {}),
         };
         for (const side of sides) {
           await side.db.query(
-            "INSERT INTO payments_wallet_funding_creation_reservations (funding_id,account_id,requested_amount,created_at,returned_money_check_at) VALUES ($1,'acc_1',25,$2::timestamptz+$3*interval '1 second','2099-01-01')",
-            [funding(id), at, made],
+            "INSERT INTO payments_wallet_funding_creation_reservations (funding_id,account_id,requested_amount,created_at,returned_money_check_at,payment_method_category) VALUES ($1,'acc_1',25,$2::timestamptz+$3*interval '1 second','2099-01-01',$4)",
+            [funding(id), at, made, category],
           );
           await side.services.walletFunding.command(funding(id), { type: "Quote", quote }, context);
           await tell(side, id, id, then);
@@ -1258,6 +1262,79 @@ it.skipIf(!config)(
         await forget();
         console.info("i: payments of another amount");
 
+        // A bank takes days for a debit, and one that it refused is closed. It counts until Stripe has confirmed that.
+        const debits = (id: string, hours: number, then: readonly Step[] = sent) => funds(id, hours, then, true);
+        const ofBank = (code: string) => ({ last_payment_error: { code, message: "2 Market St" } });
+        const [broke, unpaid] = [ofBank("insufficient_funds"), "requires_payment_method"];
+        for (const id of ["bank_way", "bank_paid", "bank_short"]) await debits(id, 96);
+        for (const id of ["bank_idle", "bank_idle_paid", "bank_idle_euros"]) await debits(id, 25);
+        for (const id of ["bank_waits", "bank_broke", "bank_gone", "bank_other", "bank_open"]) await debits(id, 1);
+        for (const id of ["bank_retried", "bank_cut", "bank_won", "bank_less"]) await debits(id, 1);
+        await debits("bank_again", 1, [...sent, "refused_by_bank"]);
+        // Nobody asks about one that was given up: its room is free, and only Stripe's report can tell that it was paid.
+        await debits("bank_back", 1, ["claimed", "never_created", "created"]);
+        await debits("bank_ended", 1, [...sent, "refused_by_bank", "cancelled"]);
+        await debits("bank_lost", 1, ["claimed"]);
+        await debits("bank_never", 25, ["claimed"]);
+        await debits("bank_unsent", 25, []);
+        for (const { db } of sides)
+          await db.query(
+            "UPDATE payments_wallet_funding_creation_reservations SET released=true WHERE funding_id='wfp_bank_back'",
+          );
+        stripe.says({
+          "GET pi_bank_way": [stands("bank_way", "processing")],
+          "GET pi_bank_paid": [stands("bank_paid", "succeeded")],
+          "GET pi_bank_short": [stands("bank_short", "succeeded", { amount_received: 2602 })],
+          "GET pi_bank_idle": [stands("bank_idle", unpaid)],
+          "POST pi_bank_idle/cancel": [stands("bank_idle", "canceled")],
+          "GET pi_bank_idle_paid": [stands("bank_idle_paid", "requires_confirmation")],
+          "POST pi_bank_idle_paid/cancel": [stands("bank_idle_paid", "processing")],
+          "GET pi_bank_idle_euros": [stands("bank_idle_euros", unpaid)],
+          "POST pi_bank_idle_euros/cancel": [stands("bank_idle_euros", "canceled", { currency: "eur" })],
+          "GET pi_bank_waits": [stands("bank_waits", "requires_confirmation")],
+          "GET pi_bank_broke": [stands("bank_broke", unpaid, broke)],
+          "POST pi_bank_broke/cancel": [stands("bank_broke", "canceled", broke)],
+          "GET pi_bank_gone": [stands("bank_gone", unpaid, ofBank("no_account"))],
+          "POST pi_bank_gone/cancel": [stands("bank_gone", "canceled")],
+          "GET pi_bank_other": [stands("bank_other", unpaid, ofBank("debit_not_authorized"))],
+          "POST pi_bank_other/cancel": [refusal(400)],
+          "GET pi_bank_open": [stands("bank_open", unpaid, broke)],
+          "POST pi_bank_open/cancel": [stands("bank_open", unpaid, broke)],
+          "GET pi_bank_retried": [stands("bank_retried", unpaid, broke)],
+          "POST pi_bank_retried/cancel": [stands("bank_retried", "processing")],
+          "GET pi_bank_cut": [stands("bank_cut", unpaid, broke)],
+          "POST pi_bank_cut/cancel": [{ hangsUp: true }],
+          "GET pi_bank_won": [stands("bank_won", unpaid, broke)],
+          "POST pi_bank_won/cancel": [stands("bank_won", "succeeded")],
+          "GET pi_bank_less": [stands("bank_less", unpaid, broke)],
+          "POST pi_bank_less/cancel": [stands("bank_less", "canceled", { amount: 2602 })],
+          "GET pi_bank_again": [stands("bank_again", "processing")],
+          "FIND wfp_bank_lost": [found(intent("bank_lost", unpaid, broke))],
+          "POST pi_bank_lost/cancel": [stands("bank_lost", "canceled")],
+          "FIND wfp_bank_never": [found()],
+        });
+        await again("p-debits");
+        // What is still under way or was not closed is asked about again, however long that takes.
+        stripe.says({
+          "GET pi_bank_way": [stands("bank_way", "succeeded")],
+          "GET pi_bank_short": [stands("bank_short", "succeeded")],
+          "GET pi_bank_idle_paid": [stands("bank_idle_paid", unpaid, broke)],
+          "POST pi_bank_idle_paid/cancel": [stands("bank_idle_paid", "canceled")],
+          "GET pi_bank_idle_euros": [stands("bank_idle_euros", "canceled")],
+          "GET pi_bank_waits": [stands("bank_waits", "processing")],
+          "GET pi_bank_other": [stands("bank_other", "canceled")],
+          "GET pi_bank_open": [stands("bank_open", "processing")],
+          "GET pi_bank_retried": [stands("bank_retried", unpaid, ofBank("account_closed"))],
+          "POST pi_bank_retried/cancel": [stands("bank_retried", "canceled")],
+          "GET pi_bank_cut": [stands("bank_cut", unpaid, broke)],
+          "POST pi_bank_cut/cancel": [stands("bank_cut", "canceled")],
+          "GET pi_bank_less": [stands("bank_less", "canceled")],
+          "GET pi_bank_again": [stands("bank_again", "succeeded")],
+        });
+        await again("p-later");
+        await forget();
+        console.info("p: debits");
+
         // A fact neither can read, and the table neither can do without.
         await funds("strange", 1, sent);
         await funds("after", 1, sent);
@@ -1528,6 +1605,8 @@ const RECEIPTS: string[] = [
   "g-next=ran 1 1 1 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 |  | taken+refund:committed wallet+prepaid-refund-committed.v1:taken",
   "i-mismatched=ran 7 3 3 euros=funding-provider-amount-mismatch short=funding-provider-amount-mismatch late_short=funding-provider-amount-mismatch ended_euros=funding-provider-amount-mismatch operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 7 4 euros:funding-provider-amount-mismatch short:funding-provider-amount-mismatch late_short:funding-provider-amount-mismatch ended_euros:funding-provider-amount-mismatch | GET pi_other, GET ch_other, GET pi_euros, GET ch_euros, GET pi_short, GET ch_short, GET pi_late_short, POST pi_late_short/cancel, GET pi_late_blank, POST pi_late_blank/cancel, GET pi_ended_euros, FIND wfp_anonymous, GET ch_anonymous | other+captured late_blank+failed anonymous+created anonymous+captured",
   "i-matched=ran 4 4 4 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 4 0 | GET pi_euros, GET ch_euros, GET pi_short, GET ch_short, GET pi_late_short, GET pi_ended_euros | euros+captured short+captured late_short+cancelled ended_euros+cancelled",
+  "p-debits=ran 20 15 14 bank_short=funding-provider-amount-mismatch bank_idle_euros=funding-provider-amount-mismatch bank_other=stripe-refused-400 bank_cut=stripe-unreachable bank_less=funding-provider-amount-mismatch operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 20 5 bank_short:funding-provider-amount-mismatch bank_idle_euros:funding-provider-amount-mismatch bank_other:funding-reconciliation-required bank_cut:funding-reconciliation-required bank_less:funding-provider-amount-mismatch | GET pi_bank_way, GET pi_bank_paid, GET ch_bank_paid, GET pi_bank_short, GET ch_bank_short, GET pi_bank_idle, POST pi_bank_idle/cancel, GET pi_bank_idle_paid, POST pi_bank_idle_paid/cancel, GET pi_bank_idle_euros, POST pi_bank_idle_euros/cancel, GET pi_bank_waits, GET pi_bank_broke, POST pi_bank_broke/cancel, GET pi_bank_gone, POST pi_bank_gone/cancel, GET pi_bank_other, POST pi_bank_other/cancel, GET pi_bank_open, POST pi_bank_open/cancel, GET pi_bank_retried, POST pi_bank_retried/cancel, GET pi_bank_cut, POST pi_bank_cut/cancel, GET pi_bank_won, POST pi_bank_won/cancel, GET pi_bank_less, POST pi_bank_less/cancel, GET pi_bank_again, FIND wfp_bank_lost, POST pi_bank_lost/cancel, FIND wfp_bank_never | bank_way+authorized bank_paid+captured bank_idle+cancelled bank_idle_paid+authorized bank_broke+failed bank_broke+cancelled bank_gone+failed bank_gone+cancelled bank_other+failed bank_open+failed bank_retried+failed bank_retried+authorized bank_cut+failed bank_won+failed bank_won+captured bank_less+failed bank_again+authorized bank_lost+created bank_lost+failed bank_lost+cancelled bank_never+failed bank_unsent+failed",
+  "p-later=ran 11 11 11 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 11 0 | GET pi_bank_way, GET ch_bank_way, GET pi_bank_short, GET ch_bank_short, GET pi_bank_idle_paid, POST pi_bank_idle_paid/cancel, GET pi_bank_idle_euros, GET pi_bank_waits, GET pi_bank_other, GET pi_bank_open, GET pi_bank_retried, POST pi_bank_retried/cancel, GET pi_bank_cut, POST pi_bank_cut/cancel, GET pi_bank_less, GET pi_bank_again, GET ch_bank_again | bank_way+captured bank_short+captured bank_idle_paid+failed bank_idle_paid+cancelled bank_idle_euros+cancelled bank_waits+authorized bank_other+cancelled bank_open+authorized bank_retried+failed bank_retried+cancelled bank_cut+cancelled bank_less+cancelled bank_again+captured",
   "j-strange=ran 2 1 0 strange=record-refused operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 2 1 strange:funding-reconciliation-required | GET pi_after | ",
   "j-no-reservations=database refused | failed | 0",
   "j-locked=ran 2 1 0 locked=record-unavailable operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | GET pi_unlocked | ",

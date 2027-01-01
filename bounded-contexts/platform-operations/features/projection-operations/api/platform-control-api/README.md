@@ -7,7 +7,7 @@ Platform Operations' reads over several databases. The TypeScript of the first t
 and `subscriptions.ts` of `infrastructure/bounded-context-runtime` for the state of the groups.
 
 They belong to no bounded context. `PLATFORM_API_NATIVE_CONTEXTS` turns them on under the name
-`platform-control`, and no environment names it.
+`platform-control`. Staging and previews name it, and production does not.
 
 | Route | Permission | Answer |
 | --- | --- | --- |

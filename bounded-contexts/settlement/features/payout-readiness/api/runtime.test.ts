@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
-import { ProviderAdapterError } from "@chase-sets/http/provider-errors";
+import { Hono } from "hono";
+import { ProviderAdapterError, ProviderTimeoutError } from "@chase-sets/http/provider-errors";
+import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
+import { createMcpRoutes } from "@chase-sets/platform-runtime/mcp";
 import { ProviderAccountOwnerError, type ProviderPayoutReadiness } from "@chase-sets/money-movement";
+import { createSettlementPayoutReadinessMcpHandlers } from "./mcp";
 import type { PayoutReadinessCommit } from "./readiness-commit";
 import { createPayoutReadinessRuntime, PayoutAccountManagementError, type PayoutReadinessServices } from "./runtime";
 
@@ -772,6 +776,80 @@ describe("payout readiness runtime", () => {
     expect(new Set(operationEvents.map((event) => event.safeCategory))).toEqual(new Set(["provider_validation"]));
     expect(JSON.stringify(operationEvents)).not.toContain("tax id");
   });
+
+  it.each([
+    ["settlement.create-payout-onboarding-link", "Create Payout Onboarding Link.", "createPayoutSetupLink"],
+    ["settlement.refresh-readiness", "Refresh Payout Readiness.", "ensurePayoutAccount"],
+  ])(
+    "tells an agent that the outcome is unknown when the provider doesn't answer %s",
+    async (tool, confirmationText, unanswered) => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const ask = vi.fn(async () => {
+        throw new ProviderTimeoutError(10_000);
+      });
+      const answered: ProviderPayoutReadiness = {
+        providerReference: "acct_existing",
+        ownerAccountId: "acc_seller",
+        onboardingStatus: "pending",
+        transferCapabilityStatus: "pending",
+        payoutCapabilityStatus: "pending",
+        payoutDestinationStatus: "missing",
+        payoutAccountDashboard: "none",
+        lossesCollector: "application",
+        feesCollector: "application",
+        requirementsCollector: "application",
+        blockingRequirements: [],
+        advisoryRequirements: [],
+        disabledReason: null,
+        requirementsDeadline: null,
+      };
+      const known = { account_id: "acc_seller", status: "pending", missing_requirements: [] };
+      const recorded = { ...known, provider_reference: "acct_existing", updated_at: "2026-06-01T16:00:00.000Z" };
+      const services = createPayoutReadinessRuntime({
+        ...storedIn(createEventStore()),
+        checkpointStore: {
+          loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
+          saveCheckpoint: vi.fn(async () => {}),
+        },
+        db: { query: vi.fn(async () => ({ rows: tool.endsWith("link") ? [recorded] : [] })) } as never,
+        moneyMovementGateway: {
+          providerName: "stripe",
+          refreshPayoutReadiness: vi.fn(async () => answered),
+          [unanswered]: ask,
+        } as never,
+      });
+      const app = new Hono<{ Variables: { actor: ResolvedActor } }>();
+      app.use("*", async (c, next) => {
+        c.set("actor", {
+          sessionId: "sess_1",
+          tenantId: "tnt_test",
+          userId: "usr_test",
+          accountId: "acc_seller",
+          membershipId: "mem_1",
+          roleKey: "manager",
+          permissions: ["payouts.setup", "payouts.view"],
+        });
+        await next();
+      });
+      app.route("/", createMcpRoutes(createSettlementPayoutReadinessMcpHandlers(services)));
+      const urls = tool.endsWith("link") ? { returnUrl: "https://a.test/", refreshUrl: "https://a.test/" } : {};
+      const call = async () => {
+        const confirmation = { confirmed: true, text: confirmationText };
+        const args = { accountId: "acc_seller", idempotencyKey: "key_1", reason: "Set up.", confirmationText };
+        const params = { name: tool, arguments: { ...args, ...urls }, confirmation };
+        const body = JSON.stringify({ jsonrpc: "2.0", id: "1", method: "tools/call", params });
+        return (await app.request("/", { method: "POST", body })).text();
+      };
+
+      const first = await call();
+      const repeat = await call();
+
+      expect(first).toContain("The outcome of the call with this idempotency key is unknown.");
+      expect(repeat).toContain("already in progress");
+      expect(ask).toHaveBeenCalledTimes(1);
+      log.mockRestore();
+    },
+  );
 
   it("answers in our words when the banner can't read the seller's record", async () => {
     const operationEvents: Record<string, unknown>[] = [];

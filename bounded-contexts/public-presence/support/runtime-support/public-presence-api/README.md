@@ -87,7 +87,8 @@ looks into Identity's `event_store_events`.
     failed read tells the last one it kept, where this host answers 500.
 11. A document in force that holds no such waves is 400 `validation_failed`, as in the TypeScript, and one
     with a value nobody can take for a number is 500. A day in a form that only JavaScript reads is taken
-    for one, and is not compared with the others. The TypeScript stores none.
+    for one, and is not compared with the others. None is set here: at the policy console `1 May 2027` is refused as
+    no ISO timestamp, where the TypeScript stores it.
 12. The numbers of the campaign come from one statement, and the channels from a second.
 13. A message whose time is infinite is 500, as in the TypeScript. One after the year 9999 is 500 too, where
     the TypeScript tells it. Nothing writes either.

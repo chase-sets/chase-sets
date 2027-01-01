@@ -4,12 +4,13 @@ use serde_json::{Value, json};
 
 const KEY: &str = "payments:wallet-funding:wfp_1:create";
 
-fn new(card: Option<SavedCard<'_>>) -> NewFunding<'_> {
+fn new(saved: Option<Saved<'_>>) -> NewFunding<'_> {
     NewFunding {
         funding: "wfp_1",
         account: "acc_1",
+        is_debit: false,
         amount: 2606,
-        card,
+        saved,
         idempotency_key: KEY,
     }
 }
@@ -28,7 +29,7 @@ async fn money_is_added_with_one_card_payment() {
                 &metadata%5Border_count%5D=0&metadata%5Bpayment_method_category%5D=card\
                 &metadata%5Bexplicit_payment_method_selection%5D=true\
                 &payment_method_options%5Bcard%5D%5Brequest_three_d_secure%5D=any";
-    let saved = |customer| SavedCard {
+    let saved = |customer| Saved {
         reference: "pm_1",
         customer,
     };
@@ -62,6 +63,30 @@ async fn money_is_added_with_one_card_payment() {
             sent[0]
         );
     }
+}
+
+#[tokio::test]
+async fn a_debit_takes_only_a_bank_account_that_is_confirmed_at_once() {
+    let saved = Saved {
+        reference: "pm_1",
+        customer: Some("cus_1"),
+    };
+    let debit = NewFunding {
+        is_debit: true,
+        ..new(Some(saved))
+    };
+    let body = "amount=2606&currency=usd&allowed_payment_method_types%5B0%5D=us_bank_account\
+                &description=Wallet+Funding+Payment&customer=cus_1&payment_method=pm_1\
+                &metadata%5Bpayment_id%5D=wfp_1&metadata%5Bpurpose%5D=wallet-funding\
+                &metadata%5Bbuyer_account_id%5D=acc_1&metadata%5Border_ids%5D=\
+                &metadata%5Border_count%5D=0&metadata%5Bpayment_method_category%5D=bank-account\
+                &metadata%5Bexplicit_payment_method_selection%5D=true\
+                &payment_method_options%5Bus_bank_account%5D%5Bverification_method%5D=instant";
+    let made = json!({ "id": "pi_1", "client_secret": "s", "status": "requires_payment_method" });
+    let begin = async |s: &crate::Stripe| s.begin_funding(&debit).await;
+    let (made, sent) = asking(&[ok(made)], begin).await;
+    assert!(made.is_ok());
+    assert!(sent[0].ends_with(&format!("\r\n\r\n{body}")), "{}", sent[0]);
 }
 
 #[tokio::test]

@@ -61,13 +61,13 @@ fn the_typescript_is_the_one_this_follows() {
             STORED,
             "export const defaultWalletFundingAccountLimits",
             "\n  schemaSummary:",
-            0x4e2e_6575_da5e_86b0,
+            0x5c3d_df60_71f7_0e60,
         ),
         (
             WAIT,
             "export function createFundingSpendWait(",
             "\n/** The same over Payments' own stored policy",
-            0x4365_2a1a_545f_2ca5,
+            0x9b2b_82dd_b564_f9c3,
         ),
         (
             WAIT,
@@ -79,7 +79,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "export async function walletFundingStartTimes(",
             FUNCTION,
-            0xfb74_7ff7_16d3_02f0,
+            0x131b_a316_cbbc_80ee,
         ),
         (
             AGE,
@@ -121,6 +121,8 @@ fn a_document_has_the_defaults_for_what_it_leaves_out() {
         json!({ "spendWaitHours": null }),
         json!({ "spendWaitHours": { "card": null } }),
         json!({ "spendWaitHours": { "card": {} } }),
+        json!({ "spendWaitHours": { "bank-account": null } }),
+        json!({ "spendWaitHours": { "card": {}, "bank-account": {} } }),
     ] {
         assert_eq!(Limits::decode(&stored), Some(usual), "{stored}");
     }
@@ -129,7 +131,10 @@ fn a_document_has_the_defaults_for_what_it_leaves_out() {
         "newAccountDays": 7,
         "newAccountMaximumAmount": "50.00",
         "newAccountRollingThirtyDayMaximumAmount": "50.00",
-        "spendWaitHours": { "card": { "newAccount": 24.0, "established": 1 } },
+        "spendWaitHours": {
+            "card": { "newAccount": 24.0, "established": 1 },
+            "bank-account": { "established": 48 },
+        },
     });
     let read = Limits {
         most_held: 100_000,
@@ -139,6 +144,10 @@ fn a_document_has_the_defaults_for_what_it_leaves_out() {
         card: Wait {
             new: 24,
             established: 1,
+        },
+        bank: Wait {
+            new: 72,
+            established: 48,
         },
     };
     assert_eq!(Limits::decode(&whole), Some(read));
@@ -153,6 +162,11 @@ fn a_document_is_closed_and_in_range() {
         (json!({ "note": 1 }), false),
         (json!({ "spendWaitHours": { "bank": {} } }), false),
         (json!({ "spendWaitHours": { "card": { "all": 1 } } }), false),
+        (json!({ "spendWaitHours": { "bank-account": [] } }), false),
+        (
+            json!({ "spendWaitHours": { "bank-account": { "newAccount": 721 } } }),
+            false,
+        ),
         (json!({ "spendWaitHours": [] }), false),
         (json!({ "maximumBalanceAmount": "99999999.99" }), true),
         (json!({ "maximumBalanceAmount": "0.01" }), true),
@@ -216,7 +230,8 @@ fn an_account_is_new_for_thirty_days() {
 struct Held {
     policy: Option<Value>,
     created: Option<&'static str>,
-    started: Vec<(&'static str, &'static str)>,
+    /// Each with its method, after when it was.
+    started: Vec<(&'static str, &'static str, &'static str)>,
     is_identity_down: bool,
     asked: Vec<&'static str>,
 }
@@ -234,10 +249,9 @@ impl Reads for Held {
         self.asked.push("started");
         let ids: Vec<String> = serde_json::from_str(params[0]).unwrap();
         let of = self.started.iter();
-        let of = of.filter(|(id, _)| ids.iter().any(|own| own == id));
-        Ok(of
-            .map(|(id, at)| vec![Some((*id).into()), Some((*at).into())])
-            .collect())
+        let of = of.filter(|(id, ..)| ids.iter().any(|own| own == id));
+        let texts = |of: [&str; 3]| of.map(|text| Some(text.to_owned())).to_vec();
+        Ok(of.map(|(id, at, method)| texts([id, at, method])).collect())
     }
 
     async fn identity(&mut self, sql: &'static str, params: &[&str]) -> Result<Rows, Unread> {
@@ -264,7 +278,9 @@ fn done<T>(work: impl Future<Output = T>) -> T {
 
 fn of(held: &mut Held, at: &str, fundings: &[(&str, &str)]) -> Result<Vec<String>, Unread> {
     let told = done(spendable_at(held, "acc_1", at, fundings))?;
-    Ok(fundings.iter().map(|(id, _)| told[*id].clone()).collect())
+    let from = |id: &str| told.from.get(id).cloned();
+    let from = |id| from(id).unwrap_or_else(|| told.unread.clone().unwrap());
+    Ok(fundings.iter().map(|(id, _)| from(id)).collect())
 }
 
 #[test]
@@ -274,8 +290,8 @@ fn the_age_at_the_start_of_the_payment_decides() {
     let mut held = Held {
         created: Some("2026-12-01 00:00:00.000999+00"),
         started: vec![
-            ("wfp_new", "2026-12-30 23:59:00.5+00"),
-            ("wfp_old", "2026-12-31 00:00:00+00"),
+            ("wfp_new", "2026-12-30 23:59:00.5+00", "card"),
+            ("wfp_old", "2026-12-31 00:00:00+00", "card"),
         ],
         ..Held::default()
     };
@@ -289,13 +305,14 @@ fn the_age_at_the_start_of_the_payment_decides() {
         of(&mut held, "2026-12-31T00:06:00.000Z", &fundings),
         Ok(vec![waits.into(), captured.into(), waits.into()])
     );
-    assert_eq!(held.asked, ["policy", "identity", "started"]);
+    assert_eq!(held.asked, ["policy", "started", "identity"]);
 }
 
 #[test]
 fn nobody_is_asked_about_money_older_than_the_longest_wait() {
     let captured = "2026-12-28T00:00:00.000Z";
     let mut held = Held {
+        started: vec![("wfp_1", captured, "card")],
         is_identity_down: true,
         ..Held::default()
     };
@@ -305,7 +322,59 @@ fn nobody_is_asked_about_money_older_than_the_longest_wait() {
     assert_eq!(held.asked, ["policy"]);
     // A millisecond sooner somebody has to say.
     let sooner = "2026-12-30T23:59:59.999Z";
-    assert_eq!(of(&mut held, sooner, &fundings), Err("down".into()));
+    assert_eq!(of(&mut held, sooner, &fundings), Ok(vec!["down".into()]));
+    assert_eq!(held.asked, ["policy", "policy", "started", "identity"]);
+}
+
+#[test]
+fn the_method_of_the_payment_decides() {
+    let waits = json!({
+        "card": { "newAccount": 0 },
+        "bank-account": { "newAccount": 96, "established": 24 },
+    });
+    let captured = "2026-12-31T00:00:00.000Z";
+    let started = "2026-12-31 00:00:00+00";
+    let mut held = Held {
+        policy: Some(json!({ "spendWaitHours": waits })),
+        created: Some("2026-12-01 00:00:00+00"),
+        started: vec![
+            ("wfp_card", started, "card"),
+            ("wfp_bank", started, "bank-account"),
+            ("wfp_young", "2026-12-30 00:00:00+00", "bank-account"),
+        ],
+        ..Held::default()
+    };
+    let fundings = ["wfp_card", "wfp_bank", "wfp_young", "wfp_unknown"].map(|id| (id, captured));
+    let longest = "2027-01-04T00:00:00.000Z";
+    let own = [captured, "2027-01-01T00:00:00.000Z", longest, longest].map(str::to_owned);
+    assert_eq!(of(&mut held, captured, &fundings), Ok(own.to_vec()));
+
+    // Without the age only what depends on it is left out.
+    held.is_identity_down = true;
+    let told = [captured, "down", "down", longest].map(str::to_owned);
+    assert_eq!(of(&mut held, captured, &fundings), Ok(told.to_vec()));
+    held.asked.clear();
+    let told = [fundings[0], fundings[3]];
+    assert!(of(&mut held, captured, &told).is_ok());
+    assert_eq!(held.asked, ["policy", "started"]);
+}
+
+#[test]
+fn a_card_that_waits_for_nothing_does_not_wait_for_identity() {
+    // The longest wait of its method has passed, though a debit could still wait.
+    let waits = json!({ "card": { "newAccount": 24 }, "bank-account": { "newAccount": 72 } });
+    let mut held = Held {
+        policy: Some(json!({ "spendWaitHours": waits })),
+        started: vec![("wfp_1", "2026-12-30 00:00:00+00", "card")],
+        is_identity_down: true,
+        ..Held::default()
+    };
+    let fundings = [("wfp_1", "2026-12-30T00:00:00.000Z")];
+    let passed = "2026-12-31T00:00:00.000Z";
+    assert_eq!(of(&mut held, passed, &fundings), Ok(vec![passed.into()]));
+    assert_eq!(held.asked, ["policy", "started"]);
+    let sooner = "2026-12-30T23:59:59.999Z";
+    assert_eq!(of(&mut held, sooner, &fundings), Ok(vec!["down".into()]));
 }
 
 #[test]
@@ -316,7 +385,7 @@ fn nobody_is_new_with_no_days() {
             "newAccountDays": 0,
             "spendWaitHours": { "card": { "established": 2 } },
         })),
-        started: vec![("wfp_known", "2026-12-31 00:00:00+00")],
+        started: vec![("wfp_known", "2026-12-31 00:00:00+00", "card")],
         ..Held::default()
     };
     // One nobody knows the start of waits as a new account's all the same.
@@ -340,4 +409,6 @@ fn what_cannot_be_read_is_an_error() {
     assert_eq!(of(&mut held, at, &[("wfp_1", at)]), Err(INVALID.into()));
     let mut held = Held::default();
     assert!(of(&mut held, at, &[("wfp_1", "soon")]).is_err());
+    held.started = vec![("wfp_1", "2026-12-31 00:00:00+00", "cheque")];
+    assert!(of(&mut held, at, &[("wfp_1", at)]).is_err());
 }

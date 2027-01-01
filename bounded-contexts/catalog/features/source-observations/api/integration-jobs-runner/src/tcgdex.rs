@@ -1,7 +1,7 @@
 //! What TCGdex is asked for, and the records its cards become: `providers/tcgdex-client.ts` and
 //! `providers/tcgdex/adapter.ts`.
 use crate::{json::ordered, mapping::plain, scryfall::encoded};
-use chase_sets_catalog_bulk_review_jobs_runner::promotion::text;
+use chase_sets_catalog_bulk_review_jobs_runner::promotion::{pictures, text};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
 use std::{cmp::Ordering, collections::BTreeMap};
@@ -173,7 +173,7 @@ impl Plan {
             None => None,
         };
         let picture = named.or_else(|| {
-            let folder = variants::gallery(set_id)?;
+            let folder = pictures::folder_of_set(set_id)?;
             let language = &self.language;
             Some(format!(
                 "https://assets.tcgdex.net/{language}/{folder}/{number}"

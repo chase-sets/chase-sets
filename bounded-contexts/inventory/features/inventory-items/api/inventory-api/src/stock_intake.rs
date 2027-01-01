@@ -5,7 +5,7 @@ use crate::{
     acquired::{self, Acquired},
     adjustments::{self, NOT_WHOLE},
     cards, digest, distinct,
-    mutations::{self, Making, Step, Stop, Work, closed, text},
+    mutations::{self, Attempt, Making, Step, Stop, Work, closed, text},
     new_items::{self, Item, NO_AMOUNT, NO_CARD, NO_PAIR, NOT_ACTIVE, Price},
     receipt_cost::{Cost, unsigned},
     reductions::NOT_VALID,
@@ -13,10 +13,10 @@ use crate::{
     stock, text as words_of,
 };
 use chase_sets_api_mounts::{
-    Answer, Call, Failed, coerce, money,
+    Answer, Call, Caller, Commits, Failed, coerce, money,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{Pool, Session, Type, column};
+use chase_sets_event_store::{Pool, Session, Trace, Type, column};
 use chase_sets_inventory_order_reservation_runner::stock::whole;
 use chase_sets_projection_runner::js;
 use http::StatusCode;
@@ -478,8 +478,8 @@ async fn prices(
 
 /// What a body that is whole asks for.
 #[derive(Debug)]
-struct Asked {
-    place: String,
+pub struct Asked {
+    pub place: String,
     lines: Vec<Line>,
     amount: Option<String>,
     currency: Option<String>,
@@ -493,6 +493,12 @@ fn is_accepted(body: &Map<String, Value>) -> bool {
 }
 
 impl Asked {
+    /// Of a body that may be of any shape, whose first fault is told.
+    pub fn checked(body: &Value) -> Result<Self, Stop> {
+        closed(body, &FIELDS).ok_or(Stop::refused(NOT_CLOSED))?;
+        Self::read(body)
+    }
+
     fn read(body: &Value) -> Result<Self, Stop> {
         let place = body.get("storageLocationId");
         let place = coerce::text(place.filter(|place| !place.is_null()));
@@ -584,23 +590,29 @@ pub async fn count_in(dbs: [&Pool; 2], call: Call) -> Result<Answer, Failed> {
         Ok(asked) => asked,
         Err(stop) => return stop.answer(),
     };
-    let account = &caller.account_id;
-    let mut making = Making::new(dbs, &caller, call.trace, Some(&attempt), &call.commits, 0);
-    let done = async {
-        loop {
-            let mut work = making.begin().await?;
-            let done = make(&mut work, account, &asked).await;
-            if let Some(done) = making.finish(work, done).await? {
-                return Ok::<_, Stop>(done);
-            }
-        }
-    };
-    match done.await {
-        Ok(mut told) => {
-            told["status"] = "added".into();
-            Ok(Answer::new(StatusCode::CREATED, told))
-        }
+    match made(dbs, &caller, call.trace, &call.commits, &attempt, &asked).await {
+        Ok(told) => Ok(Answer::new(StatusCode::CREATED, told)),
         Err(stop) => stop.answer(),
+    }
+}
+
+/// Counts the cards in under the name of the change, and answers what it came to then or before.
+pub async fn made(
+    dbs: [&Pool; 2],
+    caller: &Caller,
+    trace: Option<Trace>,
+    commits: &Commits,
+    attempt: &Attempt,
+    asked: &Asked,
+) -> Result<Value, Stop> {
+    let mut making = Making::new(dbs, caller, trace, Some(attempt), commits, 0);
+    loop {
+        let mut work = making.begin().await?;
+        let done = make(&mut work, &caller.account_id, asked).await;
+        if let Some(mut told) = making.finish(work, done).await? {
+            told["status"] = "added".into();
+            return Ok(told);
+        }
     }
 }
 

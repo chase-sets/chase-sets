@@ -11,6 +11,7 @@ use crate::{
     label_operations::{Claim, Moved, New, Operation, Owner, provider_key},
     label_request::{Asked, Planned, Wanted, hash},
     recovery::{POISONED, are_of, attempt_stream, digest, has_gap, payload, receipt, said, stored},
+    setup::acting_for,
     shipments::NOT_FOUND,
     text,
 };
@@ -68,7 +69,8 @@ WHERE page.shipment_id = $1
   AND page.seller_account_id = $2"#;
 
 const POLICY_CODE: &str = "postage_policy_validation_failed";
-const KEY_USED: &str = "This idempotency key was already used for another request. Use a new key.";
+pub(crate) const KEY_USED: &str =
+    "This idempotency key was already used for another request. Use a new key.";
 const OTHER_COMMAND: &str =
     "Idempotency key was already used for a different Fulfillment subject command.";
 const TAKEN: &str = "Another immutable postage operation already owns this label target.";
@@ -88,7 +90,7 @@ pub enum Act {
 }
 
 /// A label that was bought, by the version its shipment has with it.
-type Bill = (i64, String);
+pub(crate) type Bill = (i64, String);
 
 /// Buys or voids a label for a caller who may. `easypost` is None where this host has no account at the
 /// carrier; the TypeScript API answers then.
@@ -117,25 +119,9 @@ pub async fn make(
             None => return Err(Failed("a body that is not JSON".into())),
         },
     };
-    let owner = Owner {
-        tenant: &caller.tenant_id,
-        seller: &caller.account_id,
-        subject: call.params.get("id"),
-    };
-    let maker = Maker {
-        db,
-        easypost,
-        owner,
-        key,
-        digest: digest(owner.tenant, owner.seller, key),
-        context: Context {
-            tenant_id: caller.tenant_id.clone(),
-            performed_by_user_id: caller.user_id.clone(),
-            for_account_id: caller.account_id.clone(),
-            trace: call.trace,
-        },
-        commits: call.commits,
-    };
+    let shipment = call.params.get("id");
+    let context = acting_for(&caller, call.trace);
+    let maker = Maker::new(db, easypost, &context, shipment, key, call.commits);
     let (made, code) = match asked {
         None => (maker.void().await.map(voided), "label_void_failed"),
         Some(asked) => {
@@ -148,7 +134,7 @@ pub async fn make(
     };
     Ok(match made {
         Ok(mut told) => {
-            told["id"] = owner.subject.into();
+            told["id"] = shipment.into();
             Answer::ok(told)
         }
         Err(stop) => stop.answer(code),
@@ -262,18 +248,45 @@ impl Patience {
 }
 
 /// One attempt at a label: whose it is, and by which key.
-struct Maker<'a> {
+pub(crate) struct Maker<'a> {
     db: &'a Pool,
     easypost: &'a EasyPost,
     owner: Owner<'a>,
     key: &'a str,
     digest: String,
-    context: Context,
+    context: &'a Context,
     commits: Commits,
 }
 
+impl<'a> Maker<'a> {
+    /// For the account of the context.
+    pub fn new(
+        db: &'a Pool,
+        easypost: &'a EasyPost,
+        context: &'a Context,
+        shipment: &'a str,
+        key: &'a str,
+        commits: Commits,
+    ) -> Self {
+        let owner = Owner {
+            tenant: &context.tenant_id,
+            seller: &context.for_account_id,
+            subject: shipment,
+        };
+        Self {
+            db,
+            easypost,
+            owner,
+            key,
+            digest: digest(owner.tenant, owner.seller, key),
+            context,
+            commits,
+        }
+    }
+}
+
 impl Maker<'_> {
-    async fn buy(&self, asked: &Asked) -> Result<Bill, Stop> {
+    pub async fn buy(&self, asked: &Asked) -> Result<Bill, Stop> {
         let (shipment, page) = self.own().await?;
         let at = now();
         let planned = Planned {
@@ -336,7 +349,8 @@ impl Maker<'_> {
         Ok((version, tracking))
     }
 
-    async fn void(&self) -> Result<i64, Stop> {
+    /// The version the shipment has without its label.
+    pub async fn void(&self) -> Result<i64, Stop> {
         let (shipment, page) = self.own().await?;
         let prior = self.find().await?;
         // The shipment has no label any more, so a repeat of a finished void is answered before one is
@@ -622,7 +636,7 @@ impl Maker<'_> {
         let to = Append {
             stream: &stream(self.owner.subject),
             expected: Expected::Version(version),
-            context: &self.context,
+            context: self.context,
             events: &events,
         };
         let stored = append(&mut session, to).await?;

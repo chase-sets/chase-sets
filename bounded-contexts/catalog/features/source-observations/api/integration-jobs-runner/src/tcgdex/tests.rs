@@ -459,8 +459,6 @@ fn a_japanese_holo_that_tcgdex_marks_as_ordinary_is_a_foil() {
         ("S8b", "ja", "003", 184, FOIL),
         ("S8b", "ja", "154", 184, FOIL),
         ("S8b", "ja", "001", 184, STANDARD),
-        ("SM12a", "ja", "006", 173, FOIL),
-        ("SM8b", "ja", "110", 150, FOIL),
         ("SV8a", "ja", "100", 187, FOIL),
         ("M2a", "ja", "010", 193, FOIL),
         ("E1", "ja", "103", 128, FOIL),
@@ -499,6 +497,101 @@ fn a_japanese_holo_that_tcgdex_marks_as_ordinary_is_a_foil() {
     holo["variants"]["holo"] = true.into();
     let read = variants::corrected(&holo, place).unwrap();
     assert_eq!(read["variants"], holo["variants"]);
+}
+
+#[test]
+fn a_card_without_a_rarity_mark_has_its_mirror_in_two_japanese_sets() {
+    const STANDARD: &[&str] = &["Standard Set*"];
+    const FOIL: &[&str] = &["Standard Set Foil*"];
+    const MIRRORED: &[&str] = &["Standard Set*", "Reverse Foil"];
+    const FOIL_MIRRORED: &[&str] = &["Standard Set Foil*", "Reverse Foil"];
+    let card = |set: &str, number: &str, rarity: &str, kind: &str| {
+        let count = if set == "SM8b" { 150 } else { 173 };
+        json!({
+            "localId": number, "name": "A card", "rarity": rarity,
+            "set": { "cardCount": { "official": count } },
+            "variants": { "normal": kind == "normal", "holo": kind == "holo", "reverse": false },
+            "variants_detailed": [{ "type": kind }],
+        })
+    };
+    for (set, number, language, rarity, kind, printed) in [
+        ("SM12a", "135", "ja", "None", "normal", MIRRORED),
+        ("SM12a", "135", "JA", "None", "normal", MIRRORED),
+        ("SM12a", "006", "ja", "None", "normal", FOIL_MIRRORED),
+        ("SM8b", "001", "ja", "None", "normal", MIRRORED),
+        ("SM8b", "110", "ja", "None", "normal", FOIL_MIRRORED),
+        ("SM12a", "021", "ja", "Rare Holo", "holo", FOIL),
+        ("SM12a", "001", "ja", "Double rare", "holo", FOIL),
+        ("SM12a", "174", "ja", "Ultra Rare", "holo", FOIL),
+        ("SM12a", "011", "ja", "None", "normal", FOIL),
+        ("SM12a", "012", "ja", "Rare Holo", "holo", MIRRORED),
+        ("SM12a", "135", "th", "None", "normal", STANDARD),
+        ("SM12", "001", "ja", "None", "normal", STANDARD),
+    ] {
+        let read = read_in(set, language, &card(set, number, rarity, kind));
+        assert_eq!(read, printed, "{set}-{number} in {language}");
+    }
+
+    // Whatever TCGdex marks or TCGplayer sells, the ordinary print is the card itself.
+    let filled = json!([{ "type": "normal", "size": "standard", "variantId": "generated" }]);
+    let ordinary = json!({ "normal": true, "holo": false, "reverse": false });
+    let none = json!({ "normal": false, "holo": false, "reverse": false });
+    for (number, rarity, about, printed) in [
+        ("135", "None", json!({}), MIRRORED),
+        ("135", "None", json!({ "variants": none }), MIRRORED),
+        (
+            "135",
+            "None",
+            json!({ "variants": ordinary, "variants_detailed": filled }),
+            MIRRORED,
+        ),
+        (
+            "006",
+            "None",
+            json!({ "variants": ordinary, "variants_detailed": filled }),
+            FOIL_MIRRORED,
+        ),
+        (
+            "012",
+            "Rare Holo",
+            json!({ "variants": { "holo": true }, "variants_detailed": filled }),
+            MIRRORED,
+        ),
+        (
+            "012",
+            "Rare Holo",
+            json!({ "variants": { "holo": true }, "pricing": sold(7, &["holofoil"]) }),
+            MIRRORED,
+        ),
+    ] {
+        let mut card = card("SM12a", number, rarity, "normal");
+        let members = card.as_object_mut().unwrap();
+        members.shift_remove("variants");
+        members.shift_remove("variants_detailed");
+        members.extend(about.as_object().unwrap().clone());
+        let read = read_in("SM12a", "ja", &card);
+        // Without what it is sold as, which is told beside each.
+        let names: Vec<_> = read
+            .iter()
+            .map(|of| of.split(" tcgplayer").next().unwrap())
+            .collect();
+        assert_eq!(names, printed, "{number} {about}");
+    }
+
+    // Two cards of SM12a have each other's rarity at TCGdex.
+    for (number, rarity, language, told) in [
+        ("011", "None", "ja", "Rare Holo"),
+        ("012", "Rare Holo", "ja", "No rarity mark"),
+        ("012", "Rare Holo", "th", "Rare Holo"),
+    ] {
+        let place = Place {
+            language,
+            ..of("SM12a")
+        };
+        let card = card("SM12a", number, rarity, "normal");
+        let read = variants::corrected(&card, place).unwrap();
+        assert_eq!(read["rarity"], told, "{number} in {language}");
+    }
 }
 
 #[test]

@@ -13,7 +13,7 @@ export const publicTermsOfServicePublicationRecord = {
   ownerApprovalReference: "todd-ruling-4388-6115402920",
   rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
   launchRequired: true,
-  contentFingerprint: "sha256:5e5fb686850512093e7955175b6ff7593ac61f198a1e058d72cc8dc9913144f0",
+  contentFingerprint: "sha256:2bf50a33ab5dfac49b331ecfb81572b4d2128911238d5bc4f314fb09ff1e0d91",
   consentActivatable: false,
 } as const satisfies PublicPolicyPublicationRecord<"terms-of-service">;
 

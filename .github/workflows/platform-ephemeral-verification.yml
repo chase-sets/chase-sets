@@ -421,22 +421,6 @@ jobs:
             --url "https://${VERIFICATION_SLUG}.preview.chasesets.com/api/health" \
             --attempts 6 --delay-ms 5000
 
-      - name: Run representative commerce state
-        id: representative
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts/ephemeral-verification
-          pod="$(kubectl get pods --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            -l app.kubernetes.io/component=platform-api \
-            -o jsonpath='{.items[0].metadata.name}')"
-          kubectl exec --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" "$pod" -c platform-api -- \
-            env EPHEMERAL_VERIFICATION_NAMESPACE="$CHASE_SETS_KUBERNETES_NAMESPACE" \
-              REPRESENTATIVE_COMMERCE_STATE_CONFIRM='seed staging commerce' \
-              REPRESENTATIVE_COMMERCE_STATE_EVIDENCE_OUT=/tmp/representative-commerce-state.json \
-              pnpm --filter @chase-sets/app-platform-api run representative-commerce-state:production
-          kubectl cp -c platform-api "$CHASE_SETS_KUBERNETES_NAMESPACE/$pod:/tmp/representative-commerce-state.json" \
-            artifacts/ephemeral-verification/representative-commerce-state.json
-
       - name: Smoke check
         id: smoke
         env:
@@ -538,7 +522,6 @@ jobs:
           RUNTIME_SECRETS_OUTCOME: ${{ steps.runtime_secrets.outcome }}
           DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
           DOMAINS_OUTCOME: ${{ steps.domains.outcome }}
-          REPRESENTATIVE_OUTCOME: ${{ steps.representative.outcome }}
           SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
           STRIPE_OUTCOME: ${{ steps.stripe.outcome }}
           PROVIDER_TEARDOWN_OUTCOME: ${{ steps.provider_teardown.outcome }}
@@ -563,7 +546,6 @@ jobs:
             ["runtime-secrets", process.env.RUNTIME_SECRETS_OUTCOME],
             ["release-deploy", process.env.DEPLOY_OUTCOME],
             ["ingress-readiness", process.env.DOMAINS_OUTCOME],
-            ["representative-commerce-state", process.env.REPRESENTATIVE_OUTCOME],
             ["platform-smoke", process.env.SMOKE_OUTCOME],
             ["stripe-money-smoke", process.env.STRIPE_OUTCOME],
             ["provider-teardown", process.env.PROVIDER_TEARDOWN_OUTCOME],
@@ -598,7 +580,7 @@ jobs:
             teardownResult,
             persistentStagingResult: process.env.PERSISTENT_STAGING_RESULT,
             persistentStagingRetained: targetsDisposableNamespace,
-            workloads: ["representative-commerce-state", "platform-smoke", "stripe-money-smoke"],
+            workloads: ["platform-smoke", "stripe-money-smoke"],
             checkedAt: new Date().toISOString(),
           };
           fs.writeFileSync("artifacts/ephemeral-verification/ephemeral-verification.json", `${JSON.stringify(record, null, 2)}\n`);

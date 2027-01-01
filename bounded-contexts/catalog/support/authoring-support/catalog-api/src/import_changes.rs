@@ -24,6 +24,8 @@ pub const CANCEL: &str = "/api/catalog/source-observations/integration-jobs/{job
 pub const RETRY: &str = "/api/catalog/source-observations/integration-jobs/{jobId}/retry";
 pub const RESUME: &str = "/api/catalog/source-observations/integration-jobs/{jobId}/resume";
 
+/// What a batch's limit of credits keeps out of the other routes.
+pub const NO_LIMIT: &str = "Scrydex spends credits, and a sync of one set has no credit limit. It only skips Scrydex units that are already imported. Preview a scope sync batch to import them, or leave them out here.";
 pub const UNSUPPORTED: &str =
     "Integration job lifecycle command is not available for this job state.";
 /// How a stored job says that its operator stopped it: there is no status for that.
@@ -77,6 +79,8 @@ enum Refusal {
     Missing,
     Action,
     State,
+    /// It would ask a provider whose requests are paid for.
+    Paid,
 }
 
 impl Refusal {
@@ -87,6 +91,10 @@ impl Refusal {
             }
             Self::Action => "unsupported_action",
             Self::State => "unsupported_state",
+            Self::Paid => {
+                let code = "credit_limit_required";
+                return Answer::error(StatusCode::CONFLICT, code, NO_LIMIT);
+            }
         };
         Answer::error(StatusCode::CONFLICT, code, UNSUPPORTED)
     }
@@ -147,6 +155,19 @@ impl Job {
     fn is_retired(&self) -> bool {
         let provider = self.payload["scope"]["provider"].as_str();
         js::trim(provider.unwrap_or_default()).to_lowercase() == "tcgplayer"
+    }
+
+    /// Whether its requests are paid for: `refusePaidRequeue`. Left to the workers again it would ask anew,
+    /// and its attempts so far, which a batch's limit counts, would be forgotten. The scope may leave the
+    /// provider out that the profile says.
+    fn is_paid(&self) -> bool {
+        let of = &self.payload;
+        let said = [
+            &of["scope"]["provider"],
+            &of["profileSnapshot"]["providerKey"],
+        ];
+        said.iter()
+            .any(|one| js::trim(one.as_str().unwrap_or_default()).to_lowercase() == "scrydex")
     }
 
     /// Its progress in another phase.
@@ -252,6 +273,9 @@ impl Change<'_> {
         if job.told["operatorStatus"] == "completed" {
             return Ok(Err(Refusal::State));
         }
+        if job.is_paid() {
+            return Ok(Err(Refusal::Paid));
+        }
         // What was done stays done.
         let result = &job.told["result"];
         let (asked, kept) = if result.is_null() {
@@ -275,6 +299,7 @@ impl Change<'_> {
         match job.status() {
             "queued" => Ok(Ok(job.told)),
             "running" if !job.is_unclaimed => Ok(Ok(job.told)),
+            "running" if job.is_paid() => Ok(Err(Refusal::Paid)),
             "running" => {
                 let result = Some(job.told["result"].clone()).filter(|result| !result.is_null());
                 self.wait(job.progress_in("queued"), result).await

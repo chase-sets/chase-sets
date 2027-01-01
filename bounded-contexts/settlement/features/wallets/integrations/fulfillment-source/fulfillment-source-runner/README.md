@@ -52,12 +52,12 @@ rest can be refused or change the wallet's standing. Where there are both, they 
 of one append: the pending one is named like the refund with `_pending` after it, and the rest
 keeps the refund's name.
 
-Money a seller added by card is kept apart from what they earned, in a lot for each
+Money a seller added is kept apart from what they earned, in a lot for each
 funding. `src/wallet/prepaid.rs` has its rules for every native group and job that
 moves a wallet:
 
 - A label's debit takes it first, from the oldest lot on, and the rest from available
-  balance. It leaves what a hold or a refund to the card has set aside.
+  balance. It leaves what a hold or a refund of it has set aside.
 - Money that was just added can have to wait before it is spent
   ([the limits](../../../../../../payments/features/wallet-funding/domain/native-account-limits/README.md)).
   No new hold takes it. A debit for something already done takes what waits after the
@@ -73,7 +73,7 @@ moves a wallet:
   that finds nothing set aside in the lot takes the disputed amount back in its own
   append: from that lot, then from the open ones, then from available balance. The
   dispute's fee is a debit of available balance.
-- A refund to the card takes its money from its lot once it is paid. One that fails
+- A refund of added money takes it from its lot once it is paid. One that fails
   after that puts the money back.
 
 `src/wallet/refund.rs` has what Payments' wallet funding job asks of a wallet for such a refund:

@@ -89,7 +89,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS,
             "  async function processProviderAdapterIntegrationImportJobTurn(",
             "\n  }\n",
-            0x7356_935b_36f0_a4e7,
+            0xbf2d_9121_fc74_5dbe,
         ),
         (
             IMPORTS,
@@ -113,7 +113,7 @@ fn the_rules_are_the_incumbent_text() {
             IMPORTS,
             "  async function importProviderAdapterIntegrationTarget(",
             "\n  }\n",
-            0xebfe_612e_e6e1_b4d3,
+            0x6229_e842_00c5_4f7a,
         ),
         (
             IMPORTS,
@@ -660,7 +660,7 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CORRECTED,
             "",
             "the corrections",
-            0x7772_4b9f_548d_2196,
+            0x7d1a_4357_8d0b_85ca,
         ),
         (TCGDEX_VARIANTS, "", "the variants", 0x6111_9d3f_abee_b6ad),
         (REFERENCES, "", "the references", 0xc47c_6c98_68fe_23ad),

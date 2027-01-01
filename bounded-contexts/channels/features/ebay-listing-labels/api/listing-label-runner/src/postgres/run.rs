@@ -18,7 +18,10 @@ use chase_sets_channels_outbound_operations_runner::postgres::{
     held::{self, Cutover},
     writers::ConnectionHealth,
 };
-use chase_sets_projection_runner::postgres::{Error, Handler, append};
+use chase_sets_projection_runner::{
+    notes,
+    postgres::{Error, Handler, append},
+};
 use std::time::Duration;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
@@ -322,15 +325,15 @@ async fn answer(
     let status = asking.status(task).await?;
     let (status, tasked) = (status.as_str(), claim.tasked.unwrap_or(0.0));
     let connection = &claim.connection;
-    eprintln!(
+    notes::info(format_args!(
         "[channels] eBay's status for a label file connection={connection} task={task} status={status} seconds_since_task={tasked:.0} seconds_since_upload={uploaded:.0}"
-    );
+    ));
     if DONE.contains(&status) {
         let file = asking.result(task).await?;
         let Some(answers) = file::answers(&file, &claim.listings()) else {
-            eprintln!(
+            notes::warn(format_args!(
                 "[channels] eBay's answers to a label file could not be read connection={connection} task={task}"
-            );
+            ));
             return Ok(Followed::Ended("unknown"));
         };
         let answers = answers.into_iter().map(|(listing_id, answer)| {
@@ -356,9 +359,9 @@ async fn answer(
     if WORKING.contains(&status) {
         return Ok(Followed::Working);
     }
-    eprintln!(
+    notes::warn(format_args!(
         "[channels] eBay ended a label file without answers connection={connection} task={task} status={status}"
-    );
+    ));
     Ok(Followed::Ended("unknown"))
 }
 
@@ -366,7 +369,7 @@ async fn answer(
 fn warn(claim: &Claim, task: Option<&str>, failed: &Failed) {
     let status = failed.status.map(|status| status.to_string());
     let ids: Vec<String> = failed.ids.iter().map(i64::to_string).collect();
-    eprintln!(
+    notes::warn(format_args!(
         "[channels] a step of an eBay label file did not work connection={} task={} step={} kind={} status={} error_ids={}",
         claim.connection,
         task.unwrap_or("none"),
@@ -378,5 +381,5 @@ fn warn(claim: &Claim, task: Option<&str>, failed: &Failed) {
         },
         status.as_deref().unwrap_or("none"),
         ids.join(","),
-    );
+    ));
 }

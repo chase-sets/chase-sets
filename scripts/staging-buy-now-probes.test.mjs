@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { NO_BUYABLE_ITEM_FAILURE_REASON } from "./guest-buy-now-freshness-probe.mjs";
 import { runStagingBuyNowProbes } from "./staging-buy-now-probes.mjs";
 
 const passed = JSON.stringify({
@@ -143,6 +144,34 @@ describe("staging Buy Now probes", () => {
     expect(result.stderr).toContain(message);
     expect(outputs()).toContain("result=failure\npromotion_decision=abort\n");
     expect(summary()).not.toContain("WARNING");
+  });
+
+  it.each(["guest", "account"])("names the search and the ways on when the %s flow finds nothing to buy", (flow) => {
+    const soldOut = JSON.stringify({
+      finalState: "fail",
+      promotionDecision: "abort",
+      failureReason: NO_BUYABLE_ITEM_FAILURE_REASON,
+      readyLatencyMs: null,
+    });
+    const environment = { ...env, GUEST_BUY_NOW_PROBE_SEARCH_QUERY: "test card" };
+    const result = run({ [flow]: [1, soldOut], environment });
+
+    expect(result.status).toBe(1);
+    expect(outputs()).toContain(`${flow}_failure_reason=no-buyable-item\n`);
+    for (const text of [result.stderr, summary()]) {
+      expect(text).toContain('Nothing can be bought on staging for the search "test card".');
+      expect(text).toContain("points to the test data and is not by itself a sign of a broken release");
+      expect(text).toContain("its seller has to set a new quantity");
+      expect(text).toContain("platform-staging-representative-commerce-state.yml makes listings for recently changed");
+      expect(text).toContain("it does not put a sold-out listing back on sale");
+      expect(text).toContain("the projections of Discovery and of Ordering's supply");
+    }
+  });
+
+  it("does not speak of the test item when a flow fails for another reason", () => {
+    const result = run({ guest: [1, broken] });
+
+    expect(result.stderr + summary()).not.toContain("Nothing can be bought");
   });
 
   it("does not count evidence left from an earlier run", () => {

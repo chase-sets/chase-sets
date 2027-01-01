@@ -10,11 +10,12 @@ use crate::{
 };
 use chase_sets_api_mounts::{Answer, Caller};
 use chase_sets_catalog_api::requests::{
-    Stop, add_batch, completed_batch, importing_again, lock_importing_again, sync_run,
+    Stop, add_batch, batch_overlap, batch_under_way, completed_batch, importing_again,
+    lock_importing_again, lock_ledger, sync_run,
 };
 use chase_sets_catalog_integration_jobs_runner::run::{self, Selected};
 use chase_sets_catalog_scope_sync_batch_runner::postgres::planned::{conflicted, may_reserve};
-use chase_sets_event_store::{Trace, room::changes_only_databases};
+use chase_sets_event_store::{Session, Trace, room::changes_only_databases};
 use chase_sets_projection_runner::postgres::Error;
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -42,10 +43,11 @@ pub async fn confirm(
         return Ok(Answer::relayed());
     };
     let fingerprint = confirmed.fingerprint.as_str();
-    // Before planning, so a repeated confirmation is answered also when the plan has changed since.
-    if let Some(at) = &confirmed.previewed_at {
+    // Before planning, so a repeated confirmation is answered also when the plan has changed since, which
+    // what its batch holds of the month can do.
+    {
         let mut db = asking.catalog.session().await?;
-        if let Some(batch) = importing_again(&mut db, (fingerprint, at), caller).await? {
+        if let Some(batch) = started(&mut db, &confirmed, caller).await? {
             return Ok(stored(batch));
         }
     }
@@ -123,7 +125,21 @@ fn is_completed(run: &Value) -> bool {
         && children.is_some_and(|all| all.iter().all(|child| child["status"] == "completed"))
 }
 
-/// Stores the batch, with its limit of paid requests, while nobody else can take what is left of them.
+/// The batch that the same confirmation has started before.
+async fn started(
+    db: &mut Session,
+    confirmed: &Confirmed,
+    caller: &Caller,
+) -> Result<Option<Value>, Stop> {
+    let fingerprint = confirmed.fingerprint.as_str();
+    match &confirmed.previewed_at {
+        Some(at) => importing_again(db, (fingerprint, at), caller).await,
+        None => batch_under_way(db, fingerprint, caller).await,
+    }
+}
+
+/// Stores the batch, with its limit of paid requests, while nobody else can take what is left of them,
+/// unless another one still imports a set of it from a paid provider.
 async fn reserve(
     asking: &Asking,
     caller: &Caller,
@@ -135,13 +151,18 @@ async fn reserve(
     // Dropped before its end, a transaction leaves nothing behind.
     let mut db = asking.catalog.session().await?;
     db.begin().await?;
-    if let Some(at) = &confirmed.previewed_at {
-        let fingerprint = confirmed.fingerprint.as_str();
-        lock_importing_again(&mut db, fingerprint, caller).await?;
-        if let Some(batch) = importing_again(&mut db, (fingerprint, at), caller).await? {
-            db.commit().await?;
-            return Ok(stored(batch));
-        }
+    let is_again = confirmed.previewed_at.is_some();
+    if is_again {
+        lock_importing_again(&mut db, &confirmed.fingerprint, caller).await?;
+    } else {
+        lock_ledger(&mut db, &asking.environment).await?;
+    }
+    if let Some(batch) = started(&mut db, confirmed, caller).await? {
+        db.commit().await?;
+        return Ok(stored(batch));
+    }
+    if is_again {
+        lock_ledger(&mut db, &asking.environment).await?;
     }
     let held = Connection(Mutex::new(db));
     let asked = current.asked();
@@ -155,6 +176,11 @@ async fn reserve(
     }
     let plans: Vec<&Value> = current.plans.iter().map(|plan| &plan.0).collect();
     let batch = add_batch(&mut db, caller, trace, preview, &plans).await?;
+    let id = batch["batchId"].as_str().unwrap_or_default();
+    if let Some(refused) = batch_overlap(&mut db, id, None).await? {
+        db.rollback().await?;
+        return Ok(refused);
+    }
     db.commit().await?;
     Ok(stored(batch))
 }

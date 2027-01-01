@@ -16,7 +16,10 @@ use chase_sets_marketplace_listing_photos::{
     limits::Limits,
     postgres::{Fault, Given, add, read},
 };
-use chase_sets_projection_runner::postgres::{Error, Handler, append::Context};
+use chase_sets_projection_runner::{
+    notes,
+    postgres::{Error, Handler, append::Context},
+};
 use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
@@ -220,11 +223,11 @@ async fn ask(
     }
     .await;
     if let Err(Halt::For(reason)) = &read {
-        eprintln!(
+        notes::warn(format_args!(
             "[channels] the photos of a seller's eBay listings could not be read connection={} reason={}",
             first.connection,
             reason.as_str()
-        );
+        ));
     }
     settle(pass, async |handler: &mut Handler<'_>| {
         Ok(budget::settle(handler, &reservation).await?)
@@ -291,10 +294,10 @@ async fn go(
             Ok(ended) => ended,
             Err(Halt::Failed(_)) if !pass.over() => {
                 give_up(pass, &card.claim, INCOMPLETE).await?;
-                eprintln!(
+                notes::warn(format_args!(
                     "[channels] the photos of an eBay listing were not brought in connection={} listing={}",
                     card.claim.connection, card.claim.listing
-                );
+                ));
                 true
             }
             Err(halt) => return Err(halt),
@@ -356,12 +359,12 @@ async fn next(
     let outcome = match added.await? {
         Ok(outcome) => outcome,
         Err(miss) => {
-            eprintln!(
+            notes::warn(format_args!(
                 "[channels] a photo of an eBay listing was not kept connection={} listing={} code={}",
                 claim.connection,
                 claim.listing,
                 miss.code()
-            );
+            ));
             give_up(pass, claim, INCOMPLETE).await?;
             return Ok(true);
         }

@@ -360,7 +360,6 @@ async function executeAdvisoryPostWindow({
   const members = [
     "platform-preview-wildcard-tls.yml",
     "platform-production.yml",
-    "platform-staging-admin-qa-actor-fixtures.yml",
     "platform-staging-bootstrap-hook-drill.yml",
     "platform-staging-cluster-addons.yml",
     "platform-staging-helm-recovery.yml",
@@ -6763,49 +6762,32 @@ cat "$GITHUB_OUTPUT"`,
     );
   });
 
-  it("runs representative commerce state in the exact staging release before Buy Now and retains fail-closed evidence", () => {
+  it("waits for the staging projections before the Buy Now probes and keeps the evidence of both", () => {
     const deployStagingJob = workflowJob(platformProductionWorkflow, "deploy-staging");
-    const deployProductionJob = workflowJob(platformProductionWorkflow, "deploy-production");
-    const deployStep = workflowStep(platformProductionWorkflow, "Deploy staging Kubernetes release");
-    const representativeStep = workflowStep(platformProductionWorkflow, "Await staging projection convergence");
-    const uploadStep = workflowStep(platformProductionWorkflow, "Upload staging Buy Now probe evidence");
-    const buyNowStep = workflowStep(platformProductionWorkflow, "Staging Buy Now freshness probes");
+    const order = [
+      "Deploy staging Kubernetes release",
+      "Await staging projection convergence",
+      "Staging Buy Now freshness probes",
+      "Upload staging Buy Now probe evidence",
+    ].map((name) => deployStagingJob.indexOf(workflowStep(platformProductionWorkflow, name)));
+    expect(order).toEqual(order.toSorted((left, right) => left - right));
+    expect(order[0]).toBeGreaterThan(-1);
 
-    expect(representativeStep).toContain("set -euo pipefail");
-    expect(representativeStep).not.toContain("continue-on-error");
-    expect(representativeStep).not.toContain("|| true");
-    expect(representativeStep).toContain("KUBECONFIG: ${{ runner.temp }}/chase-sets-staging.kubeconfig");
-    expect(representativeStep).toContain(
-      "EXPECTED_RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}",
-    );
-    expect(representativeStep).toContain("EXPECTED_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}");
-    expect(representativeStep).toContain(
-      "REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS: ${{ vars.STAGING_CATALOG_PROJECTION_RECOVERY_TIMEOUT_MS || '1800000' }}",
-    );
-    // staging-commerce-seed.test.mjs covers what the script does with these values.
-    // Without the first cd, a recovery to a release older than the script would not find it.
-    expect(representativeStep.replace(/^ +/gm, "")).toContain(
-      [
-        'git archive "$GITHUB_SHA" scripts/staging-commerce-seed.mjs | tar -x -C "$seeder"',
-        'cd "$seeder"',
-        'node scripts/staging-commerce-seed.mjs "$GITHUB_WORKSPACE"',
-        "",
-        'cd "$GITHUB_WORKSPACE/infrastructure/digitalocean/platform"',
-      ].join("\n"),
-    );
+    const convergenceStep = workflowStep(platformProductionWorkflow, "Await staging projection convergence");
+    expect(convergenceStep).toContain("set -euo pipefail");
+    expect(convergenceStep).not.toMatch(/continue-on-error|\|\| true/);
+    const uploadStep = workflowStep(platformProductionWorkflow, "Upload staging Buy Now probe evidence");
     expect(uploadStep).toContain("if: always()");
     expect(uploadStep).toContain("steps.projection_convergence_gate.conclusion != 'skipped'");
-    expect(uploadStep).toContain("artifacts/release-health/staging-representative-commerce-state");
     expect(uploadStep).toContain("if-no-files-found: error");
+  });
 
-    expect(deployStagingJob.indexOf(deployStep)).toBeLessThan(deployStagingJob.indexOf(representativeStep));
-    expect(deployStagingJob.indexOf(representativeStep)).toBeLessThan(deployStagingJob.indexOf(buyNowStep));
-    expect(deployProductionJob).not.toMatch(/representative-commerce-state:production|staging-commerce-seed/);
-
-    const propagatesCommandFailure = (source) =>
-      source.includes("set -euo pipefail") && !source.includes("continue-on-error") && !source.includes("|| true");
-    expect(propagatesCommandFailure(representativeStep)).toBe(true);
-    expect(propagatesCommandFailure(representativeStep.replace("set -euo pipefail", "set +e"))).toBe(false);
+  it("leaves the representative commerce refresh to its operator workflow, which the Buy Now probes name", () => {
+    expect(platformProductionWorkflow).not.toMatch(/run representative-commerce-state|REPRESENTATIVE_COMMERCE_STATE/);
+    const probes = readFileSync(resolve("scripts/staging-buy-now-probes.mjs"), "utf8");
+    const [, workflow] = /"(platform-[\w-]+\.yml) makes listings/.exec(probes);
+    const { jobs } = parse(readFileSync(resolve(".github/workflows", workflow), "utf8"));
+    expect(jobs["refresh-representative-commerce-state"].steps).not.toHaveLength(0);
   });
 
   it("checks rollback image availability without starting a builder", () => {

@@ -99,7 +99,8 @@ pub mod requests {
         authoring::told as authoring_model,
         batches::{
             add as add_batch, completed as completed_batch, importing_again,
-            lock as lock_importing_again,
+            lock as lock_importing_again, lock_ledger, overlap as batch_overlap,
+            under_way as batch_under_way,
         },
         command::not_stored,
         impact::{Scope, Use},

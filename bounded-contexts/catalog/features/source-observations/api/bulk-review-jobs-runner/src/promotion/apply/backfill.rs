@@ -258,7 +258,7 @@ async fn look<S: Store>(
     if is_alone && (is_settled || !item.is_open()) {
         return Ok(None);
     }
-    let members = members(store, &snapshot, |_| false).await?;
+    let members = members(store, &snapshot, pictures::may_be_worked_out).await?;
     let refinished = match &finish_field {
         Some(field) => {
             let is_corrected = past.wrote_last(&history, field);
@@ -303,15 +303,22 @@ async fn look<S: Store>(
     };
     let is_filled = |author: &&Author| pictures::fills_later(author.kind());
     let has_picture = |author: &&Author| pictures::evidence_of(author).is_some();
+    // An address that Catalog worked out gave the Item nothing so far, or it would not need one.
+    let is_named =
+        |author: &&Author| has_picture(author) && !pictures::is_worked_out(&author.revision);
     let of_approved: Vec<&Author> = authors.iter().filter(is_filled).collect();
     let late;
     let pictured: Vec<&Author> = if !needs_picture {
         Vec::new()
-    } else if of_approved.iter().any(has_picture) {
+    } else if of_approved.iter().any(is_named) {
         of_approved
     } else {
         late = current_authors(store, unit, &describing).await?;
-        late.iter().filter(is_filled).collect()
+        let of_late: Vec<&Author> = late.iter().filter(is_filled).collect();
+        match of_late.iter().any(has_picture) {
+            true => of_late,
+            false => of_approved,
+        }
     };
     let approved_variant = variant_field
         .as_ref()

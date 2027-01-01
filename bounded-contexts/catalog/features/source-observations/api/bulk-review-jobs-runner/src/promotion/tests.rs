@@ -309,7 +309,10 @@ impl alone::Rows for World {
         let Some(history) = self.streams.get(&format!("{}{id}", source::STREAM)) else {
             return Ok(None);
         };
-        let row = source::fold(id, history)?.latest().clone();
+        let mut row = source::fold(id, history)?.latest().clone();
+        let mut sent = history.iter().rev();
+        let sent = sent.find_map(|entry| entry.payload.get("sourcePayload"));
+        row.payload = sent.cloned().unwrap_or_default();
         let last = history
             .last()
             .map(|entry| &entry.payload["referenceRecordId"]);

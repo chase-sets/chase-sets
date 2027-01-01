@@ -3,6 +3,7 @@
 //! the list is pinned there.
 
 use crate::{
+    agents::{MOST, PERMISSIONED, UNREADABLE},
     queue::{SEVERITIES, SOURCES, Source},
     routes::{CONTEXT, NEEDED, PATIENCE},
     sources::{CONFIRMING, OPEN_OFFERS, UNEXPLAINED, WAITING_LISTINGS},
@@ -13,6 +14,8 @@ const DESK: &str = include_str!("../../../../../../../contracts/seller-desk/inde
 const APP: &str = include_str!("../../../../../../../deployables/platform-api/src/app.ts");
 const LABELS: &str = include_str!("../../../../../../../contracts/http/money-status.ts");
 const ROUTE: &str = include_str!("../../route.ts");
+const TOOL: &str = include_str!("../../mcp.ts");
+const RUNTIME: &str = include_str!("../../../read-model/runtime.ts");
 const MOUNTED: &str = include_str!("../../../../../../marketplace/api.ts");
 const SERVICES: &str =
     include_str!("../../../../../../marketplace/support/runtime-support/services.ts");
@@ -70,6 +73,13 @@ fn the_typescript_is_the_one_this_follows() {
             "export function createSellerAttentionQueueRoutes(",
             "",
             0x920b_1db8_0572_78f2,
+        ),
+        (TOOL, "function withheldSources(", "", 0xf323_485e_94d5_2cb9),
+        (
+            RUNTIME,
+            "export function createSellerAttentionQueueRuntime(",
+            "",
+            0x8168_86c2_b1a7_df4a,
         ),
         (
             SERVICES,
@@ -288,4 +298,30 @@ fn a_payout_says_the_typescript_words() {
     assert!(SUMMARY.contains(&why));
     assert!(PAYOUTS.contains(&format!("? \"{}\" :", UNEXPLAINED.1)));
     assert!(LABELS.contains(&format!("\"{CONFIRMING}\"")));
+}
+
+#[test]
+fn an_agent_is_told_the_typescript_words() {
+    let left_out = part(TOOL, "const PERMISSIONED_SOURCES = [", "] as const;");
+    let listed = PERMISSIONED.map(|(source, permission, why)| {
+        let id = source.id;
+        format!("  {{ id: \"{id}\", permission: \"{permission}\", reason: \"{why}\" }},\n")
+    });
+    assert_eq!(
+        left_out,
+        format!("const PERMISSIONED_SOURCES = [\n{}", listed.concat())
+    );
+    assert!(TOOL.contains(&format!(
+        "const UNREADABLE_SOURCE_REASON = \"{UNREADABLE}\";"
+    )));
+    assert!(TOOL.contains(&format!("const MAX_ATTENTION_ITEMS = {MOST};")));
+    // Those that the tool asks for itself are the route's without the two that it leaves out.
+    let asked = part(
+        TOOL,
+        "const SELLER_ATTENTION_PERMISSIONS = [",
+        "] as const;",
+    );
+    let asked: Vec<&str> = asked.split('"').skip(1).step_by(2).collect();
+    let needed = NEEDED.into_iter().filter(|it| *it != "channels.view");
+    assert_eq!(asked, needed.collect::<Vec<_>>());
 }

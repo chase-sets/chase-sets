@@ -1,8 +1,7 @@
 //! Which marketplace products each variant of a card is: `tcgdexCardReferencesByVariant` and
 //! `promotion/provider-external-reference-extractor.ts`. TCGdex names them, and nobody else is asked.
 use super::variants::{Rank, Rules, Variant, is_detailed};
-use crate::normalize::is_truthy;
-use chase_sets_catalog_bulk_review_jobs_runner::promotion::{list, text};
+use chase_sets_catalog_bulk_review_jobs_runner::promotion::{is_truthy, list, text};
 use chase_sets_projection_runner::js;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};

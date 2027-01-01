@@ -58,7 +58,6 @@ describe("preview Postgres connection demand (#10022)", () => {
 
     expect([...new Set(inventory.map((row) => row.process))].sort()).toEqual([
       "platform-api",
-      "platform-api exec representative-commerce-state:production",
       "platform-api-native",
       "platform-bootstrap",
       "platform-worker",
@@ -294,8 +293,8 @@ describe("preview Postgres connection demand (#10022)", () => {
       previewPostgresDemand({
         readSource: withSource(".github/workflows/platform-ephemeral-verification.yml", (source) =>
           source.replace(
-            "run representative-commerce-state:production",
-            "run representative-commerce-state:production\n          kubectl exec pod -- pnpm --filter @chase-sets/app-platform-api run admin-qa-actor-fixtures:production",
+            "run: pnpm run smoke:platform",
+            "run: kubectl exec pod -- pnpm --filter @chase-sets/app-platform-api run bootstrap:production\n      - run: pnpm run smoke:platform",
           ),
         ),
       }),
