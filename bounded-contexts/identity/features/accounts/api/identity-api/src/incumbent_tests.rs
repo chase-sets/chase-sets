@@ -152,6 +152,9 @@ const CAPABILITY_CHANGES: &str =
 const PREFERENCE_ATTEMPTS: &str = include_str!("../../../../preferences/domain/write-attempt.ts");
 const PREFERENCE_COOKIE: &str = include_str!("../../../../preferences/api/color-mode-cookie.ts");
 const TERMS_ACCEPTANCE: &str = include_str!("../../../../consents/read-model/terms-acceptance.ts");
+const ADMINISTRATOR: &str =
+    include_str!("../../../../../support/runtime-support/production-bootstrap.ts");
+const NOBODY: &str = include_str!("../../../../../support/runtime-support/bootstrap-context.ts");
 const HOST_CONFIG: &str =
     include_str!("../../../../../../../deployables/platform-api/src/config.ts");
 const CONSENT_POLICIES: &str =
@@ -2270,6 +2273,18 @@ fn the_typescript_is_the_one_this_follows() {
             0x4639_a220_1f77_d941,
         ),
         (
+            ADMINISTRATOR,
+            "const DEFAULT_USER_ID =",
+            "",
+            0x6078_8cdc_fefe_41f8,
+        ),
+        (
+            NOBODY,
+            "export function createIdentityBootstrapContext(",
+            "",
+            0x1ea6_ad89_ad1f_6a50,
+        ),
+        (
             HOST_CONFIG,
             "    capabilityAdministrationAuthority: parseCapabilityAdministrationAuthority(",
             "\n    ),\n",
@@ -2758,7 +2773,7 @@ fn what_an_account_is_given_is_declared() {
 }
 
 /// Somebody new is told why they are not registered, and has no policy to agree to yet. Once one is published for
-/// that, `registering.rs` has to ask for it.
+/// that, `registering.rs` has to ask for it, and so does `is_out_of_date` in Auth's `accepting.rs`.
 #[test]
 fn a_registration_is_refused_in_the_same_words_and_asks_for_no_policy() {
     for told in [

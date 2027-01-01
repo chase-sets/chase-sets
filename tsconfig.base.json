@@ -594,6 +594,9 @@
       "@chase-sets/platform-runtime": [
         "./infrastructure/platform-runtime/index.ts"
       ],
+      "@chase-sets/platform-runtime/agent-answers": [
+        "./infrastructure/platform-runtime/agent-answers.ts"
+      ],
       "@chase-sets/platform-runtime/agent-guardrails": [
         "./infrastructure/platform-runtime/agent-guardrails.ts"
       ],
@@ -726,6 +729,9 @@
       "@chase-sets/platform-runtime/projection-wake-scheduler": [
         "./infrastructure/platform-runtime/projection-wake-scheduler.ts"
       ],
+      "@chase-sets/platform-runtime/provider-failure": [
+        "./infrastructure/platform-runtime/provider-failure.ts"
+      ],
       "@chase-sets/platform-runtime/public-product-urls": [
         "./infrastructure/platform-runtime/public-product-urls.ts"
       ],
@@ -785,6 +791,9 @@
       ],
       "@chase-sets/platform-runtime/web-server": [
         "./infrastructure/platform-runtime/web-server.ts"
+      ],
+      "@chase-sets/platform-runtime/work-signal-composite": [
+        "./infrastructure/platform-runtime/work-signal-composite.ts"
       ],
       "@chase-sets/platform-runtime/work-signal-store": [
         "./infrastructure/platform-runtime/work-signal-store.ts"

@@ -351,9 +351,9 @@ export const catalogAdminControlPlaneReadModelSlos = [
     queryShape: queryShape(
       ["unitKey", "providerKey", "profileVersion", "eventName", "occurredAt"],
       ["occurredAt DESC", "eventId DESC"],
-      ["event_store_events_context_category_type_global_idx", "event_store_events_context_category_global_idx"],
+      ["event_store_events_type_global_idx", "event_store_events_stream_prefix_global_idx"],
       ["catalog_admin_audit_evidence_timeline_unit_time_idx"],
-      "Projected timeline queries page by unit/time; rebuilds use event projection context/category indexes.",
+      "Projected timeline queries page by unit/time; rebuilds use the event type and stream prefix indexes.",
     ),
     highVolume: true,
     performanceChecks: [

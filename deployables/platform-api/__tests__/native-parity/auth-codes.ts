@@ -196,7 +196,7 @@ const useNew = async (bench: Bench, { phone }: Pick<Person, "phone">, more: obje
 const next = ({ code }: Sent) => ({ code: String((Number(code) + 1) % 1_000_000) });
 
 /** What became of a code: whether it is used up or worth nothing, and how many wrong ones were tried. */
-async function became({ compare, databases }: Bench, name: string, { tokenId }: Sent, wanted: string) {
+export async function became({ compare, databases }: Bench, name: string, { tokenId }: Sent, wanted: string) {
   const sql = `SELECT concat_ws(' ', CASE WHEN consumed_at IS NOT NULL THEN 'used' WHEN invalidated_at IS NOT NULL
       THEN 'over' ELSE 'open' END, failed_attempt_count, delivery_code IS NULL) AS row
     FROM identity_phone_code_tokens WHERE token_id = $1`;
