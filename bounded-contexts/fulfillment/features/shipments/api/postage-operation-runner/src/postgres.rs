@@ -10,7 +10,7 @@ use chase_sets_projection_runner::{
         Audit, Handler,
         append::{Context, Decided, now},
         job::Schedule,
-        steps::{Fault, Steps, Tally, run_steps_fenced},
+        steps::{Fault, Steps, Tally},
     },
 };
 use chase_sets_settlement_fulfillment_source_runner::{
@@ -43,7 +43,7 @@ pub(crate) const STARTING: Duration = Duration::from_secs(10);
 /// `WALLET_MAX_COMMIT_ATTEMPTS`.
 pub(crate) const WALLET_TRIES: u32 = 5;
 
-/// Follows channel label voids. Public so the host's registry reads its schedule.
+/// Follows label voids. Public so the host's registry reads its schedule.
 pub struct LabelVoids;
 
 impl LabelVoids {
@@ -82,60 +82,46 @@ pub(crate) const TRANSITION: &str = "UPDATE fulfillment_postage_label_operations
      WHERE operation_id = $1 AND tenant_id = $2 AND claim_token = $3
        AND lifecycle_generation = $4 AND claim_expires_at > $5::text::timestamptz AND status = $10";
 
-/// One leased pass of `fulfillment.postage-label-void-reconciliation`. The host names
-/// the EasyPost account (`chase_sets_easypost::keep`) and Settlement's database before
-/// the first.
+/// The first half of a pass of `fulfillment.postage-label-void-reconciliation`, whose run is
+/// `run_label_voids` of `carrier-event-retry-runner`. The host names the EasyPost account
+/// (`chase_sets_easypost::keep`) and Settlement's database before the first.
 ///
-/// Of the pass it returns, `due` counts the voids it read, `ran` those it was done with
-/// for now and `acted` those it closed. `failed` names the operation of each other one.
-pub async fn run_label_voids(
-    interval_ms: i32,
-    target: Endpoint<'_>,
-    control: Endpoint<'_>,
-    owner: &str,
-) -> Result<Done, Error> {
-    let easypost = chase_sets_easypost::kept().ok_or(Error::Session)?;
-    let follow = async |steps: &mut Steps<'_>| {
-        let mode = easypost.mode().as_str();
-        let open = steps
-            .on(FULFILLMENT, async |handler: &mut Handler<'_>| {
-                let open = handler.prepare(OPEN_VOIDS).await?;
-                let rows = handler.query(&open, &[&PROVIDER, &mode, &BATCH]).await?;
-                rows.iter()
-                    .map(|row| {
-                        let text = |at: usize| row.try_get(at).map_err(|_| Error::State);
-                        Ok(Void {
-                            operation: text(0)?,
-                            tenant: text(1)?,
-                            seller: text(2)?,
-                            subject: text(3)?,
-                            status: text(4)?,
-                            generation: row.try_get(5).map_err(|_| Error::State)?,
-                            request: row.try_get(6).map_err(|_| Error::State)?,
-                        })
+/// Of what it counts, `due` is the voids it read, `ran` those it was done with for now and
+/// `acted` those it closed. `failed` names the operation of each other one.
+pub async fn follow_label_voids(
+    steps: &mut Steps<'_>,
+    easypost: &EasyPost,
+) -> Result<Tally, Error> {
+    let mode = easypost.mode().as_str();
+    let open = steps
+        .on(FULFILLMENT, async |handler: &mut Handler<'_>| {
+            let open = handler.prepare(OPEN_VOIDS).await?;
+            let rows = handler.query(&open, &[&PROVIDER, &mode, &BATCH]).await?;
+            rows.iter()
+                .map(|row| {
+                    let text = |at: usize| row.try_get(at).map_err(|_| Error::State);
+                    Ok(Void {
+                        operation: text(0)?,
+                        tenant: text(1)?,
+                        seller: text(2)?,
+                        subject: text(3)?,
+                        status: text(4)?,
+                        generation: row.try_get(5).map_err(|_| Error::State)?,
+                        request: row.try_get(6).map_err(|_| Error::State)?,
                     })
-                    .collect::<Result<Vec<_>, Error>>()
-            })
-            .await?;
-        let mut done = Tally::of(open.len());
-        for void in open {
-            if steps.elapsed() >= STARTING {
-                break;
-            }
-            let operation = void.operation.clone();
-            done.count(&operation, settle(steps, easypost, void).await)?;
+                })
+                .collect::<Result<Vec<_>, Error>>()
+        })
+        .await?;
+    let mut done = Tally::of(open.len());
+    for void in open {
+        if steps.elapsed() >= STARTING {
+            break;
         }
-        Ok(done.into())
-    };
-    run_steps_fenced(
-        &LabelVoids::SCHEDULE,
-        interval_ms,
-        target,
-        control,
-        owner,
-        follow,
-    )
-    .await
+        let operation = void.operation.clone();
+        done.count(&operation, settle(steps, easypost, void).await)?;
+    }
+    Ok(done)
 }
 
 /// A void that is not settled.
