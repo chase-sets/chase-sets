@@ -104,6 +104,8 @@ const PAYOUT_POLICY: &str = include_str!("../../../domain/payout-policy.ts");
 const CLEARANCE_POLICY: &str = include_str!("../../../../wallets/domain/clearance-policy.ts");
 const PROOF: &str = include_str!("../../../../wallets/domain/staging-proof-credit.ts");
 const PROOF_GUARD: &str = include_str!("../../../../wallets/api/staging-proof-policy.ts");
+const LABELS: &str =
+    include_str!("../../../../wallets/integrations/fulfillment-source/label-postage-policy.ts");
 const SEED: &str = include_str!("../../../../../support/runtime-support/seed.ts");
 const SERVICES: &str = include_str!("../../../../../support/runtime-support/services.ts");
 const DURABLE_JOBS: &str =
@@ -157,19 +159,13 @@ fn the_typescript_is_the_one_this_follows() {
             SEED,
             "async function reconcileCriticalSettlementPolicies(",
             "\n}\n",
-            0xd7e9_c592_f7c2_5862,
+            0x5695_cb46_c5e3_f543,
         ),
         (
             SEED,
-            "async function seedSettlementPolicyDocumentIfMissing<Value>(",
+            "async function seedFirstSettlementPolicyDocument<Value>(",
             "\n}\n",
-            0xa040_09dc_8e28_eff4,
-        ),
-        (
-            SEED,
-            "async function policyDocumentExists(",
-            "\n}\n",
-            0x952a_9996_e377_5ec6,
+            0xca11_0f78_8122_dc87,
         ),
         (
             PAYOUT_POLICY,
@@ -1631,6 +1627,12 @@ fn the_typescript_is_the_one_this_follows() {
             "    enqueue: async (input) => {",
             "\n    },\n",
             0x98e5_1529_830d_8456,
+        ),
+        (
+            LABELS,
+            "export async function activateMarketplaceLabelPostage(",
+            "\n}\n",
+            0x15bc_fae3_2ea0_b01b,
         ),
     ];
     let changed: Vec<String> = pins

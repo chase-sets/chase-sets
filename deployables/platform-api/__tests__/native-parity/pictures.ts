@@ -2,14 +2,18 @@ import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createS3ObjectStorage } from "@chase-sets/object-storage";
+import { createSupportEvidenceAttachmentStorage } from "../../src/bootstrap-storage";
 import type { Side } from "./databases";
 
 /** What a bucket keeps under a key. One that has another status than 200 is refused with it. */
 export type Kept = Readonly<{ body: Buffer | string; type?: string; status?: number }>;
 /** What either API put there itself: who did, and all a reader would be told of it. */
 export type Made = Readonly<{ by: Side; key: string; about: string }>;
-/** Decides on a picture before it is kept, and refuses it with `false`. */
-export type Before = (by: Side, key: string) => Promise<boolean | void>;
+/**
+ * Decides on a picture before it is kept, and refuses it with `false`. It is `lost` when it is kept and nobody is told,
+ * and when this fails nobody is told and it is not.
+ */
+export type Before = (by: Side, key: string) => Promise<boolean | "lost" | void>;
 export type Pictures = Readonly<{
   keep: (key: string, kept: Kept) => void;
   /** Everything the two APIs keep there now. */
@@ -20,6 +24,9 @@ export type Pictures = Readonly<{
 }>;
 
 const bucket = "parity-pictures";
+/** Where the API that stands alone keeps what has the same name on both sides. */
+const aside = "parity-pictures-aside";
+export const asideKey = (key: string) => `${aside}/${key}`;
 const region = "us-east-1";
 /** Who asks. The keys are nobody's. */
 const typescript = { accessKeyId: "TYPESCRIPT", secretAccessKey: "offline" };
@@ -37,6 +44,18 @@ export const pictureStorage = (publicBaseUrl = "private://pictures") =>
     ...typescript,
     forcePathStyle: true,
     publicBaseUrl,
+  });
+
+/** Where either side keeps the pictures of support cases, as `main.ts` gives it to the TypeScript API. */
+export const evidenceStorage = (side: Side) =>
+  createSupportEvidenceAttachmentStorage({
+    kind: "s3",
+    bucket: side === "native" ? bucket : aside,
+    region,
+    endpoint,
+    ...typescript,
+    forcePathStyle: true,
+    publicBaseUrl: "private://evidence",
   });
 
 /** The same bucket for the native host. */
@@ -72,17 +91,20 @@ export async function startPictures(): Promise<Pictures> {
     const by = (["typescript", "native"] as const).find((side) =>
       signed.includes(`Credential=${known[side].accessKeyId}/`),
     );
-    const key = path.startsWith(`/${bucket}/`) ? path.slice(bucket.length + 2) : "";
+    const own = path.startsWith(`/${bucket}/`) ? path.slice(bucket.length + 2) : "";
+    const key = own || (path.startsWith(`/${aside}/`) ? path.slice(1) : "");
     const refused = { status: 403, body: "" };
     if (!by) return refused;
     if (request.method === "GET") return objects.get(key) ?? { status: 404, body: "" };
     if (request.method === "PUT" && key) {
-      if ((await before?.(by, key)) === false) return refused;
+      const decided = await before?.(by, key);
+      if (decided === false) return refused;
       const type = headers["content-type"];
       const hash = createHash("sha256").update(given).digest("hex");
       const about = [type, headers["cache-control"], headers["x-amz-acl"], given.length, hash].join(" | ");
       made.set(key, { by, key, about });
       objects.set(key, { body: given, type });
+      if (decided === "lost") throw new Error("the answer is lost");
       return { body: "" };
     }
     if (request.method === "POST" && searchParams.has("delete")) {
