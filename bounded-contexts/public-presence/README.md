@@ -54,6 +54,7 @@ Developer Articles are a separate, readiness-gated corpus. Their compiler genera
 4. Each nurture touch has one stable idempotency key per Waitlist Signup (and per founders-window start for admission); replaying a source fact can update an unsent outbox row but cannot create or resend a sent delivery.
 5. Every newly recorded Waitlist Signup atomically owns one immutable random Public Referral Code and one digest-only uniqueness reservation; replay never generates entropy.
 6. A Synthetic Waitlist Signup (one a release check made) counts toward no total, ranking, referral or admission bar and can never be admitted to a wave.
+7. Waitlist news, reminders and invitations are queued and sent only with an unsubscribe link and our postal address, and never to an address that stopped them. Both are checked when an email is queued and again right before it is sent. `public_presence_waitlist_email_choices` holds each address's link key and choice, and `public_presence_waitlist_email_withheld` each fact whose email was withheld, so that no replay sends it later. Neither is a projection or can be rebuilt: no event has the key. `public-presence.waitlist-emails.stopped` and `.resumed` record the choice in a stream of its own, which no projection follows. The event, the stored choice and the end of waiting emails are one transaction.
 
 ## Tests
 

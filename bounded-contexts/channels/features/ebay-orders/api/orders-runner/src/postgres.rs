@@ -31,6 +31,7 @@ use tokio::{
 use tokio_postgres::{Row, types::FromSql};
 use zeroize::Zeroizing;
 
+pub(crate) mod added;
 pub(crate) mod lanes;
 pub(crate) mod open;
 pub(crate) mod reads;

@@ -380,14 +380,21 @@ fn every_template_writes_the_incumbent_s_lines() {
             json!({
                 "intro": " ", "founders": "F", "detailsLink": null, "welcomeLink": "https://x.test/w",
                 "foundersTermsLink": "https://x.test/t", "discordInviteLink": "https://x.test/d",
-                "referralLink": "https://x.test/r",
+                "referralLink": "https://x.test/r", "unsubscribeLink": "https://x.test/u", "postalAddress": "P",
             }),
-            "Your Chase Sets early access update is ready.|F|Open the next step:|https://x.test/w|Read the founders offer terms:|https://x.test/t|Open your founders circle Discord invite:|https://x.test/d|Your referral link:|https://x.test/r||You received this early-access email because you joined the Chase Sets waitlist.",
+            "Your Chase Sets early access update is ready.|F|Open the next step:|https://x.test/w|Read the founders offer terms:|https://x.test/t|Open your founders circle Discord invite:|https://x.test/d|Your referral link:|https://x.test/r||You received this early-access email because you joined the Chase Sets waitlist.|Stop news and invitations from the waitlist:|https://x.test/u|P",
         ),
         (
             "waitlist_nurture_wave_admitted",
-            json!({ "headline": "H", "detailsLink": "", "welcomeLink": "w", "preferencesLink": "https://x.test/p" }),
-            "H||Manage early-access email preferences:|https://x.test/p",
+            json!({
+                "headline": "H", "detailsLink": "", "welcomeLink": "w", "preferencesLink": "https://x.test/p", "unsubscribeLink": "https://x.test/u", "postalAddress": "P",
+            }),
+            "H||Manage early-access email preferences:|https://x.test/p|Stop news and invitations from the waitlist:|https://x.test/u|P",
+        ),
+        (
+            "waitlist_beta_invitation",
+            json!({ "headline": "H", "intro": "I", "detailsLink": "https://x.test/r", "unsubscribeLink": "https://x.test/u", "postalAddress": "P" }),
+            "H|I|Open the next step:|https://x.test/r||You received this early-access email because you joined the Chase Sets waitlist.|Stop news and invitations from the waitlist:|https://x.test/u|P",
         ),
         (
             "order_payment_deadline_cancelled",
@@ -403,6 +410,31 @@ fn every_template_writes_the_incumbent_s_lines() {
             "{template}"
         );
     }
+}
+
+/// A mail program is told of the link of an email that has to have one, and such an
+/// email is refused without it or without our postal address.
+#[test]
+fn news_is_not_rendered_without_its_link_and_our_postal_address() {
+    for template in ["waitlist_nurture_later", "waitlist_beta_invitation"] {
+        let url = |link: Value, address: Value| {
+            let data = json!({ "unsubscribeLink": link, "postalAddress": address });
+            rendered(template, "S", data).map(|email| email.unsubscribe_url.unwrap())
+        };
+        let link = json!("https://x.test/u");
+        assert_eq!(
+            url(link.clone(), json!("P")).as_deref(),
+            Some("https://x.test/u")
+        );
+        for missing in [json!(""), json!(null)] {
+            assert_eq!(url(missing.clone(), json!("P")), None);
+            assert_eq!(url(link.clone(), missing), None);
+        }
+        assert_eq!(rendered(template, "S", json!({})), None);
+    }
+    let data = json!({ "unsubscribeLink": "https://x.test/u", "postalAddress": "P" });
+    let other = rendered("waitlist_signup_confirmation", "S", data).unwrap();
+    assert_eq!(other.unsubscribe_url, None);
 }
 
 #[test]
@@ -514,6 +546,12 @@ fn the_incumbent_s_code_is_unchanged() {
     let guard = source(include_str!(
         "../../../../../../customer-feedback/features/attention/integrations/notifications/delivery-authorization.ts"
     ));
+    let choices = source(include_str!(
+        "../../../../../../public-presence/features/waitlist/read-model/email-choices.ts"
+    ));
+    let waitlist = source(include_str!(
+        "../../../../../../public-presence/features/waitlist/integrations/transactional-email/waitlist-send-check.ts"
+    ));
     let end = "\n}\n";
     for (name, text, length, hash) in [
         (
@@ -523,8 +561,8 @@ fn the_incumbent_s_code_is_unchanged() {
                 "export function createNotificationOutboxDispatcher(",
                 end,
             ),
-            5894,
-            0x151b_9b51_beb2_97a1,
+            6834,
+            0x7c53_ddd9_cc65_69b9,
         ),
         (
             "the feed",
@@ -579,14 +617,14 @@ fn the_incumbent_s_code_is_unchanged() {
                 "export function createNotificationDispatchRunners(",
                 end,
             ),
-            2128,
-            0x3f81_9e70_527a_66b5,
+            2397,
+            0x5004_c097_4de4_1cb7,
         ),
         (
             "the templates",
             renderer.as_str(),
-            9693,
-            0xbdc0_b18b_433f_2d64,
+            10829,
+            0xb464_ae68_9f22_d108,
         ),
         ("the report", report.as_str(), 4025, 0x8c50_ab60_5d90_41b7),
         (
@@ -596,6 +634,18 @@ fn the_incumbent_s_code_is_unchanged() {
             0x7ebb_09a8_f645_b092,
         ),
         ("the guard", guard.as_str(), 2413, 0x5f9d_1773_ceab_29a0),
+        (
+            "the last word on a waitlist email",
+            waitlist.as_str(),
+            2622,
+            0x103c_ec78_2515_f563,
+        ),
+        (
+            "what it reads",
+            slice(&choices, "export async function readWaitlistSend(", end),
+            1799,
+            0x4ec4_3a97_6d3a_1f34,
+        ),
     ] {
         assert_eq!(
             (text.len(), fnv(text)),
@@ -632,6 +682,9 @@ mod sql {
         ))
         .replace("${tableName}", "web_notifications");
         let services = source(include_str!("../../../api/services.ts"));
+        let choices = source(include_str!(
+            "../../../../../../public-presence/features/waitlist/read-model/email-choices.ts"
+        ));
         for (sql, incumbent) in [
             (CLAIM_DUE, &outbox),
             (RENEW, &outbox),
@@ -639,6 +692,7 @@ mod sql {
             (MARK_FAILED, &outbox),
             (SHOW, &feed),
             (PREFERENCES, &services),
+            (WAITLIST_SEND, &choices),
         ] {
             let sql = words(&sql.replace("::text::interval", "::interval"));
             let quoted = format!("`{sql}`");
@@ -648,6 +702,92 @@ mod sql {
             assert!(outbox.contains(&format!("= \"{text}\";")), "{text}");
         }
         assert!(outbox.contains("const DEFAULT_CLAIM_TTL_MS = 60_000;"));
+        let waitlist = include_str!(
+            "../../../../../../public-presence/features/waitlist/integrations/transactional-email/waitlist-send-check.ts"
+        );
+        for reason in [NO_LINK, STOPPED, NO_POSTAL_ADDRESS] {
+            assert!(waitlist.contains(&format!("\"{reason}\"")), "{reason}");
+        }
+        assert!(waitlist.contains(&format!("\"{UNADDRESSED}\"")));
+        assert!(
+            include_str!(
+                "../../../../../../public-presence/features/waitlist/domain/email-policy.ts"
+            )
+            .contains(&format!("policyKey: \"{WAITLIST_POLICY}\","))
+        );
+    }
+
+    /// Keeps the text of what is logged.
+    #[derive(Clone, Default)]
+    struct Log(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl tracing::Subscriber for Log {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut line = event.metadata().level().to_string();
+            event.record(
+                &mut |field: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                    line += &format!(" {field}={value:?}");
+                },
+            );
+            self.0.lock().unwrap().push(line);
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// The incumbent's `createWaitlistSendCheck`, case by case.
+    #[test]
+    fn the_last_word_on_a_waitlist_email_counts_while_its_claim_holds() {
+        let at = chrono::DateTime::UNIX_EPOCH;
+        let soon = at + chrono::TimeDelta::microseconds(1);
+        let answer = |known, stopped, until, address: Option<&str>| {
+            Some(Answer {
+                known,
+                stopped,
+                until,
+                address: address.map(str::to_owned),
+            })
+        };
+        let log = Log::default();
+        let said = tracing::subscriber::with_default(log.clone(), || {
+            [
+                answer(true, false, soon, Some("2 New Street")),
+                answer(false, false, soon, None),
+                answer(true, true, soon, None),
+                answer(true, false, soon, None),
+                // It came as the claim or the policy ran out, whatever it says.
+                answer(true, false, at, Some("2 New Street")),
+                answer(true, true, at, None),
+                None,
+            ]
+            .map(|answer| word("delivery_1", answer, at))
+        });
+        assert_eq!(
+            said,
+            [
+                Word::Goes("2 New Street".into()),
+                Word::Ends(NO_LINK),
+                Word::Ends(STOPPED),
+                Word::Ends(NO_POSTAL_ADDRESS),
+                Word::Lost,
+                Word::Lost,
+                Word::Lost,
+            ]
+        );
+        assert_eq!(
+            *log.0.lock().unwrap(),
+            [format!(
+                "WARN message={UNADDRESSED} delivery_id=\"delivery_1\""
+            )]
+        );
     }
 
     #[test]

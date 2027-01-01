@@ -31,6 +31,25 @@
   "welcome": {
     "save": "Save answers"
   },
+  "unsubscribe": {
+    "title": "Waitlist emails",
+    "ask": "Stop waitlist emails?",
+    "ask_about": "You'll stop getting news, reminders and beta invitations at the address this link was sent to.",
+    "keeps": "Your place on the waitlist stays as it is. Emails about your account, orders and payments still come.",
+    "stop": "Stop waitlist emails",
+    "stopped": "Waitlist emails are off",
+    "stopped_about": "We won't send news, reminders or beta invitations to the address this link was sent to. An email that was already on its way may still arrive.",
+    "resume": "Send them again",
+    "again": "Get waitlist emails again?",
+    "again_about": "You'll get news and beta invitations at the address this link was sent to.",
+    "resumed": "Waitlist emails are on",
+    "resumed_about": "You'll get news and beta invitations at the address this link was sent to. Emails that were stopped before won't be sent.",
+    "failed": "That didn't go through. Try again in a moment.",
+    "limited": "There were too many requests. Try again in a few minutes.",
+    "unknown": "This link doesn't work",
+    "unknown_about": "Use the unsubscribe link in your latest email from us. If that doesn't work either, contact support.",
+    "contact": "Contact support"
+  },
   "promo": {
     "label": "Marketplace announcements",
     "previous": "Previous announcement",
