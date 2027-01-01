@@ -17,6 +17,13 @@ const CHUNKS: &str = include_str!("../../../../domain/source-observation-payload
 const DOMAIN: &str = include_str!("../../../../domain/domain.ts");
 const SCRYFALL: &str = include_str!("../../../providers/scryfall/adapter.ts");
 const TCGDEX: &str = include_str!("../../../providers/tcgdex/adapter.ts");
+const LORCAST: &str = include_str!("../../../providers/lorcast/adapter.ts");
+const LORCANAJSON: &str = include_str!("../../../providers/lorcanajson/adapter.ts");
+const MTGJSON: &str = include_str!("../../../providers/mtgjson/adapter.ts");
+const YGOJSON: &str = include_str!("../../../providers/ygojson/adapter.ts");
+const YGOPRODECK: &str = include_str!("../../../providers/ygoprodeck/adapter.ts");
+const MTGJSON_SET: &str = include_str!("../../../../domain/mtgjson-set-summary.ts");
+const FINISHES: &str = include_str!("../../../providers/magic-finishes.ts");
 const OPTIONS: &str = include_str!("../../../providers/provider-option-query-resolver.ts");
 const QUERIES: &str = include_str!("../../../providers/provider-option-queries.ts");
 const TCGDEX_CLIENT: &str = include_str!("../../../providers/tcgdex-client.ts");
@@ -82,7 +89,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS,
             "  async function processProviderAdapterIntegrationImportJobTurn(",
             "\n  }\n",
-            0x7356_935b_36f0_a4e7,
+            0xbf2d_9121_fc74_5dbe,
         ),
         (
             IMPORTS,
@@ -106,7 +113,7 @@ fn the_rules_are_the_incumbent_text() {
             IMPORTS,
             "  async function importProviderAdapterIntegrationTarget(",
             "\n  }\n",
-            0xebfe_612e_e6e1_b4d3,
+            0x6229_e842_00c5_4f7a,
         ),
         (
             IMPORTS,
@@ -396,6 +403,157 @@ fn the_rules_are_the_incumbent_text() {
             0x7e15_9f15_b21a_d893,
         ),
         (
+            MTGJSON,
+            "    async planImport(scope) {",
+            "\n    async getCredentialReadiness(",
+            0x7785_4f49_2483_698e,
+        ),
+        (
+            MTGJSON,
+            "async function fetchMtgjsonSet(",
+            "\nfunction findMtgjsonCard(",
+            0xd2dc_0290_14e2_9b5c,
+        ),
+        (
+            MTGJSON_SET,
+            "export const MTGJSON_SET_SUMMARY_FIELDS",
+            "\nfunction isRecord(",
+            0x80c7_5079_2ee3_eb7d,
+        ),
+        (FINISHES, "", "magic-finishes.ts", 0x5177_f1f4_51a9_cdee),
+        (
+            LORCAST,
+            "// Listed codes are a number",
+            "\nexport function createLorcastProviderAdapter(",
+            0x9f10_6f21_4595_7764,
+        ),
+        (
+            LORCAST,
+            "    async planImport(scope) {",
+            "\n    async getCredentialReadiness(",
+            0x5723_7341_3f8e_1a2b,
+        ),
+        (
+            LORCAST,
+            "async function fetchLorcastSet(",
+            "\nfunction setOptionFromLorcastSet(",
+            0xa1b6_9f08_2e07_44ee,
+        ),
+        (
+            LORCAST,
+            "function compactSetSourcePayload(",
+            "\nfunction findLorcastCard(",
+            0x71fd_d167_e173_3263,
+        ),
+        (
+            LORCAST,
+            "function lorcastSetUrl(",
+            "\nfunction assertLorcastUnit(",
+            0x4d76_2b44_3977_8bd5,
+        ),
+        (
+            LORCAST,
+            "// Lorcast lists sets by code,",
+            "\nfunction requireString(",
+            0x058e_7c79_8252_d902,
+        ),
+        (
+            LORCAST,
+            "function lorcastUsageEstimate(",
+            "\n}\n",
+            0xe961_e7d7_e3aa_1520,
+        ),
+        (
+            SERIALIZED,
+            "export function providerUsageEvidenceFromImportPlan(",
+            "\n}\n",
+            0x4bbe_d9da_4238_8561,
+        ),
+        (
+            LORCANAJSON,
+            "const DEFAULT_LORCANAJSON_FETCH_TIMEOUT_MS",
+            "\nconst LORCANAJSON_PROMO_GROUPING_ESTIMATE_REASON",
+            0xbbf9_446d_cd55_d91a,
+        ),
+        (
+            LORCANAJSON,
+            "const LORCANAJSON_PROMO_GROUPING_ESTIMATE_REASON =",
+            "\n\nexport function createLorcanajsonProviderAdapter(",
+            0x1f48_c834_4040_7c45,
+        ),
+        (
+            LORCANAJSON,
+            "    async planImport(scope) {",
+            "\n    async getCredentialReadiness(",
+            0x0e46_a529_afbc_39ea,
+        ),
+        (
+            LORCANAJSON,
+            "async function fetchLorcanajsonAllCards(",
+            "\nfunction setOptionFromAllCardsEntry(",
+            0xed41_696d_ec3c_19e5,
+        ),
+        (
+            LORCANAJSON,
+            "function assertLorcanajsonPromoGroupingCode(",
+            "\nfunction findLorcanajsonCard(",
+            0x5038_24d6_18ae_463f,
+        ),
+        (
+            LORCANAJSON,
+            "function lorcanajsonSetUrl(",
+            "\nfunction assertLorcanajsonUnit(",
+            0x219a_0b06_58ca_ad9f,
+        ),
+        (
+            YGOJSON,
+            "const YGOJSON_ID =",
+            "\ntype YgojsonLocalizedText",
+            0xbca7_f9fd_83b2_01ba,
+        ),
+        (
+            YGOJSON,
+            "    async planImport(scope) {",
+            "\n    async getCredentialReadiness(",
+            0x6f89_9a16_9d38_7ef5,
+        ),
+        (
+            YGOJSON,
+            "async function fetchJson<T>(",
+            "\nfunction ygojsonName(",
+            0xc5fc_ca20_cc61_76a3,
+        ),
+        (
+            YGOJSON,
+            "// YGOJSON lists sets by id,",
+            "\nfunction requireString(",
+            0x5a4b_f3db_1c74_eda6,
+        ),
+        (
+            YGOPRODECK,
+            "    async planImport(scope) {",
+            "\n    async getCredentialReadiness(",
+            0xc872_4ffc_f020_1f59,
+        ),
+        (
+            YGOPRODECK,
+            "async function fetchYgoprodeckCardSets(",
+            "\nfunction cardOptionItem(",
+            0xe637_3f00_10f5_737c,
+        ),
+        (
+            YGOPRODECK,
+            "function sanitizeYgoprodeckCard(",
+            "\nfunction assertYgoprodeckUnit(",
+            0x9428_5553_3853_c815,
+        ),
+        (
+            YGOPRODECK,
+            "function requireSetIdentity(",
+            "\nfunction optionalMetadata(",
+            0x30eb_ae61_9eee_3c6a,
+        ),
+        (
             TCGDEX,
             "    async planImport(scope) {",
             "\n    async getTransportDiagnostics(",
@@ -502,7 +660,7 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CORRECTED,
             "",
             "the corrections",
-            0x7772_4b9f_548d_2196,
+            0x46b6_5dee_f436_82af,
         ),
         (TCGDEX_VARIANTS, "", "the variants", 0x6111_9d3f_abee_b6ad),
         (REFERENCES, "", "the references", 0xc47c_6c98_68fe_23ad),

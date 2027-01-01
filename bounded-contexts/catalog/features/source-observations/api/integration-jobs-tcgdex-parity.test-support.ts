@@ -255,12 +255,12 @@ const references = (db: PgQueryable) =>
 
 export type ItemEvent = Readonly<{ eventType: string; payload: JsonObject; metadata?: JsonObject }>;
 
-type Bench = Readonly<{
+export type Bench = Readonly<{
   native: PgTransactionalPool;
   inc: PgTransactionalPool;
   control: PgTransactionalPool;
   provider: { says: (world: World) => void; heard: () => string[] };
-  imported: (scope: JsonObject, more?: { run?: string; row?: string }) => Promise<string>;
+  imported: (scope: JsonObject, more?: { run?: string; payload?: JsonObject; row?: string }) => Promise<string>;
   both: (tag: string, job: string) => Promise<void>;
   note: (tag: string, ...said: string[]) => void;
   copy: () => Promise<unknown>;

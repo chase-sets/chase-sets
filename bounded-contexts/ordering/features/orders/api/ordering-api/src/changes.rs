@@ -13,6 +13,8 @@ use serde_json::Value;
 
 /// What JavaScript says of a value that cannot become a text.
 pub const NO_TEXT: &str = "Cannot convert object to primitive value";
+/// What the event store says of a change that another one came before.
+pub const OVERTAKEN: &str = "Expected stream version does not match current version.";
 /// More events than one stream here will ever have. A seller who is often at their limit of open orders
 /// has the most.
 const MOST: usize = 1_000_000;
@@ -60,9 +62,7 @@ impl Stop {
             Self::Refused(message) | Self::Threw(message) | Self::TooLarge(message) => {
                 Ok(invalid(&message))
             }
-            Self::Overtaken => Ok(invalid(
-                "Expected stream version does not match current version.",
-            )),
+            Self::Overtaken => Ok(invalid(OVERTAKEN)),
             Self::Answered(answer) => Ok(answer),
             Self::Failed(failed) => Err(failed),
         }

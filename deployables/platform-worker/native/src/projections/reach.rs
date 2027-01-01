@@ -6,7 +6,7 @@ use chase_sets_projection_runner::postgres::{Endpoint, Error};
 use chase_sets_projection_schedule::{
     Cause,
     admission::{Admission, Admitted, Leases},
-    postgres::why_unreachable,
+    postgres::{Address, Reader, why_unreachable},
 };
 use std::{cell::Cell, future::Future, time::Duration};
 use tokio::{
@@ -33,6 +33,15 @@ impl Database for Endpoint<'_> {
             Err(Error::Session) => Err(why_unreachable(self.url).await),
             Err(_) => Err(Cause::Refused),
         }
+    }
+}
+
+/// A database as the schedule reaches it, through its pool.
+impl Database for Address<'_> {
+    async fn answers(&self) -> Result<(), Cause> {
+        // Its connection asks where it is and as whom before anything else.
+        let read = Reader::new(*self).rows("SELECT 1").await;
+        read.map(drop).map_err(|failure| failure.cause)
     }
 }
 

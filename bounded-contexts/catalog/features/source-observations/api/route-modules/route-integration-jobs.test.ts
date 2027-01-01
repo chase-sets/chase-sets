@@ -547,6 +547,33 @@ describe("source observation routes: integration and bulk review jobs", () => {
     });
   });
 
+  it("sends an operator to a batch for a direct, retried or resumed import that spends credits", async () => {
+    const refuse = vi.fn().mockRejectedValue(new CatalogSyncCreditLimitRequiredError());
+    const app = buildApp({
+      enqueueIntegrationJob: refuse,
+      retryIntegrationJob: refuse,
+      resumeIntegrationJob: refuse,
+    } as unknown as SourceObservationRouteServices);
+    const requests = [
+      app.request("/source-observations/integration-jobs", {
+        method: "POST",
+        body: JSON.stringify({ action: "import", scope: { provider: "scrydex", setId: "OP01" } }),
+        headers: { "content-type": "application/json" },
+      }),
+      app.request("/source-observations/integration-jobs/job_paid/retry", { method: "POST" }),
+      app.request("/source-observations/integration-jobs/job_paid/resume", { method: "POST" }),
+    ];
+    for (const response of await Promise.all(requests)) {
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toMatchObject({
+        error: {
+          code: "credit_limit_required",
+          message: expect.stringMatching(/skips Scrydex units.*scope sync batch/),
+        },
+      });
+    }
+    expect(refuse).toHaveBeenCalledTimes(3);
+  });
   it("streams provider integration job status events until completion", async () => {
     const completedJob = integrationJob({ status: "completed" });
     const getIntegrationJob = vi.fn(async () => completedJob);

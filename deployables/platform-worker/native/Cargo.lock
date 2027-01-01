@@ -114,6 +114,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "catalog-scope-sync-count-quote"
+version = "0.1.0"
+dependencies = [
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "catalog-source-observation-list"
 version = "0.1.0"
 dependencies = [
@@ -438,6 +448,7 @@ name = "chase-sets-catalog-api"
 version = "0.1.0"
 dependencies = [
  "catalog-observation-bulk-review-status",
+ "catalog-scope-sync-count-quote",
  "catalog-source-observation-list",
  "catalog-source-observation-run-status",
  "chase-sets-api-mounts",
@@ -1703,6 +1714,7 @@ dependencies = [
 name = "chase-sets-fulfillment-carrier-event-retry-runner"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-easypost",
  "chase-sets-fulfillment-order-source-runner",
  "chase-sets-fulfillment-postage-operation-runner",
  "chase-sets-fulfillment-return-label-runner",
@@ -3513,6 +3525,7 @@ dependencies = [
  "chase-sets-support-request-page-runner",
  "chase-sets-support-return-label-runner",
  "chase-sets-support-shipment-source-runner",
+ "chase-sets-worker-settings",
  "getrandom 0.4.4",
  "libc",
  "serde_json",
@@ -4328,6 +4341,10 @@ dependencies = [
  "tokio-postgres",
  "url",
 ]
+
+[[package]]
+name = "chase-sets-worker-settings"
+version = "0.1.0"
 
 [[package]]
 name = "chrono"
