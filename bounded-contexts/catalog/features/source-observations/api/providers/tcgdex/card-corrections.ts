@@ -40,7 +40,10 @@ const aceSpecCardNumbers: ReadonlyMap<string, ReadonlySet<number>> = new Map([
 const japaneseRarities: ReadonlyMap<string, ReadonlyMap<number, string>> = new Map(
   (
     [
-      ["S9", { "Triple Rare": "13 15 50 84", "Ultra Rare": "101-116", "Hyper rare": "117-124", "Secret Rare": "125-127" }],
+      [
+        "S9",
+        { "Triple Rare": "13 15 50 84", "Ultra Rare": "101-116", "Hyper rare": "117-124", "Secret Rare": "125-127" },
+      ],
       [
         "S9a",
         {
@@ -53,7 +56,10 @@ const japaneseRarities: ReadonlyMap<string, ReadonlyMap<number, string>> = new M
           "Secret Rare": "91-93",
         },
       ],
-      ["S12", { "Triple Rare": "34 36 77 80", "Ultra Rare": "99-114", "Hyper rare": "115-122", "Secret Rare": "123-125" }],
+      [
+        "S12",
+        { "Triple Rare": "34 36 77 80", "Ultra Rare": "99-114", "Hyper rare": "115-122", "Secret Rare": "123-125" },
+      ],
       ["SV1S", modernSecrets("79-90", "91-100", "101-105", "106-108")],
       ["SV1a", modernSecrets("74-85", "86-95", "96-100", "101-103")],
       ["SV2D", modernSecrets("72-83", "84-91", "92-96", "97-99")],
@@ -203,8 +209,7 @@ export function correctTcgdexCard<Card extends CorrectableCard>(
   const printed = correctPrintings(corrected, setId, languageCode, setPrintedCount);
   if (blackStarPromoSetIds.has(setId)) return { ...printed, rarity: "Promo" };
   if (printed.rarity && printed.rarity !== "None") return printed;
-  const listed =
-    languageCode.toLowerCase() === "ja" ? japaneseRarities.get(setId)?.get(cardNumber(card)) : undefined;
+  const listed = languageCode.toLowerCase() === "ja" ? japaneseRarities.get(setId)?.get(cardNumber(card)) : undefined;
   if (listed) return { ...printed, rarity: listed };
   if (printed.rarity !== "None") return printed;
   if (isPrintedWithoutRarityMark(card, setId)) return { ...printed, rarity: noRarityMark };

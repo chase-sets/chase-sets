@@ -325,8 +325,6 @@ describe("the rarity of Japanese cards TCGdex has none for", () => {
 
   it("does not change the finish", () => {
     const card = { localId: "101", name: "card", variants: ordinaryOnly, variants_detailed: generated };
-    expect(correctTcgdexCard(card, "S9", "ja").variants).toEqual(
-      correctTcgdexCard(card, "S9", "zh-tw").variants,
-    );
+    expect(correctTcgdexCard(card, "S9", "ja").variants).toEqual(correctTcgdexCard(card, "S9", "zh-tw").variants);
   });
 });
