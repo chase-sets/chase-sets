@@ -339,12 +339,15 @@ async fn refresh(
     kept.map(|()| true).map_err(Fault::from)
 }
 
+/// A turn's status, how many options it found, and why it failed.
+type Came<'a> = (&'a str, i32, Option<&'a str>);
+
 /// Records how a turn came out, and gives one back that was cut short.
 async fn end(
     place: &mut impl Place,
     pass: &Pass,
     provider: &str,
-    (came, cut_short): (Option<(&str, i32, Option<&str>)>, bool),
+    (came, cut_short): (Option<Came<'_>>, bool),
 ) -> Result<(), Error> {
     place
         .settle(async |handler: &mut Handler<'_>| {
@@ -464,7 +467,7 @@ async fn record(
     handler: &Handler<'_>,
     pass: &Pass,
     provider: &str,
-    (status, count, says): (&str, i32, Option<&str>),
+    (status, count, says): Came<'_>,
 ) -> Result<(), Error> {
     let record = handler.prepare(RECORD).await?;
     let completed = now()?;
