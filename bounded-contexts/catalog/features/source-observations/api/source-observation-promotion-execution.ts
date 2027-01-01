@@ -126,6 +126,7 @@ export async function createCatalogDraftFromObservation(input: {
       profile: input.providerProfile,
       mapping: input.catalogMapping,
       normalized: input.normalized,
+      chosenReferenceRecordId: targetReferenceRecordId,
     });
   const picture = pictureToPlan(input, "create", await preparePromotionPicture(input));
   const setReferenceId =
@@ -217,6 +218,7 @@ export async function refreshCatalogItemFromObservation(input: {
       profile: input.providerProfile,
       mapping: input.catalogMapping,
       normalized: input.normalized,
+      chosenReferenceRecordId: targetReferenceRecordId,
     });
   const { targetSession } = input;
   const picture: ReturnType<typeof pictureToPlan> =

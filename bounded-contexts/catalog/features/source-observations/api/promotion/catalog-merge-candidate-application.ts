@@ -858,6 +858,7 @@ async function prepareApplicationPlan(
       mapping: primary.mapping,
       normalized: member.normalized,
       scopeRecordId: snapshot.identity.scopeRecordId,
+      chosenReferenceRecordId: reference.targetReferenceRecordId,
     });
   }
 

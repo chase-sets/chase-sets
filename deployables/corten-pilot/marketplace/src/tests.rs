@@ -27337,6 +27337,7 @@ async fn starting_a_payment_shows_the_orders_quote_and_wallet_and_continue_start
     // Every method's quote.
     assert!(page.contains("Bank account $6.20 Marketplace Checkout Fee $12.63 less than card Total: $626.20"), "{page}");
     assert!(page.contains("Card $18.83 Marketplace Checkout Fee Total: $638.83"), "{page}");
+    assert!(page.contains("worked out on the amount charged to your card or bank account, including the fee itself"), "{page}");
     // Payments quotes the wallet alone too, which a buyer it cannot pay for is not shown.
     assert!(!page.contains("Wallet balance only $0.00"), "{page}");
     // The form. Payments withholds the wallet until the terms are accepted, so the page says so
@@ -36546,15 +36547,23 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         return Some(Json(json!({"state":"failed","checked":64,"total":245,"reason":"incomplete"})).into_response());
     }
     let census = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/listing-matches"));
-    if let Some(case @ ("ebay_legacy" | "ebay_slabs" | "ebay_census" | "ebay_unreadable" | "ebay_deferred")) = census {
-        if body.contains(r#""intent":"adopt""#) && body.contains(r#""confirm":false"#) {
-            return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":"move-unconfirmed"}}))).into_response());
-        }
-        let adopted = body.contains(r#""intent":"adopt""#);
+    if let Some(
+        case @ ("ebay_legacy" | "ebay_slabs" | "ebay_census" | "ebay_unreadable" | "ebay_deferred" | "ebay_many" | "ebay_waits"
+        | "ebay_ran_out"),
+    ) = census
+    {
+        let asked = body.contains(r#""intent":"adopt""#);
+        // The day's checks are used up, or are once this seller asks.
+        let waits = case == "ebay_waits" || (case == "ebay_ran_out" && asked);
+        let adopted = asked && !waits;
         let legacy = match case {
             "ebay_census" => json!({"census":"needs-access","adoptable":0,"rows":[]}),
             "ebay_unreadable" => json!({"census":"unreadable","adoptable":0,"rows":[]}),
             "ebay_deferred" => json!({"census":"deferred","adoptable":0,"rows":[]}),
+            "ebay_many" => json!({"census":"complete","adoptable":26,"rows":(1..=26).map(|n| json!({
+                "title":format!("Card {n}"),"quantity":1,"priceUsd":"5.00","items":1,"match":"matched","matches":1,"blocker":null,
+                "adoptKey":format!("adopt-{n}")
+            })).collect::<Vec<_>>()}),
             "ebay_slabs" => json!({"census":"complete","adoptable":0,"rows":[
                 {"title":PONYTA,"quantity":1,"priceUsd":"45.00","certificate":"14800123","items":1,"match":"unknown","matches":0,"blocker":"unmatched","adoptKey":null},
                 {"title":"Muk 13/62 CGC 9","quantity":1,"priceUsd":null,"certificate":"5550001","items":1,"match":"unmatched","matches":0,"blocker":"missing-sku","adoptKey":null},
@@ -36578,7 +36587,9 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             "canReview":complete,"needsReview":0,"untouched":0,"rows":[],
             "legacy":legacy,
             "adoption":if adopted { json!({"moved":1,"refused":[{"title":"Pikachu · Jungle 60/64","errorId":25002}]}) } else { Value::Null },
-            "deferred":if case == "ebay_deferred" { json!("seller-cooldown") } else { Value::Null },
+            "deferred":if case == "ebay_deferred" { json!("seller-cooldown") } else if waits && asked { json!("seller-daily") } else { Value::Null },
+            "deferredAt":if waits && asked { json!("2026-12-16T03:21:15.000Z") } else { Value::Null },
+            "moveRefused":if waits { json!({"reason":"seller-daily","at":"2026-12-16T03:21:15.000Z"}) } else { Value::Null },
         })).into_response());
     }
     // Each row is titled by why Chase Sets can't manage that listing.
@@ -40141,6 +40152,69 @@ async fn ebay_listing_matches_show_listings_made_outside_chase_sets_and_move_onl
     let (_, _, html) = pilot.send(get("/account/channels/ebay/ebay_deferred/listings", Some("channeler"))).await;
     assert!(text(&html).contains("You checked eBay a moment ago, so these are your latest results."), "{html}");
     assert!(!html.contains(r#"role="alert""#), "{html}");
+}
+
+#[tokio::test]
+async fn a_refused_move_of_ebay_listings_says_why_and_keeps_the_choices() {
+    let pilot = Pilot::new().await;
+    let at = |id: &str| format!("/account/channels/ebay/{id}/listings");
+    let asked = || pilot.stand.calls.lock().unwrap().iter().filter(|c| c.body.contains(r#""intent":"adopt""#)).count();
+    let chosen = |html: &str| {
+        (1..=26).filter(|n| html.contains(&format!(r#"name="choices" value="adopt-{n}" checked"#))).collect::<Vec<_>>()
+    };
+    let adopt = |cards: &[usize]| {
+        let cards: String = cards.iter().map(|n| format!("&choices=adopt-{n}")).collect();
+        format!("intent=adopt&proof=snapshot{cards}&confirm_move=yes")
+    };
+
+    // As many as one move takes are chosen, and the page says how many that is.
+    let (_, _, html) = pilot.send(get(&at("ebay_many"), Some("channeler"))).await;
+    assert!(text(&html).contains("You can move up to 25 listings at a time."), "{html}");
+    assert_eq!(chosen(&html), (1..=25).collect::<Vec<_>>());
+
+    // Too many or none: the page says so, keeps what was chosen and asks eBay for nothing.
+    let every: Vec<_> = (1..=26).collect();
+    for (cards, expected) in [
+        (&every[..], "Nothing was moved. You chose 26 listings, and only 25 can move at a time."),
+        (&[], "Nothing was moved. Choose at least one listing."),
+    ] {
+        let (status, _, html) = pilot.send(post(&at("ebay_many"), "channeler", &adopt(cards), false)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let words = text(&html);
+        assert!(words.contains(expected) && words.contains("Move selected listings"), "{words}");
+        assert_eq!((chosen(&html), html.matches(r#"role="alert""#).count()), (cards.to_vec(), 1), "{html}");
+        assert!(!words.contains("We couldn’t confirm these matches"), "{words}");
+    }
+    assert_eq!(asked(), 0);
+
+    // While the day's checks are used up, the page says from when a move works and offers none.
+    let time = "Dec 16, 2026";
+    let (status, _, html) = pilot.send(get(&at("ebay_waits"), Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    assert!(
+        words.contains("You’ve used your eBay checks for now, and a move takes one. You can move listings after "),
+        "{words}"
+    );
+    assert!(!words.contains("Move selected listings") && !html.contains(r#"role="alert""#), "{html}");
+
+    // One confirmed from a page that still offered it is answered with the same reason, once.
+    let (status, _, html) = pilot
+        .send(post(
+            &at("ebay_ran_out"),
+            "channeler",
+            "intent=adopt&proof=snapshot&choices=adopt-charizard&confirm_move=yes",
+            false,
+        ))
+        .await;
+    assert_eq!((status, asked()), (StatusCode::CONFLICT, 1), "{html}");
+    let words = text(&html);
+    assert!(words.contains("Nothing was moved. You’ve used your eBay checks for now, and a move takes one."), "{words}");
+    assert_eq!(words.matches("You can move listings after ").count(), 1, "{words}");
+    assert!(
+        words.contains(time) && !words.contains("Move selected listings") && !words.contains("You can check again"),
+        "{words}"
+    );
 }
 
 #[tokio::test]

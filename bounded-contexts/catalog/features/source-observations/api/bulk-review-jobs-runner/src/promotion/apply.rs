@@ -177,6 +177,7 @@ impl<R> Step<R> {
 
 /// What is left of a unit.
 #[derive(Debug, Clone)]
+#[expect(clippy::large_enum_variant, reason = "a step keeps it in a box")]
 pub enum Rest {
     Plan(Prepared),
     Bound(Bound),
