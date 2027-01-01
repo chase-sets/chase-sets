@@ -3105,9 +3105,15 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
             answer["overview"]["complete"] = json!(false);
             Json(answer).into_response()
         }
-        (Method::GET, path @ ("/scope-records/scp_done/journey" | "/scope-records/scp_empty/journey")) => {
+        (
+            Method::GET,
+            path @ ("/scope-records/scp_done/journey"
+            | "/scope-records/scp_newer/journey"
+            | "/scope-records/scp_newer_running/journey"
+            | "/scope-records/scp_empty/journey"),
+        ) => {
             let id = path.trim_start_matches("/scope-records/").trim_end_matches("/journey");
-            let n = if id == "scp_done" { 1547 } else { 0 };
+            let n = if id == "scp_empty" { 0 } else { 1547 };
             let mut answer = journey(scope(id, &["en"], "active"), Value::Null, "ready", ["complete"; 5], 0);
             answer["overview"]["cards"] = json!({ "total": n, "ready": 0, "blocked": 0, "stale": 0, "promoted": n });
             answer["overview"]["complete"] = json!(n > 0);
@@ -3291,11 +3297,14 @@ fn scope_promotion(id: &str) -> Response {
         "scp_cancelled" => ("cancelled", 40, 0, 0, json!("job_cancelled")),
         "scp_stopped" => ("failed", 9, 0, 0, Value::Null),
         "scp_done" => ("completed", 227, 3, 0, Value::Null),
+        "scp_newer" => ("completed", 227, 0, 0, Value::Null),
+        "scp_newer_running" => ("running", 9, 0, 0, Value::Null),
         "scp_empty" => return Json(json!({ "promotion": null })).into_response(),
         _ => return refusal(StatusCode::NOT_FOUND, "not_found", "Not found."),
     };
     Json(json!({ "promotion": { "status": status, "completed": completed, "total": 227, "failed": failed, "ahead": ahead,
-                                "ownJobId": own } }))
+                                "ownJobId": own },
+                 "newerCards": if id.starts_with("scp_newer") { 94 } else { 0 } }))
     .into_response()
 }
 
@@ -7160,6 +7169,31 @@ async fn a_scopes_page_says_how_its_last_promotion_ended() {
         let (journey, actions) = promotion_parts(&pilot, id).await;
         assert!(!journey.contains("last promotion") && actions.contains(promote), "{journey}");
     }
+}
+
+#[tokio::test]
+async fn a_scopes_page_says_that_its_promoted_cards_have_newer_data_and_can_be_promoted_again() {
+    let pilot = Pilot::new().await;
+    let promote = r#"data-catalog-merge-candidate-bulk-promote="true""#;
+    let newer = "Promoted cards whose source data changed since the last promotion: 94.";
+
+    // Every card was promoted, and an import changed some since.
+    let (journey, actions) = promotion_parts(&pilot, "scp_newer").await;
+    for words in ["Promote again", "Promoted cards have newer data", newer, "Promoted: 1547 of 1547. To promote again: 94"] {
+        assert!(journey.contains(words), "{words}: {journey}");
+    }
+    for words in ["This scope is complete", "No candidate is waiting", "Nothing imported yet"] {
+        assert!(!journey.contains(words), "{words}: {journey}");
+    }
+    assert!(actions.contains(promote), "{actions}");
+
+    // While the promotion that settles it runs, that leads.
+    let (journey, _) = promotion_parts(&pilot, "scp_newer_running").await;
+    assert!(journey.contains("This scope is being promoted") && !journey.contains(newer), "{journey}");
+
+    // Nothing changed.
+    let (journey, _) = promotion_parts(&pilot, "scp_done").await;
+    assert!(journey.contains("This scope is complete") && !journey.contains("To promote again"), "{journey}");
 }
 
 #[tokio::test]

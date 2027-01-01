@@ -85,6 +85,10 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.noCandidates.title": "Nothing imported yet",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.noCandidates.description":
     "This scope has no candidates to review or promote. Run an import to bring them in.",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.again.status": "Promote again",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.again.title": "Promoted cards have newer data",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.again.cards":
+    "Promoted cards whose source data changed since the last promotion: {count}. Promote all ready brings their items up to date.",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.queued.title":
     "This scope is waiting to be promoted",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.queued.ahead":
@@ -142,6 +146,8 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
     "Not yet promoted",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.promotion.description.progress":
     "Promoted: {promoted} of {total}",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.promotion.description.again":
+    "To promote again: {count}",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.promotion.description.deprecated": "Deprecated",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.promotion.description.archived": "Archived",
 } as const;

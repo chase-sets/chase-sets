@@ -62,3 +62,35 @@ export async function readCatalogScopePromotion(
   );
   return result.rows[0] ?? null;
 }
+
+/**
+ * Counts one scope's promoted cards with a source record that an import wrote since the last finished promotion
+ * started, and that differs from the one reviewed. An import leaves their Items alone, so only another promotion
+ * brings them up to date. A finished promotion settles them all, also the changes it did not take over. With no
+ * finished promotion kept any more, every card that differs counts.
+ */
+export async function countNewerPromotedCards(db: PgQueryable, scopeRecordId: string): Promise<number> {
+  const result = await db.query<{ newer: number }>(
+    `SELECT count(*)::integer AS newer
+       FROM catalog_merge_candidates AS candidate
+      WHERE candidate.scope_record_id = $1
+        AND candidate.status = 'promoted'
+        AND candidate.applied_catalog_item_id IS NOT NULL
+        AND EXISTS (
+          SELECT 1
+            FROM catalog_merge_candidate_observations AS member
+            JOIN catalog_source_observations AS observation USING (observation_id)
+           WHERE member.candidate_id = candidate.candidate_id
+             AND observation.source_record_hash <> member.source_record_hash
+             AND observation.updated_at > coalesce((
+               SELECT max(job.created_at)
+                 FROM catalog_source_observation_bulk_review_jobs AS job
+                WHERE job.job_kind = ANY($2::text[])
+                  AND job.status = 'completed'
+                  AND job.payload->>'scopeRecordId' = $1
+             ), '-infinity'::timestamptz)
+        )`,
+    [scopeRecordId, promotionKinds],
+  );
+  return result.rows[0]?.newer ?? 0;
+}

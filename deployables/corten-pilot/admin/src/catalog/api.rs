@@ -458,9 +458,14 @@ pub struct ReviewOutcome {
 }
 
 /// `CatalogScopePromotionResponse` (`/source-observations/scopes/{id}/promotion`).
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScopePromotion {
     pub promotion: Option<PromotionRun>,
+    /// The promoted cards an import changed since the last finished promotion; none from a Catalog API of the release
+    /// before they were counted.
+    #[serde(default)]
+    pub newer_cards: u64,
 }
 
 /// `CatalogScopePromotion`: a scope's promotion that is queued or running, or else its last one, whoever
@@ -496,15 +501,16 @@ impl PromotionRun {
     }
 }
 
-/// How far the promotion of the scope `id` is: none before its first one, and none when it can't be read, where a page
-/// says what it says without it (a Catalog API of the release before has no such read).
-pub async fn promotion_run(caller: &Caller<'_>, id: &str) -> Option<PromotionRun> {
+/// How far the promotion of the scope `id` is and how many of its promoted cards have newer data: none before its first
+/// one, and none when it can't be read, where a page says what it says without it (a Catalog API of the release before
+/// has no such read).
+pub async fn scope_promotion(caller: &Caller<'_>, id: &str) -> ScopePromotion {
     let rest = format!("/scopes{}", under(id, &["promotion"]));
     match caller.read_at::<ScopePromotion>(Kind::SourceObservations, &rest).await {
-        Ok(read) => read.promotion,
+        Ok(read) => read,
         Err(error) => {
             tracing::warn!("how far a scope's promotion is could not be read: {error}");
-            None
+            ScopePromotion::default()
         }
     }
 }

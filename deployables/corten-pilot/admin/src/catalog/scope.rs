@@ -40,7 +40,7 @@ use super::{
     api::{
         AliasCandidate, CandidateCounts, Catalog as _, Coverage, EditionLinkState, EditionSummary, JourneyCondition,
         JourneyOverview, JourneyStage, JourneyStageKey, JourneyStageStatus, Kind, PromotionRun, ReviewJob, ReviewJobs,
-        ScopeJourney, ScopeRecord, Written, promotion_run, under,
+        ScopeJourney, ScopePromotion, ScopeRecord, Written, scope_promotion, under,
     },
     attention::AliasDone,
     command,
@@ -269,6 +269,8 @@ pub struct Journey {
     pub pending: usize,
     /// The scope's cards; none when the Catalog API does not count them yet.
     pub cards: Option<CandidateCounts>,
+    /// Its promoted cards that an import changed since the last promotion. None while one is queued or running.
+    pub newer: u64,
     pub complete: bool,
     pub promotion: Promotion,
     pub sync: Sync,
@@ -407,6 +409,7 @@ impl From<JourneyOverview> for Journey {
             linked: overview.linked_edition_count,
             pending: overview.pending_candidate_count,
             cards: overview.cards,
+            newer: 0,
             complete: overview.complete,
             promotion: overview.promotion_readiness,
             sync: overview.sync_freshness,
@@ -425,6 +428,18 @@ impl Journey {
                 StageKey::Jobs => stage.status = StageStatus::Current,
                 StageKey::Candidates if reviewed => stage.status = StageStatus::Complete,
                 _ => {}
+            }
+        }
+    }
+
+    /// An import changed `newer` of its promoted cards, which the Catalog API counts as done: promoting is the next step
+    /// again.
+    fn promote_again(&mut self, newer: u64) {
+        self.newer = newer;
+        self.complete = false;
+        for stage in &mut self.stages {
+            if stage.key == StageKey::Promotion && stage.status != StageStatus::Blocked {
+                stage.status = StageStatus::Current;
             }
         }
     }
@@ -461,11 +476,12 @@ async fn screen(caller: &Caller<'_>, id: &str, cursor: Option<&str>, query: &str
     let (journey_at, coverage_at) = (under(id, &["journey"]), format!("/coverage{}", under(id, &[])));
     let (journey, promotion, coverage, jobs, workspace) = tokio::join!(
         caller.read_at::<ScopeJourney>(Kind::ScopeRecords, &journey_at),
-        promotion_run(caller, id),
+        scope_promotion(caller, id),
         caller.read_at::<Coverage>(Kind::ProviderScopeMappings, &coverage_at),
         jobs(caller, id, cursor),
         daily(caller, &context, manage),
     );
+    let ScopePromotion { promotion, newer_cards } = promotion;
     let ScopeJourney { scope, language_editions, language_edition_review_failed, overview } = journey?;
     if language_edition_review_failed {
         tracing::warn!("the Catalog API could not read a scope's alias review");
@@ -476,6 +492,8 @@ async fn screen(caller: &Caller<'_>, id: &str, cursor: Option<&str>, query: &str
     let mut journey = Journey::from(overview);
     if promotion.as_ref().is_some_and(PromotionRun::is_open) {
         journey.promote();
+    } else if newer_cards > 0 {
+        journey.promote_again(newer_cards);
     }
     Ok(ScopeScreen {
         scope,

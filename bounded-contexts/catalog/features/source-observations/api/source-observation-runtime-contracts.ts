@@ -1346,12 +1346,17 @@ export type CatalogScopePromotion = Readonly<{
   ownJobId: string | null;
 }>;
 
-export type CatalogScopePromotionResponse = Readonly<{ promotion: CatalogScopePromotion | null }>;
+export type CatalogScopePromotionResponse = Readonly<{
+  promotion: CatalogScopePromotion | null;
+  /** The promoted cards an import changed since the last finished promotion. Promoting again updates their Items. */
+  newerCards: number;
+}>;
 
 export type CatalogScopePromotionServices = Readonly<{
   getCatalogScopePromotion: (
     input: Readonly<{ scopeRecordId: string; context: EventStoreContext }>,
   ) => Promise<CatalogScopePromotion | null>;
+  countNewerPromotedCards: (scopeRecordId: string) => Promise<number>;
 }>;
 
 export type ProviderSendWindowServices = Readonly<{ getProviderSendWindow: () => Promise<ProviderSendWindowReadout> }>;

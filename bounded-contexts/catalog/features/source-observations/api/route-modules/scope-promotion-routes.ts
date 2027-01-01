@@ -17,12 +17,12 @@ export function scopePromotionRoutes(services: CatalogScopePromotionServices) {
       return permissionError;
     }
 
-    return c.json<CatalogScopePromotionResponse>({
-      promotion: await services.getCatalogScopePromotion({
-        scopeRecordId: c.req.param("scopeRecordId"),
-        context: c.get("context"),
-      }),
-    });
+    const scopeRecordId = c.req.param("scopeRecordId");
+    const [promotion, newerCards] = await Promise.all([
+      services.getCatalogScopePromotion({ scopeRecordId, context: c.get("context") }),
+      services.countNewerPromotedCards(scopeRecordId),
+    ]);
+    return c.json<CatalogScopePromotionResponse>({ promotion, newerCards });
   });
 
   return app;

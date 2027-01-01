@@ -108,7 +108,7 @@ describeDb("how far the promotion of a scope is", () => {
   it("has none before the first one, and is only for who may see the jobs", async () => {
     await queue(1, "ref_other");
     await queue(2, "ref_set", { kind: "merge-candidate-defer" });
-    expect(await read("ref_set")).toEqual({ status: 200, body: { promotion: null } });
+    expect(await read("ref_set")).toEqual({ status: 200, body: { promotion: null, newerCards: 0 } });
     expect((await read("ref_set", me, [])).status).toBe(403);
   });
 
@@ -168,6 +168,74 @@ describeDb("how far the promotion of a scope is", () => {
     const broken = await queue(3, "ref_set");
     await become(broken, "failed", { completed: 9 });
     expect(await promotion("ref_set")).toMatchObject({ status: "failed", completed: 9, ownJobId: broken });
+  });
+
+  /** A card with one source record, which an import last wrote at `minute`, as it was reviewed or `changed`. */
+  async function card(
+    id: string,
+    minute: number,
+    options: { changed?: boolean; applied?: boolean; status?: string; scopeRecordId?: string } = {},
+  ) {
+    await pool.query(
+      `INSERT INTO catalog_merge_candidates (
+         candidate_id, scope_record_id, identity_fingerprint, status, identity_json, promotion_intent, applied_catalog_item_id
+       ) VALUES ($1, $2, $1, $3, '{}', 'create-catalog-item', $4)`,
+      [
+        id,
+        options.scopeRecordId ?? "ref_set",
+        options.status ?? "promoted",
+        options.applied === false ? null : `cat_${id}`,
+      ],
+    );
+    await pool.query(
+      `INSERT INTO catalog_merge_candidate_observations (
+         candidate_id, observation_id, provider_key, external_key, source_record_hash,
+         source_profile_key, source_profile_version, source_mapping_fingerprint, observed_at, added_at
+       ) VALUES ($1, $1, 'tcgdex', $1, 'reviewed', 'pokemon', 'v1', 'synthetic', now(), now())`,
+      [id],
+    );
+    await pool.query(
+      `INSERT INTO catalog_source_observations (
+         observation_id, provider_key, external_key, source_url, language_code, source_record_hash, observed_at,
+         source_profile_key, source_profile_version, source_mapping_fingerprint, normalized, source_payload, updated_at
+       ) VALUES ($1, 'tcgdex', $1, 'https://synthetic.invalid/observation', 'en', $2, now(), 'pokemon', 'v1',
+                 'synthetic', '{}', '{}', '2026-12-31T10:00:00Z'::timestamptz + make_interval(mins => $3::integer))`,
+      [id, options.changed === false ? "reviewed" : "changed", minute],
+    );
+  }
+
+  const newerCards = async () => (await read("ref_set")).body.newerCards;
+
+  it("counts the promoted cards an import changed, until a promotion has finished", async () => {
+    await card("before", 1);
+    const first = await queue(2, "ref_set");
+    await become(first, "completed", { completed: 227 });
+    await queue(9, "ref_other");
+    expect(await newerCards()).toBe(0);
+
+    await card("newer", 3);
+    await card("newer_too", 3);
+    await card("same", 3, { changed: false });
+    await card("not_applied", 3, { applied: false });
+    await card("ready", 3, { status: "ready", applied: false });
+    await card("elsewhere", 3, { scopeRecordId: "ref_other" });
+    expect(await newerCards()).toBe(2);
+
+    // One that waits, runs, stopped early or only defers has not brought the Items up to date.
+    const deferred = await queue(4, "ref_set", { kind: "merge-candidate-defer" });
+    await become(deferred, "completed", { completed: 1 });
+    const again = await queue(5, "ref_set");
+    for (const status of ["queued", "running", "failed"]) {
+      await become(again, status, { completed: 1 });
+      expect(await newerCards(), status).toBe(2);
+    }
+    await become(again, "completed", { completed: 6 });
+    expect(await newerCards()).toBe(0);
+  });
+
+  it("counts every promoted card that differs when no finished promotion is kept", async () => {
+    await card("differs", 1);
+    expect((await read("ref_set")).body).toEqual({ promotion: null, newerCards: 1 });
   });
 
   it("reads a promotion stored under the kind of earlier releases", async () => {
