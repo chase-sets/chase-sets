@@ -1005,6 +1005,7 @@ fn unmatched_reason(p: Pilot, code: &str) -> Option<(&'static str, &'static str)
     Some(match code {
         "card-number-missing" => (p.integrations_cards_number_missing(), p.integrations_cards_number_missing_next()),
         "card-version-unknown" => (p.integrations_cards_version_unknown(), p.integrations_cards_version_unknown_next()),
+        "card-name-differs" => (p.integrations_cards_name_differs(), p.integrations_cards_name_differs_next()),
         "catalog-item-missing" => (p.integrations_cards_item_missing(), p.integrations_cards_item_missing_next()),
         "catalog-item-ambiguous" => (p.integrations_cards_item_ambiguous(), p.integrations_cards_item_ambiguous_next()),
         "marketplace-product-ambiguous" => {
