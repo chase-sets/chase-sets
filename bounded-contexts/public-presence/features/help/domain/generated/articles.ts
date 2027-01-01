@@ -1865,7 +1865,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " by bank account. The total can also include shipping, sales tax, and any optional authenticity check the buyer adds.",
+              " by bank account. The percentage applies to the full amount charged, including the fee itself, and we round the fee up to the next cent. The total can also include shipping, sales tax, and any optional authenticity check the buyer adds.",
           },
         ],
       },
@@ -7110,7 +7110,8 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " by bank account.",
+              value:
+                " by bank account. The percentage applies to the full amount charged, including the fee itself, and we round the fee up to the next cent.",
             },
           ],
         ],
@@ -7603,7 +7604,8 @@ export const helpArticles = [
         content: [
           {
             type: "text",
-            value: "Buyers see the applicable checkout fee before payment. The current processing rates are:",
+            value:
+              "Buyers see the Marketplace Checkout Fee before payment. The percentage applies to the full amount charged, including the fee itself, and we round the fee up to the next cent. The current rates are:",
           },
         ],
       },
