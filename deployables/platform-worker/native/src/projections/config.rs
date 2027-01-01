@@ -1,8 +1,8 @@
+use crate::shared::{self, GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
 use crate::{
     catalog_imports,
     jobs::{self, HostedJob, JOBS},
 };
-use crate::shared::{self, GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
 use chase_sets_catalog_bulk_review_jobs_runner::{
     postgres::{
         self as catalog_reviews,
