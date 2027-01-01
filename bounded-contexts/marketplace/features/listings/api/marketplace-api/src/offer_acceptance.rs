@@ -20,7 +20,7 @@ use crate::{
     offers::{self, MISSING},
     photos, policy_changes,
     previews::{self, Terms},
-    recovery,
+    recovery::{self, Unproven},
     streams::{self, History},
 };
 use chase_sets_api_mounts::{
@@ -347,10 +347,16 @@ pub async fn accept(
     }
 }
 
-/// What an acceptance stored last, by the body it was asked with. None where nobody can say that it did.
-pub async fn stored_of(db: &Pool, seller: &str, id: &str, body: &Value) -> Option<Stored> {
-    let asked = Asked::read(id, body).ok()?;
-    recovery::stored(db, &asked.attempt(seller).ok()?).await
+/// What an acceptance stored last, by the body it was asked with.
+pub async fn stored_of(
+    db: &Pool,
+    seller: &str,
+    id: &str,
+    body: &Value,
+) -> Result<Stored, Unproven> {
+    let attempt = Asked::read(id, body).and_then(|asked| asked.attempt(seller));
+    let attempt = attempt.map_err(|_| Unproven::Unread)?;
+    recovery::stored(db, &attempt).await
 }
 
 /// `acceptOffer`
