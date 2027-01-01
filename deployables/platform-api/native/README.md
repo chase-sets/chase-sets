@@ -275,6 +275,10 @@ a context taken out takes its exceptions with it.
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the
 start, `platform-api.native.handed-back`, with the reason. No log line holds the value of a setting.
 
+Before it listens, each context it answers may store what has to be there first (`Answers::begin`). Today only
+[Identity](../../../bounded-contexts/identity/features/accounts/api/identity-api/README.md#what-an-account-may-do-beyond-its-role)
+does. The host does not start where that fails or takes more than 20 seconds. The log says why.
+
 At its start the host raises its limit on open files to what the container allows, since each relayed
 stream holds two. When told to stop it closes its port, and requests already accepted have 30 seconds.
 
@@ -302,6 +306,12 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `tools/call` of 35 tools of the Catalog that change one Category, Blueprint, Reference Record or item, for operators | The record as it is after the change |
 | `POST /mcp`: `tools/call` of ten tools of the Catalog that preview or confirm a change of many Categories, Blueprints or items, for operators | What would come of it, or the job that was added |
 | `POST /mcp`: `tools/call` of 13 tools of the Catalog on shipping measures, contents of products, refreshes, mappings of sets, and batches and jobs that are stopped or repeated, for operators | What the Catalog's routes for them tell |
+| `POST /mcp`: `tools/call` of the tools that [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-read) reads for, and of `pricing.recommend-price` | An account's listings, offers, reviews and unlisted stock, the evidence policy for operators, and what to ask for a card |
+| `POST /mcp`: `resources/read` of a listing, an offer, a review, a reputation and the recommendations of a card | The same of one of them |
+| `POST /mcp`: `tools/call` of the tools that [Ordering](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#what-agents-read) and [Inventory](../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api/README.md#what-agents-read) read for | What an account bought and sold, its stock, its files and the result of a change, and for operators the postage policies and what came back |
+| `POST /mcp`: `resources/read` of an order, an item in stock and a file | The same of one of them |
+| `POST /mcp`: `tools/call` of the tools that [Fulfillment](../../../bounded-contexts/fulfillment/features/shipments/api/fulfillment-api/README.md#what-agents-read), [Channels](../../../bounded-contexts/channels/features/connections/api/channels-api/README.md#what-agents-read), [Platform Operations](../../../bounded-contexts/platform-operations/support/runtime-support/platform-operations-api/README.md#what-agents-read) and its [reads over all contexts](../../../bounded-contexts/platform-operations/features/projection-operations/api/platform-control-api/README.md#what-agents-read) read for | What an account is sent and sends, how it ships, what its sales earned and its support requests, and for operators what arrives at a facility and what offers bring |
+| `POST /mcp`: `resources/read` of a shipment, a support request and what offers bring | The same of one of them |
 | `POST /mcp`: `resources/read` of an item, of a cart, of an account and of the three widgets | The item, the cart, the account, or the page that shows an answer in a chat |
 
 1. **The catalog** is `mcpServiceCatalog`, written to `src/agent_tools/services.json` by
@@ -316,7 +326,7 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    services and resources are left to the TypeScript API.
 4. **A call** (`src/agent_tools/calls.rs`) goes the way of `callTool`: arguments are held to the tool's schema, a place
    is taken for it, and the context that offers the tool runs it. Contexts offer theirs as `Tools`, and `OFFERED`
-   lists them. A tool is answered here only while the route that does the same is
+   lists them. A tool is answered here only while each route that it tells of is
    (`PLATFORM_API_NATIVE_CONTEXTS`, `PLATFORM_API_NATIVE_EXCEPT`), so `<context>:writes` leaves a context's changes to the
    TypeScript API here too. Every other tool is sent on before it is counted or kept.
 5. **Who may call it** (`src/agent_tools/admission.rs`). What is not public needs a caller: without one the answer is
@@ -362,8 +372,12 @@ The other tools and resources and the rules for `Origin` have to be written befo
 `native-agent-tools-parity.test.ts`, `native-agent-calls-parity.test.ts`, `native-agent-carts-parity.test.ts`,
 `native-agent-identity-parity.test.ts`, `native-agent-identity-changes-parity.test.ts`,
 `native-agent-kept-keys-parity.test.ts`, `native-agent-catalog-parity.test.ts`,
-`native-agent-catalog-changes-parity.test.ts`, `native-agent-catalog-bulk-parity.test.ts` and
-`native-agent-catalog-upkeep-parity.test.ts` compare both hosts.
+`native-agent-catalog-changes-parity.test.ts`, `native-agent-catalog-bulk-parity.test.ts`,
+`native-agent-catalog-upkeep-parity.test.ts`, `native-agent-marketplace-parity.test.ts`,
+`native-agent-pricing-parity.test.ts`, `native-agent-ordering-parity.test.ts`,
+`native-agent-inventory-parity.test.ts`, `native-agent-fulfillment-parity.test.ts`,
+`native-agent-channels-parity.test.ts`, `native-agent-support-parity.test.ts` and
+`native-agent-economics-parity.test.ts` compare both hosts.
 
 ## What agents that shop read
 
@@ -424,11 +438,7 @@ rules for fetching one are held by `src/agent_commerce/profiles/tests.rs`, with 
 
 ## Before the TypeScript API goes
 
-Besides the routes that are left to it, this host needs first:
-
-1. The rest of `/mcp`, as [above](#what-agents-find).
-2. To record at its start who may say what an account may do beyond its role, as the TypeScript API does at its own.
-   See [Identity](../../../bounded-contexts/identity/features/accounts/api/identity-api/README.md#what-an-account-may-do-beyond-its-role).
+Besides the routes that are left to it, this host needs the rest of `/mcp` first, as [above](#what-agents-find).
 
 ## Database access
 

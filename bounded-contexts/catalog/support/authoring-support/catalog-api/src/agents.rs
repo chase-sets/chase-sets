@@ -55,10 +55,15 @@ pub(crate) const NO_BATCH: &str = "Scope Sync Batch not found.";
 const SAFE: i64 = 9_007_199_254_740_991;
 
 const fn tool(name: &'static str, path: &'static str) -> Tool {
+    wider(name, path, &[])
+}
+
+const fn wider(name: &'static str, path: &'static str, reads_too: &'static [&'static str]) -> Tool {
     Tool {
         name,
         same_as: (Method::GET, path),
         answers_once: false,
+        reads_too,
     }
 }
 
@@ -75,7 +80,7 @@ pub static TOOLS: Tools = Tools {
         tool(CATEGORY, categories::ONE),
         tool(CONTENT_TYPES, contents::TYPES),
         tool(CONTENT_POLICIES, contents::POLICIES),
-        tool(CONTAINER, contents::CONTAINER),
+        wider(CONTAINER, contents::CONTAINER, &[contents::AUTHORING]),
         tool(CONTAINED, contents::CONTAINED),
         tool(MEASURES, measures::ALL),
         tool(SCHEDULES, schedule::ALL),
@@ -86,7 +91,11 @@ pub static TOOLS: Tools = Tools {
         tool(SCOPES, scopes::ALL),
         tool(SCOPE, scopes::ONE),
         tool(OBSERVATIONS, observations::ALL),
-        tool(REVIEW_JOBS, observations::JOBS),
+        wider(
+            REVIEW_JOBS,
+            observations::JOBS,
+            &[observations::FAILED_JOBS],
+        ),
         tool(JOB, jobs::ONE),
         tool(BATCH, batches::ONE),
     ],

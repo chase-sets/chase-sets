@@ -39,6 +39,7 @@ const fn tool(name: &'static str, path: &'static str) -> Tool {
         name,
         same_as: (Method::POST, path),
         answers_once: false,
+        reads_too: &[],
     }
 }
 

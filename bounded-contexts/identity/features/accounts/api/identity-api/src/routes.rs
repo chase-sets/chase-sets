@@ -17,8 +17,8 @@ use crate::{
     wallet::SETTLEMENT,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Call, Caller, Commits, Context, Failed, Hosted,
-    Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
+    Access, Acting, Answer, Answering, Answers, Beginning, Call, Caller, Commits, Context, Failed,
+    Hosted, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
     origin::{TRUST_FORWARDED, trusts_forwarded},
 };
 use chase_sets_easypost::{EasyPost, Mode};
@@ -306,6 +306,17 @@ impl Routes {
 }
 
 impl Answers for Routes {
+    fn begin(self: Arc<Self>) -> Beginning {
+        Box::pin(async move {
+            let Some(authority) = &self.authority else {
+                return Ok(());
+            };
+            let recorded = authority.record(&self.db).await;
+            recorded
+                .map_err(|why| Failed(format!("who may give a capability is not recorded: {why}")))
+        })
+    }
+
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         self.answer_acting(rule, call, None)
     }

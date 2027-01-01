@@ -39,7 +39,12 @@ impl Days {
     }
 }
 
-/// `isCalendarDate`, and which day it is.
+/// `isCalendarDate`
+pub fn is_day(text: &str) -> bool {
+    read(text).is_some()
+}
+
+/// Which day a date is, if it is one.
 fn read(text: &str) -> Option<i64> {
     let is_written = text.len() == 10
         && text.bytes().enumerate().all(|(at, byte)| match at {

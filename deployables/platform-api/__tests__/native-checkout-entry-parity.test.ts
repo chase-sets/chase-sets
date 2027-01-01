@@ -9,6 +9,7 @@ describeParity(
   {
     "every caller": async () => (await entry()).callers,
     "checkouts of a cart": async () => (await entry()).ofCarts,
+    "carts that are full": async () => (await entry()).full,
     "cards that are bought at once": async () => (await entry()).atOnceBought,
     "checkouts of an Offer": async () => (await entry()).ofOffers,
     "what a cart costs delivered": async () => (await entry()).quotes,

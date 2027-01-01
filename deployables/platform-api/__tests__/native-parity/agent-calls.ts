@@ -632,7 +632,7 @@ export async function settings(bench: Bench) {
     [
       "with the item left",
       { PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/items/{id}" },
-      (what: string) => what === "an item" || what === "an address",
+      (what: string) => ["an item", "an address", "a feed"].includes(what),
     ],
   ] as const) {
     await restart(setting);
