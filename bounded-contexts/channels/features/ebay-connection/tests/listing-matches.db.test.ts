@@ -866,7 +866,8 @@ describe("committed existing offer links", () => {
         return reference;
       };
       const post = vi.fn<EbayPost>(async (url, _token, body) => {
-        if (url === listingSearchUrl(grant())) return censusPage(ids.filter((id) => !(moved.has(id) && gone.has(id))).map(searched));
+        if (url === listingSearchUrl(grant()))
+          return censusPage(ids.filter((id) => !(moved.has(id) && gone.has(id))).map(searched));
         const listings = (body as { requests: { listingId: string }[] }).requests.map(({ listingId }) => listingId);
         requests.push(listings);
         return ebay.answer(requests.length, listings);

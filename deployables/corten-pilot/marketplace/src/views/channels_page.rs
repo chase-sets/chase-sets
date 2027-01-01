@@ -3307,7 +3307,6 @@ fn MoveOutcome<'a>(t: ChannelsMsg, p: Pilot, adoption: &'a crate::ebay_matches::
             <div class={Callout::SUCCESS} role="status">
                 <p>
                     {match (adoption.moved, linked) {
-                        (1, true) => p.ebay_move_moved_one().to_owned(),
                         (count, true) => p.ebay_move_moved(count).to_string(),
                         (1, false) => t.ebay_matches_legacy_moved_single().to_owned(),
                         (count, false) => t.ebay_matches_legacy_moved(count).to_string(),
