@@ -27,8 +27,10 @@ mod shopping;
 mod shopping_jobs;
 mod signals;
 mod similar;
+mod vocabulary;
 
 pub use routes::CONTEXT;
+pub use vocabulary::GOVERNED as POLICIES;
 
 /// Whether these settings let this process search as the TypeScript API may. Without them
 /// `GET /items` is that API's, and an agent's search of the catalog.
