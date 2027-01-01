@@ -219,24 +219,22 @@ describe.skipIf(!config)("what a release does first, done by both", { timeout: 3
     expect(told).toContainEqual({ operationId: "lost-7", sequence: 1 });
   });
 
-  it("leaves one alone that somebody else has in hand", async () => {
+  it("waits for nobody who has one in hand, and takes that one up later", async () => {
     await seedAll();
-    const held = await Promise.all(sides.map((side) => on(side).connect()));
+    // Only here: the TypeScript makes its tables first, which waits for everybody.
+    const client = await on("native").connect();
     try {
-      for (const client of held) {
-        await client.query("BEGIN");
-        await client.query(
-          "SELECT 1 FROM platform_projection_operations WHERE operation_id = 'lost very often' FOR UPDATE",
-        );
-      }
-      await bootstrapPlatformControlPlane(on("typescript"));
+      await client.query("BEGIN");
+      await client.query(
+        "SELECT 1 FROM platform_projection_operations WHERE operation_id = 'lost very often' FOR UPDATE",
+      );
       expect((await command()).output).toContain(said(7));
     } finally {
-      for (const client of held) {
-        await client.query("ROLLBACK");
-        client.release();
-      }
+      await client.query("ROLLBACK");
+      client.release();
     }
+    expect((await command()).output).toContain(said(1));
+    await bootstrapPlatformControlPlane(on("typescript"));
     await same();
   });
 
