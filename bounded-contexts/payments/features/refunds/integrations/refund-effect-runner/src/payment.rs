@@ -445,6 +445,13 @@ impl Payment {
         }
     }
 
+    /// `isOrderRefundedInFull`: whether completed refunds gave back all that `order` can be
+    /// refunded.
+    pub fn is_refunded_in_full(&self, order: &str) -> bool {
+        let cap = self.cap(order);
+        cap > 0 && of(&self.refunded_orders, order) >= cap
+    }
+
     /// `remainingRefundableAmountForOrders`, in cents: less what open requests other than
     /// `refund`'s hold.
     pub fn remaining(&self, orders: &[String], refund: &str) -> i64 {
