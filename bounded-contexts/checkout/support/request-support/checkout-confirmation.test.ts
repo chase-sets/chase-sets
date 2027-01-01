@@ -83,7 +83,7 @@ vi.mock("@chase-sets/ordering/server", () => ({
 }));
 
 vi.mock("@chase-sets/inventory/server", () => ({
-  CHECKOUT_RESERVATION_BATCH_LIMIT: 50,
+  CHECKOUT_RESERVATIONS_PER_REQUEST: 50,
   createInventoryRequestApiClient: mockCreateInventoryRequestApiClient,
   inventoryMutationAttemptFromSource: (source: string, operation: string) => `iat_${source}/${operation}`,
 }));

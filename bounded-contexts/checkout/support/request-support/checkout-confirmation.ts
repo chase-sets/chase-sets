@@ -3,7 +3,7 @@ import { createOrderingRequestApiClient } from "@chase-sets/ordering/server";
 import { createPaymentsRequestApiClient, hasPaymentsFreshReadAfterWriteSource } from "@chase-sets/payments/server";
 import { createMarketplaceRequestApiClient, MarketplaceApiError } from "@chase-sets/marketplace/server";
 import {
-  CHECKOUT_RESERVATION_BATCH_LIMIT,
+  CHECKOUT_RESERVATIONS_PER_REQUEST,
   createInventoryRequestApiClient,
   inventoryMutationAttemptFromSource,
 } from "@chase-sets/inventory/server";
@@ -513,7 +513,7 @@ async function placeCheckoutHolds(
       continue;
     }
 
-    const asked = pending.slice(0, CHECKOUT_RESERVATION_BATCH_LIMIT);
+    const asked = pending.slice(0, CHECKOUT_RESERVATIONS_PER_REQUEST);
     let answers;
     try {
       answers = await createInventoryRequestApiClient(request).createCheckoutReservations({

@@ -4,7 +4,7 @@ import { assert, closedRequest } from "./common";
 import { stockIntakeFields, validateStockIntakeRequest } from "../../features/inventory-items/api/stock-intake-request";
 import { parseReceiptCost } from "../../features/inventory-items/domain/receipt-cost";
 import { withInventoryMutationAttempt } from "./mutation-attempt";
-import { CHECKOUT_RESERVATION_BATCH_LIMIT } from "../../features/holds/api/checkout-reservation-batch";
+import { CHECKOUT_RESERVATIONS_PER_REQUEST } from "../../features/holds/api/checkout-reservation-batch";
 
 const fields = {
   create: [
@@ -86,7 +86,7 @@ function validateInventoryMutationBody(value: unknown, allowed: readonly string[
   if (allowed === fields.checkoutBatch) {
     const lines: unknown = body.lines;
     assert(
-      Array.isArray(lines) && lines.length > 0 && lines.length <= CHECKOUT_RESERVATION_BATCH_LIMIT,
+      Array.isArray(lines) && lines.length > 0 && lines.length <= CHECKOUT_RESERVATIONS_PER_REQUEST,
       "Invalid checkout reservation lines.",
     );
     for (const line of lines) closedRequest(line, fields.checkoutBatchLine);

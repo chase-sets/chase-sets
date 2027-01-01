@@ -1,5 +1,5 @@
 /** How many lines one request may ask to hold. */
-export const CHECKOUT_RESERVATION_BATCH_LIMIT = 50;
+export const CHECKOUT_RESERVATIONS_PER_REQUEST = 50;
 
 /** No line is started after this long. The caller asks again for the ones that were not tried. */
 export const CHECKOUT_RESERVATION_BATCH_BUDGET_MS = 10_000;
