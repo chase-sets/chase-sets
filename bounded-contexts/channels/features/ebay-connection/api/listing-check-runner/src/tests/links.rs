@@ -15,7 +15,6 @@ pub fn scope() -> Scope {
     Scope {
         connection_id: "conn".into(),
         binding_id: "seller".into(),
-        generation: 1,
         setup_generation: 2,
         writable: true,
     }
@@ -97,6 +96,7 @@ pub struct Check<'a> {
     pub stock: &'a [Stock],
     pub previous: Option<&'a Scan>,
     pub census: &'a Census,
+    pub open: Vec<String>,
 }
 
 impl Check<'_> {
@@ -108,6 +108,7 @@ impl Check<'_> {
             previous: self.previous,
             action,
             census: self.census,
+            open: &self.open,
         })
     }
 
@@ -123,6 +124,7 @@ fn check<'a>(offers: &'a [Observed], stock: &'a [Stock], previous: Option<&'a Sc
         stock,
         previous,
         census: &NOTHING_ELSE,
+        open: Vec::new(),
     }
 }
 
@@ -518,10 +520,9 @@ fn an_answer_is_good_for_what_the_seller_saw_and_nothing_else() {
     let key = first.screen.rows[0].choices[0].key.as_str();
     let conflict = Err(Refusal::GenerationConflict);
     type Change = fn(&mut Scope);
-    let changes: [Change; 5] = [
+    let changes: [Change; 4] = [
         |it| it.binding_id = "other".into(),
         |it| it.connection_id = "other".into(),
-        |it| it.generation = 2,
         |it| it.setup_generation = 3,
         |it| it.writable = false,
     ];
@@ -590,7 +591,8 @@ fn only_the_copies_in_question_are_held() {
 /// is the digest of exactly this text.
 #[test]
 fn proofs_and_keys_are_of_the_incumbents_text() {
-    let scope = r#"{"connectionId":"conn","bindingId":"seller","generation":1,"setupGeneration":2,"writable":true}"#;
+    let scope =
+        r#"{"connectionId":"conn","bindingId":"seller","setupGeneration":2,"writable":true}"#;
     let variation = "a".repeat(64);
     let offer = format!(
         r#"{{"listingId":"123","offerId":"900","variation":"{variation}","title":"Dragonite","product":"567","location":"store","quantity":1,"priceUsd":"15.00","condition":"LIKE_NEW","certificate":null,"supported":true}}"#

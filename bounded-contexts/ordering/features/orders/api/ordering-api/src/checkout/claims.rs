@@ -510,6 +510,35 @@ pub async fn give_up(
     finish(session, claim, maker).await
 }
 
+/// What became of a claim whose confirm stopped.
+pub enum Came {
+    /// Its buyer asked again first, or its orders were made.
+    Gone,
+    Released,
+    /// Its confirm still runs, or its orders are there although the claim does not say so.
+    Kept,
+}
+
+/// Gives back a claim that nobody came back for, unless it is younger than `seconds`. Only the kind and the name of
+/// `source` count: whose it is, the claim says.
+pub async fn abandoned(
+    session: &mut Session,
+    source: &Source,
+    seconds: f64,
+    maker: &Maker,
+) -> Result<Came, Stop> {
+    let Some(Found { claim, status, .. }) = source.claimed(session).await? else {
+        return Ok(Came::Gone);
+    };
+    match &*status {
+        "created" => return Ok(Came::Gone),
+        "compensating" => finish(session, &claim, maker).await?,
+        _ => give_up(session, &claim, Some(seconds), maker).await?,
+    }
+    let left = source.claimed(session).await?;
+    Ok(left.map_or(Came::Released, |_| Came::Kept))
+}
+
 /// `giveBackClaims`: what a confirm has claimed is still claimed, as giving it back stopped. So whatever stopped
 /// the confirm before that is no longer an answer that says nothing was kept.
 pub fn still_claimed(stop: Stop, before: Option<Stop>) -> Stop {

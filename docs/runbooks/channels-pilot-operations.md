@@ -552,8 +552,9 @@ While the calls of one kind stay under ten times its number, the seller has four
 
 - All sellers together have 2,000 calls in 24 hours, out of the 5,000 eBay allows. That doesn't change.
 - The last two listing checks are kept: a check leaves room for a move and Manage, and a move leaves room
-  for Manage, each with the most calls a check can take. After a move, the seller still needs a check before Manage offers what moved, so a move with
-  the last checks may have to wait for that.
+  for Manage, each with the most calls a check can take. A move reads eBay again by itself at the end, so
+  Manage can follow without another check. A store so large that both readings don't fit in the calls of
+  one check is asked for a new one.
 - While a move would be refused, the page says why and from when it works, and doesn't offer it.
 
 ### When a listing check or a move stops
@@ -561,10 +562,33 @@ While the calls of one kind stay under ten times its number, the seller has four
 A listing check reads everything the seller has on eBay, or it ends without a result: a listing left
 out could be sold twice. While the last check has no result, nothing is published for that seller.
 
-A move into the Inventory API is asked for once per confirmation. When eBay's answer doesn't account
-for every listing, the page says that not every move could be confirmed, and nothing is asked for
-again. The seller checks their listings again: a listing that eBay did move then appears with the item
-it can be linked to. Don't confirm the same move again before a check has finished.
+A move into the Inventory API goes to eBay five listings at a time, one request in each pass of the
+worker, so other sellers' checks go on between them. In production, five took about 15 seconds. The
+page shows how many are done, and each answer is saved before the next request. A worker that is
+replaced in between loses nothing: the next one goes on with the listings that were never asked for.
+
+eBay is never asked twice for the same listing in one confirmation. When an answer is missing or
+doesn't account for a listing, that listing stays open, and the move stops after the second such
+request. It also stops when eBay limits requests, or when under three minutes of the check's 15 are
+left. Ten seconds after the last request the same check reads the seller's listings again, which needs
+no further check of the day's number. The page then shows what moved, already linked, what eBay
+refused, and what it was never asked for, and the seller can move the rest from there.
+
+Only the Inventory API shows that a listing moved. The listing search has listings of every origin,
+so finding one there says nothing. A listing that may have moved and isn't in the Inventory API is
+looked for up to three times, ten seconds apart. After that the page says that eBay doesn't show it as
+moved yet, doesn't offer it, and keeps its stock on hold. The seller's next check decides: it links the
+listing, or offers it again.
+
+If eBay can't be read after a move, or shows such a listing nowhere at all, the page keeps the old list
+and the answers it did get, offers nothing on it, and asks for a new check. Stock stays on hold as
+before. The next complete check counts, as it does for any listing: one that eBay shows nowhere then has
+ended, and its stock is free again. If the check before a move fails, nothing was asked of eBay:
+the list stays and can be confirmed again.
+
+A finished check stays valid when the seller's eBay token is renewed, about every 90 minutes. A new
+setup, a new connection or a change of what the seller allows still asks for a new check, and so does
+any change to the listings or the stock when something is confirmed.
 
 The worker logs why a check or a move stopped. A line holds names of fields, types, HTTP statuses and
 eBay's error numbers, never a listing, a price or a token:
@@ -582,7 +606,7 @@ eBay's error numbers, never a listing, a price or a token:
   `availabilityDistributions` or `allocationByFormat` is added when the item had one; Chase Sets reads
   neither.
 - `a move to eBay's Inventory API could not be confirmed`: the part of eBay's answer that left the
-  outcome open.
+  outcome of at least one listing open.
 - `a move eBay answered could not be recorded`: eBay answered, and saving that answer failed.
 - `a seller's eBay listings could not be read`: the search over every listing, whatever made it.
 

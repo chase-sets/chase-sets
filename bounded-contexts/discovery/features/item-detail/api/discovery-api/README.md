@@ -1,6 +1,6 @@
 # Discovery API
 
-Twenty reads of items, sets, listings, sellers and categories, of an account's own lists, and of
+Twenty-two reads of items, sets, listings, sellers and categories, of an account's own lists, and of
 what goes to Google Shopping, and nine changes, of Product Alerts and of Google Shopping's jobs, under
 `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
@@ -21,6 +21,7 @@ words mean.
 | `GET /items/suggest`                        | `search.rs`     |
 | `GET /items/bulk-cart-preview`              | `search.rs`     |
 | `GET /items/card-variants`                  | `printings.rs`  |
+| `GET /items/cards/sets`                     | `card_sets.rs`  |
 | `GET /items/{id}/similar`                   | `similar.rs`    |
 | `GET /items/{id}`                           | `items.rs`      |
 | `GET /items/{id}/seller-overlay`            | `items.rs`      |
@@ -54,7 +55,6 @@ the seven other contexts that share the prefix, and these of Discovery.
    may have the key, and would find more.
 3. `/items/suggest` while `DISCOVERY_SUGGESTION_READER_ORIGIN` is set. The TypeScript API then asks
    the reader at that address.
-4. `/items/cards/sets`, always: it has no handler here yet.
 
 ## How a search is answered
 
