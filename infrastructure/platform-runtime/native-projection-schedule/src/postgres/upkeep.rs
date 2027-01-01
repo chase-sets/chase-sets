@@ -12,8 +12,7 @@ use tokio_postgres::{
 const BATCH: u64 = 10_000;
 
 /// What was applied so long before the checkpoint that no repeated pass asks for it.
-const COMPACT: &str = "DELETE FROM event_subscription_applications
-WHERE (projection_key, event_id) IN (
+const COMPACT: &str = "WITH taken AS MATERIALIZED (
   SELECT projection_key, event_id FROM event_subscription_applications
   WHERE projection_key = $1 AND status = 'applied' AND global_position <= (
     SELECT last_global_position - 10000 FROM event_subscription_checkpoints
@@ -22,7 +21,9 @@ WHERE (projection_key, event_id) IN (
   ORDER BY global_position
   LIMIT 10000
   FOR UPDATE SKIP LOCKED
-)";
+)
+DELETE FROM event_subscription_applications
+WHERE (projection_key, event_id) IN (SELECT projection_key, event_id FROM taken)";
 
 /// A group's earlier rows may be read only for some time after it has moved to new ones.
 const FORGET: &str = "UPDATE event_projection_group_generations
