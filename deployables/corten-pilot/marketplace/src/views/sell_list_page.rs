@@ -444,8 +444,10 @@ fn Review<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen
                             for label in &requirements {
                                 <p>{*label}</p>
                             }
-                            if screen.payout.iter().flat_map(|p| &p.missing_requirements).any(|r| r == "seller-agreement") {
-                                <a href={crate::consents::review(screen.surface.key())}>{p.account_pages_agreements_link()}</a>
+                            if screen.review_seller_agreement {
+                                <a class={outline()} href={crate::consents::review(screen.surface.key())}>
+                                    {p.account_pages_agreements_link()}
+                                </a>
                             }
                             if blocked > 0 {
                                 <p>{t.page_payout_blocks_acceptance()}</p>

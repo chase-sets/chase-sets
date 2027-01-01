@@ -483,6 +483,7 @@ pub struct SellListScreen {
     pub review: Option<SellListScreenReview>,
     pub confirmation: Option<SellListConfirmation>,
     pub payout: Option<SellPayoutReadiness>,
+    pub review_seller_agreement: bool,
     pub recovery: Option<Recovery>,
     /// Why the last write did not happen.
     pub notice: Option<String>,
@@ -582,6 +583,7 @@ impl SellListScreen {
             review: screen,
             confirmation: None,
             payout,
+            review_seller_agreement: false,
             recovery: None,
             notice: None,
             attempt: None,
@@ -914,6 +916,9 @@ async fn render(
     }
     printings.fill(&mut list.items);
     let mut screen = SellListScreen::of(surface, account, list.items, review, payout);
+    if account && screen.payout.iter().flat_map(|p| &p.missing_requirements).any(|r| r == "seller-agreement") {
+        screen.review_seller_agreement = crate::consents::needs_review(&caller, "seller-agreement").await;
+    }
     screen.registration = account && place.registration();
     screen.merged = merged.filter(|_| screen.registration);
     screen.confirmation = confirmation.filter(|_| account);

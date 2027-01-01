@@ -3553,7 +3553,10 @@ describe("payment runtime", () => {
     expect(status.can_start_payment).toBe(true);
     expect(status.unavailable_reasons).toContain("wallet-terms-not-accepted");
     expect(status.unavailable_reason_details).toContainEqual(
-      expect.objectContaining({ code: "wallet-terms-not-accepted" }),
+      expect.objectContaining({
+        code: "wallet-terms-not-accepted",
+        message: expect.stringContaining("/account/consents"),
+      }),
     );
   });
 

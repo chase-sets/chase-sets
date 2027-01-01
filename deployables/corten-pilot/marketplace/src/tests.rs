@@ -27889,6 +27889,9 @@ async fn an_acceptance_identity_does_not_confirm_keeps_the_orders_and_the_wallet
 #[tokio::test]
 async fn keeps_withheld_credit_honest_when_terms_recovery_does_not_complete() {
     let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some("terms_inactive"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains("/account/consents?back=payment"), "no document to accept: {html}");
     // Identity fails: the page again, withheld, saying so in its own words and not Identity's.
     let (status, _, html) =
         pilot.send(post("/account/payments/new", "terms_broken", "order_ids=ord_pay&intent=accept-terms", false)).await;
