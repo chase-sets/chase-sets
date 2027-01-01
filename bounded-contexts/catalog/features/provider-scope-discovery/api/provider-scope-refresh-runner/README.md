@@ -10,6 +10,9 @@ The opt-in `native-postgres` feature runs the worker's scheduled job
   accepted at once. For one that matches nothing, a scope record is proposed too;
 - records on the provider's schedule row how its turn came out.
 
+The operators' API uses it for sets that their browser extension saw at TCGplayer: `postgres::extension` keeps and
+matches those in the same way, in the transaction of the request, and asks nobody.
+
 It asks LorcanaJSON, Lorcast, MTGJSON, Scryfall, TCGdex, YGOJSON and YGOPRODeck, none of
 which takes a credential. It cannot ask any other: Scrydex and TCGplayer have no turn
 here and no address in this crate.

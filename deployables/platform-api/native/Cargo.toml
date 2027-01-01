@@ -51,6 +51,7 @@ http-body = "1"
 hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
 icu_collator = "=2.4.0"
 icu_locale_core = "2.4"
+ring = "0.17"
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 percent-encoding = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }

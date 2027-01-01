@@ -4,8 +4,8 @@
 use crate::{
     evidence,
     intake::{
-        ANOTHER_REMEDY, NOT_ASKED_FOR, NOT_EXPECTED, RECORDED, Stop, Unnamed, append, asked,
-        command_key, metadata, said_of, stream_of, thrown, version,
+        ANOTHER_REMEDY, NOT_ASKED_FOR, NOT_EXPECTED, RECORDED, Stop, Unnamed, add, append, asked,
+        command_key, metadata, said_of, stream_of, thrown, told, version,
     },
     recovery::stored,
     returns::{self, Return, Stage},
@@ -13,7 +13,9 @@ use crate::{
     text,
 };
 use chase_sets_api_mounts::{Answer, Call, Failed, coerce, instant};
-use chase_sets_event_store::{NewEvent, Pool, create_id, is_id, now};
+use chase_sets_event_store::{
+    Context, NewEvent, Param, Pool, Session, Stored, Type, column, create_id, is_id, now,
+};
 use chase_sets_object_storage::Bucket;
 use chase_sets_projection_runner::{
     js,
@@ -531,6 +533,75 @@ impl Stray {
     }
 }
 
+/// Held until a parcel is stored, by either host: of two that are recorded at once the second finds the
+/// first.
+pub const CUSTODY: &str = "\
+SELECT pg_advisory_xact_lock(hashtextextended('return_custody_identifier:' || $1::text, 0))";
+/// The first other parcel with this custody identifier. The pages can be behind, so the stored events say.
+pub const HOLDER: &str = "\
+SELECT payload->>'unidentifiedPackageId' AS package_id
+FROM event_store_events
+WHERE event_type = $1
+AND payload->>'custodyIdentifier' = $2
+AND payload->>'unidentifiedPackageId' <> $3
+ORDER BY global_position
+LIMIT 1";
+
+/// `requireUnusedCustodyIdentifier`, of a parcel that is about to be stored.
+async fn ask_custody(session: &mut Session, parcel: &Value) -> Result<(), Stop> {
+    let (id, custody) = (
+        &parcel["unidentifiedPackageId"],
+        &parcel["custodyIdentifier"],
+    );
+    let (id, custody) = (
+        id.as_str().ok_or_else(thrown)?,
+        custody.as_str().ok_or_else(thrown)?,
+    );
+    session.query(CUSTODY, &[(&custody, Type::TEXT)]).await?;
+    let of: [Param<'_>; 3] = [
+        (&RECORDED, Type::TEXT),
+        (&custody, Type::TEXT),
+        (&id, Type::TEXT),
+    ];
+    match session.query(HOLDER, &of).await?.first() {
+        None => Ok(()),
+        Some(holder) => Err(Stop::Named(taken(column(holder, 0)?, custody))),
+    }
+}
+
+fn taken(holder: &str, custody: &str) -> String {
+    format!(
+        "Package {holder} already has the custody identifier {custody}. Give this package another one."
+    )
+}
+
+/// Stores a parcel nobody could name, unless another one has its custody identifier.
+async fn keep(
+    db: &Pool,
+    context: &Context,
+    stream: &str,
+    expected: i64,
+    event: NewEvent,
+) -> Result<Vec<Stored>, Stop> {
+    let mut session = db.session().await?;
+    session.begin().await?;
+    let stored = async {
+        ask_custody(&mut session, &event.payload).await?;
+        add(&mut session, context, stream, expected, &[event]).await
+    };
+    match stored.await {
+        Ok(stored) => {
+            session.commit().await?;
+            Ok(stored)
+        }
+        Err(stop) => {
+            // A connection that cannot roll back is closed, which does.
+            let _ = session.rollback().await;
+            Err(stop)
+        }
+    }
+}
+
 /// `readUnidentifiedPackageId`
 fn package_id(body: &Value) -> Option<String> {
     match body.get("unidentifiedPackageId") {
@@ -577,9 +648,9 @@ pub async fn record(db: &Pool, bucket: Option<&Bucket>, call: Call) -> Result<An
                 return Ok(of.version);
             };
             // Two sends of one form can arrive together: the later one then finds the first's record.
-            match append(db, &call.commits, &context, &stream, of.version, &[event]).await {
+            match keep(db, &context, &stream, of.version, event).await {
                 Err(Stop::Overtaken) if !is_again => is_again = true,
-                made => return made,
+                stored => return told(&call.commits, &stored?),
             }
         }
     };

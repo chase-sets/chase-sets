@@ -797,6 +797,7 @@ dependencies = [
 name = "chase-sets-checkout-api"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chase-sets-agent-documents-api",
  "chase-sets-api-mounts",
  "chase-sets-easypost",
@@ -1626,6 +1627,8 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chase-sets-api-mounts",
+ "chase-sets-catalog-provider-scope-refresh-runner",
+ "chase-sets-catalog-scope-sync-batch-runner",
  "chase-sets-event-store",
  "chase-sets-identity-api",
  "chase-sets-projection-runner",
@@ -1634,6 +1637,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tokio",
+ "tokio-postgres",
  "tracing",
 ]
 
@@ -1857,6 +1861,7 @@ dependencies = [
  "opentelemetry",
  "percent-encoding",
  "reqwest 0.12.28",
+ "ring",
  "rustix",
  "serde",
  "serde_json",
@@ -1874,6 +1879,7 @@ name = "chase-sets-platform-control-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-catalog-providers-api",
  "chase-sets-event-store",
  "chase-sets-platform-operations-api",
  "chase-sets-projection-runner",
@@ -1950,6 +1956,7 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-owner-writes",
  "chase-sets-platform-runtime",
+ "chase-sets-policy-documents",
  "chase-sets-pricing-economics-override-runner",
  "chase-sets-pricing-economics-resolver",
  "chase-sets-pricing-js-math",

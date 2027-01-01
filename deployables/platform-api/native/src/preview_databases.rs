@@ -2,7 +2,7 @@
 //! the PostgreSQL that the preview has to itself. It follows `preview-postgres.ts`. Nothing runs it yet. The log can be
 //! public, so a line holds counts, names of settings and SQLSTATEs, and never an address, a login or a password.
 
-use crate::config::{database_setting, verified};
+use crate::config::{ENVIRONMENT, database_setting, verified};
 use chase_sets_event_store::{DbError, Limits, Pool, Session, Type, column};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -17,7 +17,6 @@ const MARK: &str = "[preview-databases]";
 
 /// The address of the cluster's superuser.
 const ADMIN: &str = "PLATFORM_PREVIEW_POSTGRES_ADMIN_URL";
-const ENVIRONMENT: &str = "DEPLOYMENT_ENVIRONMENT";
 /// The settings that hold an address of the preview beside each `DATABASE_URL_`.
 const OTHERS: [&str; 2] = [
     "PLATFORM_CONTROL_DATABASE_URL",

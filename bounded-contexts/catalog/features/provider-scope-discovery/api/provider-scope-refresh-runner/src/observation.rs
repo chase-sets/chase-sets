@@ -111,6 +111,31 @@ impl Observation {
         observation
     }
 
+    /// An option without a picture whose texts stay as they came, through
+    /// `normalizeProviderScopeObservationKeys`.
+    pub fn exactly(
+        target: &Target,
+        (external_id, label): (&str, &str),
+        parent: &str,
+        metadata: Value,
+    ) -> Self {
+        let mut observation = Self {
+            provider_key: text::key(&target.provider_key),
+            unit_key: text::key(&target.unit_key),
+            kind: target.scope.kind(target.domain),
+            query_kind: text::key(&target.query_kind),
+            language_code: text::key(target.language_code),
+            external_id: external_id.to_owned(),
+            label: label.to_owned(),
+            parents: vec![parent.to_owned()],
+            image_url: None,
+            metadata,
+            hash: String::new(),
+        };
+        observation.hash = observation.hashed();
+        observation
+    }
+
     fn hashed(&self) -> String {
         let mut metadata = self.metadata.clone();
         if let Value::Object(members) = &mut metadata {

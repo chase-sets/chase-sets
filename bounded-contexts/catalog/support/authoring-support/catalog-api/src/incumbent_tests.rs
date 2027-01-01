@@ -1686,7 +1686,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             OBSERVATION_REVIEW_ROUTES,
             "export function sourceObservationListParamsFromRecord(",
-            "  app.post(\"/:id/promote\"",
+            "  app.post(\"/:id/reject\"",
             0x435b_4bf5_69ae_0cc8,
         ),
         (
@@ -3166,8 +3166,7 @@ const OBSERVATION_READS_LEFT: [&str; 8] = [
 ];
 
 /// What else of source observations is left: promotions, imports and what they are set up with.
-const OBSERVATION_CHANGES_LEFT: [(&str, &str); 8] = [
-    ("POST", "/{id}/promote"),
+const OBSERVATION_CHANGES_LEFT: [(&str, &str); 7] = [
     ("POST", "/bulk-promote/jobs"),
     ("POST", "/bulk-promote/preview"),
     ("POST", "/catalog-sync-scope/runs"),

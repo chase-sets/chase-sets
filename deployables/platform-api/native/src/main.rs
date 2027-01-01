@@ -3,8 +3,8 @@
 #[cfg(unix)]
 use chase_sets_platform_api::caller::bound;
 use chase_sets_platform_api::{
-    CONTEXTS, config::Config, preview_databases, release_start, schema_look, seed, started,
-    workers_stopped,
+    CONTEXTS, config::Config, preview_databases, release_start, schema_apply, schema_look, seed,
+    started, workers_stopped,
 };
 use std::{env, io, process::ExitCode};
 
@@ -58,6 +58,9 @@ async fn main() -> ExitCode {
             Some(preview_databases::run(settings.collect(), say).await)
         }
         Some((release_start::COMMAND, [])) => Some(release_start::run(setting, say).await),
+        Some((schema_apply::COMMAND, arguments)) => {
+            Some(schema_apply::run(arguments, setting, say).await)
+        }
         Some((seed::COMMAND, [])) => Some(seed::run(setting, say).await),
         Some((workers_stopped::COMMAND, arguments)) => {
             let Ok(stop) = workers_stopped::Stop::from_signals() else {

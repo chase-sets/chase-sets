@@ -1,9 +1,6 @@
 //! The rarity of a promoted Japanese card that had none: the one its own record states since, or that of
 //! the English print of the same artwork. `fillMissingRarity` and `english-print-rarity-source.ts`.
-use super::{
-    super::{Applied, sized},
-    *,
-};
+use super::{super::Applied, *};
 use crate::promotion::artwork;
 
 const RARITY: &str = "rarity";
@@ -60,7 +57,7 @@ impl<'a> Past<'a> {
         }
         let mut last = history.iter().rev();
         let last = last.find(|entry| sets(entry, field));
-        let last = last.and_then(|entry| entry.corrects.as_ref());
+        let last = last.and_then(Entry::corrects);
         item.is_open()
             && item.field(field).is_some()
             && last.is_some_and(|last| {
@@ -152,7 +149,7 @@ async fn filled<S: Store>(
         reuse: &[],
         blueprint: blueprint.unwrap_or_default(),
     };
-    let session = acquired(store, wanted, &author::pinned(&authors)).await?;
+    let session = acquired(store, wanted).await?;
     let target = held(&session)?;
     let baseline = session.evidence.item_history(id);
     let language = text(&snapshot["identity"], "languageCode").unwrap_or_default();
@@ -164,23 +161,14 @@ async fn filled<S: Store>(
         return Ok(false);
     }
     verified(baseline, plan, Expected::Followed)?;
-    let write = Write {
-        stream: session.item_stream(),
-        expected: baseline.len(),
-        events: target.decide(&change.command())?.into_iter().collect(),
-    };
-    sized(&write)?;
-    let fence = Write {
-        events: Vec::new(),
-        ..write.clone()
-    };
-    let fence = session.fenced(vec![fence])?;
-    must::<S>(stored(store, &fence).await?)?;
-    let why = Correction {
+    let by = By::Candidate(Correction {
         candidate: unit.candidate.to_owned(),
         english: english.map(|print| [print.observation, print.external, print.hash]),
-    };
-    must::<S>(store.correct(&write, &why).await?)?;
+    });
+    let event = target.decide(&change.command())?;
+    let writes = session.append(event.map(|event| event.by(by)).into_iter().collect())?;
+    allowed(store, &author::pinned(&authors)).await?;
+    must::<S>(stored(store, &writes).await?)?;
     Ok(true)
 }
 

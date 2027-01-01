@@ -2,7 +2,7 @@
 //! is there and while no worker runs. Nothing runs it yet. The log can be public, so a line holds counts and names of
 //! settings, and never an address.
 
-use crate::config::{PLATFORM_CONTROL, database_setting, verified};
+use crate::config::{PLATFORM_CONTROL, database_address, database_setting};
 use chase_sets_event_store::{DbError, Limits, Pool};
 use chase_sets_platform_control_api::release;
 use std::time::Duration;
@@ -34,15 +34,11 @@ fn names_the_worker(gone: &str) -> bool {
 /// Whether all of it is done. What was done stays when a later step fails, and a further run does the rest.
 pub async fn run(setting: impl Fn(&str) -> Option<String>, say: impl Fn(String)) -> bool {
     let say = |line: &str| say(format!("{MARK} {line}"));
-    let name = database_setting(PLATFORM_CONTROL);
-    let Some(url) = setting(&name).filter(|url| !url.trim().is_empty()) else {
+    let Some(url) = database_address(&setting, PLATFORM_CONTROL) else {
+        let name = database_setting(PLATFORM_CONTROL);
         say(&format!("failed: {name} is not set."));
         return false;
     };
-    let url = verified(
-        url.trim().to_owned(),
-        setting("DEPLOYMENT_ENVIRONMENT").as_deref(),
-    );
     let is_gone = setting(GONE).is_some_and(|gone| names_the_worker(&gone));
     match started(&Pool::new(&url, LIMITS), is_gone, say).await {
         Ok(()) => true,

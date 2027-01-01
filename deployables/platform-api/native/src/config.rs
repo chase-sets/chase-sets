@@ -18,7 +18,7 @@ use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_catalog_promotions_api::{
     ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, REAPPLY, Work, is_open,
 };
-use chase_sets_catalog_providers_api::NAME as CATALOG_PROVIDERS;
+use chase_sets_catalog_providers_api::{NAME as CATALOG_PROVIDERS, tells_connections};
 use chase_sets_event_store::{
     Limits,
     room::{SIZES, Sizes},
@@ -104,6 +104,9 @@ const PAYMENTS_SECRETS_BEFORE: &str = "STRIPE_WEBHOOK_SECRET_PREVIOUS";
 /// The same of requests that are set apart by what they ask.
 const ASKED_OF_STRIPE: &[&Relayed] = &[&chase_sets_payments_api::ASKED_OF_STRIPE];
 
+/// Which deployment this is.
+pub const ENVIRONMENT: &str = "DEPLOYMENT_ENVIRONMENT";
+
 /// The TypeScript API reaches a preview's Postgres in plaintext. The connector here is always verified,
 /// against the certificate authority the chart mounts for that release.
 const PREVIEW_PLAINTEXT: &str = "?sslmode=disable";
@@ -115,6 +118,17 @@ pub fn verified(url: String, environment: Option<&str>) -> String {
         Some(target) if environment == Some("preview") => format!("{target}{PREVIEW_VERIFIED}"),
         _ => url,
     }
+}
+
+/// The address of a context's database, for a command that runs in place of the host. None where it is not set.
+pub fn database_address(
+    setting: &impl Fn(&str) -> Option<String>,
+    context: &str,
+) -> Option<String> {
+    let url = setting(&database_setting(context))?;
+    let url = url.trim();
+    let environment = setting(ENVIRONMENT);
+    (!url.is_empty()).then(|| verified(url.to_owned(), environment.as_deref().map(str::trim)))
 }
 
 /// What every native context needs beside its own database: who is calling, and the rate limits.
@@ -372,6 +386,7 @@ impl Config {
             ),
             (cannot_search, Method::GET, SEARCH, wrong),
             (cannot_search, Method::POST, agent_commerce::SEARCH, wrong),
+            (cannot_search, Method::POST, agent_commerce::TALK, wrong),
         ];
         let handed_back = handed_back
             .into_iter()
@@ -395,12 +410,19 @@ impl Config {
             ownership.hand_back(&Method::POST, ACTIVATED);
         }
 
+        // Only the mount that asks the Catalog's providers knows how they stand.
+        let mut named = ownership.contexts().iter();
+        let has_providers = named.any(|one| one.mount.name == CATALOG_PROVIDERS);
+        if !has_providers || !tells_connections(set) {
+            ownership.hand_back(&Method::GET, chase_sets_platform_control_api::CONNECTIONS);
+        }
+
         if set(CURSOR_SECRET).is_some() {
             ownership.hand_back(&Method::GET, realtime::ACCOUNT);
             ownership.hand_back(&Method::GET, realtime::PUBLIC);
         }
 
-        let environment = set("DEPLOYMENT_ENVIRONMENT");
+        let environment = set(ENVIRONMENT);
         let stripe = set(STRIPE_KEY)
             .map(|key| {
                 let (base, publishable) = (set(STRIPE_BASE), set(PUBLISHABLE_KEY));
@@ -537,6 +559,8 @@ impl Config {
             .map_err(ConfigRefused::NotPositive)?;
         grants_rule(|name| settings.get(name).map(String::as_str))
             .map_err(|(name, why)| ConfigRefused::UnusableSetting(name, why))?;
+        agent_commerce::window(|name| settings.get(name).map(String::as_str))
+            .map_err(ConfigRefused::NotPositive)?;
         let limits = Limits {
             connections: positive("DATABASE_POOL_MAX")?.map_or(10, |most| most.max(1.0) as usize),
             idle: duration("DATABASE_POOL_IDLE_TIMEOUT_MS")?.unwrap_or(ms(30_000)),
@@ -857,6 +881,24 @@ mod tests {
     }
 
     #[test]
+    fn a_command_reaches_a_preview_as_the_host_does() {
+        let plain = " postgresql://api:secret@preview-postgres:5432/all?sslmode=disable ";
+        let address = |environment: &str, url: &str| {
+            let setting = |name: &str| match name {
+                "DATABASE_URL_AUTH" => Some(url.to_owned()),
+                ENVIRONMENT => Some(environment.to_owned()),
+                _ => None,
+            };
+            assert_eq!(database_address(&setting, "catalog"), None);
+            database_address(&setting, AUTH)
+        };
+        let preview = address("preview", plain).unwrap();
+        assert!(preview.starts_with("postgresql://") && preview.ends_with(PREVIEW_VERIFIED));
+        assert_eq!(address("staging", plain).as_deref(), Some(plain.trim()));
+        assert_eq!(address("preview", " "), None);
+    }
+
+    #[test]
     fn a_read_waits_by_handled_events_only_when_it_is_told_to() {
         const NAME: &str = "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED";
         let told = |value| with(&[(NAME, value)]).map(|told| told.patience.handled_events_only);
@@ -912,7 +954,7 @@ mod tests {
             let expected = if is_native {
                 vec![]
             } else {
-                vec![agent_commerce::SEARCH]
+                vec![agent_commerce::SEARCH, agent_commerce::TALK]
             };
             assert_eq!(told, expected);
         }
@@ -1133,6 +1175,36 @@ mod tests {
     }
 
     #[test]
+    fn connections_to_providers_are_native_only_where_it_is_known_how_they_stand() {
+        const KEY: [(&str, &str); 3] = [
+            ("SCRYDEX_API_KEY", "a"),
+            ("SCRYDEX_TEAM_ID", "b"),
+            ("DEPLOYMENT_ENVIRONMENT", "staging"),
+        ];
+        const MISSING: (&str, &str) = ("NATIVE_SCRYDEX_CREDENTIALS", "missing");
+        let native = |contexts: &str, more: &[(&str, &str)]| {
+            let vars = [&NATIVE[..], &[(CONTEXTS, contexts)], more].concat();
+            let var = |name: &str| {
+                let found = vars.iter().rev().find(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            let owned = Config::from(var, crate::CONTEXTS).unwrap().ownership;
+            let path = chase_sets_platform_control_api::CONNECTIONS;
+            owned
+                .route(&Method::GET, path, None, &HeaderMap::new())
+                .is_some()
+        };
+        let both = "platform-control,catalog-providers";
+        assert!(native(both, &KEY));
+        assert!(native(both, &[MISSING]));
+        assert!(!native(both, &[]));
+        assert!(!native(both, &KEY[1..]));
+        assert!(!native(both, &[KEY[0], KEY[1]]));
+        assert!(!native("platform-control", &KEY));
+        assert!(!native("platform-control", &[MISSING]));
+    }
+
+    #[test]
     fn promotions_of_many_are_native_only_where_nothing_stops_any() {
         let native = |more: &'static str, value: &'static str, path: &str| {
             let var = |name: &str| {
@@ -1276,9 +1348,17 @@ mod tests {
 
     #[test]
     fn the_places_for_agents_are_positive_numbers() {
-        for name in crate::agent_tools::SETTINGS {
+        const OPEN: (&str, &str) = ("CHASE_SETS_CHECKOUT_CLOSED", "false");
+        // The last of the changes' settings is how old a signature may be.
+        let ages = agent_commerce::CHANGES
+            .last()
+            .map(|last| (AGENT_COMMERCE, last.name));
+        let places = crate::agent_tools::SETTINGS
+            .into_iter()
+            .flat_map(|name| [AGENT_TOOLS, AGENT_COMMERCE].map(|mount| (mount, name)));
+        for (mount, name) in places.chain(ages) {
             for (told, is_good) in [("3", true), ("0", false), ("-1", false), ("many", false)] {
-                let vars = [&NATIVE[..], &[(CONTEXTS, AGENT_TOOLS), (name, told)]].concat();
+                let vars = [&NATIVE[..], &[(CONTEXTS, mount), OPEN, (name, told)]].concat();
                 let var = |name: &str| {
                     let found = vars.iter().rfind(|(key, _)| *key == name);
                     found.map(|(_, value)| (*value).to_owned())
