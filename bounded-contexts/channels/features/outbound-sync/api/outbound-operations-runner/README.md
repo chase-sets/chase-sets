@@ -82,9 +82,8 @@ completed. The others still have their turn.
   a run of their own and an extension's word on what it uploaded can end as.
 - Scheduling order pulls is left out, because no deployment has the authority it needs.
 - What eBay refused is logged in the incumbent's words (`src/refusal.rs`), and so is a change
-  for which no answer came at all, which the incumbent does not log. A host passes the lines
-  on over its telemetry only, so its worker needs `WORKER_NATIVE_TELEMETRY=native` before it
-  lists this lane.
+  for which no answer came at all, which the incumbent does not log. The lines are in the
+  worker's log as `native-host.noted`, cut at 2,000 characters.
 - Requests to eBay have the incumbent's method, address, credentials and body, without the
   headers Node adds. They use no proxy.
 

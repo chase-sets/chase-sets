@@ -7,6 +7,7 @@ use std::{fmt::Display, sync::OnceLock};
 pub enum Level {
     Info,
     Warning,
+    Error,
 }
 
 static WATCHER: OnceLock<fn(Level, &str)> = OnceLock::new();
