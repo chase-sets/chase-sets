@@ -456,7 +456,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    createOrdersFromCheckout: async (",
             "\n    createOrdersFromAcceptedOffer,",
-            0xa0cc_ec7e_72ff_061e,
+            0x8ac3_07c5_4bfe_5b94,
         ),
         (
             CAPACITY,
@@ -474,7 +474,7 @@ fn the_typescript_is_the_one_this_follows() {
             LIMITS,
             "export const listingPurchaseLimitReachedReason",
             "\n/** Runs in the transaction",
-            0x8d9c_c358_2d82_dff0,
+            0xaf24_1a2a_d399_fcf1,
         ),
         (
             LIMITS,

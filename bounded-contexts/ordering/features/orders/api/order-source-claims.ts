@@ -21,7 +21,8 @@ export const orderCreationInProgressMessage = "Checkout order creation is alread
  * transactions: the API waits at most 5 seconds for a connection and Postgres
  * ends a transaction left idle for 15 seconds. Checking the purchase limits
  * and each seller's turn make the claim recent again, however many listings and
- * sellers there are. A claim this old that nobody has locked belongs to a process that stopped. If that judgement is ever wrong,
+ * sellers there are. A claim this old that nobody has locked belongs to a
+ * process that stopped. If that judgement is ever wrong,
  * `lockPendingOrderSourceClaim` still stops the slow process from writing.
  */
 export const interruptedOrderCreationAfterSeconds = 60;
