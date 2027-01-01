@@ -3,13 +3,12 @@ import { createMiddleware } from "hono/factory";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import { createId, parseStrictTypedUlid, parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { PaymentsDomainError } from "../../../support/runtime-support/common";
-
 import { accountFundingListView, accountFundingView, accountRefundRequestView } from "./account-view";
 import { logWalletFundingFailure } from "./failure-log";
 import type { WalletFundingServices } from "./runtime";
 
 const paymentsTermsRequired =
-  "An account owner must agree to the Payments Terms at /account/consents before adding money.";
+  "An account owner must agree to the Payments Terms on Your agreements before adding money.";
 
 function strictId<Prefix extends string>(value: unknown, prefix: Prefix) {
   if (typeof value !== "string") return null;

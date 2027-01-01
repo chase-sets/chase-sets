@@ -1957,7 +1957,7 @@ describe("wallet-funding-route-answers", () => {
       },
     });
     const reason = "funding_payments_terms_required";
-    const message = expect.stringContaining("/account/consents");
+    const message = expect.stringContaining("Your agreements");
     expect(await (await app(h, true).get("/availability")).json()).toMatchObject({ available: false, reason, message });
     const refused = await app(h).post("", input);
     expect(refused.status).toBe(400);

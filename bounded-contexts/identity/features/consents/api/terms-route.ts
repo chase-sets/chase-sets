@@ -11,7 +11,7 @@ import {
   ConsentRecordingAuthorizationError,
 } from "../domain/consent-recording-authorization";
 import { resolveTermsAcceptanceStatus } from "../read-model/terms-acceptance";
-import { assertTermsConsentAuthorization, type ConsentServices } from "./runtime";
+import { assertTermsConsentAuthorization, nextConsentTime, type ConsentServices } from "./runtime";
 
 function authenticationRequired() {
   return {
@@ -79,7 +79,12 @@ export function termsOfServiceConsentRoutes(deps: TermsRouteDeps) {
 
     if (actor.agentGrant)
       return c.json(
-        { error: { code: "agreement_forbidden", message: "A person must agree at /account/consents." } },
+        {
+          error: {
+            code: "agreement_forbidden",
+            message: "An agent can't agree for you. Sign in yourself to review Your agreements.",
+          },
+        },
         403,
       );
     const shown = await c.req.json<Record<string, unknown>>().catch(() => null);
@@ -127,14 +132,14 @@ export function termsOfServiceConsentRoutes(deps: TermsRouteDeps) {
             {
               error: {
                 code: "agreement_changed",
-                message: "Review the current Terms of Service at /account/consents.",
+                message: "Review the current Terms of Service on Your agreements.",
               },
             },
             409,
           );
         }
         try {
-          await deps.consents.recordTermsConsent(input);
+          await deps.consents.recordTermsConsent({ ...input, recordedAt: nextConsentTime(before.acceptedAt) });
           const after = await resolveTermsAcceptanceStatus(
             deps.db,
             deps.policies.consentActivation,
