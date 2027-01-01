@@ -305,13 +305,17 @@ impl Reads for Asking<'_, '_> {
 }
 
 /// The rule for an entry (`settledSpendRule`). Nobody is asked about one that is no spend, is
-/// posted already or is covered by its hold.
+/// posted already or is covered by its hold, and nobody while an earlier fact's posting holds
+/// Settlement's append lock: the fact is then applied again in a transaction of its own.
 pub async fn spend_rule(
     mut asking: Asking<'_, '_>,
     wallet: &Wallet,
     posting: &Posting<'_>,
 ) -> Result<Rule, Error> {
     let fundings = wallet.fundings_of(posting).map_err(stopped)?;
+    if !fundings.is_empty() && asking.handler.follows_append() {
+        return Err(Error::Source);
+    }
     let at = posting.at.and_then(Value::as_str).unwrap_or_default();
     let warn = |line: &str| eprintln!("{line}");
     Ok(Rule::asked(&mut asking, &posting.account, at, &fundings, warn).await)

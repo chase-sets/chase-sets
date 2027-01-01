@@ -186,6 +186,9 @@ pub struct Handler<'a> {
     appended: Option<Vec<i64>>,
     /// Whether a projection's handler may append.
     signals: bool,
+    /// Whether this fact has appended, and whether an earlier one of the open transaction has.
+    pub(super) has_appended: bool,
+    follows_append: bool,
     /// Whether an append wakes the relay, where a request says so itself.
     pub(super) wakes: Option<bool>,
     /// The id and position of each event a request appended.
@@ -286,6 +289,8 @@ impl<'a> Handler<'a> {
             progress,
             appended: None,
             signals: false,
+            has_appended: false,
+            follows_append: false,
             wakes: None,
             told: None,
             only_reads: false,
@@ -317,6 +322,8 @@ impl<'a> Handler<'a> {
             progress: None,
             appended: None,
             signals: true,
+            has_appended: false,
+            follows_append: false,
             wakes: None,
             told: None,
             only_reads: false,
@@ -391,6 +398,19 @@ impl<'a> Handler<'a> {
         self
     }
 
+    pub(super) fn following(mut self, append: bool) -> Self {
+        self.follows_append = append;
+        self
+    }
+
+    /// Whether an earlier fact of the page has appended in this transaction, whose append
+    /// lock other appends may wait for. A handler that now wants to read elsewhere and would
+    /// go on without an answer ends with `Error::Source` instead: the page rolls back, and
+    /// each of its facts is applied in a transaction of its own in the same pass.
+    pub fn follows_append(&self) -> bool {
+        self.follows_append
+    }
+
     pub(super) fn only_reading(mut self, only_reads: bool) -> Self {
         self.only_reads = only_reads;
         self
@@ -409,6 +429,7 @@ impl<'a> Handler<'a> {
     }
 
     pub(super) fn record_appended(&mut self, positions: Vec<i64>) {
+        self.has_appended = true;
         if let Some(appended) = self.appended.as_mut() {
             appended.extend(positions);
         }
@@ -818,12 +839,9 @@ impl<'a> Handler<'a> {
         self.guard()?;
         let (source, _) = self.source.ok_or(Error::State)?;
         let read = source.0.db.client().query(sql, params);
-        let rows = tokio::time::timeout(self.wait(SOURCE_WAIT_LIMIT), read)
-            .await
-            .map_err(|_| Error::Source)?
-            .map_err(|_| Error::Source)?;
-        self.guard()?;
-        Ok(rows)
+        let rows = tokio::time::timeout(self.wait(SOURCE_WAIT_LIMIT), read).await;
+        self.still_alive().await?;
+        rows.map_err(|_| Error::Source)?.map_err(|_| Error::Source)
     }
 
     /// The incumbent's `readSourceStreamHistory` before it leaves out the types

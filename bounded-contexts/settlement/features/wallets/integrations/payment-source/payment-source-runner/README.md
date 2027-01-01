@@ -20,7 +20,9 @@ countable reviews. Some facts move money:
   records each order's contribution to the protection reserve. Of the money the buyer
   added by card it spends what the hold set aside, and what it needs past the hold
   comes from added funds nothing set aside, then from available balance and then from
-  added funds that [have to wait](../../fulfillment-source/fulfillment-source-runner/README.md). The
+  added funds that [have to wait](../../fulfillment-source/fulfillment-source-runner/README.md).
+  Payments is asked about them on the pass's own session there, so a table locked for
+  longer than that read may take also holds up the capture, which the next pass posts. The
   payment is captured, so its debit is recorded whatever is left: what a hold that
   ended no longer covers is a negative balance of the buyer.
 - A failure or a cancellation releases the buyer's held credit, each lot of added

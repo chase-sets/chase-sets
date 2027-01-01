@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   composeModuleSchemaSql,
   createProjectionAwarePool,
@@ -1246,6 +1246,44 @@ it.skipIf(!config)(
         await identity.query("ALTER TABLE events_elsewhere RENAME TO event_store_events");
         await parity();
         expect((await facts(waiting)).filter((fact) => fact.includes(" debit "))).toEqual([posts("n11"), posts("n12")]);
+        // One that gives no answer at all is waited for a few seconds, and never in a
+        // transaction in which an earlier label of the same page has been paid.
+        await earned("n13", "10.00");
+        await sellers(["n14"]);
+        await began("n14", recent);
+        await joined("n14", "2026-01-01T10:00:00.000Z");
+        waiting = await size();
+        await labelled("n13", "n13");
+        await labelled("n14", "n14");
+        const silent = await identity.connect();
+        try {
+          await silent.query("BEGIN; LOCK TABLE event_store_events IN ACCESS EXCLUSIVE MODE");
+          const unheard = probe();
+          await vi.waitFor(
+            async () => {
+              const asked = await pools.admin.query(
+                "SELECT FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock'",
+                [roles[4]],
+              );
+              expect(asked.rows).toHaveLength(1);
+            },
+            { timeout: 20_000, interval: 20 },
+          );
+          const held = await pools.admin.query(
+            "SELECT FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE a.usename=$1 AND l.locktype='advisory'",
+            [roles[1]],
+          );
+          expect(held.rows).toHaveLength(0);
+          note("n-silent", await unheard);
+        } finally {
+          await silent.query("ROLLBACK");
+          silent.release();
+        }
+        await identity.query("ALTER TABLE event_store_events RENAME TO events_elsewhere");
+        await ts();
+        await identity.query("ALTER TABLE events_elsewhere RENAME TO event_store_events");
+        await parity();
+        expect(await facts(waiting)).toEqual(["n13 ledger-entry-posted debit 7.25", posts("n14")]);
         console.info("n: added money that waits pays last");
 
         // A lost recovery marker with blocked streams: both replay and
@@ -1301,6 +1339,7 @@ it.skipIf(!config)(
         "n-days=applied 121 4",
         "n-payments=applied 123 2",
         "n-identity=applied 125 2",
+        "n-silent=applied 127 2",
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'settlement.settlement-fulfillment-source-projection' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

@@ -73,6 +73,8 @@ pub(crate) struct Target<'a> {
     /// and the open transaction's last facts that have (`Projection::leaves`).
     may_leave: bool,
     left: Vec<Fact>,
+    /// Whether a fact of the open transaction has appended (`Handler::follows_append`).
+    has_appended: bool,
 }
 impl<'a> Target<'a> {
     pub(super) async fn new(
@@ -163,6 +165,7 @@ impl<'a> Target<'a> {
             statements: Statements::default(),
             may_leave: false,
             left: Vec::new(),
+            has_appended: false,
         })
     }
     /// Lets this target's handlers ask whether a source projection has applied
@@ -321,6 +324,7 @@ impl<'a> Target<'a> {
         self.state = State::Uncertain;
         self.may_leave = false;
         self.left.clear();
+        self.has_appended = false;
         self.deadline = self
             .member
             .replay
@@ -588,10 +592,12 @@ impl<'a> Target<'a> {
         .with_source(self.source.map(|s| (s, row)))
         .reacting(self.member.reaction)
         .only_reading(self.member.only_reads)
-        .signalling(self.member.signals);
+        .signalling(self.member.signals)
+        .following(self.has_appended);
         let applied = self.member.apply(&mut handler, row).await;
         let applied = applied.map_err(|error| self.clock.fault(error));
         let refreshed = handler.refreshed();
+        self.has_appended |= handler.has_appended;
         self.unsettled = handler.take_unsettled();
         // A fact that applies clears nothing: the facts before a page's first
         // rejection are applied again, alone, before that rejection is

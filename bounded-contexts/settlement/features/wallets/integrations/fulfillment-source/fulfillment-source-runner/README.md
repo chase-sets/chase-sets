@@ -52,7 +52,9 @@ moves a wallet:
 - A purchase first spends what its own hold set aside, as it was set aside. Payments and
   Identity are asked when money can be spent only for an amount that no hold covers, and
   only about lots with money left. While one of them cannot say, all added money waits,
-  and a line on stderr says which did not answer.
+  and a line on stderr says which did not answer. Nobody is asked while an earlier fact
+  of the page holds Settlement's append lock: the page's facts are then applied again, each in
+  a transaction of its own.
 - A label's credit gives each lot back what the label took from it.
 - A lost card dispute closes its lot to new spending. The next command on that wallet
   that finds nothing set aside in the lot takes the disputed amount back in its own
