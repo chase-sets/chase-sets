@@ -538,6 +538,80 @@ describeDb("promotion target exclusion through real Catalog services", () => {
     });
   });
 
+  describe("a card whose record names no picture, at the address Catalog worked out", () => {
+    const { storage, serve } = usePromotionPictures();
+    const id = "unnamed-A";
+    const targetId = sourceObservationTargetId(id);
+    const imageBaseUrl = "https://assets.tcgdex.net/en/me/mep/027";
+    const recordCard = (illustrator: string, image?: string) =>
+      record(id, undefined, {
+        card: { ...tcgdexCard.card, illustrator },
+        catalogHashMaterial: { ...tcgdexCard.catalogHashMaterial, illustrator },
+        imageBaseUrl,
+        sourceImageUrls: [`${imageBaseUrl}/high.webp`],
+        sourcePayload: { id: "mep-027", localId: "027", ...(image ? { image } : {}) },
+      } as never);
+    const answer = (status: number, body: string | null = null) => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(body, { status, headers: { "content-type": "text/html" } })),
+      );
+    };
+    const promoteCard = () =>
+      createCatalogServices(pool, { catalogAssetStorage: storage }).sourceObservations.promoteObservation({
+        observationId: id,
+        context,
+      });
+    const item = async () =>
+      (await itemHistory(targetId))
+        .map(createPassthroughDomainEventCodec<CatalogItemEvent>().decode)
+        .reduce(evolveCatalogItem, initialCatalogItemState);
+
+    it.each([
+      ["nothing", 404, null],
+      ["a page", 200, "<p>"],
+    ])("is promoted without one when there is %s, and gets it once there is one", async (_what, status, body) => {
+      await recordCard("first");
+      answer(status, body);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await promoteCard();
+        await drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
+        expect(await item()).toMatchObject({ status: "draft", imageUrls: [], productAssetSets: [] });
+      }
+
+      await serve("#884422");
+      await recordCard("second");
+      await promoteCard();
+      expect((await item()).productAssetSets).toHaveLength(1);
+    });
+
+    it("keeps the picture it has when there is none any more, and takes the record's other facts", async () => {
+      await serve("#884422");
+      await recordCard("first");
+      await promoteCard();
+      const { imageUrls, productAssetSets } = await item();
+      expect(productAssetSets).toHaveLength(1);
+
+      answer(404);
+      await recordCard("second");
+      await promoteCard();
+      const after = await item();
+      expect(after).toMatchObject({ imageUrls, productAssetSets });
+      expect(JSON.stringify(after.fieldValues)).toContain("second");
+    });
+
+    it.each([
+      ["the host cannot answer", 503, undefined],
+      ["the record names that address itself", 404, imageBaseUrl],
+    ])("is not promoted when %s", async (_what, status, image) => {
+      await recordCard("first", image);
+      answer(status);
+      await expect(promoteCard()).rejects.toThrow("TCGdex asset request failed");
+      expect(await itemHistory(targetId)).toEqual([]);
+    });
+  });
+
   describe("a refresh of a card whose picture an operator changed", () => {
     const { storage, serve } = usePromotionPictures();
     const id = "operator-A";

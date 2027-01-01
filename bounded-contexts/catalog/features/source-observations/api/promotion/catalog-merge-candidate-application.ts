@@ -58,6 +58,7 @@ import { BoundedHttpObjectError, type BoundedHttpObjectErrorCode } from "../prov
 import { englishSetIdsOf } from "../providers/tcgdex/english-print-rarity";
 import { magicCardFinishes, magicNonfoilLabel, type MagicCardFinish } from "../providers/magic-finishes";
 import { isKnownPictureUrl } from "../providers/picture-hosts";
+import { isUnnamedTcgdexPicture, mayBeUnnamedTcgdexPicture } from "../providers/tcgdex/card-corrections";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../providers/provider-integration-profile-store";
 import {
   catalogProviderProfileVersionsCompete,
@@ -284,7 +285,7 @@ export async function applyCatalogMergeCandidatePromotion(
     return unappliedOutcome(unit.candidateId, "skipped-not-eligible", `Catalog Merge Candidate is ${state.status}.`);
   }
 
-  const members = await resolveMemberRevisions(ports.deps.eventStore, state.snapshot);
+  const members = await resolveMemberRevisions(ports.deps.eventStore, state.snapshot, mayShowUnnamedPicture);
   const authors = await resolveItemAuthors(
     ports,
     members.map(({ approved }) => approved),
@@ -1165,7 +1166,7 @@ async function backfillAppliedCandidateItem(
   )
     return null;
 
-  const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot);
+  const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot, mayShowUnnamedPicture);
   // A record its provider has since given to another product says nothing about this Item.
   const describing = members.filter(({ approved, current }) =>
     identifiesSameProduct(approved.normalized, current.normalized),
@@ -1199,11 +1200,13 @@ async function backfillAppliedCandidateItem(
     : null;
   const corrections = scopeReference && scopeMaterial ? [...factCorrections, scopeReference] : factCorrections;
   const approvedPictureAuthors = needsPicture ? authors.filter(authorsFillablePicture) : [];
-  // Evidence approved without any picture takes the one its provider has supplied since.
-  const pictureAuthors =
-    needsPicture && !approvedPictureAuthors.some(imageEvidence)
+  // Evidence approved without a picture its provider names takes the one supplied since. An address Catalog worked
+  // out gave the Item nothing so far, or the Item would not need one, and is used only when there is no later one.
+  const laterPictureAuthors =
+    needsPicture && !approvedPictureAuthors.some((author) => imageEvidence(author) && !showsUnnamedPicture(author))
       ? (await resolveCurrentAuthors(ports, describing)).filter(authorsFillablePicture)
-      : approvedPictureAuthors;
+      : [];
+  const pictureAuthors = laterPictureAuthors.some(imageEvidence) ? laterPictureAuthors : approvedPictureAuthors;
   const cardVariantFrom = (describers: readonly ItemAuthor[]) =>
     needsCardVariant
       ? authoredCardVariant(snapshot, describers, snapshot.proposedCatalogItemFacts, snapshot.fieldProvenance)
@@ -2101,7 +2104,7 @@ async function resolveMemberRevisions(
     if (!folded.revisions[approvedIndex]?.normalized) throw blocked("member-revision-missing", member.observationId);
     const revisionAt = async (index: number): Promise<SourceObservationState> => {
       const revision = folded.revisions[index]!;
-      // Only a Magic card's finish is read from the provider payload here. See `cardVariantLabel`.
+      // A Magic card's finish is always read from the provider payload. See `cardVariantLabel`.
       if (revision.normalized?.kind !== "magic-card-print" && !readsPayload(revision)) return revision;
       try {
         const version = folded.revisionVersions[index]!;
@@ -2225,8 +2228,11 @@ async function prepareCandidateAssets(
       if (error instanceof CatalogAssetStorageError) return { diagnosticCode: "asset-processing-failed" };
       throw error;
     }
-    // TCGdex has no picture there, and asking again would not change that.
-    if (pictureRequestFailure(error) === "not-found") return { diagnosticCode: "asset-processing-failed" };
+    // TCGdex has no picture there, and asking again would not change that. Where its record names none, any other
+    // answer without one says the same.
+    const failure = pictureRequestFailure(error);
+    if (failure === "not-found" || (failure === "response-invalid" && showsUnnamedPicture(source.member)))
+      return { diagnosticCode: "asset-processing-failed" };
     throw new CatalogMergeCandidateApplicationError("asset-processing-failed", errorText(error), undefined, {
       cause: error,
     });
@@ -2264,6 +2270,15 @@ function fillsPictureLater(kind: Parameters<typeof isCatalogOwnedPromotionImageK
 
 function authorsFillablePicture({ normalized }: ItemAuthor): boolean {
   return fillsPictureLater(normalized.kind);
+}
+
+/** Whether the provider payload must be read to know if Catalog worked the picture's address out. */
+function mayShowUnnamedPicture({ normalized }: SourceObservationState): boolean {
+  return normalized?.kind === "pokemon-card" && mayBeUnnamedTcgdexPicture(normalized.imageBaseUrl);
+}
+
+function showsUnnamedPicture({ normalized, revision }: ItemAuthor): boolean {
+  return normalized.kind === "pokemon-card" && isUnnamedTcgdexPicture(normalized.imageBaseUrl, revision.sourcePayload);
 }
 
 function imageEvidence({ normalized, revision }: ItemAuthor): JsonObject | null {

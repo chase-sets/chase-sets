@@ -147,6 +147,23 @@ export function tcgdexCardPicture(
   return folder ? `https://assets.tcgdex.net/${languageCode}/${folder}/${card.localId}` : null;
 }
 
+/** Whether `tcgdexCardPicture` may have worked this address out. Only the record tells: see `isUnnamedTcgdexPicture`. */
+export function mayBeUnnamedTcgdexPicture(imageBaseUrl: string | null | undefined): boolean {
+  return [...unnamedPictureFolders.values()].some((folder) => imageBaseUrl?.includes(`/${folder}/`));
+}
+
+/** Whether Catalog worked this address out because the record names no picture. Then there may be none. */
+export function isUnnamedTcgdexPicture(imageBaseUrl: string | null | undefined, sourcePayload: unknown): boolean {
+  return (
+    mayBeUnnamedTcgdexPicture(imageBaseUrl) &&
+    typeof sourcePayload === "object" &&
+    sourcePayload !== null &&
+    // What is not a card as TCGdex sends one says nothing.
+    "localId" in sourcePayload &&
+    !(sourcePayload as { image?: unknown }).image
+  );
+}
+
 const finishes = ["normal", "holo", "reverse"] as const;
 
 /**

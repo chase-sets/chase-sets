@@ -30,6 +30,7 @@ import { BoundedHttpObjectError } from "./providers/bounded-http-object";
 import { ProviderSendStoppedError } from "./providers/provider-send-admission";
 import { normalizeTcgdexImageAsset } from "./providers/tcgdex-client";
 import { isKnownPictureUrl, PictureHostRefusedError } from "./providers/picture-hosts";
+import { isUnnamedTcgdexPicture } from "./providers/tcgdex/card-corrections";
 import {
   approvedPromotionImageUrls,
   extractApprovedLorcanaImageEvidence,
@@ -99,6 +100,8 @@ export async function createCatalogDraftFromObservation(input: {
   providerProfileVersion: CatalogProviderIntegrationProfileVersionRecord;
   catalogMapping: CatalogProviderPromotionResolvedCatalogMapping;
   observedAt: string;
+  /** What the provider sent, which says whether it names the picture itself. */
+  sourcePayload?: unknown;
   productAssetSource?: RepresentativeCatalogProductAssetSource | null;
   context: EventStoreContext;
   executeCommands?: boolean;
@@ -190,6 +193,8 @@ export async function refreshCatalogItemFromObservation(input: {
   providerProfileVersion: CatalogProviderIntegrationProfileVersionRecord;
   catalogMapping: CatalogProviderPromotionResolvedCatalogMapping;
   observedAt: string;
+  /** What the provider sent, which says whether it names the picture itself. */
+  sourcePayload?: unknown;
   productAssetSource?: RepresentativeCatalogProductAssetSource | null;
   context: EventStoreContext;
   executeCommands?: boolean;
@@ -561,8 +566,17 @@ export class CatalogAssetStorageError extends Error {
   }
 }
 
-/** `refused` when the record names a picture that Catalog does not ask for, which is not the same as naming none. */
-type PromotionPicture = Readonly<{ productAssetSet: ProductAssetSet | null; refused: boolean }>;
+/** Whether a picture's host answered without one, which asking again would not change. */
+function isMissingPicture(error: unknown): boolean {
+  const cause = error instanceof CatalogAssetStorageError && error.cause instanceof Error ? error.cause.cause : null;
+  return cause instanceof BoundedHttpObjectError && (cause.code === "not-found" || cause.code === "response-invalid");
+}
+
+/**
+ * `refused` when the record names a picture that Catalog does not ask for, which is not the same as naming none.
+ * `missing` when Catalog worked the address out and there is no picture.
+ */
+type PromotionPicture = Readonly<{ productAssetSet: ProductAssetSet | null; refused: boolean; missing?: true }>;
 
 export async function normalizePromotionProductAssetSet(
   input: Parameters<typeof storePromotionProductAssetSet>[0],
@@ -570,10 +584,16 @@ export async function normalizePromotionProductAssetSet(
   return (await preparePromotionPicture(input)).productAssetSet;
 }
 
-/** A picture whose address is not known is left out, and the promotion goes on. Any other failure stands. */
+/**
+ * A picture whose address is not known is left out, and the promotion goes on. So is one TCGdex does not have at an
+ * address its record does not name. Any other failure stands.
+ */
 async function preparePromotionPicture(
-  input: Parameters<typeof storePromotionProductAssetSet>[0],
+  input: Parameters<typeof storePromotionProductAssetSet>[0] & Readonly<{ sourcePayload?: unknown }>,
 ): Promise<PromotionPicture> {
+  const { normalized } = input;
+  const mayBeMissing =
+    normalized.kind === "pokemon-card" && isUnnamedTcgdexPicture(normalized.imageBaseUrl, input.sourcePayload);
   const picture = await withClassifiedPictureFailure(input, async (): Promise<PromotionPicture> => {
     try {
       const productAssetSet = await storePromotionProductAssetSet(input);
@@ -582,6 +602,9 @@ async function preparePromotionPicture(
       if (!(error instanceof PictureHostRefusedError)) throw error;
       return { productAssetSet: null, refused: true };
     }
+  }).catch((error: unknown): PromotionPicture => {
+    if (mayBeMissing && isMissingPicture(error)) return { productAssetSet: null, refused: false, missing: true };
+    throw error;
   });
   if (picture.refused) logPictureFailure(input, new PictureHostRefusedError());
   return picture;
@@ -604,11 +627,13 @@ function pictureToPlan(
   const planned =
     session &&
     boundPicture(session, mode, ({ sourceHash, sourcePolicy }) =>
-      made.refused
+      made.refused || made.missing
         ? sourcePolicy.sourceProviderKey === providerKey.toLowerCase()
         : sourceHash === made.productAssetSet?.sourceHash,
     );
   if (planned) return { productAssetSet: planned };
+  // The Item keeps what it shows, and a new one never shows an address that has no picture.
+  if (made.missing) return { productAssetSet: null, picturePlan: "kept" };
   if (!made.refused) return { productAssetSet: made.productAssetSet };
   const item = session?.evidence.items.get(session.targetId);
   if (mode === "create") {
