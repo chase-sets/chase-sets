@@ -46,7 +46,7 @@ pub use poll_checkpoint_ready::{
     CheckpointReadyBinding, CheckpointReadyError, CheckpointReadyErrorCause, CheckpointReadyRow,
     CheckpointReadyTransaction, PollCheckpoint, record_poll_checkpoint_ready,
 };
-pub use projection_hot_lag::{WakeTimestampSource, attribute_projection_hot_lag};
+pub use projection_hot_lag::attribute_projection_hot_lag;
 pub use projection_wake_handoff::{
     ProjectionPollPresence, ProjectionWakeDemand, ProjectionWakeHandoffs, WakeAcquireAction,
     WakeHandoffRequest, WakePassDisposition,

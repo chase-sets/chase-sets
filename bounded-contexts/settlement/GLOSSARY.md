@@ -10,7 +10,7 @@ A **Payout Review Hold** is a Settlement-owned, account-scoped event stream reco
 
 A **Wallet** is the balance container for an account within the marketplace ledger.
 
-A **Spend Hold** reserves available Wallet balance for a Payment without moving money. Ordinary placement expires after 72 hours. **Expiry suspension** means the hold has no expiry and the expiry sweep cannot release it. `SetSpendHoldExpiry` restores expiry 72 hours after placement, only while the hold is active and has no expiry.
+A **Spend Hold** reserves available Wallet balance for a Payment without moving money. A payout and its fee never take what an active hold reserves; a refund, a lost dispute, postage and a correction can, because they record something that already happened. Ordinary placement expires after 72 hours. **Expiry suspension** means the hold has no expiry and the expiry sweep cannot release it. `SetSpendHoldExpiry` restores expiry 72 hours after placement, only while the hold is active and has no expiry.
 
 A **Retired Hold ID** is a Payment's spend hold ID that can no longer reserve balance. `RetireSpendHold` releases an active hold or records a zero-amount released marker when the ID has not been seen. The marker does not represent a placement. An ordinary release of an unknown ID does not retire it.
 
@@ -171,7 +171,7 @@ Notes:
 
 - A successful provider refund creates one linked, opposite-direction `platform-purchase` entry; a void request or non-successful refund status never moves Wallet funds.
 - Facts without an amount are typed skips. Facts whose currency differs from the Wallet currency are typed refusals recorded for operator review; Settlement never converts label postage.
-- The Settlement-owned, policy-versioned activation is one immutable database-authored worker-start record. Facts recorded before it remain historical; equality and later are eligible, so replay never chooses a boundary from a worker or deployment clock.
+- The Settlement-owned, policy-versioned activation is one immutable record with the database's own time, written by the release bootstrap or, where that has not run, by the first worker to start. Facts recorded before it remain historical; equality and later are eligible, so replay never chooses a boundary from a worker or deployment clock.
 
 ## Negative Balance
 
@@ -254,6 +254,7 @@ Notes:
 - A **Prepaid Lot** is the money of one captured Wallet Funding Payment. It is credited with the requested amount, not the card fee, exactly once.
 - A wallet spend (a Spend Hold, applied balance credit, a channel label charge, marketplace label postage) uses Prepaid Balance first, oldest lot first, then available balance. No other debit uses it.
 - **Spendable balance** is the one amount a purchase can use: unreserved Prepaid Balance plus available balance, less what Spend Holds reserve and less money owed, never below zero. For a Wallet without Prepaid Balance it is the available balance.
+- **Waiting money** is Prepaid Balance that cannot be spent yet, because Payments says its funding has a wait after capture. It is the account's money in every other way, and is left out of the spendable balance until its time.
 - A **Wallet Funding Ledger Entry** is a read-model row for a movement of Prepaid Balance alone: kind `wallet-funding`, `wallet-funding-refund`, `wallet-funding-refund-failure` or `wallet-funding-clawback`, with funds status `prepaid`.
 - A **Refund Reservation** sets an exact amount of one lot aside for one Wallet Funding Refund. It ends when the refund is known to be paid (one debit of that lot) or known not to have happened (released), never on a timer. A refund is known not to have happened when the processor made it and then failed or cancelled it before paying, or refused to make it and lists no refund for it. Prepaid money that covers money the account owes is not refundable.
 - A **Refund Failure Credit** returns to its lot, once, the amount of a committed Wallet Funding Refund that the processor then failed or cancelled. It needs the committed Refund Reservation and the same processor refund the commit named. The Wallet Funding Fee is not returned.

@@ -2358,6 +2358,17 @@ pub struct CheckoutSession {
     /// orders recorded before it was kept (`order_acknowledged_material_changes`).
     #[serde(default)]
     pub order_acknowledged_material_changes: Option<bool>,
+    /// The lines its orders do not hold, which stayed in the cart (`cart_line_ids_left_out`).
+    #[serde(default)]
+    pub cart_line_ids_left_out: Vec<String>,
+}
+
+impl CheckoutSession {
+    /// What stayed in the cart, by name.
+    pub fn left_out(&self) -> Vec<String> {
+        let left = |line: &&SessionLine| line.cart_line_id.as_ref().is_some_and(|id| self.cart_line_ids_left_out.contains(id));
+        self.lines.iter().filter(left).map(SessionLine::name).collect()
+    }
 }
 
 /// Stock held for a session's line: `active` until it is released or an order takes it.
@@ -2431,6 +2442,15 @@ pub struct SessionLine {
     /// A purchase intent's offer for the line (`offerPriceAmount`).
     #[serde(default)]
     pub offer_price_amount: Option<String>,
+}
+
+impl SessionLine {
+    /// Its title, set and condition in one line.
+    fn name(&self) -> String {
+        let more = [self.item_subtitle.as_deref(), self.product_summary.as_deref()];
+        let said = more.into_iter().flatten().filter(|part| !part.trim().is_empty());
+        std::iter::once(self.item_title.as_str()).chain(said).collect::<Vec<_>>().join(", ")
+    }
 }
 
 /// The fulfillment preview the session recorded (`CheckoutFulfillmentPreview`): what each seller
@@ -2588,6 +2608,20 @@ pub struct Wallet {
     /// already holds and less money owed. Settlement works it out; the pages never add balances up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spendable_balance_amount: Option<String>,
+    /// Added money that is the account's but cannot be spent yet. It is not in the spendable balance.
+    /// Empty says that none waits. Absent says nothing: the account has no added money, or the answer is
+    /// from before Settlement told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepaid_waiting: Option<Vec<WaitingFunds>>,
+}
+
+/// What of one card payment still waits, and when it can be spent; no time when nobody could tell.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct WaitingFunds {
+    pub funding_id: String,
+    pub amount: String,
+    #[serde(default)]
+    pub available_at: Option<String>,
 }
 
 impl Wallet {
@@ -4108,7 +4142,9 @@ pub struct SupplyItems {
 /// shown.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct TermsPreview {
-    pub account_type: String,
+    /// `None` with the rest of today's terms when today's sales fee is above the price and the
+    /// listing's own is not.
+    pub account_type: Option<String>,
     /// The quote a price write sends back, so it is the one the seller saw.
     pub fee_quote_fingerprint: Option<String>,
     pub agreement_id: Option<String>,
@@ -4117,6 +4153,19 @@ pub struct TermsPreview {
     pub seller_net_unit_amount: Option<String>,
     pub shipping_allowance_percentage_bps: Option<u32>,
     pub schedule_id: Option<String>,
+    /// What the units of the listing the preview names would pay, which is what saving the price gives.
+    /// The rest is for units put on sale today. Empty without a listing, when every unit of it has sold,
+    /// and from an API of an earlier release.
+    #[serde(default)]
+    pub listing_units: Vec<UnitsPreview>,
+}
+
+/// Units of a listing that pay the same at a price (`MarketplaceListingUnitsPreview`).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct UnitsPreview {
+    pub unit_count: u64,
+    pub marketplace_sales_fee_unit_amount: String,
+    pub seller_net_unit_amount: String,
 }
 
 /// Whether an inventory item's listing has the evidence the active policy requires to publish
@@ -4339,7 +4388,8 @@ pub trait ListingCreate {
     async fn supply_items(&self, item: Option<&str>) -> Result<Vec<SupplyItem>, ApiError>;
     /// Whether the seller has a supply location named `name` (the Listing stock).
     async fn has_location_named(&self, name: &str) -> Result<bool, ApiError>;
-    async fn preview_terms(&self, price: &str) -> Result<TermsPreview, ApiError>;
+    /// What a listing at `price` would pay; with `listing`, what that listing's own units would too.
+    async fn preview_terms(&self, price: &str, listing: Option<&str>) -> Result<TermsPreview, ApiError>;
     async fn evidence_readiness(&self, item: &str, price: &str) -> Result<EvidenceReadiness, ApiError>;
     async fn suggest(&self, words: &str) -> Result<Vec<Suggestion>, ApiError>;
     /// The sets of the catalog items `ids`, 1 to 50, and the sets `title` names.
@@ -4375,10 +4425,12 @@ impl ListingCreate for Caller<'_> {
         Ok(self.read::<Exists>(&path, MARKETPLACE).await?.exists)
     }
 
-    async fn preview_terms(&self, price: &str) -> Result<TermsPreview, ApiError> {
-        let req = self
-            .request(Method::POST, "/api/marketplace/account/listings/preview", MARKETPLACE)
-            .json(&serde_json::json!({ "priceAmount": price }));
+    async fn preview_terms(&self, price: &str, listing: Option<&str>) -> Result<TermsPreview, ApiError> {
+        let mut body = serde_json::json!({ "priceAmount": price });
+        if let Some(listing) = listing {
+            body["listingId"] = listing.into();
+        }
+        let req = self.request(Method::POST, "/api/marketplace/account/listings/preview", MARKETPLACE).json(&body);
         Ok(self.write(req).await?.0)
     }
 
@@ -9600,15 +9652,38 @@ const FUNDING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Whether the account can add money to its prepaid balance now, and how much
 /// (`WalletFundingAvailability`). An answer without `available` is no.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FundingAvailability {
     pub available: bool,
     /// Why not, as Payments' code.
     pub reason: Option<String>,
     pub minimum_amount: String,
-    /// The most one payment can add now, the account's own limit included.
+    /// The most one payment can add now, the account's own limits included.
     pub maximum_amount: String,
+    /// The most added money the account may hold, and how much more fits under it. The answer also has
+    /// them when a limit is why it is no.
+    pub maximum_balance_amount: Option<String>,
+    pub balance_remaining_amount: Option<String>,
+    /// The lower limits of an account that is still new.
+    pub new_account: Option<NewAccountLimits>,
+    pub spend_wait_hours: SpendWaitHours,
+}
+
+/// `until` is missing when Identity has no record of when the account was created.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NewAccountLimits {
+    pub until: Option<String>,
+    pub maximum_amount: String,
+    pub rolling_thirty_day_maximum_amount: String,
+}
+
+/// How long money added now waits before it can be spent, by how it is paid in.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SpendWaitHours {
+    pub card: u32,
 }
 
 /// Payments' quote for adding an amount by card, and the id its payment is started under.
@@ -9681,6 +9756,16 @@ pub struct PrepaidLot {
     /// What a refund of it could ask for now.
     pub refundable_amount: String,
     pub refunds: Vec<PrepaidRefund>,
+}
+
+/// The same payment read alone, for whether all of it is still there and set aside by nothing.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct AddedLot {
+    #[serde(default)]
+    pub requested_amount: String,
+    /// What no purchase, refund or dispute has taken or set aside.
+    #[serde(default)]
+    pub unreserved_amount: String,
 }
 
 /// Money set aside for a refund, as Settlement holds it.
@@ -9779,7 +9864,7 @@ pub trait FundingCalls {
     /// The payment as Payments last recorded it, the provider not asked.
     async fn funding(&self, id: &str) -> Result<Option<Funding>, ApiError>;
     /// Whether the payment's money is in the prepaid balance.
-    async fn funding_added(&self, id: &str) -> Result<bool, ApiError>;
+    async fn funding_added(&self, id: &str) -> Result<Option<AddedLot>, ApiError>;
     /// Every payment the prepaid balance holds, or `None` when they could not all be read at one
     /// version of the wallet. It is not read again by itself.
     async fn prepaid_lots(&self) -> Result<Option<PrepaidLots>, ApiError>;
@@ -9837,10 +9922,8 @@ impl FundingCalls for Caller<'_> {
         found(self.read(&format!("{WALLET_FUNDINGS}/{}", segment(id)), PAYMENTS).await)
     }
 
-    async fn funding_added(&self, id: &str) -> Result<bool, ApiError> {
-        let path = format!("{PREPAID_LOTS}/{}", segment(id));
-        let lot: Option<Accepted> = found(self.read(&path, SETTLEMENT).await)?;
-        Ok(lot.is_some())
+    async fn funding_added(&self, id: &str) -> Result<Option<AddedLot>, ApiError> {
+        found(self.read(&format!("{PREPAID_LOTS}/{}", segment(id)), SETTLEMENT).await)
     }
 
     async fn prepaid_lots(&self) -> Result<Option<PrepaidLots>, ApiError> {

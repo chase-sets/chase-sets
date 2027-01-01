@@ -10,6 +10,7 @@ use crate::{
     ownership::Ownership,
 };
 use chase_sets_api_mounts::Answer;
+use chase_sets_platform_control_api::health;
 use corten::http::{
     Body, Bytes, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Uri,
     header, uri,
@@ -49,11 +50,15 @@ const IN_TURN_TIMEOUT: Duration = Duration::from_secs(60);
 const TURN_LIMIT: Duration = Duration::from_secs(30);
 
 /// What Kubernetes asks of this process itself, and where Corten answers it. Corten's own paths are
-/// the TypeScript API's too, and callers mean that one, so they are relayed.
+/// the TypeScript API's too. Callers mean that one, so they are relayed unless there is none: where this
+/// host answers for the whole API (`platform-health`), it answers them, and `/health`, which is
+/// `/api/health` by another name.
 const OWN_HEALTH: [(&str, &str); 2] = [
     ("/native-host/live", "/health/live"),
     ("/native-host/ready", "/health/ready"),
 ];
+
+const HEALTH: &str = "/health";
 
 /// Headers about one connection rather than the message (RFC 9110, 7.6.1).
 const HOP_BY_HOP: [HeaderName; 8] = [
@@ -329,6 +334,15 @@ where
             *request.uri_mut() = Uri::from_static(check);
             return Box::pin(self.inner.call(request));
         }
+        if path.starts_with(HEALTH) && self.relay.0.ownership.has(health::NAME) {
+            if OWN_HEALTH.iter().any(|(_, own)| *own == path) {
+                return Box::pin(self.inner.call(request));
+            }
+            if path == HEALTH {
+                *request.uri_mut() = Uri::from_static("/api/health");
+            }
+        }
+        let path = request.uri().path();
         let (query, headers) = (request.uri().query(), request.headers());
         if let Some(owned) = (self.relay.0.ownership).route(request.method(), path, query, headers)
         {

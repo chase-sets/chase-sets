@@ -194,13 +194,15 @@ a context taken out takes its exceptions with it.
 2. `PLATFORM_API_NATIVE_CONTEXTS` and `PLATFORM_API_NATIVE_EXCEPT`: comma-separated. Empty by default.
 3. `HOSTS`: every name the API is called by, the internal service name too. Required with a context.
 4. `DATABASE_URL_<CONTEXT>`, or `DATABASE_URL`: for each enabled context, the contexts it reads,
-   and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). The mounts
+   and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). What only the changes
+   of a context read (`READ_BY_CHANGES`) is needed once one of them is native, so not where
+   `<context>:writes` leaves them all to the TypeScript API. The mounts
    `platform-control` and `platform-health`, which are no contexts, have `PLATFORM_CONTROL_DATABASE_URL`
    in its place, and so has a context that reads the platform's own database, `control`. The mounts
    `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's,
-   `policy-console`, which reads those of the ten contexts with policies, and
+   `policy-console`, which reads those of the ten contexts with policies,
    `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
-   Payments, are no contexts either, nor is
+   Payments, and `channel-connector`, which has those of Channels, Auth and Inventory, are no contexts either, nor is
    [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
    reads those of eight contexts. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
    `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
@@ -221,6 +223,9 @@ a context taken out takes its exceptions with it.
    `GET /api/marketplace/items/suggest` stays with the TypeScript API, which asks that service.
    `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` likewise: unless it is `false` or unset, the four routes that
    queue a review of many Source Observations or merge candidates stay with the TypeScript API.
+   `NATIVE_SCRYDEX_CREDENTIALS`: whether the TypeScript API has a key for Scrydex. With `catalog-providers` it decides
+   who tells how the connections to providers stand
+   ([when this host does](../../../bounded-contexts/catalog/support/authoring-support/catalog-providers-api/README.md#the-connections-to-providers)).
 8. `PLATFORM_CONTROL_DATABASE_URL`, `REALTIME_STREAM_LIMITER`, `REALTIME_MAX_ACTIVE_STREAMS`,
    `REALTIME_MAX_ACTIVE_STREAMS_PER_CONNECTION_KEY`, `REALTIME_STREAM_LEASE_TTL_MS` and
    `REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS`: the TypeScript API's settings of the same names. Without the
@@ -266,6 +271,8 @@ a context taken out takes its exceptions with it.
 14. `CHASE_SETS_MARKETPLACE_ORIGIN`, `UCP_OAUTH_*_TTL_MS` and `CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_*`: the TypeScript API's
     settings of the same names, for `agent-authorizations`. Its
     [README](../../../bounded-contexts/auth/support/ucp-support/agent-authorizations-api/README.md) lists them.
+    `channel-connector`, which pairs a seller's extension, reads the three of `UCP_OAUTH_*_TTL_MS` too:
+    [README](../../../bounded-contexts/channels/features/connections/api/channels-api/README.md#pairing-the-sellers-extension).
 15. The settings of the mount `notification-webhooks`, one of them a secret:
    [README](../../../bounded-contexts/notifications/features/notification-center/api/notifications-api/README.md#webhooks).
    It uses the database of `notifications`. Its log and error texts hold only the names of settings.
@@ -298,7 +305,9 @@ stream holds two. When told to stop it closes its port, and requests already acc
 
 `/native-host/live` and `/native-host/ready` are about this process only, and answer a caller that uses
 the pod's address. `/health` and `/api/health` with all below them are the TypeScript API's and are
-relayed.
+relayed, unless the mount `platform-health` is enabled. That is for a host without the TypeScript API behind it:
+it then says itself how it is, and is ready only once its databases have answered
+([How the API is](../../../bounded-contexts/platform-operations/features/projection-operations/api/platform-control-api/README.md#how-the-api-is)).
 
 ## What agents find
 
@@ -363,7 +372,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    itself, such as one because something else is still under way, a call needs a new key. After seven days, and where a
    call never came to an answer, they are told that and nothing is done again. For two minutes such a call counts as
    under way. The same key with other arguments is refused. A call that found no place gives its key back. A failure
-   here may have come after the change, so its caller is told that the outcome is unknown, and the key stays used.
+   here may have come after the change, so its caller is told that the outcome is unknown, and the key stays used. That a
+   provider failed is kept and told again like any other answer.
    An answer that is good only once, such as a link to a hosted page (`Tool::answers_once`), is not kept. A repetition
    runs the tool again, which makes the answer anew and changes nothing else.
 8. **Places** are counted in the platform's own database, with those of the TypeScript API and under the same names: one
@@ -374,7 +384,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    sent on, and one that found no connection is answered 503. A change is sent on only while nothing of it was sent
    to be stored. After that it is told and kept here that it failed, and asking again under its key tells what became
    of it. A host that is told to stop goes on counting and storing
-   until its last request has ended.
+   until its last request has ended. Of a provider that fails the caller is told only that it did
+   (`Stopped::Provider`), and the log has none of the provider's own words.
 10. **What stays there.** Every other tool, resource and method; what is not JSON or a batch; an id
    that is a list, an object or a number JavaScript may write another way; and every request of a page, because the
    rules for pages of others are not here: one with an `Origin` header, and a `POST` with `Sec-Fetch-Site`. A
@@ -456,9 +467,34 @@ rules for fetching one are held by `src/agent_commerce/profiles/tests.rs`, with 
 changes nothing and ends, with 1 when there is a problem. The bootstrap Job runs it. See
 [the native schema bootstrap](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only).
 
+## What every bootstrap makes sure of
+
+`chase-sets-platform-api seed` is no host either. It does these parts of the TypeScript bootstrap, in this order, and
+ends, with 1 when a step fails. Nothing runs it yet.
+
+1. It makes the policies that Commercial Terms (2), Settlement (3) and Public Presence (1) begin with, each where no event
+   of that policy is stored. What its pages show does not count: they can be behind. One that was taken out of force,
+   or was only drafted, stays out. It does not ask `PLATFORM_DATA_PROFILES`, by which the TypeScript bootstrap leaves the policies out of
+   some environments. Commercial Terms' three schedules of an earlier release stay as they are: the TypeScript
+   bootstrap takes them out of force.
+2. It makes the account, the user and the membership that `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_DISPLAY_NAME` and
+   `PLATFORM_ADMIN_ACCOUNT_NAME` describe, where they are missing. Without an address and a password there is nothing to
+   make; one without the other is a problem.
+3. It stores `PLATFORM_ADMIN_PASSWORD` for them, with each run.
+
+It needs the `DATABASE_URL_` of Identity, Auth, Marketplace, Commercial Terms, Settlement and Public Presence, and changes
+nothing when one is missing. A run that is cut off is finished by the next one. Its lines never tell what a setting says.
+What the Catalog begins with, its integration profiles and the profiles of product measures, is still made by the
+TypeScript bootstrap alone.
+`native-seed-parity.test.ts` compares it with TypeScript, each going on with what the other made.
+
 ## Before the TypeScript API goes
 
-Besides the routes that are left to it, this host needs the rest of `/mcp` first, as [above](#what-agents-find).
+Besides the routes that are left to it, this host needs first:
+
+1. The rest of `/mcp`, as [above](#what-agents-find).
+2. What the bootstrap makes sure of in the Catalog (`seedCatalogDatabase` under `catalog-integration-bootstrap`): its
+   integration profiles and the profiles of product measures. A new environment has none without it.
 
 ## Database access
 
@@ -552,6 +588,11 @@ to the other with the cursor it has. These differ:
 7. Its metrics are written, but for the three of its wakes and of the reads its streams share. Of its log lines,
    those of each batch and of topics that were put in order are not, and none names the caller's account.
 
+`/internal/realtime/status` says how many such streams this process holds, and of each context that keeps patches its
+topics and the number of its last patch, or null when that can't be read. It asks for no session, and the ingress lets
+nobody through to it. The TypeScript API's settings, which its own answer lists too, are left out. Who holds the
+streams tells of them: where one of them stays with the TypeScript API, so does this.
+
 ## What a caller sees
 
 For the routes this host owns:
@@ -568,6 +609,10 @@ For the routes this host owns:
    end of the file, which no client takes for the whole. A host that is told to stop gives it what is left
    of its 30 seconds. The TypeScript API makes a whole file first and then sends it.
 5. Events hold the ids of the request's trace only where `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+6. An agent is not told what is for its buyer's own browser only: a client secret of the payment provider, and where the
+   provider goes on with a payment. `native.rs` has it taken out of every JSON answer to a caller with a grant, and of
+   every one under `/mcp` and `/ucp`, whoever asks there. The fields stay, with `null`. The rules are in
+   [`agent_answers.rs`](../../../infrastructure/bounded-context-runtime/native-api-mounts/src/agent_answers.rs).
 
 For relayed requests: the status, headers and bytes are the TypeScript API's. If it does not
 answer, the caller gets 502 `upstream_unavailable`, and a write that was already sent may have

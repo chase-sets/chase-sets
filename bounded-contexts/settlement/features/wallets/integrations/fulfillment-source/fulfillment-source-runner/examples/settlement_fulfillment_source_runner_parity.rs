@@ -1,5 +1,5 @@
 //! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
-use chase_sets_projection_runner::postgres::append::commit_wakes;
+use chase_sets_projection_runner::postgres::{append::commit_wakes, contexts};
 use chase_sets_settlement_fulfillment_source_runner::postgres::*;
 use serde_json::Value;
 use std::io::{self, Read, Write};
@@ -61,6 +61,24 @@ async fn probe(data: Value) -> Option<String> {
             )?,
         })
     };
+    // The worker names the contexts that say when added money can be spent before the first pass.
+    let payments = endpoint(
+        &data,
+        "payments",
+        "settlement_fulfillment_source_payments",
+        "settlement_fulfillment_source_payments_reader",
+        &comment,
+    )?;
+    let identity = endpoint(
+        &data,
+        "identity",
+        "settlement_fulfillment_source_identity",
+        "settlement_fulfillment_source_identity_reader",
+        &comment,
+    )?;
+    if !contexts::keep([(PAYMENTS, payments), (IDENTITY, identity)]) {
+        return None;
+    }
     let owner = "settlement-fulfillment-source-native";
     if data.get("wakes").and_then(Value::as_bool) == Some(true)
         && !commit_wakes(vec!["settlement".into()])

@@ -4,7 +4,7 @@
 
 use crate::{
     CONTEXT, affordances, availability, changes, checkout, fees, fold, keeping, mode, orders,
-    payments, resumed, routes, setups,
+    payments, resumed, routes, setups, starts,
 };
 use chase_sets_api_mounts::{Access, Asked, Waits};
 use chase_sets_policy_documents::reads::Policy;
@@ -23,6 +23,7 @@ const INTENTS: &str = include_str!("../../webhook-intent-lookup.ts");
 const MISSED: &str = include_str!("../../missed-dispute-reports.ts");
 const JOBS: &str = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
 const ERRORS: &str = include_str!("../../webhook-errors.ts");
+const CONFIRMATION: &str = include_str!("../../setup-confirmation.ts");
 const EFFECTS: &str = include_str!("../../webhook-effects.ts");
 const RECOVERY: &str = include_str!("../../creation-recovery.ts");
 const DECLINES: &str = include_str!("../../card-decline-store.ts");
@@ -52,10 +53,13 @@ const FUNDING_AUTHORITY: &str =
     include_str!("../../../../../../settlement/features/wallets/api/prepaid-refund-authority.ts");
 const WALLET_RUNTIME: &str =
     include_str!("../../../../../../settlement/features/wallets/api/runtime.ts");
+const SPEND_WAIT: &str =
+    include_str!("../../../../../../settlement/features/wallets/api/prepaid-spend-wait.ts");
 const ADJUSTMENT_QUERIES: &str = include_str!(
     "../../../../../../settlement/features/wallets/read-model/wallet-adjustment-queries.ts"
 );
 const FUNDING_LIMITS: &str = include_str!("../../../../wallet-funding/api/limits-policy.ts");
+const FUNDING_HOLDINGS: &str = include_str!("../../../../wallet-funding/api/prepaid-holdings.ts");
 const FUNDING_ACCOUNTS: &str =
     include_str!("../../../../../../identity/features/accounts/api/wallet-funding-eligibility.ts");
 const PREPAID_SETTING: &str =
@@ -1015,7 +1019,7 @@ fn the_typescript_is_the_one_this_follows() {
             CREDIT,
             "async resolveBalanceCredit(input) {",
             "\n    },\n",
-            0xf844_022c_4453_36c3,
+            0x2ff9_68d5_5988_ad74,
         ),
         (
             WALLETS,
@@ -1165,7 +1169,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             ".post(\"/payment-methods/setup-sessions/:processorSetupReference/reconcile\"",
             "\n    })\n",
-            0x73d0_c7d7_136b_827d,
+            0x70bf_5b38_096b_8213,
         ),
         (
             ROUTES,
@@ -1291,19 +1295,43 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_RUNTIME,
             "  const currentLimits = async () =>",
             "\n  async function eligible(",
-            0x4cba_76a7_7a53_992a,
+            0x7d80_53d6_d4cc_abcf,
         ),
         (
             FUNDING_RUNTIME,
             "    async availability(accountId: AccountId)",
             "\n    },\n",
-            0x0326_051e_d7dc_93b0,
+            0xc500_6f57_4b3e_79e7,
         ),
         (
             FUNDING_QUERIES,
             "export async function walletFundingRemainingAmount(",
             "\n}\n",
             0xa7b1_e1dc_e0b2_905d,
+        ),
+        (
+            FUNDING_QUERIES,
+            "const RESERVATION_TIMEOUT ",
+            "export async function walletFundingRemainingAmount(",
+            0xf4cf_00ec_46a0_9e8d,
+        ),
+        (
+            FUNDING_QUERIES,
+            "export async function walletFundingBalanceRoom(",
+            "export async function walletFundingStartTimes(",
+            0xf668_8d16_6f3b_4171,
+        ),
+        (
+            FUNDING_QUERIES,
+            "export async function reserveWalletFundingCreation(",
+            "const RETURNED_MONEY_CHECK_DAYS ",
+            0xe00a_2ac3_83bb_79d1,
+        ),
+        (
+            SPEND_WAIT,
+            "export function createPrepaidHoldingsReader(",
+            "\n}\n",
+            0x0e36_fa8f_e81e_898c,
         ),
         (
             FUNDING_LIMITS,
@@ -1315,7 +1343,7 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_ACCOUNTS,
             "export function createIdentityWalletFundingEligibilityResolver(",
             "\n}\n",
-            0x928c_4514_4590_d970,
+            0x3b16_8fb6_8703_ddd1,
         ),
         (
             PREPAID_SETTING,
@@ -1351,13 +1379,13 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_RUNTIME,
             "  async function requireFundingOpen(",
             "\n  }\n",
-            0x3016_bce8_62b6_e0d5,
+            0x12ab_4de5_437e_cbaf,
         ),
         (
             FUNDING_RUNTIME,
             "  async function eligible(",
             "\n  }\n",
-            0x0ba0_87b0_d69e_8d80,
+            0xc782_a52a_289f_3051,
         ),
         (
             FUNDING_RUNTIME,
@@ -1447,7 +1475,19 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_RUNTIME,
             "    async create(",
             "\n    },\n",
-            0x934b_6cac_54ad_941e,
+            0x72b5_48c4_21ba_9c73,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "const CLAIM_SEND_LIMIT_MS ",
+            "\n",
+            0xee13_d77c_ac25_a43b,
+        ),
+        (
+            FUNDING_HOLDINGS,
+            "const BALANCE_DEADLINE_MS ",
+            "\n}\n",
+            0xa7d4_e289_a6fc_6565,
         ),
         (
             FUNDING_RUNTIME,
@@ -1543,6 +1583,12 @@ fn what_starts_a_payment_is_the_typescript_this_follows() {
         ),
         (
             ROUTES,
+            "function startRefusal(",
+            "\n}\n",
+            0x53e5_46aa_52f9_eb00,
+        ),
+        (
+            ROUTES,
             "function paymentRateLimitResponse(",
             "\n}\n",
             0x6e3c_f6a2_3114_ee52,
@@ -1569,7 +1615,7 @@ fn what_starts_a_payment_is_the_typescript_this_follows() {
             ROUTES,
             "\n      \"/payments\",\n",
             "\n    )\n",
-            0x869a_93cd_061f_7990,
+            0x3c4f_8f1d_dda3_9ef6,
         ),
         (
             ROUTES,
@@ -1938,6 +1984,17 @@ fn a_checkout_is_refused_in_the_same_words() {
     assert!(COMMON.contains(&format!("\"{}\"", checkout::NOT_DOLLARS)));
     let source = format!("const checkoutRecoverySource = \"{}\"", checkout::RECOVERY);
     assert_eq!(RUNTIME.matches(&source).count(), 1);
+}
+
+#[test]
+fn a_provider_s_failure_is_told_in_the_typescript_s_words() {
+    let confirmed = format!("  \"{}\";\n", setups::NOT_CONFIRMED);
+    assert!(CONFIRMATION.replace('\r', "").ends_with(&confirmed));
+    let started = format!(
+        "  \"payments.features.payments.api.route.payment.not.started\":\n    \"{}\",\n",
+        starts::NOT_STARTED
+    );
+    assert_eq!(WORDS.replace('\r', "").matches(&started).count(), 1);
 }
 
 const BASE: &str = "/api/marketplace";

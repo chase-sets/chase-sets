@@ -143,8 +143,12 @@ export type NormalizeLorcanaImageAssetInput = Readonly<{
   storageBaseKey: string;
   fetcher: typeof globalThis.fetch;
   assetStorage: CatalogAssetWriter;
+  findExisting: FindExistingPicture;
   imageProcessor?: CatalogImageProcessor;
 }>;
+
+/** The picture an Item has, or that its unfinished plan names, whose source has this hash. */
+export type FindExistingPicture = (sourceHash: string) => ProductAssetSet | null | Promise<ProductAssetSet | null>;
 
 /**
  * Fully decodes a retained source image without writing any derived assets.
@@ -382,20 +386,40 @@ export async function normalizeLorcanaImageAsset(
     throw new Error(`Lorcana image asset response must be an image for ${sourceUrl}.`);
   }
 
-  const sourceBody = await sharp(new Uint8Array(await response.arrayBuffer()))
-    .webp({ quality: 100 })
-    .toBuffer();
-  return normalizeProductAssetSet({
-    sourceBody: new Uint8Array(sourceBody),
-    shape: input.shape,
-    sourceContentType: "image/webp",
-    sourceProviderKey: evidence.providerKey,
-    sourceUrl,
-    storageBaseKey: input.storageBaseKey,
-    generatedAt: input.observedAt,
-    assetStorage: input.assetStorage,
-    imageProcessor: input.imageProcessor,
-  });
+  const { existing, sourceBody } = await encodeUnknownPicture(
+    new Uint8Array(await response.arrayBuffer()),
+    input.findExisting,
+  );
+  return (
+    existing ??
+    normalizeProductAssetSet({
+      sourceBody,
+      shape: input.shape,
+      sourceContentType: "image/webp",
+      sourceProviderKey: evidence.providerKey,
+      sourceUrl,
+      storageBaseKey: input.storageBaseKey,
+      generatedAt: input.observedAt,
+      assetStorage: input.assetStorage,
+      imageProcessor: input.imageProcessor,
+    })
+  );
+}
+
+/**
+ * Encodes a picture as it is stored, unless it is known already. A later release stores the file as it was
+ * received, so a known source has either hash. Without the first one, going back to this release would take
+ * those pictures for new ones.
+ */
+async function encodeUnknownPicture(
+  received: Uint8Array,
+  findExisting: FindExistingPicture,
+): Promise<Readonly<{ existing: ProductAssetSet; sourceBody?: never } | { existing: null; sourceBody: Uint8Array }>> {
+  const asReceived = await findExisting(hashBytes(received));
+  if (asReceived) return { existing: asReceived };
+  const sourceBody = new Uint8Array(await sharp(received).webp({ quality: 100 }).toBuffer());
+  const encoded = await findExisting(hashBytes(sourceBody));
+  return encoded ? { existing: encoded } : { existing: null, sourceBody };
 }
 
 export function extractApprovedOnePieceImageEvidence(input: {
@@ -497,7 +521,7 @@ export async function normalizePromotionImageAsset(input: {
   storageBaseKey: string;
   fetcher: typeof globalThis.fetch;
   assetStorage: CatalogAssetWriter;
-  findExisting: (sourceHash: string) => ProductAssetSet | null | Promise<ProductAssetSet | null>;
+  findExisting: FindExistingPicture;
 }): Promise<ProductAssetSet> {
   if (!isKnownPictureUrl(normalizeProviderKey(input.providerKey), input.sourceUrl)) throw new PictureHostRefusedError();
   // This read refuses every redirect.
@@ -512,8 +536,7 @@ export async function normalizePromotionImageAsset(input: {
   if (!response.contentType.toLowerCase().startsWith("image/")) {
     throw new Error("Catalog promotion image response must be an image.");
   }
-  const sourceBody = await sharp(response.body).webp({ quality: 100 }).toBuffer();
-  const existing = await input.findExisting(hashBytes(sourceBody));
+  const { existing, sourceBody } = await encodeUnknownPicture(response.body, input.findExisting);
   return (
     existing ??
     normalizeProductAssetSet({

@@ -7471,6 +7471,11 @@ export const mcpToolCatalog = [
               type: "string",
               description: "Total refunded amount.",
             },
+            payment_page_url: {
+              type: "string",
+              description:
+                "Chase Sets page where the signed-in buyer completes the payment. Present while the payment waits for confirmation.",
+            },
           },
         },
         moneyTimeline: {
@@ -7533,7 +7538,10 @@ export const mcpToolCatalog = [
       dryRunSupported: false,
       notes: ["Return only account-scoped data that the actor can already view."],
     },
-    expectedUsage: ["Use before refund, support, or order readiness actions."],
+    expectedUsage: [
+      "Use before refund, support, or order readiness actions.",
+      "While the payment waits for confirmation, give the buyer payment_page_url. No payment provider address or client secret is returned.",
+    ],
   },
   {
     name: "payments.get-refund-status",
@@ -7731,42 +7739,6 @@ export const mcpToolCatalog = [
       "Use once, before in-chat checkout completion, when the account has no stored payment method.",
       "Return the hosted URL to the user for a one-time card-entry hop; then poll confirm-payment-method-setup.",
     ],
-  },
-  {
-    name: "platform-operations.get-seller-insight-summary",
-    title: "Get Seller Insight Summary",
-    description: "Read seller dashboard KPIs currently exposed by Platform Operations insights dashboards.",
-    availability: "available",
-    serviceId: "platform-operations",
-    risk: "read",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      required: ["accountId"],
-      properties: {
-        accountId: {
-          type: "string",
-          description: "Authenticated account scope.",
-        },
-      },
-    },
-    permissionBoundary: {
-      scope: "account",
-      requiredPermissions: ["accounts.view"],
-      requiredScopes: ["account:read"],
-      accountScoped: true,
-      auditPrincipal: "actor",
-    },
-    guardrails: {
-      confirmation: {
-        required: false,
-      },
-      idempotencyKey: "not-applicable",
-      idempotencyAuthority: "platform",
-      dryRunSupported: false,
-      notes: ["Return only account-scoped data that the actor can already view."],
-    },
-    expectedUsage: ["Use for non-mutating seller performance analysis."],
   },
   {
     name: "platform-operations.get-support-request",
@@ -8789,7 +8761,8 @@ export const mcpToolCatalog = [
   {
     name: "settlement.request-payout",
     title: "Request Payout",
-    description: "Request an account payout from available balance.",
+    description:
+      "Request an account payout from available balance. If the outcome is unknown, do not request another under a new key until the first outcome is confirmed. Look at the account's payouts with settlement.list-payouts. That list can lag, so a payout that is missing from it may still exist.",
     availability: "available",
     serviceId: "settlement",
     risk: "sensitive",

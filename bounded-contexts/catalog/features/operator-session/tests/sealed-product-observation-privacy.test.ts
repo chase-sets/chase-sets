@@ -21,6 +21,7 @@ it("keeps hostile headers and raw exceptions out of recorder inputs, responses a
   const client: PgPoolClient = {
     async query<Row>(sql: string, values?: readonly unknown[]) {
       queries.push({ sql, values });
+      if (sql.startsWith("SELECT id FROM catalog_operator_session_grants")) return { rows: [{ id: "grant_1" } as Row] };
       if (sql.includes("SELECT id, creator_user_id"))
         return {
           rows: [

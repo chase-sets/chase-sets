@@ -178,6 +178,37 @@ API has it. One that is missing is told as one that nobody set.
 
 An environment lists `catalog-providers` only once its APIs and workers all run a release with point 6.
 
+## The connections to providers
+
+`GET /api/platform/provider-connections` tells operators of every connection the platform has. Its route is in
+[the reads over several contexts](../../../../platform-operations/features/projection-operations/api/platform-control-api/README.md),
+and `connections.rs` has the Catalog's part of it, from the same readiness document and the same check of the
+account. So the key stays with this mount, and both pages of one process
+share one check.
+
+That part can also be told where there is no key for Scrydex at all. `NATIVE_SCRYDEX_CREDENTIALS` says whether the
+TypeScript API has one, and holds no key itself:
+
+| `NATIVE_SCRYDEX_CREDENTIALS` | This host has a key and a team | The connections |
+| --- | --- | --- |
+| unset or `present` | yes, and the four points above hold | native, and Scrydex is asked |
+| `missing` | no | native in every environment; the key is `missing` and nobody is asked. Points 3 and 4 have to hold |
+| anything else | | the TypeScript API answers |
+
+1. `present` without a key leaves them to the TypeScript API: whether a key is good is only known to who asks with it.
+   This host never tells a key as `configured` that it does not have, or that Scrydex refused at the last check.
+   Only the last one counts, as in the TypeScript API: where it failed for another reason than the key, such as a
+   server that is down, a key that is set is `configured`. What is told is about the key of this host, which has to be
+   the one the TypeScript API has.
+2. `missing` with a key contradicts itself, and leaves them to the TypeScript API too. One of key and team without
+   the other is no key.
+3. Without `NATIVE_SCRYDEX_CREDENTIALS` a missing key is no answer, since the TypeScript API may have one.
+4. `missing` changes nothing for the routes above, which need the key. It has to be taken back when the TypeScript API
+   is given one. Until then that key is told as missing.
+
+An environment that names both `platform-control` and `catalog-providers` turns this route on, and naming only one of
+the two does not.
+
 ## Database access
 
 In the Catalog's database:
@@ -247,4 +278,5 @@ These answers differ from those of the TypeScript API:
 `cargo test` runs the rules, the requests to a stand-in, and pins on the TypeScript that this follows.
 `deployables/platform-api/__tests__/native-catalog-providers-parity.test.ts` sends the same requests to the
 TypeScript API and to the native host, which both ask the stand-in of `native-parity/scrydex.ts`, and compares the
-answers, what was asked and what was kept.
+answers, what was asked and what was kept. `native-provider-connections-parity.test.ts` beside it does the same for the
+connections to providers.

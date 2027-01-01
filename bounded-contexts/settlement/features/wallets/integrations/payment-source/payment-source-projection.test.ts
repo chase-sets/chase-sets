@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildTransportEvent, createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { PgQueryable, PgQueryResult } from "@chase-sets/event-core-postgres";
 import { createWalletRuntime } from "../../api/runtime";
+import { noPrepaidSpendWait } from "../../tests/prepaid-spend-wait.test-data";
 import { buildSettlementPaymentInputProjectionHandlers } from "./payment-source-projection";
 
 function createDb() {
@@ -1034,6 +1035,7 @@ describe("settlement payment source projection", () => {
         db,
         checkpointStore: {} as never,
         prepaidBalanceEnabled: () => true,
+        prepaidSpendWait: noPrepaidSpendWait,
       });
       const handlers = buildSettlementPaymentInputProjectionHandlers(db, wallets);
       const buyer = "acc_buyer" as never;
