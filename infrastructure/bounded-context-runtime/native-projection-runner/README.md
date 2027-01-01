@@ -38,6 +38,15 @@ If a run asks for several, the last in the order of `Completion` holds.
 Under `run_steps_to_end_fenced` a run that was not completed is due again within a
 minute, not after the job's interval. Use it for a list that one pass may not finish.
 
+## What a host can count
+
+A host that calls `signals::watch` is told what its metrics count: each read of an event store and
+each append to one, as `chase_sets_event_store_operations_total` and
+`chase_sets_event_store_operation_duration_ms` with the labels `operation` and `status`, and what a lane
+counts of its jobs. Each page that a stream or a replay is read in counts once. What
+`target_stream_then` reads together with a stream is in the stream's time. An append whose transaction
+is rolled back later has counted as `ok`, as in the TypeScript event store.
+
 ## When an event waits for another projection
 
 A handler that finds that another projection has not applied its event yet returns
