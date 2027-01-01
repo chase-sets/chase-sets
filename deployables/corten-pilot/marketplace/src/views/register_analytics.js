@@ -89,12 +89,13 @@ export function choose(event, method) {
 
 /**
  * A form of the page sent. One a handler stopped is not: the passkey step stops its first press
- * to create the credential, and counts when it sends the form with it.
+ * to create the credential, and counts when it sends the form with it. Nor is one a named button
+ * sent: Google or Facebook, which goes on to the provider as its link does.
  * @param {SubmitEvent} event
  * @param {string} method
  */
 export function completed(event, method) {
-  if (event.defaultPrevented) return;
+  if (event.defaultPrevented || event.submitter?.getAttribute("name")) return;
   sent = true;
   track({ method, stage: "completed" });
 }
