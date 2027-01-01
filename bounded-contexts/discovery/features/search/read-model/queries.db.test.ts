@@ -2153,6 +2153,7 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
     const plan = async () =>
       withPgTransaction(filterPool, async (db) => {
         await db.query("SET LOCAL enable_seqscan = off");
+        await db.query("SET LOCAL enable_bitmapscan = off");
         const { rows } = await db.query<{ "QUERY PLAN": string }>(`EXPLAIN ${searchEmbeddingWaitingSql}`, [MODEL]);
         return rows.map((row) => row["QUERY PLAN"]).join("\n");
       });
