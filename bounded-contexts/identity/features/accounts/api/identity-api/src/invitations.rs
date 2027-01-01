@@ -24,7 +24,8 @@ pub const NO_SUCH_ACCOUNT: &str =
     "Account not found. Select an existing account before creating an invitation.";
 pub const NO_SUCH_END: &str =
     "Invitation expiry must be a date and time, such as 2026-12-31T00:00:00Z.";
-const DECLINED: &str = "identity.invitation.declined";
+pub const OVER: &str = "Only pending invitations can change.";
+pub const DECLINED: &str = "identity.invitation.declined";
 
 pub const INVITATIONS: List = List {
     columns: "invitations.invitation_id, invitations.account_id, accounts.display_name AS account_display_name, \
@@ -77,7 +78,7 @@ pub async fn one(
 }
 
 /// `getInvitationForRead`
-async fn read(db: &Pool, invitation: &str) -> Result<Option<Row>, Failed> {
+pub async fn read(db: &Pool, invitation: &str) -> Result<Option<Row>, Failed> {
     let sql = INVITATIONS.one("invitations.invitation_id");
     let row = rows::all(db, &sql, &[Bind::Text(invitation)]).await?.pop();
     Ok(merged(history::invitation(db, invitation).await?, row))
@@ -101,20 +102,33 @@ pub async fn create(
     if accounts::read(commands.db, of).await?.is_none() {
         return Err(crate::found(None, NO_SUCH_ACCOUNT).into());
     }
-    let done = commands.carry_out(invitation, |it: &Invitation| {
+    let email = || text(body, "email");
+    invite(commands, invitation, of, role, email, until).await
+}
+
+/// `CreateInvitation`, once it is known that its account is there and that whoever asks may give the role.
+pub async fn invite<'a>(
+    commands: &Commands<'_>,
+    id: &str,
+    account: &str,
+    role: &str,
+    email: impl FnOnce() -> Result<&'a str, Ended>,
+    until: &str,
+) -> Result<Answer, Ended> {
+    let done = commands.carry_out(id, |it: &Invitation| {
         if it.account.is_some() {
             return Err(refused("Invitation has already been created."));
         }
         let created = json!({
-            "invitationId": invitation,
-            "accountId": of,
-            "email": user_commands::email(text(body, "email")?),
+            "invitationId": id,
+            "accountId": account,
+            "email": user_commands::email(email()?),
             "roleKey": role,
             "expiresAt": until,
         });
         Ok(Some(event(INVITED, created)))
     });
-    let told = done.await?.told(invitation);
+    let told = done.await?.told(id);
     Ok(Answer::new(StatusCode::CREATED, told))
 }
 
@@ -176,7 +190,7 @@ async fn is_managed(
 }
 
 /// What becomes of one that waits: `requirePendingInvitation`. Whether its time is over is not looked at.
-async fn settle(
+pub async fn settle(
     commands: &Commands<'_>,
     id: &str,
     kind: &'static str,
@@ -187,7 +201,7 @@ async fn settle(
             return Err(refused("Invitation must be created first."));
         }
         if invitation.status != "pending" {
-            return Err(refused("Only pending invitations can change."));
+            return Err(refused(OVER));
         }
         Ok(Some(event(kind, payload)))
     });

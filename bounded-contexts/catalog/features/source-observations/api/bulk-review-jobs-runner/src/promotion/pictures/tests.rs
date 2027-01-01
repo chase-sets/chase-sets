@@ -31,6 +31,7 @@ fn item(sets: Value) -> Item {
         kind: crate::promotion::item::ASSETS_SET.into(),
         payload: json!({ "productAssetSets": sets }),
         corrects: None,
+        at: None,
     });
     Item::read(&history).unwrap()
 }

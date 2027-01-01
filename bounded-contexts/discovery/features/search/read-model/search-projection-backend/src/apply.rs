@@ -50,6 +50,11 @@ pub trait Transaction {
     /// Text timestamps use the incumbent driver's millisecond precision.
     /// Arrays are text[] binds; JSONB casts receive serialized text.
     fn query(&mut self, sql: &'static str, binds: &[Value]) -> Result<Reply, Self::Error>;
+    /// `query` for a write whose answer decides nothing, so the caller may send it with
+    /// the next statement that has one. Nothing may overtake it.
+    fn write(&mut self, sql: &'static str, binds: &[Value]) -> Result<(), Self::Error> {
+        self.query(sql, binds).map(drop)
+    }
     /// One bounded site per fan-out event. Persist in the same transaction
     /// under (checkpoint key, event id, site ordinal).
     fn load_cursor(&mut self) -> Result<Cursor, Self::Error>;
@@ -124,6 +129,11 @@ pub fn apply_in_run<T: Transaction>(
 impl<T: Transaction> Pass<'_, T> {
     fn query(&mut self, sql: &'static str, binds: &[Value]) -> Applied<T, Reply> {
         self.tx.query(sql, binds).map_err(Error::Port)
+    }
+
+    /// A write whose answer decides nothing.
+    fn send(&mut self, sql: &'static str, binds: &[Value]) -> Applied<T> {
+        self.tx.write(sql, binds).map_err(Error::Port)
     }
 
     fn rows<R: DeserializeOwned>(&mut self, sql: &'static str, key: Value) -> Applied<T, Vec<R>> {
