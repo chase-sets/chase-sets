@@ -276,7 +276,7 @@ export async function setting(bench: Bench) {
   });
   // A page that is behind is not written over.
   for (const policy of policies) {
-    const { policyKey: key } = policy;
+    const { policyKey: key, contextName } = policy;
     await compare.same(`${key} is changed twice, first`, 201, post(bench, key, { ...launch(policy), ...until }));
     for (const door of ["front", "back"] as const) {
       const name = `${key} is to change while its page is behind, ${door}`;
@@ -284,8 +284,9 @@ export async function setting(bench: Bench) {
       const { native } = await compare.same(name, 400, post(bench, key, last), { door });
       says(bench, name, native, changed);
     }
+    // What is refused after it was begun takes a position there, and here it may not.
+    await writesIn(contextName).align(bench);
   }
-  for (const context of contexts) await writesIn(context).align(bench);
   await seen(bench, contexts);
   await step("is out of force", (policy) => ({ ...launch(policy), status: "inactive", effectiveFrom: from }), {
     status: 201,
