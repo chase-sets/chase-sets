@@ -188,6 +188,10 @@ export function createSupplyDb(resolver: (params: readonly unknown[] | undefined
         return { rows: [claim], rowCount: 1 };
       }
 
+      if (sql.includes("UPDATE ordering_order_source_claims") && sql.includes("SET updated_at = clock_timestamp()")) {
+        return { rows: [], rowCount: sourceClaims.has(sourceClaimKey) ? 1 : 0 };
+      }
+
       if (sql.includes("UPDATE ordering_order_source_claims")) {
         const claim = sourceClaims.get(sourceClaimKey);
         if (!claim || claim.buyer_account_id !== String(params?.[2]) || claim.status !== "pending") {
