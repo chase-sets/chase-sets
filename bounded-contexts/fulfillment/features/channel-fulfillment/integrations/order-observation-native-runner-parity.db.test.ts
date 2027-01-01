@@ -527,9 +527,13 @@ it.skipIf(!config)(
         appendFact(stream, ACCEPTED, { ...accepted, ...order(id), ...data }, eventContext);
       const report = (id: string, status: string, data: object = {}, stream = id, eventContext?: EventStoreContext) =>
         appendFact(stream, STATUS_CHANGED, { ...order(id), status, ...data }, eventContext);
-      const line = (productId: string, quantity: number, data: object = {}) => ({
+      // A Product's id as Catalog makes it: its item's id, "::" and the options it selects.
+      const option = { dimensionId: "dim_condition", optionId: "opt_nm" };
+      const productOf = (name: string) => `ci_${name}::${option.dimensionId}:${option.optionId}`;
+      const line = (name: string, quantity: number, data: object = {}) => ({
         ...accepted.lines[0]!,
-        productId,
+        catalogItemId: "ci_" + name,
+        productId: productOf(name),
         quantity,
         ...data,
       });
@@ -552,24 +556,24 @@ it.skipIf(!config)(
       };
       const noPolicy = () => ordering.query("DELETE FROM ordering_postage_policy_pages");
       // A product's item has one row: its measures without a product's own id and selected options, and each
-      // product with the place of its measure and its options. These ids have no "::", so each names its own item.
-      const measure = (productId: string, data: object | null) =>
+      // product with the place of its measure and its options.
+      const measure = (name: string, data: object | null) =>
         catalog.query("INSERT INTO catalog_item_product_measures VALUES ($1,$2::jsonb,$3::jsonb)", [
-          productId,
+          "ci_" + name,
           JSON.stringify([
             data && {
-              catalogItemId: "cat_1",
+              catalogItemId: "ci_" + name,
               unitLengthInches: 3.5,
               unitWidthInches: 2.5,
               unitHeightInches: 0.012,
               unitWeightOunces: 0.07,
               stackBehavior: "stackable",
               physicalFlags: ["bendable"],
-              measureVersion: "m-" + productId,
+              measureVersion: "m-" + name,
               ...data,
             },
           ]),
-          JSON.stringify({ [productId]: [0, []] }),
+          JSON.stringify({ [productOf(name)]: [0, [option]] }),
         ]);
       const location = (id: string, account: string, address: object | null) =>
         inventory.query("INSERT INTO inventory_storage_locations VALUES ($1,$2,'Shelf','A1',$3::jsonb)", [
@@ -647,7 +651,7 @@ it.skipIf(!config)(
         await measure("metal", { unitWeightOunces: 1.005, physicalFlags: ["metal", "bendable"] });
         await measure("json-null", null);
         // A row that a publication without products emptied: it has no product, so it reads as no row.
-        await catalog.query("INSERT INTO catalog_item_product_measures VALUES ('emptied','[]','{}')");
+        await catalog.query("INSERT INTO catalog_item_product_measures VALUES ('ci_emptied','[]','{}')");
         await location("loc_1", accepted.accountId, { ...accepted.shipTo, line1: "9 Shelf Ave" });
         await location("loc_2", "acc_other", accepted.shipTo);
         await location("loc_3", accepted.accountId, { ...accepted.shipTo, line2: "Rear", nested: { at: 1e21 } });
