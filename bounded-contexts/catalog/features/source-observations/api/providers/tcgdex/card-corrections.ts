@@ -123,6 +123,20 @@ const cardFactCorrections: ReadonlyMap<string, ReadonlyMap<string, CardFactCorre
   ],
 ]);
 
+/**
+ * Japanese sets that printed each card without a rarity symbol also as a mirror, which is a reverse foil.
+ * TCGdex marks none there. Sources: https://bulbapedia.bulbagarden.net/wiki/Tag_All_Stars_(TCG) and
+ * https://bulbapedia.bulbagarden.net/wiki/GX_Ultra_Shiny_(TCG), and the shop https://yuyu-tei.jp, which
+ * lists a mirror of exactly those cards.
+ */
+const japaneseMirrorSetIds: ReadonlySet<string> = new Set(["SM8b", "SM12a"]);
+
+/** TCGdex has the rarity and the finish of these two neighbours in `SM12a` the wrong way round. */
+const japaneseCardCorrections: ReadonlyMap<string, Readonly<{ rarity: string; finish: "normal" | "holo" }>> = new Map([
+  ["SM12a-11", { rarity: "Rare Holo", finish: "holo" }],
+  ["SM12a-12", { rarity: "None", finish: "normal" }],
+]);
+
 /** `setPrintedCount` is the printed count the set's own record states, for a card whose record leaves it out. */
 export function correctTcgdexCard<Card extends CorrectableCard>(
   card: Card,
@@ -130,16 +144,33 @@ export function correctTcgdexCard<Card extends CorrectableCard>(
   languageCode: string,
   setPrintedCount?: number,
 ): Card {
+  const language = languageCode.toLowerCase();
   const corrected = {
     ...card,
-    ...(languageCode.toLowerCase() === "en" ? cardFactCorrections.get(setId)?.get(String(card.localId ?? "")) : {}),
+    ...(language === "en" ? cardFactCorrections.get(setId)?.get(String(card.localId ?? "")) : {}),
+    ...(language === "ja" ? correctJapaneseCard(card, setId) : {}),
   } as Card;
   const printed = correctPrintings(corrected, setId, languageCode, setPrintedCount);
   if (blackStarPromoSetIds.has(setId)) return { ...printed, rarity: "Promo" };
   if (printed.rarity !== "None") return printed;
-  if (isPrintedWithoutRarityMark(card, setId)) return { ...printed, rarity: noRarityMark };
+  if (isPrintedWithoutRarityMark(card, setId)) {
+    const isMirrored = language === "ja" && japaneseMirrorSetIds.has(setId);
+    const variants = isMirrored ? { variants: { ...printed.variants, reverse: true } } : {};
+    return { ...printed, ...variants, rarity: noRarityMark };
+  }
   const { rarity: _unknown, ...unrated } = printed;
   return unrated as Card;
+}
+
+function correctJapaneseCard(card: CorrectableCard, setId: string): Partial<CorrectableCard> {
+  const correction = japaneseCardCorrections.get(`${setId}-${cardNumber(card)}`);
+  if (!correction) return {};
+  const { rarity, finish } = correction;
+  return {
+    rarity,
+    variants: { ...card.variants, normal: finish === "normal", holo: finish === "holo" },
+    variants_detailed: card.variants_detailed?.map((detail) => ({ ...detail, type: finish })),
+  };
 }
 
 /**
