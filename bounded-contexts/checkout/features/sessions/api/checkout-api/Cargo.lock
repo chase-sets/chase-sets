@@ -253,6 +253,7 @@ dependencies = [
  "chase-sets-fulfillment-postage-operation-runner",
  "chase-sets-fulfillment-return-label-runner",
  "chase-sets-object-storage",
+ "chase-sets-payments-account-limits",
  "chase-sets-projection-runner",
  "flate2",
  "futures-util",
@@ -790,6 +791,7 @@ dependencies = [
 name = "chase-sets-payments-account-limits"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-event-store",
  "chase-sets-projection-runner",
  "serde_json",
 ]
@@ -918,6 +920,7 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
  "chase-sets-identity-api",
+ "chase-sets-payments-account-limits",
  "chase-sets-payments-api",
  "chase-sets-platform-runtime",
  "chase-sets-policy-documents",
