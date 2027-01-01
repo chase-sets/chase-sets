@@ -133,8 +133,8 @@ Catalog's `createPostgresPromotionTargetExclusion` composes the shared port for
 Source Observation promote/reapply and scope candidate application. Callers
 supply explicit member/reference keys, candidate target ids, target selection,
 and their policy-appropriate canonical profile validation. Candidate application
-still owns its eligibility, degraded-display and authority preflight; acquiring
-a binding never certifies application completion.
+still owns its eligibility, degraded-display and authority preflight. Acquiring
+a target writes nothing.
 
 Discovery follows complete retained source and item histories to a fixed point,
 using canonical level/provider/key pairs and keyset pages of at most 500. It
@@ -144,13 +144,19 @@ Unknown histories, exceeded budgets and ambiguous owners visibly refuse rather
 than authoring another item. Reachable old-format bindings are retained and
 guarded, not rewritten; there is no global historical-binding scan.
 
-Each binding or item-command append owns one READ COMMITTED transaction. It
+Each key is bound once, in the append that writes the Item: when the Item is
+created, when a later promotion brings another key, or by the first repair that
+finds the key unbound. The bindings that create an Item also carry the plan's
+fingerprint and events. Promoting an unchanged record again writes no event.
+
+Each append owns one READ COMMITTED transaction. It
 takes the canonical profile relation's SHARE lock, validates profile identity,
 selection and retained inputs on that same client, and calls
 `appendToStreamsInTransaction` with sorted expected-version guards. Errors roll
 back the entire append, including notifications. Disjoint promotions may hold
-SHARE concurrently. Acquisition retries version conflicts at most twice, then
-returns `promotion-target-rediscovery-exhausted`; stale session writes refuse.
+SHARE concurrently. A stream that changed since the target was acquired, another
+card's binding of the same key included, refuses the append with a version
+conflict, and the next attempt plans from what the streams hold then.
 
 The material authority set is closed:
 
@@ -252,14 +258,14 @@ planner and the shared executor:
    the versions of that lookup are guarded; if it finds another Reference Record
    than the plan uses, the unit plans again.
 4. Write through the session, which folds the complete target stream. One append
-   holds the approval (ready candidates), `promotion-planned`, the plan on every
-   target key, the item events and `promotion-applied`, with one check of every
+   holds the approval (ready candidates), `promotion-planned`, the binding of every
+   key that is not bound yet, the item events and `promotion-applied`, with one check of every
    guarded stream. A moved guard or a crash leaves all of them or none, and the
    next attempt plans against what the target is then. Draft targets count as
    existing; read models never authorize writes.
 
-Key reservations, Reference Records and stored images are written before that
-append and can remain after an attempt that failed.
+Reference Records and stored images are written before that append and can
+remain after an attempt that failed.
 
 Recovery: a unit that finds its own application returns the same promoted
 result without writes; any later job skips applied candidates (0 promoted, 0

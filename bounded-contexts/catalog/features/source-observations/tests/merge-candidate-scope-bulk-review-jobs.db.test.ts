@@ -86,7 +86,7 @@ import { getSourceObservationDetail, listCatalogMergeCandidates } from "../read-
 import { furySliver, magicCandidate, magicObservation, registeredMagicProfile } from "./magic-provider-role-fixture";
 import { usePromotionPictures } from "./promotion-picture-fixture";
 import { useSeededCatalogDatabase } from "./seeded-catalog-database";
-import { stepwisePromotionSession } from "./stepwise-promotion-session";
+import { reserveKeys, stepwisePromotionSession } from "./stepwise-promotion-session";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -1413,7 +1413,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
               throw lostLease();
             },
           };
-          return stepwisePromotionSession(stopping, eventStore);
+          return stepwisePromotionSession(await reserveKeys(stopping, request.context), eventStore);
         }
         return {
           ...session,
@@ -1857,6 +1857,59 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
           plan: { membership: [{ observationId: "obs_moved_candidate", sourceRecordHash: reviewed }] },
         },
       );
+    });
+  });
+
+  describe("the events of a promotion", () => {
+    /** How often the work stored each type of event. */
+    async function eventsOf(work: () => Promise<unknown>): Promise<Readonly<Record<string, number>>> {
+      const last = await pool.query<{ position: string }>(
+        "SELECT coalesce(max(global_position), 0)::text AS position FROM event_store_events",
+      );
+      await work();
+      const stored = await pool.query<{ event_type: string; count: number }>(
+        `SELECT event_type, count(*)::integer AS count FROM event_store_events
+         WHERE global_position > $1 GROUP BY event_type`,
+        [last.rows[0]!.position],
+      );
+      return Object.fromEntries(stored.rows.map((row) => [row.event_type, row.count]));
+    }
+    const bound = "catalog.promotion-target.bound";
+
+    it("are none when a record is promoted again unchanged, and only its change afterwards", async () => {
+      const promote = async () => {
+        await services.sourceObservations.promoteObservation({ observationId: "obs_counted", context });
+        await drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
+      };
+      await record("obs_counted", "251");
+      // The record itself, its card at the provider and the product it names.
+      expect(await eventsOf(promote)).toMatchObject({ [bound]: 3, "catalog.catalog-item.created": 1 });
+      expect(await eventsOf(promote)).toEqual({});
+
+      await record("obs_counted", "251", {}, "Second Illustrator");
+      expect(await eventsOf(promote)).toEqual({
+        "catalog.catalog-item.field-value-set": 1,
+        "catalog.source-observation.promoted": 1,
+      });
+      expect(await eventsOf(promote)).toEqual({});
+    });
+
+    it("are none when a candidate is promoted again unchanged, and only its change afterwards", async () => {
+      const promote = async () => {
+        await submit();
+        await drainWorker(services.sourceObservations);
+      };
+      await arrange("create", "obs_counted_card", "252");
+      expect(await eventsOf(promote)).toMatchObject({
+        [bound]: 3,
+        "catalog.catalog-item.created": 1,
+        "catalog.merge-candidate.promotion-applied": 1,
+      });
+      expect(await eventsOf(promote)).toEqual({});
+
+      await record("obs_counted_card", "252", { releaseYear: 2024 }, "Second Illustrator");
+      expect(await eventsOf(promote)).toEqual({ "catalog.catalog-item.field-value-set": 1 });
+      expect(await eventsOf(promote)).toEqual({});
     });
   });
 

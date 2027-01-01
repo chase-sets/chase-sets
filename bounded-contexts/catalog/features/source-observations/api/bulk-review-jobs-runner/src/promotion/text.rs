@@ -109,7 +109,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-target-exclusion.ts",
-            0xf22f_3fb8_7363_5149
+            0xfdbe_46f9_111a_3a24
         ),
         whole!(
             "promotion/",
