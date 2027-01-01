@@ -901,6 +901,7 @@ it.skipIf(!config)(
           finish: keyof typeof printedIn,
           revision: string,
           rarity = "Common",
+          name = "Empoleon",
         ) => {
           const [variant, variants] = printedIn[finish];
           const products = [id, id + "-" + finish].map((key) => ({
@@ -909,11 +910,11 @@ it.skipIf(!config)(
           }));
           return pokemon(id, number, {
             ...{ variant: { ...variant, parallelSet: false, isPrimaryImage: true }, variants },
-            card: { ...tcgdexCard.card, localId: number, rarity },
+            card: { ...tcgdexCard.card, localId: number, rarity, name },
             mergeIdentity: { ...tcgdexCard.mergeIdentity, cardNumber: number, variant: variant.key },
             catalogHashMaterial: {
               ...tcgdexCard.catalogHashMaterial,
-              id: "sv01-" + number,
+              ...{ id: "sv01-" + number, name },
               variant: variant.key,
               revision,
             },
@@ -939,6 +940,44 @@ it.skipIf(!config)(
         await pictured("p-finished-again", await submit());
         for (const at of [0, 1]) await inFinish("obs_finish_" + at, `40${at}`, "standard", "back");
         await pictured("p-finished-back", await submit());
+        // TCGdex corrects the name of an applied card. Its Item goes by it while nobody gave it another one.
+        await scene("recalled");
+        const renamed = ["corrected", "corrected and foil", "titled by an operator", "the same"] as const;
+        const called = async (revision: string, name: string, finish: keyof typeof printedIn = "standard") => {
+          for (const [at, label] of renamed.entries())
+            await inFinish(
+              ...(["obs_renamed_" + at, `41${at}`, at === 1 ? finish : "standard", revision, "Common"] as const),
+              label === "the same" ? "Empoleon" : name,
+            );
+        };
+        for (const [at, label] of renamed.entries())
+          await matched(label, [await inFinish("obs_renamed_" + at, `41${at}`, "standard", "first")]);
+        await submit();
+        await drained(picturing, otherControl);
+        const renamedItem = (label: string) => "catalog.item-" + catalogMergeCandidateTargetId(idOf(label));
+        await services.items.commandHandler({
+          streamId: renamedItem("titled by an operator"),
+          command: { type: "ReviseCatalogItemMetadata", title: english("Empoleon Level X") },
+          context: others,
+        });
+        const renames = async (tag: string) => {
+          await pictured(tag, await submit());
+          for (const label of renamed) {
+            const titles = await all(
+              native,
+              `SELECT payload#>>'{title,values,en}' AS title FROM event_store_events WHERE stream_id=$1
+                AND event_type IN ('catalog.catalog-item.created','catalog.catalog-item.metadata-revised')
+                ORDER BY stream_version`,
+              [renamedItem(label)],
+            );
+            note(`${tag}-${label}`, titles.map(({ title }) => title).join(" > "));
+          }
+        };
+        await called("corrected", "Empoleon LV.X", "foil");
+        await renames("p-renamed");
+        await renames("p-renamed-again");
+        await called("back", "Empoleon", "foil");
+        await renames("p-renamed-back");
         // One that an operator gave the Item is not replaced, nor is another one asked for.
         await scene("operated");
         const supplied = scryfall("operated.png", { status: 404 });
@@ -1492,20 +1531,82 @@ it.skipIf(!config)(
           profileKey: ofCard.sourceProfileKey,
           profileVersion: ofCard.sourceProfileVersion,
         } as Identity;
-        const withdrawing = async (db: PgQueryable, side: typeof ofNative, begin: () => Promise<string>) => {
-          let answered = () => {};
-          gate = new Promise((resolve) => (answered = resolve));
-          const pass = begin();
-          await until("a picture that was asked for", async () => side.asks.length > 0);
-          await withdraw(ofScryfall, db);
-          answered();
-          return pass;
+        /** A pass of each lane, in which this happens to its copy before its picture comes. */
+        const overtaken = (act: (db: PgTransactionalPool) => Promise<unknown>) => {
+          const pass = async (db: PgTransactionalPool, side: typeof ofNative, begin: () => Promise<string>) => {
+            let answered = () => {};
+            gate = new Promise((resolve) => (answered = resolve));
+            const receipt = begin();
+            await until("a picture that was asked for", async () => side.asks.length > 0);
+            await act(db);
+            answered();
+            return receipt;
+          };
+          return {
+            meanwhile: () => pass(native, ofNative, () => probe({ pictures: studio })),
+            theirs: () => pass(inc, ofIncumbent, () => drained(picturing, otherControl)),
+          };
         };
-        await pictured("w-withdrawn", withdrawn, {
-          meanwhile: () => withdrawing(native, ofNative, () => probe({ pictures: studio })),
-          theirs: () => withdrawing(inc, ofIncumbent, () => drained(picturing, otherControl)),
-        });
+        await pictured(
+          "w-withdrawn",
+          withdrawn,
+          overtaken((db) => withdraw(ofScryfall, db)),
+        );
         await restore(ofScryfall);
+        // Before a card is applied, that refuses it, and a change of its Item ends the attempt. Neither keeps a plan.
+        const held = async (label: string, number: string, seed: number) =>
+          matched(label, [
+            await pokemon(
+              "obs_" + label,
+              number,
+              tcgdex("en/" + label, { ...webp, body: await drawn(seed, "webp"), held: () => gate }),
+            ),
+          ]);
+        const plans = async (db: PgQueryable, label: string) => {
+          const stream = catalogMergeCandidateStreamId(idOf(label));
+          const events = await all(db, "SELECT 1 FROM event_store_events WHERE stream_id=$1", [stream]);
+          return `${events.length} of its events`;
+        };
+        await scene("refused_late");
+        await held("refused_late", "384", 109);
+        await pictured(
+          "w-refused",
+          await submit(),
+          overtaken((db) => withdraw(profile, db)),
+        );
+        await restore(profile);
+        note("w-refused-keeps", await plans(native, "refused_late"), await plans(inc, "refused_late"));
+        for (const [at, [label, command]] of Object.entries<CatalogItemCommand>({
+          archived: { type: "ArchiveCatalogItem" },
+          reworded: { type: "ReviseCatalogItemMetadata", title: english("Theirs") },
+        }).entries()) {
+          await scene(label);
+          await held(label, `38${at + 5}`, 113 + at * 14);
+          const { catalogItemId } = await picturing.sourceObservations.promoteObservation({
+            observationId: "obs_" + label,
+            context: others,
+          });
+          const job = await submit();
+          const { meanwhile, theirs } = overtaken((db) =>
+            servicesOf(db).items.commandHandler({
+              streamId: "catalog.item-" + catalogItemId,
+              command,
+              context: others,
+            }),
+          );
+          await pictured("w-" + label, job, {
+            async meanwhile() {
+              note(`w-${label}-first`, await meanwhile(), await unitStates(native, job), await plans(native, label));
+              await lapse();
+              return worked(() => probe({ pictures: studio }));
+            },
+            async theirs() {
+              note(`w-${label}-incumbent`, await theirs(), await unitStates(inc, job), await plans(inc, label));
+              await lapse([inc]);
+              return drained(picturing, otherControl);
+            },
+          });
+        }
         console.info("w: a profile that is withdrawn meanwhile");
 
         // A card whose printed name nobody can read gets its English one once Scryfall's says so, unless somebody
@@ -2034,6 +2135,27 @@ const RECEIPTS: readonly string[] = [
   "p-finished-back=ran 7 7 2 0 | processed 7",
   "p-finished-back-says=both: skipped-not-eligible Catalog Merge Candidate application is already complete.; foil and rarer: promoted create; foil: promoted create; holder: skipped-not-eligible Catalog Merge Candidate application is already complete.; taken: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown and rarer: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "p-finished-back-kept=0 asked, 0 kept",
+  "p-renamed=ran 4 4 2 0 | processed 4",
+  "p-renamed-says=corrected and foil: promoted create; corrected: promoted create; the same: skipped-not-eligible Catalog Merge Candidate application is already complete.; titled by an operator: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "p-renamed-kept=0 asked, 0 kept",
+  "p-renamed-corrected=Empoleon > Empoleon LV.X",
+  "p-renamed-corrected and foil=Empoleon > Empoleon LV.X",
+  "p-renamed-titled by an operator=Empoleon > Empoleon Level X",
+  "p-renamed-the same=Empoleon",
+  "p-renamed-again=ran 4 4 0 0 | processed 4",
+  "p-renamed-again-says=corrected and foil: skipped-not-eligible Catalog Merge Candidate application is already complete.; corrected: skipped-not-eligible Catalog Merge Candidate application is already complete.; the same: skipped-not-eligible Catalog Merge Candidate application is already complete.; titled by an operator: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "p-renamed-again-kept=0 asked, 0 kept",
+  "p-renamed-again-corrected=Empoleon > Empoleon LV.X",
+  "p-renamed-again-corrected and foil=Empoleon > Empoleon LV.X",
+  "p-renamed-again-titled by an operator=Empoleon > Empoleon Level X",
+  "p-renamed-again-the same=Empoleon",
+  "p-renamed-back=ran 4 4 2 0 | processed 4",
+  "p-renamed-back-says=corrected and foil: promoted create; corrected: promoted create; the same: skipped-not-eligible Catalog Merge Candidate application is already complete.; titled by an operator: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "p-renamed-back-kept=0 asked, 0 kept",
+  "p-renamed-back-corrected=Empoleon > Empoleon LV.X > Empoleon",
+  "p-renamed-back-corrected and foil=Empoleon > Empoleon LV.X > Empoleon",
+  "p-renamed-back-titled by an operator=Empoleon > Empoleon Level X",
+  "p-renamed-back-the same=Empoleon",
   "p-operated=ran 2 2 0 0 | processed 2",
   "p-operated-says=operated magic: skipped-not-eligible Catalog Merge Candidate application is already complete.; operated: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "p-operated-kept=0 asked, 0 kept",
@@ -2134,6 +2256,20 @@ const RECEIPTS: readonly string[] = [
   "w-withdrawn=ran 1 1 0 0 | processed 1",
   "w-withdrawn-says=withdrawn: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "w-withdrawn-kept=1 asked, 7 kept",
+  "w-refused=ran 1 1 1 0 | processed 1",
+  "w-refused-says=refused_late: failed promotion-application-profile-revoked promotion-application-profile-revoked: tcgdex@2026.06.03",
+  "w-refused-kept=1 asked, 7 kept",
+  "w-refused-keeps=1 of its events | 1 of its events",
+  "w-archived-first=ran 1 0 0 1 | archived queued 1 | 1 of its events",
+  "w-archived-incumbent=processed 0 | archived queued 1 | 1 of its events",
+  "w-archived=ran 1 1 1 0 | processed 1",
+  "w-archived-says=archived: failed promotion-plan-blocked:inactive-target promotion-plan-blocked:inactive-target: cat_source_69b70447461b10be5eba4e722fe2969963ccf029951a722ea88a591699f11fb7",
+  "w-archived-kept=1 asked, 0 kept",
+  "w-reworded-first=ran 1 0 0 1 | reworded queued 1 | 1 of its events",
+  "w-reworded-incumbent=processed 0 | reworded queued 1 | 1 of its events",
+  "w-reworded=ran 1 1 1 0 | processed 1",
+  "w-reworded-says=reworded: promoted refresh",
+  "w-reworded-kept=2 asked, 0 kept",
   "x-names=ran 8 8 3 0 | processed 8",
   "x-names-says=english: skipped-not-eligible Catalog Merge Candidate application is already complete.; incomplete: promoted create; refielded: skipped-not-eligible Catalog Merge Candidate application is already complete.; renamed: promoted create; respelled: skipped-not-eligible Catalog Merge Candidate application is already complete.; retitled: skipped-not-eligible Catalog Merge Candidate application is already complete.; reviewed: skipped-not-eligible Catalog Merge Candidate application is already complete.; templated: promoted create",
   "x-names-kept=0 asked, 0 kept",

@@ -473,7 +473,17 @@ describe(
         privacyProductTruthBindings.flatMap(({ factId, gaps }) =>
           (gaps ?? []).map(({ sectionId }) => `${factId}: ${sectionId}`),
         ),
-      ).toEqual(["ebay-location-creation: recipients-and-disclosures", "ebay-order-shipping: connected-marketplaces"]);
+      ).toEqual([
+        "cookie-registration-consent: cookies-and-analytics",
+        "ebay-location-creation: recipients-and-disclosures",
+        "ebay-order-shipping: connected-marketplaces",
+      ]);
+
+      const signUpDisclosed = withSection("cookies-and-analytics", (text) => `${text} The terms you agreed to.`);
+      expectSoleViolation(
+        evaluate(signUpDisclosed),
+        /binding 'cookie-registration-consent' says section 'cookies-and-analytics' leaves out .* require the disclosure instead\./,
+      );
 
       const unasked = withPrivacySection("recipients-and-disclosures", (section) => ({
         ...section,

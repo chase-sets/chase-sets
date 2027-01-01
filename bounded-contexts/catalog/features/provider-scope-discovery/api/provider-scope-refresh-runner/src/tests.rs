@@ -659,6 +659,28 @@ fn a_mapping_is_proposed_until_it_is_reviewed_and_only_in_new_words() {
     assert_eq!(stands.propose(&first), None);
     let changed = candidate(Standing::Candidate, json!({ "a": 1, "b": 3 }));
     assert!(stands.propose(&changed).is_some());
+    // Another observation alone is no news, and is named with what is.
+    let observed = |hash: &str, label: &str| {
+        let observation = Observation {
+            hash: hash.into(),
+            ..alpha()
+        };
+        let evidence = json!({ "observationHash": hash, "label": label });
+        let standing = Standing::Candidate;
+        Candidate::new(
+            &target,
+            &observation,
+            "ref_lea",
+            json!({}),
+            standing,
+            evidence,
+        )
+    };
+    let seen = Mapping::after(kind, proposed(&observed("one", "Alpha"))).unwrap();
+    assert_eq!(seen.propose(&observed("two", "Alpha")), None);
+    let (_, renamed) = seen.propose(&observed("two", "Beta")).unwrap();
+    assert_eq!(renamed["provenance"]["sourceId"], "two");
+    assert_eq!(renamed["evidence"]["observationHash"], "two");
     let exact = candidate(Standing::AutoAccepted, json!({ "a": 1, "b": 2 }));
     assert!(stands.propose(&exact).is_some());
     // Someone found that there is no equivalent, and has yet to say so for good.
@@ -1415,7 +1437,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             ("the matches", 22916, 0xe4a9_4978_86bb_7285),
             ("proposed scope records", 9639, 0x223e_f262_d23f_60ad),
             ("a mapping", 8574, 0x5270_6b91_824b_aed5),
-            ("a mapping's decisions", 11755, 0x95bd_cd73_b935_1bdd),
+            ("a mapping's decisions", 12102, 0x0ac1_09ad_a9f3_b6ce),
             ("product domains", 4616, 0xf04c_3be8_5d50_82ca),
             ("a product domain's names", 388, 0x490d_0221_5560_7258),
             ("the stops", 5356, 0x0bef_a77b_1076_4b74),

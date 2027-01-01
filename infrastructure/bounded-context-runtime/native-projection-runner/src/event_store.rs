@@ -13,6 +13,7 @@ pub const PAYLOAD_LIMIT: usize = 64 * 1024;
 pub const LARGE_PAYLOAD_LIMIT: usize = 1024 * 1024;
 /// `LARGE_EVENT_TYPES`.
 const LARGE_EVENTS: &[&str] = &[
+    "catalog.catalog-item.product-measures-resolved",
     "checkout.session.started",
     "checkout.session.fulfillment-preview-recorded",
     "checkout.session.reservations-recorded",

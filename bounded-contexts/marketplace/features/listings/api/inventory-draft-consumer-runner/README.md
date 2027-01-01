@@ -28,6 +28,9 @@ version or a later one stays as it is, so no adjustment counts twice. The draft
 is made from the row, with the options in the row's order. A row of another
 product than the message's, or with other options, is a conflict.
 
+An item its own row made gets no draft once its seller has listed it, because a
+draft can come long after the item. That is `listing-rejected` too.
+
 A location that Inventory's own facts have reached keeps its name, code and
 address, because the message can be older. The draft ships from the location of
 the item's row, as Marketplace has it then.
@@ -40,9 +43,9 @@ draft without its number waits for its seller to set one.
 
 A message that is not the one the contract describes, or that names another
 authority, row or listing than its receipt or draft does, is an
-`inventory-draft-conflict` and is not to be delivered again. Marketplace's own
-refusals are `listing-rejected`, a missing ledger is `receipt-ledger-not-ready`,
-and everything else is `unexpected-failure`. All of these may be delivered again.
+`inventory-draft-conflict` and is not to be delivered again. A product without a
+shipping measure is `shipping-measure-pending`. Marketplace's own other refusals are
+`listing-rejected`, a missing ledger is `receipt-ledger-not-ready`, and everything else is `unexpected-failure`. All of these may be delivered again.
 
 The draft's id, its events' ids and the attempt in their metadata are the
 incumbent's, so either runtime finds what the other wrote.
