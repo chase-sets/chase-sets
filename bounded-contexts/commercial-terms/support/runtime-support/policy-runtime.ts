@@ -38,6 +38,7 @@ import {
   listPolicyRegistry,
 } from "@chase-sets/platform-policy/queries";
 import {
+  createFirstPolicyDocument,
   createPolicyDocumentOutOfForce,
   replacePolicyDocument,
   revisePolicyDocumentInForce,
@@ -259,6 +260,7 @@ export type CommercialTermsPolicyRuntime = Readonly<{
     params: Omit<CreatePolicyDocumentParams<Value>, "documentId">,
     context: EventStoreContext,
   ) => Promise<{ documentId: string; version: number }>;
+  createFirstPolicyDocument: PolicyRuntime["createFirstPolicyDocument"];
   replacePolicyDocument: PolicyRuntime["replacePolicyDocument"];
   revisePolicyDocument: <Value>(
     definition: PolicyDefinition<Value>,
@@ -508,6 +510,8 @@ export function createCommercialTermsPolicyRuntime(
       return { agreementId, version };
     },
     resolvePolicy: resolver.resolvePolicy,
+    createFirstPolicyDocument: (definition, params, context) =>
+      createFirstPolicyDocument(deps, definition, params, context),
     replacePolicyDocument: (definition, params, context) => replacePolicyDocument(deps, definition, params, context),
     getPolicyDocument: (documentId) => getPolicyDocument(deps.db, documentId),
     listPolicyDocumentHistory: (documentId) => listPolicyDocumentHistory(deps.db, documentId),
