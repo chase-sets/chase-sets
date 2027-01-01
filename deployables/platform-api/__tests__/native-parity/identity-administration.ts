@@ -347,6 +347,10 @@ const whole = {
   contentFingerprint: `sha256:${"5e".repeat(32)}`,
 } as const;
 
+const operator = {
+  tenantId: "tnt_identity",
+  audit: { performedByUserId: id("usr", 9), forAccountId: accounts.platform },
+} as unknown as EventStoreContext;
 /** Says of a text on both sides that it is in force, in a version that was published or in another. */
 export async function enforce({ databases }: Bench, one: Text, version = "v1") {
   // Neither host reads a history whose times have more than milliseconds.
@@ -365,11 +369,29 @@ export async function enforce({ databases }: Bench, one: Text, version = "v1") {
     await createPostgresEventStore({ pool }).appendToStream({
       streamId: streamOf(one),
       expectedVersion: after === 0 ? "no_stream" : after,
-      context: {
-        tenantId: "tnt_identity",
-        audit: { performedByUserId: id("usr", 9), forAccountId: accounts.platform },
-      } as unknown as EventStoreContext,
+      context: operator,
       events: events.map(([kind, payload]) => ({ eventType: `${facts}.${kind}`, payload })),
+    });
+  }
+}
+
+/** Says on both sides that a text that is in force is not any more. */
+export async function lift({ databases }: Bench, one: Text) {
+  const at = new Date(ago(day)).toISOString();
+  for (const side of sides) {
+    const pool = databases.on(side, "identity");
+    const { rows } = await pool.query<{ count: number; version: string }>(
+      `SELECT stream_version AS count, payload->'activation'->>'version' AS version FROM event_store_events
+        WHERE stream_id = $1 ORDER BY stream_version DESC LIMIT 1`,
+      [streamOf(one)],
+    );
+    const { count, version } = rows[0]!;
+    const deactivation = { deactivatedVersion: version, deactivatedAt: at, actorUserId: id("usr", 9) };
+    await createPostgresEventStore({ pool }).appendToStream({
+      streamId: streamOf(one),
+      expectedVersion: Number(count),
+      context: operator,
+      events: [{ eventType: `${facts}.deactivated`, payload: { policyKey: keyOf(one), deactivation } }],
     });
   }
 }
