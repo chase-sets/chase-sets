@@ -449,7 +449,8 @@ impl Work<'_> {
         }
     }
 
-    async fn lock(&mut self, scope: &str) -> Result<(), Stop> {
+    /// Keeps everybody else who names the same out until the transaction ends.
+    pub async fn lock(&mut self, scope: &str) -> Result<(), Stop> {
         self.write.session.query(LOCK, &[text(&scope)]).await?;
         Ok(())
     }

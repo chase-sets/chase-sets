@@ -77,6 +77,12 @@ desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README
 files have rows that only their seller can put right, and needs `SELECT` on `inventory_import_batches`,
 `inventory_import_batch_rows` and `inventory_import_connector_shadows`.
 
+`for_ebay.rs` answers no route either. The [eBay routes of a
+seller](../../../../../channels/features/ebay-connection/api/ebay-seller-api/README.md) ask it which graded cards are
+in stock, and add those a seller confirms from their listings at eBay. A listing always comes to the same item, which is
+made with the message for its draft listing or not at all, by the same rules as `POST /items`. Only one is added for an
+account at a time.
+
 ## What agents read
 
 At `/mcp`, `agents.rs` answers these tools and addresses with what the read of a route finds. The
@@ -496,8 +502,8 @@ For its changes it also needs:
 13. A change of stock needs a reason, which `return-restocked` is not: only a restock decision makes such
     a change. An item has 2,147,483,647 at most, and no more is taken away or sold at once. Anything else
     is 400 `validation_failed`. Events that were stored with a blank reason are still read.
-14. A change of stock that waited 5 seconds for another one is always 409 `conflict` here. Stock that a
-    checkout asks for is the exception: that is 500 in both.
+14. A change of stock that waited 5 seconds for another one is always 409 `conflict` here. What a
+    checkout asks for, stock, more time or letting go, is the exception: that is 500 in both.
 15. A choice of channels in a body that is no JSON is 400 here.
 16. A sale whose key was taken and never ended is 503 `offline_sale_unconfirmed` here. The TypeScript looks
     for its event first. No sale leaves such a key: it is taken and ended in one transaction.
@@ -512,10 +518,9 @@ For its changes it also needs:
 21. Where another change was first while listing stock was seen to, it is 409 `conflict` here and can be sent
     again, and what this API cannot do is 500. The TypeScript answers 400 `validation_failed` to both. A
     field that has no text is 400 "Request failed." here.
-22. Where a checkout asks for more time or lets stock go, and a database does not answer or an event cannot be
-    read, it is 500 here. The TypeScript answers 409. It also does so where a checkout asks for stock and the
-    stored history of the item or of a hold cannot be read. A checkout of more than 10,000 events is 500 as
-    well. What a checkout says of the cart it clears is not looked at here.
+22. Where a checkout asks for stock, for more time or lets stock go, and the stored history of the item or of a
+    hold cannot be read, it is 500 here. The TypeScript answers 409. A checkout of more than 10,000 events is
+    500 here as well. What a checkout says of the cart it clears is not looked at here.
 23. A hold nobody came back to whose events do not hold together is left as it is here, and the others are
     ended. The TypeScript ends it where it can, and refuses the checkout where it cannot. Which of
     a line's holds is asked for may be the 9,007,199,254,740,966th at most here.

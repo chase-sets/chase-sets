@@ -11,6 +11,8 @@ native-postgres = [
   "chase-sets-projection-runner/native-postgres",
   "studio",
 ]
+# Where another channel gets the photos of what a seller lists here.
+elsewhere = ["dep:chase-sets-marketplace-public-gallery"]
 # Making photos and keeping them, for whoever records them by other means than a job.
 studio = ["dep:chase-sets-object-storage", "dep:chase-sets-picture-maker", "dep:futures-util"]
 
@@ -19,6 +21,7 @@ studio = ["dep:chase-sets-object-storage", "dep:chase-sets-picture-maker", "dep:
 chase-sets-marketplace-inventory-supply-runner = { path = "../../integrations/supply/inventory-supply-runner" }
 # What a change does to a listing's photos.
 chase-sets-marketplace-listing-runner = { path = "../../read-model/listing-runner" }
+chase-sets-marketplace-public-gallery = { path = "../../domain/native-public-gallery", optional = true }
 chase-sets-object-storage = { path = "../../../../../../infrastructure/object-storage/native", optional = true }
 chase-sets-picture-maker = { path = "../../../../../../infrastructure/platform-runtime/native-picture-maker", optional = true }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
