@@ -176,7 +176,7 @@ fn the_typescript_is_the_one_this_follows() {
             function(MCP, "acquireMcpToolCallLease("),
             0x6d84_d09b_8000_8b7e,
         ),
-        (function(MCP, "callTool("), 0x267d_8eec_cfee_a4e4),
+        (function(MCP, "callTool("), 0xd543_6b67_707f_8042),
         (
             part(MCP, "const ANSWER_NOT_KEPT", ";\n"),
             0x8d80_9cf8_c19f_fe35,

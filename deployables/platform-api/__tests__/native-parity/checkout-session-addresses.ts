@@ -7,7 +7,7 @@ import { session } from "./checkout-reads";
 import { begin, kept as keptOfSessions } from "./checkout-session-changes";
 import { cancelled, fact, ordered } from "./checkout-sessions";
 import { strike } from "./collections-failures";
-import { Comparison } from "./compare";
+import { Comparison, isIn } from "./compare";
 import { sides } from "./databases";
 import { startTypeScriptApi } from "./hosts";
 import { committing, inserted } from "./identity-attempts";
@@ -274,7 +274,7 @@ export async function kept(bench: Bench) {
     ["what was exported", bench.hosts.exported()],
   ] as const)
     for (const part of ["Marlow", "Lantern", "62701"])
-      bench.compare.note(name, text.includes(part) ? `hold ${part} of an address` : null);
+      bench.compare.note(name, isIn(text, part) ? `hold ${part} of an address` : null);
   for (const side of sides) {
     const { strangers } = bench.carriers![side];
     bench.compare.note(`the carrier of ${side}`, strangers.length ? `was asked without its key: ${strangers}` : null);

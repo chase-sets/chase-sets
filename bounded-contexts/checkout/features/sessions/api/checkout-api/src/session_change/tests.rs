@@ -18,9 +18,13 @@ fn told(kind: &str, payload: Value) -> Stored {
 
 /// A session of this kind that has come this far.
 pub(crate) fn session(from: &str, more: &[(&str, Value)]) -> State {
+    session_with(from, json!([]), more)
+}
+
+pub(crate) fn session_with(from: &str, lines: Value, more: &[(&str, Value)]) -> State {
     let started = json!({
         "sessionId": "chk_1", "buyerAccountId": "acc_1", "sourceType": from, "shippingOption": "standard",
-        "lines": [], "createdAt": "T1",
+        "lines": lines, "createdAt": "T1",
     });
     let mut history = vec![told("started", started)];
     history.extend(more.iter().map(|(kind, data)| told(kind, data.clone())));

@@ -1,12 +1,13 @@
 # Checkout API
 
 What is in a cart, how it is changed, whether it can be bought and what it costs delivered, how a checkout
-begins, is changed and is cancelled, what goes into a Sell List and out of it, how a guest's becomes that
-of an account, what a Sell List comes to, and thirteen reads of what an account buys and sells, under `/api/marketplace`, for the
+begins, is changed, is confirmed and is cancelled, what goes into a Sell List and out of it, how a guest's
+becomes that of an account, what a Sell List comes to, and thirteen reads of what an account buys and sells,
+under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `checkout`. Both read and
 write the same tables, so requests may be split between them. EasyPost is asked about the address a checkout is sent
-to. Nothing here asks the payment provider.
+to. A confirmation has Payments' code start the payment, which asks Stripe.
 
 | Route | Handler |
 | --- | --- |
@@ -35,6 +36,7 @@ to. Nothing here asks the payment provider.
 | `POST /account/checkout-sessions/{sessionId}/authenticity-check-opt-in` | `session_change.rs` |
 | `POST /account/checkout-sessions/{sessionId}/optimization-goal` | `session_change.rs` |
 | `POST /account/checkout-sessions/{sessionId}/fulfillment-preview` | `session_preview.rs` |
+| `POST /account/checkout-sessions/{sessionId}/confirm` | `confirm.rs`, `confirm/` |
 | `POST /account/checkout-sessions/{sessionId}/cancel` | `session_cancel.rs` |
 | `GET /account/checkout-sessions/{sessionId}/payment-confirmation` | `payments.rs` |
 | `GET /account/checkout-payment-affordances` | `payments.rs` |
@@ -48,17 +50,19 @@ to. Nothing here asks the payment provider.
 | `GET /guest/command-attempts/{attemptId}` | `attempts.rs` |
 | `GET /support/checkout-references/{supportReference}` | `support.rs` |
 
-The two `POST` of `/cart/readiness` ask with a body and change nothing. The host relays the rest:
-the confirmation of a checkout, and where a checkout is sent if the host has no `EASYPOST_API_KEY`.
+The two `POST` of `/cart/readiness` ask with a body and change nothing. The host relays the rest. It relays where a
+checkout is sent and its confirmation too if it has no `EASYPOST_API_KEY`, and the confirmation if it has no Stripe
+account.
 
 ## Who may read what
 
 1. The routes under `/account` need a session. A guest, who has `guest-checkout.manage`, reads its cart,
    what its payment came to, what confirms it and its payment methods, and looks up only the command that
    opened its own Checkout Session. It changes no cart of an account, but for the lines it takes into the
-   cart of the account its own session is of. It is not told what a cart costs delivered. It begins and
+   cart of the account its own session is of. It is not told what a cart costs delivered. It begins, confirms and
    cancels a checkout of its own like anybody else, except one that makes an Offer, which needs an account.
-   An agent makes one only with `offers.manage`.
+   Before it confirms, it has given a name and an email address, which Auth knows. An agent makes or confirms
+   an Offer only with `offers.manage`. To pay takes `orders.manage`, or that a guest pays.
 2. Everything is of the session's account. Another account's payment or session is not found. An Offer
    is shown only beside a Listing of the account that can sell what it asks for.
 3. The routes under `/guest` are open to everyone. Whose list it is, is what the caller says in
@@ -242,10 +246,55 @@ Two more tools there change a checkout, in `agents/session_tools.rs`: `checkout.
 25. An offer counts as sold only once Marketplace shows that this confirmation accepted it. Where it was accepted in
     another way the line is `conflict`, and where nobody can say it is `ambiguous`.
 
+## What a confirmation does
+
+The steps come in this order, and each is stored before the next one begins, so that a confirmation that is sent
+again, to either host, goes on from there and does nothing twice.
+
+1. What cannot be paid for or offered is refused, and nothing is stored. What was ordered or paid with other
+   details is 409 `checkout_confirmation_changed`: the checkout keeps two hashes of what its buyer confirmed. A
+   checkout that has its payment or its Offer is told as it is.
+2. The shipping option, the authenticity check and the address that come with it are chosen as in rules 11 and 16.
+   Where the buyer saw another preview than there is now, it is 409 `fulfillment_preview_stale`, unless the
+   request says that the change was seen.
+3. An Offer goes to Marketplace, under a name that follows from the checkout. If Marketplace has that one already,
+   it is taken for this one. That ends it: nothing is held, ordered or paid.
+4. Stock is held at Inventory, one hold for all the units of a line, under an attempt that follows from the
+   checkout, the line and the hold before it. The holds are stored on the checkout even if one of them failed.
+   Several lines are asked for 50 at a time, each under its own attempt, and what Inventory did not get to is asked
+   for again. Where nobody knows what became of one, it is asked for once more, and if that is no help its attempt is
+   looked up. A single line's attempt is looked up at once.
+   Where somebody else has the stock it is 409 `checkout_reservation_unavailable`, with the lines. Holds that were
+   made for an earlier quote and that nobody heard of are asked for before the new quote takes its place.
+5. Ordering makes the orders from what the preview says and the holds. If an earlier confirmation already has holds,
+   Ordering is asked first which orders it made. The orders are stored on the checkout with a plan of what leaves the
+   carts: the copies of each line that Ordering says its orders hold. The others stay, and so does everything where
+   Ordering does not say. Then each line leaves the buyer's cart, those the buyer has claimed and the one the buyer
+   had before signing in, all in one append. The carts are read once for all lines, or for each line where they have
+   more than 1,000 together, and anew where they changed meanwhile. If that fails it is 400, and sending it again goes
+   on with the carts. A line that lost to other changes of the carts is tried under a new name then, and leaves them
+   once.
+6. If the orders were there already, Payments is asked first whether it has a payment for this checkout, which an
+   earlier confirmation may not have heard of. If it has, that one is stored on the checkout and told as confirmed,
+   and no other is started. It may still be unpaid or declined, which its own page tells.
+   What it was started with is not known here, so no hash of it is kept.
+7. Payments starts the payment of those orders, from the fees and the total the buyer was shown. While Payments does
+   not know the orders yet, or their stock is not held yet, it is asked again every half second, for 30 seconds.
+   After that it is 409 `payment_start_pending`. A quote that has changed is 409
+   `payment_quote_required`.
+8. Payments stores its attempt under one key for each checkout before it asks Stripe, and an attempt whose outcome
+   nobody knows is never started again. The buyer is then told 409 `payment_start_ambiguous` or
+   `payment_creation_in_progress`. If a card was taken and the checkout could not store its payment, the answer is
+   `payment_start_ambiguous` too, and the log has `checkout.payment-start-unrecorded` with the id of the checkout.
+   Sent again, it finds that payment as in step 6.
+
+What each step stored is in `commitMetadata` of the answer, so that the next page can wait for it.
+
 ## Settings
 
-`STRIPE_PUBLISHABLE_KEY`: the key a browser confirms a payment with. Required. It is public. The secret
-key and the webhook secrets stay with the TypeScript API.
+`STRIPE_PUBLISHABLE_KEY`: the key a browser confirms a payment with. Required. It is public. The secret key is read by
+[Payments](../../../../../payments/features/payments/api/payments-api/README.md) alone, and the webhook secrets stay
+with the TypeScript API.
 
 `CHASE_SETS_CHECKOUT_CLOSED`: whether nobody may check out yet, as the TypeScript API reads it. Required, and
 whatever is not `0`, `false`, `no` or `off` closes. Then whatever begins or changes a checkout is 503
@@ -258,7 +307,11 @@ Neither has to be there.
 
 `EASYPOST_API_KEY`, `EASYPOST_MODE` and `EASYPOST_API_BASE_URL`: the account that addresses are checked with, as the
 TypeScript API reads them. None has to be there. Without the key the TypeScript API is left to say where a checkout is
-sent. The key is in no answer and no log, and neither is an address.
+sent, and to confirm. The key is in no answer and no log, and neither is an address.
+
+What is left are the settings of the routes a confirmation asks, which `routes.rs` lists: Marketplace's for an Offer,
+Payments' for Prepaid Balance, and the rate limits of Auth, Marketplace and Payments. None has to be there. Each counts
+as if the buyer had asked that route.
 
 `CHASE_SETS_RATE_LIMITS_DISABLED`, `CHASE_SETS_TRUST_FORWARDED_HEADERS` and what
 [Marketplace](../../../../../marketplace/features/listings/api/marketplace-api/README.md#settings) reads to accept an
@@ -268,9 +321,9 @@ there. A confirmed Sell List and Marketplace's own route count together.
 ## Database access
 
 The host needs `DATABASE_URL_CHECKOUT`, `DATABASE_URL_ORDERING`, `DATABASE_URL_COMMERCIAL_TERMS`,
-`DATABASE_URL_INVENTORY`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_IDENTITY`, `DATABASE_URL_FULFILLMENT`,
-`DATABASE_URL_SETTLEMENT` and `DATABASE_URL_PRICING` to start, besides what every context needs. In Checkout its
-login needs `SELECT` on:
+`DATABASE_URL_INVENTORY`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_IDENTITY`, `DATABASE_URL_PRICING`,
+`DATABASE_URL_FULFILLMENT`, `DATABASE_URL_SETTLEMENT`, `DATABASE_URL_PAYMENTS`, `DATABASE_URL_AUTH` and
+`PLATFORM_CONTROL_DATABASE_URL` to start, besides what every context needs. In Checkout its login needs `SELECT` on:
 
 1. `checkout_sell_list_line_pages`, `checkout_sell_list_confirmation_pages`,
    `checkout_sell_payout_readiness_pages` and `checkout_ship_from_addresses`.
@@ -291,8 +344,8 @@ To make changes it needs besides:
 2. `INSERT` on `event_store_events`, and `USAGE` on the sequence `event_store_events_global_position_seq`.
 3. `DELETE` on `checkout_sell_list_line_pages`.
 
-Six things are worked out by the code of other contexts, over the databases of those contexts and with the
-access their READMEs list, even where the environment does not name them:
+Eight things are done by the code of other contexts, over the databases of those contexts and with the access their
+READMEs list, even where the environment does not name them:
 
 1. A preview, by [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#what-checkout-asks).
 2. What paying by card costs, by
@@ -304,10 +357,15 @@ access their READMEs list, even where the environment does not name them:
    [Marketplace](../../../../../marketplace/features/listings/api/marketplace-api/README.md#what-checkout-asks),
    from Commercial Terms and Identity. For a confirmed Sell List it also accepts offers and creates and publishes
    listings, with the access to Marketplace, Pricing, Inventory and Ordering that those routes need.
-5. What a seller said of how they ship, and the end of what a guest said of it, by
+5. A confirmation, by the routes of Inventory, Ordering, Marketplace and Payments that hold stock, make and find
+   orders, make an Offer, and find and start a payment. They are asked in this process as the buyer, with the same permissions,
+   limits and refusals as over HTTP, and are not relayed.
+6. Whether a guest can be reached, by
+   [Auth](../../../../../auth/support/runtime-support/auth-api/README.md).
+7. What a seller said of how they ship, and the end of what a guest said of it, by
    [Fulfillment](../../../../../fulfillment/features/shipments/api/fulfillment-api/README.md#what-checkout-asks).
    It writes to Fulfillment.
-6. Whether anything is held against a seller, by
+8. Whether anything is held against a seller, by
    [Settlement](../../../../../settlement/features/payouts/api/settlement-api/README.md#what-checkout-asks).
 
 ## What it refuses and what it keeps
@@ -384,6 +442,21 @@ access their READMEs list, even where the environment does not name them:
     both.
 24. Who confirms a Sell List is looked up once, as for any request here. The TypeScript asks Marketplace over HTTP,
     where they are looked up for each step, so a session that ends meanwhile stops the steps that are left there.
+25. A confirmation has the 60 seconds of a slow route. After that its buyer is told 503, while the confirmation goes
+    on to its end. Sent again it is told what became of it, or that the payment is in progress. A host that is told to stop
+    gives it 30 seconds, and sent again it goes on from there.
+26. What the payment has to be read after is taken from the header `Chase-Sets-Read-After-Write`. The TypeScript
+    route also reads it from the query of the request.
+27. Who confirms is looked up once, with what they may do. The TypeScript route looks it up again for each of the
+    routes it asks, so there a session that ends meanwhile ends the confirmation too.
+28. A confirmation is left to the TypeScript API, as rule 16 has it, only until something is stored or Ordering or
+    Stripe is asked to change something: a choice it was sent with, a hold that is let go, its preview, its
+    orders, or the end of an earlier declined payment. After that this host alone answers it. Where it finds no
+    room it is 500, or 409 once its payment was begun, and it can be sent again. EasyPost may have been asked
+    whether an address exists by then, and the TypeScript API asks that again.
+29. A confirmation takes room for all of its steps before the first, six times what its session takes. For 250 cards, the
+    most an order has, that was 31 MiB from one seller, 34 from 25 and 62 from 250. What passes the 32 MiB a write may
+    hold is left to the TypeScript API whole, and so is a repeat of it.
 
 ## Proof
 
