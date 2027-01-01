@@ -182,7 +182,7 @@ export const acquiredCounts = withScrydex(async (bench, scrydex) => {
     const { rows } = await db.query<{ quote: Row }>(
       `SELECT payload->'quote' AS quote FROM ${history} WHERE event_kind = 'quoted'`,
     );
-    const { fingerprint: _, ...value } = { ...rows[0]!.quote, expiresAt: expired };
+    const { fingerprint: _, ...value }: Row = { ...rows[0]!.quote, expiresAt: expired };
     const sealed = { ...value, fingerprint: fingerprint(value) };
     await db.query(`UPDATE ${history} SET payload = jsonb_set(payload, '{quote}', $1) WHERE event_kind = 'quoted'`, [
       JSON.stringify(sealed),
