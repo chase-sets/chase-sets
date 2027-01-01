@@ -16,6 +16,7 @@ use chase_sets_projection_runner::postgres::{
 use std::{num::NonZeroU32, sync::OnceLock, time::Duration};
 use tokio_postgres::types::{FromSql, ToSql};
 
+pub mod extension;
 mod keeping;
 mod reading;
 #[cfg(test)]

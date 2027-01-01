@@ -451,7 +451,10 @@ it.skipIf(!config)(
 
         // A database that refuses ends the pass and not the scope.
         await given([native], "hindered", [whole]);
-        await native.query(`REVOKE UPDATE ON ${BATCHES} FROM ${roles[0]}`);
+        // One column is enough to lock the batch, which comes before the scope is taken.
+        await native.query(
+          `REVOKE UPDATE ON ${BATCHES} FROM ${roles[0]};GRANT UPDATE(batch_id) ON ${BATCHES} TO ${roles[0]}`,
+        );
         note("d-refused", await pass());
         note("d-refused-says", await said(native, "hindered"));
         await native.query(
@@ -829,6 +832,10 @@ it.skipIf(!config)(
       "$-tried-tried=running told | scope_op running job#1 1",
       "$-tried-again=ran 1 1 wakes 1 | job#3 failed This import takes 2 Scrydex requests. The batch may make 3 and has used 2.: scrydex single-card refused This import takes 2 Scrydex requests. The batch may make 3 and has used 2.",
       "$-tried-again-tried=failed ended told | scope_op failed job#3 2 This import takes 2 Scrydex requests. The batch may make 3 and has used 2. ended",
+      "$-went-on=ran 1 0 wakes 2 | job#1 completed: scrydex single-card asked job#2",
+      "$-went-on-went=running told | scope_op running job#1 1",
+      "$-left-open=ran 1 0 wakes 0 | job#1 queued: none",
+      "$-left-open-went=running told | scope_op running job#1 1",
       "$-refused=ran 1 1 wakes 1 | job#1 failed This import takes 2 Scrydex requests. The batch may make 1 and has used 0.: scrydex single-card refused This import takes 2 Scrydex requests. The batch may make 1 and has used 0.",
       "$-refused-guarded=queued told | scope_op failed job#1 1 This import takes 2 Scrydex requests. The batch may make 1 and has used 0. ended, scope_oq queued 0",
       "$-refused-next=ran 1 0 wakes 2 | job#2 completed: scrydex single-card asked job#3",
@@ -878,6 +885,9 @@ it.skipIf(!config)(
       "y-fifth-one=failed ended told | scope_tsp failed 5 Scope Sync Run could not be advanced. ended",
       "z-cancelled=ran 1 0 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
       "z-cancelled-one=cancelled ended told | scope_tsp cancelled job#1 1 ended",
+      "z-cancelled-paid=ran 1 0 | job#1 completed: scrydex single-card asked job#2",
+      "z-cancelled-paid-one=cancelled ended told | scope_op cancelled job#1 1 ended",
+      "z-cancelled-paid-import=failed Operator cancelled provider import job.",
     ]);
   },
   900_000,

@@ -33,7 +33,9 @@ use chase_sets_discovery_embedding_enrichment_runner::postgres as search_embeddi
 use chase_sets_discovery_google_shopping_sync_runner::postgres::{
     self as google_shopping, lanes as google_lanes,
 };
-use chase_sets_fulfillment_carrier_event_retry_runner::postgres as carrier_events;
+use chase_sets_fulfillment_carrier_event_retry_runner::postgres::{
+    self as carrier_events, label_voids,
+};
 use chase_sets_fulfillment_postage_operation_runner::postgres as postage;
 use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
 use chase_sets_inventory_channel_sku_rematch_runner::postgres as sku_rematch;
@@ -165,7 +167,7 @@ jobs! {
     "fulfillment.return-shipment-deadline-sweep" => return_labels::run_deadline_sweep, DeadlineSweep;
     "fulfillment.return-label-purchase-reconciliation" => return_labels::run_purchase_reconciliation, PurchaseReconciliation;
     "fulfillment.support-return-labels" => return_labels::run_support_labels, SupportLabels;
-    "fulfillment.postage-label-void-reconciliation" => postage::run_label_voids, LabelVoids, FURTHER;
+    "fulfillment.postage-label-void-reconciliation" => label_voids::run_label_voids, LabelVoids, FURTHER;
     "fulfillment.channel-label-purchase-reconciliation" => postage::run_label_purchases, LabelPurchases, CHARGING;
     "fulfillment.postage-operation-reconciliation" => postage::run_postage_operations, PostageOperations;
     "fulfillment.carrier-event-retry" => carrier_events::run_carrier_event_retry, CarrierEventRetry;
@@ -221,6 +223,10 @@ jobs! {
     "public-presence.notification-dispatcher" => dispatchers::run_public_presence, PublicPresence, FURTHER;
     "settlement.notification-dispatcher" => dispatchers::run_settlement, Settlement, FURTHER;
 }
+
+/// How the jobs end that stand for no TypeScript runner of a worker: the platform API has a timer for
+/// them.
+pub const ALONE: &str = ".realtime-outbox-cleanup";
 
 /// The one job that addresses people also takes whom from the worker
 /// (`RECIPIENTS`), before its first pass.

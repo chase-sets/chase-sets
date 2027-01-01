@@ -840,8 +840,19 @@ describe("settlement payout runtime", () => {
     await expectNamedSettlementRejection(ask(), PAYOUT_BALANCE_RESERVED_MESSAGE);
   });
 
-  it("releases only its own absent reservation after a monthly fee increase rejects before append", async () => {
+  it("gives its key back when the fee rises between its checks and its append", async () => {
+    const gateway = createFakeMoneyMovementGateway();
+    let afterChecks: (() => Promise<unknown>) | null = null;
     const runtime = createPayoutArithmeticRuntime({
+      moneyMovementGateway: {
+        ...gateway,
+        retrievePlatformBalance: async (...args) => {
+          const hook = afterChecks;
+          afterChecks = null;
+          await hook?.();
+          return gateway.retrievePlatformBalance(...args);
+        },
+      },
       feePolicy: {
         label: "Synthetic monthly-race payout fee",
         percentageBps: 0,
@@ -850,8 +861,8 @@ describe("settlement payout runtime", () => {
       },
     });
     const first = await runtime.payouts.requestPayout({ accountId: "acc_seller" as never, amount: "10.00" }, context);
-    runtime.setAfterIdempotencyReservation(async () => {
-      await runtime.payouts.failPayout(
+    afterChecks = () =>
+      runtime.payouts.failPayout(
         {
           payoutId: first.payoutId,
           accountId: "acc_seller",
@@ -861,7 +872,6 @@ describe("settlement payout runtime", () => {
         },
         context,
       );
-    });
 
     await expect(
       runtime.payouts.requestPayout(
@@ -3423,6 +3433,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       "operation payout-requested",
       "db INSERT settlement_work_claims",
       "read settlement.payout-<payout>",
+      "db SELECT settlement_provider_operations",
       "db INSERT settlement_provider_operations",
       "db UPDATE settlement_work_claims",
       'gateway transferPlatformBalanceToConnectedAccount {"payoutId":"<payout>","accountId":"acc_seller","providerReference":"acct_test","amount":"12.21","currencyCode":"usd","idempotencyKey":"settlement:payout:<payout>:transfer"}',
@@ -3487,6 +3498,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       "operation payout-requested",
       "db INSERT settlement_work_claims",
       "read settlement.payout-<payout>",
+      "db SELECT settlement_provider_operations",
       "db INSERT settlement_provider_operations",
       "db UPDATE settlement_work_claims",
       'gateway transferPlatformBalanceToConnectedAccount {"payoutId":"<payout>","accountId":"acc_seller","providerReference":"acct_test","amount":"12.21","currencyCode":"usd","idempotencyKey":"settlement:payout:<payout>:transfer"}',
@@ -4190,17 +4202,19 @@ describe("payout relocation preserves ordered effects and transaction rollback",
         });
       });
 
-      it("says a request with a key somebody else still works on is not confirmed", async () => {
+      it("pays under the payout its key already names when that one was never stored", async () => {
         const harness = await seller({});
         harness.requestKeys.set("one-payout", {
           payout_id: "pyo_not_there_yet",
           requested_amount: "12.50",
           currency_code: "usd",
         });
-        await expect(harness.payouts.requestPayout(request, context)).rejects.toBeInstanceOf(
-          PayoutRequestUnconfirmedError,
-        );
-        expect(requested(harness)).toEqual([]);
+        await expect(harness.payouts.requestPayout(request, context)).resolves.toMatchObject({
+          payoutId: "pyo_not_there_yet",
+          payout: { status: "in-transit" },
+        });
+        expect(requested(harness)).toEqual(["pyo_not_there_yet"]);
+        expect(walletEffect(harness, "pyo_not_there_yet")).toEqual(["debit 12.21", "debit 0.29"]);
       });
 
       it("answers with the payout when something fails after it was stored, and the job sends it once", async () => {
@@ -4229,6 +4243,9 @@ describe("payout relocation preserves ordered effects and transaction rollback",
     describe("a request that stopped after it took its key", () => {
       const request = { accountId: "acc_seller" as never, amount: "12.50", idempotencyKey: "one-payout" };
 
+      const refusals = new Set<unknown>();
+      const refuseNext = (harness: ReturnType<typeof createRelocationHarness>) => refusals.add(harness);
+
       /** The first request waits before it stores anything, or during its append. It goes on when it is let. */
       async function stopped(where: "before its append" | "during its append" = "before its append") {
         let goOn = () => {};
@@ -4241,10 +4258,11 @@ describe("payout relocation preserves ordered effects and transaction rollback",
           arrived();
           await gate;
         };
-        const harness = createRelocationHarness({
+        const harness: ReturnType<typeof createRelocationHarness> = createRelocationHarness({
           wrapWallets: (wallets) => ({
             ...wallets,
             planPayoutDebits: async (params, eventContext) => {
+              if (refusals.delete(harness)) throw new SettlementDomainError(PAYOUT_BALANCE_RESERVED_MESSAGE);
               const planned = await wallets.planPayoutDebits(params, eventContext);
               if (where === "before its append") await wait();
               return planned;
@@ -4272,21 +4290,49 @@ describe("payout relocation preserves ordered effects and transaction rollback",
         return ids[0];
       }
 
-      it("keeps its key when it is repeated, and can still be paid", async () => {
+      it("is paid by its repeat, and answers with the same payout when it goes on", async () => {
         const { harness, first, goOn } = await stopped();
-        const keys = new Map(harness.requestKeys);
+        const named = [...harness.requestKeys.values()][0]!.payout_id;
 
-        for (const amount of ["12.50", "13.00"]) {
+        await expect(harness.payouts.requestPayout(request, context)).resolves.toMatchObject({ payoutId: named });
+
+        goOn();
+        expect(await first).toMatchObject({ payoutId: named });
+        expect(paid(harness)).toBe(named);
+      });
+
+      it.each(["13.00", "0.01", "not an amount"])(
+        "is not stored for another amount, and %s is not refused while it can still be paid",
+        async (amount) => {
+          const { harness, first, goOn } = await stopped();
+          const keys = new Map(harness.requestKeys);
+
           await expect(harness.payouts.requestPayout({ ...request, amount }, context)).rejects.toBeInstanceOf(
             PayoutRequestUnconfirmedError,
           );
-        }
-        expect(harness.requestKeys).toEqual(keys);
-        expect(harness.readAllEvents().filter((event) => event.streamId.startsWith("settlement.payout"))).toEqual([]);
+          expect(harness.requestKeys).toEqual(keys);
+          expect(harness.readAllEvents().filter((event) => event.streamId.startsWith("settlement.payout"))).toEqual([]);
+
+          goOn();
+          const { payoutId } = (await first) as { payoutId: string };
+          expect(paid(harness)).toBe(payoutId);
+        },
+      );
+
+      it("stores nothing after its repeat was refused, and a later duplicate is a new request", async () => {
+        const { harness, first, goOn } = await stopped();
+        refuseNext(harness);
+        await expectNamedSettlementRejection(
+          harness.payouts.requestPayout(request, context),
+          PAYOUT_BALANCE_RESERVED_MESSAGE,
+        );
+        expect(harness.requestKeys.size).toBe(0);
 
         goOn();
-        const { payoutId } = (await first) as { payoutId: string };
-        await expect(harness.payouts.requestPayout(request, context)).resolves.toMatchObject({ payoutId });
+        expect(await first).toBeInstanceOf(PayoutRequestUnconfirmedError);
+        expect(harness.readAllEvents().filter((event) => event.streamId.startsWith("settlement.payout"))).toEqual([]);
+
+        const { payoutId } = await harness.payouts.requestPayout(request, context);
         expect(paid(harness)).toBe(payoutId);
       });
 
@@ -4419,7 +4465,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
           down = true;
           await expectUnconfirmed(harness.payouts.requestPayout(request, context));
           expect(stored(harness)).toEqual([]);
-          expect(harness.requestKeys.size).toBe(0);
+          expect(harness.requestKeys.size).toBe(1);
 
           down = false;
           await expect(harness.payouts.requestPayout(request, context)).resolves.toMatchObject({
@@ -4684,6 +4730,42 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       expect(sends(harness.takeEffects(payoutId))).toHaveLength(2);
       expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
     });
+
+    it.each(["transferPlatformBalanceToConnectedAccount", "createConnectedAccountPayout"] as const)(
+      "does not repeat what reconciliation sent when the answer to %s was lost",
+      async (lost) => {
+        const provider = createFakeMoneyMovementGateway();
+        const harness = createRelocationHarness({
+          gateway: {
+            ...provider,
+            [lost]: async (input: never) => {
+              await provider[lost](input);
+              throw Object.assign(new Error("Provider request timed out."), { code: "timeout" });
+            },
+          },
+          payoutRows: () =>
+            harness
+              .readAllEvents()
+              .filter((event) => event.eventType === "settlement.payout.requested")
+              .map((event) => relocationPayoutRow(event.streamId.replace("settlement.payout-", ""), requestedRow)),
+          afterPayoutCommitted: async () => {
+            await harness.payouts.reconcilePayoutsNeedingAttention({ accountId: "acc_seller", limit: 1 }, context);
+          },
+        });
+        await seedAvailableWallet(harness.wallets);
+        harness.takeEffects();
+
+        const { payoutId, payout } = await harness.payouts.requestPayout(
+          { accountId: "acc_seller" as never, amount: "12.50" },
+          context,
+        );
+
+        expect(payout.status).toBe("requested");
+        const asked = sends(harness.takeEffects(payoutId));
+        expect(asked).toHaveLength(lost === "createConnectedAccountPayout" ? 2 : 1);
+        expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
+      },
+    );
 
     it("asks for review when a failed payout may already have been paid out", async () => {
       let payoutRow: Record<string, unknown> | null = null;

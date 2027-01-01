@@ -412,6 +412,7 @@ const CHANGES: &[&str] = &[
     "POST /api/public-presence/analytics/waitlist",
     "POST /api/public-presence/waitlist",
     "POST /api/public-presence/waitlist/{signupId}/cohort-quality",
+    "POST /api/public/catalog/operator-session/scope-observations/tcgplayer-set-names",
     "PUT /api/catalog/blueprints/{id}",
     "PUT /api/catalog/blueprints/{id}/dimensions",
     "PUT /api/catalog/blueprints/{id}/fields",
@@ -460,7 +461,8 @@ const CHANGES: &[&str] = &[
 
 /// The changes a preview's host leaves to the TypeScript API, though it answers their context. It makes every other one.
 const NOT_IN_PREVIEWS: &[&str] = &[
-    // They ask Stripe or check what it sent, and no preview gives the host a key.
+    // Those of photos need a bucket and the program that draws them, and no preview gives the host either. The
+    // others ask Stripe or check what it sent, and no preview gives it a key.
     "POST /api/marketplace/account/checkout/recover",
     "POST /api/marketplace/account/payment-methods/reconcile",
     "POST /api/marketplace/account/payment-methods/setup-sessions",
@@ -471,6 +473,9 @@ const NOT_IN_PREVIEWS: &[&str] = &[
     "POST /api/marketplace/account/wallet-fundings/{fundingId}/check",
     "POST /api/marketplace/account/wallet-fundings/{fundingId}/refunds",
     "POST /api/marketplace/admin/refunds/{refundId}/resume",
+    "POST /api/marketplace/operations/return-intake/evidence",
+    "POST /api/marketplace/support-requests/participant-attempts/{attemptId}/attachments",
+    "POST /api/marketplace/support-requests/{id}/attachments",
     "POST /api/payments/provider/webhooks",
     "POST /api/settlement/payout-setup/account-management-embedded-session",
     "POST /api/settlement/payout-setup/embedded-session",

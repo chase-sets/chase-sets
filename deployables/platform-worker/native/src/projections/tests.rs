@@ -3288,7 +3288,7 @@ const MERCHANT: [&str; 6] = ["123456", "7890", "US", "en", "US", "FIXTURE_CREDEN
 
 /// The key of a service account that does not exist, made for these tests: PKCS#8, without
 /// its PEM lines.
-const SIGNING: &str = "\
+pub(crate) const SIGNING: &str = "\
     MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDUb8LNjk5GxWiirJnFdQqzSAnU9qMp48K6/G/y\
     Co+2iX4lr86p/T2gFOsuniJ3Ok+4Aj1MWGVDOdzrMW36FMGOzvanx3xgdZawPJobhtWhNp3tVVwJb7iGkfAjPAXA\
     XXAqQVnWUI6K0oyWHkXDHLYVZzWEPlVcjbGRiWCS9b1Iakn/ztbTHaHacgVSuyIXMPvigddPVYiBXAgFTjXE/Whd\
@@ -4070,7 +4070,7 @@ fn only_the_jobs_that_ask_easypost_come_with_its_account() {
 }
 
 /// A keyring as the worker writes it, of one new key.
-fn keyring() -> String {
+pub(crate) fn keyring() -> String {
     const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut drawn = [0; 42];
     getrandom::fill(&mut drawn).unwrap();
