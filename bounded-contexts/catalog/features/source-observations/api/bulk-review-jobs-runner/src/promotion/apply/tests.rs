@@ -308,6 +308,7 @@ fn a_stream_that_moves_is_looked_at_again_or_ends_the_try() {
             kind: "catalog.source-observation.deferred".into(),
             payload,
             corrects: None,
+            at: None,
         };
         Some((stream.to_owned(), entry))
     };
@@ -716,6 +717,7 @@ fn a_name_stays_unless_it_is_still_the_one_that_was_set_aside() {
         kind: "catalog.catalog-item.metadata-revised".into(),
         payload: json!({ "languageCode": "en", "title": own, "subtitle": null, "description": null }),
         corrects: None,
+        at: None,
     };
     world.others = vec![Some((stream.clone(), edit.clone()))];
     let written = added(&mut world, &stream);

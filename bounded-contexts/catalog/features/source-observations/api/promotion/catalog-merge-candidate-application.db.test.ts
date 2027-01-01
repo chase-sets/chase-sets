@@ -1081,12 +1081,13 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       [candidateStream, created],
       [itemStream, existing ?? []],
     ]);
-    function recordCandidate(command: Parameters<typeof decideCatalogMergeCandidate>[1]) {
-      const events = decideCatalogMergeCandidate(candidateState, command);
+    function keepCandidate(events: readonly CatalogMergeCandidateEvent[]) {
       streams.set(candidateStream, [...streams.get(candidateStream)!, ...events]);
       candidateState = events.reduce(evolveCatalogMergeCandidate, candidateState);
       return candidateState;
     }
+    const recordCandidate = (command: Parameters<typeof decideCatalogMergeCandidate>[1]) =>
+      keepCandidate(decideCatalogMergeCandidate(candidateState, command));
     recordCandidate({
       type: "PromoteCatalogMergeCandidate",
       reason: "Synthetic approval.",
@@ -1173,6 +1174,13 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
           applyCommands: async (commands) => {
             for (const command of commands) recordItem(decideCatalogItem(item, command));
             return item;
+          },
+          applyPlan: async (plan, _context, keeper) => {
+            expect(keeper!.expectedVersion).toBe(streams.get(candidateStream)!.length);
+            for (const command of plan.commands) recordItem(decideCatalogItem(item, command));
+            keepCandidate(
+              keeper!.events.map(({ eventType, payload }) => ({ type: eventType, data: payload })) as never,
+            );
           },
         };
       },

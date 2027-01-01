@@ -91,7 +91,7 @@ impl Projection for CatalogMirror {
         for op in ops {
             match op {
                 Op::Write(sql, binds) => {
-                    execute(handler, sql, &binds).await?;
+                    write(handler, sql, &binds).await?;
                 }
                 Op::Evidence {
                     sql,
@@ -101,7 +101,7 @@ impl Projection for CatalogMirror {
                 } => {
                     // Only an actual change reopens the item's channel SKU links.
                     if execute(handler, sql, &[Some(item.clone()), value]).await? > 0 {
-                        execute(handler, REOPEN, &[Some(item), Some(at)]).await?;
+                        write(handler, REOPEN, &[Some(item), Some(at)]).await?;
                     }
                 }
                 Op::RefreshItem(item) => refresh_item(handler, item).await?,
@@ -142,6 +142,18 @@ async fn execute(
     let binds = text_binds(stmt.params(), values)?;
     let refs: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect();
     handler.execute(&stmt, &refs).await
+}
+
+/// `execute` for a write whose answer nobody needs.
+async fn write(
+    handler: &Handler<'_>,
+    sql: &'static str,
+    values: &[Option<String>],
+) -> Result<(), Error> {
+    let stmt = handler.prepare(sql).await?;
+    let binds = text_binds(stmt.params(), values)?;
+    let refs: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect();
+    handler.write(&stmt, &refs).await
 }
 
 async fn query(
@@ -202,7 +214,7 @@ async fn refresh_item(handler: &Handler<'_>, item: Option<String>) -> Result<(),
         }
         _ => None,
     };
-    execute(
+    write(
         handler,
         ITEM_SCHEMA,
         &[item, schema.as_ref().map(js::stringify), Some(updated_at)],
@@ -214,7 +226,7 @@ async fn refresh_item(handler: &Handler<'_>, item: Option<String>) -> Result<(),
 /// `refreshCatalogMirrorItemsByBlueprint`.
 async fn refresh_blueprint(handler: &Handler<'_>, blueprint: &str) -> Result<(), Error> {
     let schema = version_schema(handler, blueprint).await?;
-    execute(
+    write(
         handler,
         BLUEPRINT_SCHEMA,
         &[

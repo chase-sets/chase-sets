@@ -185,7 +185,7 @@ async fn run(handler: &mut Handler<'_>, planned: &Statement) -> Result<(), Error
         .map(|v| TextBind(v.as_deref()))
         .collect();
     let refs: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect();
-    handler.execute(&stmt, &refs).await.map(drop)
+    handler.write(&stmt, &refs).await
 }
 
 #[cfg(test)]
