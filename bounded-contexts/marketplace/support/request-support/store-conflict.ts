@@ -6,6 +6,7 @@ import { isPgCommitOutcomeUnknown } from "@chase-sets/event-core-postgres";
  */
 export function isStoreConflict(error: unknown): boolean {
   return (
-    (error as { code?: unknown } | null | undefined)?.code === "concurrency_conflict" && !isPgCommitOutcomeUnknown(error)
+    (error as { code?: unknown } | null | undefined)?.code === "concurrency_conflict" &&
+    !isPgCommitOutcomeUnknown(error)
   );
 }

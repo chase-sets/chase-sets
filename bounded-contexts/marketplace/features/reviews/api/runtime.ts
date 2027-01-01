@@ -517,10 +517,7 @@ export function createReviewRuntime(deps: ReviewRuntimeDeps): ReviewServices {
         )
         .catch(async (error: unknown) => {
           // Another attempt's Review for this order and direction was stored first.
-          if (
-            isStoreConflict(error) &&
-            (await nextReviewId(orderId, authorAccountId, subjectAccountId)) === null
-          )
+          if (isStoreConflict(error) && (await nextReviewId(orderId, authorAccountId, subjectAccountId)) === null)
             throw activeReviewExistsError();
           throw error;
         });

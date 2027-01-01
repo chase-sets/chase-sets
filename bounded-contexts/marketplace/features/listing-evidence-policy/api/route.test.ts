@@ -42,7 +42,12 @@ describe("Listing Evidence Policy API", () => {
       "listing-evidence-policy.activate",
     ]);
     app.onError(errorHandler);
-    for (const path of ["/drafts", "/drafts/pol_1/reject", "/drafts/pol_1/activate", "/documents/pol_1/rollback-draft"]) {
+    for (const path of [
+      "/drafts",
+      "/drafts/pol_1/reject",
+      "/drafts/pol_1/activate",
+      "/documents/pol_1/rollback-draft",
+    ]) {
       const response = await app.request(path, { method: "POST", body: "{}" });
       expect(response.status, path).toBe(500);
       await expect(response.json()).resolves.toMatchObject({ error: { code: "internal_error" } });

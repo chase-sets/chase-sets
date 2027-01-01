@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppendToStreamInput, EventStore } from "@chase-sets/event-core/event-store";
+import type { EventStore } from "@chase-sets/event-core/event-store";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
-import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
+import { ZERO_GLOBAL_POSITION, type AppendToStreamInput } from "@chase-sets/event-core/storage";
 import { isPgCommitOutcomeUnknown } from "@chase-sets/event-core-postgres";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import type { MarketplaceApiEnv } from "../../../api";
@@ -240,6 +240,8 @@ describe("a change nobody knows the result of", () => {
     loseNextAnswer("under way");
     await expect(report()).rejects.toSatisfy(isPgCommitOutcomeUnknown);
     await arrive();
-    await expect(report()).resolves.toMatchObject({ reportCount: 1 });
+    await expect(report()).resolves.toMatchObject({ autoUnlisted: false });
+    const submitted = (await eventStore.readAll()).filter((e) => e.eventType === "marketplace.report.submitted");
+    expect(submitted).toHaveLength(1);
   });
 });
