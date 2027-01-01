@@ -95,6 +95,35 @@ pub fn find(chosen: &Selection, lists: &HashMap<&str, Listed>) -> Vec<Problem> {
     problems
 }
 
+/// What is wrong now, from what the last check recorded and what eBay lists at this moment, and whether
+/// something recorded is over (`currentSetupProblems`). `lists` has only what eBay listed in full. The
+/// check asked eBay about each missing item itself, so a list alone never adds one, but one that shows
+/// the item working again overrules what was recorded.
+pub fn current(
+    recorded: &[Problem],
+    chosen: &Selection,
+    lists: &HashMap<&str, Listed>,
+) -> (Vec<Problem>, bool) {
+    let listed = find(chosen, lists);
+    let is_among = |all: &[Problem], one: &Problem| {
+        let mut all = all.iter();
+        all.any(|other| other.item == one.item && other.key == one.key)
+    };
+    let stands =
+        |problem: &&Problem| !lists.contains_key(problem.item) || is_among(&listed, problem);
+    let standing: Vec<_> = recorded.iter().filter(stands).cloned().collect();
+    let is_over = standing.len() < recorded.len();
+    let unusable: Vec<_> = listed
+        .iter()
+        .filter(|problem| problem.reason == Reason::Unusable)
+        .cloned()
+        .collect();
+    let mut problems = standing;
+    problems.retain(|problem| !is_among(&unusable, problem));
+    problems.extend(unusable);
+    (problems, is_over)
+}
+
 /// Whether a listing from this eBay location cannot be created (`stopsLocation`). A policy
 /// stops every location.
 pub fn stops(problems: &[Problem], location: &str) -> bool {

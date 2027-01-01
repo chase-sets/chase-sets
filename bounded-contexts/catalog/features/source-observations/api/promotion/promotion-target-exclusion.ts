@@ -531,8 +531,10 @@ export function createPromotionTargetExclusion(ports: {
           const events = observationId
             ? planned.map((event) => ({ ...event, metadata: { [promotedFromMetadataKey]: observationId } }))
             : planned;
-          // Only what created the Item is read from a binding later. A refresh is complete in the append that binds it.
-          const bindings = plan.mode === "create" ? bindKeys(execution, (binding) => !binding.execution) : bindKeys();
+          // A promotion on its own marks its record after this append, so a retry still has to read from a binding what
+          // created the Item. A kept plan and a refresh are complete in the append that binds them.
+          const bindings =
+            plan.mode === "create" && !keeper ? bindKeys(execution, (binding) => !binding.execution) : bindKeys();
           const item = { streamId, expectedVersion: versions.get(streamId)!, context, events };
           await append([...bindings, item], keeper);
           planPrepared = true;

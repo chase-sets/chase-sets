@@ -259,6 +259,15 @@ export async function requestsOf({
   await listed("Time Spiral", "2061");
   await listed("Planar Chaos", "2070");
   await ofSet("p-by-id");
+  // An operator types the set alone, and a page names a set as an expansion.
+  await boxed({ product_line_id: null });
+  await listed("Time Spiral", "2061");
+  await ofSet("p-typed");
+  await boxed();
+  await listed("Time Spiral", "2061");
+  const fromPage = scopeOf("scope_tsp", { reference: { kind: "expansion", scopeRecordId: "scope_tsp" } });
+  await batch("set", [{ of: fromPage, providers: ["mtgjson", "scryfall", "tcgplayer"] }]);
+  await both("p-from-page");
   const unplaced: Readonly<Record<string, readonly [mapping: JsonObject, id?: string, metadata?: JsonObject]>> = {
     "p-unlisted": [{ set_name: "Legends" }],
     "p-inactive": [{}, "2061", { active: "false" }],

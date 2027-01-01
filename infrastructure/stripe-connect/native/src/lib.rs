@@ -44,6 +44,17 @@ pub enum Error {
     Unreadable,
 }
 
+impl Error {
+    /// Whether Stripe may have done what it was asked, since it did not refuse: `isProviderOutcomeUnknown`. That also
+    /// looks at Stripe's codes, which are not kept here.
+    pub fn is_unclear(self) -> bool {
+        match self {
+            Self::Unreachable | Self::Unreadable => true,
+            Self::Refused(status) => status < 400 || matches!(status, 408 | 409 | 500..),
+        }
+    }
+}
+
 /// Why Stripe did not do or say something, and the incumbent's fixed name for that kind of
 /// failure (`payoutReconciliationErrorCode`), which is read from Stripe's words and never
 /// has them.

@@ -18,6 +18,12 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 const API: &str = include_str!("../../../../../api.ts");
+const WALLET_AGENTS: &str = include_str!("../../../../wallets/api/mcp.ts");
+const PAYOUT_AGENTS: &str = include_str!("../../mcp.ts");
+const SETUP_AGENTS: &str = include_str!("../../../../payout-readiness/api/mcp.ts");
+const COMMAND_KEY: &str = include_str!("../../../../../../../contracts/primitives/command-key.ts");
+const HOLD_AGENTS: &str =
+    include_str!("../../../../wallets/api/support-hold-operator-release-mcp.ts");
 const WALLET_ROUTES: &str = include_str!("../../../../wallets/api/route.ts");
 const WALLET_RUNTIME: &str = include_str!("../../../../wallets/api/runtime.ts");
 const SPEND_WAIT: &str = include_str!("../../../../wallets/api/prepaid-spend-wait.ts");
@@ -148,6 +154,84 @@ fn the_typescript_is_the_one_this_follows() {
             "export function evaluateSellerCheckoutRisk(",
             "",
             0xda25_715b_bc45_86dc,
+        ),
+        (
+            WALLET_AGENTS,
+            "function readRequiredString(",
+            "",
+            0xf189_691f_1b08_a3c0,
+        ),
+        (
+            PAYOUT_AGENTS,
+            "function readRequiredString(",
+            "\nfunction payoutResourceUri(",
+            0x7adf_8408_4f60_681e,
+        ),
+        (
+            PAYOUT_AGENTS,
+            "  const listPayouts: McpToolHandler",
+            "\n  const requestPayout: McpToolHandler",
+            0x6cf8_a79d_ae84_c7c3,
+        ),
+        (
+            PAYOUT_AGENTS,
+            "  const readPayoutResource: McpResourceHandler",
+            "",
+            0x5fdf_7669_fdc1_23b2,
+        ),
+        (
+            PAYOUT_AGENTS,
+            "function rejectDryRun(",
+            "\n}\n",
+            0xa2a9_2b4e_5670_e45a,
+        ),
+        (
+            PAYOUT_AGENTS,
+            "function payoutResourceUri(",
+            "\nexport function createSettlementPayoutMcpHandlers(",
+            0x7dc3_8f58_5301_789a,
+        ),
+        (
+            PAYOUT_AGENTS,
+            "  const requestPayout: McpToolHandler",
+            "\n  const readPayoutResource: McpResourceHandler",
+            0x8007_3222_cd94_d670,
+        ),
+        (
+            SETUP_AGENTS,
+            "function rejectDryRun(",
+            "",
+            0x2f4e_6e01_a0a3_e3a9,
+        ),
+        (
+            COMMAND_KEY,
+            "export const COMMAND_KEY_MAX_LENGTH",
+            "",
+            0x5f95_0a37_38a3_e36e,
+        ),
+        (
+            READINESS_RUNTIME,
+            "function hostedSetupKey(",
+            "\n}\n",
+            0x21fc_17ce_e961_28c7,
+        ),
+        (
+            READINESS_RUNTIME,
+            "    async createHostedPayoutSetupLink(",
+            "\n    async createPayoutAccountManagementSession(",
+            0x5d6a_134c_df7c_9e0a,
+        ),
+        (
+            STRIPE,
+            "    async createPayoutSetupLink(",
+            "\n    },\n",
+            0x3af1_25bf_9b38_3301,
+        ),
+        (
+            HOLD_AGENTS,
+            "function readRequiredString(",
+            "",
+            0x9c44_3f06_7dca_37a1,
         ),
         (
             SEED,

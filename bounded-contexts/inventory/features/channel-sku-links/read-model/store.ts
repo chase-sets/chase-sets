@@ -205,7 +205,7 @@ export async function openChannelSkuLinks(
   input: Readonly<{
     accountId: string;
     connectionId: string;
-    skus: readonly Readonly<{ skuId: string; evidenceDigest: string; listing: ChannelSkuListing }>[];
+    skus: readonly Readonly<{ skuId: string; evidenceDigest: string; listing: ChannelSkuListing; inStock: boolean }>[];
     /**
      * The channel's admission order of the export these rows came from. An export older than one
      * already noted for the connection opens nothing (null is returned), so a late delivery can
@@ -236,11 +236,14 @@ export async function openChannelSkuLinks(
       input.accountId,
       skus.map((sku) => sku.skuId),
     );
+    // A SKU in stock is due 100 years early. That is longer than any SKU waits, and the claims take the
+    // earliest due SKU, so every SKU in stock is read before a sold-out one.
     const result = await db.query<{ sku_id: string }>(
       `INSERT INTO inventory_channel_sku_links AS link
          (account_id, provider_key, sku_id, connection_id, evidence_digest, listing, state, next_attempt_at, updated_at)
-       SELECT $1, 'tcgplayer', entry.sku_id, $2, entry.evidence_digest, entry.listing, 'matching', $4, $4
-       FROM jsonb_to_recordset($3::jsonb) AS entry(sku_id text, evidence_digest text, listing jsonb)
+       SELECT $1, 'tcgplayer', entry.sku_id, $2, entry.evidence_digest, entry.listing, 'matching',
+         $4::timestamptz - CASE WHEN entry.in_stock THEN interval '100 years' ELSE interval '0' END, $4
+       FROM jsonb_to_recordset($3::jsonb) AS entry(sku_id text, evidence_digest text, listing jsonb, in_stock boolean)
        ON CONFLICT (account_id, provider_key, sku_id) DO UPDATE SET
          connection_id = EXCLUDED.connection_id,
          evidence_digest = EXCLUDED.evidence_digest,
@@ -257,11 +260,28 @@ export async function openChannelSkuLinks(
         input.accountId,
         input.connectionId,
         JSON.stringify(
-          skus.map((sku) => ({ sku_id: sku.skuId, evidence_digest: sku.evidenceDigest, listing: sku.listing })),
+          skus.map((sku) => ({
+            sku_id: sku.skuId,
+            evidence_digest: sku.evidenceDigest,
+            listing: sku.listing,
+            in_stock: sku.inStock,
+          })),
         ),
         input.now,
       ],
     );
+    // One that waits unread from an earlier export moves ahead too, with its evidence, revision and claim
+    // as they were. One whose retry or lease has not run out, or that is answered or ignored, stays. So
+    // does one tried so often that it counts as held: moved at every export, it could keep the rest waiting.
+    const inStock = skus.filter((sku) => sku.inStock).map((sku) => sku.skuId);
+    if (inStock.length > 0)
+      await db.query(
+        `UPDATE inventory_channel_sku_links SET next_attempt_at = next_attempt_at - interval '100 years'
+         WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+           AND state = 'matching' AND facts IS NULL AND NOT ignored AND attempts < $4
+           AND next_attempt_at <= $3 AND next_attempt_at > $3::timestamptz - interval '100 years'`,
+        [input.accountId, inStock, input.now, channelSkuTriesBeforeHeld],
+      );
     return result.rows.length;
   });
 }

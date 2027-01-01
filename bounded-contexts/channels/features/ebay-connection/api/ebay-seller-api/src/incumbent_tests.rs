@@ -1,11 +1,15 @@
 //! The TypeScript this crate follows. When one of the pinned parts changes, carry the change over, or see that
 //! nothing here depends on it, and then take the hash the failure names.
 
-use crate::{connection, labels, listings, photos, sales, signing_in, stock};
+use crate::{connecting, connection, labels, listings, photos, sales, setup, signing_in, stock};
 
 const ROUTE: &str = include_str!("../../route.ts");
+const MATCHES: &str = include_str!("../../listing-matches.ts");
+const MATCH_RULES: &str = include_str!("../../../domain/listing-matches.ts");
+const LEGACY: &str = include_str!("../../../domain/legacy-listings.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const OAUTH: &str = include_str!("../../../domain/oauth.ts");
+const ACCOUNTS: &str = include_str!("../../../read-model/closed-account.ts");
 const SETTINGS: &str = include_str!("../../../domain/configuration.ts");
 const RENEWALS: &str = include_str!("../../../read-model/refresh-schedule.ts");
 const ORDERS: &str = include_str!("../../../../ebay-orders/api/runtime.ts");
@@ -25,6 +29,12 @@ const SLABS: &str = include_str!("../../../../ebay-listing-photos/read-model/sla
 const PHOTO_ROWS: &str = include_str!("../../../../ebay-listing-photos/read-model/store.ts");
 const NEW: &str = include_str!("../../../../ebay-publication/api/new-listings.ts");
 const NEW_ROWS: &str = include_str!("../../../../ebay-publication/read-model/new-listings.ts");
+const SETUP: &str = include_str!("../../setup-runtime.ts");
+const SETUP_LISTS: &str = include_str!("../../setup-listing.ts");
+const SETUP_LOCATIONS: &str = include_str!("../../setup-location.ts");
+const SETUP_CHECK: &str = include_str!("../../new-setup-check.ts");
+const SETUP_RULES: &str = include_str!("../../../domain/setup-selection.ts");
+const SETUP_ITEMS: &str = include_str!("../../../domain/setup-material.ts");
 const CONFIG: &str = include_str!("../../../../../../../deployables/platform-api/src/config.ts");
 
 /// From `from` to before the first `to` after it, or to the end without one.
@@ -52,14 +62,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             ROUTE,
             "export function createEbayConnectionRoutes(",
-            "  app.post(\"/start\"",
-            0x045a_d9a1_2139_2d4b,
-        ),
-        (
-            ROUTE,
-            "  app.post(\"/declined\"",
             "  app.get(\"/connections/:id/listing-matches\"",
-            0x1efb_3cb2_671c_6402,
+            0x322e_2ce6_4941_3dfb,
         ),
         (
             ROUTE,
@@ -76,21 +80,15 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             RUNTIME,
-            "  async function withSellerSetupCredential",
+            "  /** Refuses consent that a disconnect",
             "\n  return {\n",
-            0xecec_eda3_16aa_9039,
+            0xe767_a1db_8896_e6ca,
         ),
         (
             RUNTIME,
             "    consent: (publication: boolean)",
-            "    async start(",
-            0x5d6d_f910_834f_9e64,
-        ),
-        (
-            RUNTIME,
-            "    async consume(",
-            "    async callback(",
-            0xf1d2_9c7a_f234_f376,
+            "    async beforeConnectionLock(",
+            0x4e24_be82_dfa1_5e6d,
         ),
         (RUNTIME, "    async detail(", "", 0xe6ce_740d_108f_1c62),
         (
@@ -173,6 +171,42 @@ fn the_typescript_is_the_one_this_follows() {
             "  app.get(\"/connections/:id/new-listings\"",
             "  app.get(\"/connections/:id/listing-labels\"",
             0x43a9_2ef8_019b_e925,
+        ),
+        (
+            ROUTE,
+            "  app.get(\"/connections/:id/listing-matches\"",
+            "  app.get(\"/connections/:id/new-listings\"",
+            0x20c4_50a4_eb21_2b6f,
+        ),
+        (
+            MATCHES,
+            "export async function readEbayMatchState(",
+            "\n}\n",
+            0x961f_e6ee_300c_cdaa,
+        ),
+        (
+            MATCHES,
+            "  async function listingMatches(",
+            "  async function processListingCheck(",
+            0xb9e4_b65e_516e_dddb,
+        ),
+        (
+            MATCH_RULES,
+            "function token(",
+            "\n}\n",
+            0xdb55_8eb3_f730_559d,
+        ),
+        (
+            MATCH_RULES,
+            "export function parseMatchCommand(",
+            "\n}\n",
+            0xba08_3818_515c_3421,
+        ),
+        (
+            LEGACY,
+            "export const maximumAdoptions = ",
+            "\n",
+            0x68c8_8633_23a7_fbda,
         ),
         (NEW, "const shownItems = ", "\n", 0x6159_f8a2_2f30_414c),
         (NEW, "function parseWanted(", "\n}\n", 0xefce_0106_4fcb_dbe2),
@@ -276,6 +310,43 @@ fn the_typescript_is_the_one_this_follows() {
             0x5b4f_4733_f4c0_c1ca,
         ),
         (
+            ROUTE,
+            "  app.get(\"/connections/:id/setup\"",
+            "\n}\n",
+            0x48b6_9409_292f_5c7c,
+        ),
+        (
+            SETUP,
+            "const listsWithinTransactionMs = ",
+            "",
+            0xda89_a66d_7a60_10e3,
+        ),
+        (SETUP_LISTS, "function record(", "", 0x2bd2_178f_6ed2_eb47),
+        (
+            SETUP_LOCATIONS,
+            "export const writeEbayLocation",
+            "",
+            0x116f_b911_7e14_2fe8,
+        ),
+        (
+            SETUP_CHECK,
+            "export async function checkNewSetup(",
+            "",
+            0xf534_257a_a021_185f,
+        ),
+        (
+            SETUP_RULES,
+            "function closed(",
+            "export function parseSetupSelection(",
+            0x6c31_db4a_dce4_a201,
+        ),
+        (
+            SETUP_ITEMS,
+            "export function canonicalSetupJson(",
+            "",
+            0xbb2e_e382_4ace_34c7,
+        ),
+        (
             CONFIG,
             "    ebayOAuthConfiguration: parseEbayOAuthConfiguration(",
             "    receiptLookupActor: ",
@@ -329,6 +400,11 @@ fn the_statements_are_the_typescripts() {
         .replace("${waiting}", waiting.trim_start_matches('`'));
     // The TypeScript leaves the type of its lowest price to the server.
     let without = listings::WITHOUT.replace("$5::bigint", "$5");
+    let runtime = RUNTIME.replace(
+        "${ebayDeletionConsumerLeaseTable}",
+        "channels_ebay_account_deletion_leases",
+    );
+    let keep = setup::KEEP.replace("$5::text::timestamptz", "$5");
     for (source, statements) in [
         (
             sales.as_str(),
@@ -366,8 +442,25 @@ fn the_statements_are_the_typescripts() {
             &[stock::NO_PHOTOS, stock::PHOTOS, photos::ROWS, photos::ASK],
         ),
         (NEW_ROWS, &[listings::ASKED, listings::ASK, &without]),
-        (RUNTIME, &[connection::ALLOWED, signing_in::CONSUME]),
+        (
+            runtime.as_str(),
+            &[
+                connection::ALLOWED,
+                signing_in::CONSUME,
+                signing_in::LOCK_ATTEMPTS,
+                signing_in::BEGIN,
+                connecting::STILL,
+                connecting::BIND,
+                connecting::BOUND,
+                connecting::REVOKING,
+                connecting::ENDED_SINCE,
+                connecting::NAME_CONNECTION,
+                connecting::NAME_CREDENTIAL,
+            ],
+        ),
+        (ACCOUNTS, &[signing_in::LOCK_ACCOUNT, signing_in::CLOSED]),
         (RENEWALS, &[connection::STOPPED]),
+        (SETUP, &[&keep]),
     ] {
         let source = source.replace('\r', "");
         for sql in statements {

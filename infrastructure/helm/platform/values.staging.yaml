@@ -266,6 +266,7 @@ components:
         - "CHASE_SETS_DEPLOYMENT_INSTANCE"
         - "CHASE_SETS_IMPLEMENTATION_SHA"
         - "CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED"
+        - "CHASE_SETS_MARKETPLACE_ORIGIN"
         - "CHASE_SETS_OFFER_LIFECYCLE_OPEN"
         - "CHASE_SETS_RUNTIME_PROFILE"
         - "CHASE_SETS_TRUST_FORWARDED_HEADERS"
@@ -1100,7 +1101,9 @@ components:
       WORKER_PROJECTION_WAKE_RELAY_ENABLED: "true"
   platform-bootstrap:
     envOverrides:
+      CHASE_SETS_NATIVE_SCHEMA_APPLY: "true"
       CHASE_SETS_NATIVE_SCHEMA_LOOK: "true"
+      CHASE_SETS_NATIVE_SEED: "true"
     job:
       ttlSecondsAfterFinished: 3600
       hook:

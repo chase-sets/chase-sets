@@ -10,6 +10,12 @@ pub const TRUSTS_PROXY: Setting = Setting {
     is_needed: false,
 };
 
+/// Where the marketplace's pages are. A context that links to them lists it.
+pub const MARKETPLACE: Setting = Setting {
+    name: "CHASE_SETS_MARKETPLACE_ORIGIN",
+    is_needed: false,
+};
+
 #[derive(Clone, Copy, Debug)]
 pub struct Sites {
     trusts_proxy: bool,
@@ -48,7 +54,7 @@ impl Sites {
 }
 
 /// `isLocalHost`
-fn is_local(host: &str) -> bool {
+pub fn is_local(host: &str) -> bool {
     let name = match host.strip_prefix('[') {
         Some(rest) => rest.split(']').next(),
         None => host.split(':').next(),
