@@ -425,8 +425,11 @@ impl<'a> Claim<'a> {
                 content: snapshot.file,
                 rows: &snapshot.listings(),
             };
-            let checked = check(steps, &export, TELLING).await?;
-            kept.unchecked = matches!(checked, Outcome::Refused(_));
+            match check(steps, &export, TELLING).await? {
+                // A later pass goes on with the same export, unless a newer one came.
+                Outcome::Begun => return Ok(kept),
+                outcome => kept.unchecked = matches!(outcome, Outcome::Refused(_)),
+            }
             break;
         }
         self.on(steps, async |handler: &Handler<'_>| {

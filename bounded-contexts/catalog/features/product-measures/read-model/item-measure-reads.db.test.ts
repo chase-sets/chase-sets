@@ -22,7 +22,7 @@ import {
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { module as catalogModule } from "../../../index";
 import { createProductMeasureRuntime } from "../api/runtime";
-import { compareItemProductMeasuresSql, fillItemProductMeasures } from "./item-measures-fill";
+import { compareItemProductMeasuresSql } from "./item-measures-compare.test-support";
 import { readChannelPickProducts } from "./pick-products";
 import { listResolvedProductMeasuresByProductIds } from "./queries";
 
@@ -321,8 +321,7 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
     await publish("ci_sealed", sealed);
     await publish("ci_twice", twice);
     await publish("ci_draft", draft);
-    // Rows an earlier release kept, which only the fill brings to the item rows: a measure that is no object, one
-    // that is missing, and one whose Product has no selected options.
+    // Rows no release writes now: a measure that is missing, and one that is no object.
     await pool.query(
       `INSERT INTO catalog_resolved_product_measures (product_id, catalog_item_id, selected_options, measure_snapshot)
        VALUES ($1, 'ci_kept', $2::jsonb, $3::jsonb), ($4, 'ci_kept', $5::jsonb, NULL), ($6, 'ci_kept', $7::jsonb, '7'::jsonb)`,
@@ -336,12 +335,19 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
         JSON.stringify(kept[2]!.selectedOptions),
       ],
     );
-    expect(await fillItemProductMeasures(pool, { log: () => undefined })).toMatchObject({ complete: true, written: 1 });
+    await pool.query(
+      `INSERT INTO catalog_item_product_measures (catalog_item_id, measures, products)
+       VALUES ('ci_kept', jsonb_build_array($1::jsonb - 'productId' - 'selectedOptions', NULL, 7), $2::jsonb)`,
+      [
+        JSON.stringify(kept[0]),
+        JSON.stringify(Object.fromEntries(kept.map((one, place) => [idOf(one), [place, one.selectedOptions]]))),
+      ],
+    );
     expect((await pool.query(compareItemProductMeasuresSql)).rows).toEqual([
       // The two kept measures that are no object are put together as an array by that comparison alone.
       { products: 12, only_products: 0, only_items: 0, different: 2 },
     ]);
-    // After the fill, which removes the rows of items without Products: a row that a publication emptied.
+    // A row that a publication emptied.
     await publish("ci_emptied", emptied);
     await publish("ci_emptied", []);
 
