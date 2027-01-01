@@ -54,6 +54,17 @@ impl Imports {
         turn: &Turn<'_>,
         chosen: &Stored,
     ) -> Result<(usize, Vec<Matchable>), Halt> {
+        let (unit, values) = (&turn.version.unit, &turn.target.values);
+        let estimate = match turn.version.provider.as_str() {
+            "lorcast" => lorcast::Plan::read(unit, values).map(|plan| Some(plan.estimate())),
+            "lorcanajson" => {
+                lorcanajson::Plan::read(unit, values).map(|plan| Some(plan.estimate()))
+            }
+            _ => Ok(None),
+        };
+        if let Some(estimate) = estimate.map_err(Halt::Fail)? {
+            turn.plans(estimate);
+        }
         let contract = chosen.contract().map_err(Halt::Fail)?;
         // The claim is held for the whole time the provider is asked.
         claim.renew().await?;
@@ -95,6 +106,7 @@ impl Recording<'_> {
         payloads: Result<Vec<Value>, String>,
     ) -> Result<(), Halt> {
         for payload in self.or_stop(claim, payloads).await? {
+            self.turn.was_sent(&payload);
             let of = self.contract.observation(&payload);
             let of = self.or_stop(claim, of).await?;
             self.add(claim, vec![of]).await?;

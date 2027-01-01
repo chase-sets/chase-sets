@@ -458,10 +458,28 @@ fn the_rules_are_the_incumbent_text() {
             0x058e_7c79_8252_d902,
         ),
         (
+            LORCAST,
+            "function lorcastUsageEstimate(",
+            "\n}\n",
+            0xe961_e7d7_e3aa_1520,
+        ),
+        (
+            SERIALIZED,
+            "export function providerUsageEvidenceFromImportPlan(",
+            "\n}\n",
+            0x4bbe_d9da_4238_8561,
+        ),
+        (
             LORCANAJSON,
             "const DEFAULT_LORCANAJSON_FETCH_TIMEOUT_MS",
             "\nconst LORCANAJSON_PROMO_GROUPING_ESTIMATE_REASON",
             0xbbf9_446d_cd55_d91a,
+        ),
+        (
+            LORCANAJSON,
+            "const LORCANAJSON_PROMO_GROUPING_ESTIMATE_REASON =",
+            "\n\nexport function createLorcanajsonProviderAdapter(",
+            0x1f48_c834_4040_7c45,
         ),
         (
             LORCANAJSON,

@@ -101,6 +101,9 @@ that were printed in it. Any other code is that of a promo grouping, whose cards
 all cards. A card that is printed both foil and not is recorded twice, and several foils of one card count as
 one.
 
+An outcome of either provider says what an import was planned to ask and how many addresses its records came
+from (`providerUsageEvidence`), also of one that failed after it was planned. That of another provider is null.
+
 ## TCGdex
 
 The set is asked for first and then each card on its list, one after another.

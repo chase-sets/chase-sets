@@ -1,5 +1,6 @@
 //! What LorcanaJSON is asked for, and the records its files become. `providers/lorcanajson/adapter.ts`.
 use crate::{
+    job::{BULK, Estimate},
     json,
     lorcana::{code, text, year},
     mapping::said,
@@ -73,6 +74,28 @@ impl Plan {
         match self.has_file() {
             true => format!("{HOST}sets/setdata.{}.json", self.code),
             false => format!("{HOST}allCards.json"),
+        }
+    }
+
+    /// One file, whatever is asked for.
+    pub fn estimate(&self) -> Estimate {
+        let reason = match (self.has_file(), self.has_cards) {
+            (true, true) => "One selected set file contains every card payload for the set.",
+            (true, false) => "One selected set file contains set metadata and card list.",
+            _ => {
+                "allCards.json is the only LorcanaJSON file that publishes a promo grouping's cards."
+            }
+        };
+        Estimate {
+            strategy: BULK,
+            requests: Some(1),
+            reason: Some(reason.into()),
+            page_size: None,
+            fields: Vec::new(),
+            fallback: None,
+            check: "not-supported".into(),
+            credits: None,
+            degraded: None,
         }
     }
 

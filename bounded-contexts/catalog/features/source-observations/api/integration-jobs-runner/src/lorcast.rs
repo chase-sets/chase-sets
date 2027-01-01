@@ -1,6 +1,7 @@
 //! What Lorcast is asked for, and the records its sets and cards become. `providers/lorcast/adapter.ts`.
 use crate::{
     address::segment,
+    job::{BULK, Estimate},
     json,
     lorcana::{code, text, year},
     mapping::{plain, said},
@@ -53,6 +54,25 @@ impl Plan {
     pub fn url(&self) -> String {
         let cards = if self.has_cards { "/cards" } else { "" };
         format!("{HOST}sets/{}{cards}", segment(&code(&self.code)))
+    }
+
+    /// One request, whatever is asked for: `lorcastUsageEstimate`.
+    pub fn estimate(&self) -> Estimate {
+        let reason = match self.has_cards {
+            true => "One selected-set cards request returns every card payload for the set.",
+            false => "One selected set request returns set metadata.",
+        };
+        Estimate {
+            strategy: BULK,
+            requests: Some(1),
+            reason: Some(reason.into()),
+            page_size: None,
+            fields: Vec::new(),
+            fallback: None,
+            check: "not-supported".into(),
+            credits: Some("Lorcast is a public API with no credentialed usage or credit endpoint.".into()),
+            degraded: Some("Respect Lorcast rate guidance: cache API data for at least 24 hours and pace requests.".into()),
+        }
     }
 
     fn wrong(&self) -> String {
