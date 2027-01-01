@@ -45,6 +45,7 @@ import {
   type PassFailure,
   type ProjectionDispatch,
 } from "./projection-dispatch";
+import { isDeclaredNativeHostGroup } from "./native-host-projections";
 import type { ProjectionIdleCheck, ProjectionRest } from "./projection-idle-check";
 import type { RecoveryRequest, RetryReply } from "./projection-socket";
 export { createProjectionIdleCheck, type ProjectionIdleCheck } from "./projection-idle-check";
@@ -545,7 +546,10 @@ export function collectWorkerRunners(
     : undefined;
 
   assertDispatchesBound(options.dispatches, runtime.projectionGroups);
-  const scheduled = runtime.projectionGroups.filter((group) => !dispatchFor(options.dispatches, group));
+  // A group only the native host can apply gets no polling runner, which could do nothing but fail.
+  const scheduled = runtime.projectionGroups.filter(
+    (group) => !dispatchFor(options.dispatches, group) && !isDeclaredNativeHostGroup(group),
+  );
   return [
     ...scheduled.map((group) =>
       createProjectionGroupWorkerRunner(group, {

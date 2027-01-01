@@ -23,6 +23,8 @@ import {
   doksProductionNativeProjectionGroups,
   doksProductionWorkerNativeGroupsEnv,
   doksProductionNativeJobs,
+  doksStandaloneNativeProjectionGroups,
+  listedNativeGroups,
   doksStagingNativeJobs,
   doksStagingNativeProjectionGroups,
   doksStagingWorkerNativeGroupsEnv,
@@ -42,6 +44,7 @@ import {
   contextEnvironmentToken,
   hostContexts,
   isNativeSharedGroupName,
+  standaloneGroups,
 } from "../deployables/platform-worker/src/native-shared-groups.ts";
 
 const repoRoot = path.resolve(".");
@@ -1161,6 +1164,14 @@ describe("render platform Helm values", () => {
     const counted = ["catalog.provider-scope-refresh", "job:catalog.source-observation-bulk-jobs.lane-1"];
     expect(counted.filter((name) => !isNativeJobName(name))).toEqual([]);
     if (jobs.some((name) => counted.includes(name))) expect(value("WORKER_NATIVE_TELEMETRY")).toBe("native");
+  });
+
+  it("lists every group only the native host can run, or renders nothing", () => {
+    expect(doksStandaloneNativeProjectionGroups).toEqual(standaloneGroups());
+    expect(listedNativeGroups(["notes", "cases"], ["cases"])).toBe("notes,cases");
+    expect(() => listedNativeGroups(["notes"], ["cases", "notes"])).toThrow(
+      "Only the native host runs cases: list them for it.",
+    );
   });
 
   it.each([

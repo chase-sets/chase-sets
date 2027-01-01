@@ -101,6 +101,7 @@ import {
   createProjectionReceiptPublisher,
   createScheduledRunnerDueProbe,
 } from "@chase-sets/platform-runtime/control-plane";
+import { isDeclaredNativeHostGroup } from "@chase-sets/platform-runtime/native-host-projections";
 import { isLoggableFailureCode } from "@chase-sets/platform-runtime/retention-sweep";
 import {
   createCategoryProjectionSocket,
@@ -2578,51 +2579,55 @@ export async function startDiscoveryCategoryNative(
     await startup.end();
     throw error;
   }
+  // A group its own declaration leaves to the native host has no TypeScript runner to go back to.
+  const standsAlone = (name: NativeSharedGroupName) => {
+    const { targetContextName, projectionName } = NATIVE_SHARED_GROUPS[name];
+    return input.projectionGroups.some(
+      (group) =>
+        group.targetContextName === targetContextName &&
+        group.projectionName === projectionName &&
+        isDeclaredNativeHostGroup(group),
+    );
+  };
+  const refuseGroup = (
+    name: NativeSharedGroupName,
+    what: string,
+    why: Readonly<{ stage: "host" | "dispatcher"; reason?: "binding" | "contract" | "unanswered" }>,
+  ) =>
+    input.logger.error(
+      `${what}; ${standsAlone(name) ? "no other runner has the group, and it stands still" : "the TypeScript runner keeps the group"}.`,
+      { type: `discovery-${name}-host.boot_refused`, ...why },
+    );
   // A group that reads the indexing decision is served only with it; without
   // one it stays on TypeScript.
   if (input.indexing === undefined && shared.some(sharedGroupReadsIndexing)) {
     for (const name of shared.filter(sharedGroupReadsIndexing))
-      input.logger.error("Native group indexing decision missing at boot; the TypeScript runner keeps the group.", {
-        type: `discovery-${name}-host.boot_refused`,
-        stage: "host",
-      });
+      refuseGroup(name, "Native group indexing decision missing at boot", { stage: "host" });
     shared = shared.filter((name) => !sharedGroupReadsIndexing(name));
   }
   // So is a group that appends only with the wake decision its appends follow.
   if (!input.commitWakes && shared.some(sharedGroupAppends)) {
     for (const name of shared.filter(sharedGroupAppends))
-      input.logger.error("Native group wake decision missing at boot; the TypeScript runner keeps the group.", {
-        type: `discovery-${name}-host.boot_refused`,
-        stage: "host",
-      });
+      refuseGroup(name, "Native group wake decision missing at boot", { stage: "host" });
     shared = shared.filter((name) => !sharedGroupAppends(name));
   }
   // So is the group that turns added funds into Prepaid Balance only with whether this worker holds them.
   if (input.prepaidBalance === undefined && shared.some(sharedGroupReadsPrepaidSetting)) {
     for (const name of shared.filter(sharedGroupReadsPrepaidSetting))
-      input.logger.error("Native group prepaid setting missing at boot; the TypeScript runner keeps the group.", {
-        type: `discovery-${name}-host.boot_refused`,
-        stage: "host",
-      });
+      refuseGroup(name, "Native group prepaid setting missing at boot", { stage: "host" });
     shared = shared.filter((name) => !sharedGroupReadsPrepaidSetting(name));
   }
   // A group whose runner creates untaxed orders is served only while this
   // worker's own commands would create them too.
   if (!input.zeroTaxOrders && shared.some(sharedGroupCreatesZeroTaxOrders)) {
     for (const name of shared.filter(sharedGroupCreatesZeroTaxOrders))
-      input.logger.error("Native group creates untaxed orders; the TypeScript runner keeps the group.", {
-        type: `discovery-${name}-host.boot_refused`,
-        stage: "host",
-      });
+      refuseGroup(name, "Native group creates untaxed orders", { stage: "host" });
     shared = shared.filter((name) => !sharedGroupCreatesZeroTaxOrders(name));
   }
   // And one that asks Stripe, only beside an account the host takes.
   if (!input.stripe || !validNativeStripeAccount(input.stripe)) {
     for (const name of shared.filter(sharedGroupAsksStripe))
-      input.logger.error("Native group's Stripe account missing at boot; the TypeScript runner keeps the group.", {
-        type: `discovery-${name}-host.boot_refused`,
-        stage: "host",
-      });
+      refuseGroup(name, "Native group's Stripe account missing at boot", { stage: "host" });
     shared = shared.filter((name) => !sharedGroupAsksStripe(name));
   }
   const refuseJob = (job: NativeJobName, stage: "host" | "dispatcher", reason: string) =>
@@ -2734,11 +2739,7 @@ export async function startDiscoveryCategoryNative(
     const kept: NativeSharedGroupName[] = [];
     for (const name of shared) {
       if (accepted(picker, [...kept, name]) || !accepted(picker, kept)) kept.push(name);
-      else
-        input.logger.error("Native group binding refused at boot; the TypeScript runner keeps the group.", {
-          type: `discovery-${name}-host.boot_refused`,
-          stage: "host",
-        });
+      else refuseGroup(name, "Native group binding refused at boot", { stage: "host" });
     }
     shared = kept;
     // Then each job, beside the groups and jobs already kept.
@@ -2927,7 +2928,7 @@ export async function startDiscoveryCategoryNative(
         });
       }
     }
-    // Each shared group likewise keeps its TypeScript runner when its dispatcher refuses.
+    // Each shared group likewise keeps its TypeScript runner when its dispatcher refuses, if it has one.
     const sharedDispatches: Partial<Record<NativeSharedGroupName, ProjectionDispatch>> = {};
     const attestDeadline = performance.now() + attestTiming.budgetMs;
     for (const name of shared) {
@@ -2955,16 +2956,15 @@ export async function startDiscoveryCategoryNative(
         const attested = await attestSharedGroup(socket, attestDeadline, attestTiming);
         if (attested !== dispatch.fingerprint) {
           reason = attested === undefined ? "unanswered" : "contract";
+          // Every pass attests the contract first and a failed one is tried again with growing waits,
+          // so a group with no other runner begins once its host answers.
+          if (reason === "unanswered" && standsAlone(name)) sharedDispatches[name] = dispatch;
           throw new Error("Native group attestation refused.");
         }
         sharedDispatches[name] = dispatch;
       } catch (error) {
         if (input.local) throw error;
-        input.logger.error("Native group dispatcher refused at boot; the TypeScript runner keeps the group.", {
-          type: `discovery-${name}-host.boot_refused`,
-          stage: "dispatcher",
-          reason,
-        });
+        refuseGroup(name, "Native group dispatcher refused at boot", { stage: "dispatcher", reason });
       }
     }
     // So does each job: its host must attest this worker's build, interval and databases now.

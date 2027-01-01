@@ -1814,6 +1814,23 @@ jobs:
             --field platform_image_digest="$PLATFORM_IMAGE_DIGEST"
           echo "Dispatched advisory staging evidence for ${RELEASE_COMMIT}@${PLATFORM_IMAGE_DIGEST}."
 
+      - name: Check the staging groups only the native host runs
+        timeout-minutes: 8
+        if: env.SHOULD_DEPLOY != 'false'
+        env:
+          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # The release names its groups, and one older than this check has none that it could name.
+          if [ ! -f ./scripts/native-only-groups-check.mjs ]; then
+            echo "::notice::This release is older than the check of groups only the native host runs."
+            exit 0
+          fi
+          node ./scripts/native-only-groups-check.mjs \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release "$CHASE_SETS_HELM_RELEASE" \
+            --image-digest "$RELEASE_IMAGE_DIGEST"
+
       - name: Smoke check
         timeout-minutes: 12
         if: env.SHOULD_DEPLOY != 'false'
@@ -3197,6 +3214,22 @@ jobs:
         env:
           MANAGED_POSTGRES_CA_PATH: ${{ runner.temp }}/digitalocean-managed-postgres-ca.pem
         run: rm -f -- "$MANAGED_POSTGRES_CA_PATH"
+
+      - name: Check the production groups only the native host runs
+        timeout-minutes: 8
+        env:
+          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # The release names its groups, and one older than this check has none that it could name.
+          if [ ! -f ./scripts/native-only-groups-check.mjs ]; then
+            echo "::notice::This release is older than the check of groups only the native host runs."
+            exit 0
+          fi
+          node ./scripts/native-only-groups-check.mjs \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release "$CHASE_SETS_HELM_RELEASE" \
+            --image-digest "$RELEASE_IMAGE_DIGEST"
 
       - name: Smoke check
         timeout-minutes: 15
