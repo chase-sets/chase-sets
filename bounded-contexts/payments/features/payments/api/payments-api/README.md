@@ -158,8 +158,9 @@ they refuse.
    `payments:wallet-funding:<id>:create`. Before that it looks at the wallet once more, because money may have come back
    to it. When the amount does not fit any more, the payment ends and Stripe is not asked. So it does, with 400
    `funding_balance_unavailable`, when the wallet or the reservations cannot be read within five seconds, when the
-   reservation is gone, and when the request recorded more than a minute ago that it would ask. When Stripe does not confirm it, the answer is 201 with the outcome
-   `reconciliation-required`, and the reconciliation finds out. Nothing here asks Stripe to create it again.
+   reservation is gone, and when the request recorded more than a minute ago that it would ask. When Stripe does not
+   confirm it, the answer is 201 with the outcome `reconciliation-required`, and the reconciliation finds out. Nothing
+   here asks Stripe to create it again.
 5. `POST …/check` asks Stripe how the payment stands and records it. It has what the card form goes on with only while
    the account may still pay. When Stripe does not answer, the state is `unknown`.
 6. `POST …/refunds` has part or all of a payment paid back. The caller names each refund, and the same name again never
@@ -405,8 +406,11 @@ Whether money can be added is told with the first reason why it cannot:
 3. The Payments Terms, by the events of their activation. While they are in force nobody can add money, because
    nobody can agree to the ones that are published; `incumbent_tests.rs` fails once they can be agreed to. In
    production nobody can while they are not in force either.
-4. The limits in force, or those of the launch, and what the account asked to add in the last 30 days. Limits
-   that cannot be read are `funding_limits_invalid`. The TypeScript API keeps them for up to a second.
+4. The limits in force, or those of the launch. Those of an account (the most it may hold, and the lower ones of a
+   new account) are `funding_account_limits_invalid` when they cannot be read, and those of every payment
+   `funding_limits_invalid`. The TypeScript API keeps the latter for up to a second.
+5. The account's wallet, which has to be read within five seconds: `funding_balance_unavailable`.
+6. What the account asked to add in the last 30 days, and then what it may still hold.
 
 A database that fails and terms with a history that no command writes are 500.
 

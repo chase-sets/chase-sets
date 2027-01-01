@@ -116,8 +116,19 @@ export async function limits(bench: Bench) {
   await refused(bench, "a quote beside a wallet nobody can read", unknown, asks);
   await refused(bench, "a payment beside a wallet nobody can read", unknown, starting(bench, next(), quote, all));
 
-  // A new account may add less.
   await holds(bench);
+  await held.blocking(
+    bench,
+    (client) => client.query("LOCK TABLE event_store_events IN ACCESS EXCLUSIVE MODE"),
+    async () => {
+      const silent = "a quote beside a wallet that does not answer";
+      const { native } = await compare.same(silent, 400, asks);
+      compare.note(silent, codeOf(native) === unknown ? null : `is refused for ${codeOf(native)}`);
+    },
+    "settlement",
+  );
+
+  // A new account may add less.
   const [above, more] = ["funding_above_maximum", "funding_rolling_limit_exceeded"];
   for (const [name, since] of [
     ["a new account", ago(29 * day)],
