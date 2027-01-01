@@ -8,6 +8,7 @@ import type { MarketplaceApiEnv } from "../../../api";
 import { createMarketplaceServices } from "../../../support/runtime-support/services";
 import { initialMarketplaceListingState } from "../domain/domain";
 import { sendListingCommandsWithFreshAttempts } from "../tests/listing-attempt-test-support";
+import { storeThatLosesAnswers } from "../tests/lost-commit-test-support";
 import { createAccountListingRoutes, createPublicListingRoutes } from "./route";
 import { createMarketplaceListingRuntime } from "./runtime";
 
@@ -82,9 +83,10 @@ async function listingApp(rows: (sql: string) => unknown[] = () => [], fixedFee 
       throw new Error("Unexpected transaction");
     },
   };
+  const { eventStore: store, loseNextAnswer, arrive } = storeThatLosesAnswers(eventStore);
   const listings = createMarketplaceListingRuntime({
     db,
-    eventStore,
+    eventStore: store,
     commercialTermsResolver: createMarketplaceServices(db).commercialTermsResolver,
     checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION, saveCheckpoint: async () => {} },
   });
@@ -105,7 +107,7 @@ async function listingApp(rows: (sql: string) => unknown[] = () => [], fixedFee 
   });
   app.route("/account", createAccountListingRoutes(listings));
   app.route("/", createPublicListingRoutes(listings));
-  return { app, eventStore };
+  return { app, eventStore, loseNextAnswer, arrive };
 }
 
 async function post(path: string, body: unknown, rows?: (sql: string) => unknown[]) {
@@ -344,6 +346,57 @@ describe("two different changes at the same moment", () => {
       },
     });
     expect(await eventStore.readAll()).toHaveLength(before + 1);
+  });
+});
+
+describe("a change whose answer from the database was lost", () => {
+  const changes = [
+    ["listings/lst_1/price", { priceAmount: "12.00", priceCurrencyCode: "USD" }],
+    ["listings/lst_1/purchase-limits", { purchaseLimits: { maxUnitsPerOrder: 1 } }],
+    ["listings/lst_1/withdraw", {}],
+    ["listing-availability/disable", {}],
+    ["order-capacity", { maxOpenOrders: 3 }],
+  ] as const;
+
+  it.each(changes)("is never said not to be made, and is made once when sent again: %s", async (path, body) => {
+    const { app, eventStore, loseNextAnswer, arrive } = await listingApp();
+    const before = (await eventStore.readAll()).length;
+    const send = async () => {
+      const response = await app.request(`/account/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": "seller_lost_answer_0001" },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    loseNextAnswer("under way");
+    expect(await send()).toMatchObject({ status: 500, body: { error: { code: "internal_error" } } });
+    await arrive();
+    expect((await send()).status).toBe(200);
+    expect(await eventStore.readAll()).toHaveLength(before + 1);
+  });
+
+  it("is unknown in a batch too, and made once when the batch is sent again", async () => {
+    const { app, eventStore, loseNextAnswer, arrive } = await listingApp();
+    const ofListing = () => eventStore.readStream({ streamId: "marketplace.listing-lst_1" });
+    const before = (await ofListing()).length;
+    const send = async () => {
+      const response = await app.request("/account/listings/batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": "seller_lost_answer_0002" },
+        body: JSON.stringify({
+          batchId: "seller_lost_answer_0002",
+          family: "listing.withdraw",
+          listingIds: ["lst_1"],
+        }),
+      });
+      return ((await response.json()) as { items: { outcome: string }[] }).items.map(({ outcome }) => outcome);
+    };
+    loseNextAnswer("under way");
+    expect(await send()).toEqual(["unknown"]);
+    await arrive();
+    expect(await send()).toEqual(["succeeded"]);
+    expect(await ofListing()).toHaveLength(before + 1);
   });
 });
 
