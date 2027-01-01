@@ -8,6 +8,7 @@ const daily = () => import("./native-parity/catalog-daily");
 const lists = () => import("./native-parity/catalog-daily-lists");
 const batches = () => import("./native-parity/catalog-batch-previews");
 const confirms = () => import("./native-parity/catalog-batch-confirms");
+const counts = () => import("./native-parity/catalog-counts");
 
 describeParity(
   "the native host tells how the Catalog's providers stand",
@@ -39,5 +40,7 @@ describeParity(
     "a batch of syncs, and what keeps it back": async () => (await batches()).batchGates,
     "a batch of syncs that is confirmed": async () => (await confirms()).batchConfirms,
     "a batch whose requests are paid for": async () => (await confirms()).paidConfirms,
+    "a quote of counts": async () => (await counts()).quotedCounts,
+    "a quote of counts, and what becomes of it": async () => (await counts()).retainedCounts,
   },
 );
