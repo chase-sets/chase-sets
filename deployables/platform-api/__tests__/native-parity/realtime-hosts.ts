@@ -147,7 +147,8 @@ export async function relayed(bench: Bench) {
     ["REALTIME_CURSOR_SIGNING_SECRET", "parity-secret"],
     ["PLATFORM_CONTROL_DATABASE_URL", ""],
   ] as const) {
-    await bench.restart({ [setting]: value });
+    // Other contexts cannot do without that database.
+    await bench.restart({ PLATFORM_API_NATIVE_CONTEXTS: "realtime,discovery", [setting]: value });
     const stream = await open(`with ${setting}`, false, publicPath("listing:relayed"));
     stream.leave();
     await nobodyIsLeft(bench);
