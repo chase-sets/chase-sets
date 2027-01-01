@@ -134,7 +134,7 @@ fn copy(row: &Row, connection: &str, buffer: Buffer) -> Result<Stock, Error> {
         title: get(row, "title")?,
         subtitle: get(row, "subtitle")?,
         condition: match target {
-            Some(target) => Some(target),
+            Some(target) => Some(condition::mapped_key(target)),
             None => own()?,
         },
         publish_quantity: match offered.quantity() {

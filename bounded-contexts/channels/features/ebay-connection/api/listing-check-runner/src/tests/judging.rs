@@ -22,6 +22,7 @@ const SLAB: [(&str, &str); 3] = [
     ("dim_seed_grade", "chc_seed_grade_mint_9"),
 ];
 const NEW_TS: &str = include_str!("../../../../../ebay-publication/domain/new-listing.ts");
+const NO_GAME: &str = "ctg_seed_collectible_cards";
 const PHOTO: &str = "https://photos.example/1.webp";
 
 fn scope() -> Scope {
@@ -126,7 +127,7 @@ fn a_card_is_described_from_what_chase_sets_knows() {
         sku: "itm01A".into(),
         title: "Dragonite 4/62 Fossil Holofoil Rare".into(),
         description: "<p>Dragonite 4/62</p><p>Fossil Holofoil Rare</p><p>Excellent</p>".into(),
-        game: "Pok\u{e9}mon TCG".into(),
+        game: Some("Pok\u{e9}mon TCG".into()),
         card: "Dragonite".into(),
         number: Some("4/62".into()),
         condition: Condition {
@@ -234,13 +235,13 @@ fn a_card_is_listed_under_the_game_catalog_files_it_under() {
             let listed = ready(|it| {
                 it.listing.categories = vec!["another".into(), category.into()];
             });
-            assert_eq!(listed.game, game);
+            assert_eq!(listed.game.as_deref(), Some(game));
             // A category Catalog has no name for keeps this one.
             let listed = ready(|it| {
                 it.listing.categories = vec![category.into()];
                 it.games = vec![(category.into(), None)];
             });
-            assert_eq!(listed.game, game);
+            assert_eq!(listed.game.as_deref(), Some(game));
         }
     }
 }
@@ -252,7 +253,8 @@ fn catalogs_own_name_for_a_game_comes_first() {
         it.games = categories.iter().map(named).collect();
         it.listing.categories = it.games.iter().map(|(id, _)| id.clone()).collect();
     };
-    let named = |categories: &[(&str, Option<&str>)]| ready(|it| filed(it, categories)).game;
+    let named =
+        |categories: &[(&str, Option<&str>)]| ready(|it| filed(it, categories)).game.unwrap();
     let pokemon = "ctg_seed_pokemon_tcg";
     let blood = Some(" Flesh and Blood ");
     assert_eq!(named(&[("one", blood)]), "Flesh and Blood");
@@ -282,6 +284,87 @@ fn catalogs_own_name_for_a_game_comes_first() {
             filed(it, several)
         });
     }
+}
+
+/// A sticker of no game, as Catalog files one.
+fn sticker(it: &mut Facts) {
+    it.listing.categories = vec![NO_GAME.into()];
+    it.listing.texts[0] = Some("Pikachu 25".into());
+    it.listing.texts[1] = Some("1998 Merlin Pok\u{e9}mon Stickers, Sticker".into());
+}
+
+#[test]
+fn a_card_of_no_game_goes_to_ebays_category_for_such_cards() {
+    assert!(IDS_TS.contains(&format!("\"{NO_GAME}\"")));
+    let raw = ready(sticker);
+    let stated = Condition {
+        condition: "USED_VERY_GOOD".into(),
+        descriptors: pairs(&[("40001", "400011")]),
+    };
+    assert_eq!((raw.game.as_deref(), &raw.condition), (None, &stated));
+    let item = draft::item_body(&raw, &json!([PHOTO]));
+    assert!(
+        item.contains(r#""aspects":{"Card Name":["Pikachu 25"]},"#),
+        "{item}"
+    );
+    let terms = draft::terms(&raw);
+    assert!(terms.contains(r#""categoryId":"183050""#), "{terms}");
+
+    let slab = ready(|it| {
+        slab(it, &json!("12345678"));
+        sticker(it);
+        // The category may be known without a game.
+        it.games = vec![(NO_GAME.into(), None)];
+    });
+    assert_eq!(
+        slab.title,
+        "PSA 9 Pikachu 25 1998 Merlin Pok\u{e9}mon Stickers, Sticker"
+    );
+    assert_eq!(
+        slab.condition.descriptors,
+        pairs(&[("27501", "275010"), ("27502", "275022")])
+    );
+    assert_eq!(slab.certificate.as_deref(), Some("12345678"));
+
+    // Its number is optional, so nothing is taken from its name for one.
+    for name in ["Apollo 11", "Queen of Hearts Q"] {
+        let named = ready(|it| {
+            sticker(it);
+            it.listing.texts[0] = Some(name.into());
+        });
+        assert_eq!((named.card.as_str(), named.number), (name, None));
+    }
+}
+
+#[test]
+fn a_card_of_no_game_is_filed_nowhere_else_and_has_a_grader_of_that_category() {
+    let trainers = "ctg_seed_trainer_cards";
+    assert!(IDS_TS.contains(&format!("\"{trainers}\"")));
+    for (categories, games) in [
+        (&[NO_GAME, "ctg_seed_singles"][..], &[][..]),
+        // A game's category that does not name its game.
+        (&[NO_GAME, trainers], &[]),
+        (&[trainers, NO_GAME], &[(trainers, None)]),
+        (&[NO_GAME], &[(NO_GAME, Some("Pok\u{e9}mon TCG"))]),
+    ] {
+        refused("filed elsewhere", Fault::Game, &scope(), |it| {
+            sticker(it);
+            it.listing.categories = categories.iter().map(|id| (*id).into()).collect();
+            let named = |(id, name): &(&str, Option<&str>)| ((*id).into(), name.map(Into::into));
+            it.games = games.iter().map(named).collect();
+        });
+    }
+    refused("a grader of games only", Fault::Game, &scope(), |it| {
+        slab(it, &json!("12345678"));
+        let ace = "chc_seed_grading_company_ace";
+        choose(&mut it.listing, &[SLAB[0], (SLAB[1].0, ace), SLAB[2]]);
+        sticker(it);
+    });
+    // What is not known to be a condition is told as that first.
+    refused("no such condition", Fault::Condition, &scope(), |it| {
+        choose(&mut it.listing, &[RAW[0], (RAW[1].0, "another-scale")]);
+        sticker(it);
+    });
 }
 
 fn refused(

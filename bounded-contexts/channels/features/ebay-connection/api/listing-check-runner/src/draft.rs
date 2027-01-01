@@ -1,6 +1,6 @@
 //! A listing eBay does not have yet, as eBay is asked for it
 //! (`ebay-publication/api/provider.ts`). Nothing is for sale until its offer is published.
-use crate::{condition, judge::New, judge::SINGLE_CARDS};
+use crate::{condition, judge::New};
 use chase_sets_channels_ebay::{Answered, Call, Ebay, component};
 use chase_sets_channels_outbound_operations_runner::offer::{self, INVENTORY, Refusal};
 use chase_sets_projection_runner::js;
@@ -135,11 +135,18 @@ pub(crate) fn item_body(listing: &New, photos: &Value) -> String {
     });
     let descriptors: Vec<String> = described.chain(certificate).collect();
     let descriptors = descriptors.join(",");
-    let (game, card) = (quoted(&listing.game), quoted(&listing.card));
-    let mut aspects = format!(r#""Game":[{game}],"Card Name":[{card}]"#);
-    if let Some(number) = &listing.number {
-        aspects += &format!(r#","Card Number":[{}]"#, quoted(number));
-    }
+    let named = [
+        ("Game", listing.game.as_deref()),
+        ("Card Name", Some(listing.card.as_str())),
+        ("Card Number", listing.number.as_deref()),
+    ];
+    let stated = named
+        .into_iter()
+        .filter_map(|(name, text)| Some((name, text?)));
+    let aspects: Vec<_> = stated
+        .map(|(name, text)| format!(r#""{name}":[{}]"#, quoted(text)))
+        .collect();
+    let aspects = aspects.join(",");
     let condition = quoted(&condition.condition);
     let (title, description) = (quoted(&listing.title), quoted(&listing.description));
     let photos = js::stringify(photos);
@@ -154,7 +161,7 @@ pub(crate) fn item_body(listing: &New, photos: &Value) -> String {
 
 pub(crate) fn terms(listing: &New) -> String {
     let quantity = listing.quantity;
-    let (category, location) = (quoted(SINGLE_CARDS), quoted(&listing.location));
+    let (category, location) = (quoted(listing.category()), quoted(&listing.location));
     let price = offer::amount(listing.price);
     let [fulfillment, payment, returns] = listing.policies.each_ref().map(|id| quoted(id));
     let price = format!(r#"{{"price":{{"currency":"USD","value":"{price}"}}}}"#);

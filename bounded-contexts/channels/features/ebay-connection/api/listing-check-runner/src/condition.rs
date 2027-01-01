@@ -103,13 +103,51 @@ pub fn of(options: &[(String, String)], graded: bool) -> Option<Condition> {
     })
 }
 
-/// One comparable value for a condition and its descriptors, whichever side states it
-/// (`ebayConditionKey`).
+/// The lower steps of the raw scale, as eBay's category for cards of no game has them and as
+/// the one for card games does.
+const OTHER_STEPS: [(&str, &str); 3] = [
+    ("400011", "400015"),
+    ("400012", "400016"),
+    ("400013", "400017"),
+];
+/// Graders eBay lists for card games only: PCA, PCG, Ace, TCG and ARK.
+const GAME_GRADERS: [&str; 5] = ["2750111", "2750118", "2750119", "2750121", "2750122"];
+
+/// The same condition in eBay's category for cards of no game. None when it does not have it
+/// (`ebayOtherCardCondition`).
+pub fn of_no_game(known: &Condition) -> Option<Condition> {
+    let mut descriptors = known.descriptors.clone();
+    for (id, value) in &mut descriptors {
+        if id == GRADER && GAME_GRADERS.contains(&value.as_str()) {
+            return None;
+        }
+        let other = OTHER_STEPS
+            .iter()
+            .find(|(_, game)| id == STEP && value == game);
+        if let Some((other, _)) = other {
+            *value = (*other).to_owned();
+        }
+    }
+    Some(Condition {
+        condition: known.condition.clone(),
+        descriptors,
+    })
+}
+
+/// One comparable value for a condition and its descriptors, whichever side states it and in
+/// whichever category (`ebayConditionKey`).
 pub fn key(condition: &str, descriptors: &[(String, String)]) -> String {
     if descriptors.is_empty() {
         return condition.to_owned();
     }
-    let mut sorted: Vec<_> = descriptors.iter().collect();
+    let in_a_game = |(id, value): &(String, String)| {
+        let game = OTHER_STEPS
+            .iter()
+            .find(|(other, _)| id == STEP && value == other);
+        let value = game.map_or(value.as_str(), |(_, game)| *game);
+        (id.clone(), value.to_owned())
+    };
+    let mut sorted: Vec<_> = descriptors.iter().map(in_a_game).collect();
     // As JavaScript sorts a list of pairs: by their text.
     sorted.sort_by_cached_key(|(id, value)| -> Vec<u16> {
         format!("{id},{value}").encode_utf16().collect()
@@ -117,6 +155,25 @@ pub fn key(condition: &str, descriptors: &[(String, String)]) -> String {
     let mut parts = vec![json!(condition)];
     parts.extend(sorted.into_iter().map(|(id, value)| json!([id, value])));
     Value::Array(parts).to_string()
+}
+
+/// The same value for a condition that a seller's mapping names. A text that is no such value
+/// stays as it is (`ebayMappedConditionKey`).
+pub fn mapped_key(target: String) -> String {
+    if !target.starts_with('[') {
+        return target;
+    }
+    match serde_json::from_str::<Vec<Value>>(&target).as_deref() {
+        Ok([Value::String(condition), stated @ ..]) if !stated.is_empty() => {
+            let pairs = stated.iter().map(|pair| match pair.as_array()?.as_slice() {
+                [Value::String(id), Value::String(value)] => Some((id.clone(), value.clone())),
+                _ => None,
+            });
+            let pairs: Option<Vec<_>> = pairs.collect();
+            pairs.map_or(target, |pairs| key(condition, &pairs))
+        }
+        _ => target,
+    }
 }
 
 /// The same value for a card listing that states only its descriptors, which eBay allows

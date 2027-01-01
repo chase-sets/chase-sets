@@ -719,6 +719,7 @@ const nearMint = [
   { dimensionId: form.dimensionId, optionId: form.optionIds.raw },
   { dimensionId: condition.dimensionId, optionId: condition.optionIds.nearMint },
 ];
+const excellent = [nearMint[0]!, { dimensionId: condition.dimensionId, optionId: condition.optionIds.excellent }];
 const gemMint = [
   { dimensionId: form.dimensionId, optionId: form.optionIds.graded },
   { dimensionId: gradingCompany.dimensionId, optionId: gradingCompany.optionIds.psa },
@@ -876,17 +877,19 @@ it.skipIf(!config)(
         of?: string;
         /** The certificate of a PSA 10. */
         slab?: string;
+        /** An excellent card instead of a near mint one. */
+        worn?: true;
         /** The categories Catalog files it under. */
         filed?: readonly string[];
       }>;
       /** A card that the seller has for sale here. */
       const stocks = async (seller: string, card: string, given: Stocks = {}) => {
         const { accountId } = targetOf(seller);
-        const { epid, total = 1, price = "15.00", photo, of = card, slab } = given;
+        const { epid, total = 1, price = "15.00", photo, of = card, slab, worn } = given;
         const { filed = [catalogSeedIds.categories.singles] } = given;
         const { channels: db } = inc;
         const catalog = "cat_" + seller + "_" + of;
-        const options = slab ? gemMint : nearMint;
+        const options = slab ? gemMint : worn ? excellent : nearMint;
         const key = deriveChannelSelectedOptionKey(options);
         if (of === card) {
           await db.query(
@@ -2603,7 +2606,7 @@ it.skipIf(!config)(
         console.info("n: commit wakes");
 
         // A card goes by the one game its categories name on eBay, and by none when they name two.
-        const { yugioh, lorcana } = catalogSeedIds.categories;
+        const { yugioh, lorcana, collectibleCards } = catalogSeedIds.categories;
         const names = async (category: string, game: string | null) =>
           inc.channels.query(
             `INSERT INTO channels_catalog_category_facts (category_id,ebay_game_name,updated_at,category_stream_version)
@@ -2623,18 +2626,46 @@ it.skipIf(!config)(
           renamed: { filed: [yugioh] },
           two: { filed: ["ctg_blood"] },
           unnamed: { filed: ["ctg_gone"] },
+          // Of no game, and then one that is filed under a game as well.
+          sticker: { filed: [collectibleCards] },
+          worn: { worn: true, filed: [collectibleCards] },
+          mixed: { filed: [collectibleCards] },
         });
         await wants("o-games");
         await inc.channels.query(
           `INSERT INTO channels_catalog_item_category_facts
-            (catalog_item_id,category_id,assigned,updated_at,catalog_item_stream_version) VALUES ('cat_o-games_two','ctg_digimon',true,$1,2)`,
-          [ago(100)],
+            (catalog_item_id,category_id,assigned,updated_at,catalog_item_stream_version)
+            VALUES ('cat_o-games_two','ctg_digimon',true,$1,2),('cat_o-games_mixed',$2,true,$1,2)`,
+          [ago(100), yugioh],
         );
         await names("ctg_gone", null);
         await copy();
-        ebay.says(publishing("o-games", ["blood", "both", "known", "renamed"]));
+        ebay.says(publishing("o-games", ["blood", "both", "known", "renamed", "sticker", "worn"]));
         await pass("o-games", "o-games");
         ebay.says({});
+        // eBay names the lower steps of a raw card by other values in its category for cards of no game.
+        await connected("o-scale");
+        const step = (value: string) => ({ item: { conditionDescriptors: [{ name: "40001", values: [value] }] } });
+        await stocks("o-scale", "worn", { worn: true });
+        lists("o-scale", "worn", step("400011"));
+        // The seller calls a near mint card good, as that category has it.
+        await stocks("o-scale", "mapped");
+        lists("o-scale", "mapped", step("400016"));
+        await stocks("o-scale", "unmapped");
+        lists("o-scale", "unmapped", step("400010"));
+        await inc.channels.query(
+          `INSERT INTO channels_channel_mappings
+            (connection_id,dimension,source_key,target_key,confidence_tier,review_status,provenance,evidence,updated_at,last_stream_version)
+            SELECT current_connection_id,'condition',$2,$3,'manual','accepted','operator','{}',$4,1
+            FROM channels_ebay_seller_bindings WHERE account_id=$1`,
+          [
+            "acc_o-scale",
+            "selected-option:" + nearMint[1]!.dimensionId + ":" + nearMint[1]!.optionId,
+            JSON.stringify(["USED_VERY_GOOD", ["40001", "400012"]]),
+            ago(200),
+          ],
+        );
+        await scans("o-scale", "o-scale");
         console.info("o: the game of a card's categories");
       });
       expect(said).toEqual(RECEIPTS);
