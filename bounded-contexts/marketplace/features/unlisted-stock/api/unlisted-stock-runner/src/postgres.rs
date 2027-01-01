@@ -8,6 +8,7 @@ use crate::{Tried, Unlisted, key, tried};
 use chase_sets_marketplace_listing_command_runner::{
     Outcome, Stock,
     attempt::listing_id,
+    outside,
     postgres::{
         TARGET as MARKETPLACE,
         stock::{IDENTITY, create, publish},
@@ -37,9 +38,15 @@ use tokio_postgres::{
 
 const PRICING: &str = "pricing";
 /// The contexts this job opens beyond its own: Pricing for the prices, Commercial Terms
-/// for fees, Inventory for the names of a seller's own market and Identity for a seller
-/// Commercial Terms does not have yet.
-pub const FURTHER: &[&str] = &[PRICING, "commercial-terms", INVENTORY, IDENTITY];
+/// for fees, Inventory for the names of a seller's own market, Identity for a seller
+/// Commercial Terms does not have yet and Channels for items that may sell elsewhere.
+pub const FURTHER: &[&str] = &[
+    PRICING,
+    "commercial-terms",
+    INVENTORY,
+    IDENTITY,
+    outside::CONTEXT,
+];
 
 /// `PRICING_PAGE`.
 const PRICES: usize = 500;

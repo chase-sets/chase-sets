@@ -724,6 +724,7 @@ export const nativeApiContexts = {
     "identity",
     "fulfillment",
     "pricing",
+    "channels",
     "settlement",
     "payments",
     "control",
@@ -737,7 +738,7 @@ export const nativeApiContexts = {
   fulfillment: ["catalog", "channels", "identity", "inventory", "ordering", "payments", "settlement"],
   identity: ["marketplace", "settlement"],
   inventory: ["marketplace", "pricing", "checkout"],
-  marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "control"],
+  marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "channels", "control"],
   notifications: [
     ...["pricing", "ordering", "fulfillment", "inventory"],
     ...["settlement", "marketplace", "customer-feedback", "payments"],
@@ -775,7 +776,8 @@ export const nativeApiMounts = {
 
 // Of these, the databases that only the changes of a context read (`READ_BY_CHANGES` in its crate).
 export const nativeApiReadByChanges = {
-  checkout: ["pricing", "control"],
+  checkout: ["channels", "pricing", "control"],
+  marketplace: ["channels"],
 };
 
 /** What a host reads that answers these contexts. A single excepted route leaves the others their databases. */
@@ -832,8 +834,9 @@ export const nativeApiStagingExcept = [
   // Keeps stock for a checkout. It stays with the TypeScript API for now; extending and releasing it are native.
   "POST /api/inventory/checkout-reservations",
   "POST /api/inventory/checkout-reservations/batch",
-  "payments:writes",
-  "settlement:writes",
+  // Asking for a payout, and what it would pay. They stay with the TypeScript API, also where the host has Stripe's key.
+  "POST /api/settlement/payouts",
+  "POST /api/settlement/payouts/preview",
 ];
 
 // Those production's host answers. Every change a context has or gains stays with the TypeScript API. Five

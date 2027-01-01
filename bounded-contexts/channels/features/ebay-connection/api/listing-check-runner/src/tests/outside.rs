@@ -39,7 +39,7 @@ fn graded(item: &str, product: Option<&str>, certificate: &str) -> Stock {
     })
 }
 
-fn listing(id: &str, change: impl FnOnce(&mut Listing)) -> Listing {
+pub fn listing(id: &str, change: impl FnOnce(&mut Listing)) -> Listing {
     let mut listing = Listing {
         listing_id: id.into(),
         title: Some(format!("Seller Hub {id}")),

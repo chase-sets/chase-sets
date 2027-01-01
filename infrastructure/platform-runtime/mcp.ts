@@ -1520,12 +1520,14 @@ async function callTool(
     return response;
   } catch (error) {
     const { answer, reason } = describeMcpFailure(`tool ${tool.name}`, error);
-    const auditReason = tool.guardrails.idempotencyAuthority === "owner" ? "owner-command-failed" : reason;
     // The change can have been made before a failure of ours, or by a provider that gave no clear answer. Its key stays
     // reserved then.
     const providerFailure = providerFailureOf(error);
     const unconfirmed = providerFailure !== null && isProviderOutcomeUnknown(providerFailure);
-    const outcomeUnknown = reservedIdempotency !== null && (unconfirmed || isInternalFailure(error));
+    const isOurs = isInternalFailure(error);
+    const outcomeUnknown = reservedIdempotency !== null && (unconfirmed || isOurs);
+    // An owner's own words for a refusal go to the caller alone. A failure of ours has one reason for every tool.
+    const isOwnersRefusal = tool.guardrails.idempotencyAuthority === "owner" && providerFailure === null && !isOurs;
     const said = outcomeUnknown && unconfirmed ? "An outside provider didn't confirm this request." : answer;
     const response = mcpToolErrorResult(outcomeUnknown ? `${said} ${IDEMPOTENCY_OUTCOME_UNKNOWN}` : said);
     if (reservedIdempotency && !outcomeUnknown) {
@@ -1538,7 +1540,7 @@ async function callTool(
       ...mcpAuditActor(actor),
       auditEventName: tool.audit.eventName,
       targetType: tool.audit.targetType,
-      reason: auditReason,
+      reason: isOwnersRefusal ? "owner-command-failed" : reason,
       sensitiveInputFields: tool.audit.sensitiveInputFields,
     });
 

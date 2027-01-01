@@ -152,6 +152,48 @@ groups:
         for: 2m
         labels:
           severity: warning
+      # A call that fails is an HTTP 200 with an error inside, so the alert on HTTP errors never sees it.
+      - uid: platform-api-agent-tool-failures
+        title: Agent tool calls fail on our side
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: Prometheus
+            relativeTimeRange:
+              from: 600
+              to: 0
+            model:
+              # increase does not count what a series begins with, and a tool's first failure begins one.
+              expr: sum by (deployment_environment, tool) (chase_sets_mcp_audit_records_total{deployment_environment=~"production|staging",reason=~"internal_error|operator_authority_authority_unavailable|mcp_tool_call_limiter_is_unavailable"} unless chase_sets_mcp_audit_records_total{deployment_environment=~"production|staging",reason=~"internal_error|operator_authority_authority_unavailable|mcp_tool_call_limiter_is_unavailable"} offset 10m) or sum by (deployment_environment, tool) (increase(chase_sets_mcp_audit_records_total{deployment_environment=~"production|staging",reason=~"internal_error|operator_authority_authority_unavailable|mcp_tool_call_limiter_is_unavailable"}[10m]))
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              type: reduce
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              expression: B
+              conditions:
+                - evaluator:
+                    params: [0]
+                    type: gt
+              type: threshold
+              refId: C
+        for: 0m
+        # Nothing is counted until a call fails.
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: Agent tool {{ $labels.tool }} failed in {{ $labels.deployment_environment }}
+          description: In the last ten minutes a call ended with an error of ours. See UCP Agent Commerce Operations, Agent Tool Failure Alert.
+        labels:
+          severity: warning
+          runbook: ucp-agent-commerce
       - uid: checkout-observability-alert-events
         title: Checkout observability alert events
         condition: C

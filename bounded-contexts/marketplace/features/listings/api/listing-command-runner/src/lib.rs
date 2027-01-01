@@ -11,6 +11,7 @@ pub mod attempt;
 pub mod batch;
 pub mod create;
 pub mod engine;
+pub mod outside;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod price;
