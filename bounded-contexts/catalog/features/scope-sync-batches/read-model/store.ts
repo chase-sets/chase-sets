@@ -2,6 +2,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   providerConcurrencyAvailable,
+  ScopeSyncBatchOverlapError,
   scopeSyncBatchStatusFromUnits,
   type ScopeSyncBatchBudget,
   type ScopeSyncBatchPlannedScope,
@@ -11,6 +12,7 @@ import {
   type ScopeSyncBatchUnitState,
 } from "../domain/batch";
 import { isBatchImportRefusal } from "../domain/import-credits";
+import { activePaidImportsSql } from "./import-credits";
 import type { ClaimedScopeSyncBatchUnit, ScopeSyncBatchWorkerRepository } from "../api/worker";
 
 export type ScopeSyncBatchUnitSnapshot = Readonly<{
@@ -75,31 +77,6 @@ type UnitRow = Readonly<{
   provider_unit_count?: number | null;
   skipped_provider_unit_count?: number | null;
 }>;
-
-/**
- * Every Scrydex import that has not ended, and the batch that started it, as its run says. For a run stored before runs
- * said so, it is the batch linked to it, else the last batch with the set that was there before the run.
- */
-const activePaidImportsSql = `SELECT job.job_id, batch.batch_id, batch.scope_record_id,
-                job.payload->'scope'->>'ingestionUnitKey' AS unit_key
-         FROM catalog_source_observation_integration_durable_jobs job
-         JOIN catalog_source_observation_integration_durable_jobs run
-           ON run.job_id = job.payload->>'syncRunId' AND run.job_kind = 'catalog-sync-scope'
-         CROSS JOIN LATERAL (
-           SELECT unit.batch_id, unit.scope_record_id
-           FROM catalog_scope_sync_batch_units unit
-           JOIN catalog_scope_sync_batches starter ON starter.batch_id = unit.batch_id
-           WHERE unit.scope_record_id = run.payload->'scope'->'reference'->>'scopeRecordId'
-             AND CASE WHEN run.payload ? 'batchId' THEN unit.batch_id = run.payload->>'batchId'
-                      ELSE starter.created_at <= run.created_at END
-             AND unit.plan->'participationPreview'->'units' @> jsonb_build_array(
-                   jsonb_build_object('unitKey', job.payload->'scope'->'ingestionUnitKey', 'selected', true))
-           ORDER BY (unit.sync_run_id = run.job_id) IS TRUE DESC, starter.created_at DESC
-           LIMIT 1
-         ) AS batch
-         WHERE job.job_kind = 'import'
-           AND job.status IN ('queued', 'running')
-           AND lower(btrim(job.payload->'scope'->>'provider')) = 'scrydex'`;
 
 export function createScopeSyncBatchStore(db: PgQueryable) {
   async function create(input: {
@@ -282,6 +259,20 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
       [batchId],
     );
     return result.rows.map((row) => row.job_id);
+  }
+
+  /**
+   * A set is not started again while an import that was asked for it still runs: the new one could be paid for as well.
+   * Of a cancelled batch no set is, because its imports stop on finding it cancelled.
+   */
+  async function refuseWhileImporting(batch: ScopeSyncBatchSnapshot, scopeRecordId?: string): Promise<void> {
+    const active = await db.query(
+      `SELECT 1 FROM (${activePaidImportsSql}) AS import
+       WHERE batch_id = $1 AND ($2::text IS NULL OR scope_record_id = $2)
+       LIMIT 1`,
+      [batch.batchId, batch.status === "cancelled" ? null : scopeRecordId],
+    );
+    if (active.rows.length > 0) throw new ScopeSyncBatchOverlapError(batch.batchId);
   }
 
   /** Whoever changes what a batch stands at takes turns, and sees what the one before it stored. */
@@ -468,6 +459,7 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     const batch = await get(batchId, context);
     if (!batch) return null;
     if (batch.status !== "cancelled") return batch;
+    await refuseWhileImporting(batch);
     await db.query(
       `UPDATE catalog_scope_sync_batch_units
        SET state = 'queued', sync_run_id = NULL, error_message = NULL, completed_at = NULL, updated_at = now()
@@ -491,14 +483,15 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     await lockBatch(batchId);
     const batch = await get(batchId, context);
     if (!batch) return null;
-    const requeued = await db.query<{ scope_record_id: string }>(
+    const state = batch.units.find((unit) => unit.scopeRecordId === scopeRecordId)?.state;
+    if (state !== "failed" && state !== "cancelled") return batch;
+    await refuseWhileImporting(batch, scopeRecordId);
+    await db.query(
       `UPDATE catalog_scope_sync_batch_units
        SET state = 'queued', sync_run_id = NULL, error_message = NULL, completed_at = NULL, updated_at = now()
-       WHERE batch_id = $1 AND scope_record_id = $2 AND state IN ('failed', 'cancelled')
-       RETURNING scope_record_id`,
+       WHERE batch_id = $1 AND scope_record_id = $2`,
       [batchId, scopeRecordId],
     );
-    if (requeued.rows.length === 0) return batch;
     await db.query(
       `UPDATE catalog_scope_sync_batches SET status = 'queued', completed_at = NULL, updated_at = now() WHERE batch_id = $1`,
       [batchId],

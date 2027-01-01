@@ -82,7 +82,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS,
             "  async function processProviderAdapterIntegrationImportJobTurn(",
             "\n  }\n",
-            0xa2e8_4cf7_84c8_672e,
+            0xbf2d_9121_fc74_5dbe,
         ),
         (
             IMPORTS,

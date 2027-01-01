@@ -1,5 +1,5 @@
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { batchImportRefusal } from "../domain/import-credits";
+import { batchImportRefusal, notConfirmed } from "../domain/import-credits";
 import { lockCountHeadroom, type CountStore } from "./count-store";
 
 /** The import's place in its batch. `attempt` is the claim it starts for; `syncRunId` is the run that starts it. */
@@ -8,6 +8,7 @@ type BatchImport = Readonly<{ batchId: string; scopeRecordId: string; attempt?: 
 const notImporting = "This batch no longer imports the set.";
 
 type PlannedUnit = Readonly<{ unitKey: string; estimate: { estimatedRequestCount: number | null } }>;
+type ConfirmedUnit = PlannedUnit & Readonly<{ selected?: boolean }>;
 
 /**
  * What the imports at Scrydex took or may take: those of batch `$1`, and those since `$2` that no other batch's limit
@@ -95,6 +96,9 @@ export function storeBatchImport<T>(
       [input.syncRunId, input.unit.unitKey],
     );
     if (asked.rows.length > 0) throw new Error("This run already asked Scrydex for the set. Retry the set.");
+    // The set is planned again when it starts. Other batches are kept off only what the operator confirmed here.
+    const confirmed = batch.confirmed.filter((unit) => unit.unitKey === input.unit.unitKey && unit.selected === true);
+    if (confirmed.length === 0) throw new Error(notConfirmed);
     const month = await counts.importCredits(tx);
     const { rows } = await tx.query<{ own: string; open: string; own_unknown: string; open_unknown: string }>(
       importsSql,
@@ -103,9 +107,7 @@ export function storeBatchImport<T>(
     const took = rows[0]!;
     const known = (requests: string, unknown: string) => (Number(unknown) === 0 ? Number(requests) : null);
     const open = known(took.open, took.open_unknown);
-    const planned = [input.unit, ...batch.confirmed.filter((unit) => unit.unitKey === input.unit.unitKey)].flatMap(
-      (unit) => unit.estimate.estimatedRequestCount ?? [],
-    );
+    const planned = [input.unit, ...confirmed].flatMap((unit) => unit.estimate.estimatedRequestCount ?? []);
     const refusal = batchImportRefusal({
       needs: planned.length > 0 ? Math.max(...planned) : null,
       limit: batch.limit,
@@ -128,13 +130,49 @@ export function storeBatchImport<T>(
 }
 
 /**
+ * Every Scrydex import that has not ended, and the batch that started it, as its run says. For a run stored before runs
+ * said so, it is the batch linked to it, else the last batch with the set that was there before the run.
+ */
+export const activePaidImportsSql = `SELECT job.job_id, batch.batch_id, batch.scope_record_id,
+                job.payload->'scope'->>'ingestionUnitKey' AS unit_key
+         FROM catalog_source_observation_integration_durable_jobs job
+         JOIN catalog_source_observation_integration_durable_jobs run
+           ON run.job_id = job.payload->>'syncRunId' AND run.job_kind = 'catalog-sync-scope'
+         CROSS JOIN LATERAL (
+           SELECT unit.batch_id, unit.scope_record_id
+           FROM catalog_scope_sync_batch_units unit
+           JOIN catalog_scope_sync_batches starter ON starter.batch_id = unit.batch_id
+           WHERE unit.scope_record_id = run.payload->'scope'->'reference'->>'scopeRecordId'
+             AND CASE WHEN run.payload ? 'batchId' THEN unit.batch_id = run.payload->>'batchId'
+                      ELSE starter.created_at <= run.created_at END
+             AND unit.plan->'participationPreview'->'units' @> jsonb_build_array(
+                   jsonb_build_object('unitKey', job.payload->'scope'->'ingestionUnitKey', 'selected', true))
+           ORDER BY (unit.sync_run_id = run.job_id) IS TRUE DESC, starter.created_at DESC
+           LIMIT 1
+         ) AS batch
+         WHERE job.job_kind = 'import'
+           AND job.status IN ('queued', 'running')
+           AND lower(btrim(job.payload->'scope'->>'provider')) = 'scrydex'`;
+
+/** Whether a paid import belongs to a batch that was cancelled. It may be one that the cancel could not reach. */
+export async function isPaidImportCancelled(db: PgQueryable, jobId: string): Promise<boolean> {
+  const { rows } = await db.query(
+    `SELECT 1 FROM (${activePaidImportsSql}) AS import
+     JOIN catalog_scope_sync_batches batch ON batch.batch_id = import.batch_id
+     WHERE import.job_id = $1 AND batch.status = 'cancelled'`,
+    [jobId],
+  );
+  return rows.length > 0;
+}
+
+/**
  * A worker that stalled may come back after its set was cancelled and started again, or after another worker took its
  * claim over and linked a run. The set is then no longer its to import.
  */
 async function readBatch(db: PgQueryable, input: BatchImport) {
   const { rows } = await db.query<{
     scrydex_limit: string | null;
-    confirmed: readonly PlannedUnit[] | null;
+    confirmed: readonly ConfirmedUnit[] | null;
     is_importing: boolean;
   }>(
     `SELECT batch.budget->'creditedProviderRequestLimits'->>'scrydex' AS scrydex_limit,

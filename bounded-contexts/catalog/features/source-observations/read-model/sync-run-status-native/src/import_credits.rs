@@ -3,6 +3,8 @@
 pub const COST_UNKNOWN: &str = "How many Scrydex requests this import takes is not known. Count the set, then confirm a new batch.";
 pub const ASKED_UNKNOWN: &str = "How many Scrydex requests this batch has made is not known.";
 pub const MONTH_UNKNOWN: &str = "How many Scrydex credits are left this month is not known. Preview the batch again to read them.";
+pub const NOT_CONFIRMED: &str =
+    "The set's sources changed after this batch was confirmed. Confirm a new batch to ask Scrydex.";
 
 /// An import of so many requests would pass the limit of its batch.
 pub fn over_batch(needs: u64, limit: u64, asked: u64) -> String {
@@ -18,7 +20,8 @@ pub fn over_month(needs: u64, left: u64) -> String {
 
 /// Whether a stored reason is one of these: the provider was not asked, so it did not fail either.
 pub fn is_refusal(reason: &str) -> bool {
-    [COST_UNKNOWN, ASKED_UNKNOWN, MONTH_UNKNOWN].contains(&reason) || is_over(reason).is_some()
+    [COST_UNKNOWN, ASKED_UNKNOWN, MONTH_UNKNOWN, NOT_CONFIRMED].contains(&reason)
+        || is_over(reason).is_some()
 }
 
 fn is_over(reason: &str) -> Option<()> {
