@@ -1,6 +1,6 @@
 # Catalog providers API
 
-The routes of the Catalog that tell how its providers stand, and those that plan and store a batch of syncs, for the
+The routes of the Catalog that tell how its providers stand, and those that plan and store a batch of syncs and quote its counts, for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). They are a crate and a mount
 of their own, because they ask a provider, which none of [the Catalog's other routes](../catalog-api/README.md)
 do.
@@ -19,9 +19,11 @@ named with or without `catalog`.
 | `GET /api/catalog/source-observations/workbench-surfaces/daily/source-options` | `daily.rs` |
 | `POST /api/catalog/scope-sync-batches/preview` | `batches.rs` |
 | `POST /api/catalog/scope-sync-batches/confirm` | `confirm.rs` |
+| `POST /api/catalog/scope-sync-batches/counts/quote` | `counts.rs` |
+| `GET /api/catalog/scope-sync-batches/counts/quote/{quoteId}` | `counts.rs` |
 
-Each `GET` needs `catalog.view`, and the two of a batch `catalog.manage`. The attention queue and the workbench wait for
-every projection of the Catalog, the others for none. What an import would bring, which the daily page asks for later
+Each `GET` needs `catalog.view`, and each `POST` `catalog.manage`. The attention queue, the workbench and a quote that is
+read again wait for every projection of the Catalog, the others for none. What an import would bring, which the daily page asks for later
 (`GET .../workbench-surfaces/daily/import-preview`), stays with the TypeScript API: a provider has to be asked
 for it.
 
@@ -157,6 +159,26 @@ Each process that answers has a cache of its own, which these routes share. So w
 replica of the host asks up to four times an hour while somebody looks, as every replica of the TypeScript API
 does without it.
 
+**A quote of counts.** How many cards a set of Scrydex has costs a credit to find out. A quote says, for the scopes that
+were chosen, which of their sets were counted in the last 15 minutes, which would have to be, and what that takes. It is
+kept in the ledger for 15 minutes, and [the count crate](../../../features/scope-sync-batches/read-model/count-quote-backend)
+has its rules. Scrydex is not asked for it, and the counts themselves stay with the TypeScript API.
+
+1. Only an administrator of the platform is told of counts, and only the admin's own page may ask for a quote: its
+   `Origin` has to be the site that was asked, and the request may not come from another site. Nothing of it is cached.
+2. `selection` chooses scopes as a batch does. All of them have to be there and active. `cap` is the most that may be
+   spent, a whole number up to 10,000. A quote never says more than what is to be counted, and what the account has.
+3. A set is counted by the accepted mapping of a unit of cards or sealed products, and by the one version in force
+   that lists them. Where that cannot be done, the answer is 409 `count-acquisition-refused` with a `reason`.
+4. The quote names everything it was made from by one fingerprint, and has one of itself. Both are those that the
+   TypeScript makes, so either runtime reads the quotes of the other.
+5. Only the person who asked for a quote, in the same account, can read it again. One of somebody else, one that is not
+   there and one that is not as it was stored are the same 409.
+6. Read again, it has the counts that are there now. `view=preparation` adds what the account has left, whether the
+   quote holds credits, and the requests that were made for it.
+
+A selection of more than 250 scopes is left to the TypeScript API, and so is one with a unit that a setting stops.
+
 ## When the TypeScript API answers
 
 These routes are handed over whole, and nothing is asked here, unless all of this holds when the host starts:
@@ -170,7 +192,8 @@ These routes are handed over whole, and nothing is asked here, unless all of thi
 Scrydex. With any other address the routes are handed over.
 
 The host has to have the settings that `EVIDENCE_SETTINGS` of the lane that promotes lists, each as the TypeScript
-API has it. One that is missing is told as one that nobody set.
+API has it. One that is missing is told as one that nobody set. `CHASE_SETS_TRUST_FORWARDED_HEADERS` has to be the same
+as well, or a quote is refused to the admin's own page.
 
 ## Database access
 
@@ -234,6 +257,8 @@ These answers differ from those of the TypeScript API:
     each of its scopes.
 12. A preview whose check of the account cannot be kept is 500, and not told with that as a blocker.
 13. A `previewedAt` in a form that is not ISO 8601 with a zone is left to the TypeScript API.
+14. A quote for a selection that means nothing, or of scopes that are not all there and active, is 400
+    `validation_failed`, with what is wrong. The TypeScript API answers 500.
 
 ## Proof
 

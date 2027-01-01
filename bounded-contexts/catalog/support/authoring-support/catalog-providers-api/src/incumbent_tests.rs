@@ -47,6 +47,7 @@ const BATCH_RUNTIME: &str = batches!("api/runtime.ts");
 const BATCH_COUNTS: &str = batches!("api/count-runtime.ts");
 const BATCH_PLANNER: &str = batches!("api/planner.ts");
 const BATCH: &str = batches!("domain/batch.ts");
+const QUOTES: &str = batches!("api/count-acquisition.ts");
 const COUNTS: &str =
     include_str!("../../../../features/scope-sync-batches/read-model/count-store.ts");
 
@@ -476,6 +477,80 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x292c_8554_eb6d_f548,
         ),
+        // A quote of counts.
+        (
+            BATCH_ROUTES,
+            "async function adminCountAccess(",
+            "  app.post(\"/counts/acquire\"",
+            0x8f07_d2c1_516a_b46a,
+        ),
+        (
+            BATCH_ROUTES,
+            "  app.get(\"/counts/quote/:quoteId\"",
+            "\n  });\n",
+            0x4e50_c473_10fc_f428,
+        ),
+        (
+            BATCH_COUNTS,
+            "  async function resolve(selection: unknown) {",
+            "  const engine = createCountAcquisition({",
+            0xdf62_c768_55de_dc7a,
+        ),
+        (
+            BATCH_COUNTS,
+            "  const owner = (context: EventStoreContext) =>",
+            "    acquireCounts: async ({",
+            0xc9ca_fb5b_4d23_5aaf,
+        ),
+        (
+            BATCH_COUNTS,
+            "    getCountQuote: async (input: {",
+            "    countSpend: (",
+            0x0905_b262_72b3_f8bb,
+        ),
+        (
+            BATCH_PLANNER,
+            "export async function resolveScopeSyncCountMembership(",
+            "\n}\n",
+            0x0cf4_082f_af83_1e37,
+        ),
+        (
+            QUOTES,
+            "  async function quote(",
+            "  async function acquire(",
+            0xa753_0fc4_d398_1029,
+        ),
+        (
+            COUNTS,
+            "  async function blocked(",
+            "\n  }\n",
+            0xabe1_b529_2941_369b,
+        ),
+        (
+            COUNTS,
+            "  async function saveQuote(",
+            "  async function approve(",
+            0x645b_e03c_33fe_328f,
+        ),
+        (
+            COUNTS,
+            "  async function quoteDebits(",
+            "\n  }\n",
+            0x583a_d93f_fa23_f8ab,
+        ),
+        (
+            COUNTS,
+            "  async function preparationView(",
+            "\n  }\n",
+            0xfd84_fd01_f415_c5b0,
+        ),
+        (
+            SCRYDEX,
+            "export function scrydexCountQuery(",
+            "\n}\n",
+            0xc2e4_a644_996f_67b5,
+        ),
+        // A batch.
         (
             BATCH_ROUTES,
             "  app.post(\"/preview\", async (c) => {",
