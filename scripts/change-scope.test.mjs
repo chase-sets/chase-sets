@@ -1555,6 +1555,7 @@ describe("change-scope", () => {
     ["scripts/provider-object-disposition/provider-object-disposition-option-b.fixture.json", "@chase-sets/payments"],
     ["deployables/platform-worker/src/context-registry.ts", "@chase-sets/app-platform-api"],
     ["bounded-contexts/inventory/tests/worker-graph.contract.json", "@chase-sets/app-platform-api"],
+    ["infrastructure/helm/platform/runtime-values.json", "@chase-sets/app-platform-api"],
     ["bounded-contexts/authenticity/context.json", "@chase-sets/app-platform-worker"],
     ["bounded-contexts/checkout/tests/worker-graph.contract.json", "@chase-sets/app-platform-worker"],
     [
