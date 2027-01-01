@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseCatalogPrimaryWorkbenchRouteContext } from "./primary-workbench-route-context";
 import { providerScopeMatchesSelectedScope, sourceScopeWorksetFor } from "./primary-workbench-source-scope-workset";
 import { scopeContextFromFields } from "./primary-workbench-scope-context";
@@ -44,6 +44,34 @@ function routeFor(expansionId: string, expansionName: string) {
   });
   return parseCatalogPrimaryWorkbenchRouteContext(`https://admin.example/catalog/integrations?${query.toString()}`);
 }
+
+describe("A provider row the workbench cannot use", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("is left out and logged while the other rows stay", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const profile = { ingestionUnitKey: unitKey, active: true, lifecycle: "active" as const, languageOptions: ["ja"] };
+    const workset = sourceScopeWorksetFor({
+      canManage: true,
+      controlPlaneOverview: null,
+      generatedAt: "2026-12-31T00:00:00Z",
+      importJobs: { jobs: [] },
+      profiles: [
+        profileReview({ ...profile, providerKey: "tcgdex" }),
+        profileReview({ ...profile, providerKey: "", displayName: "Unnamed provider" }),
+      ],
+      readinessBlockers: [],
+      routeContext: routeFor("SV9", "バトルパートナーズ"),
+      scopes: [selectedSet, { ...selectedSet, provider_key: "" }],
+      sourceOptions: { pages: [], selectedProviderKey: "tcgdex", status: "ready" },
+    } as unknown as Parameters<typeof sourceScopeWorksetFor>[0]);
+
+    expect(workset.units.map((unit) => unit.providerKey)).toEqual(["tcgdex"]);
+    expect(workset.summary.unitCount).toBe(1);
+    expect(workset.status).toBe("degraded");
+    expect(warn).toHaveBeenCalledOnce();
+  });
+});
 
 describe("A Japanese set selected on the daily workbench", () => {
   it("does not match a sibling set whose name is also written in Japanese", () => {

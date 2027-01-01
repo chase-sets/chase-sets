@@ -41,6 +41,12 @@ Fulfillment's `/account/sales/shipments` and
 `/account/sales/channel-shipping-preferences` are relayed by name, because `/account/sales/{id}`
 would take them. Where Fulfillment is enabled and has the route, it answers.
 
+What an agent that shops reads of one order, `GET /ucp/v1/orders/{id}`, is made in `agents.rs`. The host has that
+route and knows which agent asks
+([What agents that shop read](../../../../../../deployables/platform-api/native/README.md#what-agents-that-shop-read)).
+The same file gives Checkout's answer to an agent the orders of a checkout and what it would come to now. The latter is
+the preview that `/account/purchases/checkout/preview` answers with.
+
 ## Who may do what
 
 1. The reads of purchases and sales need `orders.view` and tell only what the session's account bought or
@@ -57,12 +63,20 @@ would take them. Where Fulfillment is enabled and has the route, it answers.
    refused a listing that limits what an account buys in a day or in all.
 7. Only the account a checkout was started for in Checkout can confirm it. One that Checkout does not know is
    the first buyer's who does.
+8. An agent is told an order with `orders.view`: as a purchase where its account bought it, and otherwise as a
+   sale. What the sale earns and which stock it came from is told of a sale only. A guest is told nothing there. The
+   photos, the refunds and the support cases of an order are not in that answer. The TypeScript reads them all the
+   same, so an order whose photos nobody can read is an error there and is told here.
 
 ## What a checkout becomes
 
 1. A preview reads what the lines can be bought from, the buyer's use of purchase limits, the checkout's own
    holds from Checkout's events, the postage policy and rates in force, and what an authenticity check costs.
    It sorts out the lines that cannot be sold and finds a plan for the others. It stores nothing.
+   When what a line can be bought from cannot be read, only the lines that need it are left out. They say
+   that they could not be checked, and the log says why. The first connection that is lost is replaced, and the
+   same is read again. Without another, or when that one is lost too, the whole preview fails, where the
+   TypeScript leaves out the line.
 2. `checkout/search.rs` looks for the plan. Up to 10,000 allocations are priced in every way, and the best one
    wins. Past that it starts from the cheapest copies and from each of 12 sellers, and changes one product at
    a time while that helps. Ways to meet one product are looked for in up to 20,000 steps. When those end

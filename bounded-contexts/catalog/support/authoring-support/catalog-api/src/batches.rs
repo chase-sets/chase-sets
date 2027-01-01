@@ -18,8 +18,6 @@ pub const ONE: &str = "/api/catalog/scope-sync-batches/{batchId}";
 pub const CANCEL: &str = "/api/catalog/scope-sync-batches/{batchId}/cancel";
 pub const RESUME: &str = "/api/catalog/scope-sync-batches/{batchId}/resume";
 pub const RETRY: &str = "/api/catalog/scope-sync-batches/{batchId}/units/{scopeRecordId}/retry";
-/// What a request says that belongs to a recorded count.
-pub const MARKER: &str = "x-catalog-count-capture";
 
 pub const NOT_FOUND: &str = "Scope Sync Batch was not found.";
 

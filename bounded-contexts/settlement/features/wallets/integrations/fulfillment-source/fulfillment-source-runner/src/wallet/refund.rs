@@ -103,9 +103,18 @@ impl Wallet {
         refund: &Refund<'_>,
         at: Option<&Value>,
     ) -> Result<Vec<Event>, Stop> {
+        self.settled(self.reserving(refund, at)?.into_iter().collect())
+    }
+
+    /// `reserve_refund` without the lost disputes that a command takes back.
+    pub(super) fn reserving(
+        &self,
+        refund: &Refund<'_>,
+        at: Option<&Value>,
+    ) -> Result<Option<Event>, Stop> {
         let cents = positive(refund.cents)?;
         let (Asked::Grant, Some(account)) = (self.asked(refund), &self.account) else {
-            return self.settled(Vec::new());
+            return Ok(None);
         };
         let data = json!({
             "accountId": account,
@@ -116,7 +125,7 @@ impl Wallet {
             "currencyCode": USD,
             "reservedAt": timestamp(at)?,
         });
-        self.settled(vec![(REFUND_RESERVED, data)])
+        Ok(Some((REFUND_RESERVED, data)))
     }
 
     /// The answer to `reserve_refund`: the reservation that holds the money.
@@ -137,41 +146,47 @@ impl Wallet {
         report: &Report<'_>,
         at: Option<&Value>,
     ) -> Result<Vec<Event>, Stop> {
-        self.reported(account, at, |wallet| {
-            let cents = positive(report.refund.cents)?;
-            let fact = required(report.fact)?;
-            let at = timestamp(at)?;
-            match wallet.paid(report) {
-                Matched::Moved => return Ok(None),
-                Matched::Exception(why) => {
-                    return wallet.exception(account, report, why, at);
-                }
-                Matched::Moves => {}
-            }
-            let Refund {
-                funding, refund, ..
-            } = report.refund;
-            let lot = wallet.added.lot(funding);
-            if lot.is_none_or(|lot| lot.left < report.refund.cents) {
-                return Err(Stop::Poison);
-            }
-            let mut data = json!({
-                "accountId": account,
-                "reservationId": report.reservation,
-                "fundingId": funding,
-                "refundId": refund,
-                "ledgerEntryId": format!("led_wallet_funding_refund_{funding}_{refund}"),
-                "amount": cents,
-                "currencyCode": USD,
-                "factId": fact,
-                "committedAt": at,
-            });
-            let reference = js::trim(report.reference);
-            if !reference.is_empty() {
-                data["processorRefundReference"] = reference.into();
-            }
-            Ok(Some((REFUND_COMMITTED, data)))
-        })
+        self.reported(account, at, |wallet| wallet.committing(account, report, at))
+    }
+
+    /// `commit_refund` on an open wallet, without the lost disputes that a command takes back.
+    pub(super) fn committing(
+        &self,
+        account: &str,
+        report: &Report<'_>,
+        at: Option<&Value>,
+    ) -> Result<Option<Event>, Stop> {
+        let cents = positive(report.refund.cents)?;
+        let fact = required(report.fact)?;
+        let at = timestamp(at)?;
+        match self.paid(report) {
+            Matched::Moved => return Ok(None),
+            Matched::Exception(why) => return self.exception(account, report, why, at),
+            Matched::Moves => {}
+        }
+        let Refund {
+            funding, refund, ..
+        } = report.refund;
+        let lot = self.added.lot(funding);
+        if lot.is_none_or(|lot| lot.left < report.refund.cents) {
+            return Err(Stop::Poison);
+        }
+        let mut data = json!({
+            "accountId": account,
+            "reservationId": report.reservation,
+            "fundingId": funding,
+            "refundId": refund,
+            "ledgerEntryId": format!("led_wallet_funding_refund_{funding}_{refund}"),
+            "amount": cents,
+            "currencyCode": USD,
+            "factId": fact,
+            "committedAt": at,
+        });
+        let reference = js::trim(report.reference);
+        if !reference.is_empty() {
+            data["processorRefundReference"] = reference.into();
+        }
+        Ok(Some((REFUND_COMMITTED, data)))
     }
 
     /// The answer to `commit_refund`: an error names why nothing was taken.
@@ -242,6 +257,18 @@ impl Wallet {
         evidence: &Evidence<'_>,
         at: Option<&Value>,
     ) -> Result<Vec<Event>, Stop> {
+        let released = self.releasing(refund, reservation, evidence, at)?;
+        self.settled(released.into_iter().collect())
+    }
+
+    /// `release_refund` without the lost disputes that a command takes back.
+    pub(super) fn releasing(
+        &self,
+        refund: &Refund<'_>,
+        reservation: &str,
+        evidence: &Evidence<'_>,
+        at: Option<&Value>,
+    ) -> Result<Option<Event>, Stop> {
         let account = self.account.as_ref().ok_or(Stop::Poison)?;
         let shown = match *evidence {
             Evidence::CreateRejected {
@@ -267,7 +294,7 @@ impl Wallet {
         let own = own.filter(|own| own.is_of(refund)).ok_or(Stop::Poison)?;
         match own.status {
             Status::Committed | Status::Credited => return Err(Stop::Poison),
-            Status::Released => return self.settled(Vec::new()),
+            Status::Released => return Ok(None),
             Status::Active => {}
         }
         let mut data = json!({
@@ -281,7 +308,15 @@ impl Wallet {
         if let (Value::Object(data), Value::Object(shown)) = (&mut data, shown) {
             data.extend(shown);
         }
-        self.settled(vec![(REFUND_RELEASED, data)])
+        Ok(Some((REFUND_RELEASED, data)))
+    }
+
+    /// Why the refund's money cannot be set aside.
+    pub(super) fn refusal(&self, refund: &Refund<'_>) -> Option<Refusal> {
+        match self.asked(refund) {
+            Asked::Refused(why) => Some(why),
+            Asked::Grant | Asked::Existing(_) => None,
+        }
     }
 
     /// `evaluatePrepaidRefundReservation`.
@@ -309,7 +344,7 @@ impl Wallet {
         Asked::Grant
     }
 
-    fn reservation(&self, id: &str) -> Option<&Reservation> {
+    pub(super) fn reservation(&self, id: &str) -> Option<&Reservation> {
         self.added.reservations.iter().find(|own| own.id == id)
     }
 
@@ -417,7 +452,7 @@ impl Wallet {
 }
 
 impl Reservation {
-    fn is_of(&self, refund: &Refund<'_>) -> bool {
+    pub(super) fn is_of(&self, refund: &Refund<'_>) -> bool {
         self.funding == refund.funding && self.refund == refund.refund && self.cents == refund.cents
     }
 }
@@ -431,7 +466,7 @@ fn acknowledged(matched: Matched) -> Result<Result<(), &'static str>, Stop> {
 }
 
 /// `normalizeRequiredText`.
-fn required(text: &str) -> Result<&str, Stop> {
+pub(super) fn required(text: &str) -> Result<&str, Stop> {
     let text = js::trim(text);
     if text.is_empty() {
         Err(Stop::Poison)

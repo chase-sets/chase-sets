@@ -5,8 +5,7 @@
 //! will never be done with 200. A delivery is kept in an inbox in the transaction of what it changes, so it changes
 //! that once, however often and at however many hosts it comes.
 //!
-//! What this host does not take in yet is left to the TypeScript API, and nothing of it is stored here: how the payment of
-//! money that is added to a balance went, and its refunds. A dispute of such money is taken in here.
+//! JSON that this host cannot hold is such a thing that cannot be done now: nobody knows what it says.
 
 mod asides;
 mod course;
@@ -19,9 +18,13 @@ pub(crate) mod missed;
 mod refunds;
 mod saved;
 
-pub(crate) use course::facts;
+pub(crate) use course::{facts, hold_again, keep_name, let_go};
 
-use crate::{NAME, keeping};
+use crate::{
+    NAME,
+    funding::{books::Books, till},
+    keeping,
+};
 use chase_sets_api_mounts::{
     Answer, Commits, Failed, Limit,
     reports::{Class, Ingested, Unclear, now_in_seconds, occurred_at},
@@ -64,15 +67,15 @@ struct Delivery {
 
 /// Why a delivery was not taken in.
 #[derive(Debug, PartialEq, Eq)]
-enum Trouble {
-    /// The TypeScript API takes it in. Nothing of it stays here.
-    Left,
+pub(crate) enum Trouble {
     /// The payment will never take it, by this rule. Stripe is not to send it again.
     Never(&'static str),
     /// What it is about is not known here yet.
     Early(&'static str),
     /// No payment here is what it is about (`PaymentWebhookTargetUnknown`). It may only be too early for that.
     Unknown,
+    /// It is JSON that cannot be held here.
+    Unreadable,
     Refused(&'static str),
     /// Refused as well, in words that name what it is about.
     Rule(String),
@@ -88,8 +91,8 @@ impl Trouble {
 
     fn why(&self) -> Cow<'_, str> {
         match self {
-            Self::Left => "it is left to the TypeScript API".into(),
             Self::Unknown => "Payment webhook target was not found.".into(),
+            Self::Unreadable => "its JSON cannot be held".into(),
             Self::Never(why) | Self::Early(why) | Self::Refused(why) => (*why).into(),
             Self::Provider(why) => format!("Stripe: {why}").into(),
             Self::Rule(why) | Self::Other(why) => why.into(),
@@ -100,9 +103,10 @@ impl Trouble {
     fn cause(&self) -> &'static str {
         match self {
             Self::Early(_) | Self::Unknown => "payment_webhook_target_not_ready",
+            Self::Unreadable => "payment_webhook_unreadable_json",
             Self::Never(_) | Self::Refused(_) | Self::Rule(_) => "PaymentsDomainError",
             Self::Provider(_) => "ProviderAdapterError",
-            Self::Left | Self::Other(_) => "Error",
+            Self::Other(_) => "Error",
         }
     }
 }
@@ -205,19 +209,6 @@ fn is_named_by_intent(happened: Happened) -> bool {
     )
 }
 
-/// Whether it is left to the TypeScript API when it is of money that is added to a balance.
-fn may_be_funding(happened: Happened) -> bool {
-    !matches!(
-        happened,
-        Happened::Disputed
-            | Happened::MethodSaved
-            | Happened::MethodNotSaved
-            | Happened::MethodDetached
-            | Happened::TokenUsed
-            | Happened::TokenDeactivated
-    )
-}
-
 impl Delivery {
     /// What the inbox says it is about.
     fn object(&self) -> &str {
@@ -234,6 +225,9 @@ impl Delivery {
 /// Takes in what Stripe tells.
 pub struct Ear<'a> {
     pub db: &'a Pool,
+    /// Settlement, and whether it holds money that was added by card. None where only disputes are taken in, which
+    /// ask nothing of it.
+    pub settlement: Option<(&'a Pool, bool)>,
     pub stripe: &'a Stripe,
     /// How often a card may be declined before that is logged.
     pub declines: Limit,
@@ -260,15 +254,13 @@ impl Ear<'_> {
             Ok(event) => event,
             Err(Refused::Signature(why)) => return refused(Class::Signature(why), None, None),
             Err(Refused::Malformed) => return refused(Class::Schema, None, None),
-            // The TypeScript can hold it.
-            Err(Refused::Unreadable) => return Answer::relayed(),
+            Err(Refused::Unreadable) => return failed(&Trouble::Unreadable, None, None),
         };
         let delivery = match self.read(&raw).await {
             Ok(Read::Whole(delivery)) => *delivery,
             Ok(Read::Unknown) => {
                 return refused(Class::Unknown, raw["id"].as_str(), raw["type"].as_str());
             }
-            Ok(Read::Left) => return Answer::relayed(),
             Err(trouble) => return failed(&trouble, None, None),
         };
         let kind = Some(delivery.event.happened.as_str());
@@ -287,15 +279,11 @@ impl Ear<'_> {
                 .record();
                 told.answer()
             }
-            Err(Trouble::Left) => Answer::relayed(),
             Err(trouble) => failed(&trouble, Some(&delivery.id), kind),
         }
     }
 
     async fn handle(&self, delivery: &Delivery) -> Result<Told, Trouble> {
-        if self.is_of_a_funding(&delivery.event).await? {
-            return Err(Trouble::Left);
-        }
         let named = self.named(delivery).await?;
         self.take_in(delivery, &named).await
     }
@@ -310,31 +298,13 @@ impl Ear<'_> {
             }
             return Ok(Read::Unknown);
         };
-        let is_funded = |event: &Event| {
-            let payment = event.payment.as_deref();
-            may_be_funding(event.happened) && payment.is_some_and(|id| id.starts_with(FUNDED))
-        };
-        if is_funded(&event) {
-            return Ok(Read::Left);
-        }
         let at = at?;
         let event = self.stripe.completed(event, raw).await?;
-        if is_funded(&event) {
-            return Ok(Read::Left);
-        }
         Ok(Read::Whole(Box::new(Delivery {
             id: raw["id"].as_str().unwrap_or_default().to_owned(),
             at,
             event,
         })))
-    }
-
-    /// Whether a payment into a balance has its name at Stripe.
-    async fn is_of_a_funding(&self, event: &Event) -> Result<bool, Trouble> {
-        if !may_be_funding(event.happened) {
-            return Ok(false);
-        }
-        is_of_a_funding(&mut self.db.session().await?, &event.reference).await
     }
 
     /// `runWebhookTransaction`. An error leaves the transaction open, and dropping its session ends it.
@@ -359,9 +329,15 @@ impl Ear<'_> {
             named,
             stored: Vec::new(),
             effect: None,
+            refunded: None,
         };
         let told = work.happen().await;
-        let Work { stored, effect, .. } = work;
+        let Work {
+            stored,
+            effect,
+            refunded,
+            ..
+        } = work;
         let told = match told {
             Err(Trouble::Never(rule)) => {
                 // It stays in the inbox, and nothing else does.
@@ -380,10 +356,23 @@ impl Ear<'_> {
         if let Some(effect) = effect.filter(|_| !told.is_ignored) {
             effects::attempt(self.db, self.stripe, &effect).await;
         }
+        if let Some((fundings::Refunded { funding, refund }, settlement)) =
+            refunded.zip(self.settlement)
+        {
+            // What Settlement does is only decided on what is stored.
+            let books = Books {
+                payments: self.db,
+                context: &context(),
+                commits: self.commits,
+                id: &funding,
+            };
+            till::finished(&books, self.stripe, settlement, &refund).await?;
+        }
         Ok(told)
     }
 }
 
+/// Whether a payment into a balance has this name at Stripe.
 async fn is_of_a_funding(db: &mut Session, reference: &str) -> Result<bool, Trouble> {
     let rows = db.query(FUNDING, &[(&reference, Type::TEXT)]).await?;
     Ok(!rows.is_empty())
@@ -393,8 +382,6 @@ enum Read {
     Whole(Box<Delivery>),
     /// Nobody takes it in.
     Unknown,
-    /// The TypeScript API takes it in.
-    Left,
 }
 
 /// One delivery in its transaction.
@@ -406,6 +393,8 @@ struct Work<'a> {
     stored: Vec<Stored>,
     /// What is tried once this is stored.
     effect: Option<effects::Effect>,
+    /// What is done at Settlement once this is stored.
+    refunded: Option<fundings::Refunded>,
 }
 
 impl Work<'_> {
@@ -460,23 +449,6 @@ mod tests {
             ("shared_payment.granted_token.used", &json!({}), "evt_1"),
         ] {
             assert_eq!(delivery(kind, object).object(), name, "{kind} {object}");
-        }
-    }
-
-    #[test]
-    fn only_what_is_paid_can_be_for_a_balance() {
-        for (kind, may_be) in [
-            ("payment_intent.succeeded", true),
-            ("payment_intent.canceled", true),
-            ("charge.dispute.created", false),
-            ("review.opened", true),
-            ("setup_intent.succeeded", false),
-            ("payment_method.detached", false),
-            ("shared_payment.granted_token.used", false),
-        ] {
-            let object = json!({ "id": "x_1", "payment_intent": "pi_1", "type": "card" });
-            let happened = delivery(kind, &object).event.happened;
-            assert_eq!(may_be_funding(happened), may_be, "{kind}");
         }
     }
 
