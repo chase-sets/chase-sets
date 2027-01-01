@@ -3374,37 +3374,7 @@ jobs:
           mkdir -p artifacts/release-health
           node ./scripts/production-release-marker.mjs publish
 
-      - name: Write promoted release handoff
-        if: steps.production_marker.outputs.marker_updated == 'true'
-        env:
-          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
-          RELEASE_IMAGE: ${{ steps.image.outputs.image }}
-          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-        run: |
-          set -euo pipefail
-          tree_hash="$(git rev-parse "${RELEASE_COMMIT}^{tree}")"
-          node ./scripts/promoted-release.mjs create \
-            --out artifacts/release-health/promoted-release.json \
-            --producer-run-id "${{ github.run_id }}" \
-            --producer-run-attempt "${{ github.run_attempt }}" \
-            --environment production \
-            --release-commit "$RELEASE_COMMIT" \
-            --tree-hash "$tree_hash" \
-            --image-repository "$RELEASE_IMAGE" \
-            --image-digest "$RELEASE_IMAGE_DIGEST" \
-            --promotion-result promoted \
-            --promoted-at "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-
-      - name: Upload promoted release handoff
-        if: steps.production_marker.outputs.marker_updated == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: promoted-release
-          path: artifacts/release-health/promoted-release.json
-          if-no-files-found: error
-          retention-days: 30
-
-      # Activation follows abort, rollback, marker and handoff, so its refusal fails
+      # Activation follows abort, rollback and marker, so its refusal fails
       # the run without aborting or rolling back the promoted release.
       - name: Activate Agent Grant revocation in production
         id: agent_grant_revocation_activation
@@ -3628,32 +3598,6 @@ jobs:
           path: artifacts/release-health/served-marketplace-smoke.json
           if-no-files-found: error
           retention-days: 30
-
-  dispatch-ephemeral-verification:
-    name: Dispatch Ephemeral Verification
-    needs: deploy-production
-    if: >
-      always() &&
-      inputs.staging_recovery_only != true &&
-      needs.deploy-production.result == 'success' &&
-      vars.PLATFORM_EPHEMERAL_VERIFICATION_ENABLED == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    continue-on-error: true
-    permissions:
-      actions: write
-      contents: read
-    steps:
-      - name: Dispatch automatic ephemeral verification
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh workflow run platform-ephemeral-verification.yml \
-            --ref "${{ github.event.repository.default_branch }}" \
-            -f producer_run_id="${{ github.run_id }}" \
-            -f producer_run_attempt="${{ github.run_attempt }}" \
-            -f dispatch_source=automatic
 
   notify-production-deploy-incident:
     name: Notify Production Deploy Incident
