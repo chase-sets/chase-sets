@@ -349,10 +349,10 @@ export async function rejected(bench: Bench) {
   );
   for (const name of ["g", "h", "i"]) await observed(name);
   // Together its records are larger than what a request may hold.
-  const large = { ...recorded("j"), sourcePayload: { text: "x".repeat(1_000_000) }, status: "observed" };
+  const large = { ...recorded("j"), sourcePayload: { text: "x".repeat(60_000) }, status: "observed" };
   await observed(
     "j",
-    Array.from({ length: 12 }, () => ["refreshed", large] as const),
+    Array.from({ length: 120 }, () => ["refreshed", large] as const),
   );
   await reject("j", 200, { reason: "a" });
   await reject("j", 400, { reason: "again" });
