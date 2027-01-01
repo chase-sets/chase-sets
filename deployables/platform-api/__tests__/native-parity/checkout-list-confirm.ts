@@ -8,6 +8,8 @@ import type { Answer, Ask, Door } from "./compare";
 import { sides } from "./databases";
 import { align, blocking, committing, events, inserted, waiting } from "./identity-attempts";
 import { policy, policyKey, rules } from "./marketplace-fixtures";
+import * as outside from "./marketplace-elsewhere";
+import { itemOf } from "./marketplace-listing-stock";
 import { begin as beginAccepts, inOrdering, limitTo } from "./marketplace-offer-accepts";
 import { everywhere, inForce } from "./marketplace-offer-changes";
 import { mostAccepted } from "./marketplace-offer-limits";
@@ -294,7 +296,7 @@ export async function sellWays(bench: Bench) {
 export async function sellStopped(bench: Bench) {
   const { compare, at } = bench;
   const there = await market(bench);
-  const offers = await wanted(bench, there, 9);
+  const offers = await wanted(bench, there, 10);
   const [good, taken, gone, stale, full, later] = offers as [Wanted, ...Wanted[]] as Wanted[];
   const start = async (name: string, ...of: readonly (readonly [Wanted, string?])[]) => {
     await clear(bench);
@@ -306,6 +308,15 @@ export async function sellStopped(bench: Bench) {
     return prepare(bench, `slc_${name}`, lines);
   };
   const again = "readiness-stale";
+  /** A sale that stops as long as the item may sell elsewhere or nobody can say it, and then goes on. */
+  const clearOf = async (one: string, body: Body, lent: string, unsure: string) => {
+    await outside.added(bench, one);
+    for (const door of ["front", "back"] as const)
+      await stopped(bench, `${one} may sell elsewhere, ${door}`, body, `${interrupted}: ${lent}`, door);
+    await outside.silent(bench, () => stopped(bench, `nobody can say it of ${one}`, body, `${interrupted}: ${unsure}`));
+    await outside.confirmed(bench, one);
+    await sold(bench, `${one} once it is confirmed`, body);
+  };
 
   const old = await start("stale", [stale!, "f".repeat(64)], [later!]);
   for (const door of ["front", "back"] as const)
@@ -362,7 +373,15 @@ export async function sellStopped(bench: Bench) {
     );
   await inOrdering(bench, "ALTER TABLE ordering_listing_quantities_gone RENAME TO ordering_listing_quantities");
   await sold(bench, "the same once it answers", silent);
-  await sellStored(bench, "stale|taken|gone|full|half|silent");
+
+  // An item that may sell in an eBay listing is not sold here, to who made an offer or in a listing of its own.
+  const lent = await start("lent", [offers[9]!]);
+  await clearOf(itemOf(there), lent, `ambiguous: ${again}`, "not-attempted");
+  await clear(bench);
+  const own = await item(bench);
+  const lines = [{ lineId: await put(bench, lot(2)), ...forSale(own, 2) }];
+  await clearOf(own, await prepare(bench, "slc_own", lines), "ambiguous", "ambiguous");
+  await sellStored(bench, "stale|taken|gone|full|half|silent|lent|own");
 }
 
 /** One confirmation at a time sells from each version of a list, whichever host it asks. */

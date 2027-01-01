@@ -348,6 +348,14 @@ export async function rejected(bench: Bench) {
     bench.at(`${all}/obs_review_f/reject`, admin, { method: "POST", body: { reason: "a" } }),
   );
   for (const name of ["g", "h", "i"]) await observed(name);
+  // Together its records are larger than what a request may hold.
+  const large = { ...recorded("j"), sourcePayload: { text: "x".repeat(60_000) }, status: "observed" };
+  await observed(
+    "j",
+    Array.from({ length: 120 }, () => ["refreshed", large] as const),
+  );
+  await reject("j", 200, { reason: "a" });
+  await reject("j", 400, { reason: "again" });
 }
 
 const jobOf = (answers: Answers, side: Side) => answers[side].json<{ jobId: string }>().jobId;

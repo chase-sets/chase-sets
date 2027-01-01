@@ -837,6 +837,10 @@ export async function collectMutationConsistencySurfaces(options) {
   return surfaces.sort((left, right) => left.id.localeCompare(right.id));
 }
 
+function dependencyOwner(dependency, apiContextName) {
+  return isNonEmptyString(dependency.targetContextName) ? dependency.targetContextName : apiContextName;
+}
+
 function validateFreshnessRouteDependencies(options) {
   const {
     apiRoutePathsByContext,
@@ -868,10 +872,7 @@ function validateFreshnessRouteDependencies(options) {
       continue;
     }
 
-    const dependencyContextName =
-      isNonEmptyString(dependency.targetContextName) && dependency.targetContextName !== targetContextName
-        ? dependency.targetContextName
-        : targetContextName;
+    const dependencyContextName = dependencyOwner(dependency, targetContextName);
     const projectionGroups = projectionGroupsByContext.get(dependencyContextName) ?? new Map();
     const tableOwners = tableOwnersByContext.get(dependencyContextName) ?? new Map();
 
@@ -931,28 +932,31 @@ function validateProjectionDependencyJustification(options) {
 function validateInventoryFreshnessDependencies(options) {
   const { entryLabel, sectionLabel, section, freshnessRoute, targetContextName, projectionGroupsByContext } = options;
   const { tableOwnersByContext, violations } = options;
-  const declaredTables = new Set(
-    (freshnessRoute.route.dependencies ?? []).map((dependency) => dependency.readModelTable).filter(isNonEmptyString),
-  );
+  const dependencies = freshnessRoute.route.dependencies ?? [];
   const declaredProjections = new Set(
     (freshnessRoute.route.dependencies ?? []).map((dependency) => dependency.projectionName).filter(isNonEmptyString),
   );
   const projectionGroups = projectionGroupsByContext.get(targetContextName) ?? new Map();
 
   for (const tableName of section.readModelTables ?? []) {
-    if (!declaredTables.has(tableName)) {
+    const matching = dependencies.filter(
+      (dependency) => dependency.readModelTable === tableName && isNonEmptyString(tableName),
+    );
+    if (matching.length === 0) {
       violations.push(
         `${entryLabel}: ${sectionLabel}.readModelTables includes '${tableName}' but the matching readFreshnessRoutes dependencies do not`,
       );
     }
 
-    validateReadModelTableOwnership({
-      dependencyLabel: `${entryLabel}: ${sectionLabel}`,
-      tableName,
-      targetContextName,
-      tableOwnersByContext,
-      violations,
-    });
+    for (const dependency of matching) {
+      validateReadModelTableOwnership({
+        dependencyLabel: `${entryLabel}: ${sectionLabel}`,
+        tableName,
+        targetContextName: dependencyOwner(dependency, targetContextName),
+        tableOwnersByContext,
+        violations,
+      });
+    }
   }
 
   validateProjectionDependencyJustification({ sectionLabel: `${entryLabel}: ${sectionLabel}`, section, violations });

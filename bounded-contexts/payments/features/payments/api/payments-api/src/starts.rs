@@ -5,7 +5,9 @@
 //! own. The same request again gets the payment that is on record. When nobody knows what Stripe made of a request, the
 //! buyer is told so, and `payments.payment-reconciliation` finds it out. A new card is never sent twice.
 //!
-//! No part is paid from a balance here: see `checkout.rs`.
+//! No part is paid from a balance here. Who asks for that, and agreed in the account to the Terms of Service in force,
+//! is left to the TypeScript API, which reserves it at Settlement first. For anybody else none of it may be used, and
+//! all is paid as if nobody had asked.
 
 mod asked;
 mod closed;
@@ -26,6 +28,7 @@ use crate::{
 use asked::{Asked, CHECKOUT, Source};
 use chase_sets_api_mounts::{Answer, Commits, Failed, Limit};
 use chase_sets_event_store::{Context, DbError, Pool, StoreError};
+use chase_sets_policy_documents::agreements::TERMS;
 use chase_sets_stripe::Stripe;
 use found::Finder;
 use http::StatusCode;
@@ -92,6 +95,8 @@ pub(crate) enum Halt {
     Failed(String),
     /// The provider failed before it was asked for a payment.
     Provider(chase_sets_stripe::Error),
+    /// The TypeScript API does it. Nothing was stored.
+    Relayed,
 }
 
 fn refused(message: impl Into<Cow<'static, str>>) -> Halt {
@@ -149,6 +154,7 @@ impl Halt {
     fn answer(self, is_new_card: bool) -> Result<Answer, Failed> {
         let ambiguous = || Answer::error(StatusCode::CONFLICT, AMBIGUOUS, "Payment in progress");
         Ok(match self {
+            Self::Relayed => Answer::relayed(),
             Self::Rule(AMBIGUOUS, _) => ambiguous(),
             Self::Rule(code, message) => {
                 let is_there = code == IN_PROGRESS || code == REJECTED.0;
@@ -218,6 +224,10 @@ pub(crate) fn limited(surface: &str, message: &str, seconds: i64) -> Answer {
 /// What starting a payment needs.
 pub(crate) struct Starter<'a> {
     pub db: &'a Pool,
+    /// Says what was agreed to.
+    pub identity: &'a Pool,
+    /// Who pays. An agent pays for whom it acts for.
+    pub user: &'a str,
     pub terms: &'a Pool,
     pub stripe: &'a Stripe,
     /// How often a card may be declined.
@@ -274,8 +284,28 @@ impl Starter<'_> {
         Ok(Answer::new(StatusCode::CREATED, payment.into()))
     }
 
+    /// Leaves a payment to the TypeScript API that the balance may pay a part of, before anything is looked at or
+    /// stored. So is one where nobody can say whether it may.
+    async fn without_credit(&self, asked: &Asked) -> Result<(), Halt> {
+        if asked.credit <= 0 {
+            return Ok(());
+        }
+        let agreed = TERMS
+            .acceptance(self.identity, self.user, self.account())
+            .await;
+        match agreed {
+            Ok(agreed) if !agreed.is_given() => Ok(()),
+            Ok(_) => Err(Halt::Relayed),
+            Err(Failed(why)) => {
+                tracing::warn!(%why, "Whether a balance may pay a part of a payment could not be read.");
+                Err(Halt::Relayed)
+            }
+        }
+    }
+
     async fn created(&self, buyer: &Buyer, body: &Value) -> Result<Row, Halt> {
         let mut asked = Asked::of(body, buyer.is_guest, true)?;
+        self.without_credit(&asked).await?;
         let next = match asked.source.whole() {
             Some((context, session)) if context == CHECKOUT => {
                 Some(self.finder().reference(session).await?)
@@ -290,6 +320,7 @@ impl Starter<'_> {
 
     async fn recovered(&self, buyer: &Buyer, body: &Value) -> Result<Row, Halt> {
         let mut asked = Asked::of(body, buyer.is_guest, false)?;
+        self.without_credit(&asked).await?;
         let orders: Vec<&str> = asked.orders.iter().map(String::as_str).collect();
         let first = checkout::reference(
             self.account(),
@@ -396,6 +427,10 @@ mod tests {
         );
         assert_eq!(told(refused(NO_CREDIT), true), Ok((400, INVALID.into())));
         assert_eq!(told(Halt::NoLimit, true).unwrap().0, 503);
+        for is_new_card in [true, false] {
+            let relayed = Halt::Relayed.answer(is_new_card).unwrap();
+            assert!(relayed.is_relayed());
+        }
     }
 
     #[test]

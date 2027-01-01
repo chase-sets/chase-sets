@@ -18,6 +18,7 @@ mod companies;
 mod current;
 mod destinations;
 mod first_proof;
+pub mod for_checkout;
 mod guests;
 #[cfg(test)]
 mod incumbent_tests;
@@ -32,6 +33,7 @@ mod passkey_sign_in;
 mod passkeys;
 mod password_change;
 mod passwords;
+pub mod persona;
 mod phone_codes;
 pub mod platform_admin;
 mod providers;

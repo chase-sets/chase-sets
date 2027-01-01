@@ -118,6 +118,11 @@ only a write that has to wait may take some of those. A small answer therefore d
    sale earnings do for the labels they ask for. A row counts once it is there, so a statement that makes
    one large row of many holds it for a moment without room. What a context keeps from one request to the next is
    not counted either: Discovery keeps up to 200 filter counts and what 1,000 searches mean.
+   What a route asks of another one in this process counts while that one works, and then only for what it
+   answered (`room::aside`). Checkout's `POST /account/checkout-sessions/{sessionId}/confirm` goes through a whole
+   checkout in many steps. So it takes room for the checkout itself, several times over, before it stores anything, and
+   each step counts only until it is done. A checkout there is no room for is left to the TypeScript API at that point,
+   and not halfway.
 8. What is made after the head was sent, such as the next chunk of a file, can neither be run again nor
    left to the TypeScript API. It takes room of a fixed size before it begins (`Room::part`), counts
    nothing, and keeps what its chunk needs. A chunk of a file takes 4 MiB while it is made, so up to four are made
@@ -301,12 +306,18 @@ a context taken out takes its exceptions with it.
    API, those it shows and those it takes. Without the program it leaves those it takes. Giving it the bucket turns on
    `GET /api/marketplace/support-requests/{id}/attachments/{attachmentId}` wherever `platform-operations` is answered,
    in production too, and `GET /api/marketplace/operations/return-intake/evidence/{attachmentId}` wherever
-   `fulfillment` is, unless they are handed back.
+   `fulfillment` is, unless they are handed back. With the bucket and the program a new listing that comes with its
+   photos is answered here wherever `marketplace`'s writes are, also where the photo routes are left to the TypeScript
+   API by name.
 19. The settings of the mounts `ebay-account-deletion`
    ([README](../../../bounded-contexts/channels/features/ebay-account-deletion/api/ebay-deletion-api/README.md#settings))
    and `ebay-sellers`
    ([README](../../../bounded-contexts/channels/features/ebay-connection/api/ebay-seller-api/README.md#settings)).
-20. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+20. `CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256`, a secret: with it the host does not start where
+   `DEPLOYMENT_ENVIRONMENT` is not `staging`, whichever contexts it answers, nor in staging where it answers the sign-in
+   of the connector's drill and the setting is no digest. Without it that sign-in stays with the TypeScript API
+   ([README](../../../bounded-contexts/auth/support/runtime-support/auth-api/README.md#the-sign-in-of-the-connectors-drill)).
+21. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the
@@ -499,7 +510,7 @@ next section, and `/ucp/mcp` in the one after it. No environment names it, so th
 
 Before an environment names it, this host needs `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`, the two addresses of
 pictures, `CHASE_SETS_CHECKOUT_CLOSED`, the databases of Discovery, Checkout, Ordering, Commercial Terms, Inventory, Marketplace,
-Pricing, Fulfillment, Settlement and Identity, and the grants below. If `CHASE_SETS_RATE_LIMIT_UCP_PROFILE_FETCH_IP_*`,
+Pricing, Fulfillment, Settlement, Channels and Identity, and the grants below. If `CHASE_SETS_RATE_LIMIT_UCP_PROFILE_FETCH_IP_*`,
 `AGENT_GRANT_WRITE_RATE_LIMIT_*`, `MCP_MAX_CONCURRENT_*` or `UCP_SIGNATURE_CREATED_FRESHNESS_WINDOW_MS` are set, both hosts need the same. The
 three `POST` routes of the catalog only read, but `agent-commerce:writes` leaves them to the TypeScript API, as it does every route that is no `GET`.
 
@@ -709,7 +720,12 @@ runs it yet.
 A failure ends with 1 and two lines on the error output: its code and a diagnostic, which name no address. One thing
 differs: a connection that cannot be made or that ends is told as a refused login or a failed connection, without the class
 of its SQLSTATE, also where the TypeScript command calls it a failed read.
-`native-grant-revocation-parity.test.ts` compares both.
+
+`chase-sets-platform-api report-session-generation-capability <file>` tells what the script's receipt for sign-ins that end
+together asks of every pod: the version this build keeps to, its commit and release, and Auth's migrations in their order.
+The line is the TypeScript command's. It asks no database and takes the migrations from the schema file of the image
+(`/usr/local/share/chase-sets/schema.json`), which the TypeScript command doesn't need to be told. Nothing runs it yet.
+`native-grant-revocation-parity.test.ts` compares both commands with TypeScript's.
 
 ## Before the TypeScript API goes
 

@@ -60,6 +60,7 @@ function buildServices(consent: Record<string, unknown> | null = null) {
       storedEvents: [],
     })),
     recordTermsConsent: vi.fn<ConsentServices["recordTermsConsent"]>(),
+    recordAgreement: vi.fn<ConsentServices["recordAgreement"]>(),
     getConsentState: vi.fn<ConsentServices["getConsentState"]>(async () => null),
     getConsent: vi.fn<ConsentServices["getConsent"]>(async () => consent as never),
     listConsents: vi.fn<ConsentServices["listConsents"]>(async () => ({ items: [], total: 0 })),

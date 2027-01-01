@@ -315,6 +315,10 @@ const isPlace = /(?<="maxGlobalPosition":")\d+|^\d+$/gu;
 export type AskOf = Ask | ((side: Side) => Ask);
 type Ports = () => Readonly<Record<Side, Readonly<Record<Door, number>>>>;
 
+/** Whether a text holds this. Digits are not looked for within a longer number, such as the fraction of a time. */
+export const isIn = (text: string, part: string) =>
+  /^\d+$/.test(part) ? new RegExp(`(?<!\\d)${part}(?!\\d)`).test(text) : text.includes(part);
+
 /** Asks both sides the same things and remembers every difference until `settle`. */
 export class Comparison {
   readonly twins = new Twins();
@@ -451,9 +455,14 @@ export class Comparison {
   }
 
   /** The same rows, in the order the query gives them. The query's one column is the row's text. */
-  async rows(name: string, database: (side: Side) => PgQueryable, sql: string): Promise<number> {
+  async rows(
+    name: string,
+    database: (side: Side) => PgQueryable,
+    sql: string,
+    as: (row: string) => string = (row) => row,
+  ): Promise<number> {
     const [typescript, native] = await Promise.all(
-      sides.map(async (side) => (await database(side).query<{ row: string }>(sql)).rows.map(({ row }) => row)),
+      sides.map(async (side) => (await database(side).query<{ row: string }>(sql)).rows.map(({ row }) => as(row))),
     );
     if (typescript!.length !== native!.length) this.note(name, `${typescript!.length} rows are ${native!.length}`);
     for (const [index, row] of typescript!.entries())
