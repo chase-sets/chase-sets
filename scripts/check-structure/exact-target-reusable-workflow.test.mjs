@@ -295,6 +295,22 @@ describe("exact-target extraction and trigger/caller structure", () => {
     expect(implementationJobs).toEqual([{ relativePath: receiver.relativePath, jobId: receiverJobEntry[0] }]);
   });
 
+  it("keeps the surfaces the Compose smoke has to find", () => {
+    const smoke = receiverSteps.filter((step) => step.name === "Smoke check");
+    expect(smoke).toHaveLength(1);
+    expect(smoke[0]["continue-on-error"]).toBeUndefined();
+    // Every switch the smoke is given: a surface is dropped, or a new one left out, only by changing this list.
+    expect(
+      Object.fromEntries(Object.entries(smoke[0].env).filter(([name]) => name.startsWith("SMOKE_REQUIRE_"))),
+    ).toEqual({
+      SMOKE_REQUIRE_ADMIN: "true",
+      SMOKE_REQUIRE_LANDING: "true",
+      SMOKE_REQUIRE_SOCIAL_LOGIN: "false",
+      SMOKE_REQUIRE_ADMIN_GOOGLE_WORKSPACE_SSO: "false",
+      SMOKE_REQUIRE_FULFILLMENT_POSTAGE: "false",
+    });
+  });
+
   it("builds on the host network behind the Docker Hub guard, with exact worker boot evidence", () => {
     const builders = receiverSteps.filter((step) => String(step.uses).startsWith("docker/setup-buildx-action@"));
     expect(builders).toHaveLength(2);

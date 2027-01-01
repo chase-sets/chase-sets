@@ -52,6 +52,22 @@ describe("Corten admin staging deployment", () => {
     ]);
   });
 
+  it("lets a failed step pass only where the deploy jobs name it", () => {
+    // Every other step of a deploy job stops the release when it fails.
+    const tolerated = (jobName) =>
+      workflow.jobs[jobName].steps.filter((step) => step["continue-on-error"] !== undefined).map((step) => step.name);
+    expect(tolerated("deploy-production")).toEqual([
+      "Renew registry login for retry marker reconcile",
+      "Mint retry marker push token",
+      "Export production readiness database URLs",
+      "Mint production marker push token",
+    ]);
+    expect(tolerated("deploy-staging")).toEqual([
+      "Dispatch advisory staging evidence",
+      "Say which API host answered the staging seller changes",
+    ]);
+  });
+
   it("names no staging host in the base and production values", () => {
     const values = (file) => read(`infrastructure/helm/platform/${file}`);
     expect(values("values.staging.yaml")).toContain("staging.chasesets.com");
