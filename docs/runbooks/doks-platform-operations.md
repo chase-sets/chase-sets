@@ -220,6 +220,8 @@ The census is strictly read-only: its script permits only `kubectl get` and kube
 
 ## Rollback
 
+Never roll back to a commit before the Wallet's [rollback floor](./money-operations.md#charge-and-funds-strategy). The workflow's own target is the `production` marker, which is past it, but nothing checks a Helm revision that you choose by hand, in production or for the staging drill.
+
 Use the immutable release reference and rollback target recorded by the workflow. A Helm rollback does not alter managed Postgres or DNS. After rollback, rerun workload readiness, ingress, projection-readiness, admin-shell, and money-path smoke before moving the production marker.
 
 If bootstrap failed, distinguish an advisory-lock wait from a migration error. Never run a second bootstrap writer manually against the same environment.
