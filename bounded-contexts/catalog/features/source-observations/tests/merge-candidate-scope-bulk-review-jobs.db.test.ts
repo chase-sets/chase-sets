@@ -1695,17 +1695,39 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       expect(await observation("obs_moved")).toMatchObject({ status: "promoted" });
     });
 
-    it("leaves a new record open, and its next promotion says that its Item was begun from another revision", async () => {
+    it("leaves a new record open, and its next promotions bring the change to the same Item", async () => {
       await record("obs_moved_new", "242");
-      const during = runtimeWith({ afterItem: () => record("obs_moved_new", "242", {}, "Second Illustrator") });
-      await expect(during.promoteObservation({ observationId: "obs_moved_new", context })).rejects.toThrow(
-        changedSince,
+      for (const since of ["Second Illustrator", "Third Illustrator"]) {
+        const during = runtimeWith({ afterItem: () => record("obs_moved_new", "242", {}, since) });
+        await expect(during.promoteObservation({ observationId: "obs_moved_new", context })).rejects.toThrow(
+          changedSince,
+        );
+        expect(await observation("obs_moved_new")).toMatchObject({
+          status: "observed",
+          promoted_catalog_item_id: null,
+        });
+      }
+      // A worker that stops after the Item was written leaves the same record behind, and is finished the same way.
+      const stopping = runtimeWith({ afterItem: () => Promise.reject(new Error("worker stopped")) });
+      await expect(stopping.promoteObservation({ observationId: "obs_moved_new", context })).rejects.toThrow(
+        "worker stopped",
       );
-      // As after a worker that stopped here: an Item that no promotion names is only ever finished, never refreshed.
+      const { catalogItemId } = await services.sourceObservations.promoteObservation({
+        observationId: "obs_moved_new",
+        context,
+      });
+      await project();
+
+      expect(await fieldsOf(catalogItemId)).toContain("Third Illustrator");
+      expect(await itemCreations()).toBe(1);
+      expect(await observation("obs_moved_new")).toMatchObject({
+        status: "promoted",
+        promoted_catalog_item_id: catalogItemId,
+      });
+      // The proof of what was recorded still holds.
       await expect(
         services.sourceObservations.promoteObservation({ observationId: "obs_moved_new", context }),
-      ).rejects.toThrow("promotion-target-partial-command-or-unrelated-suffix");
-      expect(await observation("obs_moved_new")).toMatchObject({ status: "observed", promoted_catalog_item_id: null });
+      ).resolves.toMatchObject({ catalogItemId });
     });
 
     it("keeps the plan of a reapplied record with the revision it was made from", async () => {
