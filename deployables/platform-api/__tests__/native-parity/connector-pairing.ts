@@ -174,7 +174,10 @@ const kept = [
   ["auth", "auth_connector_clients", "created_at, ctid"],
   ["auth", "auth_connector_grants", "created_at"],
 ] as const;
-/** What both sides have stored of all this. The category of a stream is the part of its name before the last dash. */
+/**
+ * What both sides have stored of all this. The category of a stream is the part of its name before the last dash, and
+ * holds a piece of an id that is another on each side. So only whether it is that part is compared.
+ */
 export async function alike({ compare, databases }: Bench, when: string) {
   // What was made for a request that failed after it was told to nobody, so its hash has had no twin yet.
   const hashes = await Promise.all(
@@ -193,7 +196,10 @@ export async function alike({ compare, databases }: Bench, when: string) {
     await compare.rows(
       `${table}, ${when}`,
       (side: Side) => databases.on(side, name),
-      `SELECT (to_jsonb(row) - 'stream_category')::text AS row FROM ${table} row ORDER BY ${key}`,
+      table === "event_store_events"
+        ? `SELECT (to_jsonb(row) || jsonb_build_object('stream_category',
+            stream_category = regexp_replace(stream_id, '-[^-]*$', '')))::text AS row FROM ${table} row ORDER BY ${key}`
+        : `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`,
     );
 }
 

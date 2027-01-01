@@ -457,6 +457,10 @@ export async function readAfter(bench: Bench) {
       compare.note(`${name}, ${side}`, said === `503, ${kept}` ? null : said);
     }
     compare.note(name, typescript.text === native.text ? null : `${typescript.text} | ${native.text}`);
+    for (const header of ["content-type", "retry-after"]) {
+      const [left, right] = [typescript.headers[header], native.headers[header]];
+      compare.note(name, left === right ? null : `header ${header}: ${left} is ${right}`);
+    }
   };
   await behind("a change nothing was made of");
   await followed(4);
