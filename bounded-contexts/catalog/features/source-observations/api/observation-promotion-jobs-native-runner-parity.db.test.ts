@@ -1376,7 +1376,7 @@ it.skipIf(!config)(
           async "y: a record whose Item was made before the promotion ended"() {
             const length = async (id: string) => {
               const [row] = await all(
-                native,
+                inc,
                 "SELECT count(*)::int AS length FROM event_store_events WHERE stream_id=$1",
                 [item(itemOf(id))],
               );
