@@ -36,27 +36,46 @@ the shipment and the provider's label id, so the wallet refuses a second posting
 even when the label's row is gone.
 
 One posting brings more: a refund debit that completes the refund of an order's sale first
-makes the pending credits of that sale available. The wallet's standing is then decided
-once, by the balance after the whole append.
+clears what is still pending of that sale, its credits and then the refunds against them. The
+wallet's standing is then decided once, by the balance after the whole append.
 
-Money a seller added by card is kept apart from what they earned, in a lot for each
+A refund debit can be pending with its sale. It is never made available by itself: when a
+pending sale or rebate credit becomes available, every pending sale and rebate credit of that
+order and payment does, and the pending refund debits with them, in one append. An
+availability fact says `"direction": "debit"` where it takes its amount from the available
+balance, and one that says nothing is of a credit. No native group posts a pending refund.
+
+Money a seller added is kept apart from what they earned, in a lot for each
 funding. `src/wallet/prepaid.rs` has its rules for every native group and job that
 moves a wallet:
 
 - A label's debit takes it first, from the oldest lot on, and the rest from available
-  balance. It leaves what a hold or a refund to the card has set aside.
+  balance. It leaves what a hold or a refund of it has set aside.
+- Money that was just added can have to wait before it is spent
+  ([the limits](../../../../../../payments/features/wallet-funding/domain/native-account-limits/README.md)).
+  No new hold takes it. A debit for something already done takes what waits after the
+  available balance that no other hold set aside, and only then goes below zero.
+- A purchase first spends what its own hold set aside, as it was set aside. Payments and
+  Identity are asked when money can be spent only for an amount that no hold covers, and
+  only about lots with money left. While one of them cannot say, all added money waits,
+  and a line on stderr says which did not answer. Nobody is asked while an earlier fact
+  of the page holds Settlement's append lock: the page's facts are then applied again, each in
+  a transaction of its own.
 - A label's credit gives each lot back what the label took from it.
 - A lost card dispute closes its lot to new spending. The next command on that wallet
   that finds nothing set aside in the lot takes the disputed amount back in its own
   append: from that lot, then from the open ones, then from available balance. The
   dispute's fee is a debit of available balance.
-- A refund to the card takes its money from its lot once it is paid. One that fails
+- A refund of added money takes it from its lot once it is paid. One that fails
   after that puts the money back.
 
 `src/wallet/refund.rs` has what Payments' wallet funding job asks of a wallet for such a refund:
 to set its money aside, take it, free it or give it back, each once however often it is asked.
 `src/wallet/outside.rs` takes refunds that somebody made at Stripe off a lot, and ends the refund that was held for them
 in the same commit. An operator asks for that through the native API.
+
+`src/wallet/payout.rs` decides what a payout takes: what is sent and then its fee, both or neither, and only from
+available balance that no active hold reserves. The native API stores that with the payout.
 
 `src/wallet/shown.rs` tells an account and an operator what became of that money, lot by lot, for the
 [native API](../../../../payouts/api/settlement-api/README.md). It moves none.
@@ -72,6 +91,9 @@ Settlement.
 ## Grants
 
 - Fulfillment source: SELECT on the event store and its position sequence.
+- Payments: SELECT on `platform_policy_documents` and
+  `payments_wallet_funding_creation_reservations`.
+- Identity: SELECT on `event_store_events`.
 - Settlement target: SELECT, INSERT and UPDATE on
   `settlement_order_fulfillment_sources` and `settlement_marketplace_label_postage`;
   SELECT on `settlement_marketplace_label_postage_activation`; SELECT and INSERT on

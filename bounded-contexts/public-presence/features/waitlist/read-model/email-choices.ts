@@ -78,8 +78,8 @@ export type WaitlistSend = Readonly<{
   known: boolean;
   stopped: boolean;
   postalAddress: string | null;
-  /** When the claim runs out. An answer that arrives later no longer counts. */
-  claimedUntil: Date;
+  /** When the claim runs out, or the policy with the address if that is sooner. An answer that arrives later no longer counts. */
+  validUntil: Date;
 }>;
 
 /**
@@ -95,16 +95,18 @@ export async function readWaitlistSend(
   const found = await db.query<{
     known: boolean;
     stopped: boolean;
-    claimed_until: Date | string;
+    valid_until: Date | string;
     postal_address: string | null;
   }>(
-    `SELECT choice.link_key IS NOT NULL AS known, choice.stopped_at IS NOT NULL AS stopped, outbox.claimed_until,
-             (SELECT NULLIF(btrim(regexp_replace(value->>'postalAddress', '[[:space:]]+', ' ', 'g')), '')
+    `SELECT choice.link_key IS NOT NULL AS known, choice.stopped_at IS NOT NULL AS stopped,
+             LEAST(outbox.claimed_until, policy.effective_until) AS valid_until, policy.postal_address
+           FROM notification_outbox AS outbox
+           LEFT JOIN LATERAL
+             (SELECT effective_until, NULLIF(btrim(regexp_replace(value->>'postalAddress', '[[:space:]]+', ' ', 'g')), '') AS postal_address
                 FROM platform_policy_documents
                 WHERE policy_key = $4 AND status = 'active' AND effective_from <= clock_timestamp()
                   AND (effective_until IS NULL OR clock_timestamp() < effective_until)
-                ORDER BY effective_from DESC, updated_at DESC, document_id DESC LIMIT 1) AS postal_address
-           FROM notification_outbox AS outbox
+                ORDER BY effective_from DESC, updated_at DESC, document_id DESC LIMIT 1) AS policy ON true
            LEFT JOIN public_presence_waitlist_email_choices AS choice
              ON choice.link_key = substring(outbox.channel_json::jsonb #>> '{templateData,unsubscribeLink}' FROM '[?]key=([0-9a-f]{64})$')
            WHERE outbox.delivery_id = $1 AND outbox.claim_owner_id = $2 AND outbox.attempt_count = $3
@@ -117,7 +119,7 @@ export async function readWaitlistSend(
         known: row.known,
         stopped: row.stopped,
         postalAddress: row.postal_address,
-        claimedUntil: new Date(row.claimed_until),
+        validUntil: new Date(row.valid_until),
       }
     : null;
 }

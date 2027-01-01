@@ -23,7 +23,7 @@ export function createWaitlistSendCheck(db: PgQueryable): NotificationSendCheck 
       }
       const { deliveryId, attemptCount } = delivery;
       const send = await readWaitlistSend(db, { deliveryId, claimOwnerId, attemptCount });
-      if (!send || now() >= send.claimedUntil) return { claimLost: true };
+      if (!send || now() >= send.validUntil) return { claimLost: true };
       if (!send.known) return { suppressedBy: WAITLIST_SEND_SUPPRESSED.noLink };
       if (send.stopped) return { suppressedBy: WAITLIST_SEND_SUPPRESSED.stopped };
       if (!send.postalAddress) {

@@ -213,31 +213,29 @@ impl Alias {
     }
 
     fn proposed(&self, review: &str) -> Written {
-        Written {
-            kind: PROPOSED.into(),
-            payload: json!({
-                "aliasHash": self.hash,
-                "target": { "kind": self.kind, "targetId": self.id, "targetKey": self.key },
-                "aliasText": self.text,
-                "normalizedAliasText": self.normalized,
-                "aliasLanguageCode": self.language,
-                "sourceLanguageCode": self.source_language,
-                "aliasType": self.of,
-                "confidence": self.confidence,
-                "reviewStatus": review,
-                "provenance": {
-                    "providerKey": self.provider,
-                    "observationId": self.observation,
-                    "sourceCategory": self.category,
-                    "sourceProfileKey": self.profile,
-                    "sourceProfileVersion": self.version,
-                    "mappingFingerprint": self.fingerprint,
-                },
-                "evidence": self.evidence,
-                "actor": ACTOR,
-                "policyVersion": POLICY,
-            }),
-        }
+        let payload = json!({
+            "aliasHash": self.hash,
+            "target": { "kind": self.kind, "targetId": self.id, "targetKey": self.key },
+            "aliasText": self.text,
+            "normalizedAliasText": self.normalized,
+            "aliasLanguageCode": self.language,
+            "sourceLanguageCode": self.source_language,
+            "aliasType": self.of,
+            "confidence": self.confidence,
+            "reviewStatus": review,
+            "provenance": {
+                "providerKey": self.provider,
+                "observationId": self.observation,
+                "sourceCategory": self.category,
+                "sourceProfileKey": self.profile,
+                "sourceProfileVersion": self.version,
+                "mappingFingerprint": self.fingerprint,
+            },
+            "evidence": self.evidence,
+            "actor": ACTOR,
+            "policyVersion": POLICY,
+        });
+        Written::new(PROPOSED, payload)
     }
 }
 
@@ -409,12 +407,10 @@ impl State {
 }
 
 fn reviewed(kind: &'static str, review: &str, reason: &str) -> Written {
-    Written {
-        kind: kind.into(),
-        payload: json!({
-            "reviewStatus": review, "actor": ACTOR, "reason": reason, "policyVersion": POLICY,
-        }),
-    }
+    let payload = json!({
+        "reviewStatus": review, "actor": ACTOR, "reason": reason, "policyVersion": POLICY,
+    });
+    Written::new(kind, payload)
 }
 
 /// `writePromotionAliases`, for an observation that became this Item with these records.
@@ -441,7 +437,7 @@ pub async fn promote<S: Store>(
         let history = store.stream(&stream).await?;
         let mut state = State::fold(&history)?;
         let mut events: Vec<Written> = state.propose(&alias).into_iter().collect();
-        for Written { kind, payload } in &events {
+        for Written { kind, payload, .. } in &events {
             state.follow(kind, payload)?;
         }
         if is_fact && history.len() + events.len() == 1 && alias.review != "auto-accepted" {

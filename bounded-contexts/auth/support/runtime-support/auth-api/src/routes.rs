@@ -673,7 +673,7 @@ impl Routes {
                 });
                 let site = self.sites.asked(&call);
                 let (body, site) = (&body, site.as_ref());
-                let with = (&self.identity, &self.requests.admission);
+                let with = self.reached(&call, acting.as_ref());
                 let sent = Sent { body, site };
                 passkey_making::make(&changes, lifetimes, with, adding, sent).await
             }
@@ -890,6 +890,7 @@ impl Routes {
             None => changes::nobody(call.trace.clone()),
         };
         let site = self.sites.public(&call);
+        let kept = Credentials::of(&call.headers).kept(social::CONSENT);
         let with = social::With {
             reached: self.reached(&call, acting.as_ref()),
             caller: call.caller.as_ref(),
@@ -897,6 +898,10 @@ impl Routes {
             session: acting.as_ref().and_then(|it| it.session_id.as_deref()),
             site: &site,
             query: call.query.raw(),
+            browser: social::Browser {
+                is_secure: site.starts_with("https:"),
+                kept: kept.as_deref(),
+            },
         };
         let lifetimes = self.password.lifetimes;
         let (provider, from) = match path {
@@ -926,6 +931,7 @@ impl Routes {
         With {
             identity: &self.identity,
             admission: &self.requests.admission,
+            registering: &self.registering,
             own: own.map(|caller| caller.user_id.as_str()),
         }
     }

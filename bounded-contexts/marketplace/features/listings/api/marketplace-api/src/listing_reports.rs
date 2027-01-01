@@ -6,7 +6,7 @@ use crate::{
     Row,
     attempts::Trouble,
     changes::{Maker, Stop, event},
-    documents, listing_changes,
+    documents, listing_changes, policy_values,
     reports::{Kept, fingerprint},
     streams,
 };
@@ -63,17 +63,11 @@ impl Policy {
         }
     }
 
-    /// `decodeMarketplaceListingReportAutoUnlistPolicyValue`
     fn read(value: &Value) -> Option<Self> {
-        let value = value.as_object().filter(|value| value.len() == 2)?;
-        let whole = |name, least, most| {
-            let number = value.get(name)?.as_f64()?;
-            let is_one = number.fract() == 0.0 && (least..=most).contains(&number);
-            is_one.then_some(number as i64)
-        };
+        let value = policy_values::reports(value).ok()?;
         Some(Self {
-            reporters: whole("distinctReporterThreshold", 2.0, 100.0)?,
-            days: whole("windowDays", 1.0, 90.0)?,
+            reporters: value["distinctReporterThreshold"].as_i64()?,
+            days: value["windowDays"].as_i64()?,
         })
     }
 }

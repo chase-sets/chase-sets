@@ -152,10 +152,14 @@ const CAPABILITY_CHANGES: &str =
 const PREFERENCE_ATTEMPTS: &str = include_str!("../../../../preferences/domain/write-attempt.ts");
 const PREFERENCE_COOKIE: &str = include_str!("../../../../preferences/api/color-mode-cookie.ts");
 const TERMS_ACCEPTANCE: &str = include_str!("../../../../consents/read-model/terms-acceptance.ts");
+const ADMINISTRATOR: &str =
+    include_str!("../../../../../support/runtime-support/production-bootstrap.ts");
+const NOBODY: &str = include_str!("../../../../../support/runtime-support/bootstrap-context.ts");
 const HOST_CONFIG: &str =
     include_str!("../../../../../../../deployables/platform-api/src/config.ts");
 const CONSENT_POLICIES: &str =
     include_str!("../../../../consents/domain/terms-of-service-policy.ts");
+const TERMS_CONSENT: &str = include_str!("../../../../consents/domain/terms-of-service.ts");
 const CASES: &str = include_str!("../../../../../../platform-operations/context.json");
 const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
 
@@ -268,7 +272,7 @@ fn the_typescript_is_the_one_this_follows() {
             INVITATION_AGENTS,
             "function assignmentAuthority(",
             "\nexport function createInvitationMcpHandlers(",
-            0xd0fa_8b5c_0a3f_4c7d,
+            0xdcf0_6476_81ac_6025,
         ),
         (
             INVITATION_AGENTS,
@@ -2252,6 +2256,24 @@ fn the_typescript_is_the_one_this_follows() {
             0x102e_2f5c_c44e_7305,
         ),
         (
+            CONSENT_POLICIES,
+            "export function decodeConsentPolicyVersionValue(",
+            "\n}\n",
+            0x0e88_2989_353a_61c1,
+        ),
+        (
+            CONSENT_POLICIES,
+            "export const identityTermsOfServicePolicy:",
+            "\n});\n",
+            0xd5e8_ba41_fe69_9bc8,
+        ),
+        (
+            TERMS_CONSENT,
+            "export const TERMS_OF_SERVICE_CONSENT_VERSION_PATTERN =",
+            "\n",
+            0x7180_8fe4_782e_3583,
+        ),
+        (
             TERMS_ROUTES,
             "export function termsOfServiceConsentRoutes(",
             "",
@@ -2268,6 +2290,18 @@ fn the_typescript_is_the_one_this_follows() {
             "export const CONSENT_ACTIVATION_RECENT_AUTH_MAX_AGE_MINUTES =",
             "",
             0x4639_a220_1f77_d941,
+        ),
+        (
+            ADMINISTRATOR,
+            "const DEFAULT_USER_ID =",
+            "",
+            0x6078_8cdc_fefe_41f8,
+        ),
+        (
+            NOBODY,
+            "export function createIdentityBootstrapContext(",
+            "",
+            0x1ea6_ad89_ad1f_6a50,
         ),
         (
             HOST_CONFIG,
@@ -2758,7 +2792,7 @@ fn what_an_account_is_given_is_declared() {
 }
 
 /// Somebody new is told why they are not registered, and has no policy to agree to yet. Once one is published for
-/// that, `registering.rs` has to ask for it.
+/// that, `registering.rs` has to ask for it, and so does `is_out_of_date` in Auth's `accepting.rs`.
 #[test]
 fn a_registration_is_refused_in_the_same_words_and_asks_for_no_policy() {
     for told in [

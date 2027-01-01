@@ -41,8 +41,8 @@ use serde::Serialize;
 
 use crate::{
     api::{
-        ApiError, MoneyCalls as _, Payout, PayoutAmount, PayoutPreview, PayoutSummary, QuickAmounts, Wallet, WalletAdjustment,
-        WalletEntry,
+        ApiError, FundingCalls as _, MoneyCalls as _, Payout, PayoutAmount, PayoutPreview, PayoutSummary, QuickAmounts, Wallet,
+        WalletAdjustment, WalletEntry,
     },
     app::{LISTINGS_VIEW, ORDERS_VIEW, PAYOUTS_RECONCILE, PAYOUTS_REQUEST, PAYOUTS_SETUP, Shared, read_failed, sign_in, url},
     auth::{PayoutViewer, Viewer},
@@ -122,7 +122,7 @@ pub struct May {
     pub sales: bool,
     /// Add money by card: Payments says the account can now.
     pub add_funds: bool,
-    /// Ask for added money back on the card, and follow those refunds.
+    /// Ask for added money back on the original payment method, and follow those refunds.
     pub withdraw: bool,
 }
 
@@ -160,6 +160,9 @@ pub struct MoneyScreen {
     pub summary: PayoutSummary,
     pub quick_amounts: QuickAmounts,
     pub adjustment: Option<WalletAdjustment>,
+    /// Payments' answer to whether the account can add money, with its limits.
+    pub funding: Option<crate::api::FundingAvailability>,
+    pub bank_payments: Vec<crate::api::Funding>,
     pub may: May,
     pub said: Said,
 }
@@ -217,13 +220,36 @@ async fn render(
             None => Ok(None),
         }
     };
-    let (wallet, entries, summary, quick_amounts, adjustment, add_funds) = tokio::join!(
+    let bank_payments = async {
+        if !crate::add_funds::may(&viewer.actor) {
+            return Vec::new();
+        }
+        // Keep a route back to a debit even if it took the last of the account's room.
+        let mut payments = caller.fundings().await.unwrap_or_else(|error| {
+            tracing::warn!("could not read bank payments in progress: {error}");
+            Vec::new()
+        });
+        let now = std::time::SystemTime::now();
+        payments.retain(|f| {
+            let recent_failure = f.bank_failure.is_some()
+                && f.bank_failed_at
+                    .as_deref()
+                    .and_then(corten::i18n::parse_timestamp)
+                    .is_some_and(|at| now.duration_since(at).unwrap_or_default().as_secs() < 14 * 86_400);
+            f.payment_method_category.as_deref() == Some("bank-account")
+                && f.captured_at.is_none()
+                && (f.status.as_deref() == Some("authorized") || recent_failure)
+        });
+        payments
+    };
+    let (wallet, entries, summary, quick_amounts, adjustment, funding, bank_payments) = tokio::join!(
         caller.balances(),
         caller.wallet_entries(),
         caller.payouts(),
         caller.payout_quick_amounts(),
         adjustment,
-        crate::add_funds::offered(config, headers, &viewer.actor),
+        crate::add_funds::standing(config, headers, &viewer.actor),
+        bank_payments,
     );
     let read = (|| Ok::<_, ApiError>((wallet?, entries?, summary?, quick_amounts?, adjustment?)))();
     let (wallet, entries, summary, quick_amounts, adjustment) = match read {
@@ -236,10 +262,10 @@ async fn render(
         setup: actor.can(PAYOUTS_SETUP),
         reconcile: actor.can(PAYOUTS_RECONCILE),
         sales: actor.can(ORDERS_VIEW) && actor.can(LISTINGS_VIEW),
-        add_funds,
+        add_funds: funding.as_ref().is_some_and(|funding| funding.available),
         withdraw: crate::add_funds::may(actor),
     };
-    let screen = MoneyScreen { wallet, entries, summary, quick_amounts, adjustment, may, said };
+    let screen = MoneyScreen { wallet, entries, summary, quick_amounts, adjustment, funding, bank_payments, may, said };
     let t: MoneyMsg = req.t();
     let view = html! { <views::MoneyPage t={t} p={req.t()} clock={clock} screen={&screen} /> };
     let page = html! {
@@ -292,9 +318,18 @@ pub(crate) async fn write(
                     let place = PayoutPlace { requested: Some("1".into()), after_write: receipt.map(|r| r.param()) };
                     req.redirect(&url::DeskPayout { id: &id, place })
                 }
-                // No answer: the same attempt sent again is the same payout, so say so with a 5xx,
-                // which keeps the form's key for the resend.
-                Err(ApiError::Transport(error)) => Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
+                // The payout may exist. The same attempt sent again is the same payout, and a 5xx keeps
+                // the form's key for the resend.
+                Err(error) if error.status().is_none_or(|status| status.is_server_error()) => {
+                    tracing::warn!("a payout request could not be confirmed: {error}");
+                    let title = p.error_failed_title();
+                    let view = views::failed(title, p.money_unconfirmed());
+                    let head = html! { <meta name="robots" content="noindex"> };
+                    req.page_with_status(
+                        StatusCode::BAD_GATEWAY,
+                        html! { <Layout req={req} viewer={Some(viewer)} title={title} head={head}>{view}</Layout> },
+                    )
+                }
                 Err(error) => match failed(req, &error) {
                     Some(answer) => answer,
                     None => draw(refused(message(p, &error), Some(draft())), StatusCode::UNPROCESSABLE_ENTITY).await,

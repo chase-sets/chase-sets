@@ -20,6 +20,7 @@ use std::collections::BTreeSet;
 const API: &str = include_str!("../../../../../api.ts");
 const WALLET_ROUTES: &str = include_str!("../../../../wallets/api/route.ts");
 const WALLET_RUNTIME: &str = include_str!("../../../../wallets/api/runtime.ts");
+const SPEND_WAIT: &str = include_str!("../../../../wallets/api/prepaid-spend-wait.ts");
 const FUNDINGS: &str = include_str!("../../../../wallets/api/prepaid-funding-candidates.ts");
 const ATTENTION: &str = include_str!("../../../../wallets/api/prepaid-attention.ts");
 const PREPAID_SETTING: &str = include_str!("../../../../wallets/api/prepaid-balance-setting.ts");
@@ -50,6 +51,7 @@ const ADJUSTMENT_CONTROLS: &str =
     include_str!("../../../../wallets/domain/wallet-adjustment-controls-policy.ts");
 const ADJUSTMENT_LIMITS: &str =
     include_str!("../../../../wallets/domain/wallet-adjustment-limits-policy.ts");
+const LINKAGE: &str = include_str!("../../../../wallets/domain/account-linkage-policy.ts");
 
 const CREDIT_ROUTES: &str = include_str!("../../../../wallets/api/staging-proof-credit-runtime.ts");
 const CLEARANCE_ROUTES: &str = include_str!("../../../../wallets/api/clearance-policy-route.ts");
@@ -87,6 +89,7 @@ const WIRE: &str = include_str!("../../../../../../../infrastructure/stripe-conf
 const COUNTS: &str = include_str!("../../../../../../../infrastructure/observability/index.ts");
 const PAYOUT_ROUTES: &str = include_str!("../../route.ts");
 const PAYOUT_LIFECYCLE: &str = include_str!("../../payout-request-lifecycle.ts");
+const PAYOUT_COMMIT: &str = include_str!("../../payout-request-commit.ts");
 const PAYOUT_RUNTIME: &str = include_str!("../../runtime.ts");
 const PAYOUT_PRIMITIVES: &str = include_str!("../../payout-primitives.ts");
 const PAYOUT_RECONCILIATION: &str = include_str!("../../payout-reconciliation.ts");
@@ -101,6 +104,9 @@ const PAYOUT_POLICY: &str = include_str!("../../../domain/payout-policy.ts");
 const CLEARANCE_POLICY: &str = include_str!("../../../../wallets/domain/clearance-policy.ts");
 const PROOF: &str = include_str!("../../../../wallets/domain/staging-proof-credit.ts");
 const PROOF_GUARD: &str = include_str!("../../../../wallets/api/staging-proof-policy.ts");
+const LABELS: &str =
+    include_str!("../../../../wallets/integrations/fulfillment-source/label-postage-policy.ts");
+const SEED: &str = include_str!("../../../../../support/runtime-support/seed.ts");
 const SERVICES: &str = include_str!("../../../../../support/runtime-support/services.ts");
 const DURABLE_JOBS: &str =
     include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
@@ -144,10 +150,34 @@ fn the_typescript_is_the_one_this_follows() {
             0xda25_715b_bc45_86dc,
         ),
         (
+            SEED,
+            "function createSeedContext(): EventStoreContext {",
+            "\n}\n",
+            0xb00c_bda4_1775_f01b,
+        ),
+        (
+            SEED,
+            "async function reconcileCriticalSettlementPolicies(",
+            "\n}\n",
+            0x5695_cb46_c5e3_f543,
+        ),
+        (
+            SEED,
+            "async function seedFirstSettlementPolicyDocument<Value>(",
+            "\n}\n",
+            0xca11_0f78_8122_dc87,
+        ),
+        (
+            PAYOUT_POLICY,
+            "export const settlementPayoutFeePolicy:",
+            "\n});\n",
+            0xa788_48c4_4e67_08c9,
+        ),
+        (
             API,
             "app.get(\"/account-status\"",
             "\n  app.route(",
-            0x5eb1_5e74_8c25_a9e2,
+            0x14c9_8597_fdf2_edd0,
         ),
         (
             WALLET_ROUTES,
@@ -159,7 +189,7 @@ fn the_typescript_is_the_one_this_follows() {
             WALLET_ROUTES,
             "app.get(\"/wallet\",",
             "\n  });\n",
-            0x70ec_1ad5_a0ec_940a,
+            0xc641_6e19_17d7_ca13,
         ),
         (
             WALLET_ROUTES,
@@ -169,9 +199,21 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             WALLET_RUNTIME,
-            "async getSpendableBalanceAmount(wallet) {",
+            "  async function getSpendableBalance(",
+            "\n  }\n",
+            0x7593_adf3_b9b7_dfb6,
+        ),
+        (
+            WALLET_RUNTIME,
+            "async getWalletSpendable(wallet) {",
             "\n    },\n",
-            0xfd7d_dc3e_4975_e948,
+            0xbd71_0251_61ac_be0c,
+        ),
+        (
+            SPEND_WAIT,
+            "export function waitingBalanceFields(",
+            "\n}\n",
+            0x1b89_fd93_f8f7_300c,
         ),
         (
             HOLD_ROUTES,
@@ -329,6 +371,7 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0xffa8_9177_eefc_38fc,
         ),
+        (LINKAGE, "const MIN_CLUSTER_SIZE", "", 0x418a_e111_5b96_073f),
         (
             ADJUSTMENT_LIMITS,
             "export const WALLET_ADJUSTMENT_LIMITS_DEFAULT:",
@@ -615,7 +658,7 @@ fn the_typescript_is_the_one_this_follows() {
             PAYOUT_ROUTES,
             "app.get(\"/payouts/:id\", ",
             "\n  app.post(",
-            0x3a92_e08c_9d70_41ca,
+            0xb925_c83d_1851_adad,
         ),
         (
             PAYOUT_ROUTES,
@@ -633,7 +676,7 @@ fn the_typescript_is_the_one_this_follows() {
             PAYOUT_LIFECYCLE,
             "type ResolvedPayoutFeePolicy ",
             "\nexport function createPayoutRequestLifecycle(",
-            0xd8d1_03b5_d458_e4c9,
+            0xe7e3_9763_2dd0_1279,
         ),
         (
             PAYOUT_LIFECYCLE,
@@ -644,38 +687,68 @@ fn the_typescript_is_the_one_this_follows() {
         (
             PAYOUT_LIFECYCLE,
             "    async previewPayoutRequest(",
-            "\n    async requestPayout(",
+            "\n    async markPayoutInTransit(",
             0x7df8_d42b_0785_940e,
         ),
         (
             PAYOUT_ROUTES,
             "app.post(\"/payouts\", ",
             "\n  });\n",
-            0x72a7_7268_0a08_e559,
+            0xf7df_82e9_ad44_1144,
         ),
         (
             PAYOUT_LIFECYCLE,
             "const MAX_PAYOUT_IDEMPOTENCY_KEY_LENGTH ",
             "\nfunction payoutReadinessIsStale(",
-            0x6ca9_0f27_3f7e_bfe3,
+            0xd708_3706_8cbf_9271,
         ),
         (
             PAYOUT_LIFECYCLE,
-            "  async function replayReservedPayout(",
+            "  async function loadStoredPayout(",
             "\n  }\n",
-            0xcea0_8c34_85d9_240c,
+            0x1a81_b102_62e2_2ef3,
         ),
         (
             PAYOUT_LIFECYCLE,
             "  async function commitPayoutRequest(",
             "\n  }\n",
-            0x55d2_a0ab_2f57_343f,
+            0x1e82_7824_ecf3_737a,
         ),
         (
             PAYOUT_LIFECYCLE,
-            "    async requestPayout(",
-            "\n    async markPayoutInTransit(",
-            0x8aaf_73ad_7fb8_9b03,
+            "  async function makePayout(",
+            "\n  }\n",
+            0x74f2_e870_661f_b8bf,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "  const requestPayout: PayoutServices[",
+            "\n  };\n",
+            0x4cfb_83e9_bad7_bf28,
+        ),
+        (
+            PAYOUT_COMMIT,
+            "const LOCK_KEY_SQL =",
+            "",
+            0xf8ed_4486_abb9_e12d,
+        ),
+        (
+            PAYOUT_QUERIES,
+            "export async function releaseUncommittedPayoutRequestIdempotency(",
+            "\n}\n",
+            0xfe51_560a_22a0_0916,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "  async function settleUnansweredAppend(",
+            "\n  }\n",
+            0x6fbb_a289_46e5_2cc3,
+        ),
+        (
+            PAYOUT_ROUTES,
+            "function unconfirmedPayoutMessage(",
+            "\n}\n",
+            0x31e6_bb55_ee55_82dd,
         ),
         (
             PAYOUT_PRIMITIVES,
@@ -723,7 +796,7 @@ fn the_typescript_is_the_one_this_follows() {
             WALLET_RUNTIME,
             "    async postEntry(params, context) {",
             "\n    },\n",
-            0xab60_1c53_6bde_235d,
+            0xb460_678e_a20c_37e0,
         ),
         (
             PAYOUT_PRIMITIVES,
@@ -1329,7 +1402,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             WALLET_RUNTIME,
             "    async setAsideKeptFundingFact(eventId, operator, context) {",
-            "\n    async getSpendableBalanceAmount(",
+            "\n    getSpendableBalance,\n",
             0x07a3_f68e_6b05_3a37,
         ),
         (
@@ -1554,6 +1627,12 @@ fn the_typescript_is_the_one_this_follows() {
             "    enqueue: async (input) => {",
             "\n    },\n",
             0x98e5_1529_830d_8456,
+        ),
+        (
+            LABELS,
+            "export async function activateMarketplaceLabelPostage(",
+            "\n}\n",
+            0x15bc_fae3_2ea0_b01b,
         ),
     ];
     let changed: Vec<String> = pins

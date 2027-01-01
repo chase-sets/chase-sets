@@ -132,6 +132,14 @@ impl<'a> Hosted<'a> {
     pub fn runner_name(&self) -> String {
         self.group.runner_name()
     }
+
+    pub fn path(&self) -> &Path {
+        self.path
+    }
+
+    pub fn attested(&self) -> &str {
+        &self.attested
+    }
 }
 
 /// The checkpoints a group's handlers ask for before they apply an event: until those are
@@ -502,7 +510,7 @@ impl Turns<'_> {
     /// Asks the group's socket, and tells that its turn began and ended.
     async fn ask(&self, group: usize, verb: &str) -> Result<String, Cause> {
         let hosted = self.hosted[group];
-        self.places.share(hosted.name, self.shares[group].as_ref());
+        self.places.asks(hosted.name, self.shares[group].as_ref());
         self.told.line(wire::turn(hosted.name, false));
         let reply = ask(hosted.path, verb, &hosted.attested).await;
         self.told.line(wire::turn(hosted.name, true));

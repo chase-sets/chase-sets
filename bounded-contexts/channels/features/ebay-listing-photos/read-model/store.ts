@@ -4,6 +4,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import { maximumPhotoCards, type BroughtPhoto, type MissedPhoto, type PhotoFailure } from "../domain/listing-photos";
+import { stockDraftSql } from "../../ebay-listing-stock/read-model/store";
 import type { SlabDraft } from "./slab-drafts";
 
 /**
@@ -151,7 +152,7 @@ export async function claimPhotos(
        JOIN channels_connection_facts connection ON connection.connection_id=photos.connection_id
          AND connection.environment=$2 AND connection.status='active'
        WHERE photos.due_at<=now() AND ${known} ORDER BY photos.due_at,photos.connection_id LIMIT 1),
-     next AS (SELECT photos.connection_id,photos.listing_id,coalesce(stock.draft_id,photos.draft_id) AS draft_id,
+     next AS (SELECT photos.connection_id,photos.listing_id,coalesce(${stockDraftSql},photos.draft_id) AS draft_id,
          stock.draft_id IS NULL AS matched FROM ${due}
        JOIN seller ON seller.connection_id=photos.connection_id
        WHERE photos.due_at<=now() AND ${known} ORDER BY photos.due_at,photos.listing_id LIMIT $4 FOR UPDATE OF photos SKIP LOCKED)

@@ -25,6 +25,7 @@ import {
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
+import { syntheticPublication } from "@chase-sets/event-core-postgres/measure-publication-test-support";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
@@ -430,15 +431,19 @@ it.skipIf(!config)(
 
       await withProbe(config, fixture.passwords, async (probe) => {
         note("empty", await probe());
-        // A small publication (one resolved fact), a large one split into
-        // parts and a completion, a republication of the first item that
+        // A small publication (one resolved fact), a large one an earlier release
+        // stored in parts with a completion, the next of that item in one fact
+        // larger than a part could be, a republication of the first item that
         // drops a product, a part whose completion never arrives (it stays
         // staged), and facts outside the prefix and of another type.
         await publish("ci_1", [product("ci_1", "o1"), product("ci_1", "o2")]);
-        // Long option ids push the publication past one payload's budget.
+        // Long option ids make the publication larger than 64 KiB.
         const option = (i: number) => "o" + String(i).padStart(3, "0") + "-" + "x".repeat(300);
-        const many = Array.from({ length: 260 }, (_, i) => product("ci_2", option(i)));
-        await publish("ci_2", many);
+        const many = (unitWeightOunces: number) =>
+          Array.from({ length: 195 }, (_, i) => product("ci_2", option(i), { unitWeightOunces }));
+        const { parts, completion } = await syntheticPublication(many(0.06) as never, 1, "ci_2", 65);
+        for (const { type, data } of [...parts, completion]) await appendTo(stream("ci_2"), type, data as JsonObject);
+        await publish("ci_2", many(0.08));
         await publish("ci_1", [product("ci_1", "o2", { unitWeightOunces: 0.07 })]);
         await appendTo(stream("ci_4"), partRecorded, {
           catalogItemId: "ci_4",
@@ -457,21 +462,21 @@ it.skipIf(!config)(
         expect(a.measures.filter((r) => r.catalog_item_id === "ci_1").map((r) => r.product_id)).toEqual([
           "ci_1::d1:o2",
         ]);
-        expect(a.measures.filter((r) => r.catalog_item_id === "ci_2")).toHaveLength(260);
+        expect(a.measures.filter((r) => r.catalog_item_id === "ci_2")).toHaveLength(195);
         expect(a.measures.every((r) => r.stamped && r.missing_reason === null)).toBe(true);
         expect(JSON.parse(a.measures[0]!.measure_snapshot as string)).toMatchObject({ unitWeightOunces: 0.07 });
-        // Each item's one row holds the same products: 260 of them share one
+        // Each item's one row holds the same products: 195 of them share one
         // measure, and the row is written after its product rows.
         expect(a.items.map((r) => [r.catalog_item_id, r.stamped, r.later])).toEqual([
           ["ci_1", true, true],
           ["ci_2", true, true],
         ]);
         const large = a.items.find((r) => r.catalog_item_id === "ci_2")!;
-        expect(JSON.parse(large.measures as string)).toHaveLength(1);
-        expect(Object.keys(JSON.parse(large.products as string))).toHaveLength(260);
+        expect(JSON.parse(large.measures as string)).toMatchObject([{ unitWeightOunces: 0.08 }]);
+        expect(Object.keys(JSON.parse(large.products as string))).toHaveLength(195);
         for (const db of [native, inc])
           expect((await db.query(compareItemProductMeasuresSql)).rows).toEqual([
-            { products: 261, only_products: 0, only_items: 0, different: 0 },
+            { products: 196, only_products: 0, only_items: 0, different: 0 },
           ]);
         // The completion took and purged the large publication's parts; only
         // the unfinished one stays staged.
@@ -670,6 +675,43 @@ it.skipIf(!config)(
         expect(written.filter((r) => r.catalog_item_id === "ci_3")).toHaveLength(701);
         console.info("n: a product named twice, and more products than one statement writes");
 
+        // A page that ends between a publication's parts leaves those it holds
+        // staged, and the next page completes them.
+        for (let i = 0; i < 98; i++)
+          await appendTo("catalog.product-measures-k_p", resolved, {
+            catalogItemId: "ci_3",
+            products: [product("ci_3", null)],
+          } as JsonObject);
+        const publishInParts = async (unitWeightOunces: number) => {
+          const { parts, completion } = await syntheticPublication(many(unitWeightOunces) as never, 1, "ci_2", 49);
+          expect(parts).toHaveLength(4);
+          for (const { type, data } of [...parts, completion]) await appendTo(stream("ci_2"), type, data as JsonObject);
+        };
+        await publishInParts(0.06);
+        note("p-cut", await probe());
+        await ts();
+        await parity();
+        const held = async () => (await rows(native)).parts.filter((part) => part.stream_id === stream("ci_2"));
+        expect(await held()).toHaveLength(2);
+        note("p-rest", await probe());
+        await ts();
+        await parity();
+        expect(await held()).toEqual([]);
+        // Another part is staged already for the second of a publication that
+        // one page holds: that part is refused, and nothing else of the page is.
+        const second = (await readProductMeasureHistory(store, "ci_2")).length + 2;
+        for (const db of [native, inc])
+          await db.query(
+            "INSERT INTO event_projection_measure_publication_parts (checkpoint_key,stream_id,stream_version,payload) VALUES ($1,$2,$3,'{}')",
+            [key, stream("ci_2"), second],
+          );
+        await publishInParts(0.09);
+        await publish("ci_1", [product("ci_1", "o1")]);
+        note("p-conflict", await probe());
+        await ts();
+        await parity();
+        expect((await quarantineDetail(native)).blocked.map((b) => b.stream_id)).toContain(stream("ci_2"));
+        console.info("p: a page that ends within a publication, and a staged part that differs");
         // A lost recovery marker with blocked streams and the stalled facts in
         // the history: both replay and complete no rebuild. The native replay
         // stops at the first stalled fact.
@@ -694,11 +736,12 @@ it.skipIf(!config)(
         // stalled fact while the incumbent's replay re-applies the later facts
         // (the object product id among them), so the rows those touch
         // legitimately differ. Both block the same streams again, all before
-        // the stall.
+        // the stall, except the last publication of ci_2, which stays blocked since p.
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
-        expect(
-          (await quarantineDetail(native)).blocked.every((b) => Number(b.first_blocked_global_position) < stalledAt.c!),
-        ).toBe(true);
+        const later = (await quarantineDetail(native)).blocked.filter(
+          (b) => Number(b.first_blocked_global_position) >= stalledAt.c!,
+        );
+        expect(later.map((b) => b.stream_id)).toEqual([stream("ci_2")]);
         console.info("e: replay with blocked streams stalls the rebuild on both");
       });
       console.info("receipts", JSON.stringify(receipts));
@@ -713,7 +756,7 @@ it.skipIf(!config)(
 
 const RECEIPTS = [
   "empty=applied 0 0",
-  // A resolved fact, four parts and a completion, a republication, an
+  // A resolved fact, three parts and a completion, the next in one fact, a republication, an
   // unfinished part; one fact outside the prefix and one of another type are
   // passed over.
   "a=applied 10 8",
@@ -739,6 +782,10 @@ const RECEIPTS = [
   "o-incumbent=1",
   "o-resume=applied 22 0",
   "n=applied 24 2",
+  // Ninety-eight facts and two parts, then the other two and the completion.
+  "p-cut=applied 124 100",
+  "p-rest=applied 127 3",
+  "p-conflict=applied 133 6",
   "e-steps=reset,recovery database error",
   "e-incumbent=Projection group 'catalog.catalog-product-measures-projection' cannot complete rebuild with blocked streams.",
 ];

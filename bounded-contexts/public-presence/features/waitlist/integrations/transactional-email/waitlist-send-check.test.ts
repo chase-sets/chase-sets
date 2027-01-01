@@ -4,7 +4,7 @@ import { createWaitlistSendCheck } from "./waitlist-send-check";
 
 const AT = "2027-01-02T00:00:00.000Z";
 const claim = { claimOwnerId: "worker_1", now: () => new Date(AT) };
-const claimed_until = "2027-01-02T00:00:00.001Z";
+const valid_until = "2027-01-02T00:00:00.001Z";
 const OLD = "1 Old Street";
 
 function delivery(templateId: string): ClaimedNotificationDelivery {
@@ -40,7 +40,7 @@ const check = (rows: readonly unknown[], templateId = "waitlist_beta_invitation"
 
 describe("the last word on a waitlist email", () => {
   it("asks for the claim it was given and sends with the postal address of now", async () => {
-    const { query, asked } = check([{ known: true, stopped: false, claimed_until, postal_address: "2 New Street" }]);
+    const { query, asked } = check([{ known: true, stopped: false, valid_until, postal_address: "2 New Street" }]);
     const sent = delivery("waitlist_beta_invitation");
     const templateData = { headline: "Hi", postalAddress: "2 New Street" };
     await expect(asked).resolves.toEqual({
@@ -53,17 +53,17 @@ describe("the last word on a waitlist email", () => {
   it.each([
     [
       "no address has its link",
-      { known: false, stopped: false, claimed_until, postal_address: OLD },
+      { known: false, stopped: false, valid_until, postal_address: OLD },
       "waitlist-emails-no-link",
     ],
     [
       "its address stopped",
-      { known: true, stopped: true, claimed_until, postal_address: OLD },
+      { known: true, stopped: true, valid_until, postal_address: OLD },
       "waitlist-emails-stopped",
     ],
     [
       "no postal address is set",
-      { known: true, stopped: false, claimed_until, postal_address: null },
+      { known: true, stopped: false, valid_until, postal_address: null },
       "waitlist-emails-no-postal-address",
     ],
   ])("ends an email when %s", async (_, row, suppressedBy) => {
@@ -81,8 +81,8 @@ describe("the last word on a waitlist email", () => {
   it.each([
     ["may go", { stopped: false, postal_address: OLD }],
     ["was stopped", { stopped: true, postal_address: null }],
-  ])("leaves an email that %s when the answer arrives as its claim runs out", async (_, row) => {
-    await expect(check([{ known: true, claimed_until: new Date(AT), ...row }]).asked).resolves.toEqual({
+  ])("leaves an email that %s when the answer arrives as its claim or the policy runs out", async (_, row) => {
+    await expect(check([{ known: true, valid_until: new Date(AT), ...row }]).asked).resolves.toEqual({
       claimLost: true,
     });
   });

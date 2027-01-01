@@ -168,7 +168,7 @@ describe("staging aggregate direct backend envelope", () => {
       // Every quiesce stops waiting before a draining worker's 180 s grace ends, so its
       // Job can start beside that fleet's relays, dispatchers and admitted host passes.
       drains: { advisory: 29, bootstrap: 29 },
-      productionDrains: { bootstrap: 15 },
+      productionDrains: { bootstrap: 16 },
       trigger: 315,
       limit: 394,
       workerMaxConcurrentStarts: 2,
@@ -193,12 +193,12 @@ describe("staging aggregate direct backend envelope", () => {
         steady: 2,
         rolling: 4,
       },
-      // Production's admitted holder replaces its two starting workers' sessions, and its long job holds five beside it.
-      nonLockProductionPhases: { steady: 56, rolling: 66, bootstrap: 78 },
-      productionPhases: { steady: 58, rolling: 70, bootstrap: 80 },
-      productionHeadroom: { steady: 36, rolling: 24, bootstrap: 14 },
-      productionRollingTriggerHeadroom: 5,
-      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 76, fitsTrigger: false, fitsLimit: true },
+      // Production's admitted holder replaces its two starting workers' sessions, and its long job holds six beside it.
+      nonLockProductionPhases: { steady: 57, rolling: 67, bootstrap: 79 },
+      productionPhases: { steady: 59, rolling: 71, bootstrap: 81 },
+      productionHeadroom: { steady: 35, rolling: 23, bootstrap: 13 },
+      productionRollingTriggerHeadroom: 4,
+      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 77, fitsTrigger: false, fitsLimit: true },
     });
     // The capacity evidence leaves the host out of its totals but counts these passes before
     // it calls any listener expansion a fit.
@@ -388,7 +388,7 @@ describe("staging aggregate direct backend envelope", () => {
     // Each further listener per process adds two to production's rollout: two stay under its trigger, three pass it.
     expect(
       enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 4 }).productionPhases.rolling,
-    ).toBe(74);
+    ).toBe(75);
     expect(() => enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 5 })).toThrow(
       "Production direct backend envelope exceeds",
     );
@@ -412,9 +412,9 @@ describe("staging aggregate direct backend envelope", () => {
     ).toEqual({ steady: 2, rolling: 4, representative: 2, advisory: 2, bootstrap: 2 });
     // Production would count a scaler as soon as it rendered one.
     expect(enforceStagingConnectionEnvelope({ ...input, productionKedaScalerSessions: 2 }).productionPhases).toEqual({
-      steady: 60,
-      rolling: 74,
-      bootstrap: 82,
+      steady: 61,
+      rolling: 75,
+      bootstrap: 83,
     });
     for (const key of ["kedaScalerSessions", "productionKedaScalerSessions"]) {
       for (const value of [NaN, undefined, -1]) {
@@ -509,10 +509,9 @@ describe("staging aggregate direct backend envelope", () => {
       [
         input.productionNativeProjectionGroups,
         "magic-link-email",
-        "cancel-refund,support-refund,hold-release,payment-source,funding-source",
-        "coverage-reserve,coverage-recover",
+        "payment-source,coverage-reserve,coverage-recover",
         "desired-state,order-reserve,channel-sold,label-postage,case-delivery,notice-facts",
-        "order-dispatch",
+        "dispute-holds,dispute-orders,dispute-support,metrics-disputes,notice-disputes,offer-accept,offer-batch-end",
       ].join(","),
     );
     // Staging alone lists the one group that is wider, with eight sources.
@@ -520,7 +519,7 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeHostPassSessions("notice-facts", true)).toBe(10);
     expect(nativeHostPassSessions("market-trades", true)).toBe(8);
     expect(input.productionNativeProjectionGroups).toBe(
-      "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales,item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence,wallets,cart-picture,listing-picture,policy-terms,seller-evidence,channel-catalog,channel-stock,channel-listing,channel-state,support-return,order-email,payout-email,payment-email,refund-email,shipment-email,support-email,waitlist-email,alert-notify,hold-reaction,scoring-reaction,moderate-review,moderate-listing,moderate-profile,founder-number,founders-window,payout-hold,order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture,review-orders,review-ships,review-support,review-notice,case-opening,hold-facts,evidence-erasure,ebay-setup,order-source,fraud-hold,group-admission,shipment-source,collision-case,returned-stock,recovered-intake,channel-order,channel-shipped,shipped-outcome,balance-pause,buyer-instrument,instrument-check,offer-work,measure-publish,inventory-supply,repricing-signal,card-variant,listing-stock,observe-retry,order-webhook,account-closure,refund-basis,sold-quantity,quantity-claims,policy-pricing",
+      "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales,item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence,wallets,cart-picture,listing-picture,policy-terms,seller-evidence,channel-catalog,channel-stock,channel-listing,channel-state,support-return,order-email,payout-email,payment-email,refund-email,shipment-email,support-email,waitlist-email,alert-notify,hold-reaction,scoring-reaction,moderate-review,moderate-listing,moderate-profile,founder-number,founders-window,payout-hold,order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture,review-orders,review-ships,review-support,review-notice,case-opening,hold-facts,evidence-erasure,ebay-setup,order-source,fraud-hold,group-admission,shipment-source,collision-case,returned-stock,recovered-intake,channel-order,channel-shipped,shipped-outcome,balance-pause,buyer-instrument,instrument-check,offer-work,measure-publish,inventory-supply,repricing-signal,card-variant,listing-stock,observe-retry,order-webhook,account-closure,refund-basis,sold-quantity,quantity-claims,policy-pricing,hold-release,funding-source,order-dispatch,cancel-refund,support-refund",
     );
     expect(nativeHostPassSessions(input.productionNativeProjectionGroups, true)).toBe(8);
     // Category, search, picker and a single-source group: a source, the target and control.
@@ -534,6 +533,8 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeHostPassSessions("order-dispatch", true)).toBe(4);
     // One that reads three further contexts opens their sessions one at a time.
     expect(nativeHostPassSessions("channel-order", true)).toBe(4);
+    expect(nativeHostPassSessions("label-postage", true)).toBe(4);
+    expect(nativeHostPassSessions("payment-source", true)).toBe(4);
     // So does a job among these passes, and one that runs apart is counted there.
     for (const job of ["pricing.evaluated-decision-recovery", "auth.agent-webhook-dispatcher"])
       expect(nativeHostPassSessions("", true, job), job).toBe(3);
@@ -590,23 +591,23 @@ describe("staging aggregate direct backend envelope", () => {
 
   it("counts the pass of a job that runs apart beside the host's own", () => {
     const input = inputs();
-    // Staging hands the host twenty-two long jobs and the ten dispatchers, which alone wait on another service, and
-    // production thirteen of the long ones.
+    // Staging hands the host twenty-seven long jobs and the ten dispatchers, which alone wait on another service, and
+    // production sixteen of the long ones.
     expect(input.productionNativeJobs).not.toMatch(
-      /notification-dispatcher|recommendation-jobs|bulk-reprice-jobs|unlisted-stock|live-export|tcgplayer-orders|checkout-hold|measure-sweep|session-closure|carrier-event/u,
+      /notification-dispatcher|bulk-reprice-jobs|tcgplayer-orders|checkout-hold|measure-sweep|session-closure|carrier-event|refunded-order|interrupted-order|google-shopping/u,
     );
     expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(
-      /return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|payment-deadline|payments\.reconciliation|wallet-funding|payout-/u,
+      /return-|postage-|embedding|provider-scope|webhook-dispatcher|evidence-operation|payment-deadline|payments\.reconciliation|wallet-funding|payout-/u,
     );
-    expect(input.nativeJobs.split(",").filter((name) => nativeDispatchPassSessions(name, true) > 0)).toHaveLength(32);
+    expect(input.nativeJobs.split(",").filter((name) => nativeDispatchPassSessions(name, true) > 0)).toHaveLength(37);
     // The long ones pass one at a time, the widest being the job that prices and lists unlisted stock, and a
     // dispatcher beside them.
     expect(nativeDispatchPassSessions(input.nativeJobs, true)).toBe(10);
-    // Production's widest are the repricing rounds and the lane of sellers' import files.
+    // Production's widest is the same one.
     expect(
       input.productionNativeJobs.split(",").filter((name) => nativeDispatchPassSessions(name, true) > 0),
-    ).toHaveLength(13);
-    expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(5);
+    ).toHaveLength(16);
+    expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(6);
     expect(nativeDispatchPassSessions("", true)).toBe(0);
     expect(nativeDispatchPassSessions("retention-sweeps,settlement.liability-reconciliation", true)).toBe(0);
     // Its own context, control, the feed and the feedback cases; Notifications' own is the feed.
@@ -628,7 +629,8 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("catalog.provider-scope-refresh", true)).toBe(2);
     // And the wallets.
     expect(nativeDispatchPassSessions("fulfillment.postage-label-void-reconciliation", true)).toBe(3);
-    expect(nativeDispatchPassSessions("fulfillment.channel-label-purchase-reconciliation", true)).toBe(3);
+    // And Payments and Identity, which say when money added by card can be spent.
+    expect(nativeDispatchPassSessions("fulfillment.channel-label-purchase-reconciliation", true)).toBe(5);
     // And Marketplace, where the requests that hold an item's category end.
     expect(nativeDispatchPassSessions("job:catalog.authoring-bulk-jobs.lane-1", true)).toBe(3);
     expect(nativeDispatchPassSessions("job:catalog.source-observation-bulk-jobs.lane-1", true)).toBe(3);
@@ -675,6 +677,8 @@ describe("staging aggregate direct backend envelope", () => {
     ).toBe(0);
     // Ordering, control and Payments.
     expect(nativeDispatchPassSessions("ordering.payment-deadline-sweep", true)).toBe(3);
+    expect(nativeDispatchPassSessions("ordering.refunded-order-cancellation", true)).toBe(3);
+    expect(nativeDispatchPassSessions("ordering.interrupted-order-release", true)).toBe(2);
     // Payments, control and Settlement.
     expect(nativeDispatchPassSessions("payments.reconciliation", true)).toBe(3);
     expect(nativeDispatchPassSessions("payments.wallet-funding-reconciliation", true)).toBe(3);

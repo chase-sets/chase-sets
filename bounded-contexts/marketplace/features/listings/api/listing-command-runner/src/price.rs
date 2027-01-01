@@ -12,8 +12,8 @@ pub const UPDATED: &str = "marketplace.listing.price-updated";
 pub const CAPPED: &str = "marketplace.listing.quantity-cap-updated";
 
 pub(crate) const NOT_FOUND: &str = "Listing not found.";
-pub(crate) const CHANNEL_ONLY: &str = "Native commands are not allowed for a channel-only Listing.";
-pub(crate) const UNPRICED: &str = "Listing price is missing.";
+pub const CHANNEL_ONLY: &str = "Native commands are not allowed for a channel-only Listing.";
+pub const UNPRICED: &str = "Listing price is missing.";
 pub(crate) const WITHDRAWN: &str = "Withdrawn listings cannot be updated.";
 pub(crate) const UNCOVERED: &str = "Price edit fee locks must cover listed quantity.";
 pub(crate) const CURRENCY: &str = "Price currency code must be a three-letter ISO-4217 code.";
@@ -107,7 +107,7 @@ pub fn listed(history: &[Fact], id: &str, account: &str) -> Result<Option<Listed
 
 /// `normalizePriceAmount`, which a new listing's price is held against before its fee
 /// is worked out.
-pub(crate) fn check(amount: &str) -> Result<(), Decision> {
+pub fn check(amount: &str) -> Result<(), Decision> {
     match Cents::parse(amount) {
         Ok(Cents::ZERO) => Err(Decision::refused(NOTHING)),
         Ok(_) => Ok(()),
@@ -144,6 +144,12 @@ fn requoted(lock: &Value, amount: Cents) -> Result<Value, Decision> {
     })
 }
 
+/// The stored `locks` of a listing at another price, each by its own terms.
+pub fn relocked(locks: &[Value], amount: &str) -> Result<Vec<Value>, Decision> {
+    let amount = Cents::parse(amount).map_err(|_| Decision::refused(TERMS))?;
+    locks.iter().map(|lock| requoted(lock, amount)).collect()
+}
+
 /// The payload of the event `price` makes of the listing with this `history`, or
 /// `None` where it changes nothing. Each unit keeps the terms it was listed at.
 ///
@@ -167,8 +173,7 @@ pub fn decide(
     quoted?;
     let amount = Cents::parse(&price.amount).map_err(|_| Decision::refused(TERMS))?;
     let locks = stored.locks.as_array().ok_or(Decision::Unknown)?;
-    let requoted = locks.iter().map(|lock| requoted(lock, amount));
-    let requoted: Vec<Value> = requoted.collect::<Result<_, _>>()?;
+    let requoted = relocked(locks, &price.amount)?;
 
     if listing.status == Status::Withdrawn {
         return Err(Decision::refused(WITHDRAWN));

@@ -25,6 +25,9 @@ pub mod dates;
 mod dimensions;
 mod discoveries;
 mod fields;
+pub mod first_contents;
+pub mod first_profiles;
+pub mod first_records;
 mod held;
 mod impact;
 mod import_changes;
@@ -40,7 +43,7 @@ mod lines;
 mod mappings;
 mod measure_impact;
 mod measure_sent;
-mod measures;
+pub mod measures;
 mod observation;
 mod observations;
 mod order;
@@ -96,7 +99,8 @@ pub mod requests {
         authoring::told as authoring_model,
         batches::{
             add as add_batch, completed as completed_batch, importing_again,
-            lock as lock_importing_again,
+            lock as lock_importing_again, lock_ledger, overlap as batch_overlap,
+            under_way as batch_under_way,
         },
         command::not_stored,
         impact::{Scope, Use},

@@ -63,12 +63,17 @@ struct Target {
     alone_starts: Option<usize>,
     /// The event whose handler leaves its work to the next one, and whether it has.
     leaves: Option<i64>,
+    across: bool,
     leaving: bool,
     owes: bool,
     /// Set for `apply_to_outputs`: the events whose handler appends something.
     outputs: Option<Vec<i64>>,
     /// The next failures of a handler, in order: each once, at its event.
     fails: VecDeque<(i64, &'static str)>,
+    /// Where a write that was left to go out with others fails: at this event's handler, or
+    /// at the first mark that an event is applied. And whether it has.
+    late_write: Option<Option<i64>>,
+    parts: bool,
     /// How many of the claims to be taken back are not found.
     unclaim_misses: u64,
     /// How many more times the lease is found held. None: always.
@@ -80,6 +85,11 @@ impl Target {
             Some((_, error)) => Err(error),
             None => Ok(()),
         }
+    }
+    fn late_write_fails(&mut self, at: Option<i64>) -> bool {
+        let fails = self.late_write.take_if(|late| *late == at).is_some();
+        self.parts |= fails;
+        fails
     }
     fn log(&mut self, msg: impl Into<String>) {
         self.log.push(msg.into());
@@ -143,6 +153,9 @@ impl SubscriptionApplicationTransaction<Row> for Target {
                 completion,
                 ..
             } => {
+                if self.late_write_fails(None) {
+                    return Err("late write");
+                }
                 self.log(format!("{} {event_id}", completion.status()));
                 if completion.status() == "applied" {
                     self.tx.as_mut().unwrap().applied.insert(event_id.into());
@@ -243,12 +256,18 @@ impl SubscriptionBatchTarget<Row> for Target {
             .push(event.global_position);
         Ok(())
     }
+    fn leaves_across_streams(&self) -> bool {
+        self.across
+    }
     fn leave_to_next(&mut self, event: &Row, next: &Row) {
-        assert_eq!(event.stream, next.stream);
+        assert!(self.across || event.stream == next.stream);
         self.leaving = self.leaves == Some(event.position);
     }
     fn owes_next(&self) -> bool {
         self.owes
+    }
+    fn must_part(&mut self) -> bool {
+        std::mem::take(&mut self.parts)
     }
     async fn apply_in_page(
         &mut self,
@@ -267,6 +286,9 @@ impl SubscriptionBatchTarget<Row> for Target {
             ));
         }
         self.log(format!("page {}", row.id));
+        if self.late_write_fails(Some(row.position)) {
+            return Err("bad");
+        }
         self.fails(row)?;
         if row.position == 2
             && let Some(e) = self.page_error
@@ -544,6 +566,37 @@ fn permanent_error_is_not_reexecuted_and_quarantines_before_later_stream_facts()
 }
 
 #[test]
+fn a_write_that_fails_later_than_its_event_is_that_events_own_failure() {
+    // What the handler makes of it says nothing about the event it was found at.
+    for late_write in [Some(3), None] {
+        let mut db = Target {
+            late_write: Some(late_write),
+            individual_error: Some("bad"),
+            ..Target::default()
+        };
+        let result = ready(run(&mut db, 0, rows(1, &["a", "b", "c", "b"]), 4)).unwrap();
+        let again = db.log.iter().position(|line| line == "rollback").unwrap();
+        let alone =
+            |line: &&String| line.starts_with("individual") || line.starts_with("quarantine");
+        let alone: Vec<_> = db.log[again..].iter().filter(alone).collect();
+        assert_eq!(
+            alone,
+            [
+                "individual 1",
+                "individual 2",
+                "quarantine 2",
+                "individual 3"
+            ],
+            "{late_write:?}"
+        );
+        assert_eq!(
+            (db.store.writes, db.store.deferred, result.processed),
+            (vec![1, 3], vec![4], 4)
+        );
+    }
+}
+
+#[test]
 fn unresolved_individual_failure_can_checkpoint_only_the_prior_event() {
     let mut db = Target {
         page_error: Some("budget"),
@@ -792,6 +845,38 @@ fn work_left_to_an_event_that_does_not_run_is_done_by_the_one_that_left_it() {
     ready(run(&mut db, 0, rows(1, &["a", "a", "a"]), 3)).unwrap();
     assert_eq!((db.store.writes, db.store.deferred), (vec![1], vec![3]));
     assert!(db.log.iter().any(|s| s == "quarantine 2"));
+}
+
+#[test]
+fn an_event_may_leave_its_work_to_another_stream_that_the_page_applies() {
+    let across = || Target {
+        leaves: Some(1),
+        across: true,
+        page_starts: Some(0),
+        ..Target::default()
+    };
+    let mut db = across();
+    let r = ready(run(&mut db, 0, rows(1, &["a", "b", "a"]), 90)).unwrap();
+    assert_eq!((r.processed, r.last_global_position), (2, 2));
+    assert_eq!(db.store.writes, [2]);
+    // An event of a blocked stream is put aside, so nothing is left to it.
+    let mut db = across();
+    db.blocked.insert("b".into());
+    ready(run(&mut db, 0, rows(1, &["a", "b", "a"]), 90)).unwrap();
+    assert!(!db.log.iter().any(|s| s.starts_with("leave ")));
+    assert!(db.store.writes.starts_with(&[1]));
+    // One that fails for itself, or was applied before, has each do its own.
+    let mut db = Target {
+        page_error: Some("bad"),
+        ..across()
+    };
+    ready(run(&mut db, 0, rows(1, &["a", "b"]), 90)).unwrap();
+    assert_eq!(db.store.writes, [1]);
+    assert!(db.log.iter().any(|s| s == "quarantine 2"));
+    let mut db = across();
+    db.store.applied.insert("2".into());
+    ready(run(&mut db, 0, rows(1, &["a", "b"]), 90)).unwrap();
+    assert_eq!(db.store.writes, [1]);
 }
 
 fn no_failure(db: &Target) -> bool {

@@ -5,9 +5,9 @@
 use crate::{
     CONTEXT, agents, authored_text::Rejection, authoring, batch_changes, batch_prepare, batches,
     batches::sha256, commands, consent, drafts, evidence_policy, evidence_steps, gate, listing,
-    listing_changes, listing_photo_files, listing_reports, listings, offer_acceptance,
-    offer_changes, offers, policy_changes, previews, public, reports, reviews, routes,
-    seller_settings, time_away, unlisted, unlisted_changes,
+    listing_changes, listing_photo_changes, listing_photo_files, listing_reports, listings,
+    offer_acceptance, offer_changes, offers, policy_changes, previews, public, reports, reviews,
+    routes, seller_settings, time_away, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -16,6 +16,7 @@ use serde_json::Value;
 
 const API: &str = include_str!("../../../../../api.ts");
 const AGENTS: &str = include_str!("../../mcp.ts");
+const CONSUMER: &str = include_str!("../../listing-consumer.ts");
 const OFFER_AGENTS: &str = include_str!("../../../../offers/api/mcp.ts");
 const OFFER_SHAPE: &str = include_str!("../../../../offers/api/response-shape.ts");
 const REVIEW_AGENTS: &str = include_str!("../../../../reviews/api/mcp.ts");
@@ -42,6 +43,7 @@ const VALUES: &str = include_str!("../../../domain/public-values.ts");
 const GALLERY: &str = include_str!("../../../domain/evidence-gallery.ts");
 const DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const SOLD: &str = include_str!("../../../domain/evidence-snapshot.ts");
+const PHOTO_VIEWS: &str = include_str!("../../../domain/photo-views.ts");
 const SHOWN: &str = include_str!("../../../domain/active-listing-photos.ts");
 const AWAY: &str = include_str!("../../../domain/seller-listing-availability.ts");
 const CAPACITY: &str = include_str!("../../../domain/seller-order-capacity.ts");
@@ -120,6 +122,7 @@ const REPORTS: &str = include_str!("../../../../reports/api/runtime.ts");
 const REPORT: &str = include_str!("../../../../reports/domain/domain.ts");
 const REPORT_POLICY: &str =
     include_str!("../../../../reports/domain/listing-report-auto-unlist-policy.ts");
+const PACE_POLICY: &str = include_str!("../../../domain/bulk-price-update-policy.ts");
 const REPORT_FACT: &str = include_str!("../../../../reports/api/attempt-result.ts");
 const REPORTER: &str = include_str!("../../../../reports/api/reporter.ts");
 const REVIEW_WORDS: &str =
@@ -198,6 +201,12 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CONSUMER,
+            "  async function initialize(",
+            "\n  }\n",
+            0x20a8_af10_0fc7_ed2a,
+        ),
         (
             CALLED,
             "export function readMcpStringArgument(",
@@ -293,6 +302,78 @@ fn the_typescript_is_the_one_this_follows() {
             "  const getOverview: McpToolHandler",
             "  const createDraft: McpToolHandler",
             0xbe74_8db9_6948_c6db,
+        ),
+        (
+            AGENTS,
+            "function readListingAttempt(",
+            "\n}\n",
+            0x8c3e_dc12_f87a_7e66,
+        ),
+        (
+            AGENTS,
+            "function rejectDryRun(",
+            "function readRequiredString(",
+            0x23ca_4f5f_c163_ed8b,
+        ),
+        (
+            AGENTS,
+            "function readRequiredPriceCurrencyCode(",
+            "\n}\n",
+            0x8e16_75c9_dbb5_2854,
+        ),
+        (
+            AGENTS,
+            "function readOptionalPositiveInteger(value",
+            "function listingUriParts(",
+            0x22eb_10fb_a8ba_50b1,
+        ),
+        (
+            AGENTS,
+            "function listingReceipt(",
+            "\n}\n",
+            0xe832_efa2_f80c_1738,
+        ),
+        (
+            AGENTS,
+            "  const createListing: McpToolHandler",
+            "  const readListingResource: McpResourceHandler",
+            0x6bf0_6a17_52c1_e377,
+        ),
+        (
+            OFFER_AGENTS,
+            "function rejectDryRun(",
+            "function readOptionalPositiveInteger(",
+            0x57d5_8733_2485_0199,
+        ),
+        (
+            OFFER_AGENTS,
+            "function readVersionSelection(",
+            "function requirePermission(",
+            0xb18a_408d_0d4d_e2cc,
+        ),
+        (
+            OFFER_AGENTS,
+            "function offerReceipt(",
+            "  const listOffers: McpToolHandler",
+            0x68a3_e148_403a_e87a,
+        ),
+        (
+            UNLISTED_AGENTS,
+            "      \"marketplace.start-unlisted-stock-review\"",
+            "\n    },\n",
+            0x89a1_b8c3_8d50_6f3b,
+        ),
+        (
+            EVIDENCE_AGENTS,
+            "function requireOperatorActor(",
+            "export function createListingEvidencePolicyMcpHandlers(",
+            0xdc37_4b04_6616_e49a,
+        ),
+        (
+            EVIDENCE_AGENTS,
+            "  const createDraft: McpToolHandler",
+            "",
+            0xcc91_cc72_4900_bdab,
         ),
         (
             ROUTES,
@@ -1971,6 +2052,18 @@ fn the_typescript_is_the_one_this_follows() {
             0x0fec_adc9_d8d1_0e3e,
         ),
         (
+            PACE_POLICY,
+            "/** The launch values",
+            "",
+            0x86c9_15af_87aa_b333,
+        ),
+        (
+            METRICS_POLICY,
+            "export const MARKETPLACE_SELLER_BEHAVIORAL_METRICS_LAUNCH_POLICY_VALUE",
+            "",
+            0xefdb_1457_3285_5b84,
+        ),
+        (
             REPORT_FACT,
             "export const listingReportAttemptResultSchema",
             "",
@@ -2202,7 +2295,13 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "  app.post(\"/listings/preview\", ",
             "\n  });\n",
-            0xe4a9_9d1c_12d3_403f,
+            0x48a5_1803_38f3_81a4,
+        ),
+        (
+            ROUTES,
+            "function previewedListingId(",
+            "\n}\n",
+            0x3347_2744_2fb7_d7ec,
         ),
         (
             ROUTES,
@@ -2238,7 +2337,13 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    previewListingTerms: async (",
             "\n    createAnonymousListingDraftIntent,",
-            0xef90_f888_1e4b_6e63,
+            0xdbe7_e953_82c1_0acc,
+        ),
+        (
+            FEE_QUOTES,
+            "export function previewListingUnits(",
+            "\n}\n",
+            0xf8af_8fc4_89e1_3c54,
         ),
         (
             FEE_QUOTES,
@@ -2800,6 +2905,25 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ROUTES,
+            "app.post(\"/listings/:id/photos/views\", async (c) => {",
+            "\n  });\n",
+            0x61fd_3f83_f13a_fb8a,
+        ),
+        (
+            ROUTES,
+            "function photoViews(",
+            "\n}\n",
+            0x13a7_8597_cd3b_7b06,
+        ),
+        (PHOTO_VIEWS, "", "", 0x7256_7053_ca48_53e5),
+        (
+            RUNTIME,
+            "    classifyListingPhotos: (",
+            "\n      }),\n",
+            0x1b16_6572_93a5_3bc1,
+        ),
+        (
+            ROUTES,
             "function orderedPhotoIds(",
             "\n}\n",
             0x497d_4a77_23ed_64bc,
@@ -3337,7 +3461,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  async function createListingWithSource(",
             "  async function addListingPhotos(",
-            0x847f_f4b0_555b_ab3c,
+            0x4229_6afd_d729_99e9,
         ),
         (
             RUNTIME,
@@ -3453,10 +3577,9 @@ const BASE: &str = "/api/marketplace";
 const LEFT: [&str; 1] = ["GET /account/seller-attention-queue"];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 3] = [
+const LEFT_CHANGES: [&str; 2] = [
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
-    "POST /account/listings/{id}/photos/views",
 ];
 
 /// Each mount of the context, the function that builds it, and the file that has it.
@@ -3870,7 +3993,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 55);
+    assert_eq!(count, 56);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.
@@ -4017,6 +4140,7 @@ fn a_setting_is_refused_in_the_same_words() {
     let refusals = settings
         .chain(commands::told())
         .chain(listing_changes::told())
+        .chain(listing_photo_changes::refusals())
         .chain(listing_photo_files::refusals());
     for (refused, answer) in refusals {
         let text = |name: &str| answer.body["error"][name].as_str().unwrap();

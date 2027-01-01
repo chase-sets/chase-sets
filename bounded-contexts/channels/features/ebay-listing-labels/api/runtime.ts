@@ -156,7 +156,7 @@ export function createEbayListingLabels(deps: {
     if (command && command.context.audit.forAccountId !== target.accountId)
       throw new EbaySetupError("invalid-selection");
     return deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
-      const { scope, census } = await readEbayMatchState(target, db, envelope.rowId, envelope.tokenGeneration);
+      const { scope, census } = await readEbayMatchState(target, db, envelope.rowId);
       const needs = scope.writable && census ? null : "access";
       if (wanted && needs) throw new EbaySetupError("read-only");
       if (wanted?.intent === "read") await requestLabelList(db, target);
@@ -235,7 +235,7 @@ export function createEbayListingLabels(deps: {
     try {
       if (late || attempts > maximumAttempts) throw new EbaySetupError("incomplete");
       const before = await deps.ebayConnection.withSellerSetupCredential(claim, async (db, envelope, material) => {
-        const state = await readEbayMatchState(claim, db, envelope.rowId, envelope.tokenGeneration);
+        const state = await readEbayMatchState(claim, db, envelope.rowId);
         if (!state.scope.writable || !state.census) throw new EbaySetupError("read-only");
         let reserved = reservation;
         if (!reserved && !fresh) {
@@ -284,7 +284,7 @@ export function createEbayListingLabels(deps: {
         ? await readEbay(before.reservation)
         : { offers: latest!.offers, listings: latest!.legacy!.listings };
       const judged = await deps.ebayConnection.withSellerSetupCredential(claim, async (db, envelope) => {
-        const { scope, setup, head } = await readEbayMatchState(claim, db, envelope.rowId, envelope.tokenGeneration);
+        const { scope, setup, head } = await readEbayMatchState(claim, db, envelope.rowId);
         if (scope.bindingId !== before.scope.bindingId || scope.setupGeneration !== before.scope.setupGeneration)
           throw new EbaySetupError("incomplete");
         if (before.reservation) await settle(db, claim.connectionId, listings);
@@ -411,7 +411,7 @@ export function createEbayListingLabels(deps: {
     // The last look at the connection, the hold and the age of the confirmation. The upload follows at once.
     const upload = await deps.ebayConnection
       .withSellerSetupCredential(claim, async (db, envelope, material) => {
-        await readEbayMatchState(claim, db, envelope.rowId, envelope.tokenGeneration);
+        await readEbayMatchState(claim, db, envelope.rowId);
         if (await held(claim, envelope.environment, db)) return null;
         const started = await startLabelUpload(db, claim, choices, {
           confirmation: confirmationSeconds,
@@ -509,7 +509,7 @@ export function createEbayListingLabels(deps: {
       const { grant, reservation } = await deps.ebayConnection.withSellerSetupCredential(
         target,
         async (db, envelope, material) => {
-          const { scope, census } = await readEbayMatchState(target, db, envelope.rowId, envelope.tokenGeneration);
+          const { scope, census } = await readEbayMatchState(target, db, envelope.rowId);
           if (!census) throw new EbaySetupError("read-only");
           return {
             grant: { environment: envelope.environment, accessToken: material.accessToken },

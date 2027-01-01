@@ -637,14 +637,14 @@ fn the_incumbent_s_code_is_unchanged() {
         (
             "the last word on a waitlist email",
             waitlist.as_str(),
-            2624,
-            0x34d9_840c_3e00_b3b2,
+            2622,
+            0x103c_ec78_2515_f563,
         ),
         (
             "what it reads",
             slice(&choices, "export async function readWaitlistSend(", end),
-            1660,
-            0xe74b_67bb_0a2d_3cdd,
+            1799,
+            0x4ec4_3a97_6d3a_1f34,
         ),
     ] {
         assert_eq!(
@@ -763,7 +763,7 @@ mod sql {
                 answer(false, false, soon, None),
                 answer(true, true, soon, None),
                 answer(true, false, soon, None),
-                // It came as the claim ran out, whatever it says.
+                // It came as the claim or the policy ran out, whatever it says.
                 answer(true, false, at, Some("2 New Street")),
                 answer(true, true, at, None),
                 None,

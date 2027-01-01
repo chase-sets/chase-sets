@@ -2,19 +2,19 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { PlatformApiContextName } from "../../src/config";
+import { allowing, forgotten, knownSince } from "./added-money";
 import type { Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
 import { sides } from "./databases";
 import { under } from "./environment";
-import { canFund } from "./payments-reads";
+import { canFund, expected } from "./payments-reads";
+import { tellWallet, walletOf, type WalletEvent } from "./settlement-wallets";
 import { ago, day, hour } from "./times";
 
 type Line = Readonly<Record<string, unknown>>;
 type Told = Readonly<{ available: boolean; reason?: string; maximumAmount?: string; rollingRemainingAmount?: string }>;
 
 const on = { SETTLEMENT_PREPAID_BALANCE_ENABLED: "true" };
-/** The TypeScript API keeps a policy for a second. */
-const forgotten = () => new Promise((resolve) => setTimeout(resolve, 1_100));
 
 const everywhere = async (
   { databases }: Bench,
@@ -127,7 +127,11 @@ async function limits(bench: Bench) {
     ["for a week", { rollingWindowDays: 7 }, invalid],
     ["for a window in words", { rollingWindowDays: "30" }, invalid],
     ["for euros", { allowedCurrencies: ["eur"] }, invalid],
-    ["for two methods", { allowedMethods: ["card", "card"] }, invalid],
+    ["for both methods", { allowedMethods: ["card", "bank-account"] }, "500.00 of 2000.00"],
+    ["for bank accounts alone", { allowedMethods: ["bank-account"] }, "500.00 of 2000.00"],
+    ["for one method twice", { allowedMethods: ["card", "card"] }, invalid],
+    ["for three methods", { allowedMethods: ["card", "bank-account", "card"] }, invalid],
+    ["for a method nobody knows", { allowedMethods: ["card", "link"] }, invalid],
     ["with more", { note: 1 }, invalid],
   ] as const satisfies readonly (readonly [string, Line, string])[]) {
     await everywhere(bench, "payments", "UPDATE platform_policy_documents SET value = $2 WHERE document_id = $1", [
@@ -156,9 +160,20 @@ async function used(bench: Bench) {
       });
   };
   await reserve("1999.00", { released: true });
-  await reserve("1999.00", { created_at: ago(30 * day + hour) });
+  // One of longer ago counts only toward what the account may hold.
+  await reserve("1000.00", { created_at: ago(30 * day + hour) });
   await reserve("1999.00", { account_id: accounts.stranger });
   await is(bench, "nothing that counts", "500.00 of 2000.00");
+  await reserve("501.00", { created_at: ago(30 * day + hour) });
+  await is(bench, "one of longer ago", "499.00 of 2000.00");
+  await reserve("494.01", { created_at: ago(30 * day + hour) });
+  await is(bench, "more of longer ago", "funding_balance_limit_exceeded");
+  await everywhere(
+    bench,
+    "payments",
+    "DELETE FROM payments_wallet_funding_creation_reservations WHERE account_id = $1 AND created_at < $2",
+    [accounts.owner, ago(30 * day)],
+  );
   await reserve("1000.00", { created_at: ago(30 * day - hour) });
   for (const [amount, right] of [
     ["499.99", "500.00 of 500.01"],
@@ -178,6 +193,124 @@ async function used(bench: Bench) {
   );
 }
 
+/** What an account may hold in all, and what a new one may add. */
+async function held(bench: Bench) {
+  const { compare, at } = bench;
+  const account = accounts.owner;
+  const { stream: wallet, opened, funded, event } = walletOf(account);
+  const open = "500.00 of 2000.00";
+  const isNew = "100.00 of 200.00";
+  const beside = async (name: string, right: string, told: Line) => {
+    await is(bench, name, right);
+    const { native } = await compare.same(`${name}, in all`, 200, at(canFund, "owner"));
+    const all = native.json<Line>();
+    expected(bench, name, native, () => Object.fromEntries(Object.keys(told).map((key) => [key, all[key]])), told);
+  };
+  const waits = (card: number, bank: number) => ({ spendWaitHours: { card, "bank-account": bank } });
+
+  for (const [name, since, right] of [
+    ["nobody knows", null, isNew],
+    ["of today", ago(0), isNew],
+    ["of 29 days", ago(29 * day), isNew],
+    ["of 30 days", ago(30 * day), open],
+  ] as const) {
+    await knownSince(bench, account, since);
+    await is(bench, `an account ${name}`, right);
+  }
+  const since = ago(10 * day);
+  const until = new Date(Date.parse(since) + 30 * day).toISOString();
+  await knownSince(bench, account, since);
+  await beside("a new account", isNew, {
+    maximumBalanceAmount: "2000.00",
+    balanceRemainingAmount: "2000.00",
+    newAccount: { until, maximumAmount: "100.00", rollingThirtyDayMaximumAmount: "200.00" },
+    ...waits(72, 72),
+  });
+  for (const [name, limits, right] of [
+    ["nothing said", {}, isNew],
+    ["no new accounts", { newAccountDays: 0 }, open],
+    ["new accounts for a week", { newAccountDays: 7 }, open],
+    [
+      "more for a new account than for others",
+      { newAccountMaximumAmount: "600.00", newAccountRollingThirtyDayMaximumAmount: "3000.00" },
+      open,
+    ],
+    ["less for a new account", { newAccountMaximumAmount: "5.00" }, "5.00 of 200.00"],
+    ["next to nothing for a new account", { newAccountMaximumAmount: "4.99" }, "funding_above_maximum"],
+    ["less in all", { maximumBalanceAmount: "50.00" }, "50.00 of 200.00"],
+    ["next to nothing in all", { maximumBalanceAmount: "4.99" }, "funding_balance_limit_exceeded"],
+    ["the most in all", { maximumBalanceAmount: "99999999.99" }, isNew],
+    ["more than the most", { maximumBalanceAmount: "100000000.00" }, null],
+    ["nothing in all", { maximumBalanceAmount: "0.00" }, null],
+    ["a number", { maximumBalanceAmount: 2000 }, null],
+    ["a short amount", { newAccountMaximumAmount: "5.0" }, null],
+    ["an amount that begins with nothing", { newAccountMaximumAmount: "05.00" }, null],
+    ["more at once than in thirty days", { newAccountMaximumAmount: "200.01" }, null],
+    ["days in words", { newAccountDays: "30" }, null],
+    ["half a day", { newAccountDays: 0.5 }, null],
+    ["too many days", { newAccountDays: 366 }, null],
+    ["a wait of no kind", { spendWaitHours: { bank: {} } }, null],
+    ["a wait for nobody", { spendWaitHours: { card: { others: 1 } } }, null],
+    ["too long a wait", { spendWaitHours: { card: { newAccount: 721 } } }, null],
+    ["too long a wait for a bank", { spendWaitHours: { "bank-account": { established: 721 } } }, null],
+    ["a list", [], null],
+    ["something nobody knows", { more: 1 }, null],
+  ] as readonly (readonly [string, JsonObject, string | null])[]) {
+    await allowing(bench, limits);
+    await is(bench, `for an account with ${name}`, right ?? "funding_account_limits_invalid");
+  }
+  await allowing(bench, { spendWaitHours: { card: { newAccount: 1, established: 2 } } });
+  await beside("a new account with a short wait", isNew, waits(1, 72));
+  await knownSince(bench, account, ago(60 * day));
+  await beside("an account of long standing", open, {
+    maximumBalanceAmount: "2000.00",
+    balanceRemainingAmount: "2000.00",
+    newAccount: null,
+    ...waits(2, 0),
+  });
+  await allowing(bench, { spendWaitHours: { "bank-account": { newAccount: 4, established: 3 } } });
+  await beside("an account of long standing that waits for its bank", open, waits(0, 3));
+  await allowing(bench, null);
+
+  const written = async (events: readonly WalletEvent[]) => {
+    await everywhere(bench, "settlement", "DELETE FROM event_store_streams WHERE stream_id = $1", [wallet]);
+    await tellWallet(bench, account, [opened, ...events]);
+  };
+  const lot = id("wfp", 950);
+  for (const [name, events, right] of [
+    ["an empty wallet", [], open],
+    ["some added money", [funded(lot, "1600.00")], "400.00 of 2000.00"],
+    ["almost all it may hold", [funded(lot, "1995.00")], "5.00 of 2000.00"],
+    ["a cent more", [funded(lot, "1995.01")], "funding_balance_limit_exceeded"],
+    ["more than it may hold", [funded(lot, "2500.00")], "funding_balance_limit_exceeded"],
+    ["a wallet nobody can read", [event("nobody-knows", {})], "funding_balance_unavailable"],
+  ] as readonly (readonly [string, readonly WalletEvent[], string])[]) {
+    await written(events);
+    await is(bench, name, right);
+  }
+  // A payment counts once the wallet has it as what is left of it, and before that in full.
+  await written([funded(lot, "1600.00")]);
+  const started = (funding: string) =>
+    everywhere(
+      bench,
+      "payments",
+      `INSERT INTO payments_wallet_funding_creation_reservations (funding_id, account_id, requested_amount, created_at)
+        VALUES ($1, $2, 300.00, $3)`,
+      [funding, account, ago(40 * day)],
+    );
+  await started(lot);
+  await is(bench, "a payment the wallet has", "400.00 of 2000.00");
+  await started(id("wfp", 951));
+  await beside("a payment the wallet does not have yet", "100.00 of 2000.00", { balanceRemainingAmount: "100.00" });
+  await everywhere(
+    bench,
+    "payments",
+    "DELETE FROM payments_wallet_funding_creation_reservations WHERE funding_id >= $1",
+    [lot],
+  );
+  await everywhere(bench, "settlement", "DELETE FROM event_store_streams WHERE stream_id = $1", [wallet]);
+}
+
 /** Who can add funds, from the settings to the last cent. */
 export async function told(bench: Bench) {
   const off = "funding_prepaid_balance_off";
@@ -188,6 +321,7 @@ export async function told(bench: Bench) {
   await under(bench, on, async () => {
     const standing = "funding_account_not_in_good_standing";
     await is(bench, "an account Identity does not know", standing);
+    await knownSince(bench, accounts.owner, ago(60 * day));
     for (const side of sides)
       await insert(bench.databases.on(side, "identity"), "identity_accounts", {
         account_id: accounts.owner,
@@ -212,6 +346,7 @@ export async function told(bench: Bench) {
     await agreements(bench);
     await limits(bench);
     await used(bench);
+    await held(bench);
   });
 
   const closed = "funding_production_not_approved";

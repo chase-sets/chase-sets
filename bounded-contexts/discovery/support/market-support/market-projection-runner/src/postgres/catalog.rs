@@ -3,7 +3,7 @@
 //! `buildProductMeasurePublicationHandlers` staging (the shared runner's
 //! `postgres::measures`, under the subscription's checkpoint key) around its
 //! replacement handler.
-use super::bind::{Bind, execute, ids, query};
+use super::bind::{Bind, ids, query, write};
 use super::market::{emit_listing_patch, refresh_feed_row};
 use crate::decode::field;
 use crate::{CATALOG, CATALOG_ORDER};
@@ -72,8 +72,8 @@ impl Catalog {
             _ => "[]".to_owned(),
         });
         let recorded = Bind::text(&row.recorded_at);
-        execute(handler, DELETE_MEASURES, &[item.clone(), products.clone()]).await?;
-        execute(
+        write(handler, DELETE_MEASURES, &[item.clone(), products.clone()]).await?;
+        write(
             handler,
             UPSERT_MEASURES,
             &[item.clone(), products.clone(), recorded.clone()],
@@ -109,5 +109,8 @@ impl Projection for Catalog {
             }
             None => Err(Error::State),
         }
+    }
+    fn leaves(&self, event: &Fact, next: &Fact) -> bool {
+        measures::leaves(event, next)
     }
 }

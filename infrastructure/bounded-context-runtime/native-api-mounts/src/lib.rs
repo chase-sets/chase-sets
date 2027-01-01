@@ -3,6 +3,7 @@
 //! can be tested without one. README.md says what a request has passed when a handler runs.
 
 mod address;
+pub mod agent_answers;
 pub mod agent_tools;
 mod applied;
 pub mod coerce;
@@ -246,22 +247,33 @@ impl Hosted {
 
 /// The parts of a request's path a rule's `{names}` stand for.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Params(Vec<(&'static str, String)>);
+pub struct Params {
+    path: String,
+    named: Vec<(&'static str, String)>,
+}
 
 impl Params {
+    /// The whole path as it was sent, for whoever signed it.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
     /// Empty for a name the rule's path does not have.
     pub fn get(&self, name: &str) -> &str {
-        self.0
+        self.named
             .iter()
             .find(|(key, _)| *key == name)
             .map_or("", |(_, value)| value)
     }
 }
 
-/// For a handler that is asked in another way than by its path.
+/// For a handler that is asked in another way than by its path, which is empty then.
 impl FromIterator<(&'static str, String)> for Params {
     fn from_iter<I: IntoIterator<Item = (&'static str, String)>>(named: I) -> Self {
-        Self(named.into_iter().collect())
+        Self {
+            path: String::new(),
+            named: named.into_iter().collect(),
+        }
     }
 }
 
@@ -279,7 +291,10 @@ impl Rule {
             };
             Some((name, text(given)))
         });
-        Params(named.collect())
+        Params {
+            named: named.collect(),
+            path: path.to_owned(),
+        }
     }
 
     /// Whether this caller may go on, and what is said if not.
@@ -336,6 +351,14 @@ pub struct Acting {
     pub signed_in_at: Option<String>,
     /// What an agent was granted. None for a person.
     pub scopes: Option<Scopes>,
+}
+
+/// Something a caller's account was given beside what their role lets them do.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Granted {
+    pub key: String,
+    pub assignment_id: String,
+    pub version: i32,
 }
 
 /// What an agent's grant has of what the member it acts for may do.
@@ -730,6 +753,23 @@ pub trait Answers: Send + Sync {
         _acting: Option<Acting>,
     ) -> Answering {
         self.answer(rule, call)
+    }
+
+    /// Whether the host looks up what the caller's account was given beside their role, and calls
+    /// `answer_granted`. Few routes ask, and it takes a statement more.
+    fn asks_grants(&self, _rule: &Rule) -> bool {
+        false
+    }
+
+    /// The same with what was given. It is empty where nothing was, nobody asks, or the rule did not ask.
+    fn answer_granted(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+        _granted: Vec<Granted>,
+    ) -> Answering {
+        self.answer_acting(rule, call, acting)
     }
 
     /// Headers of whatever this host answers under `rule` once its handler began, a failure too.

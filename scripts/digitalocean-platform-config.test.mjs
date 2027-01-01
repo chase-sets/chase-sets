@@ -1960,7 +1960,7 @@ describe("Platform Deploy staging recovery", () => {
     }
   });
 
-  it("lets pull requests and merge groups take the native hosts main compiled", () => {
+  it("lets the image checks take the native hosts main compiled for them", () => {
     const dockerfile = readFileSync("Dockerfile", "utf8").replaceAll("\r\n", "\n");
     const hostCopies = (stage) =>
       dockerfile
@@ -1979,15 +1979,12 @@ describe("Platform Deploy staging recovery", () => {
     const save = writer.jobs.build.steps.find((step) => step.uses?.startsWith("actions/cache@"));
     expect(save.with).toEqual({
       path: "${{ runner.temp }}/native-hosts",
-      key: "${{ matrix.key }}${{ github.sha }}",
-      "restore-keys": "${{ matrix.key }}",
+      key: "native-hosts-checks-v1-${{ github.sha }}",
+      "restore-keys": "native-hosts-checks-v1-",
     });
-    // Previews run optimised hosts and the checks do not, so each reads the folder built its own way.
-    const [previews, checks] = writer.jobs.build.strategy.matrix.include;
-    expect(previews).toEqual({ for: "previews", key: "native-hosts-v1-", "opt-level": "" });
-    expect(checks).toEqual({ for: "checks", key: "native-hosts-checks-v1-", "opt-level": "0" });
     const { env, run } = writer.jobs.build.steps.find((step) => step.name === "Build the native hosts");
-    expect(env).toEqual({ NATIVE_HOST_OPT_LEVEL: "${{ matrix.opt-level }}" });
+    // Unoptimised, as both checks build them.
+    expect(env).toEqual({ NATIVE_HOST_OPT_LEVEL: "0" });
     expect(run).toContain('--build-arg "NATIVE_HOST_OPT_LEVEL=${NATIVE_HOST_OPT_LEVEL}"');
     expect(run).toContain("--target native-hosts");
     expect(run).toContain('--cache-from "type=local,src=${hosts}"');
@@ -1995,23 +1992,16 @@ describe("Platform Deploy staging recovery", () => {
     expect(run).toMatch(
       /hosts="\$\{RUNNER_TEMP\}\/native-hosts"[\s\S]+rm -rf "\$hosts"\n\s*mv "\$\{hosts\}-new" "\$hosts"/,
     );
-    for (const [file, job, name, { key }] of [
-      ["platform-pr.yml", "docker-image", "Build runtime image", checks],
-      ["platform-compose-boot-smoke.yml", "verify", "Build runtime image", checks],
-      ["platform-pr.yml", "preview-deploy-smoke", "Build and push platform image", previews],
+    for (const [file, job] of [
+      ["platform-pr.yml", "docker-image"],
+      ["platform-compose-boot-smoke.yml", "verify"],
     ]) {
       const { steps } = read(file).jobs[job];
       const restore = steps.findIndex((step) => step.uses?.startsWith("actions/cache/restore@"));
-      const build = steps.findIndex((step) => step.name === name);
+      const build = steps.findIndex((step) => step.name === "Build runtime image");
       expect(restore, job).toBeGreaterThan(-1);
       expect(build, job).toBeGreaterThan(restore);
-      expect(steps[restore].with, job).toEqual({
-        path: save.with.path,
-        key: `${key}\${{ github.sha }}`,
-        "restore-keys": key,
-      });
-      // The preview's build is a script, which build-preview-image.test.mjs covers.
-      if (name !== "Build runtime image") continue;
+      expect(steps[restore].with, job).toEqual(save.with);
       expect(steps[build].run, job).toContain('--cache-from "type=local,src=${RUNNER_TEMP}/native-hosts"');
     }
   });
@@ -5378,42 +5368,28 @@ console.log("db-prod-1");
     );
   });
 
-  it("requires both parallel static proofs before merge or preview when static checks are in scope", () => {
-    const requiredJob = workflowJob(platformPrWorkflow, "pr-required");
-    const sourceCall = workflowRequiredCall(requiredJob, "Static Source Checks");
-    const installedCall = workflowRequiredCall(requiredJob, "Static Checks");
-    const prerequisiteMatch = workflowJobCondition(platformPrWorkflow, "preview-deploy-smoke").match(
-      /\(needs\['change-scope'\]\.outputs\.static_required [^()]+\([^()]+\)\)/,
+  it("requires the static proof before merge or preview when static checks are in scope", () => {
+    const call = workflowRequiredCall(workflowJob(platformPrWorkflow, "pr-required"), "Static Source Checks");
+    const prerequisite = workflowJobCondition(platformPrWorkflow, "preview-deploy-smoke").match(
+      /\(needs\['change-scope'\]\.outputs\.static_required [^()]+\)/,
     );
-    expect(prerequisiteMatch).not.toBeNull();
-    const previewPrerequisite = prerequisiteMatch[0];
+    expect(prerequisite).not.toBeNull();
 
-    const statuses = ["success", "failure", "cancelled", "skipped", ""];
-    for (const source of statuses) {
-      for (const installed of statuses) {
-        const values = {
-          "needs['change-scope'].outputs.static_required": "true",
-          "needs['static-source'].result": source,
-          "needs.static.result": installed,
-        };
-        const passed = source === "success" && installed === "success";
-        expect(
-          evaluateRequiredWorkflowCall(sourceCall, { templateValues: values }) &&
-            evaluateRequiredWorkflowCall(installedCall, { templateValues: values }),
-        ).toBe(passed);
-        expect(evaluateWorkflowBooleanExpression(previewPrerequisite, values)).toBe(passed);
-      }
+    for (const source of ["success", "failure", "cancelled", "skipped", ""]) {
+      const values = {
+        "needs['change-scope'].outputs.static_required": "true",
+        "needs['static-source'].result": source,
+      };
+      expect(evaluateRequiredWorkflowCall(call, { templateValues: values })).toBe(source === "success");
+      expect(evaluateWorkflowBooleanExpression(prerequisite[0], values)).toBe(source === "success");
     }
 
     const outOfScope = {
       "needs['change-scope'].outputs.static_required": "false",
       "needs['static-source'].result": "skipped",
-      "needs.static.result": "skipped",
     };
-    for (const call of [sourceCall, installedCall]) {
-      expect(evaluateRequiredWorkflowCall(call, { templateValues: outOfScope })).toBe(true);
-    }
-    expect(evaluateWorkflowBooleanExpression(previewPrerequisite, outOfScope)).toBe(true);
+    expect(evaluateRequiredWorkflowCall(call, { templateValues: outOfScope })).toBe(true);
+    expect(evaluateWorkflowBooleanExpression(prerequisite[0], outOfScope)).toBe(true);
   });
 
   it("starts Compose from Change Scope alone and leaves PR Required to hold the merge on every check beside it", () => {
@@ -5440,7 +5416,6 @@ console.log("db-prod-1");
     // Compose can now pass while a check beside it fails, so PR Required must need and enforce each one.
     for (const [jobId, name, output] of [
       ["static-source", "Static Source Checks", "static_required"],
-      ["static", "Static Checks", "static_required"],
       ["typecheck", "Typecheck", "typecheck_required"],
       ["unit-tests", "Unit Tests", "unit_tests_required"],
       ["compose-preview-smoke", "Compose Boot Smoke", "compose_preview_smoke_required"],
@@ -5649,8 +5624,7 @@ cat "$GITHUB_OUTPUT"`,
       !cancelled() &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' &&
-      (needs['change-scope'].outputs.static_required != 'true' ||
-       (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&
+      (needs['change-scope'].outputs.static_required != 'true' || needs['static-source'].result == 'success') &&
       (needs['change-scope'].outputs.terraform_preview_plan_required != 'true' ||
        (needs['terraform-preview-plan'].result == 'success' &&
         needs['terraform-staging-plan'].result == 'success' &&
@@ -5662,7 +5636,6 @@ cat "$GITHUB_OUTPUT"`,
     expect(jobs["preview-deploy-smoke"].needs).toEqual([
       "change-scope",
       "static-source",
-      "static",
       "terraform-preview-plan",
       "terraform-staging-plan",
       "terraform-production-plan",
@@ -5732,7 +5705,6 @@ cat "$GITHUB_OUTPUT"`,
     const expectedRequiredCalls = [
       'require_job "Change Scope" "${{ needs[\'change-scope\'].result }}" "${{ needs[\'change-scope\'].outputs.change_scope_required }}"',
       'require_job "Static Source Checks" "${{ needs[\'static-source\'].result }}" "${{ needs[\'change-scope\'].outputs.static_required }}"',
-      'require_job "Static Checks" "${{ needs.static.result }}" "${{ needs[\'change-scope\'].outputs.static_required }}"',
       'require_job "Typecheck" "${{ needs.typecheck.result }}" "${{ needs[\'change-scope\'].outputs.typecheck_required }}"',
       'require_job "Unit Tests" "${{ needs[\'unit-tests\'].result }}" "${{ needs[\'change-scope\'].outputs.unit_tests_required }}"',
       dbCall.line,
@@ -6791,49 +6763,32 @@ cat "$GITHUB_OUTPUT"`,
     );
   });
 
-  it("runs representative commerce state in the exact staging release before Buy Now and retains fail-closed evidence", () => {
+  it("waits for the staging projections before the Buy Now probes and keeps the evidence of both", () => {
     const deployStagingJob = workflowJob(platformProductionWorkflow, "deploy-staging");
-    const deployProductionJob = workflowJob(platformProductionWorkflow, "deploy-production");
-    const deployStep = workflowStep(platformProductionWorkflow, "Deploy staging Kubernetes release");
-    const representativeStep = workflowStep(platformProductionWorkflow, "Await staging projection convergence");
-    const uploadStep = workflowStep(platformProductionWorkflow, "Upload staging Buy Now probe evidence");
-    const buyNowStep = workflowStep(platformProductionWorkflow, "Staging Buy Now freshness probes");
+    const order = [
+      "Deploy staging Kubernetes release",
+      "Await staging projection convergence",
+      "Staging Buy Now freshness probes",
+      "Upload staging Buy Now probe evidence",
+    ].map((name) => deployStagingJob.indexOf(workflowStep(platformProductionWorkflow, name)));
+    expect(order).toEqual(order.toSorted((left, right) => left - right));
+    expect(order[0]).toBeGreaterThan(-1);
 
-    expect(representativeStep).toContain("set -euo pipefail");
-    expect(representativeStep).not.toContain("continue-on-error");
-    expect(representativeStep).not.toContain("|| true");
-    expect(representativeStep).toContain("KUBECONFIG: ${{ runner.temp }}/chase-sets-staging.kubeconfig");
-    expect(representativeStep).toContain(
-      "EXPECTED_RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}",
-    );
-    expect(representativeStep).toContain("EXPECTED_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}");
-    expect(representativeStep).toContain(
-      "REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS: ${{ vars.STAGING_CATALOG_PROJECTION_RECOVERY_TIMEOUT_MS || '1800000' }}",
-    );
-    // staging-commerce-seed.test.mjs covers what the script does with these values.
-    // Without the first cd, a recovery to a release older than the script would not find it.
-    expect(representativeStep.replace(/^ +/gm, "")).toContain(
-      [
-        'git archive "$GITHUB_SHA" scripts/staging-commerce-seed.mjs | tar -x -C "$seeder"',
-        'cd "$seeder"',
-        'node scripts/staging-commerce-seed.mjs "$GITHUB_WORKSPACE"',
-        "",
-        'cd "$GITHUB_WORKSPACE/infrastructure/digitalocean/platform"',
-      ].join("\n"),
-    );
+    const convergenceStep = workflowStep(platformProductionWorkflow, "Await staging projection convergence");
+    expect(convergenceStep).toContain("set -euo pipefail");
+    expect(convergenceStep).not.toMatch(/continue-on-error|\|\| true/);
+    const uploadStep = workflowStep(platformProductionWorkflow, "Upload staging Buy Now probe evidence");
     expect(uploadStep).toContain("if: always()");
     expect(uploadStep).toContain("steps.projection_convergence_gate.conclusion != 'skipped'");
-    expect(uploadStep).toContain("artifacts/release-health/staging-representative-commerce-state");
     expect(uploadStep).toContain("if-no-files-found: error");
+  });
 
-    expect(deployStagingJob.indexOf(deployStep)).toBeLessThan(deployStagingJob.indexOf(representativeStep));
-    expect(deployStagingJob.indexOf(representativeStep)).toBeLessThan(deployStagingJob.indexOf(buyNowStep));
-    expect(deployProductionJob).not.toMatch(/representative-commerce-state:production|staging-commerce-seed/);
-
-    const propagatesCommandFailure = (source) =>
-      source.includes("set -euo pipefail") && !source.includes("continue-on-error") && !source.includes("|| true");
-    expect(propagatesCommandFailure(representativeStep)).toBe(true);
-    expect(propagatesCommandFailure(representativeStep.replace("set -euo pipefail", "set +e"))).toBe(false);
+  it("leaves the representative commerce refresh to its operator workflow, which the Buy Now probes name", () => {
+    expect(platformProductionWorkflow).not.toMatch(/run representative-commerce-state|REPRESENTATIVE_COMMERCE_STATE/);
+    const probes = readFileSync(resolve("scripts/staging-buy-now-probes.mjs"), "utf8");
+    const [, workflow] = /"(platform-[\w-]+\.yml) makes listings/.exec(probes);
+    const { jobs } = parse(readFileSync(resolve(".github/workflows", workflow), "utf8"));
+    expect(jobs["refresh-representative-commerce-state"].steps).not.toHaveLength(0);
   });
 
   it("checks rollback image availability without starting a builder", () => {

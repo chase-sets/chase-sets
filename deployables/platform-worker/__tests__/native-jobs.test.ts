@@ -22,7 +22,7 @@ import {
   parseChannelCredentialKeyring,
 } from "@chase-sets/channels/server";
 import { module as discoveryModule } from "@chase-sets/discovery";
-import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
+import { createDiscoverySearchHostPorts, searchEmbeddingWaitingSql } from "@chase-sets/discovery/server";
 import {
   parseSupportEvidenceCleanupBinding,
   SUPPORT_EVIDENCE_CLEANUP_RUNNER,
@@ -108,6 +108,7 @@ const REQUESTED_PAYOUTS = "job:settlement.payout-reconciliation-jobs.lane-1";
 const DEADLINES = "ordering.payment-deadline-sweep";
 const LOST = "ordering.payment-dispute-lost";
 const REFUNDED = "ordering.refunded-order-cancellation";
+const INTERRUPTED = "ordering.interrupted-order-release";
 const PAYMENTS = "payments.reconciliation";
 const FUNDINGS = "payments.wallet-funding-reconciliation";
 const DISPATCHER = "settlement.notification-dispatcher";
@@ -336,7 +337,8 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 async function scratch() {
-  const root = await mkdtemp(join(tmpdir(), "native-jobs-"));
+  // Short, as the path of a socket below it may have no more than 107 bytes.
+  const root = await mkdtemp(join(tmpdir(), "jobs-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const buildFile = join(root, "build");
   await writeFile(buildFile, build + "\n");
@@ -356,7 +358,7 @@ async function listen(path: string, answer: (line: string) => string | Promise<s
       else if (reply !== undefined) socket.end(reply);
     });
   });
-  await new Promise<void>((resolve) => server.listen(path, resolve));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(path, resolve));
   cleanups.push(() => {
     for (const socket of sockets) socket.destroy();
     return new Promise((resolve) => server.close(resolve));
@@ -387,7 +389,7 @@ describe("native scheduled jobs", () => {
   it("registers the jobs the host's registry serves, on the contexts each works on", () => {
     const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
     const listed = [
-      ...registry.matchAll(/^ {4}"((?:job:)?[a-z0-9.-]+)" => \w+::\w+, \w+(?:, (?:FURTHER|FEEDBACK))?;$/gmu),
+      ...registry.matchAll(/^ {4}"((?:job:)?[a-z0-9.-]+)" => \w+::\w+, \w+(?:, (?:FURTHER|FEEDBACK|CHARGING))?;$/gmu),
     ].map((match) => match[1]);
     expect(Object.keys(NATIVE_JOBS).sort()).toEqual(listed.sort());
     expect(hostContexts(false, [], [RESTORES, STARTS])).toEqual(["marketplace"]);
@@ -465,7 +467,10 @@ describe("native scheduled jobs", () => {
     expect(nativeJobSchedules([LOST], { ...intervals, lostDisputeCancellationFrom: from })).toEqual([
       { name: LOST, intervalMs: 300_000, from },
     ]);
-    expect(nativeJobSchedules([REFUNDED], intervals)).toEqual([{ name: REFUNDED, intervalMs: 60_000 }]);
+    expect(nativeJobSchedules([REFUNDED, INTERRUPTED], intervals)).toEqual([
+      { name: REFUNDED, intervalMs: 60_000 },
+      { name: INTERRUPTED, intervalMs: 60_000 },
+    ]);
     // The refresh runs in neither runtime until it is given an interval; the lane is always due.
     expect(nativeJobSchedules([SCOPES, AUTHORING], intervals)).toEqual([{ name: AUTHORING, intervalMs: 1_000 }]);
   });
@@ -612,7 +617,13 @@ describe("native scheduled jobs", () => {
       const listed = [{ name, intervalMs: 300_000 }];
       const env = categoryHostEnvironment(
         "/tmp/x/host.sock",
-        categoryHostTargets({ ...urls, marketplace, fulfillment, settlement }, false, [], {}, listed),
+        categoryHostTargets(
+          { ...urls, marketplace, fulfillment, settlement, payments: url("payments"), identity: url("identity") },
+          false,
+          [],
+          {},
+          listed,
+        ),
         {},
         undefined,
         undefined,
@@ -1441,6 +1452,8 @@ describe("native scheduled jobs", () => {
       // Up to 100 orders each, every one of which waits on Payments' database.
       LOST,
       REFUNDED,
+      // As many of up to 100 stopped confirms as fit in its seconds.
+      INTERRUPTED,
       // Up to 50 waiting refunds of cancelled orders and 50 of support requests.
       "payments.refund-decisions",
       // Likewise up to 100 payments, creations or refunds each, and up to 100 wallet fundings.
@@ -1697,8 +1710,12 @@ describe("native scheduled jobs", () => {
       runner.replace(/\s+/gu, " "),
     )?.[1];
     // Its one parameter is the model, as in the job's own statement.
-    expect(selected).toMatch(/ IS DISTINCT FROM \$1\)$/u);
-    expect(NATIVE_JOBS[EMBEDDING].pendingSql).toBe(`SELECT 1 FROM discovery_search_items AS item ${selected} LIMIT 1`);
+    expect(selected).toBe(
+      "WHERE item.status = 'active'" +
+        " AND (item.embedding_updated_at IS NULL OR item.embedding_model IS DISTINCT FROM $1)",
+    );
+    // Discovery's queries.db.test.ts holds the question to that selection.
+    expect(NATIVE_JOBS[EMBEDDING].pendingSql).toBe(searchEmbeddingWaitingSql);
   });
 
   it("asks whether a Google Shopping lane has work of the kind its jobs are queued as", () => {
@@ -3000,6 +3017,8 @@ describe("a job on the native host at boot", () => {
 
 describe("platform-worker native job wiring", () => {
   const flat = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8").replace(/\s+/gu, "");
+  /** What the settings give the host. */
+  const parts = readFileSync(new URL("../src/native-host-parts.ts", import.meta.url), "utf8").replace(/\s+/gu, "");
 
   it("checks the schedules before it waits for the host and hands them over only when listed", () => {
     const checked = flat.indexOf("constlistedNativeJobs=nativeJobSchedules(config.nativeJobs,config);");
@@ -3007,32 +3026,32 @@ describe("platform-worker native job wiring", () => {
     expect(checked).toBeLessThan(flat.indexOf("awaitadmitDiscoveryCategoryStartup("));
     expect(flat).toContain("...(nativeJobs.length>0?{jobs:nativeJobs}:{}),");
     expect(flat).toContain("control:pools.control,pools,logger,");
-    expect(flat).toContain(
+    expect(parts).toContain(
       '...(config.moneyMovement.kind==="stripe"&&config.paymentProcessor.kind==="stripe"?{stripe:{secretKey:config.moneyMovement.secretKey,',
     );
-    expect(flat).toContain('...(config.postage.kind==="easypost"?{easyPost:{apiKey:config.postage.apiKey,');
+    expect(parts).toContain('...(config.postage.kind==="easypost"?{easyPost:{apiKey:config.postage.apiKey,');
     // By the setting this worker's own Payments is given.
-    expect(flat).toContain("prepaidBalance:createSettlementPrepaidBalanceSwitch().acceptsFunding(),");
+    expect(parts).toContain("prepaidBalance:createSettlementPrepaidBalanceSwitch().acceptsFunding(),");
     expect(flat).toContain("prepaidBalanceSwitch:createSettlementPrepaidBalanceSwitch(),");
     // By the setting this worker's own Channels is given.
-    expect(flat).toContain(
+    expect(parts).toContain(
       "ebayListings:{labels:config.ebayListingLabelsEnabled,stock:config.ebayListingStockEnabled,photos:config.ebayListingPhotosEnabled,},",
     );
     expect(flat).toContain("ebayListingLabelsEnabled:config.ebayListingLabelsEnabled,");
     // In the bucket this worker's own Marketplace keeps them.
-    expect(flat).toContain("constnativeJobListingPictures=nativePictures(config.supportEvidenceStorage);");
-    expect(flat).toContain("...(nativeJobListingPictures?{listingPictures:nativeJobListingPictures}:{}),");
+    expect(parts).toContain("constlistingPictures=nativePictures(config.supportEvidenceStorage,exists);");
+    expect(parts).toContain("...(listingPictures?{listingPictures}:{}),");
     expect(flat).toContain("listingPhotoStorage:createCatalogAssetStorage(config.supportEvidenceStorage),");
     // What Discovery's jobs need is given only where this worker would schedule them.
-    expect(flat).toContain("constnativeJobVoyage=nativeVoyageAccount(config.discoverySearchEmbeddings);");
-    expect(flat).toContain("...(nativeJobVoyage?{voyage:nativeJobVoyage}:{}),");
-    expect(flat).toContain("constnativeJobGoogleShopping=nativeGoogleShopping(config);");
-    expect(flat).toContain("...(nativeJobGoogleShopping?{googleShopping:nativeJobGoogleShopping}:{}),");
+    expect(parts).toContain("constvoyage=nativeVoyageAccount(config.discoverySearchEmbeddings);");
+    expect(parts).toContain("...(voyage?{voyage}:{}),");
+    expect(parts).toContain("constgoogleShopping=nativeGoogleShopping(config);");
+    expect(parts).toContain("...(googleShopping?{googleShopping}:{}),");
     // The credential is the one this worker's own client signs in with.
     const secret = "(secretName)=>process.env[secretName]";
-    expect(flat).toContain(`constnativeJobGoogleMerchant=nativeGoogleMerchant(config.googleMerchant,${secret});`);
+    expect(parts).toContain(`constgoogleMerchant=nativeGoogleMerchant(config.googleMerchant,${secret});`);
     expect(flat).toContain(`createGoogleShoppingMerchantClient(config.googleMerchant,mode,logger,${secret},)`);
-    expect(flat).toContain("...(nativeJobGoogleMerchant?{googleMerchant:nativeJobGoogleMerchant}:{}),");
+    expect(parts).toContain("...(googleMerchant?{googleMerchant}:{}),");
     // The mode is the one this worker's own Google Shopping schedules queue.
     const own = readFileSync(
       new URL(
@@ -3052,19 +3071,22 @@ describe("platform-worker native job wiring", () => {
   });
 
   it("tells the host how to send email only once it knows how", () => {
-    expect(flat).toContain("constnativeJobEmail=nativeEmail(config.notificationEmail,config.mobileMessaging);");
-    expect(flat).toContain("...(nativeJobEmail?{email:nativeJobEmail}:{}),");
+    expect(parts).toContain("constemail=nativeEmail(config.notificationEmail,config.mobileMessaging);");
+    expect(parts).toContain("...(email?{email}:{}),");
   });
 
   it("tells the host what allows this worker's own evidence cleanup, and only while something does", () => {
-    expect(flat).toContain(
-      "constnativeJobEvidence=nativeEvidence(supportEvidenceCleanupHostPort.supportEvidenceCleanup,config.supportEvidenceStorage,);",
+    expect(flat).toContain("...supportEvidenceCleanupHostPort,");
+    expect(parts).toContain(
+      "constevidence=nativeEvidence(hostPorts.supportEvidenceCleanup,config.supportEvidenceStorage);",
     );
-    expect(flat).toContain("...(nativeJobEvidence?{evidence:nativeJobEvidence}:{}),");
+    expect(parts).toContain("...(evidence?{evidence}:{}),");
   });
 
   it("tells the host of the eBay application and the keyring this worker's own jobs have", () => {
-    expect(flat).toContain("ebay:{application:config.ebayOAuthConfiguration,keyring:config.channelCredentialKeyring},");
+    expect(parts).toContain(
+      "ebay:{application:config.ebayOAuthConfiguration,keyring:config.channelCredentialKeyring},",
+    );
     expect(flat).toContain(
       "channelCredentialKeyring:config.channelCredentialKeyring,ebayOAuthConfiguration:config.ebayOAuthConfiguration,",
     );

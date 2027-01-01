@@ -6,7 +6,7 @@ use crate::{
         FORGET as FORGOTTEN_FOR, ListingPhotos,
         bring::{BEGIN, READ, WAITS, answered, wait},
         fetch::LIMIT,
-        store::{CLAIM, FAIL, FINISH, FORGET, KEEP, LEASE_SECONDS, POSTPONE, SAVE},
+        store::{CLAIM, FAIL, FINISH, FORGET, KEEP, LEASE_SECONDS, POSTPONE, SAVE, stock_draft},
     },
 };
 use chase_sets_channels_ebay_listing_label_runner::Reason;
@@ -42,6 +42,7 @@ fn cards_are_claimed_and_forgotten_with_the_incumbents_statements() {
     let store = STORE_TS
         .replace("${due}", due)
         .replace("${known}", known)
+        .replace("${stockDraftSql}", stock_draft!())
         .replace("${oldPhotosSql}", old);
     let defined = format!("export const oldPhotosSql = \"{old}\";");
     let keep = KEEP.replace("::text::uuid", "");

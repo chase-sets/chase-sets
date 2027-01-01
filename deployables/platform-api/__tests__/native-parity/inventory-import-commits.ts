@@ -47,7 +47,7 @@ function ready(bench: Bench, [row, ...others]: readonly [Row, ...Row[]], { batch
   };
   return filed(bench, { ...file, row, others, batch: { ...counts, ...batch } });
 }
-const plain = (bench: Bench) => ready(bench, [adding(cards.plain, locations.main, 2)]);
+export const plain = (bench: Bench) => ready(bench, [adding(cards.plain, locations.main, 2)]);
 
 const jobsOf = (batch: string) => `inventory_import_batch_jobs WHERE payload->>'batchId' = '${batch}'`;
 /** What a file that is not put into stock leaves: neither a receipt nor work. */

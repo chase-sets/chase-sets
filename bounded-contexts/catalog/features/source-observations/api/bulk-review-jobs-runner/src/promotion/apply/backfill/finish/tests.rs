@@ -44,6 +44,11 @@ fn put(facts: &mut Value, change: &Value) {
 
 /// An ordinary card that was promoted, and the stream of its Item.
 fn promoted() -> (World, String) {
+    promoted_with(|_, _| {})
+}
+
+/// The same after a change of its record and its approved snapshot.
+fn promoted_with(change: fn(&mut Value, &mut Value)) -> (World, String) {
     let mut world = pokemon(Value::Null);
     let record = &mut world.streams.get_mut(RECORD).unwrap()[0].payload;
     put(&mut record["normalized"], &standard());
@@ -52,6 +57,12 @@ fn promoted() -> (World, String) {
     snapshot["identity"]["productForm"] = "pokemon-card".into();
     snapshot["proposedExternalCatalogItemReferences"] =
         standard()["externalCatalogItemReferences"].clone();
+    let mut approved = snapshot.take();
+    change(
+        &mut world.streams.get_mut(RECORD).unwrap()[0].payload,
+        &mut approved,
+    );
+    world.streams.get_mut(CANDIDATE).unwrap()[0].payload["snapshot"] = approved;
     let told = run(&mut world, "job_1");
     assert_eq!(told.status, "promoted", "{}", told.value);
     let (stream, item) = made(&world);
@@ -119,11 +130,43 @@ fn an_item_gets_the_finish_its_card_was_printed_in_once() {
     assert_eq!(finish, &json!({ "fieldId": FIELD, "value": FOIL }));
     // The one that is sold in either finish stays, and the next import links the other.
     assert_eq!(unlinked["externalKey"], "product:1");
-    assert!({ written.iter() }.all(|entry| entry.corrects == Some(Correction::of("c1"))));
+    assert!({ written.iter() }.all(|entry| entry.corrects() == Some(&Correction::of("c1"))));
     assert_eq!(products(&world), ["product:9"]);
     let before = world.streams.clone();
     assert_eq!(run(&mut world, "job_3").status, SKIPPED);
     assert_eq!(world.streams, before);
+}
+
+#[test]
+fn a_card_gets_its_missing_rarity_in_another_finish_too() {
+    let unrated = || {
+        let (world, _) = promoted_with(|record, snapshot| {
+            record["languageCode"] = "ja".into();
+            record["normalized"]["languageCode"] = "ja".into();
+            record["normalized"]["rarity"] = Value::Null;
+            snapshot["identity"]["languageCode"] = "ja".into();
+            snapshot["proposedCatalogItemFacts"]["rarity"] = Value::Null;
+        });
+        assert_eq!(has(&world, "id-rarity"), Value::Null);
+        world
+    };
+    let mut rated = foil();
+    rated["rarity"] = "ACE SPEC Rare".into();
+    // Both at once, and the rarity after the finish.
+    for before in [None, Some(foil())] {
+        let mut world = unrated();
+        if let Some(finish) = before {
+            says(&mut world, &finish);
+            assert_eq!(run(&mut world, "job_2").status, "promoted");
+            assert_eq!(has(&world, FIELD), FOIL);
+            assert_eq!(has(&world, "id-rarity"), Value::Null);
+        }
+        says(&mut world, &rated);
+        assert_eq!(run(&mut world, "job_3").status, "promoted");
+        assert_eq!(has(&world, FIELD), FOIL);
+        assert_eq!(has(&world, "id-rarity"), "ACE SPEC Rare");
+        assert_eq!(run(&mut world, "job_4").status, SKIPPED);
+    }
 }
 
 #[test]
@@ -145,6 +188,20 @@ fn a_corrected_finish_can_go_back_and_an_operators_stays() {
     says(&mut world, &standard());
     assert_eq!(run(&mut world, "job_5").status, SKIPPED);
     assert_eq!(has(&world, FIELD), "Cosmos Foil");
+}
+
+#[test]
+fn a_corrected_name_comes_with_the_finish() {
+    let (mut world, _) = promoted();
+    let mut change = foil();
+    change["name"] = "Card LV.X".into();
+    says(&mut world, &change);
+    assert_eq!(run(&mut world, "job_2").status, "promoted");
+    assert_eq!(has(&world, FIELD), FOIL);
+    let title = made(&world).1.told["title"].clone();
+    assert_eq!(title["values"]["en"], "Card LV.X");
+    assert_eq!(has(&world, "id-name"), title);
+    assert_eq!(run(&mut world, "job_3").status, SKIPPED);
 }
 
 #[test]

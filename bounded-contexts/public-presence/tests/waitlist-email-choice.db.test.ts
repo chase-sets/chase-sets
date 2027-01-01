@@ -208,6 +208,13 @@ describeDb("stopping waitlist emails", () => {
     await expect(check("worker_2")).resolves.toEqual({ claimLost: true });
     // The answer came after the claim ran out.
     await expect(check(claimOwnerId, () => new Date(Date.now() + 120_000))).resolves.toEqual({ claimLost: true });
+    // It came while the claim still held, but after the policy with the address had ended.
+    const in20Seconds = () => new Date(Date.now() + 20_000);
+    await expect(check(claimOwnerId, in20Seconds)).resolves.toHaveProperty("send");
+    await pool().query("UPDATE platform_policy_documents SET effective_until = now() + interval '10 seconds'");
+    await expect(check()).resolves.toHaveProperty("send");
+    await expect(check(claimOwnerId, in20Seconds)).resolves.toEqual({ claimLost: true });
+    await pool().query("UPDATE platform_policy_documents SET effective_until = NULL");
 
     // The policy and then the claim end after the check's transaction began, by the database's clock.
     const client = await pool().connect();

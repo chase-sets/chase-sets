@@ -1,6 +1,6 @@
-//! The card payment that adds money to a balance: `createPaymentSession` for a wallet funding, and
-//! `retrieveWalletFundingConfirmation`. It has no Checkout Session, and its buyer confirms it in
-//! Stripe's card form with the secret of the payment intent.
+//! The payment that adds money to a balance, by card or from a bank account: `createPaymentSession` for a wallet
+//! funding, and `retrieveWalletFundingConfirmation`. It has no Checkout Session, and its buyer confirms it in Stripe's
+//! form with the secret of the payment intent.
 use super::{Error, Stripe, payments::Hidden, setups::word};
 
 const PURPOSE: &str = "wallet-funding";
@@ -10,15 +10,17 @@ const PURPOSE: &str = "wallet-funding";
 pub struct NewFunding<'a> {
     pub funding: &'a str,
     pub account: &'a str,
-    /// What the card is charged, in cents.
+    /// Whether it is taken from a bank account instead of a card.
+    pub is_debit: bool,
+    /// What the buyer is charged, in cents.
     pub amount: i64,
-    /// The saved card to begin with.
-    pub card: Option<SavedCard<'a>>,
+    /// The saved card or bank account to begin with.
+    pub saved: Option<Saved<'a>>,
     pub idempotency_key: &'a str,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct SavedCard<'a> {
+pub struct Saved<'a> {
     pub reference: &'a str,
     /// The account's name at Stripe.
     pub customer: Option<&'a str>,
@@ -36,17 +38,31 @@ impl Stripe {
     /// Creates the payment. After any error it may be there or not.
     pub async fn begin_funding(&self, new: &NewFunding<'_>) -> Result<Funding, Error> {
         let amount = new.amount.to_string();
+        // No typed-in bank account, which waits days for small deposits.
+        let (kind, category, option) = if new.is_debit {
+            let option = (
+                "payment_method_options[us_bank_account][verification_method]",
+                "instant",
+            );
+            ("us_bank_account", "bank-account", option)
+        } else {
+            let option = (
+                "payment_method_options[card][request_three_d_secure]",
+                "any",
+            );
+            ("card", "card", option)
+        };
         let mut form = vec![
             ("amount", &*amount),
             ("currency", "usd"),
-            ("allowed_payment_method_types[0]", "card"),
+            ("allowed_payment_method_types[0]", kind),
             ("description", "Wallet Funding Payment"),
         ];
-        if let Some(card) = new.card {
-            let customer = card.customer.map(super::trim);
+        if let Some(saved) = new.saved {
+            let customer = saved.customer.map(super::trim);
             let customer = customer.filter(|customer| !customer.is_empty());
             form.extend(customer.map(|customer| ("customer", customer)));
-            form.push(("payment_method", card.reference));
+            form.push(("payment_method", saved.reference));
         }
         form.extend([
             ("metadata[payment_id]", new.funding),
@@ -54,12 +70,9 @@ impl Stripe {
             ("metadata[buyer_account_id]", new.account),
             ("metadata[order_ids]", ""),
             ("metadata[order_count]", "0"),
-            ("metadata[payment_method_category]", "card"),
+            ("metadata[payment_method_category]", category),
             ("metadata[explicit_payment_method_selection]", "true"),
-            (
-                "payment_method_options[card][request_three_d_secure]",
-                "any",
-            ),
+            option,
         ]);
         let made = self.made(&["payment_intents"], &form, new.idempotency_key);
         let (reference, made) = made.await?;

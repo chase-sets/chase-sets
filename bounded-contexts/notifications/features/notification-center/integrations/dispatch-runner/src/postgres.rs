@@ -182,13 +182,15 @@ const WAITLIST: &str = "public-presence";
 pub(crate) const WAITLIST_POLICY: &str = "public-presence.waitlist-emails";
 /// Its own `readWaitlistSend`, verbatim: whether the claim still holds and until when, what the address the email's
 /// link belongs to chose, and our postal address as it is now, all at the same time and by the database's clock.
-pub(crate) const WAITLIST_SEND: &str = "SELECT choice.link_key IS NOT NULL AS known, choice.stopped_at IS NOT NULL AS stopped, outbox.claimed_until,
-             (SELECT NULLIF(btrim(regexp_replace(value->>'postalAddress', '[[:space:]]+', ' ', 'g')), '')
+pub(crate) const WAITLIST_SEND: &str = "SELECT choice.link_key IS NOT NULL AS known, choice.stopped_at IS NOT NULL AS stopped,
+             LEAST(outbox.claimed_until, policy.effective_until) AS valid_until, policy.postal_address
+           FROM notification_outbox AS outbox
+           LEFT JOIN LATERAL
+             (SELECT effective_until, NULLIF(btrim(regexp_replace(value->>'postalAddress', '[[:space:]]+', ' ', 'g')), '') AS postal_address
                 FROM platform_policy_documents
                 WHERE policy_key = $4 AND status = 'active' AND effective_from <= clock_timestamp()
                   AND (effective_until IS NULL OR clock_timestamp() < effective_until)
-                ORDER BY effective_from DESC, updated_at DESC, document_id DESC LIMIT 1) AS postal_address
-           FROM notification_outbox AS outbox
+                ORDER BY effective_from DESC, updated_at DESC, document_id DESC LIMIT 1) AS policy ON true
            LEFT JOIN public_presence_waitlist_email_choices AS choice
              ON choice.link_key = substring(outbox.channel_json::jsonb #>> '{templateData,unsubscribeLink}' FROM '[?]key=([0-9a-f]{64})$')
            WHERE outbox.delivery_id = $1 AND outbox.claim_owner_id = $2 AND outbox.attempt_count = $3
@@ -204,6 +206,7 @@ pub(crate) const UNADDRESSED: &str = "A waitlist email was not sent: the policy 
 pub(crate) struct Answer {
     pub(crate) known: bool,
     pub(crate) stopped: bool,
+    /// When its claim runs out, or the policy with our postal address if that is sooner.
     pub(crate) until: DateTime<Utc>,
     pub(crate) address: Option<String>,
 }
@@ -214,7 +217,7 @@ pub(crate) enum Word {
     /// It goes, with our postal address of now.
     Goes(String),
     Ends(&'static str),
-    /// Its claim is no longer this one, or ran out before the answer was there.
+    /// Its claim is no longer this one, or what the answer says ran out before it was there.
     Lost,
 }
 

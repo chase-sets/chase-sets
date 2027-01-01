@@ -4,8 +4,14 @@
 use crate::wakes::ACTIVE;
 
 const APP: &str = include_str!("../../src/app.ts");
+const REVOCATION: &str = include_str!("../../scripts/activate-agent-grant-revocation.mts");
+const REVOCATION_FLOOR: &str = include_str!(
+    "../../../../bounded-contexts/identity/features/agent-grants/api/revocation-floor.ts"
+);
 const CONFIG: &str = include_str!("../../src/config.ts");
 const MAIN: &str = include_str!("../../src/main.ts");
+const AGENT_ANSWERS: &str =
+    include_str!("../../../../infrastructure/platform-runtime/agent-answers.ts");
 const AUTH_CONTEXT: &str = include_str!("../../src/middleware/auth-context.ts");
 const OBJECTS: &str = include_str!("../../../../infrastructure/object-storage/index.ts");
 const OBSERVABILITY: &str = include_str!("../../../../infrastructure/observability/index.ts");
@@ -45,13 +51,38 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        // `agent_grant_revocation.rs`
+        (
+            part(REVOCATION, "function statusFailure(", "\n}\n"),
+            0x3337_9652_27ed_fdfd,
+        ),
+        (
+            part(REVOCATION, "export function activationDiagnostic(", "\n}\n"),
+            0x10bb_60a2_7f8c_e94e,
+        ),
+        (
+            part(REVOCATION, "async function main() {", "\n}\n"),
+            0x2dba_065f_0627_9733,
+        ),
+        (
+            part(
+                REVOCATION_FLOOR,
+                "export const AGENT_GRANT_REVOCATION_SUPPORT_VERSION",
+                "\n",
+            ),
+            0x03f3_9269_513f_c7a3,
+        ),
+        (
+            part(CONFIG, "function loadPlatformAdminConfig(): ", "\n}\n"),
+            0x468a_1ec2_11f3_dc91,
+        ),
         (
             part(
                 APP,
                 "  app.onError(errorHandler);",
                 "\n  const connectorChannels",
             ),
-            0x22b4_e0f8_0502_1588,
+            0xc07d_b8b7_3f84_c56c,
         ),
         (
             part(
@@ -60,6 +91,14 @@ fn the_typescript_is_the_one_this_follows() {
                 "\n  assertApiRouteTableHasNoCollisions(",
             ),
             0x79cc_a17c_a9c3_5ca7,
+        ),
+        (
+            part(
+                AGENT_ANSWERS,
+                "export function createAgentAnswerMiddleware(",
+                "\n}\n",
+            ),
+            0x6e5e_01db_5be2_11b8,
         ),
         // Where a listing's photos are served from: `Base::configured` of the public gallery.
         (

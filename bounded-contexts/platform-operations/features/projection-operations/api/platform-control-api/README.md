@@ -7,7 +7,7 @@ Platform Operations' reads over several databases. The TypeScript of the first t
 and `subscriptions.ts` of `infrastructure/bounded-context-runtime` for the state of the groups.
 
 They belong to no bounded context. `PLATFORM_API_NATIVE_CONTEXTS` turns them on under the name
-`platform-control`, and no environment names it.
+`platform-control`. Staging and previews name it, and production does not.
 
 | Route | Permission | Answer |
 | --- | --- | --- |
@@ -17,17 +17,16 @@ They belong to no bounded context. `PLATFORM_API_NATIVE_CONTEXTS` turns them on 
 | `GET /{projectionKey}/blocked-streams` | `projection-operations.view` | The streams and events a subscription or a whole group is stuck at |
 | `GET /operations` | `projection-operations.view` | The newest operations, 50 unless `limit` says otherwise and at most 200, and how many there are in each state |
 | `GET /operations/{operationId}` | `projection-operations.view` | One operation, or 404 `operation_not_found` |
+| `GET /operations/{operationId}/events` | `projection-operations.view` | The same operation as it goes on, as an event stream that ends with it |
 | `POST /operations/{operationId}/cancel` | `projection-operations.operate` | Ends one that waits and asks a running one to stop; 409 when there is nothing to cancel |
 | `POST /groups/{contextName}/{projectionName}/rebuild` | `projection-operations.rebuild` | 202 and the operation. The body has to say `{"confirm":"rebuild"}` |
 | `POST /groups/{contextName}/rebuild` | `projection-operations.rebuild` | The same for a whole context, with `{"confirm":"rebuild-all"}` |
 | `POST /{projectionKey}/blocked-streams/{streamId}/retry` | `projection-operations.operate` | 202 and the operation |
 | `GET /wake-status` | `projection-operations.view` | What waits, who relays it, and what the registry says |
 
-The TypeScript API still answers the event stream of an operation, `GET /operations/{operationId}/events`.
-
 These paths begin with `/api/platform`. They wait for Platform Operations' projections, as all reads of that context
-do. The TypeScript is `insights-dashboards`, `offer-economics`, `support-reference-lookup` and
-`operations-attention-queue` in `bounded-contexts/platform-operations/features`.
+do. The TypeScript is `insights-dashboards`, `offer-economics`, `support-reference-lookup`,
+`operations-attention-queue` and `provider-connections` in `bounded-contexts/platform-operations/features`.
 
 | Route | Permission | Answer |
 | --- | --- | --- |
@@ -36,6 +35,7 @@ do. The TypeScript is `insights-dashboards`, `offer-economics`, `support-referen
 | `GET /insights/offer-economics/summary` | `insights-dashboards.view` | What sellers without a sales fee listed and sold, and what the standard fee would have been |
 | `GET /support-reference-lookup/{reference}` | `support.platform.manage` | What an order, shipment, payout, support, adjustment or checkout reference is of, or 404 |
 | `GET /operations-attention` | signed in | What waits for an operator, the most pressing first, of the sources the caller may see |
+| `GET /provider-connections` | `provider-connections.view`, as a platform administrator | How each provider of the Catalog stands, and the first 1,000 connections of sellers to their channels |
 
 ## What agents read
 
@@ -81,6 +81,18 @@ only while that route is native.
     host does not start without the databases those two are about.
 13. **What is stuck** in `/operations-attention` follows item 7: a group no worker spoke of lately counts with what this
     process read last.
+14. **The events of an operation** are read every half second, as all [streams](../../../../../../deployables/platform-api/native/README.md#streams)
+    of the native host, and take a place beside them. Where that host counts no streams, this one stays with the
+    TypeScript API.
+15. **The connections to providers** stay with the TypeScript API unless `catalog-providers` is on as well and can say
+    how the Catalog's providers stand
+    ([when that is](../../../../../catalog/support/authoring-support/catalog-providers-api/README.md#the-connections-to-providers)).
+    That mount has the key for Scrydex where there is one, and makes the check. This one is given neither.
+    - The Catalog's part and the Channels' are read each by itself. One that can't be read is `unavailable` and has no
+      rows, and the log says why (`provider_connections.source_unavailable`). The TypeScript API logs nothing of it.
+    - The connections of sellers and what is known of their health are read in one statement, and not by the hundred.
+      So the part is also `unavailable` where only their health can't be read and there is no connection.
+    - A stored time of 24 o'clock, or with more than nine digits after the second, gives no age here.
 
 ## How the API is
 
@@ -93,9 +105,13 @@ it: these answers are about the process that gives them, and callers mean the on
 - A caller waits ten seconds for the projections and is then told that they are still being read. The reading goes
   on, and the next caller waits for the same one.
 - Where something can't be read, the answer names what, and the log says why (`health.check.failed`).
-- A process that is about to stop still answers `/api/health/ready` with 200. Kubernetes asks
-  `/native-host/ready`, which says so. The TypeScript API's `/health`, without `/api`, is for Kubernetes too and has
-  no counterpart here.
+- Ready means: the control database answers, each context's database has answered once since the start
+  (`context.databases`), and the process has not been told to stop (`process.draining`). The second is asked so that
+  a wrong address stops a release. The TypeScript API does not ask it. A context's database that is lost later fails
+  its own routes only.
+- With this mount the host answers `/health` as `/api/health`. `/health/live` and `/health/ready` say the same as
+  `/native-host/live` and `/native-host/ready`, in Corten's words instead of JSON, and by any name or address,
+  since Kubernetes asks by the pod's. Ready there is what `/api/health/ready` says, within two and a half seconds.
 
 ## Database
 
@@ -106,7 +122,7 @@ The login needs the following.
 The control database:
 
 - `SELECT, INSERT, UPDATE` on `platform_projection_operations`
-- `INSERT` on `platform_projection_operation_events`
+- `SELECT, INSERT` on `platform_projection_operation_events`
 - `SELECT` on `platform_control_leases`, `platform_projection_checkpoint_readiness`,
   `platform_projection_checkpoint_waiters`, `platform_projection_wake_intents`,
   `platform_projection_status_snapshots`, `platform_projection_wake_relay_cursors`, `platform_runner_statuses` and
@@ -121,6 +137,7 @@ Every context's database:
 
 For the reads over several contexts, `SELECT` on these too:
 
+- Channels: `channel_connections` and `channel_connection_health`
 - Checkout: `checkout_session_pages` and `checkout_sell_list_confirmation_pages`
 - Commercial Terms: `platform_policy_documents`
 - Fulfillment: `fulfillment_shipment_pages`
@@ -141,5 +158,5 @@ For the reads over several contexts, `SELECT` on these too:
 ## Checks
 
 `cargo test` in this directory needs no database. `native-platform-control-parity.test.ts` and, for the reads over
-several contexts, `native-platform-reads-parity.test.ts` in `deployables/platform-api/__tests__` compare both hosts on
+several contexts, `native-platform-reads-parity.test.ts` and `native-provider-connections-parity.test.ts` in `deployables/platform-api/__tests__` compare both hosts on
 PostgreSQL 16 and 18. The native host's README says what they need.

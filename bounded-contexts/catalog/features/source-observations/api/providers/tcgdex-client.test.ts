@@ -642,15 +642,19 @@ describe("TCGdex client", () => {
       variants: Record<string, boolean>;
       variantsDetailed?: readonly unknown[];
       localId?: string;
+      name?: string;
+      languageCode?: string;
       image?: string;
       officialCardCount?: number;
+      setCardCount?: Readonly<{ official?: number; total?: number }>;
     }) => {
       const localId = input.localId ?? "45";
+      const languageCode = input.languageCode ?? "en";
       const card = {
         id: `${input.setId}-${localId}`,
         localId,
         image: input.image,
-        name: "Rhydon",
+        name: input.name ?? "Rhydon",
         category: "Pokemon",
         rarity: input.rarity,
         set: { id: input.setId, name: input.setId, cardCount: { official: input.officialCardCount } },
@@ -659,15 +663,20 @@ describe("TCGdex client", () => {
       };
       const responses = new Map<string, unknown>([
         [
-          `https://api.tcgdex.net/v2/en/sets/${input.setId.toLowerCase()}`,
-          { id: input.setId, name: input.setId, cards: [{ id: card.id, localId: card.localId, name: card.name }] },
+          `https://api.tcgdex.net/v2/${languageCode}/sets/${input.setId.toLowerCase()}`,
+          {
+            id: input.setId,
+            name: input.setId,
+            cardCount: input.setCardCount,
+            cards: [{ id: card.id, localId: card.localId, name: card.name }],
+          },
         ],
-        [`https://api.tcgdex.net/v2/en/cards/${card.id}`, card],
+        [`https://api.tcgdex.net/v2/${languageCode}/cards/${card.id}`, card],
       ]);
       return normalizeTcgdexObservationPayloads(
         await fetchTcgdexSetObservationPayloads({
           profile: tcgdexPokemonTcgProviderProfile,
-          languageCode: "en",
+          languageCode,
           setId: input.setId,
           fetch: async (url) => {
             const response = responses.get(String(url));
@@ -713,10 +722,78 @@ describe("TCGdex client", () => {
       expect((await importCard({ ...input, rarity: "Rare" }))[0]?.normalized.rarity).toBe("Rare");
     });
 
+    it.each([
+      ["SV8a", "188", { official: 187, total: 237 }, "Standard Set Foil"],
+      ["SV8a", "101", { official: 187, total: 237 }, "Standard Set"],
+      ["MF", "41", { official: 40, total: 49 }, "Unclassified Variant - Unknown Finish"],
+      // The total counts the cards above the printed count too, so it says nothing about them.
+      ["MF", "41", { total: 40 }, "Standard Set"],
+    ])("takes the printed count from the set when the card %s %s leaves it out", async (...facts) => {
+      const [setId, localId, setCardCount, finish] = facts;
+      const variants = { normal: true };
+      const variantsDetailed = [{ type: "normal", size: "standard", variantId: "endfynwn4n10gzq" }];
+      const input = { languageCode: "ja", setId, localId, rarity: "None", variants, variantsDetailed, setCardCount };
+      const observations = await importCard(input);
+
+      expect(observations.map(({ normalized }) => normalized.cardVariantLabel)).toEqual([finish]);
+      expect(observations[0]?.sourcePayload).toMatchObject({ variants, variants_detailed: variantsDetailed });
+      expect(observations[0]?.sourcePayload).not.toHaveProperty("set.cardCount.official");
+    });
+
+    it("believes the card's own printed count before the set's", async () => {
+      const input = { languageCode: "ja", setId: "SV8a", localId: "188", variants: { normal: true } };
+      const [observation] = await importCard({ ...input, officialCardCount: 187, setCardCount: { official: 200 } });
+
+      expect(observation?.normalized.cardVariantLabel).toBe("Standard Set Foil");
+    });
+
     it("gives a promo without a rarity the rarity Promo", async () => {
       const [observation] = await importCard({ setId: "svp", rarity: "None", variants: { normal: true } });
 
       expect(observation?.normalized.rarity).toBe("Promo");
+    });
+
+    it.each([
+      ["sm2", "124", "Rhydon", "Uncommon", "Rhydon"],
+      ["sm2", "130", "Rhydon", "Uncommon", "Rhydon"],
+      ["sm3", "116", "Rhydon", "Uncommon", "Rhydon"],
+      ["xy10", "111a", "Rhydon", "Ultra Rare", "Rhydon"],
+      ["dp1", "120", "Empoleon", "Rare", "Empoleon LV.X"],
+      ["dp1", "121", "Infernape", "Rare", "Infernape LV.X"],
+      ["dp1", "122", "Torterra", "Rare", "Torterra LV.X"],
+    ] as const)(
+      "corrects %s-%s in the imported normalized observation",
+      async (setId, localId, name, rarity, correctedName) => {
+        const [observation] = await importCard({
+          setId,
+          localId,
+          name,
+          rarity: "Rare",
+          variants: { normal: true },
+        });
+
+        expect(observation?.normalized.name).toBe(correctedName);
+        expect(observation?.normalized.mergeIdentity?.printedProductName).toBe(correctedName);
+        expect(observation?.normalized.rarity).toBe(rarity);
+        expect(observation?.sourcePayload).toMatchObject({ name, rarity: "Rare" });
+      },
+    );
+
+    it.each([
+      ["fr", "dp1", "120", "Pingoleon"],
+      ["de", "dp1", "121", "Panferno"],
+      ["fr", "xy10", "111a", "Shana"],
+    ])("keeps what TCGdex says of the %s card %s-%s", async (languageCode, setId, localId, name) => {
+      const [observation] = await importCard({
+        languageCode,
+        setId,
+        localId,
+        name,
+        rarity: "Rare",
+        variants: { normal: true },
+      });
+
+      expect(observation?.normalized).toMatchObject({ languageCode, name, rarity: "Rare" });
     });
 
     it("leaves out a reverse foil from an expansion printed without them", async () => {
@@ -774,6 +851,60 @@ describe("TCGdex client", () => {
       const [observation] = await importCard({ setId: "swsh12.5gg", localId: "GG35", image, variants: { holo: true } });
 
       expect(observation?.normalized).toMatchObject({ imageBaseUrl: image, imageUrls: [`${image}/high.webp`] });
+    });
+
+    it.each([
+      ["mep", "027", "me/mep"],
+      ["svp", "191", "sv/svp"],
+    ])("finds the picture of a promo from %s whose record names none", async (setId, localId, folder) => {
+      const [observation, ...others] = await importCard({ setId, localId, variants: { holo: true } });
+
+      const imageBaseUrl = `https://assets.tcgdex.net/en/${folder}/${localId}`;
+      expect(others).toEqual([]);
+      expect(observation?.normalized).toMatchObject({ imageBaseUrl, imageUrls: [`${imageBaseUrl}/high.webp`] });
+      expect(observation?.sourcePayload).not.toHaveProperty("image");
+    });
+
+    it.each([
+      ["S8b", "242", "S/S8b"],
+      ["S12a", "258", "S/S12a"],
+      ["SM8b", "120", "SM/SM8b"],
+      ["SM12a", "135", "SM/SM12a"],
+      ["SV5M", "001", "SV/SV5M"],
+      ["SV8", "032", "SV/SV8"],
+    ])("finds the picture of a Japanese card from %s whose record names none", async (setId, localId, folder) => {
+      const [observation] = await importCard({ setId, localId, languageCode: "ja", variants: { holo: true } });
+
+      const imageBaseUrl = `https://assets.tcgdex.net/ja/${folder}/${localId}`;
+      expect(observation?.normalized).toMatchObject({ imageBaseUrl, imageUrls: [`${imageBaseUrl}/high.webp`] });
+      expect(observation?.sourcePayload).not.toHaveProperty("image");
+    });
+
+    it("guesses no picture for a Japanese set TCGdex has none of", async () => {
+      const [observation] = await importCard({
+        setId: "E1",
+        localId: "010",
+        languageCode: "ja",
+        variants: { normal: true },
+      });
+
+      expect(observation?.normalized).toMatchObject({ imageUrls: [] });
+    });
+
+    it("keeps the picture TCGdex names for a promo itself", async () => {
+      const image = "https://assets.tcgdex.net/en/sv/named-by-tcgdex/085";
+      const [observation] = await importCard({ setId: "svp", localId: "085", image, variants: { holo: true } });
+
+      expect(observation?.normalized).toMatchObject({ imageBaseUrl: image, imageUrls: [`${image}/high.webp`] });
+    });
+
+    it.each([
+      ["ecard2", "50a"],
+      ["xy8", "146a"],
+    ])("guesses no picture for %s %s, whose number another print shares", async (setId, localId) => {
+      const [observation] = await importCard({ setId, localId, variants: { holo: true } });
+
+      expect(observation?.normalized).toMatchObject({ imageUrls: [] });
     });
 
     it.each(["swsh12.5", "xy5tg"])("guesses no picture for a card from %s", async (setId) => {

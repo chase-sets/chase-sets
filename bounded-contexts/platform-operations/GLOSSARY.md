@@ -78,7 +78,7 @@ A **Remedy Approval** is an immutable human decision on a proposed remedy after 
 - Applicable Lag: The estimated count of source events after the checkpoint that match a subscription's filters.
 - Attention: Any operator-facing condition that should be triaged before routine healthy rows, including failed operations, cancel-requested operations, degraded projections, blocked streams, poison events, stale snapshots, stale workers, and stale revisions.
 - Analytical Projection: A read-only dashboard-read-model built from integration events across multiple bounded contexts.
-- KPI: A named metric used to track marketplace or account performance. Canonical KPI contracts are Sales Performance KPI (`insights.dashboards.sales-performance-kpi.query`, `/dashboards/sales-performance-kpi`), Fulfillment Latency KPI (`insights.dashboards.fulfillment-latency-kpi.query`, `/dashboards/fulfillment-latency-kpi`), and Conversion Order KPI (`insights.dashboards.conversion-order-kpi.query`, `/dashboards/conversion-order-kpi`).
+- KPI: A named metric used to track marketplace or account performance.
 - Dashboard View: The presentation-focused projection used to render operational or commercial reporting.
 - Forecast Model: The analytical model used to estimate future demand, pricing, or operational outcomes.
 - Report Slice: A filtered analytical view scoped by time, account, or product dimensions.

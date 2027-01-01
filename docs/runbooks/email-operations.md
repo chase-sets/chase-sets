@@ -95,7 +95,7 @@ DigitalOcean DNS hosts `chasesets.com`; do not enable Route 53 automatic publish
 
 The waitlist's welcome, founders fee, open offers and beta opening emails, its wave invitation and the email when founder pricing starts are commercial. Each carries an unsubscribe link, the same link in its `List-Unsubscribe` headers, and our postal address. An email that only confirms what someone just did needs none of these.
 
-1. The postal address is the `public-presence.waitlist-emails` policy, with the value `{ "postalAddress": "<our address in one line>" }`. Set it in the platform policy console. It is empty until then. Never enter an address we do not receive mail at.
+1. The postal address is the `public-presence.waitlist-emails` policy, with the value `{ "postalAddress": "Chase Sets Limited, PO Box 164, Maize, KS 67101-0164" }`. That is the address in our Privacy Policy and Terms. Nothing sets it by itself: someone enters it in the platform policy console of each environment, as the last step of the order below. It is empty until then. Never enter an address we do not receive mail at.
 2. While it is empty, none of these emails is queued or sent, the worker logs "A waitlist email was not queued", and a wave cannot be admitted. Order, payment and security emails are not affected.
 3. The worker reads the address, and whether the person has stopped these emails, again right before it sends one. The email shows the address as it is then. If there is none, the email is ended and the worker logs "A waitlist email was not sent".
 4. Nobody is sent later what was withheld meanwhile, not even after a projection replay, once the address is set, the person asks for these emails again or an account's signup turns up. So clear the address only to stop these emails, not to edit it: save the new address over the old one.
@@ -110,9 +110,12 @@ Roll out in this order:
 
 1. Leave the postal address empty. That holds back only workers with these rules. An older worker that still runs sends these emails until it is replaced.
 2. Deploy, and wait until the schema, every `platform-api` pod, the public site and every `platform-worker` pod, its native runners included, are on a release with these rules. Read the pods as described in [Beta Wave Exposure](./beta-wave-exposure.md); a finished deploy workflow is not enough.
-3. Wait until one more release has succeeded. A failed upgrade goes back to the release before it by itself, and until then that one has an older worker.
+3. Wait until one more release has succeeded after this one. A failed upgrade goes back to the release before it by itself, and until then that one has an older worker.
 4. Open `/unsubscribe?key=check` on the public site. It shows the button, and pressing it says that the link does not work. Anything else means the site or the API is not ready.
-5. Set the postal address.
+5. Enter the postal address in the platform policy console, effective now and without an end: `{ "postalAddress": "Chase Sets Limited, PO Box 164, Maize, KS 67101-0164" }`.
+6. Join the waitlist with an address of our own. The welcome email shows the postal address, and its link opens the page.
+
+From step 2 until step 5 these emails stop in that environment, and none that is withheld meanwhile is sent later. One that an older release queued has no link, so it is ended when it is due, even after step 5. A signup's last email is due 14 days after it.
 
 **Never take `platform-worker` back to a release without these rules.** Roll forward, or put these rules into the release you need to go back to. An older worker ignores the postal address, everyone's choice and the record of what was withheld. It emails people who unsubscribed even when the outbox is empty and nobody can join the waitlist: it only has to reach a delayed `identity.account.founders-window-opened` event, or a recent one again in a replay. Its emails have no link and no address.
 

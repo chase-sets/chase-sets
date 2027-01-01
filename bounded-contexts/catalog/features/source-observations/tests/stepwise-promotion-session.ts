@@ -1,5 +1,6 @@
-/** A promotion as earlier releases stored it: each candidate event, the bound plan and the Item one after another. */
+/** A promotion as earlier releases stored it: the keys, each candidate event, the plan and the Item one after another. */
 import type { EventStore } from "@chase-sets/event-core/event-store";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   createPostgresEventStore,
   createPostgresProjectionStore,
@@ -13,6 +14,14 @@ import {
   type PromotionTargetSession,
 } from "../api/promotion/promotion-target-exclusion";
 import { createSourceObservationRuntime } from "../api/runtime";
+
+/** Binds the target's keys before anything else is stored, as earlier releases did when they acquired it. */
+export async function reserveKeys(session: PromotionTargetSession, context: EventStoreContext) {
+  const streamId = `catalog.item-${session.targetId}`;
+  const expectedVersion = session.evidence.histories.get(streamId)?.at(-1)?.streamVersion ?? 0;
+  await session.append({ streamId, expectedVersion, context, events: [] });
+  return session;
+}
 
 /**
  * A session that stores in separate appends what `applyPlan` stores in one, so that a test can stop a worker between
@@ -55,7 +64,8 @@ export function earlierSourceObservations(
       assetStorage,
       promotionTargetExclusion: {
         ...exclusion,
-        acquire: async (request) => stepwisePromotionSession(await exclusion.acquire(request), eventStore),
+        acquire: async (request) =>
+          stepwisePromotionSession(await reserveKeys(await exclusion.acquire(request), request.context), eventStore),
       },
     } as CatalogRuntimeDeps,
     services.items,

@@ -9,6 +9,9 @@ macro_rules! observations {
 }
 const ROUTES: &str = observations!("api/route-modules/provider-options-routes.ts");
 const PAGE: &str = observations!("api/route.ts");
+const CONNECTIONS: &str = observations!("api/admin/provider-connections-read-source.ts");
+const LIMITS: &str = observations!("api/admin/admin-control-plane-read-model-slos.ts");
+const MANIFEST: &str = include_str!("../../../../context.json");
 const LOAD: &str = observations!("api/route-modules/control-plane-overview-load.ts");
 const OVERVIEW: &str = observations!("api/admin/admin-control-plane-overview.ts");
 const WINDOW: &str = observations!("api/providers/provider-send-runtime.ts");
@@ -73,6 +76,30 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CONNECTIONS,
+            "export function createCatalogProviderConnectionsReadSource(",
+            "",
+            0x1d1e_c8b0_16a2_4f12,
+        ),
+        (
+            OVERVIEW,
+            "export function buildCatalogProviderDetailDestination(",
+            "\n}\n",
+            0x3e99_6426_e3ce_3458,
+        ),
+        (
+            LIMITS,
+            "    key: \"provider-transport-readiness-summary\",",
+            "\n  }),\n",
+            0x8ee0_00c8_5aeb_691e,
+        ),
+        (
+            MANIFEST,
+            "          \"routeId\": \"provider-detail\",",
+            "}",
+            0x93bb_3e7a_c8ce_2932,
+        ),
         (
             PAGE,
             "  app.get(\"/integration-control-plane/overview\",",
@@ -212,7 +239,7 @@ fn the_typescript_is_the_one_this_follows() {
             SCRYDEX,
             "async function fetchScrydexJson(",
             "\n}\n",
-            0x7c20_44f0_1ec1_0021,
+            0xd736_5610_411e_5266,
         ),
         (
             SCRYDEX,
@@ -492,13 +519,13 @@ fn the_typescript_is_the_one_this_follows() {
             BATCH_RUNTIME,
             "  async function resolveConfirmation(",
             "  async function cancel(input: {",
-            0xcb97_360e_efde_2c60,
+            0x7825_2bd5_9190_97f4,
         ),
         (
             BATCH_COUNTS,
             "    reserveBatch: (",
             "",
-            0x972e_e976_62b0_532c,
+            0xd99d_e4a2_a2cc_1f52,
         ),
         (
             BATCH_PLANNER,
@@ -516,7 +543,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCH,
             "export function normalizeScopeSyncBatchSelection(",
             "export function scopeSyncBatchStatusFromUnits(",
-            0xb523_dbf8_7580_4a96,
+            0x940b_3559_b980_a9be,
         ),
         (
             BATCH,

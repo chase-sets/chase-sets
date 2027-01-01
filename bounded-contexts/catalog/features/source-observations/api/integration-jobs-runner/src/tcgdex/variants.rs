@@ -1,8 +1,8 @@
 //! In which variants a card was printed, after what TCGdex is known to record wrongly:
 //! `providers/tcgdex/card-corrections.ts` and `providers/tcgdex/card-variants.ts`.
 use super::compared;
-use crate::{mapping::plain, normalize::is_truthy};
-use chase_sets_catalog_bulk_review_jobs_runner::promotion::{list, text};
+use crate::mapping::plain;
+use chase_sets_catalog_bulk_review_jobs_runner::promotion::{is_truthy, list, text};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value};
 use std::{cmp::Ordering, collections::HashSet};
@@ -20,22 +20,28 @@ const ACE_SPECS: [(&str, &[u32]); 4] = [
     ("SV8", &[95]),
     ("SV8a", &[142, 146, 148, 149, 152, 159, 184, 187]),
 ];
+/// `cardFactCorrections`: a fact of one English card that TCGdex has wrong. Other languages have a name
+/// and a rarity of their own under the same number.
+const CORRECTED: [(&str, &str, &str, &str); 7] = [
+    ("sm2", "124", "rarity", "Uncommon"),
+    ("sm2", "130", "rarity", "Uncommon"),
+    ("sm3", "116", "rarity", "Uncommon"),
+    ("xy10", "111a", "rarity", "Ultra Rare"),
+    ("dp1", "120", "name", "Empoleon LV.X"),
+    ("dp1", "121", "name", "Infernape LV.X"),
+    ("dp1", "122", "name", "Torterra LV.X"),
+];
+/// `asianPromoSetIds`: promo sets in which TCGdex marks every card as ordinary, foils too.
+const ASIAN_PROMOS: [&str; 3] = ["S-P", "SV-P", "M-P"];
+/// `setIdsWithFoilsMarkedOrdinary`: sets whose Japanese ACE SPEC cards and cards numbered above the
+/// printed count are foils that TCGdex marks as ordinary.
+const FOILS_AS_ORDINARY: [&str; 4] = ["SV7", "SV7a", "SV8", "SV8a"];
 /// Expansions printed without reverse foils.
 const WITHOUT_REVERSE: [&str; 11] = [
     "base1", "base2", "base3", "base4", "base5", "gym1", "gym2", "neo1", "neo2", "neo3", "neo4",
 ];
 /// Expansions whose reverse foil carries the expansion's logo.
 const WITH_LOGO: [&str; 6] = ["ex11", "ex12", "ex13", "ex14", "ex15", "ex16"];
-/// `galleryPictureFolders`: sets whose cards name no picture, and where TCGdex keeps theirs, which is
-/// under the main set each was packed with.
-const GALLERIES: [(&str, &str); 6] = [
-    ("swsh4.5sv", "swsh/swsh4.5"),
-    ("swsh9tg", "swsh/swsh9"),
-    ("swsh10tg", "swsh/swsh10"),
-    ("swsh11tg", "swsh/swsh11"),
-    ("swsh12tg", "swsh/swsh12"),
-    ("swsh12.5gg", "swsh/swsh12.5"),
-];
 const FINISHES: [&str; 3] = ["normal", "holo", "reverse"];
 
 /// The marks of a card in place of an ordinary one that was only filled in.
@@ -88,6 +94,133 @@ const RADIANT: (&str, [&str; 14]) = (
         "RC21", "RC24", "RC25",
     ],
 );
+/// `japaneseHoloNumbers`: Japanese cards whose ordinary print is a holo though TCGdex marks it as
+/// normal. The TypeScript names where each list comes from.
+const JAPANESE_HOLOS: [(&str, &[u32]); 7] = [
+    ("E1", &[101, 103, 112, 117, 126]),
+    (
+        "SM8b",
+        &[
+            9, 14, 17, 21, 30, 34, 37, 38, 48, 50, 56, 57, 62, 68, 73, 74, 75, 80, 81, 83, 85, 89,
+            93, 94, 97, 101, 102, 109, 110,
+        ],
+    ),
+    (
+        "SM12a",
+        &[
+            6, 14, 15, 20, 22, 31, 34, 35, 43, 44, 50, 54, 55, 57, 64, 66, 69, 71, 74, 75, 76, 79,
+            80, 81, 88, 90, 93, 112,
+        ],
+    ),
+    (
+        "S8b",
+        &[
+            3, 6, 13, 14, 17, 26, 31, 35, 38, 40, 42, 48, 50, 53, 63, 68, 69, 79, 87, 103, 106,
+            108, 111, 113, 114, 124, 126, 129, 154, 158,
+        ],
+    ),
+    (
+        "S12a",
+        &[
+            8, 18, 31, 32, 44, 48, 49, 52, 59, 60, 63, 70, 73, 77, 79, 83, 91, 96, 99, 106, 114,
+            117, 119, 122, 123, 146, 149, 155, 159, 161,
+        ],
+    ),
+    (
+        "SV8a",
+        &[
+            5, 12, 15, 18, 21, 24, 25, 30, 34, 38, 48, 51, 53, 55, 59, 66, 70, 72, 75, 76, 77, 79,
+            80, 84, 85, 89, 90, 97, 98, 99, 100, 111, 113, 115, 122, 123, 128, 130, 135,
+        ],
+    ),
+    (
+        "M2a",
+        &[
+            10, 14, 16, 19, 20, 26, 34, 43, 54, 55, 59, 66, 74, 78, 81, 86, 97, 103, 104, 118, 120,
+            127, 128, 129, 136, 138, 142, 144,
+        ],
+    ),
+];
+
+/// The rarities of the secret cards of a Scarlet & Violet set, printed AR, SR, SAR and UR.
+const SECRETS: [&str; 4] = [
+    "Illustration rare",
+    "Ultra Rare",
+    "Special illustration rare",
+    "Hyper rare",
+];
+/// `japaneseRarities`: the printed rarity of Japanese cards TCGdex has none for, by set and number. Each
+/// set has the numbers of its `SECRETS` and then those of other rarities.
+type Rarities = (
+    &'static str,
+    [&'static str; 4],
+    &'static [(&'static str, &'static str)],
+);
+const JAPANESE_RARITIES: [Rarities; 16] = [
+    (
+        "S9",
+        [""; 4],
+        &[
+            ("Triple Rare", "13 15 50 84"),
+            ("Ultra Rare", "101-116"),
+            ("Hyper rare", "117-124"),
+            ("Secret Rare", "125-127"),
+        ],
+    ),
+    (
+        "S9a",
+        [""; 4],
+        &[
+            ("Radiant Rare", "11 26 43"),
+            ("Triple Rare", "29 45 53"),
+            ("Character Rare", "68-73"),
+            ("Ultra Rare", "74-82"),
+            ("Character Super Rare", "83-84"),
+            ("Hyper rare", "85-90"),
+            ("Secret Rare", "91-93"),
+        ],
+    ),
+    (
+        "S12",
+        [""; 4],
+        &[
+            ("Triple Rare", "34 36 77 80"),
+            ("Ultra Rare", "99-114"),
+            ("Hyper rare", "115-122"),
+            ("Secret Rare", "123-125"),
+        ],
+    ),
+    ("SV1S", ["79-90", "91-100", "101-105", "106-108"], &[]),
+    ("SV1a", ["74-85", "86-95", "96-100", "101-103"], &[]),
+    ("SV2D", ["72-83", "84-91", "92-96", "97-99"], &[]),
+    ("SV2P", ["72-83", "84-91", "92-96", "97-99"], &[]),
+    ("SV3", ["109-120", "121-132", "133-138", "139-141"], &[]),
+    ("SV3a", ["63-74", "75-84", "85-89", "90-92"], &[]),
+    ("SV4K", ["67-78", "79-87", "88-92", "93-95"], &[]),
+    ("SV4M", ["67-78", "79-87", "88-92", "93-95"], &[]),
+    (
+        "SV5a",
+        ["67-78", "79-88", "89-93", "94-96"],
+        &[(ACE_SPEC, "53 55 59")],
+    ),
+    (
+        "SV7",
+        ["103-114", "115-126", "127-132", "133-135"],
+        &[(ACE_SPEC, "94 96 101")],
+    ),
+    (
+        "SV7a",
+        ["65-76", "77-86", "87-91", "92-94"],
+        &[(ACE_SPEC, "52 56 64")],
+    ),
+    ("SV8", [""; 4], &[(ACE_SPEC, "95")]),
+    (
+        "SV8a",
+        ["", "188-199", "200-232", "233-237"],
+        &[(ACE_SPEC, "142 146 148 149 152 159 184 187")],
+    ),
+];
+const ACE_SPEC: &str = "ACE SPEC Rare";
 
 /// Versions TCGdex names only in the detailed list, by the words it uses there.
 const DETAILED: [&str; 4] = [
@@ -131,14 +264,18 @@ pub struct Version<'a> {
 #[derive(Clone, Copy)]
 pub struct Rules<'a>(&'a Value);
 
-/// Where the pictures of this set are, if its cards do not say so.
-pub fn gallery(set: &str) -> Option<&'static str> {
-    let own = GALLERIES.iter().find(|(gallery, _)| *gallery == set);
-    own.map(|(_, folder)| *folder)
+/// The set and the language a card was asked for in.
+#[derive(Clone, Copy)]
+pub struct Place<'a> {
+    pub set: &'a str,
+    pub language: &'a str,
+    /// The printed count the set itself states, for a card that leaves it out.
+    pub printed: Option<f64>,
 }
 
 /// `correctTcgdexCard`. None where the card is not written as TCGdex writes one.
-pub fn corrected(card: &Value, set: &str) -> Option<Value> {
+pub fn corrected(card: &Value, place: Place<'_>) -> Option<Value> {
+    let set = place.set;
     let details = card.get("variants_detailed").filter(|of| !of.is_null());
     let is_read = details.is_none_or(|of| {
         let details = of.as_array();
@@ -148,9 +285,21 @@ pub fn corrected(card: &Value, set: &str) -> Option<Value> {
     if !is_read || !card.is_object() {
         return None;
     }
-    correct_printings(&mut card, set);
+    if place.language.to_lowercase() == "en" {
+        let number = plain(&card["localId"]).unwrap_or_default();
+        for (_, _, fact, value) in CORRECTED
+            .iter()
+            .filter(|(of, at, ..)| (*of, *at) == (set, number.as_str()))
+        {
+            card[*fact] = (*value).into();
+        }
+    }
+    correct_printings(&mut card, place);
+    let is_stated = is_truthy(&card["rarity"]) && card["rarity"] != "None";
     if PROMOS.contains(&set) {
         card["rarity"] = "Promo".into();
+    } else if let Some(rarity) = japanese_rarity(&card, place).filter(|_| !is_stated) {
+        card["rarity"] = rarity.into();
     } else if card["rarity"] == "None" {
         if is_without_mark(&card, set) {
             card["rarity"] = NO_MARK.into();
@@ -164,21 +313,84 @@ pub fn corrected(card: &Value, set: &str) -> Option<Value> {
 /// `isPrintedWithoutRarityMark`: whether TCGdex's "None" is a fact about this card. It also says so
 /// of cards whose rarity it does not know, such as those numbered above the set's printed count.
 fn is_without_mark(card: &Value, set: &str) -> bool {
+    let number = number_of(card);
+    number >= 1.0 && number <= printed_count(card) && !is_ace(set, number)
+}
+
+/// `cardNumber`: the number a card is printed with, or 0 where that is no plain number.
+fn number_of(card: &Value) -> f64 {
     let number = plain(&card["localId"]).unwrap_or_default();
     let is_number = !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit());
-    let Some(number) = number.parse::<f64>().ok().filter(|_| is_number) else {
-        return false;
-    };
-    let printed = card["set"]["cardCount"]["official"].as_f64();
+    let number = number.parse().ok().filter(|_| is_number);
+    number.unwrap_or_default()
+}
+
+/// `printedCount`
+fn printed_count(card: &Value) -> f64 {
+    let count = card["set"]["cardCount"]["official"].as_f64();
+    count.unwrap_or_default()
+}
+
+fn is_ace(set: &str, number: f64) -> bool {
     let own = ACE_SPECS.iter().filter(|(of, _)| *of == set);
     let mut aces = own.flat_map(|(_, aces)| *aces);
-    number >= 1.0
-        && number <= printed.unwrap_or_default()
-        && !aces.any(|ace| f64::from(*ace) == number)
+    aces.any(|ace| f64::from(*ace) == number)
+}
+
+fn is_japanese_holo(card: &Value, place: Place<'_>) -> bool {
+    let number = number_of(card);
+    let mut sets = JAPANESE_HOLOS.iter();
+    let own = sets.find(|(of, _)| *of == place.set);
+    let is_listed = own.is_some_and(|(_, holos)| holos.iter().any(|of| f64::from(*of) == number));
+    is_listed && place.language.to_lowercase() == "ja"
+}
+
+fn japanese_rarity(card: &Value, place: Place<'_>) -> Option<&'static str> {
+    let number = number_of(card);
+    let mut sets = JAPANESE_RARITIES.iter();
+    let (_, secrets, others) = sets.find(|(of, ..)| *of == place.set)?;
+    let secrets = SECRETS.into_iter().zip(*secrets);
+    let mut listed = secrets.chain(others.iter().copied());
+    let (rarity, _) = listed.find(|(_, numbers)| is_in(numbers, number))?;
+    (place.language.to_lowercase() == "ja").then_some(rarity)
+}
+
+/// `numbersIn`: whether a list such as "13 15 101-116" has the number.
+fn is_in(numbers: &str, number: f64) -> bool {
+    numbers.split(' ').any(|part| {
+        let (first, last) = part.split_once('-').unwrap_or((part, part));
+        let bounds = first.parse::<f64>().ok().zip(last.parse::<f64>().ok());
+        bounds.is_some_and(|(first, last)| (first..=last).contains(&number))
+    })
+}
+
+/// `asianPrintMarkedOrdinary`: the finish of an unpriced card of an Asian set, where TCGdex's mark for
+/// an ordinary one cannot be relied on. None where the mark stands.
+fn asian(card: &Value, place: Place<'_>) -> Option<Marks> {
+    if ASIAN_PROMOS.contains(&place.set) {
+        return Some(UNKNOWN);
+    }
+    // `asianModernSetId`: the English sets are written in small letters.
+    let rest = place.set.strip_prefix("SV");
+    let rest = rest.or_else(|| place.set.strip_prefix('M'))?;
+    if !rest.starts_with(|c: char| c.is_ascii_digit() || c.is_ascii_uppercase() || c == '-') {
+        return None;
+    }
+    let number = number_of(card);
+    let count = Some(printed_count(card)).filter(|count| *count != 0.0);
+    let count = count.or(place.printed).unwrap_or_default();
+    if (count > 0.0 && number > count) || is_ace(place.set, number) {
+        let is_foil =
+            place.language.to_lowercase() == "ja" && FOILS_AS_ORDINARY.contains(&place.set);
+        return Some(if is_foil { FOIL } else { UNKNOWN });
+    }
+    let name = text(card, "name").unwrap_or_default();
+    name.ends_with("ex").then_some(UNKNOWN)
 }
 
 /// `correctPrintings`
-fn correct_printings(card: &mut Value, set: &str) {
+fn correct_printings(card: &mut Value, place: Place<'_>) {
+    let set = place.set;
     let marks = card["variants"].clone();
     let [normal, holo, reverse] = FINISHES.map(|finish| &marks[finish]);
     if is_truthy(reverse) && WITHOUT_REVERSE.contains(&set) {
@@ -208,6 +420,25 @@ fn correct_printings(card: &mut Value, set: &str) {
         return;
     }
     let sold = sold(&card["pricing"]);
+    let is_marked = sold.is_none() && is_truthy(normal) && !is_truthy(holo);
+    if is_marked && is_japanese_holo(card, place) {
+        mark(card, FOIL);
+        rename(card, |detail| detail["type"] == "normal", "holo");
+        return;
+    }
+    if let Some(marks) = asian(card, place).filter(|_| is_marked) {
+        mark(card, &[("normal", false), ("reverse", false)]);
+        mark(card, marks);
+        if marks != FOIL {
+            card["variants_detailed"] = Vec::<Value>::new().into();
+        } else if let Some(details) = card["variants_detailed"].as_array_mut() {
+            details.retain(|of| of["type"] == "normal" && of["variantId"] != "generated");
+            rename(card, |_| true, "holo");
+        } else if let Some(card) = card.as_object_mut() {
+            card.shift_remove("variants_detailed");
+        }
+        return;
+    }
     let details = list(card, "variants_detailed");
     let is_filled_in = |detail: &Value| detail["variantId"] == "generated";
     let is_plain = !is_truthy(holo) && !is_truthy(reverse);

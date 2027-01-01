@@ -69,7 +69,8 @@ the group goes on from there at its next turn. The host and the other groups go 
 - A page's events share one transaction. No further event starts once a quarter of the
   pass's time is over, and what is done then is committed. In a reaction that sets
   `ONLY_READS` the transaction ends sooner, right after the first event that appends
-  something, and the next event opens another.
+  something, and the next event opens another. A handler that would read elsewhere while
+  an earlier event's append holds its locks can ask `follows_append` and refuse.
 - An event that is still running at half that time rolls the page back. The page's events
   then run one by one, each in its own transaction, starting until three quarters.
 - The page's first event, and one that runs alone, has until the end. If that is not enough,
@@ -120,6 +121,21 @@ does not reach any more gives its claim back in the same transaction (`UNCLAIM`)
 stored for a fact that nobody has applied. Where each fact that publishes ends the transaction
 (`ToOutput`), and where facts run alone, each is claimed and marked at its turn.
 
+A handler's own writes need not take one either. `Handler::write` is `execute` for a write
+whose answer the handler does not read. In a page whose facts share a transaction it waits and
+is sent together with the next query, of this fact or a later one, or with the marks at the end
+of the page. PostgreSQL runs the statements in the order in which the handlers gave them, so
+each query finds what was written before it.
+
+- At most 50 writes wait, and at most 1 MiB of their values.
+- Whoever needs the number of rows, or has to tell why a write was refused, uses `execute`.
+- When a write fails that was sent later, it is not known which fact it belongs to. The page
+  rolls back and each of its facts runs alone, where every write goes out at once. So the same
+  fact fails for the same reason as it would have with `execute`.
+- A write that waits takes no time yet, so a page may start more facts than it has time for when
+  its writes are slow. It then rolls back at half of the pass, and its facts run alone.
+- Reactions, handlers that signal, jobs and facts that run alone send every write at once.
+
 A job that calls `Handler::prepare` prepares each time. `Handler::rows` and `Handler::run` prepare a
 text of the program once in the process, to learn what its parameters are, and then send it with them
 in one round trip. It goes unnamed, so nothing of it stays on a session behind a pooler. If a migration
@@ -142,6 +158,11 @@ says whether a fact's successor would write over all it does; the handler then a
   returns a transient error: the page rolls back and each fact runs alone, so the one at
   fault is quarantined and no other.
 - Once a page may start no further event, a fact leaves nothing more, so the page still ends.
+
+The parts of a Product Measure Publication use it in all five groups that read them
+(`postgres::measures`). Where its completion is in the same page, a part is checked and not
+staged, and the completion takes the parts from `Handler::left`. Where the page ends between
+them, the parts are staged as TypeScript stages them, so either runtime can go on from there.
 
 The runner never offers it to a reaction or a signalling projection. A projection with
 cascades may offer it for facts that have none. One that visits a cascade site all the same

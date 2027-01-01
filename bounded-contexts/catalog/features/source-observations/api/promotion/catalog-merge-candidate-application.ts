@@ -59,6 +59,7 @@ import { unknownFinishVariantKey } from "../providers/tcgdex/card-corrections";
 import { englishSetIdsOf } from "../providers/tcgdex/english-print-rarity";
 import { magicCardFinishes, magicNonfoilLabel, type MagicCardFinish } from "../providers/magic-finishes";
 import { isKnownPictureUrl } from "../providers/picture-hosts";
+import { isUnnamedTcgdexPicture, mayBeUnnamedTcgdexPicture } from "../providers/tcgdex/card-corrections";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../providers/provider-integration-profile-store";
 import {
   catalogProviderProfileVersionsCompete,
@@ -297,7 +298,7 @@ export async function applyCatalogMergeCandidatePromotion(
     return unappliedOutcome(unit.candidateId, "skipped-not-eligible", `Catalog Merge Candidate is ${state.status}.`);
   }
 
-  const members = await resolveMemberRevisions(ports.deps.eventStore, state.snapshot);
+  const members = await resolveMemberRevisions(ports.deps.eventStore, state.snapshot, mayShowUnnamedPicture);
   const authors = await resolveItemAuthors(
     ports,
     members.map(({ approved }) => approved),
@@ -1188,7 +1189,7 @@ async function backfillAppliedCandidateItem(
   )
     return null;
 
-  const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot);
+  const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot, mayShowUnnamedPicture);
   const refinished = finishFieldId
     ? await refinishedMembers(ports, unit, snapshot, members, isCorrectedBy(history, finishFieldId, unit.candidateId))
     : [];
@@ -1206,7 +1207,9 @@ async function backfillAppliedCandidateItem(
   const nameFieldId = correctable.find(({ factKey }) => factKey === "name")?.fieldId;
   const acceptsFact = (state: CatalogItemState, stored: readonly StoredEvent[], correction: FieldCorrection) =>
     acceptsCorrection(state, stored, plan, unit.candidateId, correction) &&
-    (correction.fieldId !== nameFieldId || goesByUnreadableName(state, nameFieldId, currentAuthors));
+    (correction.fieldId !== nameFieldId ||
+      goesByUnreadableName(state, nameFieldId, currentAuthors) ||
+      goesByFormerTcgdexName(state, nameFieldId, describing, isCorrectedBy(stored, nameFieldId, unit.candidateId)));
   const refinishedAuthors = currentAuthors.filter(
     ({ revision, normalized }) =>
       refinished.some(({ current }) => current.id === revision.id) &&
@@ -1235,11 +1238,13 @@ async function backfillAppliedCandidateItem(
     : null;
   const corrections = scopeReference && scopeMaterial ? [...factCorrections, scopeReference] : factCorrections;
   const approvedPictureAuthors = needsPicture ? authors.filter(authorsFillablePicture) : [];
-  // Evidence approved without any picture takes the one its provider has supplied since.
-  const pictureAuthors =
-    needsPicture && !approvedPictureAuthors.some(imageEvidence)
+  // Evidence approved without a picture its provider names takes the one supplied since. An address Catalog worked
+  // out gave the Item nothing so far, or the Item would not need one, and is used only when there is no later one.
+  const laterPictureAuthors =
+    needsPicture && !approvedPictureAuthors.some((author) => imageEvidence(author) && !showsUnnamedPicture(author))
       ? (await resolveCurrentAuthors(ports, describing)).filter(authorsFillablePicture)
-      : approvedPictureAuthors;
+      : [];
+  const pictureAuthors = laterPictureAuthors.some(imageEvidence) ? laterPictureAuthors : approvedPictureAuthors;
   const cardVariantFrom = (describers: readonly ItemAuthor[]) =>
     needsCardVariant
       ? authoredCardVariant(snapshot, describers, snapshot.proposedCatalogItemFacts, snapshot.fieldProvenance)
@@ -1351,8 +1356,9 @@ async function backfillAppliedCandidateItem(
 }
 
 /**
- * TCGdex gives no rarity for many Japanese art rares. Give the Item the one the English print of the same
- * artwork has, after its bound plan is complete, so the plan stays only what the approved evidence says.
+ * TCGdex gave no rarity for many Japanese cards. Give the Item the one its record states since, or else the one
+ * the English print of the same artwork has, after its bound plan is complete, so the plan stays only what the
+ * approved evidence says.
  *
  * Only a rarity nobody has set or cleared is filled. The card's own rarity always wins, and replaces a
  * filled one once TCGdex adds it. The event names the English observation it came from.
@@ -1367,7 +1373,7 @@ async function fillMissingRarity(
   const field = missingRarityField(snapshot, plan, resolvedConflicts);
   if (!field) return false;
   try {
-    return await writeMissingRarity(ports, unit, snapshot, plan, field);
+    return await writeMissingRarity(ports, unit, resolvedConflicts, snapshot, plan, field);
   } catch (error) {
     // The promotion itself is complete; a target this may not write now keeps its missing field.
     if (isCandidateAssetReplayRefusal(error)) return false;
@@ -1375,7 +1381,7 @@ async function fillMissingRarity(
   }
 }
 
-/** The rarity Field of a card English prints can fill, or null when the plan or a reviewer settled its rarity. */
+/** The rarity Field of a Japanese TCGdex card, or null when the plan or a reviewer settled its rarity. */
 function missingRarityField(
   snapshot: CatalogMergeCandidateReviewSnapshot,
   plan: CatalogMergeCandidatePromotionPlan,
@@ -1386,7 +1392,7 @@ function missingRarityField(
     plan.mode === "link-existing" ||
     !Array.isArray(plan.catalogMapping.fields) ||
     !sameLanguage("ja", snapshot.identity.languageCode) ||
-    !snapshot.membership.some(isFilledFromEnglish) ||
+    !snapshot.membership.some(({ providerKey }) => sameKey(providerKey, "tcgdex")) ||
     approvedFact(snapshot.proposedCatalogItemFacts, "rarity") !== null ||
     isReviewed(fieldPath, snapshot, resolvedConflicts)
   )
@@ -1405,6 +1411,7 @@ const englishPrintMetadataKey = "rarityFromEnglishObservationId";
 async function writeMissingRarity(
   ports: CatalogMergeCandidateApplicationPorts,
   unit: ApplicationUnit,
+  resolvedConflicts: readonly CatalogMergeCandidateConflictResolution[],
   snapshot: CatalogMergeCandidateReviewSnapshot,
   plan: CatalogMergeCandidatePromotionPlan,
   field: CorrectableField,
@@ -1416,9 +1423,17 @@ async function writeMissingRarity(
   if (!acceptsRarity(item, history, field.fieldId, unit.candidateId, "own")) return false;
 
   const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot);
+  // A record that states the card's rarity since can also state another finish of the same card.
+  const finishFieldId = correctableFinishFieldId(snapshot, plan, resolvedConflicts);
+  const refinished = finishFieldId
+    ? await refinishedMembers(ports, unit, snapshot, members, isCorrectedBy(history, finishFieldId, unit.candidateId))
+    : [];
   const authors = await resolveCurrentAuthors(
     ports,
-    members.filter(({ approved, current }) => identifiesSameProduct(approved.normalized, current.normalized)),
+    members.filter(
+      (member) =>
+        refinished.includes(member) || identifiesSameProduct(member.approved.normalized, member.current.normalized),
+    ),
   );
   if (authors.length === 0) return false;
   const statesRarity = authors.some((author) => statedFact("rarity", author, snapshot) !== null);
@@ -1509,7 +1524,8 @@ function holdsValue(item: CatalogItemState, fieldId: string, value: JsonValue): 
 
 /**
  * Facts a provider can correct after promotion without changing which product the Item is. Its name is
- * among them only while the Item goes by one nobody can read. See `goesByUnreadableName`.
+ * among them only while the Item goes by one nobody can read, or by the one TCGdex's record had before.
+ * See `goesByUnreadableName` and `goesByFormerTcgdexName`.
  */
 const correctableFactKeys = ["name", "rarity", "productForm", "releaseYear"] as const;
 type CorrectableField = Readonly<{ factKey: (typeof correctableFactKeys)[number]; fieldId: string }>;
@@ -1527,8 +1543,10 @@ function correctableFields(
   // Promotion leaves a linked Item's own facts alone, so this does too.
   if (plan.mode === "link-existing" || !Array.isArray(plan.catalogMapping.fields)) return [];
   const mapped = plan.catalogMapping.fields.map(toJsonObject);
-  // Only Scryfall's adapter sets a printed name aside, so no other candidate has its name looked at.
-  const factKeys = snapshot.membership.some(({ providerKey }) => sameKey(providerKey, "scryfall"))
+  // Scryfall's adapter sets a printed name aside and TCGdex's names are corrected; no other name is looked at.
+  const factKeys = snapshot.membership.some(
+    ({ providerKey }) => sameKey(providerKey, "scryfall") || sameKey(providerKey, "tcgdex"),
+  )
     ? correctableFactKeys
     : correctableFactKeys.filter((factKey) => factKey !== "name");
   return factKeys.flatMap((factKey) => {
@@ -1757,6 +1775,29 @@ function goesByUnreadableName(item: CatalogItemState, nameFieldId: string, curre
     const written = localizedFieldValue(setAside);
     return isDeepStrictEqual(item.title, written) && isDeepStrictEqual(held, written);
   });
+}
+
+/**
+ * Whether TCGdex's record of the card has another name than the approved one, and the Item's title is
+ * still its card name. Anyone's own title differs from it, and then both stay. A name corrected before
+ * can also go back to the approved one.
+ */
+function goesByFormerTcgdexName(
+  item: CatalogItemState,
+  nameFieldId: string,
+  members: readonly MemberRevisions[],
+  correctedBefore: boolean,
+) {
+  const held = item.fieldValues.find((entry) => entry.fieldId === nameFieldId)?.value;
+  return (
+    held !== undefined &&
+    isDeepStrictEqual(item.title, held) &&
+    members.some(
+      ({ approved, current }) =>
+        sameKey(current.providerKey, "tcgdex") &&
+        (correctedBefore || approved.normalized?.name !== current.normalized?.name),
+    )
+  );
 }
 
 /**
@@ -2259,7 +2300,7 @@ async function resolveMemberRevisions(
     if (!folded.revisions[approvedIndex]?.normalized) throw blocked("member-revision-missing", member.observationId);
     const revisionAt = async (index: number): Promise<SourceObservationState> => {
       const revision = folded.revisions[index]!;
-      // Only a Magic card's finish is read from the provider payload here. See `cardVariantLabel`.
+      // A Magic card's finish is always read from the provider payload. See `cardVariantLabel`.
       if (revision.normalized?.kind !== "magic-card-print" && !readsPayload(revision)) return revision;
       try {
         const version = folded.revisionVersions[index]!;
@@ -2387,8 +2428,11 @@ async function prepareCandidateAssets(
       if (error instanceof CatalogAssetStorageError) return { diagnosticCode: "asset-processing-failed" };
       throw error;
     }
-    // TCGdex has no picture there, and asking again would not change that.
-    if (pictureRequestFailure(error) === "not-found") return { diagnosticCode: "asset-processing-failed" };
+    // TCGdex has no picture there, and asking again would not change that. Where its record names none, any other
+    // answer without one says the same.
+    const failure = pictureRequestFailure(error);
+    if (failure === "not-found" || (failure === "response-invalid" && showsUnnamedPicture(source.member)))
+      return { diagnosticCode: "asset-processing-failed" };
     throw new CatalogMergeCandidateApplicationError("asset-processing-failed", errorText(error), undefined, {
       cause: error,
     });
@@ -2426,6 +2470,15 @@ function fillsPictureLater(kind: Parameters<typeof isCatalogOwnedPromotionImageK
 
 function authorsFillablePicture({ normalized }: ItemAuthor): boolean {
   return fillsPictureLater(normalized.kind);
+}
+
+/** Whether the provider payload must be read to know if Catalog worked the picture's address out. */
+function mayShowUnnamedPicture({ normalized }: SourceObservationState): boolean {
+  return normalized?.kind === "pokemon-card" && mayBeUnnamedTcgdexPicture(normalized.imageBaseUrl);
+}
+
+function showsUnnamedPicture({ normalized, revision }: ItemAuthor): boolean {
+  return normalized.kind === "pokemon-card" && isUnnamedTcgdexPicture(normalized.imageBaseUrl, revision.sourcePayload);
 }
 
 function imageEvidence({ normalized, revision }: ItemAuthor): JsonObject | null {

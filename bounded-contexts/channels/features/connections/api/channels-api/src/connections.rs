@@ -18,8 +18,8 @@ use chase_sets_channels_connection_runner::{
     connection_only,
 };
 use chase_sets_event_store::{
-    Append, Context, Expected, NewEvent, Pool, StoreError, Stored, create_id, now, read_stream,
-    room::changes_only_databases,
+    Append, Context, Expected, NewEvent, Pool, Session, StoreError, Stored, create_id, now,
+    read_stream, room::changes_only_databases,
 };
 use chase_sets_policy_documents::{
     Definition,
@@ -368,6 +368,40 @@ pub async fn status(db: &Pool, which: Which<'_>) -> Result<&'static str, Failed>
         .map_err(|why| Failed(format!("a connection is not told of: {why:?}")))
 }
 
+/// How a connection stands in the transaction of who has locked it.
+pub struct Standing {
+    status: &'static str,
+    is_ebay: bool,
+}
+
+impl Standing {
+    pub fn is_open(&self) -> bool {
+        matches!(self.status, "active" | "paused")
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.status == "active"
+    }
+
+    /// `takesConnector`: eBay is asked with the seller's own access there, so an extension has nothing to do.
+    pub fn takes_connector(&self) -> bool {
+        !self.is_ebay && self.is_open()
+    }
+}
+
+/// None when there is no such connection of the account.
+pub async fn standing(session: &mut Session, which: Which<'_>) -> Result<Option<Standing>, Failed> {
+    let (events, _) = events_on(session, which.id).await?;
+    match folded(&events, which.account, which.id) {
+        Ok(past) => Ok(Some(Standing {
+            status: past.status,
+            is_ebay: past.known.provider == EBAY,
+        })),
+        Err(Untold::Absent) => Ok(None),
+        Err(Untold::Malformed) => Err(rows::unread()),
+    }
+}
+
 /// The same, as a caller is told it.
 fn told_now(events: &[(String, Value)], account: &str, id: &str) -> Answer {
     folded(events, account, id).map_or_else(Untold::answer, |past| Answer::ok(past.told()))
@@ -394,7 +428,14 @@ fn conflict(code: &str) -> Answer {
 
 /// A connection's events, and the version of the last.
 async fn events(db: &Pool, id: &str) -> Result<(Vec<(String, Value)>, i64), StoreError> {
-    let stored = read_stream(&mut db.session().await?, &stream(id), usize::MAX).await?;
+    events_on(&mut db.session().await?, id).await
+}
+
+async fn events_on(
+    session: &mut Session,
+    id: &str,
+) -> Result<(Vec<(String, Value)>, i64), StoreError> {
+    let stored = read_stream(session, &stream(id), usize::MAX).await?;
     let version = stored.last().map_or(0, |event| event.version);
     let told = stored.into_iter().map(|event| (event.kind, event.payload));
     Ok((told.collect(), version))

@@ -254,9 +254,42 @@ pub struct Refund {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Voided {
     pub mode: Mode,
-    pub reference: Option<String>,
-    /// EasyPost's own word for how the refund stands.
-    pub status: String,
+    pub refund: Refund,
+}
+
+/// Why it is not known what became of a request for a label's money. It can be stored and logged:
+/// of what EasyPost wrote it has only the code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unclear {
+    pub error: Error,
+    /// The status EasyPost answered with. None when no whole reply came.
+    pub status: Option<u16>,
+    /// EasyPost's code for a refusal, when it is one word.
+    pub code: Option<String>,
+}
+
+impl Unclear {
+    fn refused(status: u16, reply: Option<&Value>) -> Self {
+        let error = reply.and_then(|reply| reply.get("error"));
+        Self {
+            error: Error::Refused(status),
+            status: Some(status),
+            code: error
+                .and_then(|error| error.as_object()?.get("code"))
+                .map(string)
+                .filter(|code| is_word(code)),
+        }
+    }
+}
+
+impl From<Error> for Unclear {
+    fn from(error: Error) -> Self {
+        Self {
+            error,
+            status: None,
+            code: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -421,16 +454,18 @@ impl EasyPost {
     }
 
     /// Asks for a label's money back without reading how it stands first (`voidLabel`).
-    pub async fn void(&self, shipment: &str) -> Result<Voided, Error> {
-        let id = segment(shipment).ok_or(Error::Unreadable)?;
-        let path = format!("/shipments/{id}/refund");
-        let asked = self.post(&path, None, LIMIT).await?;
+    pub async fn void(&self, shipment: &str) -> Result<Voided, Unclear> {
+        let (refund, reply) = self.request_refund(shipment).await?;
         Ok(Voided {
-            mode: mode(&asked, self.mode)?,
-            reference: text(&asked, "id")?.map(str::to_owned),
-            status: text(&asked, "refund_status")?
-                .unwrap_or("submitted")
-                .to_owned(),
+            mode: match &reply {
+                Some(reply) => mode(reply, self.mode)?,
+                None => self.mode,
+            },
+            // An accepted request that names no status has been submitted.
+            refund: refund.unwrap_or_else(|| Refund {
+                status: RefundStatus::Submitted,
+                reference: Some(shipment.to_owned()),
+            }),
         })
     }
 
@@ -474,33 +509,46 @@ impl EasyPost {
     /// Ask for a label's money back, or say how an earlier request for it stands
     /// (`refundUspsShipment`).
     pub async fn refund(&self, shipment_id: &str) -> Result<Refund, Error> {
-        if let Some(standing) = self.standing(shipment_id).await? {
+        let standing = self.standing(shipment_id).await;
+        if let Some(standing) = standing.map_err(|unclear| unclear.error)? {
             return Ok(standing);
         }
-        let (status, body) = self.ask(Method::POST, shipment_id, "/refund").await?;
-        if (200..=299).contains(&status) {
-            let body = body.ok_or(Error::Unreadable)?;
-            return refund(&body)?.ok_or(Error::Unreadable);
-        }
-        // A request that arrived twice may be refused although the first one stands.
-        if let Some(standing) = self.standing(shipment_id).await? {
-            return Ok(standing);
-        }
-        if status == 422 {
-            return Ok(Refund {
-                status: RefundStatus::Rejected,
-                reference: None,
-            });
-        }
-        Err(Error::Refused(status))
+        let asked = self.request_refund(shipment_id).await;
+        let (refund, _) = asked.map_err(|unclear| unclear.error)?;
+        refund.ok_or(Error::Unreadable)
     }
 
-    async fn standing(&self, shipment_id: &str) -> Result<Option<Refund>, Error> {
-        let (status, body) = self.ask(Method::GET, shipment_id, "").await?;
-        if !(200..=299).contains(&status) {
-            return Err(Error::Refused(status));
+    /// Asks for the money back (`requestRefund`). An error unless EasyPost accepted that or
+    /// clearly refused it. What it accepted comes with its reply, which need not say how the
+    /// refund stands.
+    async fn request_refund(
+        &self,
+        shipment_id: &str,
+    ) -> Result<(Option<Refund>, Option<Value>), Unclear> {
+        let (status, reply) = self.ask(Method::POST, shipment_id, "/refund").await?;
+        if (200..=299).contains(&status) {
+            return Ok((refund(status, reply.as_ref(), shipment_id)?, reply));
         }
-        refund(&body.ok_or(Error::Unreadable)?)
+        // A request that arrived twice may be refused although the first one stands.
+        let standing = self.standing(shipment_id).await?;
+        let rejected = || Refund {
+            status: RefundStatus::Rejected,
+            reference: None,
+        };
+        match standing.or_else(|| (status == 422).then(rejected)) {
+            Some(refund) => Ok((Some(refund), None)),
+            None => Err(Unclear::refused(status, reply.as_ref())),
+        }
+    }
+
+    /// How a label's refund stands, without asking for one (`readUspsShipmentRefund`). None when EasyPost has no
+    /// refund for it.
+    pub async fn standing(&self, shipment_id: &str) -> Result<Option<Refund>, Unclear> {
+        let (status, reply) = self.ask(Method::GET, shipment_id, "").await?;
+        if !(200..=299).contains(&status) {
+            return Err(Unclear::refused(status, reply.as_ref()));
+        }
+        refund(status, reply.as_ref(), shipment_id)
     }
 
     async fn ask(
@@ -699,7 +747,7 @@ fn sold(shipment: &Value, insurance: Option<&str>, asked: Mode) -> Result<Option
         tracking_url: tracking_url(shipment),
         amount_cents: whole_price(rate.get("rate"), text(shipment, "insurance")?),
         currency: own(text(rate, "currency")?),
-        refund: refund(shipment)?.map(|refund| refund.status),
+        refund: refund_status(shipment),
         insured: insurance.is_none_or(|asked| order::insured(asked, shipment)),
     }))
 }
@@ -747,19 +795,42 @@ fn cents(amount: &Value) -> Option<i64> {
         .then_some(cents as i64)
 }
 
-/// What a shipment says of its refund. None when none was asked for.
-fn refund(shipment: &Value) -> Result<Option<Refund>, Error> {
-    let status = match shipment.get("refund_status").and_then(Value::as_str) {
-        Some("submitted") => RefundStatus::Submitted,
-        Some("refunded") => RefundStatus::Refunded,
+/// What a shipment says of its refund (`shipmentRefund`). None when it says none or a word nobody knows.
+fn refund_status(shipment: &Value) -> Option<RefundStatus> {
+    match shipment.get("refund_status")?.as_str()? {
+        "submitted" => Some(RefundStatus::Submitted),
+        "refunded" => Some(RefundStatus::Refunded),
         // The carrier said no, or this label cannot be refunded at all.
-        Some("rejected" | "not_applicable") => RefundStatus::Rejected,
-        _ => return Ok(None),
+        "rejected" | "not_applicable" => Some(RefundStatus::Rejected),
+        _ => None,
+    }
+}
+
+/// How the refund stands by a successful reply about the shipment `asked`. None when none was
+/// asked for. A reply that cannot be read, is about something else or has an unknown word is an
+/// error: it does not say that there is none (`answeredRefund`).
+fn refund(status: u16, reply: Option<&Value>, asked: &str) -> Result<Option<Refund>, Unclear> {
+    let unread = || Unclear {
+        status: Some(status),
+        ..Error::Unreadable.into()
     };
-    Ok(Some(Refund {
-        status,
-        reference: Some(shipment_id(shipment)?.to_owned()),
-    }))
+    let is_about = |reply: &&Value| reply.get("id").and_then(Value::as_str) == Some(asked);
+    let reply = reply.filter(is_about).ok_or_else(unread)?;
+    match refund_status(reply) {
+        Some(status) => Ok(Some(Refund {
+            status,
+            reference: Some(asked.to_owned()),
+        })),
+        None if reply.get("refund_status").is_none_or(Value::is_null) => Ok(None),
+        None => Err(unread()),
+    }
+}
+
+/// Whether a code can be stored (`loggableCode`). Anything but one word could be text, which
+/// must not pass for a code.
+fn is_word(code: &str) -> bool {
+    let is_in_it = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.');
+    (1..=80).contains(&code.len()) && code.bytes().all(is_in_it)
 }
 
 static KEPT: OnceLock<EasyPost> = OnceLock::new();

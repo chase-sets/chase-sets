@@ -77,6 +77,7 @@ const TCGPLAYER_OPERATOR_CONNECTOR_REDIRECT_URI =
 import {
   createIdentityOperatorAuthority,
   createIdentityTermsAcceptanceResolver,
+  createIdentityAccountCreatedAtReader,
   createIdentityWalletFundingEligibilityResolver,
   createIdentityClosedAccountsReader,
   createIdentityUserAccountsReader,
@@ -136,7 +137,9 @@ import {
   listPaymentFraudSignals,
   preflightPaymentStart,
   type PaymentsServices,
+  createPaymentsPrepaidSpendWait,
   type PrepaidBalanceSwitch,
+  type PrepaidHoldingsReader,
   type PrepaidRefundAuthority,
   type WalletFundingEligibilityResolver,
 } from "@chase-sets/payments/server";
@@ -177,6 +180,8 @@ import {
   createSettlementChannelLabelFunding,
   createSettlementCheckoutBalanceCreditResolver,
   createSettlementPrepaidBalanceSwitch,
+  createSettlementPrepaidHoldingsReader,
+  type PrepaidSpendWaitPort,
   createSettlementPrepaidRefundAuthority,
   createMountedSettlementPayoutReviewHoldPort,
   createMountedWalletFundingRefundAttentionPort,
@@ -233,6 +238,7 @@ import {
   createUcpRestRoutes,
   type CreateUcpRoutesOptions,
 } from "@chase-sets/platform-runtime/ucp";
+import { createAgentAnswerMiddleware } from "@chase-sets/platform-runtime/agent-answers";
 import type { AgentGrantConsentDirectory, AgentGrantSpendPolicy } from "@chase-sets/platform-runtime/agent-guardrails";
 import type { AgentGrantActivityDirectory } from "@chase-sets/platform-runtime/mcp-audit-log";
 import {
@@ -421,8 +427,13 @@ export function createPlatformApiHost(
   const walletFundingEligibilityResolver: WalletFundingEligibilityResolver | undefined = identityPool
     ? createIdentityWalletFundingEligibilityResolver(identityPool)
     : undefined;
+  // Without both databases nobody can say when added money may be spent, and Settlement spends none of it.
+  const prepaidSpendWait: PrepaidSpendWaitPort | undefined =
+    paymentsPool && identityPool
+      ? createPaymentsPrepaidSpendWait(paymentsPool, createIdentityAccountCreatedAtReader(identityPool))
+      : undefined;
   const balanceCreditResolver = settlementPool
-    ? createSettlementCheckoutBalanceCreditResolver(settlementPool, termsAcceptanceResolver)
+    ? createSettlementCheckoutBalanceCreditResolver(settlementPool, termsAcceptanceResolver, prepaidSpendWait)
     : undefined;
   const checkoutProcessingFeePolicyResolver = commercialTermsPool
     ? createCheckoutProcessingFeePolicyResolver(commercialTermsPool)
@@ -635,7 +646,7 @@ export function createPlatformApiHost(
       ...(balanceCreditResolver ? { balanceCreditResolver } : {}),
       ...(settlementPool
         ? ({
-            channelLabelFunding: createSettlementChannelLabelFunding(settlementPool),
+            channelLabelFunding: createSettlementChannelLabelFunding(settlementPool, prepaidSpendWait),
             accountWallet: createSettlementAccountWalletReader(settlementPool),
           } satisfies Readonly<{ channelLabelFunding: ChannelLabelFunding; accountWallet: AccountWalletReader }>)
         : {}),
@@ -657,11 +668,14 @@ export function createPlatformApiHost(
         ? ({
             prepaidRefundAuthority: createSettlementPrepaidRefundAuthority(settlementPool),
             prepaidBalanceSwitch: createSettlementPrepaidBalanceSwitch(),
+            prepaidHoldings: createSettlementPrepaidHoldingsReader(settlementPool),
           } satisfies Readonly<{
             prepaidRefundAuthority: PrepaidRefundAuthority;
             prepaidBalanceSwitch: PrepaidBalanceSwitch;
+            prepaidHoldings: PrepaidHoldingsReader;
           }>)
         : {}),
+      ...(prepaidSpendWait ? { prepaidSpendWait } : {}),
       // Settlement's operator view of Prepaid Balance also shows the refunds that wait in Payments.
       ...(settlementPool && paymentsPool
         ? {
@@ -863,6 +877,7 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
 
   app.onError(errorHandler);
   app.use("*", createHonoObservabilityMiddleware(matchedRoutes));
+  app.use("*", createAgentAnswerMiddleware());
   app.use("/api/channels/staff/*", createReceiptLookupActorMiddleware(options.receiptLookupActor));
   const connectorChannels = runtime.services.channels;
   if (isChannelsServices(connectorChannels)) app.use("/api/channels/*", connectorAuditMiddleware(connectorChannels.db));

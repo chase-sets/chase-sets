@@ -3,7 +3,9 @@
 The opt-in `native-postgres` feature runs three of the worker's scheduled jobs:
 
 - `fulfillment.postage-label-void-reconciliation` follows the voids of channel order
-  labels. **It buys nothing.**
+  labels. **It buys nothing.** What it then does for shipments' labels is in
+  `../carrier-event-retry-runner`, which applies what a carrier tells us. So is its run,
+  `run_label_voids`.
 - `fulfillment.channel-label-purchase-reconciliation` finishes the purchases of channel
   order labels and return labels. **It buys nothing.**
 - `fulfillment.postage-operation-reconciliation` finishes the label purchases and voids
@@ -143,6 +145,13 @@ or an answer that cannot be read, the operation is `ambiguous`, because the labe
 been bought or voided all the same. A worker that dies in between leaves it `invoking`,
 with the same end.
 
+When the carrier turns a void down, the shipment is read once. A refund that stands there is
+the answer, and a 422 with none standing is a refusal. Anything else leaves the void
+`ambiguous`: another status, or an answer that cannot be read, is about another shipment or has
+a word for the refund that is not known here. Such a void keeps what is known of the answer
+(`failure` in `provider_result_json`), which is the status and EasyPost's code when that is one
+word, and never EasyPost's text. A later answer replaces it.
+
 A purchase that is closed because it bought nothing leaves its reason on the shipment for
 the seller, who can buy another label. The reason can be EasyPost's own words, so it is
 never logged.
@@ -153,7 +162,10 @@ later pass takes the shipment's operations until an operator restores the bindin
 
 It differs from the incumbent:
 
-- The carrier has 15 seconds to rate a label or to void one, and 30 to sell it. A label
+- Where no whole answer to a void came, `failure.error` is `carrier-unreachable`. The incumbent
+  has the name of its JavaScript error there. An answer that is cut off, is too large or names
+  an unknown mode is stored without its status.
+- The carrier has 15 seconds for each request, and 30 to sell a label. A label
   sold by a slower answer is found by a later look.
 - A pass takes at most 100 operations, and starts none after its first three seconds, or
   after ten for one that is `ambiguous`. What it did not reach is first at the next
@@ -221,13 +233,18 @@ a handover and handback. They are the worker's tests because only a deployable m
 EasyPost adapter.
 
 For the label voids and the label purchases the host binds Fulfillment, Settlement and the
-control plane. The Fulfillment role needs SELECT and UPDATE on
+control plane, and for the purchases also Payments and Identity, which say when money the
+seller added by card can be spent. The Fulfillment role needs SELECT and UPDATE on
 `fulfillment_postage_label_operations`. For the purchases it also needs INSERT there, and
 SELECT on `event_store_events` and
 `fulfillment_channel_fulfillment_record_tenant_resolutions`. The Settlement role needs:
 
 - SELECT, INSERT and UPDATE on `event_store_streams`
 - SELECT and INSERT on `event_store_events`, and USAGE on its position sequence
+
+The Payments role needs SELECT on `platform_policy_documents` and
+`payments_wallet_funding_creation_reservations`, and the Identity role SELECT on
+`event_store_events`.
 
 For shipments' operations it binds Fulfillment and the control plane. The Fulfillment
 role needs:

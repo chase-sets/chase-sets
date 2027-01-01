@@ -9,6 +9,7 @@ mod analytics;
 mod campaign;
 mod cohort;
 mod emails;
+pub mod first_policies;
 #[cfg(test)]
 mod incumbent_tests;
 mod joining;
@@ -22,7 +23,11 @@ mod standing;
 mod waitlist;
 mod waves;
 
+use chase_sets_policy_documents::governed::Governed;
 pub use routes::CONTEXT;
+
+/// What an operator sets at the policy console.
+pub static POLICIES: &[Governed] = &[waves::GOVERNED, emails::GOVERNED];
 
 /// The context, as events, databases and counters name it.
 const NAME: &str = "public-presence";

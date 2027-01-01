@@ -41,17 +41,18 @@ pub(crate) const LISTING: &str = "/api/marketplace/account/listings/{id}";
 const COVERAGE: &str = "/api/marketplace/account/listings/{id}/evidence-coverage";
 const FEES: &str = "/api/marketplace/account/listings/{id}/fee-history";
 const QUANTITY: &str = "/api/marketplace/account/listings/{id}/quantity-cap";
-const PUBLISH: &str = "/api/marketplace/account/listings/{id}/publish";
-const PRICE: &str = "/api/marketplace/account/listings/{id}/price";
+pub(crate) const PUBLISH: &str = "/api/marketplace/account/listings/{id}/publish";
+pub(crate) const PRICE: &str = "/api/marketplace/account/listings/{id}/price";
 const PURCHASE_LIMITS: &str = "/api/marketplace/account/listings/{id}/purchase-limits";
 const CERTIFICATION: &str = "/api/marketplace/account/listings/{id}/certification-number";
-const PAUSE_LISTING: &str = "/api/marketplace/account/listings/{id}/pause";
+pub(crate) const PAUSE_LISTING: &str = "/api/marketplace/account/listings/{id}/pause";
 const WITHDRAW_LISTING: &str = "/api/marketplace/account/listings/{id}/withdraw";
 const PHOTOS: &str = "/api/marketplace/account/listings/{id}/photos";
 const PHOTO_REPLACED: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}/replace";
 const PHOTO_JPEG: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}/jpeg";
 const PHOTO_ORDER: &str = "/api/marketplace/account/listings/{id}/photos/reorder";
 const PHOTO_SAID: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}/classify";
+const PHOTO_VIEWS: &str = "/api/marketplace/account/listings/{id}/photos/views";
 const PHOTO: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}";
 const PRICES: &str = "/api/marketplace/account/listings/prices/bulk";
 const BATCHED: &str = "/api/marketplace/account/listings/batch";
@@ -67,7 +68,7 @@ const RETURN: &str = "/api/marketplace/account/listing-availability/enable";
 const WINDOW: &str = "/api/marketplace/account/listing-availability/away-window";
 pub(crate) const SUBMITTED: &str = "/api/marketplace/account/offers/submitted";
 pub(crate) const SUBMITTED_ONE: &str = "/api/marketplace/account/offers/submitted/{id}";
-const OFFER_PRICE: &str = "/api/marketplace/account/offers/submitted/{id}/price";
+pub(crate) const OFFER_PRICE: &str = "/api/marketplace/account/offers/submitted/{id}/price";
 const PAUSE: &str = "/api/marketplace/account/offers/submitted/{id}/pause";
 const RESUME: &str = "/api/marketplace/account/offers/submitted/{id}/resume";
 const WITHDRAW_OFFER: &str = "/api/marketplace/account/offers/submitted/{id}/withdraw";
@@ -75,8 +76,8 @@ const BULK: &str = "/api/marketplace/account/offers/submitted/bulk";
 const OFFER: &str = "/api/marketplace/account/offers/public/{id}";
 pub(crate) const MATCHES: &str = "/api/marketplace/account/offers/matches";
 pub(crate) const MATCH: &str = "/api/marketplace/account/offers/matches/{id}";
-const DECLINE: &str = "/api/marketplace/account/offers/matches/{id}/decline";
-const ACCEPT: &str = "/api/marketplace/account/offers/matches/{id}/accept";
+pub(crate) const DECLINE: &str = "/api/marketplace/account/offers/matches/{id}/decline";
+pub(crate) const ACCEPT: &str = "/api/marketplace/account/offers/matches/{id}/accept";
 const ACCEPT_TERMS: &str = "/api/marketplace/account/offers/matches/{id}/terms-preview";
 const POLICIES: &str = "/api/marketplace/account/offer-policies";
 const POLICY: &str = "/api/marketplace/account/offer-policies/{id}";
@@ -101,18 +102,20 @@ const METRICS: &str = "/api/marketplace/account/seller-metrics";
 const CHIPS: &str = "/api/marketplace/accounts/{accountId}/behavioral-metrics-chips";
 pub(crate) const UNLISTED: &str = "/api/marketplace/account/unlisted-stock";
 pub(crate) const UNLISTED_ITEMS: &str = "/api/marketplace/account/unlisted-stock/items";
-const UNLISTED_PRICES: &str = "/api/marketplace/account/unlisted-stock/prices";
-const UNLISTED_CONFIRM: &str = "/api/marketplace/account/unlisted-stock/confirm";
+pub(crate) const UNLISTED_PRICES: &str = "/api/marketplace/account/unlisted-stock/prices";
+pub(crate) const UNLISTED_CONFIRM: &str = "/api/marketplace/account/unlisted-stock/confirm";
 const ATTEMPT: &str = "/api/marketplace/mutation-attempts/{attemptId}";
 const GATE: &str = "/api/marketplace/listing-gate-policy";
 const GATE_ONE: &str = "/api/marketplace/listing-gate-policy/{id}";
 
 pub(crate) const EVIDENCE: &str = "/api/marketplace/listing-evidence-policy";
-const DRAFTS: &str = "/api/marketplace/listing-evidence-policy/drafts";
-const ROLLBACK: &str = "/api/marketplace/listing-evidence-policy/documents/{id}/rollback-draft";
-const VALIDATE: &str = "/api/marketplace/listing-evidence-policy/drafts/{id}/validate";
-const REJECT: &str = "/api/marketplace/listing-evidence-policy/drafts/{id}/reject";
-const PUT_IN_FORCE: &str = "/api/marketplace/listing-evidence-policy/drafts/{id}/activate";
+pub(crate) const DRAFTS: &str = "/api/marketplace/listing-evidence-policy/drafts";
+pub(crate) const ROLLBACK: &str =
+    "/api/marketplace/listing-evidence-policy/documents/{id}/rollback-draft";
+pub(crate) const VALIDATE: &str = "/api/marketplace/listing-evidence-policy/drafts/{id}/validate";
+pub(crate) const REJECT: &str = "/api/marketplace/listing-evidence-policy/drafts/{id}/reject";
+pub(crate) const PUT_IN_FORCE: &str =
+    "/api/marketplace/listing-evidence-policy/drafts/{id}/activate";
 pub(crate) const SELECTORS: &str = "/api/marketplace/listing-evidence-policy/selectors";
 const ACTIVATE: &str = "/api/marketplace/policies/offer-payment-consent/activate";
 
@@ -414,6 +417,7 @@ pub static CONTEXT: Context = Context {
             seller_change(Method::POST, PHOTOS),
             seller_change(Method::POST, PHOTO_ORDER),
             seller_change(Method::POST, PHOTO_SAID),
+            seller_change(Method::POST, PHOTO_VIEWS),
             seller_change(Method::POST, PHOTO_REPLACED),
             seller_change(Method::DELETE, PHOTO),
             read(PHOTO_JPEG, Waits::All),
@@ -755,7 +759,7 @@ impl Routes {
             DRAFT | CLAIM => return self.draft(rule, call).await,
             PREVIEW => {
                 let account = call.signed_in()?.account_id.clone();
-                return previews::listing(&self.terms, &account, call.body).await;
+                return previews::listing(db, &self.terms, &account, call.body).await;
             }
             READINESS => {
                 let account = call.signed_in()?.account_id.clone();
@@ -1059,6 +1063,7 @@ fn photo_step(rule: &Rule) -> Option<listing_photo_changes::Step> {
     Some(match rule.path {
         PHOTO_ORDER => listing_photo_changes::Step::Reorder,
         PHOTO_SAID => listing_photo_changes::Step::Classify,
+        PHOTO_VIEWS => listing_photo_changes::Step::View,
         PHOTO => listing_photo_changes::Step::Remove,
         _ => return None,
     })
@@ -1236,7 +1241,7 @@ mod tests {
                 | DECLINE | ACCEPT | ACCEPT_TERMS | BULK | COMMAND | PAYMENT_COMMAND | PRICE
                 | PURCHASE_LIMITS | CERTIFICATION | PAUSE_LISTING | WITHDRAW_LISTING | QUANTITY
                 | PUBLISH | LISTINGS | PRICES | BATCHED | PREPARE | RETRY | PUT_IN_FORCE
-                | ATTEMPT | PHOTO_JPEG => {
+                | ATTEMPT | PHOTO_JPEG | PHOTO_VIEWS => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }

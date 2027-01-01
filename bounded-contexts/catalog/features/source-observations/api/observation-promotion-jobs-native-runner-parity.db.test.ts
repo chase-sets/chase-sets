@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { CatalogItemId, ReferenceRecordId } from "../../../ids";
+import type { ProductAssetSet } from "../../../support/runtime-support/product-assets";
 import { buildCatalogAliasCandidate, type CatalogAliasCandidate } from "../../alias-equivalence/domain/alias";
 import { catalogAliasStreamId } from "../../alias-equivalence/domain/domain";
 import { magicObservation } from "../tests/magic-provider-role-fixture";
@@ -111,6 +113,7 @@ it.skipIf(!config)(
         pictured,
         answer,
         tcgdex,
+        promo,
         withdraw,
         replace,
         restore,
@@ -808,7 +811,39 @@ it.skipIf(!config)(
               ["ms.yugipedia.com", "/placeholder/LOB-EN-box.png", "png"],
             ] as const)
               answer(host, name, { type: "image/" + format, body: await drawn(33, format, 734, 1024) });
-            await pictured("p-kinds", await submit(await fixtures(CARDS), false, picturing), { hashes: true });
+            const kinds = await fixtures(CARDS);
+            await pictured("p-kinds", await submit(kinds, false, picturing), { hashes: true });
+            // A source that was kept as it came is known by the file's own hash, also while the Item's row is behind.
+            const called = (label: string) => [...ids, ...kinds].find((id) => labels.get(id) === label)!;
+            const received = [called("ygojson-yugioh-sealed-product-reference-data"), called("lorcana drawn")];
+            const files = [
+              "https://ms.yugipedia.com//placeholder/LOB-EN-box.png",
+              "https://images.scrydex.com/drawn.png",
+            ].map((address) => answers.get(address)!.body!);
+            const setsOf = async (id: string) => {
+              const [row] = await all(
+                inc,
+                "SELECT payload FROM event_store_events WHERE stream_id=$1 AND event_type LIKE '%.product-asset-sets-set' ORDER BY stream_version DESC LIMIT 1",
+                [item(itemOf(id))],
+              );
+              return (row!.payload as unknown as { productAssetSets: readonly ProductAssetSet[] }).productAssetSets;
+            };
+            const given: (readonly ProductAssetSet[])[] = [];
+            for (const [at, id] of received.entries()) {
+              const sourceHash = createHash("sha256").update(files[at]!).digest("hex");
+              const [set] = await setsOf(id);
+              expect(set!.sourceHash).not.toBe(sourceHash);
+              given.push([{ ...set!, sourceHash }]);
+              await onItem(itemOf(id), { type: "SetCatalogItemProductAssetSets", productAssetSets: given[at]! });
+            }
+            await pictured("p-received", await reapply(received, NOW, picturing), {
+              hashes: true,
+              before: () =>
+                inc.query("UPDATE catalog_items SET product_asset_sets='[]' WHERE catalog_item_id=ANY($1)", [
+                  received.map(itemOf),
+                ]),
+            });
+            expect(await Promise.all(received.map(setsOf))).toEqual(given);
             // A plan that was begun keeps the picture it has.
             const planned = await pokemon(
               "obs_planned_picture",
@@ -1421,6 +1456,53 @@ it.skipIf(!config)(
             expect(after.map((now, at) => now > before[at]!)).toEqual([false, false, true]);
             await both("y-left-again", await submit(ids));
           },
+
+          async "z: pictures that TCGdex may not have"() {
+            const address = (name: string) => "https://assets.tcgdex.net/en/me/mep/" + name;
+            const arrives = async (name: string, tone: number) =>
+              answers.set(address(name) + "/high.webp", { ...webp, body: await drawn(tone, "webp") });
+            const ids: string[] = [];
+            for (const [at, [name, given]] of Object.entries<Answer>({
+              absent: { status: 404 },
+              page: { type: "text/html", body: Buffer.from("<p>") },
+              named: { status: 404 },
+              unavailable: { status: 503 },
+            }).entries())
+              ids.push(
+                await pokemon(
+                  "obs_promo_" + name,
+                  "55" + at,
+                  promo(name, "55" + at, given, name === "named" ? address(name) : undefined),
+                ),
+              );
+            const missing = await submit(ids, false, picturing);
+            await inc.query(`UPDATE ${UNITS} SET attempt_count=4 WHERE job_id=$1`, [missing]);
+            await pictured("z-missing", missing);
+            await arrives("absent", 87);
+            await pictured("z-arrived", await reapply(ids.slice(0, 2), NOW, picturing));
+
+            // A plan that was begun without the picture is finished without it, and the next refresh adds it.
+            const begun = await pokemon("obs_promo_begun", "560", promo("begun", "560", { status: 404 }));
+            await broken(begun, { commands: 0 });
+            // So is one over an Item that keeps the picture it has.
+            const shown: string[] = [];
+            for (const [at, name] of ["gone", "resumed"].entries()) {
+              const number = "56" + (at + 1);
+              const id = await pokemon(
+                "obs_promo_" + name,
+                number,
+                promo(name, number, { ...webp, body: await drawn(89 + at, "webp") }),
+              );
+              await promoted(id, picturing);
+              await revised(id, number, "Another", promo(name, number, { status: 404 }));
+              shown.push(id);
+            }
+            await broken(shown[1]!, { commands: 0 });
+            await arrives("begun", 91);
+            await arrives("resumed", 93);
+            await pictured("z-begun", await submit([begun, ...shown], false, picturing));
+            await pictured("z-begun-again", await reapply([begun, ...shown], NOW, picturing));
+          },
         };
         for (const [name, run] of Object.entries(cases)) {
           await run();
@@ -1514,7 +1596,7 @@ const RECEIPTS: readonly string[] = [
   "i-turns-says=obs_turn: promoted",
   "j-rejected-meanwhile=ran 1 1 1 0 | obs_theirs failed 1",
   "j-rejected=ran 0 0 0 0 | processed 1",
-  "j-rejected-says=obs_theirs: failed promotion-target-source-changed",
+  "j-rejected-says=obs_theirs: failed This item changed while it was being promoted. Promote it again.",
   "j-recovered=ran 1 1 1 0 | processed 1",
   "j-recovered-says=obs_recovered: promoted",
   "j-hindered-meanwhile=ran 1 0 0 1 | obs_hindered queued 1",
@@ -1523,7 +1605,7 @@ const RECEIPTS: readonly string[] = [
   "k-reserved=ran 3 3 3 0 | processed 3",
   "k-reserved-says=obs_committed: promoted; obs_open: promoted; obs_unreserved: promoted",
   "k-unsettled=ran 1 0 0 1 | obs_unsettled queued 1",
-  "k-unsettled-incumbent=processed 1 | obs_unsettled failed 1 | obs_unsettled: failed Owner predicate write pending original terminal settlement.",
+  "k-unsettled-incumbent=processed 1 | obs_unsettled failed 1 | obs_unsettled: failed This item changed while it was being promoted. Promote it again.",
   "k-settled-since=ran 1 1 1 0 | obs_unsettled: promoted",
   "m-bound=ran 1 1 1 0 | processed 1",
   "m-bound-says=obs_bound: promoted",
@@ -1561,6 +1643,9 @@ const RECEIPTS: readonly string[] = [
   "p-kinds=ran 9 9 9 0 | processed 9",
   "p-kinds-says=lorcanajson-card-reference: promoted; scrydex-lorcana-card-print: promoted; scrydex-one-piece-card-print: promoted; scrydex-one-piece-sealed-product: promoted; scryfall-card-print: failed asset-processing-failed not-found; tcgplayer-lorcana-sealed-product: promoted; tcgplayer-mtg-sealed-product: promoted; tcgplayer-pokemon-sealed-product: promoted; ygojson-yugioh-sealed-product-reference-data: promoted",
   "p-kinds-kept=4 asked, 21 kept",
+  "p-received=ran 2 2 2 0 | processed 2",
+  "p-received-says=lorcana drawn: reapplied; ygojson-yugioh-sealed-product-reference-data: reapplied",
+  "p-received-kept=2 asked, 0 kept",
   "p-planned=ran 1 1 1 0 | processed 1",
   "p-planned-says=obs_planned_picture: promoted",
   "p-planned-kept=1 asked, 0 kept",
@@ -1670,7 +1755,7 @@ const RECEIPTS: readonly string[] = [
   "t-halted-says=obs_re_halted: reapplied; obs_re_waiting: reapplied",
   "t-rejected-meanwhile=ran 1 1 1 0",
   "t-rejected=ran 0 0 0 0 | processed 1",
-  "t-rejected-says=obs_re_theirs: failed promotion-target-source-changed",
+  "t-rejected-says=obs_re_theirs: failed This item changed while it was being promoted. Promote it again.",
   "u-pictures=ran 4 4 4 0 | processed 4",
   "u-pictures-says=obs_re_picture_away: reapplied; obs_re_picture_kept: reapplied; obs_re_picture_lost: failed TCGdex asset request failed with 404 for https://assets.tcgdex.net/en/re-lost/high.webp.; obs_re_picture_redrawn: reapplied",
   "u-pictures-kept=4 asked, 7 kept",
@@ -1732,4 +1817,16 @@ const RECEIPTS: readonly string[] = [
   "y-left-says=obs_left_changed: promoted; obs_left_dated: promoted; obs_left_known: promoted",
   "y-left-again=ran 3 3 3 0 | processed 3",
   "y-left-again-says=obs_left_changed: promoted; obs_left_dated: promoted; obs_left_known: promoted",
+  "z-missing=ran 4 4 4 0 | processed 4",
+  "z-missing-says=obs_promo_absent: promoted; obs_promo_named: failed asset-processing-failed TCGdex asset request failed with 404 for https://assets.tcgdex.net/en/me/mep/named/high.webp.; obs_promo_page: promoted; obs_promo_unavailable: failed asset-processing-failed TCGdex asset request failed with 503 for https://assets.tcgdex.net/en/me/mep/unavailable/high.webp.",
+  "z-missing-kept=4 asked, 0 kept",
+  "z-arrived=ran 2 2 2 0 | processed 2",
+  "z-arrived-says=obs_promo_absent: reapplied; obs_promo_page: reapplied",
+  "z-arrived-kept=2 asked, 7 kept",
+  "z-begun=ran 3 3 3 0 | processed 3",
+  "z-begun-says=obs_promo_begun: promoted; obs_promo_gone: promoted; obs_promo_resumed: promoted",
+  "z-begun-kept=3 asked, 14 kept",
+  "z-begun-again=ran 3 3 3 0 | processed 3",
+  "z-begun-again-says=obs_promo_begun: reapplied; obs_promo_gone: reapplied; obs_promo_resumed: reapplied",
+  "z-begun-again-kept=3 asked, 0 kept",
 ];

@@ -67,8 +67,11 @@ describe("bounded context runtime schema", () => {
           expect(await result).toBeUndefined();
           expect(pool.connect).toHaveBeenCalledTimes(2);
           expect(clients[0].release).toHaveBeenCalledWith(error);
-          expect(clients[1].release).toHaveBeenCalledWith(advisoryLockMode === "acquire" ? true : undefined);
+          expect(clients[1].release).toHaveBeenCalledWith(true);
           for (const client of clients.slice(0, 2)) {
+            expect(
+              client.query.mock.calls.filter(([sql]) => sql.includes("chase_sets_schema_bootstrap_work")),
+            ).toHaveLength(advisoryLockMode === "acquire" ? 0 : 1);
             expect(client.query).toHaveBeenCalledWith("RESET lock_timeout");
             expect(client.query.mock.calls.filter(([sql]) => sql.includes("pg_try_advisory_lock"))).toHaveLength(
               advisoryLockMode === "acquire" ? 1 : 0,
@@ -368,13 +371,17 @@ describe("bounded context runtime schema", () => {
     expect(queryLog.filter((entry) => entry.sql.includes("UPDATE event_store_events")).length).toBe(1);
     expect(
       queryLog.filter((entry) => entry.sql.includes("CREATE INDEX CONCURRENTLY IF NOT EXISTS event_store_events_")),
-    ).toHaveLength(6);
+    ).toHaveLength(2);
     expect(
       queryLog.map((entry) => entry.sql).filter((sql) => sql.startsWith("DROP INDEX CONCURRENTLY IF EXISTS")),
     ).toEqual([
       "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_stream_idx;",
       "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_global_idx;",
       "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_type_idx;",
+      "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_tenant_global_idx;",
+      "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_tenant_type_global_idx;",
+      "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_context_category_type_global_idx;",
+      "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_context_category_global_idx;",
     ]);
     for (const table of [
       "event_store_events",
@@ -416,6 +423,7 @@ describe("bounded context runtime schema", () => {
         "20261228_event_store_table_upgrades",
         "20261228_event_store_redundant_indexes",
         "20261230_end_abandoned_statements",
+        "20270101_event_store_unneeded_indexes",
         "20260703_example_pages_concurrent_indexes",
       ]),
     );

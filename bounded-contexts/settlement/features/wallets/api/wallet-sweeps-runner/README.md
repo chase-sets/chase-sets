@@ -31,7 +31,11 @@ Whether a payment still waits is read from `settlement_payment_sources`, which
 the payment source group writes. A hold with no payment there ends at its expiry,
 so while that table is empty after a crash the holds of waiting payments do too.
 
-A released hold gives each lot of money the buyer added by card back what it set
+A sale with pending refunds against it is released as a whole: the first of its credits that
+is due brings the others of the order and then those refunds, in one append, and the others'
+own rows then change nothing.
+
+A released hold gives each lot of money the buyer added back what it set
 aside. A lost card dispute that waited only for that hold is taken back in the same
 append, as the fulfillment source runner's README says.
 

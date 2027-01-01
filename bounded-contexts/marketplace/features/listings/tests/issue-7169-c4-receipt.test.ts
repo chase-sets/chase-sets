@@ -482,7 +482,7 @@ describe("issue-7169-c4-draft-receipt transaction", () => {
     });
     await expect(measure.consumer.accept(draftMessage(), draftContext)).rejects.toMatchObject({
       code: "inventory-draft-unavailable",
-      diagnostic: "listing-rejected",
+      diagnostic: "shipping-measure-pending",
     });
     expect(measure.queries.filter((sql) => sql === "ROLLBACK")).toHaveLength(1);
     expect(measure.events()).toHaveLength(0);

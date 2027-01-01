@@ -410,6 +410,20 @@ it.skipIf(!config)(
         await everywhere("UPDATE platform_policy_documents SET effective_until=NULL");
       }
 
+      // The policy ends while the answer is on its way: it still held by the database's clock, which is an hour
+      // behind here, and no longer does when the answer is there. The address is not used, and the email waits.
+      await queue("ending");
+      await everywhere(
+        "CREATE FUNCTION clock_timestamp() RETURNS timestamptz LANGUAGE sql AS $$ SELECT pg_catalog.clock_timestamp() - interval '1 hour' $$",
+      );
+      await everywhere("UPDATE platform_policy_documents SET effective_until=now() - interval '30 minutes'");
+      const ending = await both();
+      expect(ending).toMatchObject({ ran: "ran 0 0 0", asked: [] });
+      expect(ending.rows).toEqual(["ending sending 1 - - claimed"]);
+      await everywhere("DROP FUNCTION clock_timestamp()");
+      await everywhere("UPDATE platform_policy_documents SET effective_until=NULL");
+      await everywhere("DELETE FROM notification_outbox");
+
       // The link that stops them works on a delivery queued for another public origin, and ends it.
       await queue("moved", { link: `https://old.example.test/unsubscribe?key=${keyOf("moved")}` });
       for (const db of presences)

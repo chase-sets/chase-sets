@@ -17,6 +17,7 @@ pub const ADD: &str = "WITH instant AS (SELECT clock_timestamp() AS t)
                    (id, token_hash, creator_user_id, creator_membership_id, created_at, last_used_at, idle_expires_at)
                  SELECT $1::uuid, $2, $3, $4, t, t, t + interval '30 days' FROM instant RETURNING idle_expires_at";
 /// As are the ids here.
+pub const UNENDED: &str = "SELECT id::text FROM catalog_operator_session_grants WHERE token_hash = $1 AND revoked_at IS NULL";
 pub const FIND: &str = "SELECT id::text FROM catalog_operator_session_grants WHERE token_hash = $1 AND revoked_at IS NULL AND clock_timestamp() < idle_expires_at";
 pub const END_ONE: &str = "UPDATE catalog_operator_session_grants SET revoked_at = clock_timestamp(), revoke_reason = 'unpair'
                WHERE id = $1::uuid AND token_hash = $2 AND revoked_at IS NULL AND clock_timestamp() < idle_expires_at RETURNING id";
@@ -24,7 +25,7 @@ pub const END_ONE: &str = "UPDATE catalog_operator_session_grants SET revoked_at
 const LENGTH: usize = 43;
 
 /// The SHA-256 of a grant.
-pub struct Hash([u8; 32]);
+pub struct Hash(pub [u8; 32]);
 
 impl Hash {
     fn of(grant: &str) -> Self {
@@ -43,7 +44,7 @@ pub fn sent(call: &Call) -> Option<Hash> {
     is_grant.then(|| Hash::of(grant))
 }
 
-async fn first(
+pub async fn first(
     turn: &mut Session,
     sql: &str,
     params: &[Param<'_>],
@@ -113,6 +114,19 @@ pub async fn make(
     let added = first(turn, ADD, &params).await?;
     let ends = added.ok_or_else(|| lost(DbError::Column))?;
     Ok(json!({ "grant": grant, "idleExpiresAt": ends["idle_expires_at"] }))
+}
+
+/// `requireUnendedGrant`: refuses a grant that nobody has or that was ended, without the lock. One past its
+/// idle time passes: whoever has the lock may be renewing it, so only [`FIND`] says that it ran out.
+pub async fn unended(catalog: &Pool, own: &Hash) -> Result<(), Refused> {
+    let mut session = catalog.session().await.map_err(lost)?;
+    let found = session
+        .query(UNENDED, &[(&own.0.as_slice(), Type::BYTEA)])
+        .await;
+    match found.map_err(lost)?.is_empty() {
+        true => Err(Refused::no_grant()),
+        false => Ok(()),
+    }
 }
 
 /// Ends the grant the extension calls with.

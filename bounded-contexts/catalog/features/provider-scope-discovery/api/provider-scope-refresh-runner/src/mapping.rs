@@ -7,7 +7,13 @@ use serde_json::{Value, json};
 const PROPOSED: &str = "catalog.provider-scope-mapping.proposed";
 const POLICY: &str = "provider-scope-mapping-v1";
 /// `SCHEDULED_ACTOR`.
-const ACTOR: &str = "system:scheduled-provider-scope-refresh";
+pub const ACTOR: &str = "system:scheduled-provider-scope-refresh";
+/// What of a proposal only names the observation it was made from.
+const OF_THE_OBSERVATION: [(&str, &str); 3] = [
+    ("provenance", "sourceId"),
+    ("provenance", "mappingFingerprint"),
+    ("evidence", "observationHash"),
+];
 
 /// How a proposal is to be read: `reviewStatus` and `confidence` together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +101,7 @@ impl Candidate {
         let same = |name: &str, value: &Value| {
             proposal
                 .get(name)
-                .is_some_and(|stored| js::identity(stored) == js::identity(value))
+                .is_some_and(|stored| words(name, stored) == words(name, value))
         };
         proposal["mappingId"] == self.mapping_id.as_str()
             && proposal["confidence"] == self.standing.confidence()
@@ -106,6 +112,17 @@ impl Candidate {
             && same("provenance", &self.provenance)
             && same("evidence", &self.evidence)
     }
+}
+
+/// What a field of a proposal says, whichever observation it was made from.
+fn words(field: &str, value: &Value) -> String {
+    let mut value = value.clone();
+    for (_, name) in OF_THE_OBSERVATION.iter().filter(|(of, _)| *of == field) {
+        if let Some(members) = value.as_object_mut() {
+            members.remove(*name);
+        }
+    }
+    js::identity(&value)
 }
 
 /// `computeProviderScopeMappingId`.
@@ -144,7 +161,7 @@ impl Mapping {
 
     /// `ProposeProviderScopeMapping`. None where the mapping has been reviewed, which
     /// no refresh undoes, or was proposed in the same words already.
-    pub fn propose(&self, candidate: &Candidate) -> Option<Event> {
+    pub fn propose(&self, candidate: &Candidate, actor: &str) -> Option<Event> {
         match self {
             Self::Reviewed => return None,
             Self::Proposed(proposal) if candidate.stands_in(proposal) => return None,
@@ -162,7 +179,7 @@ impl Mapping {
             "evidence": candidate.evidence,
             "disposition": null,
             "dispositionReason": null,
-            "actor": ACTOR,
+            "actor": actor,
             "policyVersion": POLICY,
         });
         Some((PROPOSED, payload))

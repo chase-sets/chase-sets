@@ -2,17 +2,17 @@
 //! promoted one up to date: `promoteObservationIds` and `reapplyObservationIds` of
 //! `source-observation-promotion-reapply-runtime.ts`.
 use super::{
-    Failed, Fault, Session, Step, Store, Told, carried_out, held, material, provided, reserved,
-    stored,
+    Failed, Fault, Session, Step, Store, Told, held, provided, reserved, rests_on, stored,
 };
 use crate::{
     Event, Unread, observation as records,
     promotion::{
         Refusal, aliases,
         author::Author,
+        binding::Execution,
         discovery::Evidence,
         duplicate::{Card, Verdict},
-        item::{ASSETS_SET, Written},
+        item::{ASSETS_SET, Item, Written},
         keys, list,
         mapping::{Mapping, reference_field},
         operator,
@@ -35,6 +35,9 @@ use target::Authority;
 mod retained;
 mod target;
 
+/// How one ends whose Item, or the set of it, somebody changed while its plan was made.
+const CHANGED_MEANWHILE: &str = "This item changed while it was being promoted. Promote it again.";
+
 /// What the promotion of an observation asks of the projected rows.
 #[expect(async_fn_in_trait, reason = "one task runs a promotion")]
 pub trait Rows: aliases::Rows {
@@ -43,9 +46,6 @@ pub trait Rows: aliases::Rows {
 
     /// The mapping contract that is stored with a version of a profile.
     async fn contract(&mut self, of: &Version) -> Result<Value, Self::Error>;
-
-    /// The pictures an Item has.
-    async fn pictures(&mut self, item: &str) -> Result<Vec<Value>, Self::Error>;
 }
 
 /// An observation as its row has it, which may be behind its stream.
@@ -362,7 +362,8 @@ async fn referred<S: Store>(store: &mut S, mut placed: Placed) -> Result<Step<Re
         Err(Pause::Wrote) => return Ok(Step::Next(Box::new(Rest::Placed(placed)))),
         Err(Pause::Busy) => return Ok(Step::Busy),
     };
-    let (_, versions) = material(store, &placed.author, "").await?;
+    let versions = rests_on(store, &placed.author, "", &resolved.target).await?;
+    let versions = versions.ok_or(Refusal::from(CHANGED_MEANWHILE))?;
     for (stream, version) in versions {
         placed.session.guard(&stream, version)?;
     }
@@ -376,7 +377,8 @@ async fn referred<S: Store>(store: &mut S, mut placed: Placed) -> Result<Step<Re
         unpictured(told.words.strip_prefix(&prefix).unwrap_or(&told.words))
     })?;
     if let Some(Order::Fetch { held, .. }) = &mut order {
-        *held = store.pictures(target).await?;
+        let begun = bound_pictures(&placed.session.evidence, target, placed.mode);
+        held.extend(begun.into_iter().cloned());
     }
     let rest = Box::new(Rest::Referred(placed, resolved));
     Ok(match order {
@@ -398,6 +400,8 @@ enum Got {
     Made(Value),
     /// Its record names none.
     Missing,
+    /// It names none, and there is none at the address that Catalog worked out: `missing`.
+    Absent,
     /// It names one that Catalog does not ask for: `refused`.
     Refused,
     /// None was asked for, because an operator chose what the Item shows.
@@ -419,14 +423,17 @@ fn planned_picture<'a>(
     let is_its = |set: &Value| match got {
         Got::Made(made) => set["sourceHash"] == made["sourceHash"],
         Got::Missing | Got::Kept => false,
-        Got::Refused => set["sourcePolicy"]["sourceProviderKey"] == *provider,
+        Got::Refused | Got::Absent => set["sourcePolicy"]["sourceProviderKey"] == *provider,
     };
-    if let Some(set) = bound_picture(evidence, &session.target, mode, is_its) {
+    let begun = bound_pictures(evidence, &session.target, mode);
+    if let Some(set) = begun.into_iter().find(|set| is_its(set)) {
         return Ok(Picture::Stored(set));
     }
     match got {
         Got::Made(made) => return Ok(Picture::Stored(made)),
         Got::Missing => return Ok(Picture::Named),
+        // The Item keeps what it shows, and a new one never shows an address without a picture.
+        Got::Absent => return Ok(Picture::Kept),
         Got::Refused | Got::Kept => {}
     }
     let item = held(session)?;
@@ -455,28 +462,78 @@ fn planned_picture<'a>(
     })
 }
 
-/// `boundPicture`: the picture of a plan that was begun. A later release can call the sizes of the
+/// `boundPicture`: the pictures of plans that were begun. A later release can call the sizes of the
 /// same source something else.
-fn bound_picture<'a>(
+fn bound_pictures<'a>(evidence: &'a Evidence, item: &str, mode: Mode) -> Vec<&'a Value> {
+    let events = resumable(evidence, item, mode).flat_map(Execution::expected);
+    let sets = events.filter(|event| event.kind == ASSETS_SET);
+    sets.flat_map(|event| list(&event.payload, "productAssetSets"))
+        .collect()
+}
+
+/// `resumableExecutions`: the bound plans that a promotion may still have to finish. A create is
+/// always a first promotion or its retry. A refresh whose events the Item already holds is finished.
+fn resumable<'a>(
     evidence: &'a Evidence,
     item: &str,
     mode: Mode,
-    is_its: impl Fn(&Value) -> bool,
-) -> Option<&'a Value> {
+) -> impl Iterator<Item = &'a Execution> {
     let version = evidence.item_history(item).len();
     let bindings = evidence.bindings.values().flatten();
-    for execution in bindings.filter_map(|bound| bound.execution.as_ref()) {
-        let events: Vec<&Written> = execution.expected().collect();
-        if mode == Mode::Refresh && version >= execution.baseline + events.len() {
-            continue;
-        }
-        let sets = events.into_iter().filter(|event| event.kind == ASSETS_SET);
-        let mut sets = sets.flat_map(|event| list(&event.payload, "productAssetSets"));
-        if let Some(set) = sets.find(|set| is_its(set)) {
-            return Some(set);
+    let executions = bindings.filter_map(|bound| bound.execution.as_ref());
+    executions.filter(move |execution| {
+        mode != Mode::Refresh || version < execution.baseline + execution.expected().count()
+    })
+}
+
+async fn planned<S: Store>(
+    store: &mut S,
+    wanted: single::Wanted<'_>,
+    now: &Item,
+    as_draft: bool,
+) -> Result<single::Planned, Failed<S>> {
+    let draft = wanted.draft()?;
+    let identity = store.identity(&draft.named(now)?).await?;
+    Ok(draft.planned(now, &identity, as_draft)?)
+}
+
+/// `planAsBound`: the plan for this picture, or the unfinished one without a picture when that is what
+/// was bound. TCGdex may have added the file since. Only that plan can go on, and the next refresh adds
+/// the picture.
+async fn planned_as_bound<S: Store>(
+    store: &mut S,
+    session: &Session,
+    wanted: single::Wanted<'_>,
+    as_draft: bool,
+) -> Result<single::Planned, Failed<S>> {
+    let now = held(session)?;
+    let plan = planned(store, wanted, now, as_draft).await;
+    let bound = resumable(&session.evidence, &session.target, wanted.mode);
+    let bound: HashSet<&str> = bound.map(|of| of.fingerprint.as_str()).collect();
+    let is_bound = |plan: &single::Planned| bound.contains(plan.fingerprint.as_str());
+    if !matches!(wanted.picture, Picture::Stored(_))
+        || bound.is_empty()
+        || plan.as_ref().is_ok_and(is_bound)
+    {
+        return plan;
+    }
+    // What the store itself fails with ends the step.
+    let plan = match plan {
+        Ok(plan) => Ok(plan),
+        Err(fault) => Err(fault.refused()?),
+    };
+    let wanted = single::Wanted {
+        picture: Picture::Kept,
+        ..wanted
+    };
+    match planned(store, wanted, now, as_draft).await {
+        Ok(without) if is_bound(&without) => Ok(without),
+        Ok(_) => Ok(plan?),
+        Err(fault) => {
+            fault.refused()?;
+            Ok(plan?)
         }
     }
-    None
 }
 
 /// The plan, what it does to the Item, the other names of both, and the word of the observation
@@ -497,12 +554,13 @@ async fn finished<S: Store>(
         mode,
     } = placed;
     let Author { revision, version } = &author;
-    let got = match made
-        .transpose()
-        .map_err(|unmade| unpictured(&unmade.words))?
-    {
-        Some(Some(set)) => Got::Made(set),
-        Some(None) => Got::Refused,
+    let got = match made {
+        Some(Ok(Some(set))) => Got::Made(set),
+        Some(Ok(None)) => Got::Refused,
+        Some(Err(unmade)) if unmade.is_missing() && pictures::is_worked_out(revision) => {
+            Got::Absent
+        }
+        Some(Err(unmade)) => return Err(unpictured(&unmade.words).into()),
         None if keeps_picture => Got::Kept,
         None if pictures::names_only_unknown(&revision.provider, revision.facts()) => {
             let provider = Some(revision.provider.as_str());
@@ -523,11 +581,8 @@ async fn finished<S: Store>(
         reference: &resolved.target,
         picture,
     };
-    let draft = wanted.draft()?;
-    let now = held(&session)?;
-    let identity = store.identity(&draft.named(now)?).await?;
     let as_draft = *unit.task == Task::Promote { as_draft: true };
-    let plan = draft.planned(now, &identity, as_draft)?;
+    let plan = planned_as_bound(store, &session, wanted, as_draft).await?;
     if plan.contents().is_some() {
         let words =
             "Product Contents services are required to promote reviewed Product Contents evidence.";
@@ -535,17 +590,17 @@ async fn finished<S: Store>(
     }
     let item = session.target.clone();
     reserved(store, &item, &plan.commands).await?;
-    let history = store.stream(&session.item_stream()).await?;
     let asked = session::Plan {
         item: &item,
         mode: mode.name(),
         commands: &plan.commands,
         fingerprint: &plan.fingerprint,
     };
-    let (completed, writes) = session.prepare(asked, &history)?;
+    let writes = session.apply(asked, None)?;
     authority.check(store, revision).await?;
-    let left = &plan.commands[completed..];
-    carried_out(store, &mut session, writes, history, left).await?;
+    if !stored(store, &writes).await? {
+        return Err(Refusal::from(CHANGED_MEANWHILE).into());
+    }
     aliases::promote(store, &revision.id, &item, &resolved.by_type).await?;
     let became = ("catalogItemId", item.as_str());
     say(store, unit.task, &author, became, &plan.fingerprint).await?;
@@ -651,10 +706,7 @@ async fn say<S: Store>(
     let write = Write {
         stream,
         expected: history.len(),
-        events: vec![Written {
-            kind: kind.into(),
-            payload,
-        }],
+        events: vec![Written::new(kind, payload)],
     };
     super::must::<S>(stored(store, &[write]).await?)
 }

@@ -99,7 +99,7 @@ impl<T: Transaction> Pass<'_, T> {
         let ids: IndexSet<_> = i.category_ids.iter().map(String::as_str).collect();
         let unique = json!(ids.iter().collect::<Vec<_>>());
         if i.category_ids.len() != ids.len() {
-            self.query(
+            self.send(
                 sql::REPAIR,
                 &[json!(id), json!(unique.to_string()), json!(i.updated_at)],
             )?;
@@ -128,14 +128,14 @@ impl<T: Transaction> Pass<'_, T> {
         // Before the row is written, so a market refresh still in flight either
         // commits first or finds this committed row.
         if target.market.is_some() {
-            self.query(sql::MARKET_LOCK, &[json!(id)])?;
+            self.send(sql::MARKET_LOCK, &[json!(id)])?;
         }
         if self.query(target.upsert, &document_binds(&d))?.count > 0 {
-            self.query(target.terms, &[json!(id), json!(d.identity_terms)])?;
+            self.send(target.terms, &[json!(id), json!(d.identity_terms)])?;
             // As the incumbent does after a live upsert; the rebuild computes
             // every shadow row's signals itself.
             if let Some(market) = target.market {
-                self.query(market, &[json!(id)])?;
+                self.send(market, &[json!(id)])?;
             }
         }
         Ok(())
@@ -159,13 +159,13 @@ impl<T: Transaction> Pass<'_, T> {
         let item = self.item(id)?;
         match &item {
             None => {
-                self.query(target.missing, &[json!(id)])?;
-                self.query(target.missing_terms, &[json!(id)])?;
+                self.send(target.missing, &[json!(id)])?;
+                self.send(target.missing_terms, &[json!(id)])?;
             }
             Some(i) if i.status == "archived" => {
                 let binds = [json!(id), json!(i.updated_at)];
-                self.query(target.archived, &binds)?;
-                self.query(target.archived_terms, &binds)?;
+                self.send(target.archived, &binds)?;
+                self.send(target.archived_terms, &binds)?;
             }
             Some(i) => self.upsert(i, target)?,
         }

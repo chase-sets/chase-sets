@@ -378,7 +378,7 @@ async function toObservations(input: {
   const connector = requireTcgdexConnector(input.profile);
   const releaseYear = releaseYearFromDate(input.set.releaseDate);
   const sourcePayload = toJsonValue(sanitizeTcgdexCardPayload(input.card));
-  const card = correctTcgdexCard(input.card, input.set.id);
+  const card = correctTcgdexCard(input.card, input.set.id, input.languageCode, input.set.cardCount?.official);
   const imageBaseUrl = tcgdexCardPicture(input.card, input.set.id, input.languageCode);
   const sourceImageUrls = imageBaseUrl ? [`${imageBaseUrl}/${connector.highQualityAssetVariant}`] : [];
   const variants = normalizeVariants(card.variants);
@@ -418,7 +418,7 @@ async function toObservations(input: {
         tcg: "pokemon",
         productLineName: "Pokemon",
         setName: input.set.name,
-        printedProductName: input.card.name,
+        printedProductName: card.name,
         collectorNumber: String(input.card.localId),
         languageCode: input.languageCode,
         productForm: "single",
@@ -435,7 +435,7 @@ async function toObservations(input: {
             kind: "pokemon-card",
             tcg: "pokemon",
             languageCode: input.languageCode,
-            name: input.card.name,
+            name: card.name,
             cardNumber: String(input.card.localId),
             setId: input.set.id,
             setName: input.set.name,
@@ -486,7 +486,9 @@ export async function normalizeTcgdexImageAsset(input: {
   const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() || "image/webp";
 
   if (contentType !== "image/webp") {
-    throw new Error(`TCGdex high quality asset must be image/webp for ${assetUrl}.`);
+    throw new Error(`TCGdex high quality asset must be image/webp for ${assetUrl}.`, {
+      cause: new BoundedHttpObjectError("response-invalid", response.status),
+    });
   }
 
   return normalizeProductAssetSet({
@@ -504,7 +506,7 @@ export async function normalizeTcgdexImageAsset(input: {
 
 const PICTURE_TIMEOUT_MS = 15_000;
 
-/** The cause of a failure says whether TCGdex has no picture there or could not answer just now. */
+/** The cause of a failure says whether TCGdex has no picture there, sent something else or could not answer just now. */
 async function fetchTcgdexPicture(url: string, fetcher: typeof globalThis.fetch) {
   // One limit for the whole picture, its redirects and its body included.
   const signal = AbortSignal.timeout(PICTURE_TIMEOUT_MS);
@@ -520,10 +522,10 @@ async function fetchTcgdexPicture(url: string, fetcher: typeof globalThis.fetch)
     await response.body?.cancel();
     const passes = status >= 500 || status === 408 || status === 429;
     throw new Error(`TCGdex asset request failed with ${status} for ${url}.`, {
-      cause:
-        status === 404 || passes
-          ? new BoundedHttpObjectError(passes ? "transport-failed" : "not-found", status)
-          : undefined,
+      cause: new BoundedHttpObjectError(
+        passes ? "transport-failed" : status === 404 ? "not-found" : "response-invalid",
+        status,
+      ),
     });
   } catch (error) {
     // Fetch reports a refused or dropped connection as a TypeError, and the limit as the signal's own error.

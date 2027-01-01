@@ -1,7 +1,7 @@
 //! What TCGdex is asked for, and the records its cards become: `providers/tcgdex-client.ts` and
 //! `providers/tcgdex/adapter.ts`.
 use crate::{json::ordered, mapping::plain, scryfall::encoded};
-use chase_sets_catalog_bulk_review_jobs_runner::promotion::text;
+use chase_sets_catalog_bulk_review_jobs_runner::promotion::{pictures, text};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
 use std::{cmp::Ordering, collections::BTreeMap};
@@ -155,7 +155,13 @@ impl Plan {
         let of = |path: &[&str]| at(&set.about, path).cloned();
         let set_id = text(&set.about, "id").unwrap_or_default();
         let id = text(sent, "id")?;
-        let card = variants::corrected(sent, set_id)?;
+        let count = at(&set.about, &["cardCount", "official"]).and_then(Value::as_f64);
+        let place = variants::Place {
+            set: set_id,
+            language: &self.language,
+            printed: count,
+        };
+        let card = variants::corrected(sent, place)?;
         let printed = variants::printed(profile, &card);
         let references = references::by_variant(profile, &card, &printed, &self.language);
 
@@ -167,7 +173,7 @@ impl Plan {
             None => None,
         };
         let picture = named.or_else(|| {
-            let folder = variants::gallery(set_id)?;
+            let folder = pictures::folder_of_set(set_id)?;
             let language = &self.language;
             Some(format!(
                 "https://assets.tcgdex.net/{language}/{folder}/{number}"
@@ -192,7 +198,7 @@ impl Plan {
             "tcg": "pokemon",
             "productLineName": "Pokemon",
             "setName": of(&["name"]),
-            "printedProductName": own("name"),
+            "printedProductName": at(&card, &["name"]),
             "collectorNumber": number,
             "languageCode": self.language,
             "productForm": "single",
@@ -213,7 +219,7 @@ impl Plan {
                 "kind": "pokemon-card",
                 "tcg": "pokemon",
                 "languageCode": self.language,
-                "name": own("name"),
+                "name": at(&card, &["name"]),
                 "cardNumber": number,
                 "setId": of(&["id"]),
                 "setName": of(&["name"]),

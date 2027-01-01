@@ -12,6 +12,7 @@ mod incumbent_tests;
 mod limits;
 #[cfg(test)]
 mod oauth_tests;
+pub mod release;
 mod revocation;
 mod tokens;
 mod webhooks;
@@ -20,11 +21,14 @@ use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Hosted, Mount,
     Refusals, Rule, Setting, Waits, coerce, origin,
 };
+use chase_sets_auth_request_actor::{
+    hashed,
+    oauth::{ACCESS_LASTS, CODE_LASTS, Lifetimes, REFRESH_LASTS, opaque},
+};
 use chase_sets_event_store::{Param, Pool, Row, Type};
 use chase_sets_projection_runner::js;
 use http::{Method, StatusCode};
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 /// The mount. Its rows are Auth's, Identity's and the platform's own.
@@ -73,10 +77,6 @@ const fn rule(method: Method, path: &'static str, access: Access) -> Rule {
 
 /// The marketplace's address, where people sign in.
 const SITE: &str = "CHASE_SETS_MARKETPLACE_ORIGIN";
-const ACCESS_LASTS: &str = "UCP_OAUTH_ACCESS_TOKEN_TTL_MS";
-const REFRESH_LASTS: &str = "UCP_OAUTH_REFRESH_TOKEN_TTL_MS";
-const CODE_LASTS: &str = "UCP_OAUTH_AUTHORIZATION_CODE_TTL_MS";
-
 const fn setting(name: &'static str) -> Setting {
     Setting {
         name,
@@ -146,39 +146,6 @@ struct AgentAuthorizations {
     trusts_forwarded: bool,
 }
 
-/// How long what is given to a platform is good for, in milliseconds.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Lifetimes {
-    access_ms: i64,
-    refresh_ms: i64,
-    code_ms: i64,
-}
-
-impl Lifetimes {
-    /// `getBoundedDurationEnv` of each. None where a setting is no number or out of bounds: the TypeScript
-    /// API does not start then.
-    fn of<'a>(setting: impl Fn(&str) -> Option<&'a str>) -> Option<Self> {
-        const MINUTE_MS: i64 = 60 * 1000;
-        const DAY_MS: i64 = 24 * 60 * MINUTE_MS;
-        let read = |name: &str, usual: i64, least: i64, most: i64| {
-            let given = setting(name)
-                .map(js::trim)
-                .filter(|given| !given.is_empty());
-            let Some(given) = given else {
-                return Some(usual);
-            };
-            let given = coerce::number_of(given);
-            let is_within = (least as f64..=most as f64).contains(&given);
-            is_within.then_some(given as i64)
-        };
-        Some(Self {
-            access_ms: read(ACCESS_LASTS, 60 * MINUTE_MS, 5 * MINUTE_MS, DAY_MS)?,
-            refresh_ms: read(REFRESH_LASTS, 30 * DAY_MS, DAY_MS, 90 * DAY_MS)?,
-            code_ms: read(CODE_LASTS, 5 * MINUTE_MS, MINUTE_MS / 2, 15 * MINUTE_MS)?,
-        })
-    }
-}
-
 /// Who is signed in, and with which session.
 struct Person {
     who: Caller,
@@ -199,20 +166,6 @@ fn not_found(why: &str) -> Answer {
 
 fn grant_revoked() -> Answer {
     Answer::new(StatusCode::CONFLICT, json!({ "error": "grant_revoked" }))
-}
-
-/// `hashSecret`: a token is kept as the hex of its SHA-256.
-fn hashed(secret: &str) -> String {
-    let digest = Sha256::digest(secret);
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// `issueOpaqueToken`
-fn opaque(kind: &str) -> Result<String, Failed> {
-    let mut bytes = [0; 18];
-    getrandom::fill(&mut bytes).map_err(|_| Failed("no randomness".into()))?;
-    let rest: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok(format!("{kind}_{rest}"))
 }
 
 /// `readFormOrJson`. Of several fields with one name, the last.

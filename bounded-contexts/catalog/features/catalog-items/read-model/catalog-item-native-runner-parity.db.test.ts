@@ -623,6 +623,19 @@ it.skipIf(!config)(
         await parity();
         console.info("d: throws and PostgreSQL rejections quarantine the same streams; retries match");
 
+        // A page without a read: what its handlers write goes out with the ledger's last
+        // statements, and only there PostgreSQL refuses the second fact's. That fact alone is
+        // quarantined, and the ones around it are applied.
+        await create("w1");
+        await change("w2", "gtin-linked", { gtin: "0007" });
+        await change("w1", "tags-set", { tags: ["kept"] });
+        note("w", await probe());
+        await ts();
+        await parity();
+        expect((await quarantineDetail(native)).blocked.map((b) => b.stream_id)).toContain(stream("w2"));
+        expect(await item(native, "w1")).toMatchObject({ tags: '["kept"]' });
+        console.info("w: a write refused after its handler returned is its own fact's failure");
+
         // An array and an object resolved as a title, a code outside ASCII
         // that JavaScript case-maps to a valid tag ("en-ſt" to "en-ST") and a
         // default locale naming an inherited property: the incumbent writes
@@ -716,18 +729,19 @@ const RECEIPTS = [
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
+  "w=applied 59 3",
   "c-native=page refused",
   "c-incumbent=1",
-  "c-resume=applied 57 0",
+  "c-resume=applied 60 0",
   "o-native=page refused",
   "o-incumbent=1",
-  "o-resume=applied 58 0",
+  "o-resume=applied 61 0",
   "u-native=page refused",
   "u-incumbent=1",
-  "u-resume=applied 59 0",
+  "u-resume=applied 62 0",
   "r-native=page refused",
   "r-incumbent=1",
-  "r-resume=applied 60 0",
+  "r-resume=applied 63 0",
   "e-steps=reset,recovery database error",
   "e-incumbent=Projection group 'catalog.catalog-item-projection' cannot complete rebuild with blocked streams.",
 ];

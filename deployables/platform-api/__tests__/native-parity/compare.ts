@@ -100,11 +100,19 @@ const parts = new RegExp(String.raw`(?<id>\bconsent_[0-9A-HJKMNP-TV-Z]{26}\b)|${
  * day, a return is refunded after five days, a decided request closes after seven, a checkout as a guest lasts a day
  * and keeps stock for 15 minutes and then for 5 more, a sync by hand is its seller's for half an hour, and somebody
  * is signed in for two weeks and has ten minutes to choose an account or to let an agent in, whose token lasts an
- * hour, and fifteen to use a link. An agent may hand a buyer over for six hours. A founder is one for
- * sixty days. A time that only one side puts ahead still differs, because the two may not be `apart`.
+ * hour, and fifteen to use a link. An extension comes again after a minute, has a minute and a half to read an order
+ * and two minutes to read a SKU, and its turn lasts a minute longer than that. An agent may hand a buyer over for six
+ * hours. A founder is one for sixty days, and a card's prices are read in full again after ninety. Money from a bank
+ * account can be paid back for 180. A time that only one side puts ahead still differs, because the two may not be
+ * `apart`.
  */
 const ahead = [
   0,
+  minute,
+  1.5 * minute,
+  2 * minute,
+  2.5 * minute,
+  3 * minute,
   5 * minute,
   10 * minute,
   15 * minute,
@@ -121,6 +129,8 @@ const ahead = [
   14 * day,
   month,
   2 * month,
+  3 * month,
+  6 * month,
 ];
 /** The two sides are asked at the same time. */
 const apart = 20_000;
@@ -279,13 +289,27 @@ const carried = (value: string) =>
   value
     .replaceAll(issued, (secret, kind) => `${kind} ${createHash("sha256").update(secret).digest("hex")}`)
     .replaceAll(/(?<=Max-Age=)\d+/gu, (seconds) => String(Math.ceil(Number(seconds) / 10) * 10));
+/** What an extension is to read, which says when that is over as a number. */
+const works = new Set(["x-channel-history", "x-channel-sku-reads", "x-channel-market-evidence"]);
 const headerText = (header: string, value: string) => {
+  if (works.has(header))
+    return readable(value).replace(
+      /(?<="expiresAt":)"number (\d+)"/u,
+      (_, at) => `"${new Date(Number(at)).toISOString()}"`,
+    );
   if (header === "chase-sets-commit-receipt") return readable(decodeURIComponent(value));
   return header === "location" || header === "set-cookie" ? carried(value) : value;
 };
 /** How many events of each kind a header names, for changes that either side stores in an order of its own. */
 const counted = (header: string, text: string) =>
   header.startsWith("chase-sets-commit-") ? text.replace(/\b(evt|mla)_[0-9A-Za-z]+(?::\d+)?/gu, "$1") : text;
+
+/**
+ * What a side that had trouble storing something may say of it in its headers: another place, since a try that was
+ * rolled back uses places up, or less, since it never heard what it stored.
+ */
+export type Commits = "elsewhere" | "unheard";
+const isPlace = /(?<="maxGlobalPosition":")\d+|^\d+$/gu;
 
 export type AskOf = Ask | ((side: Side) => Ask);
 type Ports = () => Readonly<Record<Side, Readonly<Record<Door, number>>>>;
@@ -341,7 +365,7 @@ export class Comparison {
    * answer must hold, where they are of something each side said on its own, such as a time. `told` is
    * the body to compare, for a list whose order the API leaves open, and `place` is where an answer sends to.
    * `counts` looks only at how many events the headers name, where the rows are compared after it. `within` so many
-   * seconds they may say to wait.
+   * seconds they may say to wait. `commits` is for an answer that only one side had trouble with.
    */
   async same(
     name: string,
@@ -355,6 +379,7 @@ export class Comparison {
       within = later,
       place = (to) => to,
       counts = false,
+      commits,
     }: Readonly<{
       door?: Door;
       relayed?: boolean;
@@ -363,6 +388,7 @@ export class Comparison {
       within?: number;
       place?: (to: string) => string;
       counts?: boolean;
+      commits?: Commits | undefined;
     }> = {},
   ): Promise<Answers> {
     this.#asked += 1;
@@ -389,6 +415,8 @@ export class Comparison {
       ...Object.keys(own),
     ])) {
       if (transport.has(header)) continue;
+      const isCommit = header.startsWith("chase-sets-commit-");
+      if (commits === "unheard" && header === "chase-sets-commit-receipt") continue;
       const [left, right] = [typescript.headers[header] ?? own[header], native.headers[header]];
       // The native host's server adds that an answer with a cookie is for one browser alone.
       if (header === "cache-control" && native.headers["set-cookie"] && right === `private, ${left}`) continue;
@@ -397,7 +425,11 @@ export class Comparison {
       if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
       else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= within)) {
         const [one, other] = [left, right].map((value) => {
+          // What native names is the last that the other names, since it did not hear of the first.
+          if (commits === "unheard" && header === "chase-sets-commit-event-ids")
+            return value.split(",").slice(-right.split(",").length).join(",");
           const text = headerText(header, header === "location" ? place(value) : value);
+          if (isCommit && commits === "elsewhere") return text.replace(isPlace, "its place");
           return counts ? counted(header, text) : text;
         });
         const difference = this.twins.difference(one!, other!);

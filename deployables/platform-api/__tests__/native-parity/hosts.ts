@@ -33,6 +33,7 @@ import { resolvePlatformInternalAuthSecret } from "@chase-sets/platform-runtime/
 import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/runtime-lifecycle";
 import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
 import {
+  createUcpProfileKeyResolver,
   createUcpProfileResolver,
   publicUcpBusinessSigningKeys,
   type UcpBusinessSigningKeySet,
@@ -46,12 +47,13 @@ import { createStripeConnectMoneyMovementGateway, type StripeConnectAccountsApi 
 import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments";
 import { buildPlatformApiApp, createOfferLifecycleAdmission, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
+import { openPlatformSupportEvidenceCanonicalizer } from "../../src/bootstrap-storage";
 import { closePlatformApiPools, createPlatformApiRuntimePools } from "../../src/database-pools";
 import type { CallsKept } from "./agent-call-logs";
 import { askACompany, companies, isOfACompany, startCompanies } from "./companies";
 import type { ParityConfig } from "./config";
-import type { ContextUrls, Databases } from "./databases";
-import { pictureSettings, pictureStorage } from "./pictures";
+import type { ContextUrls, Databases, Side } from "./databases";
+import { evidenceStorage, pictureSettings, pictureStorage } from "./pictures";
 import { keys } from "./stripe";
 import { embeddingWaitMs, voyageKey, type Voyage } from "./voyage";
 import { emailWebhooks, startSns, twilioToken } from "./webhook-providers";
@@ -147,6 +149,13 @@ type CarrierPorts = Readonly<{
 /** Whose logins are taken besides Google's, and the workspaces whose people the admin site is for. */
 export type Logins = Readonly<{ facebook?: true; workspaces?: readonly string[] }>;
 
+let drawing: ReturnType<typeof openPlatformSupportEvidenceCanonicalizer> | undefined;
+/** Draws evidence as in production. It is opened once somebody sends a picture, which takes a while. */
+const canonicalizer = {
+  canonicalize: async (input: Parameters<Awaited<NonNullable<typeof drawing>>["canonicalize"]>[0]) =>
+    (await (drawing ??= openPlatformSupportEvidenceCanonicalizer(true))).canonicalize(input),
+};
+
 /**
  * The TypeScript API as `main.ts` composes it, on these databases, without its background work. `control`
  * is the context in whose database the control tables are, for a test that has them. `stripe` is where a
@@ -162,6 +171,8 @@ export function composeTypeScriptApi(
   registrationAdmission?: Admission,
   logins: Logins = {},
   carrier?: CarrierPorts,
+  /** Whose pictures of support cases it keeps. */
+  evidence: Side = "typescript",
 ) {
   const runtimePools = createPlatformApiRuntimePools({
     runtimeProfile: "public",
@@ -225,6 +236,9 @@ export function composeTypeScriptApi(
       listingPhotoDelivery: delivery,
       listingPhotoStorage: { ...pictureStorage(photos), publicDelivery: delivery },
       returnIntakeEvidenceStorage: pictureStorage(),
+      returnIntakeEvidenceCanonicalizer: canonicalizer,
+      supportEvidenceAttachmentStorage: evidenceStorage(evidence),
+      supportEvidenceCanonicalizer: canonicalizer,
       ...createDiscoverySearchHostPorts({ apiKey: embeddingKey, queryTimeoutMs: embeddingWaitMs }),
       socialLoginProviders: [
         createGoogleSocialLoginProvider(companies.google),
@@ -278,6 +292,7 @@ export async function startTypeScriptApi(
   /** Where it keeps what agents called. */
   callsKept?: CallsKept,
   carrier?: CarrierPorts,
+  evidence?: Side,
 ) {
   const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
@@ -288,9 +303,14 @@ export async function startTypeScriptApi(
     registrationAdmission,
     logins,
     carrier,
+    evidence,
   );
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();
+  const profileResolver = urls.control ? createUcpProfileResolver({ db: pools.control }) : undefined;
+  const agentGrantRateLimiter = createAgentGrantRateLimiter();
+  const toolCallLimiter =
+    callsKept && realtimeStreamLimiter ? createMcpToolCallLimiterFromRealtime(realtimeStreamLimiter) : undefined;
   const app = buildPlatformApiApp(runtime, {
     controlPlane,
     projectionInlineApplyEnabled,
@@ -299,7 +319,15 @@ export async function startTypeScriptApi(
     realtimeObserver: { wakeWaitEnded: () => undefined },
     ucp: {
       businessSigningKeys: signingKeys,
-      ...(urls.control ? { profileResolver: createUcpProfileResolver({ db: pools.control }) } : {}),
+      ...(profileResolver ? { profileResolver } : {}),
+      ...(callsKept && profileResolver
+        ? {
+            idempotencyStore: callsKept.checkoutsKept,
+            signatureVerification: { keyResolver: createUcpProfileKeyResolver(profileResolver) },
+            agentGrantRateLimiter,
+            mcpToolCallLimiter: toolCallLimiter,
+          }
+        : {}),
     },
     // As `main.ts` reads them from the files.
     widgetResources: (uri) => widgets.find((one) => one.uri === uri && one.html.trim())?.html,
@@ -315,12 +343,12 @@ export async function startTypeScriptApi(
           ],
         }
       : {}),
-    ...(callsKept && realtimeStreamLimiter
+    ...(callsKept && toolCallLimiter
       ? {
           mcp: {
             ...callsKept,
-            toolCallLimiter: createMcpToolCallLimiterFromRealtime(realtimeStreamLimiter),
-            agentGrantRateLimiter: createAgentGrantRateLimiter(),
+            toolCallLimiter,
+            agentGrantRateLimiter,
           },
         }
       : {}),
@@ -373,6 +401,8 @@ export type NativeHosts = Readonly<{
   logs: () => string;
   /** The traces, logs and metrics they have sent. Texts are readable in them. */
   exported: () => string;
+  /** Ends every connection to PostgreSQL, which finishes what it was told by then. */
+  cut: () => void;
   close: () => Promise<void>;
 }>;
 
@@ -519,6 +549,7 @@ export async function nativeHosts(
     start,
     logs: () => logs.join("\n"),
     exported: collector.received,
+    cut: proxy.cut,
     close: async () => {
       for (const host of [...running]) await host.stop("SIGKILL");
       await collector.close();

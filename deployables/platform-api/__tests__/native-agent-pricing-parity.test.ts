@@ -9,6 +9,7 @@ describeParity(
     "every caller": async () => (await tools()).everybody,
     "arguments that do not fit": async () => (await tools()).misfits,
     "what a seller is recommended": async () => (await tools()).recommended,
+    "what that was made of": async () => (await tools()).explained,
     settings: async () => (await tools()).settings,
     "a feed that fails": async () => (await tools()).failures,
     logs: async () => (await tools()).logs,
