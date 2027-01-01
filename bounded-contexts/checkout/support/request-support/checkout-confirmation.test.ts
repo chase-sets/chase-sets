@@ -1036,6 +1036,26 @@ describe("holding many lines at a time", () => {
     vi.restoreAllMocks();
   });
 
+  it.each(["unconfirmed", "refused"])("records what a lost answer held when the repeat is %s", async (outcome) => {
+    let lines: readonly Asked[] = [];
+    answering(
+      (asked) => {
+        lines = asked;
+        throw new TypeError("fetch failed");
+      },
+      () => [{ outcome, error: new Error("Refused.") }, { outcome: "not-tried" }, { outcome: "not-tried" }],
+    );
+    mockReadAttempt.mockImplementation(async (attemptId: string) => ({
+      family: "hold-create",
+      result: held(lines.find((asked) => asked.mutationAttemptId === attemptId)!).reservation,
+    }));
+
+    const result = await holdRecordedPreview(cart(3));
+
+    expect(result.reservations.map((hold) => hold.lineKey)).toEqual(["cli_0", "cli_1", "cli_2"]);
+    expect(result.failure).toBeDefined();
+  });
+
   it("asks once more for a line Inventory could not tell about, and never calls it refused", async () => {
     const unknown = ([first, ...rest]: readonly Asked[]) => [
       held(first!),

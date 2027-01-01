@@ -501,13 +501,19 @@ async function placeCheckoutHolds(
   let pending = [...lines];
   let knowsBatches = true;
   let mayRepeat = true;
+  const mayBeHeld = new Set<PendingCheckoutHold>();
+  const fail = async (error: unknown) => {
+    const unknown = [...mayBeHeld].filter(({ line }) => !held.has(line) && !unavailable.has(line));
+    await findHoldsWithoutAnswer(request, sessionId, unknown, held);
+    return { held, unavailable, failure: { error } };
+  };
   while (pending.length > 0) {
     if (!knowsBatches || pending.length === 1) {
       const next = pending.shift()!;
       try {
         held.set(next.line, await placeCheckoutHold(request, sessionId, next));
       } catch (error) {
-        if (!checkoutReservationIsUnavailable(error)) return { held, unavailable, failure: { error } };
+        if (!checkoutReservationIsUnavailable(error)) return fail(error);
         unavailable.add(next.line);
       }
       continue;
@@ -528,14 +534,14 @@ async function placeCheckoutHolds(
         knowsBatches = false;
         continue;
       }
-      if (!inventoryAnswerWasLost(error)) return { held, unavailable, failure: { error } };
+      if (!inventoryAnswerWasLost(error)) return fail(error);
+      for (const hold of asked) mayBeHeld.add(hold);
       if (mayRepeat) {
         mayRepeat = false;
         continue;
       }
       console.error("Checkout could not confirm its stock holds with Inventory:", error);
-      await findHoldsWithoutAnswer(request, sessionId, asked, held);
-      return { held, unavailable, failure: { error: checkoutStockUnconfirmed() } };
+      return fail(checkoutStockUnconfirmed());
     }
 
     // The first line is always tried. Without an answer for it, asking again would never end.
@@ -556,15 +562,16 @@ async function placeCheckoutHolds(
       } else if (answer?.outcome === "refused") {
         if (checkoutReservationIsUnavailable(answer.error)) unavailable.add(hold.line);
         else failure ??= { error: answer.error };
-      } else if (answer?.outcome === "unconfirmed" && !mayRepeat) {
-        await findHoldsWithoutAnswer(request, sessionId, [hold], held);
-        failure ??= { error: checkoutStockUnconfirmed() };
       } else {
-        if (answer?.outcome === "unconfirmed") mayRepeat = false;
+        if (answer?.outcome !== "not-tried") {
+          mayBeHeld.add(hold);
+          if (!mayRepeat) failure ??= { error: checkoutStockUnconfirmed() };
+          mayRepeat = false;
+        }
         askAgain.push(hold);
       }
     }
-    if (failure) return { held, unavailable, failure };
+    if (failure) return fail(failure.error);
     pending = [...askAgain, ...pending.slice(asked.length)];
   }
   return { held, unavailable };
