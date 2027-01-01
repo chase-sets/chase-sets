@@ -694,10 +694,13 @@ export async function failures(bench: Bench) {
     for (const door of doors)
       expected(bench, `${its}, ${door}`, await same(bench.compare, `${its}, ${door}`, 200, ask, { door }), inProgress);
   }
+  const never = asks(bench, submit, { ...wants, itemTitle: "A\u0000card" }, buyer);
+  const its = "an offer that no database takes";
+  expected(bench, its, await same(bench.compare, its, 200, never), `${internal} ${unknown}`);
   await align(bench);
   await change(bench, "what goes on sale at last", publish, { listingId: one }, { version: 4 }, 4);
   // Who asks while the first may still be going on leaves nothing.
-  await kept(bench, "failures", 6, 5);
+  await kept(bench, "failures", 7, 6);
 }
 
 /** Both sides have stored the same, in every column. */

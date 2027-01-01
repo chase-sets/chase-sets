@@ -8,7 +8,7 @@ mod offers;
 use super::issues;
 use crate::{
     IDENTITY, INVENTORY, NAME, ORDERING, PRICING, TERMS,
-    changes::Maker,
+    changes::{Maker, TOO_LARGE, UNREADABLE},
     previews::Terms,
     routes::{
         ACCEPT, DECLINE, DRAFTS, LISTINGS, PAUSE_LISTING, PRICE, PUBLISH, PUT_IN_FORCE, REJECT,
@@ -184,9 +184,13 @@ fn prices(call: &ToolCall) -> Result<Value, Stopped> {
 }
 
 /// The words of a route's refusal, which are told here where the route says that it cannot answer now, too.
+/// What cannot be stored is a failure, whatever a route says of it.
 fn words(answer: &Answer) -> Result<&str, Stopped> {
-    let words = answer.body["error"]["message"].as_str();
-    words.ok_or_else(|| Failed("a refusal has no words".into()).into())
+    match answer.body["error"]["message"].as_str() {
+        Some(TOO_LARGE | UNREADABLE) => Err(Failed("a change cannot be stored".into()).into()),
+        Some(words) => Ok(words),
+        None => Err(Failed("a refusal has no words".into()).into()),
+    }
 }
 
 /// What is told of a change: what was changed, its version then, and where it can be read.
@@ -258,6 +262,15 @@ pub(crate) mod tests {
                 json!([1, "priceAmount"])
             ]
         );
+    }
+
+    #[test]
+    fn what_cannot_be_stored_is_no_refusal() {
+        let of = |words: &str| Answer::error(http::StatusCode::BAD_REQUEST, "any", words);
+        assert_eq!(words(&of("No.")), Ok("No."));
+        for one in [TOO_LARGE, UNREADABLE] {
+            assert!(matches!(words(&of(one)), Err(Stopped::Failed(_))));
+        }
     }
 
     #[test]

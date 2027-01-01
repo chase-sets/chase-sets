@@ -409,8 +409,8 @@ key, and answers a tool only while its route is native.
    units orders have taken, and one whose card is still loading.
 5. A seller without terms is a failure, and so is one Commercial Terms does not know. A place without a whole address is
    refused in the words of the route.
-6. A change that is too large to store, or that has the character NUL, is refused in words. A history that cannot be read
-   is told in one sentence, whatever is wrong with it.
+6. A change that cannot be stored, because it is too large or has the character NUL, is a failure. A history that cannot
+   be read is told in one sentence, whatever is wrong with it.
 7. An id that is none is told before a hash that does not match.
 
 `marketplace.update-offer-price` is left to the TypeScript API.
