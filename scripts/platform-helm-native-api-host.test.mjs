@@ -222,14 +222,19 @@ describe("the platform API's native host in its pod", () => {
 
   it("makes the changes of these contexts alone in staging, and of all it answers in a preview", () => {
     const changed = [
+      "catalog",
       "channels",
       "collections",
       "commercial-terms",
       "customer-feedback",
       "discovery",
+      "fulfillment",
+      "identity",
       "inventory",
       "marketplace",
       "notifications",
+      "ordering",
+      "platform-operations",
       "pricing",
       "public-presence",
     ];

@@ -749,13 +749,8 @@ export const nativeApiStagingExcept = [
   "POST /api/channels/connections/{id}/disconnect",
   // Keeps stock for a checkout. It stays with the TypeScript API for now; extending and releasing it are native.
   "POST /api/inventory/checkout-reservations",
-  "catalog:writes",
   "checkout:writes",
-  "fulfillment:writes",
-  "identity:writes",
-  "ordering:writes",
   "payments:writes",
-  "platform-operations:writes",
   "settlement:writes",
 ];
 
