@@ -8,6 +8,7 @@ mod cursor;
 #[cfg(test)]
 mod incumbent_tests;
 mod patches;
+mod signals;
 mod stores;
 mod topics;
 
@@ -18,8 +19,9 @@ use chase_sets_api_mounts::{
 use corten::http::{Method, StatusCode};
 use futures_util::future::join_all;
 use serde_json::json;
+use signals::{Opened, PATCH, REQUIRED, Signals};
 use std::{sync::Arc, time::Duration};
-use stores::{BATCH, Listening, Store};
+use stores::{BATCH, Heads, Listening, Store};
 use tokio::time::Instant;
 use topics::{KEEPERS, Keeper};
 
@@ -76,6 +78,7 @@ struct Realtime {
     /// Every open stream holds one more.
     open: Arc<()>,
     is_trusted: bool,
+    signals: Arc<Signals>,
 }
 
 impl Realtime {
@@ -90,12 +93,15 @@ impl Realtime {
             is_trusted: hosted
                 .setting(TRUSTED)
                 .is_some_and(|value| value.trim().eq_ignore_ascii_case("true")),
+            signals: Arc::new(Signals::for_service()),
         }
     }
 
     async fn open(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let caller = call.caller.as_ref();
         let Some(asked) = topics::asked(&call.query, rule.path == ACCOUNT, caller) else {
+            let named = topics::named(&call.query).len();
+            self.signals.rejected("forbidden", named);
             return Ok(Answer::error(
                 StatusCode::FORBIDDEN,
                 "authorization_forbidden",
@@ -156,11 +162,15 @@ impl Realtime {
             full: 0,
             alive: None,
             _open: Arc::clone(&self.open),
+            signals: Arc::clone(&self.signals),
+            opened: None,
         };
-        let feed = Feed::new(key, refusals, from, Reading::step);
-        Ok(Answer::feed(
-            feed.for_readers(asked.readers).as_hono_sends(),
-        ))
+        let (signals, count) = (Arc::clone(&self.signals), topics.len());
+        let feed = Feed::new(key, refusals, from, Reading::step)
+            .for_readers(asked.readers)
+            .as_hono_sends()
+            .when_full(move || signals.rejected("resource-limit", count));
+        Ok(Answer::feed(feed))
     }
 }
 
@@ -257,12 +267,17 @@ struct Reading {
     alive: Option<Instant>,
     /// One of [`Realtime::open`], until the stream is over.
     _open: Arc<()>,
+    signals: Arc<Signals>,
+    /// None until it has its place, which is when it is first read.
+    opened: Option<Opened>,
 }
 
 /// What one read of all its stores found.
 struct Batch {
     /// Where the stream is afterwards.
     at: Vec<At>,
+    /// What each store's topics told last, where that is known.
+    heads: Vec<Option<Arc<Heads>>>,
     expired: Vec<&'static str>,
     /// By place, in the order they are told.
     patches: Vec<(usize, i64)>,
@@ -276,6 +291,9 @@ struct Batch {
 impl Reading {
     async fn step(mut self) -> Result<(String, Next<Self>), Failed> {
         if self.alive.is_none() {
+            let topics = self.places.first();
+            let topics = topics.map_or(0, |place| place.listening.topics.len());
+            self.opened = Some(Opened::new(&self.signals, self.places.len(), topics));
             return Ok((self.beat(), Next::Now(self)));
         }
         // What failed is logged where it did. The page keeps its place.
@@ -283,6 +301,7 @@ impl Reading {
         let told = match self.read().await {
             Ok(batch) => {
                 is_cut = batch.is_cut;
+                self.lags(&batch);
                 self.tell(batch).await
             }
             Err(failed) => Err(failed),
@@ -313,6 +332,7 @@ impl Reading {
     async fn read(&self) -> Result<Batch, Failed> {
         let mut batch = Batch {
             at: self.places.iter().map(|place| place.at).collect(),
+            heads: Vec::new(),
             expired: Vec::new(),
             patches: Vec::new(),
             texts: Vec::new(),
@@ -322,9 +342,13 @@ impl Reading {
         let mut room = MOST;
         for (index, (place, at)) in self.places.iter().zip(&mut batch.at).enumerate() {
             let Listening { store, topics } = &place.listening;
-            if !at.is_owed {
+            if at.is_owed {
+                batch.heads.push(store.known());
+            } else {
                 let heads = store.heads().await?;
-                if !at.is_due(heads.newest(topics), heads.pruned) {
+                let is_due = at.is_due(heads.newest(topics), heads.pruned);
+                batch.heads.push(Some(heads));
+                if !is_due {
                     continue;
                 }
             }
@@ -364,6 +388,8 @@ impl Reading {
     async fn tell(&mut self, batch: Batch) -> Result<String, Failed> {
         let texts = patches::compact(&batch.texts);
         let count = texts.iter().flatten().count();
+        self.signals
+            .read(count, batch.expired.len(), self.places.len());
         self.full = if count >= BATCH || batch.is_more {
             self.full + 1
         } else {
@@ -379,7 +405,7 @@ impl Reading {
                 place.at = At::end(head);
             }
             self.full = 0;
-            let all: Vec<&str> = self.places.iter().map(Place::name).collect();
+            let all: Vec<_> = self.places.iter().map(Place::name).collect();
             self.require(&mut told, "replay-backpressure", &all);
             return Ok(told);
         }
@@ -400,10 +426,26 @@ impl Reading {
             } else {
                 self.places[*index].at.after = Some(*position);
             }
-            patches::event(&mut told, "projection.patch", &text, &self.cursor());
+            patches::event(&mut told, PATCH, &text, &self.cursor());
+            let context = self.places[*index].name();
+            self.signals.sent(context, text.len());
         }
         self.go_to(&batch.at);
         Ok(told)
+    }
+
+    /// How far each topic was ahead of what was just read, when that read began.
+    fn lags(&self, batch: &Batch) {
+        for ((place, at), heads) in self.places.iter().zip(&batch.at).zip(&batch.heads) {
+            let Listening { store, topics } = &place.listening;
+            let Some(heads) = heads else {
+                continue;
+            };
+            for topic in topics.iter() {
+                let newest = heads.newest(std::slice::from_ref(topic));
+                self.signals.lag(store.name, topic, newest, at.read);
+            }
+        }
     }
 
     fn go_to(&mut self, at: &[At]) {
@@ -413,12 +455,13 @@ impl Reading {
     }
 
     /// `writeRealtimeSyncRequired`: the page is to read everything again.
-    fn require(&self, told: &mut String, reason: &str, contexts: &[&str]) {
+    fn require(&self, told: &mut String, reason: &'static str, of: &[&'static str]) {
         // Neither has a character that JSON escapes.
-        let contexts = contexts.join("\",\"");
+        let contexts = of.join("\",\"");
         let data =
             format!(r#"{{"kind":"sync.required","reason":"{reason}","contexts":["{contexts}"]}}"#);
-        patches::event(told, "sync.required", &data, &self.cursor());
+        patches::event(told, REQUIRED, &data, &self.cursor());
+        self.signals.required(reason, of, data.len());
     }
 }
 

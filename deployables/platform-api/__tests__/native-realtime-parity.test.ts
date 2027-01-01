@@ -28,5 +28,6 @@ describeParity(
     "a release": async () => (await hosts()).released,
     "who may no longer listen": async () => (await hosts()).signedOut,
     "streams that stay with the TypeScript API": async () => (await hosts()).relayed,
+    "what is counted": async () => (await hosts()).signals,
   },
 );
