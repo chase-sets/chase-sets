@@ -90,6 +90,8 @@ const OFFER_PAYMENT_ROUTES: &str =
 const CONSENT_ROUTES: &str =
     include_str!("../../../../offer-payment-consent/api/activation-route.ts");
 const ATTEMPT_ROUTES: &str = include_str!("../../../../mutation-recovery/api/route.ts");
+const ATTEMPT_CLIENT: &str = include_str!("../../../../mutation-recovery/api/client.ts");
+const CLIENT: &str = include_str!("../../../../../client.ts");
 const DESK_ROUTES: &str = include_str!("../../../../seller-desk/api/route.ts");
 const UNLISTED_ROUTES: &str = include_str!("../../../../unlisted-stock/api/route.ts");
 const UNLISTED: &str = include_str!("../../../../unlisted-stock/api/runtime.ts");
@@ -291,6 +293,78 @@ fn the_typescript_is_the_one_this_follows() {
             "  const getOverview: McpToolHandler",
             "  const createDraft: McpToolHandler",
             0xbe74_8db9_6948_c6db,
+        ),
+        (
+            AGENTS,
+            "function readListingAttempt(",
+            "\n}\n",
+            0x8c3e_dc12_f87a_7e66,
+        ),
+        (
+            AGENTS,
+            "function rejectDryRun(",
+            "function readRequiredString(",
+            0x23ca_4f5f_c163_ed8b,
+        ),
+        (
+            AGENTS,
+            "function readRequiredPriceCurrencyCode(",
+            "\n}\n",
+            0x8e16_75c9_dbb5_2854,
+        ),
+        (
+            AGENTS,
+            "function readOptionalPositiveInteger(value",
+            "function listingUriParts(",
+            0x22eb_10fb_a8ba_50b1,
+        ),
+        (
+            AGENTS,
+            "function listingReceipt(",
+            "\n}\n",
+            0xe832_efa2_f80c_1738,
+        ),
+        (
+            AGENTS,
+            "  const createListing: McpToolHandler",
+            "  const readListingResource: McpResourceHandler",
+            0x6bf0_6a17_52c1_e377,
+        ),
+        (
+            OFFER_AGENTS,
+            "function rejectDryRun(",
+            "function readOptionalPositiveInteger(",
+            0x57d5_8733_2485_0199,
+        ),
+        (
+            OFFER_AGENTS,
+            "function readVersionSelection(",
+            "function requirePermission(",
+            0xb18a_408d_0d4d_e2cc,
+        ),
+        (
+            OFFER_AGENTS,
+            "function offerReceipt(",
+            "  const listOffers: McpToolHandler",
+            0x68a3_e148_403a_e87a,
+        ),
+        (
+            UNLISTED_AGENTS,
+            "      \"marketplace.start-unlisted-stock-review\"",
+            "\n    },\n",
+            0x89a1_b8c3_8d50_6f3b,
+        ),
+        (
+            EVIDENCE_AGENTS,
+            "function requireOperatorActor(",
+            "export function createListingEvidencePolicyMcpHandlers(",
+            0xdc37_4b04_6616_e49a,
+        ),
+        (
+            EVIDENCE_AGENTS,
+            "  const createDraft: McpToolHandler",
+            "",
+            0xcc91_cc72_4900_bdab,
         ),
         (
             ROUTES,
@@ -1840,6 +1914,25 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function validateReviewReportOutcome(",
             "",
             0xf7b0_f13b_cc8b_a16c,
+        ),
+        // `Sales::accept`, for whom the TypeScript asks over HTTP.
+        (
+            CLIENT,
+            "function errorField(",
+            "\n}\n",
+            0xb690_335d_0712_aec3,
+        ),
+        (
+            CLIENT,
+            "function isDefiniteMarketplaceCommandResponse(",
+            "\n}\n",
+            0xa252_c129_9231_6aa5,
+        ),
+        (
+            ATTEMPT_CLIENT,
+            "class MarketplaceCommandRecoveryError",
+            "",
+            0x348b_2b1f_1971_1600,
         ),
         (
             ATTEMPT_ROUTES,

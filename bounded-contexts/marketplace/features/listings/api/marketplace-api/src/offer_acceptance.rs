@@ -8,7 +8,7 @@
 use crate::{
     attempts::{Attempt, Done, OFFER_ACCEPT, is_id},
     batches::sha256,
-    changes::{Maker, Stop, UNREADABLE, event, fields, odd, text},
+    changes::{Maker, Stop, UNREADABLE, event, fields, limited, odd, text},
     collation::compared,
     evidence::{self, Unjudged},
     listing::{self, unread},
@@ -20,14 +20,15 @@ use crate::{
     offers::{self, MISSING},
     photos, policy_changes,
     previews::{self, Terms},
+    recovery,
     streams::{self, History},
 };
 use chase_sets_api_mounts::{
-    Answer, Body, Failed, Query, coerce, money,
+    Answer, Body, Failed, Hosted, Limit, Limiter, Query, coerce, money,
     rows::{self, Bind},
 };
 use chase_sets_commercial_terms_listing_terms::{self as terms, Unquoted};
-use chase_sets_event_store::{Append, Expected, Pool, create_id, now};
+use chase_sets_event_store::{Append, Expected, Pool, Stored, create_id, now};
 use chase_sets_marketplace_inventory_supply_runner::listing::{Listing, REFRESHED, STREAM, Status};
 use chase_sets_marketplace_managed_offer_work_runner::offer::{ACCEPTED, Offer, SUBMITTED};
 use chase_sets_marketplace_offer_policy_runner::schema::datetime;
@@ -36,7 +37,7 @@ use chase_sets_ordering_offer_order_admission::{self as places, Admission, left:
 use chase_sets_projection_runner::{Fact, js};
 use http::StatusCode;
 use serde_json::{Value, json};
-use std::slice;
+use std::{slice, sync::Arc};
 
 /// The surfaces whose limits an account and an address have for the offers they accept.
 pub const BY_ACCOUNT: &str = "marketplace.offer.accept.account";
@@ -44,6 +45,18 @@ pub const BY_ADDRESS: &str = "marketplace.offer.accept.ip";
 /// `rateLimitEnvKey` of each.
 pub const ACCOUNT_KEY: &str = "MARKETPLACE_OFFER_ACCEPT_ACCOUNT";
 pub const ADDRESS_KEY: &str = "MARKETPLACE_OFFER_ACCEPT_IP";
+
+/// The settings that change those limits.
+pub const SETTINGS: [&str; 6] = [
+    "CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_ACCOUNT_MAX",
+    "CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_ACCOUNT_WINDOW_MS",
+    "CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_ACCOUNT_DISABLED",
+    "CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_IP_MAX",
+    "CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_IP_WINDOW_MS",
+    "CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_IP_DISABLED",
+];
+
+const HOUR: i64 = 60 * 60 * 1000;
 
 const RECORDED: &str = "marketplace.listing.offer-commitment-recorded";
 const CHECKED: &str = "marketplace.seller-listing-availability.commitment-checked";
@@ -58,6 +71,41 @@ const UNTRUSTED: &str = "seller-trust-requirement-unmet";
 const MOST_IN_BATCH: usize = 100;
 
 const ACCOUNT: &str = "SELECT status FROM marketplace_account_pages WHERE account_id = $1";
+
+/// How many offers an account accepts a day from wherever it is, and how many come from an address in an hour.
+/// Every context of a host that accepts offers counts them together.
+pub struct Paced {
+    by_account: Arc<Limiter>,
+    by_address: Arc<Limiter>,
+}
+
+impl Paced {
+    pub fn new(hosted: &Hosted) -> Self {
+        let limiter = |surface, key, window_ms, max| {
+            let limit = Limit {
+                max,
+                window_ms,
+                disabled: false,
+            };
+            let limit = limit.configured(key, |name| hosted.setting(name));
+            hosted.limits.limiter(surface, limit)
+        };
+        Self {
+            by_account: limiter(BY_ACCOUNT, ACCOUNT_KEY, 24 * HOUR, 100),
+            by_address: limiter(BY_ADDRESS, ADDRESS_KEY, HOUR, 60),
+        }
+    }
+
+    /// Counts one more, and refuses it where that is one too many.
+    pub fn refuse(&self, account: &str, address: &str) -> Option<Answer> {
+        let account = format!("account:{account}");
+        if let Some(seconds) = self.by_account.limited_as_made(&account) {
+            return Some(limited(BY_ACCOUNT, seconds));
+        }
+        let seconds = self.by_address.limited_as_made(address)?;
+        Some(limited(BY_ADDRESS, seconds))
+    }
+}
 
 /// Where an acceptance is decided from.
 #[derive(Clone, Copy)]
@@ -179,18 +227,18 @@ fn known(id: &str, listing: &str) -> Result<(), Stop> {
 }
 
 /// What a seller asks for.
-#[derive(Debug, PartialEq)]
-struct Asked {
-    id: String,
-    listing: String,
+#[derive(Debug, Default, PartialEq)]
+pub struct Asked {
+    pub id: String,
+    pub listing: String,
     /// Of the fee the seller was shown.
-    fingerprint: Option<String>,
-    name: String,
-    hash: Option<String>,
-    batch: Option<String>,
-    size: Option<f64>,
+    pub fingerprint: Option<String>,
+    pub name: String,
+    pub hash: Option<String>,
+    pub batch: Option<String>,
+    pub size: Option<f64>,
     /// The offers of the batch, each with its listing.
-    offers: Vec<(String, String)>,
+    pub offers: Vec<(String, String)>,
 }
 
 impl Asked {
@@ -232,6 +280,11 @@ impl Asked {
             "acceptanceBatchId": batch,
             "acceptanceBatchSize": size,
         })
+    }
+
+    fn attempt(&self, seller: &str) -> Result<Attempt, Stop> {
+        let (name, hash) = (&self.name, self.hash.as_deref());
+        Attempt::matching(&OFFER_ACCEPT, seller, &self.id, name, hash, &self.request())
     }
 
     fn batch(&self) -> [Value; 2] {
@@ -288,20 +341,24 @@ pub async fn accept(
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
-    match accepted(market, maker, id, &body).await {
+    let made = async { accepted(market, maker, Asked::read(id, &body)?).await };
+    match made.await {
         Ok(done) => Ok(Answer::new(StatusCode::CREATED, answered(&done))),
         Err(stop) => refused(stop),
     }
 }
 
+/// What an acceptance stored last, by the body it was asked with. None where nobody can say that it did.
+pub async fn stored_of(db: &Pool, seller: &str, id: &str, body: &Value) -> Option<Stored> {
+    let asked = Asked::read(id, body).ok()?;
+    recovery::stored(db, &asked.attempt(seller).ok()?).await
+}
+
 /// `acceptOffer`
-async fn accepted(market: Market<'_>, maker: &Maker, id: &str, body: &Value) -> Result<Done, Stop> {
+pub async fn accepted(market: Market<'_>, maker: &Maker, asked: Asked) -> Result<Done, Stop> {
     let (db, seller) = (market.db, maker.account());
-    let asked = Asked::read(id, body)?;
     known(&asked.id, &asked.listing)?;
-    let (name, hash) = (&asked.name, asked.hash.as_deref());
-    let request = asked.request();
-    let attempt = Attempt::matching(&OFFER_ACCEPT, seller, &asked.id, name, hash, &request)?;
+    let attempt = asked.attempt(seller)?;
     if let Some(first) = earlier(db, maker, &attempt).await? {
         return Ok(first);
     }

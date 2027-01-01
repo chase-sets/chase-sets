@@ -53,13 +53,13 @@ const named = (listingId: string, fee: unknown, more: Row = {}): Row => ({
   ...more,
 });
 /** What the seller would be paid, as the seller is shown it. */
-async function feeOf({ compare, at }: Bench, one: string, where: string, caller: CallerName = seller) {
+export async function feeOf({ compare, at }: Bench, one: string, where: string, caller: CallerName = seller) {
   const { native } = await compare.same(`what is paid for ${one}`, 200, at(termsOf(one, where), caller));
   return native.json<{ fee_quote_fingerprint: string }>().fee_quote_fingerprint;
 }
 
 /** An offer for the card that the seller's listings are of. */
-const wanted = (bench: Bench, more: Row = {}) =>
+export const wanted = (bench: Bench, more: Row = {}) =>
   offered(bench, [], {
     buyerAccountId: accounts[buyer],
     catalogItemId: card(cards.whole),
@@ -75,7 +75,7 @@ const sentTo = (city: string, name: string = address.name): Row => ({
     name,
   },
 });
-const forSale = (bench: Bench, total = 9, told: readonly Told[] = [onSale], change: Row = {}) =>
+export const forSale = (bench: Bench, total = 9, told: readonly Told[] = [onSale], change: Row = {}) =>
   stock.stocked(bench, total, told, change);
 /** A listing and as many offers for it. */
 async function market(bench: Bench, count = 1, more: Row = {}) {
@@ -96,8 +96,8 @@ const buyerSeen = (bench: Bench, status: "available" | "unavailable") =>
   );
 
 /** Nothing is asked of a listing's photos, both accounts are there, and Ordering knows of no limit and of no listing. */
-async function begin(bench: Bench) {
-  await opened(bench);
+export async function begin(bench: Bench, hasWorkers = true) {
+  await opened(bench, hasWorkers);
   await stock.begin(bench);
   await buyerSeen(bench, "available");
   for (const who of [seller, buyer] as const)
@@ -109,10 +109,10 @@ async function begin(bench: Bench) {
   await inOrdering(bench, "DELETE FROM ordering_seller_order_capacity_inputs");
   await inOrdering(bench, "UPDATE ordering_listing_quantity_start SET ready_at = now()");
 }
-async function inOrdering({ databases }: Bench, sql: string, values: readonly unknown[] = []) {
+export async function inOrdering({ databases }: Bench, sql: string, values: readonly unknown[] = []) {
   for (const side of sides) await databases.on(side, ordering).query(sql, [...values]);
 }
-const limitTo = (bench: Bench, most: number | null) =>
+export const limitTo = (bench: Bench, most: number | null) =>
   inOrdering(
     bench,
     `INSERT INTO ordering_seller_order_capacity_inputs (seller_account_id, max_open_orders) VALUES ($1, $2)
@@ -120,7 +120,7 @@ const limitTo = (bench: Bench, most: number | null) =>
     [accounts[seller], most],
   );
 /** What Ordering knows of a listing: how many units it offers, and where they are sent from. */
-async function known({ databases }: Bench, one: string, quantity: number, origin: Row = {}, follows = false) {
+export async function known({ databases }: Bench, one: string, quantity: number, origin: Row = {}, follows = false) {
   for (const side of sides) {
     const db = databases.on(side, ordering);
     await insert(db, "ordering_listing_quantities", {
@@ -145,7 +145,7 @@ async function known({ databases }: Bench, one: string, quantity: number, origin
   }
 }
 /** The places and the units both sides took, whatever each calls the attempt. */
-async function placed({ compare, databases }: Bench, name: string) {
+export async function placed({ compare, databases }: Bench, name: string) {
   for (const [table, key] of [
     ["ordering_offer_order_admissions", "source_id, order_key"],
     ["ordering_listing_quantity_claims", "source_id, claim_id, listing_id"],

@@ -38,15 +38,21 @@ pub const OFFERED: &[&Tools] = &[
     &chase_sets_channels_api::agents::TOOLS,
     &chase_sets_checkout_api::agents::SESSION_TOOLS,
     &chase_sets_checkout_api::agents::TOOLS,
+    &chase_sets_fulfillment_api::agent_changes::TOOLS,
+    &chase_sets_fulfillment_api::agent_shipments::TOOLS,
     &chase_sets_fulfillment_api::agents::TOOLS,
     &chase_sets_identity_api::agents::TOOLS,
     &chase_sets_identity_api::agents::changes::TOOLS,
+    &chase_sets_inventory_api::agent_changes::TOOLS,
     &chase_sets_inventory_api::agents::TOOLS,
     &chase_sets_marketplace_api::agents::TOOLS,
+    &chase_sets_marketplace_api::agents::changes::TOOLS,
+    &chase_sets_ordering_api::agent_changes::TOOLS,
     &chase_sets_ordering_api::agent_reads::TOOLS,
     &chase_sets_platform_control_api::agents::TOOLS,
     &chase_sets_platform_operations_api::agents::TOOLS,
     &chase_sets_pricing_api::agents::TOOLS,
+    &chase_sets_seller_desk_api::agents::TOOLS,
 ];
 
 /// What is said of arguments that do not fit, before each thing that does not.
@@ -885,7 +891,7 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 19] = [
+        const COMPARED: [&str; 25] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-bulk.ts"),
@@ -896,13 +902,19 @@ mod tests {
             include_str!("../../../__tests__/native-parity/agent-checkout-sessions.ts"),
             include_str!("../../../__tests__/native-parity/agent-economics.ts"),
             include_str!("../../../__tests__/native-parity/agent-fulfillment.ts"),
-            include_str!("../../../__tests__/native-parity/agent-identity-changes.ts"),
+            include_str!("../../../__tests__/native-parity/agent-fulfillment-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-identity.ts"),
-            include_str!("../../../__tests__/native-parity/agent-inventory.ts"),
+            include_str!("../../../__tests__/native-parity/agent-identity-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-kept-keys.ts"),
+            include_str!("../../../__tests__/native-parity/agent-inventory.ts"),
+            include_str!("../../../__tests__/native-parity/agent-inventory-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-marketplace.ts"),
+            include_str!("../../../__tests__/native-parity/agent-marketplace-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-ordering.ts"),
+            include_str!("../../../__tests__/native-parity/agent-ordering-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-pricing.ts"),
+            include_str!("../../../__tests__/native-parity/agent-seller-attention.ts"),
+            include_str!("../../../__tests__/native-parity/agent-shipment-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-sessions.ts"),
             include_str!("../../../__tests__/native-parity/agent-support.ts"),
         ];
@@ -919,9 +931,17 @@ mod tests {
         ];
         /// What asks for all that it tells of, as its catalog says, and not for the permission of its route's
         /// context, which no agent can be granted.
-        const ASKS_OTHERWISE: [&str; 1] = ["channels.get-sale-earnings"];
-        let nowhere = std::path::Path::new("nowhere");
-        let catalog = Catalog::new(nowhere, Some(&|_| true));
+        const ASKS_OTHERWISE: [&str; 2] = [
+            "channels.get-sale-earnings",
+            "marketplace.get-seller-attention-queue",
+        ];
+        /// What a change looks up for itself, for whoever may make it, by a route for those who may only look.
+        const LOOKS_UP: [(&str, &str); 1] = [(
+            "inventory.create-import-batch",
+            "/api/inventory/storage-locations",
+        )];
+        let no_pages = std::path::Path::new("nowhere");
+        let catalog = Catalog::new(no_pages, Some(&|_| true));
         let mut names = Vec::new();
         for of in OFFERED {
             let mut contexts = crate::CONTEXTS.iter();
@@ -976,8 +996,23 @@ mod tests {
                     let read = rules.find(|it| it.method == Method::GET && it.path == *path);
                     let read = read.unwrap_or_else(|| panic!("{path} is no route"));
                     assert!(!answers.stores(read), "{path} stores");
-                    assert!(
+                    assert_ne!(
                         is_as_strict(read),
+                        LOOKS_UP.contains(&(tool.name, *path)),
+                        "{} asks for less than {path}, or for no less",
+                        tool.name
+                    );
+                }
+                let makes_too = runs.makes_too(tool);
+                for (method, path) in
+                    makes_too.unwrap_or_else(|| panic!("{} lacks something", tool.name))
+                {
+                    let mut rules = context.mount.rules.iter();
+                    let made = rules.find(|it| (&it.method, &it.path) == (method, path));
+                    let made = made.unwrap_or_else(|| panic!("{path} is no route"));
+                    assert!(!asked.is_read, "{} changes something", tool.name);
+                    assert!(
+                        is_as_strict(made),
                         "{} asks for less than {path}",
                         tool.name
                     );

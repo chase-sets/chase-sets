@@ -14,17 +14,17 @@ use serde_json::{Value, json};
 
 pub const CREATED: &str = "marketplace.listing.created";
 
-pub(crate) const SCOPE: &str = "Listing publication scope cannot change.";
-pub(crate) const UNQUOTED: &str = "Listing fee quote fingerprint is missing.";
-pub(crate) const NO_ITEM: &str = "Inventory item not found.";
-pub(crate) const UNMEASURED: &str = "Listings require a resolved shipping measure before creation.";
+pub const SCOPE: &str = "Listing publication scope cannot change.";
+pub const UNQUOTED: &str = "Listing fee quote fingerprint is missing.";
+pub const NO_ITEM: &str = "Inventory item not found.";
+pub const UNMEASURED: &str = "Listings require a resolved shipping measure before creation.";
 
-pub(crate) const CAP: &str = "Listing quantity cap must be a positive whole number.";
+pub const CAP: &str = "Listing quantity cap must be a positive whole number.";
 pub(crate) const UNNUMBERED: &str = "Graded cards require a certification number.";
 pub(crate) const ABROAD: &str = "Channel-only reference currency must be an ISO-4217 currency.";
 /// `MAX_LISTING_QUANTITY`: what the read models can store.
 pub(crate) const MOST: i64 = 2_147_483_647;
-pub(crate) const OVER: &str = "Listing quantity cap must be at most 2147483647.";
+pub const OVER: &str = "Listing quantity cap must be at most 2147483647.";
 pub(crate) const CONTROL: &str = "Certification numbers cannot contain control characters.";
 /// What follows the grading company when its rule asks for other digits.
 pub(crate) const DIGITS: &str = " certification numbers must use ";

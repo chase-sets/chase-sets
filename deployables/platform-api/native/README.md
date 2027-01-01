@@ -4,9 +4,9 @@ The Rust host for `deployables/platform-api`. It answers the bounded contexts it
 relays every other request to the TypeScript API, unchanged apart from per-connection headers. The
 platform image holds it as `/usr/local/bin/chase-sets-platform-api`. The
 [chart](../../../infrastructure/helm/platform/README.md) runs it beside the TypeScript API in the same
-pod. In previews and staging it answers the contexts `nativeApiContexts` names in
-`scripts/render-platform-helm-values.mjs`: in previews with every change they have natively, in staging
-without those of `nativeApiStagingExcept`. In production it answers the reads of
+pod. In staging it answers the contexts `nativeApiContexts` names in
+`scripts/render-platform-helm-values.mjs`, without what `nativeApiStagingExcept` names. In previews it
+answers those of `nativeApiPreviewContexts`, with every change they have natively. In production it answers the reads of
 `nativeApiProductionContexts` and relays everything else, every write included.
 
 ## What a request passes
@@ -86,8 +86,8 @@ only a write that has to wait may take some of those. A small answer therefore d
    one; both waits end after `DATABASE_POOL_CONNECTION_TIMEOUT_MS`. Without room a write ends, and what it
    had not committed is rolled back. It is left to the TypeScript API, with its body (one its handler never read only up to 1 MiB), only if its handler says that it changes nothing but its databases
    (`room::changes_only_databases`) and it has sent nothing there that could be stored: no `COMMIT`, and
-   outside a transaction nothing but `SELECT`. Any other write fails with 500, and
-   `platform-api.native.failed` is logged with the step `room`. Collections'
+   outside a transaction nothing but `SELECT`, or `WITH` without a word that changes rows. Any other write
+   fails with 500, and `platform-api.native.failed` is logged with the step `room`. Collections'
    `POST /api/collections/account/list-additions` says so, and so do Inventory's changes that go through a
    whole file: the three of `/import-batches` and the two of `/switching-tools`. Collections' claim of a guest's addition
    does not, because it stores a step before it reads the list, and neither do its recovery operations,
@@ -161,7 +161,8 @@ Per context:
 2. The host is deployed as a relay only: `nativeHost` in the chart's values gives it the port the
    callers already use. This happens once, and undoing it is `nativeHost.enabled: false`.
 3. `PLATFORM_API_NATIVE_CONTEXTS` names the context, in previews and staging first: add it to
-   `nativeApiContexts` with the contexts it reads, then render the values. A setting only this context
+   `nativeApiContexts` with the contexts it reads, or to `nativeApiPreviewContexts` for previews alone,
+   then render the values. A setting only this context
    needs also goes in `nativeApiContextSettings` there. What staging is to leave to
    the TypeScript API goes in `nativeApiStagingExcept`: `<context>:writes` for every write a context has
    or gains, or a single route. `tests/environments.rs` starts from the values as they are rendered and
@@ -311,10 +312,15 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `tools/call` of ten tools of the Catalog that preview or confirm a change of many Categories, Blueprints or items, for operators | What would come of it, or the job that was added |
 | `POST /mcp`: `tools/call` of 13 tools of the Catalog on shipping measures, contents of products, refreshes, mappings of sets, and batches and jobs that are stopped or repeated, for operators | What the Catalog's routes for them tell |
 | `POST /mcp`: `tools/call` of the tools that [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-read) reads for, and of `pricing.recommend-price` | An account's listings, offers, reviews and unlisted stock, the evidence policy for operators, and what to ask for a card |
+| `POST /mcp`: `tools/call` of 17 tools of [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-change) that change something: listings, offers, unlisted stock, and for operators the evidence policy | What came of the change |
+| `POST /mcp`: `tools/call` of the five tools of [Ordering](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#what-agents-change) that change a postage policy, for operators | What came of the change |
+| `POST /mcp`: `tools/call` of 13 tools of [Inventory](../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api/README.md#what-agents-change) that change something: what there is of an item, cards that are counted in, a file that is checked or put into stock, and for operators what came back | What came of the change |
+| `POST /mcp`: `tools/call` of eleven tools of [Fulfillment](../../../bounded-contexts/fulfillment/features/shipments/api/fulfillment-api/README.md#what-agents-change) that change something: how an account ships, the steps of a shipment with its label, and for operators what arrives at a facility | What came of the change |
 | `POST /mcp`: `resources/read` of a listing, an offer, a review, a reputation and the recommendations of a card | The same of one of them |
 | `POST /mcp`: `tools/call` of the tools that [Ordering](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#what-agents-read) and [Inventory](../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api/README.md#what-agents-read) read for | What an account bought and sold, its stock, its files and the result of a change, and for operators the postage policies and what came back |
 | `POST /mcp`: `resources/read` of an order, an item in stock and a file | The same of one of them |
 | `POST /mcp`: `tools/call` of the tools that [Fulfillment](../../../bounded-contexts/fulfillment/features/shipments/api/fulfillment-api/README.md#what-agents-read), [Channels](../../../bounded-contexts/channels/features/connections/api/channels-api/README.md#what-agents-read), [Platform Operations](../../../bounded-contexts/platform-operations/support/runtime-support/platform-operations-api/README.md#what-agents-read) and its [reads over all contexts](../../../bounded-contexts/platform-operations/features/projection-operations/api/platform-control-api/README.md#what-agents-read) read for | What an account is sent and sends, how it ships, what its sales earned and its support requests, and for operators what arrives at a facility and what offers bring |
+| `POST /mcp`: `tools/call` of `marketplace.get-seller-attention-queue` | [What waits for a seller](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md#what-agents-read), from every context |
 | `POST /mcp`: `resources/read` of a shipment, a support request and what offers bring | The same of one of them |
 | `POST /mcp`: `resources/read` of an item, of a cart, of an account and of the three widgets | The item, the cart, the account, or the page that shows an answer in a chat |
 
@@ -330,8 +336,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    services and resources are left to the TypeScript API.
 4. **A call** (`src/agent_tools/calls.rs`) goes the way of `callTool`: arguments are held to the tool's schema, a place
    is taken for it, and the context that offers the tool runs it. Contexts offer theirs as `Tools`, and `OFFERED`
-   lists them. A tool is answered here only while each route that it tells of is
-   (`PLATFORM_API_NATIVE_CONTEXTS`, `PLATFORM_API_NATIVE_EXCEPT`), so `<context>:writes` leaves a context's changes to the
+   lists them. A tool is answered here only while each route that it tells of is,
+   and each whose change it may make (`PLATFORM_API_NATIVE_CONTEXTS`, `PLATFORM_API_NATIVE_EXCEPT`), so `<context>:writes` leaves a context's changes to the
    TypeScript API here too. Every other tool is sent on before it is counted or kept.
 5. **Who may call it** (`src/agent_tools/admission.rs`). What is not public needs a caller: without one the answer is
    401 with `WWW-Authenticate`, which names where to learn how to sign in. An agent whose scopes are too few, while the
@@ -364,7 +370,9 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    sent on, and one that found no connection is answered 503. A change is sent on only while nothing of it was sent
    to be stored. After that it is told and kept here that it failed, and asking again under its key tells what became
    of it. A host that is told to stop goes on counting and storing
-   until its last request has ended.
+   until its last request has ended. A tool that changes nothing may find that only the TypeScript API can answer
+   (`Stopped::Relayed`): its place is given back, nothing is kept here, and the call is sent on with its body. After
+   something was sent that may be stored, it has failed here instead.
 10. **What stays there.** Every other tool, resource and method; what is not JSON or a batch; an id
    that is a list, an object or a number JavaScript may write another way; and every request of a page, because the
    rules for pages of others are not here: one with an `Origin` header, and a `POST` with `Sec-Fetch-Site`. A
@@ -379,10 +387,14 @@ The other tools and resources and the rules for `Origin` have to be written befo
 `native-agent-kept-keys-parity.test.ts`, `native-agent-catalog-parity.test.ts`,
 `native-agent-catalog-changes-parity.test.ts`, `native-agent-catalog-bulk-parity.test.ts`,
 `native-agent-catalog-upkeep-parity.test.ts`, `native-agent-marketplace-parity.test.ts`,
+`native-agent-marketplace-changes-parity.test.ts`,
 `native-agent-pricing-parity.test.ts`, `native-agent-ordering-parity.test.ts`,
-`native-agent-inventory-parity.test.ts`, `native-agent-fulfillment-parity.test.ts`,
-`native-agent-channels-parity.test.ts`, `native-agent-support-parity.test.ts` and
-`native-agent-economics-parity.test.ts` compare both hosts.
+`native-agent-ordering-changes-parity.test.ts`,
+`native-agent-inventory-parity.test.ts`, `native-agent-inventory-changes-parity.test.ts`,
+`native-agent-fulfillment-parity.test.ts`, `native-agent-fulfillment-changes-parity.test.ts`,
+`native-agent-shipment-changes-parity.test.ts`,
+`native-agent-channels-parity.test.ts`, `native-agent-support-parity.test.ts`,
+`native-agent-economics-parity.test.ts` and `native-agent-seller-attention-parity.test.ts` compare both hosts.
 
 ## What agents that shop read
 
@@ -441,6 +453,12 @@ three `POST` routes of the catalog only read, but `agent-commerce:writes` leaves
 `native-agent-commerce-parity.test.ts`, `native-agent-checkouts-parity.test.ts` and
 `native-agent-orders-parity.test.ts` compare both hosts. Nothing outside the machine is asked for a profile there: the
 rules for fetching one are held by `src/agent_commerce/profiles/tests.rs`, with stand-ins on the machine.
+
+## Looking at the schema
+
+`chase-sets-platform-api schema-look before|after <file>` is no host: it names the migrations that each database lacks,
+changes nothing and ends, with 1 when there is a problem. The bootstrap Job runs it. See
+[the native schema bootstrap](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only).
 
 ## How agents that shop change a checkout
 

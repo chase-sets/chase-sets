@@ -77,8 +77,8 @@ const chosen = {
 } as const;
 const option = (dimensionId: unknown, optionId: unknown): Row => ({ dimensionId, optionId });
 const ready = new WeakSet<Bench>();
-/** Cards to offer for, and workers that read what becomes of an offer. */
-export async function begin(bench: Bench) {
+/** Cards to offer for, and workers that read what becomes of an offer, unless nobody asks for them. */
+export async function begin(bench: Bench, hasWorkers = true) {
   if (ready.has(bench)) return;
   ready.add(bench);
   for (const [n, change] of [
@@ -94,7 +94,7 @@ export async function begin(bench: Bench) {
         status: "active",
         ...change,
       });
-  await workers(bench, "1 hour", [able]);
+  if (hasWorkers) await workers(bench, "1 hour", [able]);
 }
 
 const reading = [
@@ -1022,9 +1022,14 @@ type Limited = Readonly<{
   another: CallerName;
   others: readonly [CallerName, ...CallerName[]];
   mayNot: CallerName;
+  /** How many of the account's own one side may have counted before. */
+  before?: number;
 }>;
 /** An account, and an address, sends so many and no more to each host. */
-export async function limited({ compare }: Bench, { send, most, alone, another, others, mayNot }: Limited) {
+export async function limited(
+  { compare }: Bench,
+  { send, most, alone, another, others, mayNot, before = 60 }: Limited,
+) {
   const from = (address: string, caller: CallerName) => {
     const ask = send(caller);
     return { ...ask, headers: { ...ask.headers, "x-forwarded-for": `${address}, 10.0.0.1` } };
@@ -1034,7 +1039,7 @@ export async function limited({ compare }: Bench, { send, most, alone, another, 
     for (let sent = 0; sent <= allowed; sent += 20)
       for (const answers of await Promise.all(Array.from({ length: 20 }, (_, n) => compare.ask(asks(sent + n)))))
         for (const side of sides) passed[side] += answers[side].status === 429 ? 0 : 1;
-    const isRight = sides.every((side) => passed[side] <= allowed && passed[side] > allowed - 60);
+    const isRight = sides.every((side) => passed[side] <= allowed && passed[side] > allowed - before);
     compare.note(name, isRight ? null : `is ${passed.typescript} and ${passed.native}`);
   };
   /** The sides began to count at different times: a native host counts anew when it starts. */

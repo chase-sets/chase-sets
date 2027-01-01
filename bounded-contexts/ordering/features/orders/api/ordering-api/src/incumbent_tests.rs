@@ -115,6 +115,18 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             POSTAGE_AGENTS,
+            "function policyCommand(",
+            "\nexport function createOrderingPostagePolicyMcpHandlers(",
+            0x4cde_80bf_d032_f971,
+        ),
+        (
+            POSTAGE_AGENTS,
+            "  const createPolicy: McpToolHandler",
+            "\n  return {",
+            0xaafc_bd60_b044_b163,
+        ),
+        (
+            POSTAGE_AGENTS,
             "  const listPolicies: McpToolHandler",
             "\n  const createPolicy: McpToolHandler",
             0xee9f_1faf_1009_dd1f,
@@ -489,7 +501,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  const createOrdersFromPlan = async (",
             "\n  const buildAcceptedOfferPlan",
-            0xfda3_e86e_3f90_f709,
+            0x562c_b7f2_cfde_7714,
         ),
         (
             RUNTIME,
@@ -501,7 +513,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    createOrdersFromCheckout: async (",
             "\n    createOrdersFromAcceptedOffer,",
-            0x8176_e4f7_098c_bf93,
+            0x8516_aa0a_7d8f_f85d,
         ),
         (
             CAPACITY,
@@ -519,7 +531,7 @@ fn the_typescript_is_the_one_this_follows() {
             LIMITS,
             "export const listingPurchaseLimitReachedReason",
             "\n/** Runs in the transaction",
-            0x8d9c_c358_2d82_dff0,
+            0xaf24_1a2a_d399_fcf1,
         ),
         (
             LIMITS,
@@ -537,7 +549,7 @@ fn the_typescript_is_the_one_this_follows() {
             CLAIMS,
             "export async function claimOrderSource(",
             "",
-            0xf9fc_ac00_a365_711b,
+            0xe76c_213c_d1a7_67d5,
         ),
         (
             SUPPLY,

@@ -69,14 +69,20 @@ pub fn is_key(text: &str) -> bool {
 }
 
 pub async fn read(db: &Pool, caller: &Caller, shipment: &str, key: &str) -> Answer {
-    match found(db, caller, shipment, key).await {
+    let of = [&*caller.tenant_id, &*caller.account_id];
+    match found(db, of, shipment, key).await {
         Ok(found) => Answer::ok(found),
         Err(said) => Answer::error(StatusCode::CONFLICT, "mutation_recovery_unavailable", said),
     }
 }
 
-async fn found(db: &Pool, caller: &Caller, shipment: &str, key: &str) -> Result<Value, Said> {
-    let (tenant, seller) = (caller.tenant_id.as_str(), caller.account_id.as_str());
+/// What became of it, or what its caller is told.
+pub(crate) async fn found(
+    db: &Pool,
+    [tenant, seller]: [&str; 2],
+    shipment: &str,
+    key: &str,
+) -> Result<Value, Said> {
     let own = stream(shipment);
     let events = history(db, &own).await?;
     if !are_of(&events, tenant) || seller_of(&events) != Some(seller) {
