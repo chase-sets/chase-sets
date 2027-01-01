@@ -45,7 +45,7 @@ use crate::{
     listing_new::first,
     printing,
     sign_in::GUEST_CHECKOUT_COOKIE,
-    text::CheckoutMsg,
+    text::{CheckoutMsg, Pilot},
     views::{self, Layout},
 };
 
@@ -258,6 +258,8 @@ pub enum Recovery {
     /// The cart does not fit in one checkout; it has to be split.
     CartTooLarge,
     Closed,
+    /// Checkout failed or did not answer; starting again is safe, since a session orders nothing.
+    NotStarted,
     /// Too many guest checkouts were started from the visitor's address.
     TooMany,
     Preparing,
@@ -271,7 +273,8 @@ impl Recovery {
     /// `checkoutRecoveryForError`.
     fn of(error: &ApiError, who: Who) -> Option<Recovery> {
         let code = error.code().unwrap_or_default();
-        Some(match error.status()?.as_u16() {
+        let Some(status) = error.status() else { return Some(Recovery::NotStarted) };
+        Some(match status.as_u16() {
             401 if who == Who::Visitor => Recovery::AccessRequired,
             401 => Recovery::GuestExpired,
             403 => match who {
@@ -284,6 +287,7 @@ impl Recovery {
             429 => Recovery::TooMany,
             503 if code == "checkout_closed" => Recovery::Closed,
             503 if code == "projection_freshness_timeout" => Recovery::Preparing,
+            500..=599 => Recovery::NotStarted,
             400 if code == "cart_empty" => Recovery::CartEmpty,
             400 if code == "cart_too_large" => Recovery::CartTooLarge,
             400 if matches!(
@@ -303,6 +307,7 @@ impl Recovery {
             Recovery::AccessRequired | Recovery::GuestExpired => StatusCode::UNAUTHORIZED,
             Recovery::CartEmpty | Recovery::CartTooLarge | Recovery::Validation => StatusCode::UNPROCESSABLE_ENTITY,
             Recovery::Closed => StatusCode::SERVICE_UNAVAILABLE,
+            Recovery::NotStarted => StatusCode::BAD_GATEWAY,
             Recovery::TooMany => StatusCode::TOO_MANY_REQUESTS,
             Recovery::Preparing => StatusCode::ACCEPTED,
             Recovery::NotFound => StatusCode::NOT_FOUND,
@@ -310,6 +315,18 @@ impl Recovery {
             Recovery::WrongAccount => StatusCode::FORBIDDEN,
         }
     }
+}
+
+/// What the cart, the item or the listing says when a checkout started from it got no usable answer.
+/// The buyer may press the button again: a session orders nothing.
+pub fn not_started(req: &Req, error: &ApiError) -> String {
+    tracing::warn!("a checkout did not start: {error}");
+    if error.code() == Some("checkout_closed") {
+        let t: CheckoutMsg = req.t();
+        return t.recovery_checkout_closed_description().to_owned();
+    }
+    let p: Pilot = req.t();
+    p.start_not_started().to_owned()
 }
 
 /// What the page says above the form after a refused start.

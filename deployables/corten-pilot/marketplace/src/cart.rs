@@ -852,7 +852,7 @@ pub(crate) async fn checkout(
     Ok(res)
 }
 
-/// Checkout did not start: sign in again, the error page, or the cart with the API's reason.
+/// Checkout did not start: sign in again, the access page, or the cart with the reason.
 async fn refused(req: &Req, buyer: &Buyer, config: &Config, headers: &HeaderMap, error: ApiError) -> HtmlResult {
     match error.status() {
         Some(StatusCode::UNAUTHORIZED) => sign_in_to_cart(req),
@@ -862,7 +862,10 @@ async fn refused(req: &Req, buyer: &Buyer, config: &Config, headers: &HeaderMap,
             let reason = error.refusal().unwrap_or(t.route_request_failed()).to_owned();
             render(req, buyer, config, headers, None, None, Some(Notice::Checkout(reason))).await
         }
-        _ => Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
+        _ => {
+            let reason = crate::checkout_start::not_started(req, &error);
+            render(req, buyer, config, headers, None, None, Some(Notice::Checkout(reason))).await
+        }
     }
 }
 

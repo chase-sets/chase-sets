@@ -20,6 +20,7 @@ import type {
 import {
   assertCatalogPrimaryWorkbenchActionState,
   assertPrimaryWorkbenchBlockers,
+  namesRetiredPrimaryWorkbenchRoute,
 } from "./primary-workbench-shared-contracts";
 
 export type CatalogPrimaryWorkbenchCatalogSyncStatus = "scope-required" | "ready" | "blocked" | "degraded";
@@ -317,7 +318,8 @@ export function assertPrimaryWorkbenchSourceScopeWorkset(
       !unit.providerKey ||
       !unit.displayName ||
       !unit.currentWorkbenchHref ||
-      /api\/|raw-json|legacy|compat/i.test(unit.currentWorkbenchHref)
+      /api\//i.test(unit.currentWorkbenchHref) ||
+      namesRetiredPrimaryWorkbenchRoute(unit.currentWorkbenchHref)
     ) {
       throw new Error("Primary workbench source-scope workset rows must link back to the typed workbench.");
     }

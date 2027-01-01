@@ -26,6 +26,16 @@ type Reply = Readonly<{
 /** A reply may depend on the parcel. */
 export type Script = Readonly<Partial<Record<Act, Reply | ((sent: Parcel) => Reply | undefined)>>>;
 export type Asked = Readonly<{ act: string; about: string; body: unknown }>;
+/** A file that it keeps, as it sends it. */
+export type Kept = Readonly<{
+  bytes: Buffer;
+  status?: number;
+  /** Does not say how long it is. */
+  isOpen?: true;
+  hangsUp?: true;
+}>;
+/** Where EasyPost keeps its files, which the stand-in does too. */
+export const keptAt = (name: string) => `https://easypost-files.s3.us-west-2.amazonaws.com/files/${name}`;
 export type Carrier = Awaited<ReturnType<typeof startCarrier>>;
 
 type Address = Readonly<{ name?: string; street1?: string }>;
@@ -77,6 +87,7 @@ export async function startCarrier(mode: Mode, isLive = false) {
   /** How the refund stands that each shipment was asked for. */
   const refunds = new Map<string, unknown>();
   const twice: string[] = [];
+  let files: Readonly<Record<string, Kept>> = {};
   let script: Script = {};
   const usual = (act: Act, about: string, sent: Parcel | null) => {
     if (act === "address")
@@ -99,6 +110,16 @@ export async function startCarrier(mode: Mode, isLive = false) {
   };
   const server = createServer((request, response) => {
     void (async () => {
+      const file = /^\/files\/([^/]+)$/u.exec(request.url ?? "")?.[1];
+      if (file !== undefined) {
+        asked.push({ act: "file", about: file, body: null });
+        // Its files are anybody's who has the address, so the key is no business of theirs.
+        if (request.headers.authorization !== undefined) strangers.push(`${request.url}`);
+        const { bytes = Buffer.alloc(0), status = bytes.length ? 200 : 404, isOpen, hangsUp } = files[file] ?? {};
+        response.writeHead(status, isOpen ? {} : { "content-length": String(bytes.length) });
+        if (!hangsUp) return void response.end(bytes);
+        return void response.write(bytes.subarray(0, bytes.length / 2), () => response.destroy());
+      }
       let text = "";
       for await (const chunk of request.setEncoding("utf8")) text += String(chunk);
       const body = text ? (JSON.parse(text) as Parcel) : null;
@@ -157,10 +178,14 @@ export async function startCarrier(mode: Mode, isLive = false) {
         apiBaseUrl: base,
         mode,
         liveShipments: isLive,
+        fetch: (input, init) =>
+          fetch(String(input).replace(/^https:\/\/easypost-files\.s3[^/]*/u, new URL(base).origin), init),
       }),
       postageWebhookGateway: createEasyPostPostageWebhookGateway({ webhookSecret: reportSecret }),
     }),
     says: (next: Script = {}) => void (script = next),
+    /** The files it keeps from now on, by their names. */
+    keeps: (next: Readonly<Record<string, Kept>>) => void (files = next),
     /** What it was asked since the last look. */
     asked: () => asked.splice(0),
     /** What it was asked without its key. */

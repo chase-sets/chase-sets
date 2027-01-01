@@ -842,7 +842,7 @@ describe("checkout confirmation request support", () => {
 
     expect(result).toMatchObject({
       reservations: [],
-      failure: { error: expect.objectContaining({ message: "Checkout stock could not be held." }) },
+      failure: { error: expect.objectContaining({ message: expect.stringContaining("Nothing was ordered.") }) },
     });
     expect(mockCreateCheckoutReservation).toHaveBeenCalledTimes(5);
   });

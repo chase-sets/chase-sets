@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { parseCatalogPrimaryWorkbenchRouteContext } from "../../ui/primary-workbench-route-context";
+import { validatePrimaryWorkbenchRouteContext } from "./primary-workbench-selection-contracts";
 import {
   CATALOG_SCOPE_RECORD_QUERY_KEYS,
   catalogScopeDetailCommandSubmission,
@@ -48,6 +50,19 @@ describe("Scope Detail daily workbench location", () => {
     expect(url.searchParams.get("languageCode")).toBe("ja");
     expect(url.searchParams.get("jobId")).toBe("sync_1");
     expect(url.searchParams.get("providerKey")).toBe("tcgdex");
+  });
+
+  it("joins a name with line breaks into one line, which the workbench accepts, and keeps other spaces", () => {
+    const named = scope({ name: "Legacy \r\n\n of  Destruction" });
+    const address = new URL("https://admin.example/catalog/scopes/scope_expansion_paldean_fates?providerKey=tcgdex");
+
+    const url = catalogScopeDetailDailyLocation(address, named);
+    expect(url.searchParams.get("expansionName")).toBe("Legacy of  Destruction");
+    expect(() => validatePrimaryWorkbenchRouteContext(parseCatalogPrimaryWorkbenchRouteContext(url))).not.toThrow();
+
+    const form = new FormData();
+    form.set("expansionName", named.name);
+    expect(catalogScopeDetailCommandSubmission(address, form, named)).not.toBeNull();
   });
 
   it("carries the provider, unit, import scope and profile selections while the record overrides hierarchy", () => {

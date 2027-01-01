@@ -5,7 +5,9 @@ use crate::{
     NAME, Stop,
     adjusting::Adjuster,
     adjustments::{self, Asked},
-    asking, attention, collections, health,
+    asking, attention, collections,
+    fundings::{self, Named},
+    health,
     holds::{self, Decision},
     jobs, kept, milliseconds,
     onboarding::{self, Applicant},
@@ -22,9 +24,9 @@ use crate::{
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Caller, Commits, Context, Failed, Hosted,
     Mount, Page, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce, job_events,
-    proofs,
 };
 use chase_sets_event_store::{Pool, now, room::changes_only_databases};
+use chase_sets_payments_api::reviewing::Reviewer;
 use chase_sets_policy_documents::{self as documents, reads};
 use chase_sets_projection_runner::js;
 use chase_sets_stripe::Stripe;
@@ -76,6 +78,12 @@ const PREPAID: &str = "/api/settlement/wallet/prepaid/accounts/{accountId}";
 const ATTENTION: &str = "/api/settlement/wallet/prepaid/attention";
 const SET_ASIDE: &str = "/api/settlement/wallet/prepaid/kept-facts/{eventId}/set-aside";
 const PUT_BACK: &str = "/api/settlement/wallet/prepaid/kept-facts/{eventId}/return";
+const ACKNOWLEDGE: &str =
+    "/api/settlement/wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge";
+const RECHECK: &str =
+    "/api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck";
+const SETTLE_OUTSIDE: &str =
+    "/api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund";
 const COLLECTIONS: &str = "/api/settlement/wallet/negative-balances/evaluate-collections";
 const PREVIEW: &str = "/api/settlement/wallet-adjustments/preview";
 const APPROVE: &str = "/api/settlement/wallet-adjustments/{adjustmentId}/approve";
@@ -98,11 +106,9 @@ pub const ASKING_STRIPE: &[(Method, &str)] = &[
     (Method::POST, MANAGE),
     (Method::POST, NOTIFY),
     (Method::POST, REFRESH),
+    (Method::POST, RECHECK),
+    (Method::POST, SETTLE_OUTSIDE),
 ];
-
-/// Those of them that belong to a proof of Stripe while one is under way, which is then the TypeScript API's. Where the
-/// account there is one for tests they need [the database](proofs::CONTROL) that says so.
-pub const SESSIONS: [&str; 3] = [BEGIN, MANAGE, NOTIFY];
 
 /// The accounts that were closed and those an operator belongs to are in its database.
 const IDENTITY: &str = "identity";
@@ -278,6 +284,9 @@ pub static CONTEXT: Context = Context {
             read(ATTENTION, Access::Permission(RECONCILE), Waits::All),
             reconcile(SET_ASIDE),
             reconcile(PUT_BACK),
+            reconcile(ACKNOWLEDGE),
+            reconcile(RECHECK),
+            reconcile(SETTLE_OUTSIDE),
             reconcile(COLLECTIONS),
             adjust(PREVIEW, "wallet-adjustments.create"),
             adjust(ADJUSTMENTS, "wallet-adjustments.create"),
@@ -324,7 +333,6 @@ pub static CONTEXT: Context = Context {
 struct Routes {
     settlement: Pool,
     identity: Pool,
-    control: Option<Pool>,
     payments: Pool,
     is_prepaid_on: bool,
 }
@@ -334,7 +342,6 @@ impl Routes {
         Self {
             settlement: hosted.database(NAME),
             identity: hosted.database(IDENTITY),
-            control: hosted.known_database(proofs::CONTROL),
             payments: hosted.database(PAYMENTS),
             is_prepaid_on: hosted.setting(PREPAID_BALANCE) == Some("true"),
         }
@@ -463,12 +470,6 @@ impl Routes {
     }
 }
 
-/// Leaves a change to the TypeScript API. Its body was read, nothing was stored for it and nobody else was asked.
-fn left() -> Answer {
-    changes_only_databases();
-    Answer::relayed()
-}
-
 /// Whether answering it may change something at Stripe or be told by it, so that no other host answers it as well.
 fn asks_stripe(rule: &Rule) -> bool {
     let mut asking = ASKING_STRIPE.iter();
@@ -574,13 +575,8 @@ impl Routes {
                 account: &caller.account_id,
                 books: self.books(&context, &commits)?,
             },
-            control: self.control.as_ref(),
         };
         let is_a_refresh = rule.path == REFRESH;
-        if !is_a_refresh && applicant.is_proving().await {
-            call.body.read().await?;
-            return Ok(left());
-        }
         match rule.path {
             MANAGE => return applicant.manage(acting.as_ref()).await,
             NOTIFY => return applicant.notify().await,
@@ -622,6 +618,39 @@ impl Routes {
         };
         let books = self.books(&context, &call.commits)?;
         Ok(books.hear(secrets, &body, signature.as_deref()).await)
+    }
+
+    /// What an operator does about a refund of added money that waits for a person. What they say is looked at before
+    /// the ids are.
+    async fn review(&self, rule: &Rule, call: Call) -> Result<Answer, Stop> {
+        let context = context(call.signed_in()?, &call);
+        let body = coerce::parse(&call.body.read().await?).unwrap_or_default();
+        let reason = kept::stated(&body).ok_or_else(kept::invalid)?;
+        let given = |name| call.params.get(name);
+        let request = fundings::Request {
+            reviewer: Reviewer {
+                payments: &self.payments,
+                settlement: &self.settlement,
+                is_held: self.is_prepaid_on,
+                context: &context,
+                commits: &call.commits,
+            },
+            funding: given("fundingId"),
+            reason: &reason,
+        };
+        match rule.path {
+            ACKNOWLEDGE => {
+                let index = fundings::index(given("index")).ok_or_else(kept::invalid)?;
+                request.acknowledge(index).await
+            }
+            RECHECK => request.recheck(stripe()?, given("refundId")).await,
+            SETTLE_OUTSIDE => {
+                let named = Named::read(&body).ok_or_else(kept::invalid)?;
+                let refund = given("refundId");
+                request.settle_outside(stripe()?, refund, &named).await
+            }
+            _ => Err(unhandled().into()),
+        }
     }
 
     /// What an operator does about payouts, about accounts that owe money, and about facts that wait to be
@@ -748,6 +777,7 @@ impl Answers for Routes {
                 (_, PAYOUTS) => self.pay_out(call).await,
                 (_, WEBHOOK) => self.hear(call).await,
                 (_, BEGIN | MANAGE | NOTIFY | REFRESH) => self.set_up(rule, call, acting).await,
+                (_, ACKNOWLEDGE | RECHECK | SETTLE_OUTSIDE) => self.review(rule, call).await,
                 (_, PREVIEW | ADJUSTMENTS | APPROVE | REJECT | REVERSE) => {
                     self.adjust(rule, call, acting).await
                 }
@@ -776,7 +806,7 @@ mod tests {
         query: &str,
         permissions: &[&'static str],
     ) -> Result<Answer, Failed> {
-        let body = r#"{"holdVersion":1,"maximumAmount":"5","reason":"No.","targetAccountId":"acc_1","direction":"credit","amount":"5","reasonCode":"goodwill-cash-credit"}"#;
+        let body = r#"{"holdVersion":1,"processor_refund_references":["re_1"],"maximumAmount":"5","reason":"No.","targetAccountId":"acc_1","direction":"credit","amount":"5","reasonCode":"goodwill-cash-credit"}"#;
         asked(rule, path, query, permissions, body).await
     }
 
@@ -835,6 +865,8 @@ mod tests {
             .replace("{jobId}", "job_1")
             .replace("{fundingId}", "wfp_1")
             .replace("{eventId}", "evt_1")
+            .replace("{refundId}", "wfr_1")
+            .replace("{index}", "0")
             .replace("{id}", "pay_1")
     }
 

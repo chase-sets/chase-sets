@@ -20,7 +20,7 @@ const onBoth = async ({ databases }: Bench, sql: string, values: readonly unknow
 /** JSON in a text of JSON, as an older release stored it. */
 const twice = (value: unknown) => JSON.stringify(JSON.stringify(value));
 
-const observation = (name: string, n: number, more: Row = {}): Row => ({
+export const observation = (name: string, n: number, more: Row = {}): Row => ({
   observation_id: `obs_seen_${name}`,
   provider_key: "tcgdex",
   external_key: `base-${n}`,
@@ -75,7 +75,7 @@ const lines = [
   {},
 ];
 
-const observations: readonly Row[] = [
+export const observations: readonly Row[] = [
   observation("full", 1, {
     sync_run_id: "run_1",
     source_updated_at: after(-10),
@@ -260,7 +260,7 @@ export async function seen(bench: Bench) {
   await onBoth(bench, "ALTER TABLE names_away RENAME TO catalog_product_content_types");
 }
 
-const candidate = (name: string, n: number, more: Row = {}): Row => ({
+export const candidate = (name: string, n: number, more: Row = {}): Row => ({
   candidate_id: `cmc_seen_${name}`,
   scope_record_id: "csr_seen",
   identity_fingerprint: `seen-${n}`,
@@ -299,7 +299,7 @@ const candidates: readonly Row[] = [
   candidate("deferred", 4, { status: "deferred", scope_record_id: "csr_other" }),
   candidate("rejected", 4, { status: "rejected", identity_json: { collectorNumber: 9 } }),
 ];
-const member = (of: string, name: string, n: number, more: Row = {}): Row => ({
+export const member = (of: string, name: string, n: number, more: Row = {}): Row => ({
   candidate_id: `cmc_seen_${of}`,
   observation_id: `obs_seen_${name}`,
   provider_key: "tcgdex",
@@ -384,7 +384,7 @@ export const others = [
   ["tenant", context(id("usr", 9), accounts.platform, "tnt_other")],
   ["nobody", null],
 ] as const;
-const work = (name: string, n: number, more: Row = {}): Row => ({
+export const work = (name: string, n: number, more: Row = {}): Row => ({
   job_id: `job_seen_${name}`,
   job_kind: "promote",
   status: "running",

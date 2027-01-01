@@ -82,9 +82,12 @@ async fn probe(data: Value) -> Option<Vec<String>> {
             "payment_deadline_payments_writer",
         )?),
     };
-    // The host names each once, before its first pass. The stand-in is on this machine. The job
-    // over lost disputes asks nobody else, and comes with the time it begins at.
+    // The host names each once, before its first pass. The stand-in is on this machine. The jobs
+    // over lost disputes and refunds ask nobody else, and the first comes with the time it
+    // begins at.
+    let is_refunded = data.get("refunded").is_some();
     let is_named = match data.get("from") {
+        _ if is_refunded => true,
         Some(at) => from(at.as_str()?.to_owned()),
         None => {
             let base = data.get("base")?.as_str()?;
@@ -100,6 +103,7 @@ async fn probe(data: Value) -> Option<Vec<String>> {
     let mut receipts = Vec::new();
     for _ in 0..data.get("passes")?.as_u64()? {
         receipts.push(told(match data.get("from") {
+            _ if is_refunded => run_refunded_orders(interval, target, control, owner).await,
             Some(_) => run_lost_disputes(interval, target, control, owner).await,
             None => run_payment_deadlines(interval, target, control, owner).await,
         }));

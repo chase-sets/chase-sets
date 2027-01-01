@@ -8,6 +8,7 @@ import {
 } from "@chase-sets/platform-runtime/mcp";
 import { type AuthMethodKey, type ContactMethodType } from "../../../support/runtime-support/common";
 import { createId } from "@chase-sets/primitives/typed-ids";
+import { parseContactMethodId } from "./contact-method-id";
 import { contactMethodInUseMessage, isHeldByAnotherUser } from "./contact-method-holder";
 import type { UserServices } from "./runtime";
 
@@ -124,7 +125,7 @@ export function createUserMcpHandlers(services: UserServices): UserMcpHandlers {
       streamId: `identity.user-${userId}`,
       command: {
         type: "VerifyContactMethod",
-        contactMethodId: readMcpTypedIdArgument(args, "contactMethodId", "ctm"),
+        contactMethodId: parseContactMethodId(readMcpStringArgument(args, "contactMethodId"), userId),
         verifiedAt: new Date().toISOString(),
       },
       context: createActorEventStoreContext(scopedActor),

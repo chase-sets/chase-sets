@@ -137,8 +137,8 @@ const setupSessionRow = {
   processor_status: "requires-action",
   consent_id: "consent_1",
   consent_text: "Save this card for future purchases.",
-  created_at: "2026-07-08T00:00:00.000Z",
-  updated_at: "2026-07-08T00:00:00.000Z",
+  created_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
   completed_at: null,
 };
 
@@ -627,7 +627,7 @@ function attemptRuntime(createSetupSession: PaymentProcessorGateway["createSetup
     db: db as never,
     processorGateway,
   });
-  return { runtime, processorGateway, eventStore, db };
+  return { runtime, processorGateway, eventStore, db, sessions };
 }
 
 const hostedSetup = (reference: string) => ({
@@ -681,6 +681,24 @@ describe("issue-10014 AC4 owner-authoritative start-payment-method-setup", () =>
     );
     expect(processorGateway.createSetupSession).toHaveBeenCalledTimes(1);
     expect(JSON.stringify({ first, replay, records: harness.records })).not.toContain("SYNTHETIC_CLIENT_SECRET");
+  });
+
+  it.each([
+    ["was used", { processor_status: "complete" }],
+    ["expired", { processor_status: "expired" }],
+    ["is a day old", { created_at: new Date(Date.now() - 24 * 3_600_000) }],
+  ])("does not give a setup page again that %s, and creates no second one under its key", async (_label, change) => {
+    const { runtime, processorGateway, sessions } = attemptRuntime(async () => hostedSetup("cs_SYNTHETIC_FIRST"));
+    const harness = setupRouteHarness(runtime);
+    await harness.call({});
+    for (const row of sessions.values()) Object.assign(row, change);
+
+    const replay = await harness.call({});
+
+    expect(replay.result.isError).toBe(true);
+    expect(JSON.stringify(replay)).toContain("already used or has expired");
+    expect(JSON.stringify(replay)).not.toContain("https://checkout.stripe.test");
+    expect(processorGateway.createSetupSession).toHaveBeenCalledTimes(1);
   });
 
   it("answers a crashed setup with a closed unconfirmed error on every replay, never a second setup", async () => {
