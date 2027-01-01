@@ -73,7 +73,7 @@ The native host's schedule finds the events of its groups by itself: it reads wh
 3. It does so only while its own worker's schedule is looking: from the schedule's first look at all its sources until its connection ends. Before and after that it stores every wake.
 4. When the connection ends, the cursor has already passed events that no wake was stored for. The relay then stores one wake for each scheduled group and source, at its cursor, and tries again until that succeeded or the schedule looks again. A relay that takes over while its own schedule is down does the same first, because the relay before it may have stored none.
 
-Nothing depends on the line to the host: a lost one costs at most the time to the next look. With or without the setting, `chase_sets_projection_event_to_turn_ms` records how long an event took from being stored to the end of the turn that applied it, with `wake` as `stored` or `told`. It follows one event at a time for each checkpoint and leaves out any that took five minutes or more.
+Nothing depends on the line to the host: a lost one costs at most the time to the next look. Only the host of the worker that holds the relay's lease is told. Where another worker's host has the admission, its groups find the event with their own next look. With or without the setting, `chase_sets_projection_event_to_turn_ms` records how long an event took from being stored to the end of the turn that applied it, with `wake` as `stored` or `told`. It follows one event at a time for each checkpoint and leaves out any that took five minutes or more.
 
 ## Listener URL Topology
 

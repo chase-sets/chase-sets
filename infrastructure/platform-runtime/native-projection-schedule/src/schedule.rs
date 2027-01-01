@@ -326,8 +326,19 @@ struct Track {
     held_open: Option<HeldOpen>,
     /// What the last status told of the group's health.
     told: Option<Health>,
+    /// And of how far its checkpoints were.
+    told_to: Vec<Option<i64>>,
     /// Its checkpoints may be past the readiness that is recorded of them.
     unready: bool,
+}
+
+impl Track {
+    /// Whether the group is further than was last told, and nowhere behind that.
+    fn went_on(&self, stored: &Stored) -> bool {
+        let mut told = stored.members.iter().zip(&self.told_to);
+        told.clone().any(|(member, told)| member.position > *told)
+            && told.all(|(member, told)| member.position >= *told)
+    }
 }
 
 /// A checkpoint of another group: its source, and how far it was as last read, if it was. One that
@@ -909,7 +920,9 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             for (i, stored) in at.groups.iter().zip(at.rows.borrow().iter()) {
                 let mut track = self.tracks[*i].borrow_mut();
                 let told = track.told.as_ref();
-                if told.is_some_and(|told| *told != Health::of(stored)) {
+                // Another worker may have moved it. A look that began before a turn here ended
+                // may bring older rows than that turn has told of.
+                if told.is_some_and(|told| *told != Health::of(stored) || track.went_on(stored)) {
                     self.tell(*i, &mut track, stored);
                 }
             }
@@ -1276,6 +1289,11 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
     fn tell(&self, i: usize, track: &mut Track, stored: &Stored) -> Value {
         let status = self.status(i, stored);
         track.told = Some(Health::of(stored));
+        track.told_to = stored
+            .members
+            .iter()
+            .map(|member| member.position)
+            .collect();
         self.host.report(Event::Status {
             group: i,
             status: status.clone(),

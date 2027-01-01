@@ -246,7 +246,7 @@ With the schedule, `WORKER_NATIVE_WAKE=native` (`off` by default; no environment
 3. The median and the 90th percentile of `chase_sets_projection_event_to_turn_ms` with `wake="told"` are not above those with `wake="stored"` from before.
 4. After a `native-schedule.lost` the relay logs a catch-up with the reason `schedule-ended` for each source.
 
-To take it back, set it to `off` or remove it. The relay stores every wake again from the worker's start, and no event is missed: until then the schedule finds them by itself.
+To take it back, set it to `off` or remove it. The relay stores every wake again from the worker's start, and no event is missed: the schedule finds by itself those that no wake was stored for. If the new worker's schedule is down just then, they wait until it looks again or the next event comes, because a relay without the setting does not know of them.
 
 To take the schedule back, remove `...doksWorkerNativeSchedulerEnv` from that environment's worker in `scripts/render-platform-helm-values.mjs` (from `hostEnv` for production, from `doksStagingWorkerNativeGroupsEnv` for staging) and render the values again, or set it to `off` on the Deployment until that is released (every Helm deploy before then sets it to `native` again); the worker then polls each group again. No group, job or checkpoint is affected.
 

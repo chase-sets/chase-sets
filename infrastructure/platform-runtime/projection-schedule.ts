@@ -363,7 +363,16 @@ export function createNativeProjectionSchedule(
       async (signal) => {
         const limit = deadlineSignal(HOLD_LIMIT_MS);
         try {
-          return await input.port.hold(input.fingerprint, name, AbortSignal.any([signal, limit.signal]));
+          const release = await input.port.hold(input.fingerprint, name, AbortSignal.any([signal, limit.signal]));
+          return (
+            release &&
+            (() => {
+              // Whatever this worker asked for has read the group's rows back by now.
+              const group = groups.get(name);
+              if (group) tell(() => wakes.observed(group.dispatch.group.getStatus()));
+              release();
+            })
+          );
         } catch (error) {
           // Its turn takes long; whoever waits for it defers, uncharged.
           if (limit.signal.aborted && !signal.aborted) return undefined;

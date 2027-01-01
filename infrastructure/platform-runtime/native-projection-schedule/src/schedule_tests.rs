@@ -1688,3 +1688,34 @@ async fn a_change_in_a_groups_health_is_told_without_a_pass() {
     })
     .await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_checkpoint_that_another_worker_moved_is_told_once() {
+    let world = World::new();
+    let told = || {
+        let events = world.events.take();
+        let status = events.iter().filter_map(|event| match event {
+            Event::Status { group: 0, status } => {
+                let position = status.pointer("/subscriptions/0/lastGlobalPosition");
+                position?.as_str().map(str::to_owned)
+            }
+            _ => None,
+        });
+        status.collect::<Vec<_>>()
+    };
+    during(&world, async |_| {
+        seconds(5).await;
+        world.held.set(true);
+        world.append("one");
+        seconds(1).await;
+        told();
+        world.stored.borrow_mut()[0].members[0].position = Some(6);
+        seconds(5).await;
+        assert_eq!(told(), ["6"]);
+        // Rows older than that, as of a look that began before, say nothing new.
+        world.stored.borrow_mut()[0].members[0].position = Some(5);
+        seconds(1).await;
+        assert_eq!(told(), [""; 0]);
+    })
+    .await;
+}

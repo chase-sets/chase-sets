@@ -374,7 +374,8 @@ describe("the schedule", () => {
     const { schedule, connections, reports, onEventToTurn } = scheduling(undefined, undefined, undefined, "told");
     const down = vi.fn();
     const ignore = schedule.wakes.onDown(down);
-    schedule.pump("one", { dispatch: dispatch("p"), ...reports() });
+    const one = dispatch("p");
+    schedule.pump("one", { dispatch: one, ...reports() });
     expect([schedule.wakes.has("p:catalog:v1"), schedule.wakes.has("q:catalog:v1")]).toEqual([true, false]);
     schedule.start();
     await vi.advanceTimersByTimeAsync(0);
@@ -409,6 +410,18 @@ describe("the schedule", () => {
     expect([schedule.wakes.isDown(), down.mock.calls.length]).toEqual([true, 1]);
     connections.at(-1)!.say({ event: "looked", waitedMs: 0 });
     expect([schedule.wakes.isLooking(), schedule.wakes.isDown()]).toEqual([true, false]);
+
+    // A pass that this worker asked for itself is not told of over the connection.
+    schedule.wakes.expect("p:catalog:v1", "9", new Date(Date.now()).toISOString());
+    const release = await schedule.hold("one")(new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(30);
+    const passed = {
+      ...told,
+      subscriptions: told.subscriptions.map((member) => ({ ...member, lastGlobalPosition: "9" })),
+    };
+    vi.spyOn(one.group, "getStatus").mockReturnValue(passed as never);
+    release!();
+    expect(onEventToTurn.mock.calls.slice(1)).toEqual([[{ wake: "told", durationMs: 30 }]]);
 
     ignore();
     connections.at(-1)!.end();
