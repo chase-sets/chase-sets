@@ -2088,6 +2088,83 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(fixture.item().id).toBeNull();
     });
 
+    describe("at an address Catalog worked out, because TCGdex's record names none", () => {
+      const promo = "https://assets.tcgdex.net/en/me/mep/027";
+      const recorded = (imageBaseUrl: string, image?: string, sourceRecordHash?: string) => {
+        const card = pokemonCard(imageBaseUrl);
+        const sourcePayload = { id: "mep-027", localId: "027", ...(image ? { image } : {}) };
+        const hash = sourceRecordHash ? { sourceRecordHash } : {};
+        return { ...card, observation: { ...card.observation, ...hash, sourcePayload } };
+      };
+      const page = async () => new Response("<p>", { headers: { "content-type": "text/html" } });
+
+      it.each<[string, () => Promise<Response>]>([
+        ["a page", page],
+        ["a refusal", async () => new Response(null, { status: 403 })],
+        ["nothing", async () => new Response(null, { status: 404 })],
+      ])("is left out when the host answers with %s", async (_case, answer) => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const fixture = await arrange([recorded(promo)]);
+        fixture.fetcher.mockImplementationOnce(answer);
+        await expect(fixture.apply()).resolves.toMatchObject({
+          status: "promoted",
+          appliedMode: "create",
+          diagnosticCode: "asset-processing-failed",
+        });
+        expect(fixture.item()).toMatchObject({ productAssetSets: [], imageUrls: [] });
+      });
+
+      it("still fails the card when the host cannot answer, so that it is tried again", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const fixture = await arrange([recorded(promo)]);
+        fixture.fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+        const failure: unknown = await fixture.apply().catch((error: unknown) => error);
+        expect(isPassingPictureFailure(failure)).toBe(true);
+        expect(fixture.item().id).toBeNull();
+      });
+
+      it("still fails the card when its record names that address and a page answers", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const fixture = await arrange([recorded(promo, promo)]);
+        fixture.fetcher.mockImplementationOnce(page);
+        await expect(fixture.apply()).rejects.toMatchObject({ code: "asset-processing-failed" });
+        expect(fixture.item().id).toBeNull();
+      });
+
+      it("gives way to a picture a later record names", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const fixture = await arrange([recorded(promo)]);
+        fixture.fetcher.mockResolvedValueOnce(new Response(null, { status: 404 }));
+        await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+        const named = "https://assets.tcgdex.net/en/me/mep-named/027";
+        fixture.recordObservation(recorded(named, named, "synthetic-named").observation);
+
+        await answerWithPicture(fixture);
+        await expect(fixture.apply("job_synthetic_named")).resolves.toMatchObject({ status: "promoted" });
+        expect(fixture.item().productAssetSets).toHaveLength(1);
+        expect(fixture.fetcher.mock.calls.map((call: readonly unknown[]) => String(call[0]))).toEqual([
+          `${promo}/high.webp`,
+          `${named}/high.webp`,
+        ]);
+      });
+
+      it("is asked for again when the latest record names none either", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const fixture = await arrange([recorded(promo)]);
+        fixture.fetcher.mockResolvedValueOnce(new Response(null, { status: 404 }));
+        await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+        const card = recorded(promo, undefined, "synthetic-unnamed").observation;
+        fixture.recordObservation({
+          ...card,
+          normalized: { ...card.normalized, imageBaseUrl: null },
+        } as typeof card);
+
+        await answerWithPicture(fixture);
+        await expect(fixture.apply("job_synthetic_unnamed")).resolves.toMatchObject({ status: "promoted" });
+        expect(fixture.item().productAssetSets).toHaveLength(1);
+      });
+    });
+
     it("is kept when a later record's address has none", async () => {
       vi.spyOn(console, "warn").mockImplementation(() => undefined);
       const first = await arrange([pokemonCard(address)], itemWithoutPicture());

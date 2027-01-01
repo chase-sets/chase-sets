@@ -10,10 +10,10 @@ rules against the incumbent's text. This crate has no worker selection, grant,
 readiness, session or serving change.
 
 The shared runner owns the sessions, lease, transaction, application ledger and
-quarantine. Each fact Payments reports of money an account adds by card becomes the
+quarantine. Each fact Payments reports of money an account adds becomes the
 command `buildSettlementWalletFundingSourceHandlers` gives that account's wallet:
 
-- A captured funding is credited as a lot of its own, without the card fee.
+- A captured funding is credited as a lot of its own, without the processing fee.
 - A paid refund ends its reservation. One that matches no open reservation is
   recorded on the wallet and debits nothing.
 - A refund that failed after it was paid returns its money to the lot, once Payments

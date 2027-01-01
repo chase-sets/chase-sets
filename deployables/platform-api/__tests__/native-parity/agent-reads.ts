@@ -62,6 +62,9 @@ export function is(bench: Bench, its: string, told: unknown, right: unknown) {
   bench.compare.note(its, has === wanted ? null : `has ${has}, not ${wanted}`);
 }
 
+/** Gives back every place, since a host that was killed gives back none for a while. Nobody may be asking. */
+export const freed = ({ databases }: Bench) => databases.control().query("DELETE FROM platform_realtime_stream_leases");
+
 export const counts = (page: unknown) => {
   const { items, total, count } = (page ?? {}) as Readonly<{ items?: readonly Row[]; total?: number; count?: number }>;
   return [items?.length, total, count];
@@ -112,7 +115,14 @@ export const pagesOf = (total: number, most: number): readonly (readonly [Row, s
 
 let granted = 0;
 /** An agent of the owner's that was granted these scopes. */
-export async function agentWith({ databases }: Bench, ...scopes: readonly string[]) {
+export const agentWith = (bench: Bench, ...scopes: readonly string[]) =>
+  agentOf(bench, [id("usr", 1), accounts.owner], ...scopes);
+
+export async function agentOf(
+  { databases }: Bench,
+  [user, account]: readonly [user: string, account: string],
+  ...scopes: readonly string[]
+) {
   const secret = `ucp_at_${randomBytes(24).toString("base64url")}`;
   minted.push(secret);
   granted += 1;
@@ -121,8 +131,8 @@ export async function agentWith({ databases }: Bench, ...scopes: readonly string
       authorization_id: id("upa", 970 + granted),
       platform_profile_url: "https://agent.example.test/profile",
       client_id: "parity-reader",
-      user_id: id("usr", 1),
-      account_id: accounts.owner,
+      user_id: user,
+      account_id: account,
       scopes,
       status: "active",
       access_token_hash: createHash("sha256").update(secret).digest("hex"),

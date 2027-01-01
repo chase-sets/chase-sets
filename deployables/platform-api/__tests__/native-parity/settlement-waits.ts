@@ -25,7 +25,11 @@ const untold = ([fundingId, amount]: Waiting[number]) => [fundingId, amount, nul
 /** What of the money added by card cannot be spent yet, and until when. */
 export async function waits(bench: Bench) {
   const { compare, at, databases } = bench;
-  const everywhere = async (context: "payments" | "settlement", sql: string, values: readonly unknown[] = []) => {
+  const everywhere = async (
+    context: "identity" | "payments" | "settlement",
+    sql: string,
+    values: readonly unknown[] = [],
+  ) => {
     for (const side of sides) await databases.on(side, context).query(sql, [...values]);
   };
   const shown = (prepaid: string) =>
@@ -91,6 +95,28 @@ export async function waits(bench: Bench) {
     await allowing(bench, limits);
     await told(`limits with ${name}`, spendable, waiting);
   }
+  // Money from a bank account has a wait of its own.
+  const banks = (card: JsonObject, bank: JsonObject): JsonObject => ({
+    spendWaitHours: { card, "bank-account": bank },
+  });
+  await startedAt(bench, account, "wfp_1", before, "bank-account");
+  const sooner: Waiting[number] = ["wfp_1", "10.00", after(captured.wfp_1, 60)];
+  for (const [name, limits, spendable, waiting] of [
+    ["nothing said", {}, "50.00", [first, second]],
+    ["no wait for cards", waitOf({ newAccount: 0 }), "70.00", [first]],
+    ["no wait for banks", banks({}, { newAccount: 0 }), "60.00", [second]],
+    ["a shorter wait for banks", banks({ newAccount: 72 }, { newAccount: 60 }), "50.00", [sooner, second]],
+    ["a wait for banks alone", banks({ newAccount: 0 }, { established: 72 }), "70.00", [first]],
+    ["something nobody knows", banks({}, { others: 1 }), "50.00", [untold(first), untold(second)]],
+  ] as readonly (readonly [string, JsonObject, string, Waiting])[]) {
+    await allowing(bench, limits);
+    await told(`limits for a bank account with ${name}`, spendable, waiting);
+  }
+  // A card that never waits needs nobody's age, and the money from the bank waits for it.
+  await allowing(bench, waitOf({ newAccount: 0 }));
+  await everywhere("identity", "ALTER TABLE event_store_events RENAME TO parity_away");
+  await told("an account whose age cannot be read", "70.00", [untold(first)]);
+  await everywhere("identity", "ALTER TABLE parity_away RENAME TO event_store_events");
   // Without the time a payment was started, its money waits as that of a new account.
   await allowing(bench, { newAccountDays: 0 });
   await started(null, null);
