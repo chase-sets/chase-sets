@@ -30,7 +30,8 @@ It follows `ebay-connection/api/route.ts` and what that calls, which `src/incumb
 
 ## Where it differs
 
-A body that this host reads no JSON in goes on to the TypeScript API as it came, before anything is stored.
+A body that this host reads no JSON in goes on to the TypeScript API as it came, before anything is stored. So does a
+request whose connection id is no valid escape or holds a `%00`.
 
 ## Settings
 
