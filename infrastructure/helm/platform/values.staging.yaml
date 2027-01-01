@@ -1063,6 +1063,8 @@ components:
         value: "native"
       - name: "WORKER_NATIVE_TURNS"
         value: "small"
+      - name: "WORKER_NATIVE_TELEMETRY"
+        value: "native"
     envOverrides:
       DATABASE_POOL_MAX: "14"
       WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS: "4"
