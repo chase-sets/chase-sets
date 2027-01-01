@@ -226,12 +226,14 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
     for (const { type, data } of [...parts, completion]) await append("ci_parts", type, data);
     await append("ci_one", resolvedType, { catalogItemId: "ci_one", products: [product("ci_one", {})] });
 
+    const services = catalogModule.createServices(createProjectionAwarePool(pool), {});
     const entry = {
       contextName: "catalog",
       mountRole: "active" as const,
       module: catalogModule,
-      services: catalogModule.createServices(createProjectionAwarePool(pool), {}),
+      services,
       pool,
+      projectionHandlerSets: services.projectors,
     };
     const group = resolveModuleProjectionGroups([entry], resolveModuleSubscriptions([entry])).find(
       (candidate) => candidate.projectionName === "catalog-product-measures-projection",
