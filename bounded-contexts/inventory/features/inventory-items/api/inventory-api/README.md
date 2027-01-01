@@ -105,6 +105,43 @@ answers one only while each route it tells of is native.
 2. The preview of what a delivery cost stores nothing. What is wrong with one card is told with its place in the list.
 3. The result of a change is told or is unavailable, and which of the reasons it was is not said.
 
+## What agents change
+
+`agent_changes.rs` answers these tools at `/mcp`. Each ends in the change of the route beside it. The host looks at who
+asks, at what they agreed to and at the key, and answers a tool only while its route is native.
+
+| Tool                                                                | Route under `/api/inventory`           |
+| ------------------------------------------------------------------- | -------------------------------------- |
+| `inventory.adjust-item`                                             | `POST /items/{id}/adjustments`         |
+| `inventory.add-stock`                                               | `POST /stock-intake`                   |
+| `inventory.create-import-batch`                                     | `POST /import-batches`                 |
+| `inventory.commit-import-batch`                                     | `POST /import-batches/{id}/commit`     |
+| For operators: `inventory.identify-recovered-item`                  | `POST /recovered-items/{id}/actions`   |
+| `inventory.inspect-recovered-item`                                  | the same, as are all below             |
+| `inventory.require-recovered-item-authenticity-review`              |                                        |
+| `inventory.complete-recovered-item-authenticity-review`             |                                        |
+| `inventory.record-recovered-item-disposition-authority`             |                                        |
+| `inventory.decide-recovered-item-disposition`                       |                                        |
+| `inventory.record-recovered-item-value`                             |                                        |
+| `inventory.correct-recovered-item-source`                           |                                        |
+| `inventory.merge-recovered-item`                                    |                                        |
+
+1. The key of a change of stock is the name of its attempt, a UUID of version 4. The same change under the same name is
+   told what it came to, here and at its route, and another one under it is refused. The host keeps no such key.
+2. A file is left to the import jobs under its key too, to be checked or to be put into stock. Its receipt names the job.
+   Of the second the host keeps the key besides.
+3. The host alone keeps the key of an action on a card that came back.
+4. A change of an item takes no cost and corrects none. A day it was acquired on belongs to more of it only.
+5. Stock that orders need is kept, unless a manager or an owner says that it was sold elsewhere and confirms that the
+   orders cannot be filled. The orders that give way are told.
+6. What is wrong with one card of a delivery is told with its place in the list, and then none of them is added.
+7. A change that the database fails to make is a failure and not a refusal, unless it took longer than a change may: that
+   is refused in words. The same call may be sent again where the key is an attempt's.
+8. A new file is refused in fewer words than at its route, which tells a seller the row of the spreadsheet. Its stock may go
+   to a place that is named, among those that are not archived. That looks the places up, so the tool is answered only
+   while their list is native too. A row with more than 2,000 columns or 256 KiB, or with a number above
+   2,147,483,647, is refused.
+
 ## Who may do what
 
 1. A read needs `inventory.view`, and a change `inventory.manage`. What came back to the facility needs
@@ -503,7 +540,8 @@ For its changes it also needs:
 
 `deployables/platform-api/__tests__/native-inventory-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
-compares the status, headers and body of each answer. `native-agent-inventory-parity.test.ts` does so for what
-agents read, and compares what is kept of each call. It is run like the one for
+compares the status, headers and body of each answer. `native-agent-inventory-parity.test.ts` and
+`native-agent-inventory-changes-parity.test.ts` do so for what agents read and change, and compare what is kept of each
+call. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.

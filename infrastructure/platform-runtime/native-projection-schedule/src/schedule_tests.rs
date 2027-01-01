@@ -1242,9 +1242,10 @@ async fn an_event_it_is_told_of_soon_after_a_turn_has_the_next_one_at_once() {
             world.looks.look_now("one");
             ms(100).await;
         }
-        let moves = world.noted();
-        let moves = moves.iter().filter(|line| line.starts_with("move a "));
-        assert!((2..=4).contains(&moves.count()));
+        let noted = world.noted();
+        let moves = noted.iter().filter(|line| line.starts_with("move a "));
+        // Each look brings one, and another for an event that came while that was written.
+        assert!((2..=7).contains(&moves.count()), "{noted:?}");
         // A group that fails is left alone as before, whatever it is told.
         seconds(3).await;
         world.refusing.borrow_mut().push(0);

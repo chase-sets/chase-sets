@@ -18,7 +18,7 @@ import { writesIn } from "./writes";
 type Row = Readonly<Record<string, unknown>>;
 export type Fact = readonly [kind: string, payload: JsonObject];
 
-/** An account adds money to its balance by card, asks how that stands, and has some of it paid back. */
+/** An account adds money to its balance, asks how that stands, and has some of it paid back. */
 export const paymentsAdds: Subject = {
   ...paymentsSaves,
   grants: {
@@ -46,7 +46,7 @@ export const refundOf = (n: number) => id("wfr", n);
 export const streamOf = (n: number) => `payments.wallet-funding-${fundingOf(n)}`;
 export const fact = (kind: string, payload: JsonObject): Fact => [`payments.wallet-funding-${kind}`, payload];
 
-/** What is asked for here unless it is said. The card is charged with the fee in it. */
+/** What is asked for here unless it is said. What is charged has the fee in it. */
 export const amount = "20.00";
 export type Quote = Readonly<{
   marketplace_checkout_fee_amount: string;
@@ -55,13 +55,15 @@ export type Quote = Readonly<{
 }>;
 const quotes = new Map<string, Quote>();
 /** What the fee comes to, as both sides say. */
-export async function quoteOf(bench: Bench, of = amount): Promise<Quote> {
-  const known = quotes.get(of);
+export async function quoteOf(bench: Bench, of = amount, method = "card"): Promise<Quote> {
+  const name = `${of} by ${method}`;
+  const known = quotes.get(name);
   if (known) return known;
   stripeOf(bench).answers([]);
-  const { native } = await bench.compare.same(`a quote of ${of}`, 200, asking(bench, { requestedAmount: of }));
+  const ask = asking(bench, { requestedAmount: of, paymentMethodCategory: method });
+  const { native } = await bench.compare.same(`a quote of ${name}`, 200, ask);
   const { quote } = native.json<Readonly<{ quote: Quote }>>();
-  quotes.set(of, quote);
+  quotes.set(name, quote);
   return quote;
 }
 
@@ -123,7 +125,11 @@ export const made = (n: number, reference = intentOf(n)) =>
   fact("created", { processorPaymentReference: reference, processorRedirectUrl: null });
 export const paid = () => fact("captured", { occurredAt: new Date(Date.now() - day / 2).toISOString() });
 export const cancelled = () => fact("cancelled", { occurredAt: new Date(Date.now() - day / 2).toISOString() });
-export const begun = (n: number, quote: Quote) => [quoted(n, quote), claimed(), made(n)];
+export const begun = (n: number, quote: Quote, change: JsonObject = {}) => [
+  quoted(n, quote, change),
+  claimed(),
+  made(n),
+];
 export const records = (bench: Bench, n: number, facts: readonly Fact[]) => tell(bench, streamOf(n), facts, "payments");
 /** Everything of these payments is the same on both sides, and so is every wallet. */
 export async function same(bench: Bench, name: string) {

@@ -3,6 +3,7 @@
 //! moves here and back.
 
 mod agent_commerce;
+pub mod agent_grant_revocation;
 mod agent_tools;
 pub mod caller;
 pub mod config;
@@ -18,6 +19,7 @@ pub mod ownership;
 pub mod policy_console;
 mod realtime;
 pub mod relay;
+pub mod schema_apply;
 pub mod schema_look;
 pub mod seed;
 pub mod streams;

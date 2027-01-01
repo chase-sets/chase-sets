@@ -102,6 +102,7 @@ it.skipIf(!config)(
         pictured,
         answer,
         tcgdex,
+        promo,
         withdraw,
         replace,
         restore,
@@ -877,6 +878,48 @@ it.skipIf(!config)(
           });
         await pictured("p-later", await submit());
         await pictured("p-later-again", await submit());
+        // TCGdex may have no picture at an address that its record does not name, and then the card goes without.
+        await scene("promo_pokemon");
+        const page = { type: "text/html", body: Buffer.from("<p>") };
+        const promos: Record<string, Answer> = {
+          corrected: { status: 404 },
+          unsaid: { status: 404 },
+          arrived: page,
+          denied: { status: 403 },
+          named: page,
+          unavailable: { status: 503 },
+        };
+        const itsPicture = (label: string) => "https://assets.tcgdex.net/en/me/mep/" + label;
+        for (const [at, [label, given]] of Object.entries(promos).entries())
+          await matched(label, [
+            await pokemon(
+              "obs_promo_" + label,
+              `87${at}`,
+              promo(label, `87${at}`, given, label === "named" ? itsPicture(label) : undefined),
+            ),
+          ]);
+        const lastTry = async () => {
+          const job = await submit();
+          await inc.query(`UPDATE ${UNITS} SET attempt_count=4 WHERE job_id=$1`, [job]);
+          return job;
+        };
+        await pictured("p-promo", await lastTry());
+        // A later record names another one, or none, and TCGdex has those it did not have.
+        const promoSince = (label: string, number: string, given: Record<string, unknown>) =>
+          pokemon("obs_promo_" + label, number, {
+            card: { ...tcgdexCard.card, localId: number },
+            catalogHashMaterial: { ...tcgdexCard.catalogHashMaterial, id: "sv01-" + number, revision: "later" },
+            ...given,
+          });
+        await promoSince("corrected", "870", {
+          ...tcgdex("en/corrected", { ...webp, body: await drawn(83, "webp") }),
+          sourcePayload: { id: "mep-870", localId: "870", image: "https://assets.tcgdex.net/en/corrected" },
+        });
+        await promoSince("unsaid", "871", { imageBaseUrl: null, sourceImageUrls: [] });
+        for (const [at, label] of ["unsaid", "arrived"].entries())
+          answers.set(itsPicture(label) + "/high.webp", { ...webp, body: await drawn(85 + at, "webp") });
+        await pictured("p-promo-later", await lastTry());
+        await pictured("p-promo-again", await lastTry());
         // TCGdex learns the finish an applied card was printed in. Its Item gets that one, and gives up the products
         // of the other, unless the card has both, nobody knows the new one or another candidate holds it.
         await scene("finished");
@@ -2148,6 +2191,15 @@ const RECEIPTS: readonly string[] = [
   "p-later-again=ran 4 4 0 0 | processed 4",
   "p-later-again-says=absent: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; corrected: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; drawn: skipped-not-eligible Catalog Merge Candidate application is already complete.; unavailable: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.",
   "p-later-again-kept=3 asked, 0 kept",
+  "p-promo=ran 6 6 6 0 | processed 6",
+  "p-promo-says=arrived: promoted create asset-processing-failed; corrected: promoted create asset-processing-failed; denied: promoted create asset-processing-failed; named: failed asset-processing-failed asset-processing-failed: TCGdex high quality asset must be image/webp for https://assets.tcgdex.net/en/me/mep/named/high.webp.; unavailable: failed asset-processing-failed asset-processing-failed: TCGdex asset request failed with 503 for https://assets.tcgdex.net/en/me/mep/unavailable/high.webp.; unsaid: promoted create asset-processing-failed",
+  "p-promo-kept=6 asked, 0 kept",
+  "p-promo-later=ran 6 6 5 0 | processed 6",
+  "p-promo-later-says=arrived: promoted create; corrected: promoted create; denied: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; named: failed asset-processing-failed asset-processing-failed: TCGdex high quality asset must be image/webp for https://assets.tcgdex.net/en/me/mep/named/high.webp.; unavailable: failed asset-processing-failed asset-processing-failed: TCGdex asset request failed with 503 for https://assets.tcgdex.net/en/me/mep/unavailable/high.webp.; unsaid: promoted create",
+  "p-promo-later-kept=6 asked, 21 kept",
+  "p-promo-again=ran 6 6 2 0 | processed 6",
+  "p-promo-again-says=arrived: skipped-not-eligible Catalog Merge Candidate application is already complete.; corrected: skipped-not-eligible Catalog Merge Candidate application is already complete.; denied: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; named: failed asset-processing-failed asset-processing-failed: TCGdex high quality asset must be image/webp for https://assets.tcgdex.net/en/me/mep/named/high.webp.; unavailable: failed asset-processing-failed asset-processing-failed: TCGdex asset request failed with 503 for https://assets.tcgdex.net/en/me/mep/unavailable/high.webp.; unsaid: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "p-promo-again-kept=3 asked, 0 kept",
   "p-finished=ran 7 7 3 0 | processed 7",
   "p-finished-says=both: skipped-not-eligible Catalog Merge Candidate application is already complete.; foil and rarer: promoted create; foil: promoted create; holder: skipped-not-eligible Catalog Merge Candidate application is already complete.; taken: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown and rarer: promoted create; unknown: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "p-finished-kept=0 asked, 0 kept",

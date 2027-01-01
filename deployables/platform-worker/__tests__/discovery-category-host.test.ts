@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { mkdtemp, readdir, readFileSync, rm, stat } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { promisify } from "node:util";
 import ts from "@chase-sets/typescript-compiler-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -146,6 +147,7 @@ class FakeChild extends EventEmitter {
   signalCode: NodeJS.Signals | null = null;
   pid: number | undefined = 4242;
   readonly signals: string[] = [];
+  readonly stderr = new PassThrough();
   constructor(readonly env: Record<string, string>) {
     super();
   }
@@ -3254,9 +3256,10 @@ describe("Discovery category host supervisor", () => {
   it("runs the host in a private directory, restarts it after an exit and drains it on stop", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
+    const warned: unknown[] = [];
     const host = await startDiscoveryCategoryHost({
       urls,
-      logger,
+      logger: { ...logger, warn: (_message, fields) => warned.push(fields) },
       spawnProcess,
       socketRoot: root,
       buildFile: await buildFile(root),
@@ -3269,6 +3272,11 @@ describe("Discovery category host supervisor", () => {
     }
     expect(children).toHaveLength(1);
     expect(children[0]!.env.DISCOVERY_CATEGORY_SOCKET).toBe(host.socket);
+
+    // What the host says of itself is in the worker's log, whatever its telemetry does.
+    children[0]!.stderr.write(`${JSON.stringify({ level: "warn", type: "native-host.noted", text: "a" })}\n`);
+    await waitFor(() => warned.length === 1, 5_000);
+    expect(warned).toEqual([{ type: "native-host.noted", runtime: "native", said: "a" }]);
 
     children[0]!.exit(1);
     await waitFor(() => children.length === 2, 5_000);
@@ -3343,7 +3351,7 @@ describe("Discovery category host supervisor", () => {
       DISCOVERY_CATEGORY_SOCKET: host.socket,
       DISCOVERY_SEARCH_SOCKET: host.search!.socket,
     });
-    expect(spawned[0]).toMatchObject({ stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
+    expect(spawned[0]).toMatchObject({ stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
     // No private directory: the pipes' own DACL keeps other users out.
     expect((await promisify(readdir)(root)).filter((name) => name.startsWith("chase"))).toEqual([]);
     // Nothing answers on these names, so the host is not ready.

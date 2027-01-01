@@ -125,6 +125,18 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             POSTAGE_AGENTS,
+            "function policyCommand(",
+            "\nexport function createOrderingPostagePolicyMcpHandlers(",
+            0x4cde_80bf_d032_f971,
+        ),
+        (
+            POSTAGE_AGENTS,
+            "  const createPolicy: McpToolHandler",
+            "\n  return {",
+            0xaafc_bd60_b044_b163,
+        ),
+        (
+            POSTAGE_AGENTS,
             "  const listPolicies: McpToolHandler",
             "\n  const createPolicy: McpToolHandler",
             0xee9f_1faf_1009_dd1f,

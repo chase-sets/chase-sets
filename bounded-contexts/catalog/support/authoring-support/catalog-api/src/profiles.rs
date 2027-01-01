@@ -142,7 +142,7 @@ impl<'a> Named<'a> {
     }
 }
 
-fn read<'a>(rows: impl IntoIterator<Item = &'a Row>) -> Result<Vec<Version>, Failed> {
+pub fn read<'a>(rows: impl IntoIterator<Item = &'a Row>) -> Result<Vec<Version>, Failed> {
     rows.into_iter().map(Version::read).collect()
 }
 
@@ -270,7 +270,7 @@ async fn unhindered(db: &Pool, caller: &Caller, named: &Named<'_>) -> Result<(),
 }
 
 /// The rows of a provider, which nobody else changes before the transaction ends.
-async fn held(db: &mut Session, provider: &str) -> Result<Vec<Row>, Stop> {
+pub async fn held(db: &mut Session, provider: &str) -> Result<Vec<Row>, Stop> {
     let provider = lowered(provider);
     let name = format!("catalog_provider_profile_versions:{provider}");
     db.query(LOCK, &[(&name, Type::TEXT)]).await?;
@@ -496,7 +496,7 @@ async fn ended(mut db: Session, version: &Version) -> Result<Value, Stop> {
 }
 
 /// Stores a version and the sections it is shown in.
-async fn save(db: &mut Session, version: &Version) -> Result<Version, Stop> {
+pub async fn save(db: &mut Session, version: &Version) -> Result<Version, Stop> {
     let json = |value: &Value| (!value.is_null()).then(|| js::stringify(value));
     let [profile, source, fixtures] =
         [&version.profile, &version.source, &version.fixtures].map(js::stringify);
@@ -526,7 +526,7 @@ async fn save(db: &mut Session, version: &Version) -> Result<Version, Stop> {
 }
 
 /// `refreshCatalogProviderProfileVersionSectionProjections`
-async fn project(db: &mut Session, version: &Version) -> Result<(), Stop> {
+pub async fn project(db: &mut Session, version: &Version) -> Result<(), Stop> {
     let sections = sections(version)?;
     let edited = |last: &str, first: &str| {
         let value = [last, first].map(|name| version.audit.get(name));

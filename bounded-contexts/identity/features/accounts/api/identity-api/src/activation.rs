@@ -10,7 +10,12 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Append, Context, DbError, Expected, Pool, StoreError, append, now};
-use chase_sets_policy_documents::consent::{self, Authority};
+use chase_sets_policy_documents::{
+    SOURCE, Stop,
+    consent::{self, Authority},
+    governed::{Governed, beside},
+};
+use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
@@ -33,6 +38,40 @@ pub const NOT_IN_FORCE: &str = "No Terms of Service version is currently active 
 const CURRENT: &str = "SELECT policy_version, recorded_at FROM identity_consent_current_states \
     WHERE policy_key = $1 AND (user_id = $2 OR account_id = $3) \
     ORDER BY updated_at DESC, consent_id DESC LIMIT 1";
+
+/// Which version of the terms of service is named as the one to agree to, as an operator sets it at the policy
+/// console. That puts no text in force.
+pub static GOVERNED: &[Governed] = &[Governed {
+    key: "identity.terms-of-service-active-version",
+    source: SOURCE,
+    decode: named,
+}];
+
+pub const NO_OBJECT: &str = "Consent active-version policy value must be an object.";
+pub const NO_VERSION: &str = "Consent active-version policy version must match /^v[1-9][0-9]*$/.";
+
+/// `decodeConsentPolicyVersionValue`
+fn named(value: &Value) -> Result<Value, Stop> {
+    let fields = value.as_object().ok_or_else(|| Stop::refused(NO_OBJECT))?;
+    if let Some(other) = beside(fields, &["version"]) {
+        return Err(Stop::Refused(format!(
+            "Consent active-version policy value carries unexpected field '{other}'."
+        )));
+    }
+    let version = fields.get("version").and_then(Value::as_str);
+    let version = js::trim(version.unwrap_or_default());
+    if !is_version(version) {
+        return Err(Stop::refused(NO_VERSION));
+    }
+    Ok(json!({ "version": version }))
+}
+
+/// `TERMS_OF_SERVICE_CONSENT_VERSION_PATTERN`
+fn is_version(text: &str) -> bool {
+    let number = text.strip_prefix('v').unwrap_or_default();
+    let is_number = number.bytes().all(|byte| byte.is_ascii_digit());
+    is_number && !number.is_empty() && !number.starts_with('0')
+}
 
 /// Why nothing was changed.
 type Refused = (StatusCode, &'static str);
@@ -120,11 +159,6 @@ fn why_not_put_in_force(fields: Option<&Map<String, Value>>) -> Refused {
 /// `isActivationInput`
 fn is_activation(fields: &Map<String, Value>) -> bool {
     let text = |name: &str| fields.get(name).and_then(Value::as_str);
-    let is_version = |text: &str| {
-        let number = text.strip_prefix('v').unwrap_or_default();
-        let is_number = number.bytes().all(|byte| byte.is_ascii_digit());
-        text.len() <= 64 && is_number && !number.is_empty() && !number.starts_with('0')
-    };
     let is_document = |text: &str| {
         let is_known = |byte: u8| byte.is_ascii_alphanumeric() || b"._-".contains(&byte);
         let first = text.bytes().next();
@@ -133,7 +167,7 @@ fn is_activation(fields: &Map<String, Value>) -> bool {
             && text.bytes().all(is_known)
     };
     fields.len() == 3
-        && text("version").is_some_and(is_version)
+        && text("version").is_some_and(|text| text.len() <= 64 && is_version(text))
         && text("documentId").is_some_and(is_document)
         && text("contentFingerprint").is_some_and(crate::is_fingerprint)
 }
@@ -216,6 +250,41 @@ mod tests {
             assert_eq!(why(&body), "invalid_activation_input", "{body}");
         }
         assert_eq!(why(&json!([])), "invalid_activation_input");
+    }
+
+    #[test]
+    fn a_version_is_named_and_nothing_beside_it() {
+        let named = |value: Value| named(&value);
+        let second = || Ok(json!({ "version": "v2" }));
+        assert_eq!(named(json!({ "version": "v2" })), second());
+        assert_eq!(named(json!({ "version": "\u{feff} v2\n" })), second());
+        let long = format!("v{}", "1".repeat(100));
+        assert_eq!(
+            named(json!({ "version": long })),
+            Ok(json!({ "version": long }))
+        );
+        for value in [Value::Null, json!([]), json!("v2"), json!(2)] {
+            assert_eq!(named(value), Err(Stop::refused(NO_OBJECT)));
+        }
+        for version in [
+            json!(""),
+            json!("v"),
+            json!("v0"),
+            json!("v02"),
+            json!("V2"),
+            json!("v2.0"),
+            json!("2"),
+            json!(2),
+            json!(["v2"]),
+            Value::Null,
+        ] {
+            let refused = named(json!({ "version": version }));
+            assert_eq!(refused, Err(Stop::refused(NO_VERSION)), "{version}");
+        }
+        assert_eq!(named(json!({})), Err(Stop::refused(NO_VERSION)));
+        let other = "Consent active-version policy value carries unexpected field '7'.";
+        let refused = named(json!({ "version": 2, "more": 1, "7": 1 }));
+        assert_eq!(refused, Err(Stop::refused(other)));
     }
 
     #[test]

@@ -1,9 +1,14 @@
-//! What the host says of itself over OpenTelemetry, where the worker lets it: its standard
-//! streams go nowhere, and the worker sees only its replies and its exit code. The lines
+//! What the host says of itself over OpenTelemetry, where the worker lets it. The lines
 //! say why it ended and what a pass that did not finish ran into, by fixed names. None
-//! carries an error's text, which may quote a statement, a row or an address.
+//! carries an error's text, which may quote a statement, a row or an address. Why it ended
+//! or panicked, and what a runner says itself (`notes`), go to the worker's log as well,
+//! with or without telemetry (`console`). Where this program is the worker, that log is its own.
+use super::console;
 use crate::heard::{Of, Outcome, Said, host};
-use chase_sets_projection_runner::postgres::{Error, holds};
+use chase_sets_projection_runner::{
+    notes,
+    postgres::{Error, holds},
+};
 use chase_sets_projection_schedule::{Cause, operations::Worked};
 use chase_sets_worker_front::server;
 use std::{
@@ -25,12 +30,18 @@ const FLUSH_LIMIT: Duration = Duration::from_secs(3);
 pub struct Exporting(Option<chase_sets_observability::Telemetry>);
 
 /// Exports as the environment says, which the worker fills in only when it is to
-/// (`WORKER_NATIVE_TELEMETRY`). Without that nothing is said anywhere. Call it outside of an
-/// asynchronous runtime. What a linked crate logs of its own is left out. A worker that runs `alone`
-/// prints its lines where it has no collector: then nobody else speaks for it.
+/// (`WORKER_NATIVE_TELEMETRY`). Without that only the worker hears of it (`console`). Call it
+/// outside of an asynchronous runtime. What a linked crate logs of its own is left out. A worker that
+/// runs `alone` prints its lines where it has no collector: then nobody else speaks for it.
 pub fn start(build: &str, alone: bool) -> Exporting {
     std::panic::set_hook(Box::new(panicked));
     holds::watch(held);
+    if alone {
+        notes::watch(noted);
+    } else {
+        console::start();
+        notes::watch(|level, line| console::say(level, "native-host.noted", line));
+    }
     let telemetry = chase_sets_observability::init_only(SERVICE, build, module_path!());
     if telemetry.is_none() && alone {
         chase_sets_observability::print_only(module_path!());
@@ -38,8 +49,28 @@ pub fn start(build: &str, alone: bool) -> Exporting {
     Exporting(telemetry)
 }
 
+/// What a runner says itself, as the TypeScript worker's log has it.
+fn noted(level: notes::Level, said: &str) {
+    macro_rules! note {
+        ($level:ident) => {
+            tracing::$level!(
+                r#type = "native-host.noted",
+                runtime = "native",
+                said,
+                "The native host passed on a line of a runner."
+            )
+        };
+    }
+    match level {
+        notes::Level::Info => note!(info),
+        notes::Level::Warning => note!(warn),
+        notes::Level::Error => note!(error),
+    }
+}
+
 impl Drop for Exporting {
     fn drop(&mut self) {
+        console::finish();
         let Some(telemetry) = self.0.take() else {
             return;
         };
@@ -57,12 +88,15 @@ impl Drop for Exporting {
 /// Where it panicked. The message may quote a value.
 fn panicked(info: &PanicHookInfo<'_>) {
     let place = info.location();
+    let (file, line) = place.map_or(("", 0), |place| (place.file(), place.line()));
     tracing::error!(
         r#type = "native-host.panicked",
-        file = place.map_or("", |place| place.file()),
-        line = place.map_or(0, |place| place.line()),
+        file,
+        line,
         "The native host panicked."
     );
+    let place = format!("{file}:{line}");
+    console::say(notes::Level::Error, "native-host.panicked", &place);
 }
 
 /// The incumbent worker's histogram of how long a transaction held its context's append lock.
@@ -99,11 +133,14 @@ pub fn ended(done: Result<(), ()>, stage: &'static str) {
             r#type = "native-host.ended",
             "The native host ended as it was asked to."
         ),
-        Err(()) => tracing::error!(
-            r#type = "native-host.failed",
-            stage,
-            "The native host could not go on."
-        ),
+        Err(()) => {
+            tracing::error!(
+                r#type = "native-host.failed",
+                stage,
+                "The native host could not go on."
+            );
+            console::say(notes::Level::Error, "native-host.failed", stage);
+        }
     }
 }
 

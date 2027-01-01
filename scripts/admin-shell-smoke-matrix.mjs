@@ -754,6 +754,38 @@ export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
     status: 200,
     answerKey: "items",
   },
+  {
+    id: "SMOKE-READ-PLATFORM-CONTROL-ATTENTION",
+    context: "platform-control",
+    path: "/api/platform/operations-attention",
+    needs: null,
+    status: 200,
+    answerKey: "items",
+  },
+  {
+    id: "SMOKE-READ-POLICY-CONSOLE-POLICIES",
+    context: "policy-console",
+    path: "/api/platform/policy-console",
+    needs: "platform-policy.view",
+    status: 200,
+    answerKey: "items",
+  },
+  {
+    id: "SMOKE-READ-CATALOG-PROMOTIONS-CONTROLS",
+    context: "catalog-promotions",
+    path: "/api/catalog/source-observations/integration-control-plane/rollout-evidence",
+    needs: "catalog.view",
+    status: 200,
+    answerKey: "policyGeneratedAt",
+  },
+  {
+    id: "SMOKE-READ-OPERATOR-SESSION",
+    context: "operator-session",
+    path: "/api/catalog/operator-session",
+    needs: "catalog.view",
+    status: 200,
+    answerKey: "grant",
+  },
 ];
 
 function requiresFulfillmentPostage(row) {

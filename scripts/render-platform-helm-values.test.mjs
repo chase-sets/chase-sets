@@ -609,6 +609,10 @@ describe("render platform Helm values", () => {
     const stagingWithoutInheritedEnv = structuredClone(staging);
     delete stagingWithoutInheritedEnv.components["platform-api"].env;
     delete stagingWithoutInheritedEnv.components["platform-worker"].env;
+    // Names alone: the native host gets the value that the component has.
+    const { nativeHost } = stagingWithoutInheritedEnv.components["platform-api"];
+    expect(nativeHost.componentEnv.filter((name) => !/^[A-Z0-9_]+$/.test(name))).toEqual([]);
+    delete nativeHost.componentEnv;
     expect(JSON.stringify(stagingWithoutInheritedEnv)).not.toContain("CATALOG_INTEGRATION_");
   });
 
@@ -931,7 +935,7 @@ describe("render platform Helm values", () => {
         "BOOTSTRAP_DATABASE_URL_PRICING",
         "BOOTSTRAP_DATABASE_URL_CHANNELS",
         "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
-        // For the notification dispatchers, `case-delivery` and `notice-facts`.
+        // For the notification dispatchers, `case-delivery`, `notice-facts` and `notice-disputes`.
         "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS",
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
@@ -948,6 +952,13 @@ describe("render platform Helm values", () => {
       "label-postage",
       "case-delivery",
       "notice-facts",
+      "dispute-holds",
+      "dispute-orders",
+      "dispute-support",
+      "metrics-disputes",
+      "notice-disputes",
+      "offer-accept",
+      "offer-batch-end",
     ];
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     expect(doksStagingNativeProjectionGroups.filter((group) => own.includes(group))).toEqual(own);
@@ -966,6 +977,7 @@ describe("render platform Helm values", () => {
       { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
       { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
       { name: "WORKER_NATIVE_TURNS", value: "small" },
+      { name: "WORKER_NATIVE_JOB_SCHEDULE", value: "native" },
       { name: "WORKER_NATIVE_TELEMETRY", value: "native" },
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
@@ -1024,6 +1036,9 @@ describe("render platform Helm values", () => {
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_SCHEDULER")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_JOBS")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_TURNS")).toBe(false);
+    // Only staging's host runs its jobs by its own schedule.
+    for (const env of [previewWorkerEnv, productionWorker.env])
+      expect(env.some(({ name }) => name === "WORKER_NATIVE_JOB_SCHEDULE")).toBe(false);
     // Only staging's host sends its own log lines and metrics.
     for (const env of [previewWorkerEnv, productionWorker.env])
       expect(env.some(({ name }) => name === "WORKER_NATIVE_TELEMETRY")).toBe(false);
@@ -1095,8 +1110,13 @@ describe("render platform Helm values", () => {
       "catalog.product-measure-sweep",
       "auth.session-closure-recovery",
       "fulfillment.carrier-event-retry",
+      "ordering.refunded-order-cancellation",
+      "ordering.interrupted-order-release",
+      "job:discovery.google-shopping-full-sync-jobs.lane-1",
+      "job:discovery.google-shopping-incremental-sync-jobs.lane-1",
+      "job:discovery.google-shopping-diagnostics-jobs.lane-1",
     ]);
-    expect(new Set(doksStagingNativeJobs).size).toBe(55);
+    expect(new Set(doksStagingNativeJobs).size).toBe(60);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
@@ -1118,10 +1138,10 @@ describe("render platform Helm values", () => {
     const required = ["catalog", "discovery", ...hostContexts(picker, groups, jobs)].map(
       (context) => `BOOTSTRAP_DATABASE_URL_${contextEnvironmentToken(context)}`,
     );
-    // Only the dispatchers, the retention sweeps and these two groups open Notifications' database, so handing
+    // Only the dispatchers, the retention sweeps and these three groups open Notifications' database, so handing
     // back any other job leaves the groups' host as it was.
     const others = jobs.filter((name) => !name.endsWith(".notification-dispatcher") && name !== "retention-sweeps");
-    const elsewhere = groups.filter((name) => name !== "case-delivery" && name !== "notice-facts");
+    const elsewhere = groups.filter((name) => !["case-delivery", "notice-facts", "notice-disputes"].includes(name));
     expect(hostContexts(picker, elsewhere, others)).toEqual(hostContexts(picker, elsewhere));
     const added = hostContexts(picker, elsewhere, jobs).filter(
       (name) => !hostContexts(picker, elsewhere).includes(name),
@@ -1145,6 +1165,24 @@ describe("render platform Helm values", () => {
     const control = "PLATFORM_CONTROL_DATABASE_URL";
     expect(env.find((entry) => entry.name === control)).toEqual({ name: control, secret: true, secretKey: control });
     expect([value("WORKER_NATIVE_SCHEDULER"), value("WORKER_NATIVE_IDLE_CHECK")]).not.toEqual(["native", undefined]);
+  });
+
+  it.each([
+    ["staging", buildPlatformHelmStagingValues],
+    ["production", buildPlatformHelmProductionValues],
+  ])("lists nothing in %s that would ask Google or needs a tax quote", (_environment, build) => {
+    const { components, global } = build();
+    const { env, envOverrides } = components["platform-worker"];
+    // As the chart has it: an override counts for what the worker names, and its own comes before one for all.
+    const overrides = { ...global?.envOverrides, ...envOverrides };
+    const settings = new Map(env.map(({ name, value }) => [name, overrides[name] ?? value]));
+    // The lanes ask Google nothing only while none of its settings is there. Setting one needs a decision first.
+    if (settings.get("WORKER_NATIVE_JOBS").includes("google-shopping"))
+      expect([...settings.keys()].filter((name) => name.startsWith("GOOGLE_MERCHANT_"))).toEqual([]);
+    // These groups know no tax but zero. They need a runner that asks the provider before one is required.
+    const groups = settings.get("WORKER_NATIVE_PROJECTION_GROUPS").split(",");
+    if (groups.includes("offer-accept") || groups.includes("offer-batch-end"))
+      expect(settings.get("TAX_PROVIDER_BACKED_QUOTES_REQUIRED")).toBe("false");
   });
 
   it("renders a staging-only DOKS worker overlay with representative wake headroom", () => {
