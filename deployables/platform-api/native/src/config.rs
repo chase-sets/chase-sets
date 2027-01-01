@@ -4,6 +4,7 @@
 use crate::{
     agent_commerce::{self, NAME as AGENT_COMMERCE},
     agent_tools::{Most, NAME as AGENT_TOOLS, grants_rule},
+    local_files,
     ownership::{Ownership, OwnershipRefused},
     realtime,
     relay::{Upstream, UpstreamRefused},
@@ -111,7 +112,7 @@ fn database_setting(name: &str) -> String {
 }
 
 /// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 10] = [
+const NO_DATABASE: [&str; 11] = [
     AGENT_AUTHORIZATIONS,
     AGENT_COMMERCE,
     AGENT_DOCUMENTS,
@@ -120,6 +121,7 @@ const NO_DATABASE: [&str; 10] = [
     CATALOG_PROVIDERS,
     OPERATOR_SESSION,
     SELLER_DESK,
+    local_files::NAME,
     realtime::NAME,
     webhooks::NAME,
 ];

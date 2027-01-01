@@ -273,7 +273,15 @@ a context taken out takes its exceptions with it.
    `CATALOG_ASSET_PUBLIC_BASE_URL`, `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`, `CHASE_SETS_CHECKOUT_CLOSED`, which is
    required, `DEPLOYMENT_ENVIRONMENT` and `TAX_PROVIDER_BACKED_QUOTES_REQUIRED`. All are the TypeScript API's settings
    of the same names.
-17. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+17. `local-files` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself for stacks on one machine, without a
+   database of its own (`src/local_files.rs`). It answers `GET /catalog-assets/*` and
+   `GET /marketplace-listing-photos/*` from the folders that `CATALOG_ASSET_LOCAL_ROOT` and
+   `MARKETPLACE_LISTING_PHOTO_LOCAL_ROOT` name, where `CATALOG_ASSET_STORAGE_KIND` and
+   `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND` are `filesystem` or not set. All are the TypeScript API's settings of
+   the same names, with its defaults. Where `DEPLOYMENT_ENVIRONMENT` is `production` it serves no folder. A path with an
+   escape, or with a part that begins with a point, is left to the TypeScript API. Nothing here writes such files yet: the
+   native routes that take pictures need a bucket.
+18. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the
