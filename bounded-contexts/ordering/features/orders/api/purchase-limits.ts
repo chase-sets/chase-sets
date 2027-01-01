@@ -191,6 +191,8 @@ export async function claimPlanPurchaseLimitUsage(
   plan: PurchaseLimitCheckoutPlan,
   lockSource?: (client: PgQueryable) => Promise<void>,
   ownHoldIds: readonly string[] = [],
+  /** Runs last, because many listings take a while: a retry must not take this attempt for a stopped one right after. */
+  renewSource?: (client: PgQueryable) => Promise<void>,
 ) {
   const quantities = new Map<string, number>();
   let sourceType: OrderSourceType | null = null;
@@ -329,6 +331,7 @@ export async function claimPlanPurchaseLimitUsage(
         [sourceType, sourceReferenceId, buyerAccountId, listingId],
       );
     }
+    await renewSource?.(client);
   });
 }
 
