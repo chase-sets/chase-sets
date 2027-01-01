@@ -56,9 +56,14 @@ impl Credentials {
         self.cookie(GUEST_COOKIE)
     }
 
-    /// The last cookie of this name that can be decoded. A name alone is an empty cookie, and an
-    /// empty one is no cookie, whatever came before it. A cookie of any other name is not looked into.
+    /// The cookie of this name. An empty one is no cookie, whatever came before it.
     fn cookie(&self, name: &str) -> Option<String> {
+        self.kept(name).filter(|value| !value.is_empty())
+    }
+
+    /// The last cookie of this name that can be decoded. A name alone is an empty cookie. A cookie of
+    /// any other name is not looked into.
+    pub fn kept(&self, name: &str) -> Option<String> {
         self.cookie
             .as_deref()?
             .rsplit(';')
@@ -68,7 +73,6 @@ impl Credentials {
                 None if part == name => Some(String::new()),
                 _ => None,
             })
-            .filter(|value| !value.is_empty())
     }
 }
 

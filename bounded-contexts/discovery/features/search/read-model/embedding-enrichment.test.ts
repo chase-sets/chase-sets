@@ -2,6 +2,7 @@ import type { PgQueryResult, PgQueryable } from "@chase-sets/event-core-postgres
 import { describe, expect, it } from "vitest";
 import type { DiscoveryEmbeddingProvider } from "../integrations/voyage-embedding-provider";
 import { createDiscoverySearchEmbeddingEnrichment } from "./embedding-enrichment";
+import { searchEmbeddingWaitingSql } from "./waiting-embeddings";
 
 type Row = Record<string, unknown> & {
   catalog_item_id: string;
@@ -15,6 +16,7 @@ type Row = Record<string, unknown> & {
 class EmbeddingDb implements PgQueryable {
   readonly rows: Row[];
   vectorWrites = 0;
+  selections = 0;
 
   constructor(count: number) {
     this.rows = Array.from({ length: count }, (_, index) => ({
@@ -42,7 +44,14 @@ class EmbeddingDb implements PgQueryable {
     if (sql.includes("FROM pg_extension")) {
       return { rows: [{ extversion: "0.8.1" }] as ResultRow[], rowCount: 1 };
     }
+    if (sql === searchEmbeddingWaitingSql) {
+      const waiting = this.rows.filter(
+        (row) => row.embedding_updated_at === null || row.embedding_model !== values[0],
+      ).length;
+      return { rows: (waiting > 0 ? [{}] : []) as ResultRow[], rowCount: Math.min(waiting, 1) };
+    }
     if (sql.includes("FROM discovery_search_items AS item")) {
+      this.selections += 1;
       const [model, after, limit] = values as [string, string | null, number];
       const candidates = this.rows
         .filter(
@@ -120,7 +129,9 @@ describe("Discovery search embedding enrichment", () => {
     const resumedProvider = provider();
     const resumed = createDiscoverySearchEmbeddingEnrichment({ db, provider: resumedProvider, batchSize: 2 });
     await expect(resumed.processNextBatch()).resolves.toMatchObject({ processed: 1, embedded: 1 });
+    const { selections } = db;
     await expect(resumed.processNextBatch()).resolves.toEqual({ processed: 0, embedded: 0, totalTokens: 0 });
+    expect(db.selections, "nothing waits, so the items are not read").toBe(selections);
     expect(resumedProvider.calls).toHaveLength(1);
     expect(db.vectorWrites).toBe(3);
   });

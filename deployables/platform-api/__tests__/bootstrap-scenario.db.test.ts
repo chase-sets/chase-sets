@@ -500,6 +500,7 @@ describe("platform api bootstrap scenario", () => {
       "20261228_event_store_redundant_indexes",
       "20261228_event_store_table_upgrades",
       "20261230_end_abandoned_statements",
+      "20270101_event_store_unneeded_indexes",
       ...(catalogContext.module.schemaMigrations ?? []).map((migration) => migration.migrationId),
     ].sort();
 
