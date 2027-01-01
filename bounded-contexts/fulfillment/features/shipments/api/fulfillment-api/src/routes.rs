@@ -25,7 +25,10 @@ use chase_sets_api_mounts::{
     Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits, coerce,
 };
 use chase_sets_easypost::{EasyPost, Mode};
-use chase_sets_event_store::{Pool, room::changes_only_databases};
+use chase_sets_event_store::{
+    Pool,
+    room::{Most, changes_only_databases},
+};
 use chase_sets_object_storage::Bucket;
 use chase_sets_payments_account_limits::Pools;
 use chase_sets_support_evidence_pictures::{Able, BUCKET_SETTINGS, PICTURE_SETTINGS, bucket};
@@ -306,7 +309,7 @@ pub static CONTEXT: Context = Context {
         relayed: &[Relayed {
             method: Method::POST,
             path: PICTURES,
-            asked: Some(Asked::Larger(evidence_upload::LARGEST_FORM)),
+            asked: Some(Asked::Larger(Most::fixed(evidence_upload::LARGEST_FORM))),
         }],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {

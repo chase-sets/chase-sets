@@ -198,6 +198,13 @@ export async function refused(bench: Bench) {
     const many = upload(bench, { body: { parsedRows } });
     says(bench, "many given rows", await compare.same("many given rows", 400, many, { relayed: true }), unread);
   });
+  await bench.restart({ PLATFORM_API_NATIVE_ANSWERS_MIB: "256" });
+  await untouched(bench, "a large file where there is more memory", async () => {
+    const text = `a,b\n${`1,${"x".repeat(200 * 1024)}\n`.repeat(46)}1`;
+    const answers = await compare.same("a file of 9 MiB", 400, upload(bench, { body: { csvText: text } }));
+    says(bench, "a file of 9 MiB", answers, "Row 48 doesn't have");
+  });
+  await bench.restart();
 }
 
 export async function callers(bench: Bench) {
