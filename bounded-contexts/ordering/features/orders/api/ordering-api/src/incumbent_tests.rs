@@ -490,7 +490,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  const createOrdersFromPlan = async (",
             "\n  const buildAcceptedOfferPlan",
-            0x9164_df1d_bd3b_5b05,
+            0x066f_0583_5e6f_4aa0,
         ),
         (
             RUNTIME,
@@ -502,7 +502,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    createOrdersFromCheckout: async (",
             "\n    createOrdersFromAcceptedOffer,",
-            0xc8e2_6a72_74da_eeac,
+            0xccc9_a752_fd21_df56,
         ),
         (
             CAPACITY,
@@ -544,7 +544,7 @@ fn the_typescript_is_the_one_this_follows() {
             CLAIMS,
             "export async function claimOrderSource(",
             "",
-            0x7d3f_1ba4_c6e7_7c39,
+            0x8af1_9fde_12c2_8c43,
         ),
         (
             SUPPLY,
