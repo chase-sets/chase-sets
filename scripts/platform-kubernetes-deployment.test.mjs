@@ -2313,6 +2313,18 @@ describe("platform Kubernetes deployment", () => {
     expect(await told({ code: 1, stderr: "not found" })).toEqual([cut, `${missing} before and after the bootstrap.`]);
     expect(await told({ stdout: `one\n${mark} off.\n${unseeded}\ntwo\n` })).toEqual([`${mark} off.`, unseeded]);
 
+    const applied = "[native-schema-apply] done after 900 ms. New migrations: cards (a, b).";
+    expect(
+      await told({ stdout: [done("before"), applied, "Schema bootstrap x", done("after"), unseeded].join("\n") }),
+    ).toEqual([done("before"), applied, done("after"), unseeded]);
+    const stopped = "[native-schema-apply] problem: cards has no database address.";
+    expect(await told({ stdout: [`${mark} off.`, stopped, unseeded].join("\n") })).toEqual([
+      `${mark} off.`,
+      stopped,
+      unseeded,
+      `${warning}1 problems. The first: ${stopped}`,
+    ]);
+
     const looks = [done("before"), done("after")];
     for (const differs of ["done: 2 missing, there now.", "problem: no answer.", "1 first product measures made"]) {
       const lines = [...looks, `[native-seed] ${differs}`];
