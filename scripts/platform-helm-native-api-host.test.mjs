@@ -226,8 +226,12 @@ describe("the platform API's native host in its pod", () => {
       "collections",
       "commercial-terms",
       "customer-feedback",
+      "discovery",
+      "inventory",
       "marketplace",
       "notifications",
+      "pricing",
+      "public-presence",
     ];
     const others = Object.keys(nativeApiContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);
@@ -236,7 +240,8 @@ describe("the platform API's native host in its pod", () => {
     const photos = ["POST {id}/photos", "POST {id}/photos/{photoId}/replace", "GET {id}/photos/{photoId}/jpeg"].map(
       (route) => route.replace(" ", " /api/marketplace/account/listings/"),
     );
-    const except = ["GET /api/marketplace/items", ...photos, ...manualSyncRoutes, ...connections, ...writes];
+    const stock = "POST /api/inventory/checkout-reservations";
+    const except = ["GET /api/marketplace/items", ...photos, ...manualSyncRoutes, ...connections, stock, ...writes];
     expect(nativeApiStagingExcept).toEqual(except);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
@@ -313,7 +318,9 @@ describe("the platform API's native host in its pod", () => {
     for (const [context, reads] of Object.entries(answered)) {
       const files = globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs"));
       const source = files.map((file) => readFileSync(file, "utf8")).join("\n");
-      const [, listed] = /^ {4}reads: &\[([^\]]*)\],$/mu.exec(source);
+      // A crate may have another mount beside its context's.
+      const mount = readFileSync(`${crates[context]}/src/routes.rs`, "utf8");
+      const [, listed] = /^ {4}reads: &\[([^\]]*)\],$/mu.exec(mount);
       // A route names a context by its text or by a constant of its crate.
       const constants = source.matchAll(/^(?:pub(?:\(crate\))? )?const ([A-Z_]+): &str = "([a-z-]+)";$/gmu);
       const named = new Map([...constants].map(([, name, value]) => [name, value]));

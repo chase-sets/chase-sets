@@ -1,4 +1,4 @@
-use super::wallet::{Capture, Proceeds, Standing, Wallet, amount, signed_cents};
+use super::wallet::{Capture, Proceeds, Rule, Standing, Wallet, amount, signed_cents};
 use super::*;
 use serde_json::json;
 
@@ -294,7 +294,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "    async creditSellerCapture(params, context) {",
             "Wallet ledger entry posting did not converge.",
-            0x297e_4972_01f3_f613,
+            0x2e4d_6676_3675_8170,
         ),
         (
             RUNTIME,
@@ -318,19 +318,25 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "    case \"ChargeSpendHold\": {",
             "    case \"RefundBalanceCredit\": {",
-            0x3cb6_2e22_c9e9_70b9,
+            0x62c6_f78a_5668_36a4,
+        ),
+        (
+            RUNTIME,
+            "  async function prepaidSpendRuleFor(",
+            "  async function getSpendableBalance(",
+            0x37a2_5237_0249_e758,
         ),
         (
             RUNTIME,
             "    async chargeSpendHold(",
             "\n    },\n",
-            0xcb19_bca6_731e_b5bc,
+            0xda08_8df7_1a90_1b4f,
         ),
         (
             PREPAID_TS,
             "export function drawPrepaidPortions(",
             "\n}\n",
-            0x819a_f786_83df_8a19,
+            0xb888_4a3e_0a5c_448e,
         ),
         (
             DOMAIN,
@@ -354,7 +360,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "/** What a credit that returns an earlier spend",
             "function hasLedgerEntry(",
-            0x02fc_0205_08f9_453d,
+            0xf7b8_6a5c_8c50_5763,
         ),
         (
             RUNTIME,
@@ -408,19 +414,19 @@ fn the_rules_are_the_incumbent_text() {
             PREPAID_TS,
             "/** Prepaid money a new purchase may use",
             "\n}\n",
-            0x2609_4d9e_c3ac_bfb1,
+            0xa7f0_8a82_5a6b_d205,
         ),
         (
             DOMAIN,
             "export function walletSpendableBalanceAmount(",
             "\n}\n",
-            0x12ea_11b2_7b04_72c1,
+            0xc59b_9eef_91eb_ca6b,
         ),
         (
             PREPAID_TS,
             "/** Takes up to `amount`",
             "/**\n * Decides a refund reservation",
-            0xf9d3_65c6_39e4_837c,
+            0x68f6_2652_34b6_9b6e,
         ),
         (
             COMMON,
@@ -469,13 +475,13 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "    case \"PlaceSpendHold\": {",
             "    case \"ChargeSpendHold\": {",
-            0xf9b6_21b5_119e_9b1d,
+            0x4036_f3f2_4740_d9d7,
         ),
         (
             RUNTIME,
             "    async reserveSpendHold(",
             "\n    },\n",
-            0x65af_9bc2_42c3_4348,
+            0x6472_2bff_7ec2_c435,
         ),
         (
             PREPAID_TS,
@@ -1031,7 +1037,10 @@ fn a_posting_opens_the_wallet_and_moves_its_standing() {
     }
     // Posted already, it is left alone if it is the same entry.
     let same = fold(&[opened("usd"), (wallet::POSTED, posted.clone())]).unwrap();
-    assert_eq!(same.post_exactly_once(&posting), Ok(vec![]));
+    assert_eq!(
+        same.post_exactly_once(&posting, &Rule::default()),
+        Ok(vec![])
+    );
     for other in [
         json!({ "kind": "sale" }),
         json!({ "direction": "credit" }),
@@ -1043,7 +1052,10 @@ fn a_posting_opens_the_wallet_and_moves_its_standing() {
     ] {
         let held = [opened("usd"), (wallet::POSTED, with(posted.clone(), other))];
         let held = fold(&held).unwrap();
-        assert_eq!(held.post_exactly_once(&posting), Err(Stop::Poison));
+        assert_eq!(
+            held.post_exactly_once(&posting, &Rule::default()),
+            Err(Stop::Poison)
+        );
         assert_eq!(held.post(&posting), Ok(vec![]));
     }
     // Another currency, a total past the largest amount and a time that is none.

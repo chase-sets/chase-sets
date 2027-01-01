@@ -227,6 +227,7 @@ function image(fetcher: typeof globalThis.fetch, sourceUrl = "https://images.scr
     imageUrls: [sourceUrl],
     observedAt: "2026-10-02T00:00:00.000Z",
     storageBaseKey: "synthetic-assets",
+    findExisting: () => null,
     fetcher,
     assetStorage: {
       putObject: async (input) => ({ key: input.key, publicUrl: `https://synthetic-retained.invalid/${input.key}` }),

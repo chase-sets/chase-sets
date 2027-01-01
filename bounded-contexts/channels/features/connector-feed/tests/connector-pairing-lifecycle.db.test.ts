@@ -1114,6 +1114,57 @@ describeDb("connector-pairing-lifecycle", () => {
     expect(await oauth.resolveToken(paired.tokens.access_token)).toBeNull();
   });
 
+  it("an expired access token still ends its own pairing, and does nothing else", async () => {
+    const routes = createConnectorCredentialRoutes(feed(), pools.channels);
+    const revoke = async (token: string) => {
+      const response = await routes.request("http://localhost/revoke", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
+      return [response.status, await response.json()];
+    };
+    const refused = [400, expect.objectContaining({ error: "invalid-credential" })];
+    const paired = await pair();
+    const { access_token: token, expires_in: lifetime } = paired.tokens;
+    const refreshed = await feed().exchange({
+      grant_type: "refresh_token",
+      client_id: paired.registration.client_id,
+      refresh_token: paired.tokens.refresh_token,
+    });
+    clock = new Date(clock.getTime() + lifetime * 1000);
+
+    const work = vi.fn();
+    for (const operation of ["ingest", "claim", "report"] as const)
+      await expect(
+        feed().withAuthority({ token: refreshed.access_token, connectionId: target.connectionId, operation }, work),
+      ).rejects.toMatchObject({ code: "invalid-credential" });
+    await expect(feed().withGrantAuthority(refreshed.access_token, work)).rejects.toMatchObject({
+      code: "invalid-credential",
+    });
+    await expect(
+      feed().verifyCredential({ token: refreshed.access_token, connectionId: target.connectionId }),
+    ).rejects.toMatchObject({ code: "invalid-credential" });
+    expect(work).not.toHaveBeenCalled();
+
+    // A replaced, an unknown, a malformed and a refresh token end nothing.
+    for (const other of [token, "cc_at_unknown", "not-a-token", refreshed.refresh_token])
+      expect(await revoke(other)).toEqual(refused);
+    expect((await feed().readAuthority(target)).inbound).toBe("live");
+
+    expect(await revoke(refreshed.access_token)).toEqual([200, { revoked: true }]);
+    expect((await feed().readAuthority(target)).inbound).toBe("revoked");
+    expect((await pools.auth.query("SELECT 1 FROM auth_connector_grants WHERE revoked_at IS NULL")).rows).toEqual([]);
+    expect(await revoke(refreshed.access_token)).toEqual(refused);
+  });
+
+  it("an access token ends nothing once its grant has expired", async () => {
+    const paired = await pair();
+    const { rows } = await pools.auth.query<{ expires_at: Date }>("SELECT expires_at FROM auth_connector_grants");
+    clock = rows[0]!.expires_at;
+    await expect(feed().revoke(paired.tokens.access_token)).rejects.toMatchObject({ code: "invalid-credential" });
+  });
+
   it("actual Auth composition validates lifetime overrides before issuing rotating connector tokens", async () => {
     const overrides = {
       ucpAccessTokenTtlMs: 300_000,

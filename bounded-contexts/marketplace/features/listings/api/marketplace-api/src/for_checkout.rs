@@ -4,6 +4,7 @@
 
 pub use crate::evidence::kept as coverage;
 pub use crate::offer_acceptance::SETTINGS;
+pub use crate::recovery::Unproven;
 use crate::{
     IDENTITY, INVENTORY, NAME, ORDERING, PRICING, TERMS,
     changes::{Maker, Stop},
@@ -113,9 +114,9 @@ pub struct Missed {
     pub words: String,
     /// Whether Marketplace refused the step, and did not fail at it.
     pub is_refused: bool,
+    /// For an Offer that Marketplace says is accepted, where that is not shown to be by this step.
+    pub unproven: Option<Unproven>,
 }
-
-const TAKEN: &str = "offer_already_accepted";
 
 impl Missed {
     fn refused(code: &str, words: &str) -> Self {
@@ -123,6 +124,7 @@ impl Missed {
             code: code.to_owned(),
             words: words.to_owned(),
             is_refused: true,
+            unproven: None,
         }
     }
 
@@ -132,6 +134,7 @@ impl Missed {
             code: String::new(),
             words: String::new(),
             is_refused: false,
+            unproven: None,
         }
     }
 
@@ -147,6 +150,7 @@ impl Missed {
             code: said(error, "code"),
             words: words.unwrap_or_else(|| said(&answer.body, "message")),
             is_refused: answer.status < StatusCode::INTERNAL_SERVER_ERROR,
+            unproven: None,
         }
     }
 
@@ -214,13 +218,16 @@ impl Sales {
         }
         let stored = offer_acceptance::stored_of(&self.db, account, offer, &body).await;
         match (told.is_ok_and(|answer| answer.status.is_success()), stored) {
-            (true, Some(_)) => Ok(()),
-            (true, None) => Err(Missed::refused(TAKEN, "")),
-            (false, Some(event)) => {
+            (true, Ok(_)) => Ok(()),
+            (true, Err(why)) => Err(Missed {
+                unproven: Some(why),
+                ..Missed::unconfirmed()
+            }),
+            (false, Ok(event)) => {
                 by.commits.record(NAME, &[event]);
                 Ok(())
             }
-            (false, None) => Err(Missed::unconfirmed()),
+            (false, Err(_)) => Err(Missed::unconfirmed()),
         }
     }
 

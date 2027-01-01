@@ -165,13 +165,49 @@ describe("settlement wallet reads for Prepaid Balance", () => {
 
   it("adds the one amount a purchase can use to the account's own wallet", async () => {
     const getWallet = vi.fn(async () => wallet);
-    const getSpendableBalanceAmount = vi.fn(async () => "15.00");
-    const response = await createApp({ getWallet, getSpendableBalanceAmount }, ["payouts.view"]).request("/wallet");
+    const getWalletSpendable = vi.fn(async () => ({ spendableAmount: "15.00", waiting: null }));
+    const response = await createApp({ getWallet, getWalletSpendable }, ["payouts.view"]).request("/wallet");
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ ...wallet, spendable_balance_amount: "15.00" });
     expect(getWallet).toHaveBeenCalledWith("acc_operator");
-    expect(getSpendableBalanceAmount).toHaveBeenCalledWith(wallet);
+    expect(getWalletSpendable).toHaveBeenCalledWith(wallet);
+  });
+
+  it("says that nothing waits, which an answer without the list does not say", async () => {
+    const getWalletSpendable = vi.fn(async () => ({ spendableAmount: "15.00", waiting: [] }));
+    const response = await createApp({ getWallet: async () => wallet, getWalletSpendable }, ["payouts.view"]).request(
+      "/wallet",
+    );
+    await expect(response.json()).resolves.toEqual({
+      ...wallet,
+      spendable_balance_amount: "15.00",
+      prepaid_waiting_amount: "0.00",
+      prepaid_waiting: [],
+    });
+  });
+
+  it("says what of the added money still waits, and until when", async () => {
+    const getWalletSpendable = vi.fn(async () => ({
+      spendableAmount: "5.00",
+      waiting: [
+        { fundingId: "wfp_one", amount: "7.50", spendableAt: "2027-01-03T10:00:00.000Z" },
+        { fundingId: "wfp_two", amount: "2.50", spendableAt: null },
+      ],
+    }));
+    const response = await createApp({ getWallet: async () => wallet, getWalletSpendable }, ["payouts.view"]).request(
+      "/wallet",
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      ...wallet,
+      spendable_balance_amount: "5.00",
+      prepaid_waiting_amount: "10.00",
+      prepaid_waiting: [
+        { funding_id: "wfp_one", amount: "7.50", available_at: "2027-01-03T10:00:00.000Z" },
+        { funding_id: "wfp_two", amount: "2.50", available_at: null },
+      ],
+    });
   });
 
   it("lists open refund and dispute work, and kept funding facts, for a reconciling operator", async () => {

@@ -133,7 +133,13 @@ function harness(
     prepaidRefundAuthority: authority,
     now: () => new Date(clock),
     environment: { DEPLOYMENT_ENVIRONMENT: "test" },
-    walletFundingEligibilityResolver: { resolve: async () => ({ goodStanding: true, paymentsTerms: "not-active" }) },
+    walletFundingEligibilityResolver: {
+      resolve: async () => ({
+        goodStanding: true,
+        accountCreatedAt: "2020-01-01T00:00:00.000Z",
+        paymentsTerms: "not-active",
+      }),
+    },
     checkoutProcessingFeePolicyResolver: checkoutProcessingFeePolicyResolverFor(quotedCheckoutProcessingFeePolicyValue),
   });
   async function fund() {
