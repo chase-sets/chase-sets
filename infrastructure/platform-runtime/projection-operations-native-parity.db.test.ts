@@ -50,25 +50,20 @@ function incumbent(pools: Readonly<Record<Role, PgTransactionalPool>>): Worker {
         return (await plane.getProjectionOperation(asked.id))?.state ?? null;
       default: {
         const claim = { operationId: asked.id, ownerId, fencingToken: String(asked.token) };
-        if (asked.do === "keep")
-          return plane.recordProjectionOperationProgress({
+        if (asked.do === "fail")
+          return plane.failProjectionOperation({
             ...claim,
-            claimTtlMs: limits.claim,
-            progress: asked.value,
+            ...waits,
+            error: asked.value,
+            retryable: asked.again,
+            refundAttempt: asked.refund,
           });
         if (asked.do === "end") return plane.completeProjectionOperation({ ...claim, result: asked.value });
-        return plane.failProjectionOperation({
-          ...claim,
-          ...waits,
-          error: asked.value,
-          retryable: asked.again,
-          refundAttempt: asked.refund,
-        });
+        return plane.recordProjectionOperationProgress({ ...claim, claimTtlMs: limits.claim, progress: asked.value });
       }
     }
   };
 }
-
 /** One of every kind that a claim tells apart, the first asked for first. */
 const seed = `INSERT INTO platform_projection_operations (operation_id, operation_kind, state, context_name, projection_name,
     projection_key, stream_id, requested_by_user_id, requested_by_account_id, claim_owner_id, claim_fencing_token,
