@@ -1,12 +1,13 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEbayDeletionKeyAuthority } from "../api/signature";
+import type { EbayNotificationKeyNames } from "../read-model/key-names";
 import { config, keyFetcher, payload, post, signedApp, signedHeader } from "./signed-fixtures";
 
 const minute = 60_000;
 const hour = 60 * minute;
 
 /** eBay has the keys in `known`. What it answers about any other name can be set. */
-function ebay(known: string[] = []) {
+function ebay(known: string[] = [], names: EbayNotificationKeyNames | null = null) {
   const good = keyFetcher();
   const answers = {
     other: () => new Response('{"errors":[{"errorId":195001}]}', { status: 404 }),
@@ -20,7 +21,7 @@ function ebay(known: string[] = []) {
   });
   const clock = { now: 0 };
   const fixture = signedApp(
-    { keyAuthority: createEbayDeletionKeyAuthority(config.applicationAuthority, fetcher, () => clock.now) },
+    { keyAuthority: createEbayDeletionKeyAuthority(config.applicationAuthority, fetcher, () => clock.now, names) },
     fetcher,
   );
   const asked = (part: string) => fetcher.mock.calls.filter(([url]) => String(url).includes(part)).length;
@@ -28,7 +29,8 @@ function ebay(known: string[] = []) {
     answers,
     clock,
     known,
-    send: async (kid: string) => (await post(fixture.app, payload, signedHeader(payload, 1, kid))).status,
+    send: async (kid: string, scalar = 1) =>
+      (await post(fixture.app, payload, signedHeader(payload, scalar, kid))).status,
     keyQuestions: () => asked("/public_key/"),
     tokenQuestions: () => asked("/oauth2/token"),
     told: () => fixture.record.mock.lastCall?.[0],
@@ -145,6 +147,103 @@ describe("ebay-account-deletion-unknown-keys", () => {
     for (let i = 0; i < 20; i++) expect(await provider.send("real")).toBe(503);
     expect(provider.keyQuestions()).toBe(2);
     provider.clock.now += 10 * minute;
+    for (let i = 0; i < 20; i++) await provider.send(`new-${i}`);
+    await provider.send("real");
+    expect(provider.told()).toMatchObject({ keyFetch: "limited" });
+  });
+});
+
+describe("ebay-account-deletion-stored-key-names", () => {
+  /** What an earlier process left. */
+  function storage(names: string[] = []) {
+    return {
+      names,
+      read: vi.fn(async () => [...names]),
+      keep: vi.fn(async (name: string) => void names.push(name)),
+    };
+  }
+  beforeEach(() => void vi.spyOn(console, "warn").mockImplementation(() => {}));
+  afterEach(() => void vi.restoreAllMocks());
+
+  it("starts a process with the names that signed stored notices, so new names don't use up their lookups", async () => {
+    const stored = storage();
+    const first = ebay(["real"], stored);
+    expect(await first.send("real")).toBe(200);
+    expect(stored.names).toEqual(["real"]);
+
+    const second = ebay(["real"], stored);
+    for (let i = 0; i < 20; i++) expect(await second.send(`new-${i}`)).toBe(503);
+    expect(second.told()).toMatchObject({ keyFetch: "limited" });
+    expect(await second.send("real")).toBe(200);
+    // The key itself comes from eBay again.
+    expect(second.keyQuestions()).toBe(5 + 1);
+    expect(stored.read).toHaveBeenCalledTimes(2);
+  });
+
+  it("stores a name once for each time its key was fetched", async () => {
+    const stored = storage();
+    const provider = ebay(["real"], stored);
+    for (let i = 0; i < 20; i++) await provider.send("real");
+    expect(stored.keep).toHaveBeenCalledTimes(1);
+    provider.clock.now = hour;
+    for (let i = 0; i < 20; i++) await provider.send("real");
+    expect(stored.keep).toHaveBeenCalledTimes(2);
+  });
+
+  it("stores no name before a notice signed with its key is stored", async () => {
+    const stored = storage();
+    const provider = ebay(["real"], stored);
+    await provider.send("unknown");
+    provider.recordReceipt.mockResolvedValueOnce("unavailable").mockResolvedValueOnce("conflict");
+    expect(await provider.send("real")).toBe(503);
+    expect(await provider.send("real")).toBe(409);
+    expect(await provider.send("real", 2)).toBe(412);
+    expect(stored.keep).not.toHaveBeenCalled();
+    expect(await provider.send("real")).toBe(200);
+    expect(stored.keep).toHaveBeenCalledExactlyOnceWith("real");
+  });
+
+  it("accepts a notice when its key's name cannot be stored, and tries again with the next", async () => {
+    const stored = storage();
+    stored.keep.mockRejectedValueOnce(new Error("synthetic"));
+    const provider = ebay(["real"], stored);
+    expect(await provider.send("real")).toBe(200);
+    expect(stored.names).toEqual([]);
+    expect(await provider.send("real")).toBe(200);
+    expect(stored.names).toEqual(["real"]);
+    expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain("synthetic");
+  });
+
+  it("works without the stored names, and tries to read them at most five times a minute", async () => {
+    const stored = storage(["real"]);
+    stored.read.mockRejectedValue(new Error("synthetic"));
+    const provider = ebay(["real"], stored);
+    expect(await provider.send("real")).toBe(200);
+    for (let i = 0; i < 50; i++) await provider.send(`new-${i}`);
+    expect(stored.read).toHaveBeenCalledTimes(5);
+
+    stored.read.mockResolvedValue(["later"]);
+    provider.known.push("later");
+    provider.clock.now = minute;
+    for (let i = 0; i < 20; i++) await provider.send(`other-${i}`);
+    expect(await provider.send("later")).toBe(200);
+    expect(stored.read).toHaveBeenCalledTimes(6);
+  });
+
+  it("asks once for the names and once for the key when notices arrive together", async () => {
+    const stored = storage(["real"]);
+    const provider = ebay(["real"], stored);
+    await Promise.all(Array.from({ length: 20 }, () => provider.send("real")));
+    expect(stored.read).toHaveBeenCalledTimes(1);
+    expect(provider.keyQuestions()).toBe(1);
+    expect(stored.keep).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a stored name that eBay no longer has", async () => {
+    const provider = ebay([], storage(["real"]));
+    for (let i = 0; i < 20; i++) expect(await provider.send("real")).toBe(503);
+    expect(provider.keyQuestions()).toBe(1);
+    provider.clock.now = 10 * minute;
     for (let i = 0; i < 20; i++) await provider.send(`new-${i}`);
     await provider.send("real");
     expect(provider.told()).toMatchObject({ keyFetch: "limited" });

@@ -267,7 +267,8 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
 6. A file that takes longer than the host gives a request is answered 503. Its work goes on, and the same
    attempt is then told the job it made. There is never a second one.
 7. What this host has [no room for](../../../../../../deployables/platform-api/native/README.md#how-much-answers-may-hold)
-   is left to the TypeScript API as it came, before any of it is stored: a request of more than 8 MiB, a
+   is left to the TypeScript API as it came, before any of it is stored: a request of more than 8 MiB
+   (more on a [host with more memory](../../../../../../deployables/platform-api/native/README.md#how-much-answers-may-hold)), a
    file of more than 100,000 rows, and a row of more than 2,000 columns or 256 KiB. A request of more than
    about 1.2 MiB takes most of what one may hold, so it is left there above about 65,000 rows already, a
    file of eBay above about 9,000, and any of them while other requests hold the rest.
@@ -499,8 +500,8 @@ For its changes it also needs:
 13. A change of stock needs a reason, which `return-restocked` is not: only a restock decision makes such
     a change. An item has 2,147,483,647 at most, and no more is taken away or sold at once. Anything else
     is 400 `validation_failed`. Events that were stored with a blank reason are still read.
-14. A change of stock that waited 5 seconds for another one is always 409 `conflict` here. Stock that a
-    checkout asks for is the exception: that is 500 in both.
+14. A change of stock that waited 5 seconds for another one is always 409 `conflict` here. What a
+    checkout asks for, stock, more time or letting go, is the exception: that is 500 in both.
 15. A choice of channels in a body that is no JSON is 400 here.
 16. A sale whose key was taken and never ended is 503 `offline_sale_unconfirmed` here. The TypeScript looks
     for its event first. No sale leaves such a key: it is taken and ended in one transaction.
@@ -515,10 +516,9 @@ For its changes it also needs:
 21. Where another change was first while listing stock was seen to, it is 409 `conflict` here and can be sent
     again, and what this API cannot do is 500. The TypeScript answers 400 `validation_failed` to both. A
     field that has no text is 400 "Request failed." here.
-22. Where a checkout asks for more time or lets stock go, and a database does not answer or an event cannot be
-    read, it is 500 here. The TypeScript answers 409. It also does so where a checkout asks for stock and the
-    stored history of the item or of a hold cannot be read. A checkout of more than 10,000 events is 500 as
-    well. What a checkout says of the cart it clears is not looked at here.
+22. Where a checkout asks for stock, for more time or lets stock go, and the stored history of the item or of a
+    hold cannot be read, it is 500 here. The TypeScript answers 409. A checkout of more than 10,000 events is
+    500 here as well. What a checkout says of the cart it clears is not looked at here.
 23. A hold nobody came back to whose events do not hold together is left as it is here, and the others are
     ended. The TypeScript ends it where it can, and refuses the checkout where it cannot. Which of
     a line's holds is asked for may be the 9,007,199,254,740,966th at most here.
@@ -540,7 +540,7 @@ For its changes it also needs:
     takes to read, and keep a connection.
 29. The ids of the items an export has are held until its end and count towards the memory of all answers. A
     seller with more than 1 MiB of them, about 33,000 items, or of different selections of options gets the file
-    from the TypeScript API. PostgreSQL adds up both before it sends either.
+    from the TypeScript API. PostgreSQL adds up both before it sends either. A host with more memory holds more.
 
 ## Proof
 

@@ -6,6 +6,7 @@
 //! are switches there.
 
 use crate::{
+    catalog_imports,
     config::{self, Config, identifier, owner_name, pool_name},
     jobs::{self, HostedJob, JOBS},
     shared::{self, GROUPS, Group, MULTI_GROUPS, MultiGroup},
@@ -38,6 +39,8 @@ const POOLER: u16 = 25_061;
 
 /// Names the deployment. Some parts read it, and what a connection trusts depends on it.
 const DEPLOYED: &str = "DEPLOYMENT_ENVIRONMENT";
+/// How many lanes of imports the worker has.
+const IMPORT_LANES: &str = "SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT";
 
 const GROUPS_LISTED: &str = "WORKER_NATIVE_PROJECTION_GROUPS";
 const JOBS_LISTED: &str = "WORKER_NATIVE_JOBS";
@@ -134,7 +137,7 @@ struct Need {
 const UNTAXED: [&str; 2] = ["offer-accept", "offer-batch-end"];
 
 /// The first of them that a part lacks is why it is refused.
-const NEEDS: [Need; 13] = [
+const NEEDS: [Need; 14] = [
     Need {
         reason: "untaxed-orders",
         of: |name| UNTAXED.contains(&name),
@@ -182,7 +185,7 @@ const NEEDS: [Need; 13] = [
     },
     Need {
         reason: "catalog-pictures",
-        of: |name| name == jobs::PROMOTING,
+        of: jobs::promotes,
         given: |worker| {
             // The host counts no picture it asks for against a window.
             let has_windows = worker.settings.asks_catalog_providers_in_windows;
@@ -193,8 +196,13 @@ const NEEDS: [Need; 13] = [
     },
     Need {
         reason: "catalog-promotions",
-        of: |name| name == jobs::PROMOTING,
+        of: jobs::promotes,
         given: catalog_promotions,
+    },
+    Need {
+        reason: "catalog-imports",
+        of: |name| name == jobs::IMPORTING,
+        given: catalog_imports,
     },
     Need {
         reason: "evidence",
@@ -967,6 +975,29 @@ fn catalog_promotions(worker: &Worker<'_>) -> Option<Given> {
         jobs::PROMOTES_IN_PRODUCTION.to_owned(),
         on_or_off(is_production),
     );
+    Some(given)
+}
+
+/// What they set about the imports. The host asks Scrydex nothing yet, so where it may be asked the
+/// TypeScript worker keeps the lane. So it does with more lanes than one: each sees to the batches
+/// before its jobs, and only one runtime may.
+fn catalog_imports(worker: &Worker<'_>) -> Option<Given> {
+    let text = |name: &str| {
+        let value = (worker.env)(name).map(|value| value.trim().to_owned());
+        value.filter(|value| !value.is_empty())
+    };
+    let mut lanes = worker.settings.lanes.iter();
+    let has_more = lanes.any(|(name, count)| *name == IMPORT_LANES && *count != 1.0);
+    if has_more || text("SCRYDEX_API_KEY").is_some() {
+        return None;
+    }
+    let mut given = as_set(worker, catalog_imports::settings());
+    let windows = worker.settings.asks_catalog_providers_in_windows;
+    given.insert(provider_scopes::WINDOWS.to_owned(), windows.to_string());
+    let deployed = text(DEPLOYED).or_else(|| text("NODE_ENV"));
+    let deployed = deployed.unwrap_or_else(|| "runtime".to_owned());
+    given.insert(jobs::IMPORTS_FOR.to_owned(), deployed);
+    catalog_imports::Settings::read(|name| given.get(name).cloned())?;
     Some(given)
 }
 

@@ -10,11 +10,12 @@ import { sides, type Side } from "./databases";
 import { align, blocking, committing, inserted, waiting } from "./identity-attempts";
 import { again, shown } from "./inventory-adjustments";
 import { count, finished, says } from "./inventory-locations";
-import { apart, everywhere } from "./inventory-new-items";
+import { everywhere } from "./inventory-new-items";
 import { stockEvents } from "./inventory-receipts";
 import { cutOff } from "./inventory-returns";
 import { contextOf, decide, event, holdId, stock, stockUp } from "./inventory-stock";
 import { item } from "./inventory-words";
+import { slowly } from "./slow-commits";
 
 const reservations = "/checkout-reservations";
 const claimed = "inventory.item.stock-authority-claimed";
@@ -628,8 +629,8 @@ export async function decided(bench: Bench) {
   const opening = await both(lost);
   const asks = [
     ["a checkout", 201, reserve(bench, await wished(bench, wants(n, 1))), 500, "internal_error"],
-    ["more time", 200, extend(bench, hold, of(holding)), 409, noMoreTime],
-    ["a release", 200, letGo(bench, hold, of(holding)), 409, notReleased],
+    ["more time", 200, extend(bench, hold, of(holding)), 500, "internal_error"],
+    ["a release", 200, letGo(bench, hold, of(holding)), 500, "internal_error"],
   ] as const;
   for (const [what, , ask, status, word] of asks) await told(bench, `${what} after ${lost}`, status, ask, word);
   await align(bench, "inventory");
@@ -696,18 +697,18 @@ export async function heldUp(bench: Bench) {
     ["a receipt that is held", receipts],
   ] as const) {
     const [longer, done] = [await before(), await before()];
-    // Whether stock was kept is not known then, so the checkout has to look.
-    const asks: (readonly [string, Ask, number, readonly [number, string]])[] = [
-      ["a checkout", reserve(bench, await wished(bench, wants(n, 1))), 201, [500, "internal_error"]],
-      ["a release", letGo(bench, done.hold, of(done.wish)), 200, [409, notReleased]],
+    // Whether it was done is not known then, so the checkout has to look.
+    const asks: (readonly [string, Ask, number])[] = [
+      ["a checkout", reserve(bench, await wished(bench, wants(n, 1))), 201],
+      ["a release", letGo(bench, done.hold, of(done.wish)), 200],
     ];
     // More time has no receipt.
-    if (hold === settled) asks.push(["more time", extend(bench, longer.hold, of(longer.wish)), 200, [409, noMoreTime]]);
-    for (const [what, ask, status, [late, word]] of asks) {
+    if (hold === settled) asks.push(["more time", extend(bench, longer.hold, of(longer.wish)), 200]);
+    for (const [what, ask, status] of asks) {
       const title = `${what} with ${name}`;
       const forLong = async () => {
-        const { text } = await compare.alone(title, "native", ask, "front", late);
-        compare.note(`${title}, for long`, text.includes(word) ? null : `says ${text}`);
+        const { text } = await compare.alone(title, "native", ask, "front", 500);
+        compare.note(`${title}, for long`, text.includes("internal_error") ? null : `says ${text}`);
       };
       const forAMoment = async (free: () => Promise<void>) => {
         const asked = compare.same(`${title}, for a moment`, status, ask);
@@ -754,17 +755,33 @@ export async function heldUp(bench: Bench) {
     stockEvents(n),
     event("inventory.item.adjusted", { itemId: item(n), quantityDelta: 1, reason: "Counted" }),
   );
+  // A COMMIT that gets no answer in time: it is done, so nobody is told that it was refused.
+  const unanswered = reserve(bench, await wished(bench, wants(n, 1)));
+  const [extended, freed] = [await before(), await before()];
+  for (const [title, kind, ask] of [
+    ["more time without an answer", prolonged, extend(bench, extended.hold, of(extended.wish))],
+    ["a release without an answer", released, letGo(bench, freed.hold, of(freed.wish))],
+    ["a checkout without an answer", placed, unanswered],
+  ] as const) {
+    await slowly(bench, "inventory", kind, async () => {
+      await told(bench, title, 500, ask, "internal_error");
+    });
+    await align(bench, "inventory");
+  }
+  const stored = await count(bench);
+  await keep(bench, "a checkout without an answer, again", unanswered);
+  compare.note("a checkout without an answer, again", (await count(bench)) === stored ? null : "was kept twice");
   const [longer, gone] = [await before(), await before()];
   await overtaken(
     "more time that somebody else asks for first",
-    [409, noMoreTime],
+    [500, "internal_error"],
     extend(bench, longer.hold, of(longer.wish)),
     holdStream(longer.hold),
     event(prolonged, { holdId: longer.hold, extendedAt: at, expiresAt: later, extensionCount: 1 }),
   );
   await overtaken(
     "the release of a hold that ends first",
-    [409, notReleased],
+    [500, "internal_error"],
     letGo(bench, gone.hold, of(gone.wish)),
     holdStream(gone.hold),
     over(gone.hold, later),
@@ -813,11 +830,9 @@ export async function failures(bench: Bench) {
     const ask = await asked();
     const native = databases.on("native", "inventory");
     if (!isStored) {
-      // Whether anything was kept is not known where a database fails, so the checkout has to look.
+      // Whether anything was done is not known where a database fails, so the checkout has to look.
       const undo = [await trap(native, true, write), await trap(databases.on("typescript", "inventory"), true, write)];
-      const title = `what a database refuses ${word}`;
-      if (status === 201) await told(bench, title, 500, ask, "internal_error");
-      else await apart(bench, title, ask, 409, [500, "internal_error"]);
+      await told(bench, `what a database refuses ${word}`, 500, ask, "internal_error");
       for (const drop of undo) await drop();
     } else await compare.alone(`what is cut off ${word}, on the other side`, "typescript", ask, "front", status);
     const drop = await trap(native, false, write);
@@ -887,7 +902,7 @@ export async function races(bench: Bench) {
   const away = await all(
     go,
     many(() => letGo(bench, heldAs(wish), of(wish))),
-    [200, 409],
+    [200, 409, 500],
   );
   compare.note(go, away.some(({ status }) => status === 200) ? null : "nobody could");
   must(bench, go, await eventsOf(bench, heldAs(wish)), 2);

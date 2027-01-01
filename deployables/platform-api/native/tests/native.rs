@@ -62,7 +62,7 @@ static LISTS: Context = Context {
             Relayed {
                 method: Method::POST,
                 path: "/api/lists/{listId}/files",
-                asked: Some(Asked::Larger(FILES)),
+                asked: Some(Asked::Larger(room::Most::fixed(FILES))),
             },
             Relayed {
                 method: Method::GET,
