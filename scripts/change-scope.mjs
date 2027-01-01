@@ -809,18 +809,24 @@ export function classifyChanges({
     return (testOnlyFilesByWorkspace.get(workspaceName) ?? []).some((filePath) => /\.db\.test\.tsx?$/.test(filePath));
   }
 
-  // The workspaces whose DB tests the change can affect. A workspace that is here for its unit tests only is left out.
-  // A scheduler-owned artifact selects, orders, times and bounds every DB test, so a change to one runs them all.
-  const everyDbTest = schedulerOwnedArtifactChanged || importSearchFailed;
-  const dbAffectedWorkspaces = [...affectedWorkspaceSet].filter(
-    (workspaceName) =>
-      dbTestScripts(workspaceByName.get(workspaceName)).length > 0 &&
-      (everyDbTest ||
-        runtimeAffectedWorkspaceSet.has(workspaceName) ||
-        devDependencyTestAffectedWorkspaceSet.has(workspaceName) ||
-        workspaceRequiresDbForTestOnlyChange(workspaceName)),
-  );
-  const dbTestsRequired = discoverySuggestionParityRequired || dbAffectedWorkspaces.length > 0;
+  // A scheduler-owned artifact is the process that selects, orders, times, and
+  // bounds every DB execution unit, so a change to one must run those units.
+  // The fan-out above already unions every workspace into `affectedWorkspaceSet`
+  // for exactly this reason; this disjunct reads the same exact-path membership
+  // boolean rather than re-testing any path, and stays gated on the same
+  // DB-capability rule so it can never require a job with nothing to run.
+  const schedulerOwnedChangeRequiresDbTests =
+    schedulerOwnedArtifactChanged &&
+    [...affectedWorkspaceSet].some((workspaceName) => dbTestScripts(workspaceByName.get(workspaceName)).length > 0);
+  const dbTestsRequired =
+    discoverySuggestionParityRequired ||
+    [...runtimeAffectedWorkspaceSet, ...devDependencyTestAffectedWorkspaceSet].some((workspaceName) => {
+      const workspace = workspaces.find((entry) => entry.name === workspaceName);
+      return dbTestScripts(workspace).length > 0;
+    }) ||
+    [...directlyTestOnlyAffectedWorkspaces].some(workspaceRequiresDbForTestOnlyChange) ||
+    schedulerOwnedChangeRequiresDbTests ||
+    (importSearchFailed && workspaces.some((workspace) => dbTestScripts(workspace).length > 0));
   // Public Presence source-authority tests read cited line spans and partition
   // tracked source across the whole repository, so no path vocabulary can name
   // every file they read: any nonempty diff enrolls them test-only. Enrolling
@@ -832,7 +838,7 @@ export function classifyChanges({
     directlyTestOnlyAffectedWorkspaces.add(publicPresenceWorkspace);
     affectedWorkspaceSet.add(publicPresenceWorkspace);
   }
-  // Added after the DB decision too: a DB test needs only the scripts it imports.
+  // Added after the DB decision too, because the guard leaves DB tests out.
   if (normalizedFiles.some((filePath) => matchesAny(filePath, repositoryReadGuardPatterns))) {
     for (const { name } of workspaces) {
       directlyTestOnlyAffectedWorkspaces.add(name);
@@ -846,10 +852,6 @@ export function classifyChanges({
   return {
     changedFiles: normalizedFiles,
     affectedWorkspaces,
-    // The DB jobs read an empty list as every workspace, so a change that needs only the Discovery parity job, or every
-    // DB test, keeps the list above.
-    dbTestWorkspaces:
-      dbTestsRequired && dbAffectedWorkspaces.length === 0 ? affectedWorkspaces : dbAffectedWorkspaces.sort(),
     runtimeAffectedWorkspaces,
     devDependencyTestAffectedWorkspaces: [...devDependencyTestAffectedWorkspaceSet].sort(),
     directlyAffectedWorkspaces: [
@@ -992,7 +994,6 @@ function fullScopeForUnavailableChangeSet(workspaces, reason) {
   return {
     changedFiles: [],
     affectedWorkspaces: workspaceNames,
-    dbTestWorkspaces: workspaceNames,
     runtimeAffectedWorkspaces: workspaceNames,
     devDependencyTestAffectedWorkspaces: workspaceNames,
     directlyAffectedWorkspaces: workspaceNames,
@@ -1145,7 +1146,6 @@ export function toOutputMap(scope) {
     changed_files_json: JSON.stringify(scope.changedFiles),
     affected_workspaces: scope.affectedWorkspaces.join(","),
     affected_workspaces_json: JSON.stringify(scope.affectedWorkspaces),
-    db_test_workspaces: scope.dbTestWorkspaces.join(","),
     directly_affected_workspaces_json: JSON.stringify(scope.directlyAffectedWorkspaces),
     docs_only: String(scope.docsOnly),
     local_checks: String(scope.localChecksRequired),

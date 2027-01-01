@@ -26,7 +26,6 @@ jobs:
     timeout-minutes: 10
     outputs:
       affected_workspaces: ${{ steps.scope.outputs.affected_workspaces }}
-      db_test_workspaces: ${{ steps.scope.outputs.db_test_workspaces }}
       build: ${{ steps.scope.outputs.build }}
       changed_files_json: ${{ steps.scope.outputs.changed_files_json }}
       cluster_preview: ${{ steps.scope.outputs.cluster_preview }}
@@ -110,7 +109,7 @@ jobs:
       - name: Select DB test groups
         id: db-test-groups
         env:
-          AFFECTED_WORKSPACES: ${{ steps.scope.outputs.db_test_workspaces }}
+          AFFECTED_WORKSPACES: ${{ steps.scope.outputs.affected_workspaces }}
           DISCOVERY_PARITY: ${{ steps.discovery-parity.outputs.selected }}
         run: |
           set -euo pipefail
@@ -380,7 +379,7 @@ jobs:
       - name: Select platform API evidence before running tests
         id: platform-api-selected
         env:
-          AFFECTED_WORKSPACES: ${{ needs['change-scope'].outputs.db_test_workspaces }}
+          AFFECTED_WORKSPACES: ${{ needs['change-scope'].outputs.affected_workspaces }}
           DB_WORKSPACE_GROUP: ${{ matrix.db-workspace-group }}
         run: |
           if [[ "$DB_WORKSPACE_GROUP" != api-* ]]; then
@@ -396,7 +395,7 @@ jobs:
       - name: Run DB-profile tests
         if: matrix.db-workspace-group != 'discovery-parity'
         env:
-          AFFECTED_WORKSPACES: ${{ needs['change-scope'].outputs.db_test_workspaces }}
+          AFFECTED_WORKSPACES: ${{ needs['change-scope'].outputs.affected_workspaces }}
           DB_WORKSPACE_GROUP: ${{ matrix.db-workspace-group }}
         run: |
           set -euo pipefail

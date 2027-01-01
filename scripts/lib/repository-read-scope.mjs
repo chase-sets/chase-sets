@@ -48,7 +48,7 @@ export function unselectedReads(
   const isDbTest = /\.db\.test\./.test(test);
   const selected = (file) => {
     const scope = classifyChanges({ changedFiles: [file], workspaces });
-    return (isDbTest ? scope.dbTestWorkspaces : scope.affectedWorkspaces).includes(workspace.name);
+    return scope.affectedWorkspaces.includes(workspace.name) && (!isDbTest || scope.dbTestsRequired);
   };
   if (selected("added-file.ts")) return [];
 
