@@ -8272,6 +8272,40 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
       ).toThrow();
     }
   });
+
+  it("keeps a page component answering until the ingress has heard that its pod is going", () => {
+    const pods = (environment) =>
+      documents(helmTemplate(templateArgs(deployArgs(environment, "chase-sets-platform")))).filter((item) =>
+        ["Deployment", "Rollout"].includes(item.kind),
+      );
+    for (const environment of ["staging", "production"]) {
+      const waiting = pods(environment).filter((item) =>
+        item.spec.template.spec.containers.some((container) => container.lifecycle?.preStop.sleep),
+      );
+      expect(waiting.map((item) => item.metadata.labels["app.kubernetes.io/component"]).sort(), environment).toEqual([
+        "admin-corten",
+        "marketplace-corten",
+        "public-corten",
+      ]);
+      for (const { spec } of waiting) {
+        const { containers, terminationGracePeriodSeconds } = spec.template.spec;
+        expect(containers.map(({ lifecycle }) => lifecycle)).toEqual([{ preStop: { sleep: { seconds: 5 } } }]);
+        // After the wait, a request that has begun may still take the 30 seconds that it is given.
+        expect(terminationGracePeriodSeconds).toBeGreaterThan(5 + 30);
+      }
+    }
+    for (const setting of ["preStopSleepSeconds=0", "preStopSleepSeconds=45", "terminationGracePeriodSeconds=null"]) {
+      expect(
+        () =>
+          helmTemplate([
+            ...templateArgs(deployArgs("staging", "chase-sets-platform")),
+            "--set",
+            `components.public-corten.${setting}`,
+          ]),
+        setting,
+      ).toThrow();
+    }
+  });
 });
 
 describe("managed Postgres CA trust across rollout and rollback (#7313)", () => {
