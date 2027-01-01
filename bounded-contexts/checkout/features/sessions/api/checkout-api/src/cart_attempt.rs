@@ -18,8 +18,11 @@ use chase_sets_event_store::{
     Append, Context, Expected, NewEvent, Pool, StoreError, append_all, create_id, read_stream,
 };
 use chase_sets_projection_runner::js;
-use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use serde_json::{Map, Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    mem,
+};
 
 /// `CHECKOUT_CART_ATTEMPT_MAX_REDECISIONS`
 pub(crate) const DECIDED_AGAIN: usize = 2;
@@ -28,6 +31,8 @@ const INACTIVE: &str = "Cart lines may only reference active catalog items.";
 const ANOTHER_PRODUCT: &str = "Cart line product id does not match the selected options.";
 /// The longest message a result keeps.
 const LONGEST: usize = 512;
+/// The most lines of carts that are kept from one attempt to the next. More are read anew for each.
+const MOST_KEPT: usize = 1_000;
 
 pub(crate) const ITEM: &str = "\
 SELECT item.catalog_item_id, item.language_code, item.title, item.subtitle, item.status, item.product_schema,
@@ -72,6 +77,20 @@ impl Buyer<'_> {
         id: &str,
         hash: &str,
     ) -> Result<Settled, Stop> {
+        self.execute_on(write, id, hash, &mut Known::default())
+            .await
+    }
+
+    /// One of several attempts in a row. `known` has the carts as the attempt before left them, and then as this
+    /// one does. One that has changed since is found when the result is stored, and all are read anew.
+    pub(crate) async fn execute_on(
+        &self,
+        write: &Write,
+        id: &str,
+        hash: &str,
+        known: &mut Known,
+    ) -> Result<Settled, Stop> {
+        let mut carts = mem::take(&mut known.0);
         if !(is_attempt(id) && is_target(&write.target)) {
             let code = "checkout_attempt_required";
             return Err(Stop::Refused(code, NO_ATTEMPT.into()));
@@ -83,12 +102,17 @@ impl Buyer<'_> {
         if let Some(told) = self.replayed(&asked).await? {
             return Ok(told);
         }
-        for _ in 0..=DECIDED_AGAIN {
+        // What was read before this began is no try of its own.
+        let tries = DECIDED_AGAIN + 1 + usize::from(!carts.is_empty());
+        for _ in 0..tries {
             let mut result = asked.answer("committed");
-            let (carts, vector) = self.decide(write).await?;
+            let (read, vector) = self.decide(write, mem::take(&mut carts)).await?;
             result["vector"] = vector;
-            let changes: Vec<Change<'_>> = carts.iter().map(Cart::change).collect();
+            let changes: Vec<Change<'_>> = read.iter().map(Cart::change).collect();
             if let Some(told) = self.stored(&asked, &changes, result).await? {
+                if !told.is_replayed {
+                    *known = Known::of(read);
+                }
                 return Ok(told);
             }
         }
@@ -158,10 +182,15 @@ impl Buyer<'_> {
     }
 
     /// `decideWholeLines`: decided once more for as long as a line has one of its changes and not the other.
-    async fn decide(&self, write: &Write) -> Result<(Vec<Cart>, Value), Stop> {
+    async fn decide(
+        &self,
+        write: &Write,
+        mut known: Vec<Cart>,
+    ) -> Result<(Vec<Cart>, Value), Stop> {
         let mut refused = HashMap::new();
         loop {
-            let (carts, told) = self.decide_once(write, &refused).await?;
+            let known = mem::take(&mut known);
+            let (carts, told) = self.decide_once(write, known, &refused).await?;
             if let Some(more) = torn(&write.commands, &told) {
                 refused = more;
                 continue;
@@ -175,16 +204,17 @@ impl Buyer<'_> {
     }
 
     /// `decideBatch`: each command on what the ones before it made of the carts. One that is refused
-    /// changes nothing, and the others go on. Those in `refused` are not tried.
+    /// changes nothing, and the others go on. Those in `refused` are not tried. What is `known` is not read.
     async fn decide_once(
         &self,
         write: &Write,
+        known: Vec<Cart>,
         refused: &HashMap<usize, Refused>,
     ) -> Result<(Vec<Cart>, Vec<Outcome>), Stop> {
         let mut carts = Carts {
             db: self.db,
             owner: self.owner,
-            read: Vec::new(),
+            read: known,
             own: 0,
             holders: None,
             claimed: None,
@@ -326,6 +356,31 @@ struct Done {
 }
 
 type Outcome = Result<Done, Refused>;
+
+/// The carts one attempt leaves to the next of the same buyer, as far as taking lines out needs them: who has them
+/// and how many copies of what. Storing a change proves each to be still what it was.
+#[derive(Default)]
+pub(crate) struct Known(Vec<Cart>);
+
+impl Known {
+    /// Once what the carts gained is stored. Nothing would notice a change of one that has no events, so that one
+    /// is read again.
+    fn of(mut carts: Vec<Cart>) -> Self {
+        for cart in &mut carts {
+            cart.version += cart.events.len() as i64;
+            cart.events = Vec::new();
+            for line in &mut cart.state.lines {
+                line.said = Map::new();
+            }
+        }
+        carts.retain(|cart| cart.version > 0);
+        let lines: usize = carts.iter().map(|cart| cart.state.lines.len()).sum();
+        if lines > MOST_KEPT {
+            carts.clear();
+        }
+        Self(carts)
+    }
+}
 
 struct Carts<'a> {
     db: &'a Pool,
@@ -874,6 +929,50 @@ mod tests {
         ];
         let all = [(0, "a"), (1, "of 2"), (2, "a"), (4, "b"), (5, "a")];
         assert_eq!(torn(mixed), why(&all));
+    }
+
+    #[test]
+    fn the_next_attempt_finds_the_carts_as_this_one_left_them() {
+        let add = |id: &str| {
+            let kind = "checkout.cart.line-added";
+            let mut state = State::default();
+            let data = json!({ "buyerAccountId": "acc_1", "lineId": id, "quantity": 3, "itemTitle": "Weedle" });
+            state.take(kind, data.as_object().unwrap()).unwrap();
+            state.lines.remove(0)
+        };
+        let cart = |version: i64, lines: usize| Cart {
+            owner: "acc_1".into(),
+            stream: "checkout.cart-acc_1".into(),
+            version,
+            state: State {
+                filled_by: Some("acc_1".into()),
+                claimed_by: None,
+                lines: (0..lines).map(|n| add(&format!("cli_{n}"))).collect(),
+            },
+            events: Vec::new(),
+        };
+        let mut read = cart(7, 2);
+        for copies in [1.0, 2.0] {
+            let out = read.without("acc_1", "cli_0", Some(copies), false);
+            read.take(out.unwrap());
+        }
+        let Known(kept) = Known::of(vec![cart(0, 0), read]);
+        let [kept] = kept.try_into().ok().unwrap();
+        assert_eq!((kept.version, kept.events.len()), (9, 0));
+        let held: Vec<_> = kept
+            .state
+            .lines
+            .iter()
+            .map(|line| (&*line.id, line.quantity))
+            .collect();
+        assert_eq!(held, [("cli_1", 3.0)]);
+        assert!(kept.state.lines[0].said.is_empty());
+        let gone = kept.without("acc_1", "cli_0", None, false);
+        assert_eq!(gone.err().as_deref(), Some(NO_LINE));
+        assert!(kept.without("acc_2", "cli_1", None, false).is_err());
+
+        let all = |lines| Known::of(vec![cart(1, lines), cart(1, 1)]).0.len();
+        assert_eq!((all(MOST_KEPT - 1), all(MOST_KEPT)), (2, 0));
     }
 
     #[test]

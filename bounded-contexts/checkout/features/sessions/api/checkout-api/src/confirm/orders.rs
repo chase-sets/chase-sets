@@ -7,7 +7,7 @@
 use super::{Confirming, Halt, listed, step, stock};
 use crate::{
     Row, attempts,
-    cart_attempt::{self, Buyer},
+    cart_attempt::{self, Buyer, Known},
     cart_commands::{self, Command, Write},
     cart_state::event,
     delivered_quote::unserved,
@@ -179,9 +179,10 @@ impl Confirming<'_> {
         };
         // A line leaves the buyer's cart, those the buyer has claimed and the one it came from at once. One of
         // them that somebody else has claimed is refused, and that is told.
+        // A cart can have 250 lines, so it is not read anew for each.
+        let mut known_carts = Known::default();
         for (line, copies) in lines {
-            // Each reads the carts anew, and a cart can have 250 lines.
-            step(self.take_out(&carts, &line, &copies)).await?;
+            step(self.take_out(&carts, &line, &copies, &mut known_carts)).await?;
         }
         let decide = |state: &State| completed(state, &now());
         let (session, _) = step(self.who.change(decide)).await?;
@@ -195,7 +196,13 @@ impl Confirming<'_> {
     }
 
     /// `applyOrderCartCleanupAttempt`: the ordered copies of one line. The same change however often it is asked.
-    async fn take_out(&self, carts: &[String], line: &str, copies: &Value) -> Result<(), Halt> {
+    async fn take_out(
+        &self,
+        carts: &[String],
+        line: &str,
+        copies: &Value,
+        known: &mut Known,
+    ) -> Result<(), Halt> {
         let who = &self.who;
         let command = Command::TakeOut {
             line: line.to_owned(),
@@ -221,7 +228,7 @@ impl Confirming<'_> {
         let mut retry = 0;
         let told = loop {
             let id = attempt(who.session, who.buyer, line, retry);
-            let told = buyer.execute(&write, &id, &hash).await;
+            let told = buyer.execute_on(&write, &id, &hash, known).await;
             let told = told.map_err(|stop| match stop {
                 cart_commands::Stop::Failed(failed) => Halt::Failed(failed),
                 cart_commands::Stop::Refused(code, message) => {

@@ -237,7 +237,8 @@ again, to either host, goes on from there and does nothing twice.
    Ordering is asked first which orders it made. The orders are stored on the checkout with a plan of what leaves the
    carts: the copies of each line that Ordering says its orders hold. The others stay, and so does everything where
    Ordering does not say. Then each line leaves the buyer's cart, those the buyer has claimed and the one the buyer
-   had before signing in, all in one append. If that fails it is 400, and sending it again goes on with the carts.
+   had before signing in, all in one append. The carts are read once for all lines, and anew where they changed
+   meanwhile. If that fails it is 400, and sending it again goes on with the carts.
    A line that lost to other changes of the carts is tried under a new name then, and leaves them once.
 6. If the orders were there already, Payments is asked first whether it has a payment for this checkout, which an
    earlier confirmation may not have heard of. If it has, that one is stored on the checkout and told as confirmed,

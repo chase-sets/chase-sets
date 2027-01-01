@@ -663,6 +663,26 @@ export async function carts(bench: Bench) {
         account,
       ]);
     };
+  /** The cart has more of its second line as soon as the first has left it, so before the sweep gets to that one. */
+  const inBetween = async (_: string, { lines }: Cart) => {
+    await everywhere(
+      bench,
+      `CREATE FUNCTION parity_more() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+          INSERT INTO event_store_events (event_id, stream_id, stream_version, tenant_id, stream_context_name,
+              stream_category, event_type, payload, metadata, occurred_at, recorded_at, performed_by_user_id,
+              for_account_id)
+            VALUES ('evt_parity_more', NEW.stream_id, NEW.stream_version + 1, NEW.tenant_id, NEW.stream_context_name,
+              NEW.stream_category, '${line.counted}', '{"lineId":"${lines[1]}","quantity":5}', NEW.metadata,
+              NEW.occurred_at, NEW.recorded_at, NEW.performed_by_user_id, NEW.for_account_id);
+          UPDATE event_store_streams SET current_version = NEW.stream_version + 1 WHERE stream_id = NEW.stream_id;
+          RETURN NULL;
+        END $$;
+        CREATE CONSTRAINT TRIGGER parity_more AFTER INSERT ON event_store_events DEFERRABLE INITIALLY DEFERRED
+          FOR EACH ROW WHEN (NEW.event_type = '${line.removed}' AND NEW.payload->>'lineId' = '${lines[0]}')
+          EXECUTE FUNCTION parity_more()`,
+    );
+    return () => everywhere(bench, "DROP TRIGGER parity_more ON event_store_events; DROP FUNCTION parity_more()");
+  };
   const inCart = (cart: string, n: number, quantity: number): Fact =>
     added(cart, n, "sold", {
       catalogItemId: card("other"),
@@ -705,6 +725,7 @@ export async function carts(bench: Bench) {
         [0, null, null],
         [],
       ],
+      ["a cart that gets more between two lines", noOrders, inBetween, 409, [0, 3, 0], []],
     ] as const
   ).entries()) {
     const at3 = 640 + n * 10;
@@ -729,18 +750,19 @@ export async function carts(bench: Bench) {
     await unstorable(bench, fails, () =>
       working(bench, () => compare.same(`${name}, as it cannot be finished`, 400, ask)),
     );
-    await then(name, { lines, before, opened });
+    const undo = await then(name, { lines, before, opened });
     await level(bench);
     const native = databases.on("native", "checkout");
     const sql = "SELECT max(global_position)::text AS last FROM event_store_events";
     const { last } = (await native.query<{ last: string }>(sql)).rows[0]!;
     for (const door of ["front", "back"] as const)
       await working(bench, () => compare.same(`${name}, ${door}`, status, ask, { door }));
+    if (typeof undo === "function") await undo();
     await same(bench, name);
 
     const { rows } = await native.query<{ line: string; kept: number }>(
       `SELECT payload->>'lineId' AS line, coalesce((payload->>'quantity')::int, 0) AS kept FROM event_store_events
-        WHERE global_position > $1 AND event_type = ANY ($2) ORDER BY global_position`,
+        WHERE global_position > $1 AND event_type = ANY ($2) AND event_id <> 'evt_parity_more' ORDER BY global_position`,
       [last, Object.values(line)],
     );
     expected(bench, `${name}, how often a cart changed`, rows.length, left.filter((kept) => kept !== null).length);
