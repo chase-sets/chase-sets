@@ -691,6 +691,8 @@ export function observedFetch(c: CaseState, fetchImpl: typeof fetch): typeof fet
     requireProbe(operation !== null, "exact-operation-required");
     const field = `${operation}Count` as const;
     requireProbe(c[field] === 0 && c.purchaseAttemptCount === 1, "at-most-once-operation");
+    // The adapter reads the shipment after a refused void. Here that read would pass for the recovery's.
+    requireProbe(operation !== "recovery" || c.voidCount === 0, "at-most-once-operation");
     if (operation === "buy")
       requireProbe(
         c.observations.create.mode !== "production" && !c.authorityContradiction,
