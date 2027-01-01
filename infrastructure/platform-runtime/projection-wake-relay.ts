@@ -1202,7 +1202,8 @@ async function storeOwedScheduledWakes(
       (entry) =>
         entry.enabled && entry.sourceContextName === sourceContextName && scheduledWakes.has(entry.checkpointKey),
     )
-    .flatMap((entry) => entry.eventTypes);
+    // One without types takes every event, so any name finds it.
+    .flatMap((entry) => entry.eventTypes ?? ["*"]);
   if (eventTypes.length > 0) {
     const globalPosition = parseGlobalPosition(position);
     await fanOutEventStoreWakeNotification({
