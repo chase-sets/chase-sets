@@ -732,6 +732,9 @@ export async function rates(bench: Bench) {
   }
 }
 
+const renewed =
+  "SELECT updated_at > created_at AS is_renewed FROM ordering_order_source_claims WHERE source_reference_id = $1";
+
 /** The host dies while a checkout is confirmed, and the caller asks again. */
 export async function failures(bench: Bench) {
   const { compare, databases } = bench;
@@ -752,11 +755,7 @@ export async function failures(bench: Bench) {
     else {
       must(bench, `what is left ${name}`, (await left(bench, n)).split(",").at(-1), "source pending");
       // Each step that was done has made the claim recent again.
-      const { rows } = await databases
-        .on("native", context)
-        .query<{
-          is_renewed: boolean;
-        }>("SELECT updated_at > created_at AS is_renewed FROM ordering_order_source_claims WHERE source_reference_id = $1", [source(n)]);
+      const { rows } = await databases.on("native", context).query<{ is_renewed: boolean }>(renewed, [source(n)]);
       must(bench, `whether the claim is renewed ${name}`, rows[0]?.is_renewed, isRenewed);
       const told = await compare.alone(`at once after one that died ${name}`, "native", asked, "back", 400);
       must(
