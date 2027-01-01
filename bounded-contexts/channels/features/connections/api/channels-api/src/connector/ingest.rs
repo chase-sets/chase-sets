@@ -274,8 +274,13 @@ impl Connector {
             return Err(Refusal::InvalidCredential);
         }
         let limits = self.policy().await?.limits;
-        let body = call.body.read_up_to(LARGEST_BODY).await;
-        let sent = Sent::of(&body.map_err(|_| Refusal::Unavailable)?, limits);
+        let body = match call.body.read_up_to(LARGEST_BODY).await {
+            Ok(body) => body,
+            // One that would need too much here is handed on by the host.
+            Err(answer) if answer.status == StatusCode::PAYLOAD_TOO_LARGE => return Ok(false),
+            Err(_) => return Err(Refusal::Unavailable),
+        };
+        let sent = Sent::of(&body, limits);
         let which = Which {
             account: of.account,
             id: of.connection,

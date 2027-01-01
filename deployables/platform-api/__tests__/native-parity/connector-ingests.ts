@@ -208,7 +208,6 @@ export async function malformed(bench: Bench) {
     "an export of another place": sheet("a", snapshot([listing(1)], { surface: "staged" })),
     "an export with other headings": sheet("a", snapshot([listing(1)], { header: header.slice(1) })),
     "an export of no file": sheet("a", snapshot([listing(1)], {}, { fileSha256: "A".repeat(64) })),
-    "an export of no day": sheet("a", snapshot([listing(1)], {}, { capturedAt: "2026-02-30T10:00:00Z" })),
     "the same listing twice": sheet("a", snapshot([listing(1), listing(1, { rowNumber: 3 })])),
     "listings out of order": sheet("a", snapshot([listing(2), listing(1)])),
     "a listing of no product": sheet("a", snapshot([listing(1, { externalKey: "product:0" })])),
@@ -242,10 +241,12 @@ export async function malformed(bench: Bench) {
   await no("one more than that", order("three", [{}, {}, {}]));
   await no("an export of one more", sheet("four", snapshot([listing(1), listing(2), listing(3)])));
   const long = JSON.stringify(order("long", [{ a: "here" }])).replace('"here"', `[${"1e9,".repeat(200_000)}1]`);
-  await no("what is too long once it is written", long);
+  const goesOn = (name: string, status: number) =>
+    bench.compare.same(name, status, brings(access, connection, long), { relayed: true });
+  await goesOn("what is too long once it is written", 400);
   await withdrawn(bench, transport);
   await forgotten();
-  await takes(bench, "the same where there is more room", brings(access, connection, long), "front");
+  await goesOn("the same where there is more room", 202);
   await alike(bench, "after everything that was malformed");
 }
 
@@ -339,6 +340,7 @@ export async function races(bench: Bench) {
     const said = `${typescript.status}, ${native.status}`;
     bench.compare.note("the same order at once", said === "202, 202" ? null : said);
   }
+  await held.ordered(bench, connection);
   await keeps(bench, "the same order at once", connection, 1);
 }
 

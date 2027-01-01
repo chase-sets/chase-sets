@@ -277,7 +277,14 @@ export async function answered(bench: Bench) {
       if (question.ends) await stands(bench, `${name}, ${door}`, sku, question.ends);
     await waits(bench, "after many answers", connection, 1);
     await rests(bench, "after an answer", connection, 0);
-    await says(bench, "the answers again", 409, "conflict", brings(access, connection, sent(results)), door);
+    await says(
+      bench,
+      "the answers again",
+      403,
+      "authorization-refused",
+      brings(access, connection, sent(results)),
+      door,
+    );
 
     const { sku, results: wrong } = await one(bench, connection);
     for (const [name, more] of [
@@ -285,7 +292,7 @@ export async function answered(bench: Bench) {
       ["another listing", { evidenceDigest: print("another") }],
     ] as const) {
       const other = [{ ...wrong[0]!, ...more }];
-      await says(bench, name, 409, "conflict", brings(access, connection, sent(other)), door);
+      await says(bench, name, 403, "authorization-refused", brings(access, connection, sent(other)), door);
     }
     await stands(bench, "after answers to something else", sku, "matching after 1 claim 1 unread");
     await takes(bench, "the answer to the question", brings(access, connection, sent(wrong)), door);
@@ -386,8 +393,8 @@ export async function refusals(bench: Bench) {
     await says(
       bench,
       `what another was asked, ${door}`,
-      409,
-      "conflict",
+      403,
+      "authorization-refused",
       brings(may.access, may.connection, sent(waiting)),
       door,
     );
@@ -411,7 +418,7 @@ export async function unanswered(bench: Bench) {
     await waits(bench, "after Channels had no answer", connection, 1);
     await held.away(bench, inventory, links, () => says(bench, `without ${links}`, 503, "unavailable", ask, door));
     await waits(bench, "after Inventory had no answer", connection, 0);
-    await says(bench, "the same answer", 409, "conflict", ask, door);
+    await says(bench, "the same answer", 403, "authorization-refused", ask, door);
 
     const [first, second, third] = [next(), next(), next()];
     const three = new Map([first, second, third].map((sku) => [sku, { outcome: observed(sku, products.plain) }]));
@@ -437,7 +444,8 @@ export async function races(bench: Bench) {
   const all = await Promise.all(Array.from({ length: 6 }, () => bench.compare.ask(ask)));
   for (const side of sides) {
     const said = all.map((answers) => answers[side].status).sort();
-    bench.compare.note(`the same answer at once, ${side}`, `${said}` === "202,409,409,409,409,409" ? null : `${said}`);
+    bench.compare.note(`the same answer at once, ${side}`, `${said}` === "202,403,403,403,403,403" ? null : `${said}`);
   }
+  await held.ordered(bench, connection);
   await stands(bench, "the same answer at once", sku, "matched after 1 claim 1 read");
 }

@@ -404,7 +404,7 @@ export async function refusals(bench: Bench) {
   };
   await no("nothing was seen", 400, "invalid-input", sent(wish, batch(wish, [shown(101, unseen), shown(202, unseen)])));
 
-  const conflicts = (name: string, body: unknown) => no(name, 409, "conflict", body);
+  const conflicts = (name: string, body: unknown) => no(name, 403, "authorization-refused", body);
   await conflicts("what nobody asked for", sent({ ...wish, request: randomUUID() }, text));
   const over = await wants(bench, of, { more: { expires_at: ago(1_000) } });
   await conflicts("what was asked for too long ago", sent(over, batch(over, both)));
@@ -499,6 +499,7 @@ export async function races(bench: Bench) {
     const said = `${typescript.status}, ${native.status}`;
     bench.compare.note("the same prices at once", said === "202, 202" ? null : said);
   }
+  await held.ordered(bench, of.connection);
   await tells(bench, "the same prices at once", wish, "101: 1+2, 202: 0+2");
 }
 

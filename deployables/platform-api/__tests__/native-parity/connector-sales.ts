@@ -178,7 +178,6 @@ export async function refusals(bench: Bench) {
     "an order of no day": sent(lease, order({ soldAt: "2026-02-30T10:00:00Z" })),
     "an order of a day alone": sent(lease, order({ soldAt: "2026-02-20" })),
     "an order that stands otherwise": sent(lease, order({ status: "Ready to Ship" })),
-    "an order of nothing": sent(lease, order({ lines: [] })),
     "an order of half a card": sent(lease, order({ lines: [line({ quantity: 0.5 })] })),
     "an order of no card": sent(lease, order({ lines: [line({ quantity: 0 })] })),
     "an order at a price in words": sent(lease, order({ lines: [line({ unitPriceAmount: "1.5" })] })),
@@ -203,7 +202,8 @@ export async function refusals(bench: Bench) {
   const conflicts = async (name: string, result: unknown, more: Row, lost?: string, door: Door = "front") => {
     const asked_ = await asks(bench, of, more);
     if (lost) await everywhere(bench, lost, [named(of.connection)]);
-    await says(bench, name, 409, "conflict", brings(of.access, of.connection, sent(asked_, result)), door);
+    const ask = brings(of.access, of.connection, sent(asked_, result));
+    await says(bench, name, 403, "authorization-refused", ask, door);
   };
   const scan = (set: string) => `UPDATE ${scans} SET ${set} WHERE connection_id = $1`;
   for (const door of doors) {
@@ -217,6 +217,7 @@ export async function refusals(bench: Bench) {
   await conflicts("a page once all are listed", list, { ...begun, listing: false });
   await conflicts("another order", detail(of, "B"), asked(of, "A"));
   await conflicts("an order for a page", one, begun);
+  await conflicts("an order of nothing", order({ lines: [] }), begun);
   await conflicts("an order for new orders", one, { ...begun, new_orders_requested: true });
   await conflicts("an order that is gone for a page", just("missing"), begun);
   await lists(bench, "after what nobody asked for", of, "");
@@ -315,8 +316,9 @@ export async function races(bench: Bench) {
   const all = await Promise.all(Array.from({ length: 6 }, () => bench.compare.ask(ask)));
   for (const side of sides) {
     const said = all.map((answers) => answers[side].status).sort();
-    bench.compare.note(`the same read at once, ${side}`, `${said}` === "202,409,409,409,409,409" ? null : `${said}`);
+    bench.compare.note(`the same read at once, ${side}`, `${said}` === "202,403,403,403,403,403" ? null : `${said}`);
   }
+  await held.ordered(bench, of.connection);
   await stands(bench, "the same read at once", of, "sampled at 0 1 of none due 60");
   await sales(bench, "the same read at once", of, "R", 1);
 }

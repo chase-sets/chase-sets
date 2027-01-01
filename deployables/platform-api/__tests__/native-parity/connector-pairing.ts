@@ -240,8 +240,24 @@ export const forgotten = (bench: Bench) =>
       WHERE state = 'code'`,
   );
 
+/**
+ * What several requests at once left in the audit has no order of its own, so it gets one: a microsecond
+ * between each two that the connection brought.
+ */
+export const ordered = (bench: Bench, connection: number) =>
+  everywhere(
+    bench,
+    `UPDATE channel_connector_audit SET occurred_at = first + n * interval '1 microsecond'
+      FROM (SELECT request_id AS one, min(occurred_at) OVER () AS first,
+          row_number() OVER (ORDER BY outcome, reason, pairing_id) AS n
+        FROM channel_connector_audit WHERE connection_id = $1 AND route = 'ingest') brought WHERE request_id = one`,
+    [named(connection)],
+  );
+
+let wentOn = 0;
 /** The connection goes on as this kind of event says. */
 export async function goesOn(bench: Bench, connection: number, kind: "paused" | "disconnected") {
+  const event = `${id("evt", connection)}_${++wentOn}`;
   for (const side of sides)
     await bench.databases.on(side, context).query(
       `WITH next AS (
@@ -251,7 +267,7 @@ export async function goesOn(bench: Bench, connection: number, kind: "paused" | 
           'global_position', nextval('event_store_events_global_position_seq'),
           'payload', jsonb_build_object('connectionId', $4::text)))).*
         FROM event_store_events last, next WHERE stream_id = $1 AND stream_version = next.current_version - 1`,
-      [stream(connection), id("evt", connection), `channels.connection.${kind}`, named(connection)],
+      [stream(connection), event, `channels.connection.${kind}`, named(connection)],
     );
   await align(bench);
 }

@@ -61,7 +61,9 @@ export async function asks(bench: Bench, of: Reader, more: Row = {}) {
       [named(of.connection), accounts.owner, of.scan, then],
     );
     await db.query(
-      `UPDATE ${scans} SET lease = $2::uuid, scan_id = $3::uuid, due_at = $4::timestamptz
+      `UPDATE ${scans} s SET lease = $2::uuid, scan_id = $3::uuid, due_at = $4::timestamptz,
+           pairing_id = coalesce((SELECT p.pairing_id FROM channel_connector_pairings p
+             WHERE p.connection_id = $1 AND p.state = 'paired'), s.pairing_id)
          ${names.map((name, index) => `, ${name} = $${index + 5}`).join("")} WHERE connection_id = $1`,
       [named(of.connection), lease, of.scan, later, ...Object.values(set)],
     );

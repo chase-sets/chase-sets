@@ -270,17 +270,18 @@ What the extension relies on, and so what a change here must keep:
     came. The answer is 202 `{}`, also for one that was brought before, whatever it says now. A worker reads them in
     the order of `admitted_sequence`, so each of a kind waits for the one before it to be committed. They are taken in
     a pause too, and after the person who paired has left the account. What is not whole is 400
-    `{"code":"invalid-input"}`, and no good access is 403 `{"code":"authorization-refused"}`, for which nothing is read.
+    `{"code":"invalid-input"}`, as is an export of a day there is none, and no good access is 403
+    `{"code":"authorization-refused"}`, for which nothing is read.
 12. What a SKU is (`sku-facts/v1`) it says only when asked, in work a claim gave it. Each question is answered once,
     by the pairing and the grant it was given to, before its lease is over, and while the connection is active and the
-    person who paired is of the account. Answers of which none was asked for are 409 `{"code":"conflict"}`. After an
+    person who paired is of the account. Answers of which none was asked for are 403 `{"code":"authorization-refused"}`. After an
     answer about any SKU the next turn may begin at once, after none in ten seconds, and after TCGplayer asked for a
     wait when that is over, within an hour.
 13. Channels takes the answers first, in one transaction, and Inventory then keeps each in its own. Where that fails
     the answer is 503, those before it are kept, and the others are asked for again once their lease is over. The
-    same answers sent again are 409.
+    same answers sent again are 403.
 14. The history of the seller's orders (`order-history/v1`) it also reads only when asked, a page of the list or one
-    order for each lease. The answer ends the lease, and is 409 `{"code":"conflict"}` where the lease is over, was
+    order for each lease. The answer ends the lease, and is 403 `{"code":"authorization-refused"}` where the lease is over, was
     given to another pairing or asked for something else. What was read is stored in one transaction with what
     follows from it, so after a 503 nothing of it is kept and the same answer may be sent again.
 15. A pass reads the list, 25 orders a page with a few of them twice, and then each order that looks otherwise than it
@@ -296,14 +297,14 @@ What the extension relies on, and so what a change here must keep:
     cards for each request. The answer is one text that repeats what was asked, and is 400 where anything in it is
     not as agreed, among that a status or a coverage that is no text. It is taken once, from the pairing and the grant
     that were asked, within the 15 minutes the request lasts. The same answer sent again is 202 and changes nothing;
-    any other is 409. Of another seller's it is only kept that they were signed in, and the answer is 403.
+    any other is 403. Of another seller's it is only kept that they were signed in, and the answer is 403.
 19. Pricing is told of it by `channels.seller-market-evidence.admitted`, under a name of the connection that only
     Channels can resolve: in one event, or in as many as hold the cards whole. In the same transaction Channels
     remembers the newest sale of each card. A read of the newest sales alone tells those from a day before that one
     on. Where it does not reach back to it, and 90 days after the last full read, the card is read in full again.
 20. After a whole answer the next request waits 20 seconds for each page of sales, and 15 minutes after any other.
 21. A body of more than 1 MiB or of a length that is not said goes on as it came, before the connection is held. So
-    does one that only JavaScript reads as JSON, an order that was sold on the last day of the year 9999, and a
+    does one that would need more memory than one request may have, one that only JavaScript reads as JSON, an order that was sold on the last day of the year 9999, and a
     sale before the year 1000. A card whose newest remembered sale is that old is 503 here.
 
 A pairing goes through both runtimes as it likes, since neither keeps anything of it in memory:
