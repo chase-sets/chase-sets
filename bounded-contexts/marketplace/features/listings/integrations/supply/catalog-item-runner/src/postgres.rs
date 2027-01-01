@@ -87,9 +87,7 @@ impl Projection for CatalogMirror {
     // group reset clears the parts it staged under this checkpoint key.
     const RESET: Option<Reset> = Some(Reset::ReplayOnly);
     async fn reset(&self, handler: &mut Handler<'_>) -> Result<(), Error> {
-        execute(handler, sql::RESET_PARTS, &[Some(CHECKPOINT.to_owned())])
-            .await
-            .map(drop)
+        write(handler, sql::RESET_PARTS, &[Some(CHECKPOINT.to_owned())]).await
     }
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         // A plain Error the incumbent throws quarantines the stream; every
@@ -106,7 +104,7 @@ impl Projection for CatalogMirror {
             match step {
                 Step::Mirror(op) => mirror(handler, op).await?,
                 Step::Write(sql, binds) => {
-                    execute(handler, sql, &binds).await?;
+                    write(handler, sql, &binds).await?;
                 }
                 Step::Stage(payload) => {
                     let binds = [
@@ -154,7 +152,7 @@ impl Projection for CatalogMirror {
 async fn mirror(handler: &mut Handler<'_>, op: Op) -> Result<(), Error> {
     match op {
         Op::Write(sql, binds) => {
-            execute(handler, sql, &binds).await?;
+            write(handler, sql, &binds).await?;
         }
         Op::RefreshItem(item) => refresh_item(handler, item).await?,
         Op::RefreshBlueprint(blueprint) => refresh_blueprint(handler, &blueprint).await?,
@@ -179,7 +177,7 @@ async fn purge(handler: &Handler<'_>, row: &Fact) -> Result<(), Error> {
         Some(row.stream.clone()),
         Some(row.version.to_string()),
     ];
-    execute(handler, sql::PURGE, &binds).await.map(drop)
+    write(handler, sql::PURGE, &binds).await
 }
 
 /// Marketplace's replacement handler: the item's snapshots become the products.
@@ -190,9 +188,7 @@ async fn replace(
     products: String,
 ) -> Result<(), Error> {
     let binds = [item, Some(products), Some(row.recorded_at.clone())];
-    execute(handler, sql::REPLACE_MEASURES, &binds)
-        .await
-        .map(drop)
+    write(handler, sql::REPLACE_MEASURES, &binds).await
 }
 
 /// The text binds, checked against the statement's parameters.
@@ -206,15 +202,15 @@ fn text_binds<'a>(
     Ok(values.iter().map(|v| TextBind(v.as_deref())).collect())
 }
 
-async fn execute(
+async fn write(
     handler: &Handler<'_>,
     sql: &'static str,
     values: &[Option<String>],
-) -> Result<u64, Error> {
+) -> Result<(), Error> {
     let stmt = handler.prepare(sql).await?;
     let binds = text_binds(stmt.params(), values)?;
     let refs: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect();
-    handler.execute(&stmt, &refs).await
+    handler.write(&stmt, &refs).await
 }
 
 async fn query(
@@ -275,7 +271,7 @@ async fn refresh_item(handler: &Handler<'_>, item: Option<String>) -> Result<(),
         }
         _ => None,
     };
-    execute(
+    write(
         handler,
         SQL.item_schema,
         &[item, schema.as_ref().map(js::stringify), Some(updated_at)],
@@ -287,7 +283,7 @@ async fn refresh_item(handler: &Handler<'_>, item: Option<String>) -> Result<(),
 /// `refreshCatalogMirrorItemsByBlueprint`.
 async fn refresh_blueprint(handler: &Handler<'_>, blueprint: &str) -> Result<(), Error> {
     let schema = version_schema(handler, blueprint).await?;
-    execute(
+    write(
         handler,
         SQL.blueprint_schema,
         &[

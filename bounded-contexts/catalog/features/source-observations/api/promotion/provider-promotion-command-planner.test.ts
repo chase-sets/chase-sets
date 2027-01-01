@@ -218,6 +218,38 @@ describe("planCatalogProviderPromotionCommands", () => {
     });
   });
 
+  it("repeats a corrected Pokemon promotion with the same facts and plan", async () => {
+    const input = {
+      profile: tcgdexPokemonTcgProviderProfile,
+      ...profileIdentity(),
+      providerKey: "tcgdex",
+      externalKey: "dp1-120",
+      mode: "refresh" as const,
+      catalogItemId: "cat_dp1_120" as CatalogItemId,
+      normalized: pokemonCardObservation({ name: "Empoleon LV.X", rarity: "Rare" }),
+      catalog: catalogMapping(),
+      expansionReferenceId: "ref_expansion_diamond_pearl" as ReferenceRecordId,
+      metadata: { title: "Empoleon LV.X", subtitle: "" },
+      productAssetSet: null,
+    };
+    const first = await planPromotion(input);
+    const repeated = await planPromotion(input);
+
+    expect(first.status).toBe("planned");
+    expect(repeated.status).toBe("planned");
+    expect(repeated.plan?.planFingerprint).toBe(first.plan?.planFingerprint);
+    expect(first.plan?.commands).toContainEqual({
+      type: "SetCatalogItemFieldValue",
+      fieldId: "field_card_name",
+      value: { defaultLocale: "en", values: { en: "Empoleon LV.X" } },
+    });
+    expect(first.plan?.commands).toContainEqual({
+      type: "SetCatalogItemFieldValue",
+      fieldId: "field_rarity",
+      value: "Rare",
+    });
+  });
+
   it("promotes approved image evidence through Catalog-owned asset URLs without leaking provider payload facts", async () => {
     const result = await planPromotion({
       profile: tcgdexPokemonTcgProviderProfile,

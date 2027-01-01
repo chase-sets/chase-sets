@@ -1,6 +1,7 @@
 //! The drafts of slabs that came into inventory without the seller's list, one card at a time
 //! (`read-model/slab-drafts.ts`). The last list names an eBay listing's grading company and
 //! certificate, and only one listing here may have the same two: a draft, of the same grade.
+use super::store::stock_draft;
 use chase_sets_channels_ebay_listing_check_runner::condition;
 use chase_sets_projection_runner::{
     js,
@@ -17,8 +18,12 @@ use tokio_postgres::{
 pub(crate) const LIST: &str =
     "SELECT list FROM channels_ebay_stock_runs WHERE connection_id=$1 AND account_id=$2";
 
-pub(crate) const ROWS: &str = "SELECT listing_id,status,draft_id
-     FROM channels_ebay_listing_stock WHERE connection_id=$1 AND account_id=$2";
+pub(crate) const ROWS: &str = concat!(
+    "SELECT listing_id,status,",
+    stock_draft!(),
+    " AS draft_id
+     FROM channels_ebay_listing_stock stock WHERE connection_id=$1 AND account_id=$2"
+);
 
 pub(crate) const HERE: &str = r#"SELECT listing_id AS "draftId",listing_status='draft' AS draft,graded_card->>'gradingCompany' AS company,
        graded_card->>'grade' AS grade,graded_card->>'certificationNumber' AS certificate

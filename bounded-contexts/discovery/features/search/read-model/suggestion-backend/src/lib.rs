@@ -7,7 +7,7 @@ mod vocabulary;
 mod vocabulary_cache;
 #[cfg(feature = "native-postgres")]
 pub use postgres::{NativeConnectError, NativeReadError, NativeSuggestionReader};
-pub use vocabulary::{InvalidVocabulary, decode_stored_vocabulary};
+pub use vocabulary::{InvalidVocabulary, decode_stored_vocabulary, judge_vocabulary};
 #[cfg(feature = "native-postgres")]
 pub use vocabulary_cache::VocabularyCache;
 
