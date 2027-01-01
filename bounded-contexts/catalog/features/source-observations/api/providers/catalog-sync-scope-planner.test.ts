@@ -647,6 +647,8 @@ describe("the card unit a set's own page is offered", () => {
       isMapped?: boolean;
       isStopped?: boolean;
       language?: string;
+      chosen?: readonly string[];
+      productForm?: string;
     }>,
   ) {
     const planImport = vi.fn(fakePlanImport(1));
@@ -655,9 +657,10 @@ describe("the card unit a set's own page is offered", () => {
       scope: {
         scopeVersion: "catalog-sync-scope-v2",
         productDomain: "one-piece",
+        ...(input.productForm ? { productForm: input.productForm } : {}),
         languageCode: input.language ?? "en",
         reference: { kind: "set", scopeRecordId },
-        providerParticipation: { selectedUnitKeys: [chosenUnitKey], excludedUnitKeys: input.excluded ?? [] },
+        providerParticipation: { selectedUnitKeys: input.chosen ?? [chosenUnitKey], excludedUnitKeys: input.excluded ?? [] },
       },
       acceptedScopeMappings: [
         ...[chosenUnitKey, SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY].map((unitKey) =>
@@ -705,6 +708,18 @@ describe("the card unit a set's own page is offered", () => {
     ["the mapping is of another language", { language: "ja" }],
   ])("is left out when %s", async (_case, input) => {
     expect((await planned(input)).unitKeys).toEqual([chosenUnitKey]);
+  });
+
+  it("stands beside card and sealed units of a page that names no form, and all of them can start", async () => {
+    const chosen = [chosenUnitKey, SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY];
+    const { preview, unitKeys } = await planned({ chosen });
+    expect(unitKeys).toEqual([...chosen, cardUnitKey].sort());
+    expect(preview.units.map(({ eligibility }) => eligibility)).toEqual(["eligible", "eligible", "eligible"]);
+    expect(preview.startAllowed).toBe(true);
+
+    const sealedOnly = await planned({ chosen, productForm: "sealed-product" });
+    expect(sealedOnly.unitKeys).toEqual([...chosen].sort());
+    expect(sealedOnly.preview.startAllowed).toBe(false);
   });
 
   it("is never a unit the sync waits for", async () => {
