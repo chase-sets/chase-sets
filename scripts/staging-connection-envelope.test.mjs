@@ -410,12 +410,14 @@ describe("staging aggregate direct backend envelope", () => {
         Object.entries(counted.phases).map(([phase, total]) => [phase, total - without.phases[phase]]),
       ),
     ).toEqual({ steady: 2, rolling: 4, representative: 2, advisory: 2, bootstrap: 2 });
-    // Production would count a scaler as soon as it rendered one.
-    expect(enforceStagingConnectionEnvelope({ ...input, productionKedaScalerSessions: 2 }).productionPhases).toEqual({
-      steady: 61,
+    // Production would count a scaler as soon as it rendered one. Its rollout has room for one trigger's session and
+    // not for a second.
+    expect(enforceStagingConnectionEnvelope({ ...input, productionKedaScalerSessions: 1 }).productionPhases).toEqual({
+      steady: 62,
       rolling: 75,
-      bootstrap: 83,
+      bootstrap: 84,
     });
+    expect(() => enforceStagingConnectionEnvelope({ ...input, productionKedaScalerSessions: 2 })).toThrow('"rolling":77');
     for (const key of ["kedaScalerSessions", "productionKedaScalerSessions"]) {
       for (const value of [NaN, undefined, -1]) {
         expect(() => enforceStagingConnectionEnvelope({ ...input, [key]: value }), key).toThrow("cannot be budgeted");
