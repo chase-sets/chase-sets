@@ -621,6 +621,7 @@ export async function sentIn(bench: Bench) {
     ["of a Live export", { ...ofLive, csvText: `${live}\nC-12,Own,Near Mint,1,0` }],
     ["of eBay", ofEbay("101,,1,PSA,0012\n102,Size:L,3,,\n102,Size:M,3,,")],
     ["of a list", { sourceKey: "saved-list", quantityMode: "add", csvText: "catalogItemId,totalQuantity\nitm_1,1" }],
+    ["for a place with a link in it", { ...aFile, defaultStorageLocationId: "loc_https://example.test" }],
   ] as const satisfies readonly (readonly [string, Row])[];
   for (const [what, given] of files) await change(bench, `a file ${what}`, create, given, isTaken, 0);
   await change(bench, "a file of a colleague", create, aFile, isTaken, 0, { caller: "manager" });
@@ -695,7 +696,6 @@ export async function sentIn(bench: Bench) {
     ],
     ["for a place nobody knows", { ...aFile, defaultStorageLocationName: "Attic" }, noActive("Attic")],
     ["for a place that is archived", { ...aFile, defaultStorageLocationName: " another " }, noActive("another")],
-    ["for a place with a link in it", { ...aFile, defaultStorageLocationId: "loc_https://example.test" }, null],
     [
       "whose rows are wrong, and its place",
       { ...isNative, parsedRows: [row(0)], defaultStorageLocationName: "Attic" },
