@@ -297,6 +297,8 @@ export async function createFirstPolicyDocument<Value>(
     ]);
   } catch (error) {
     if (!isPolicyConcurrencyConflict(error)) throw error;
+    // The store reports a lock timeout or a cancelled statement the same way, and then nobody stored a document.
+    if (!(await hasStoredPolicyDocument(deps.eventStore, definition.policyKey))) throw error;
   }
 }
 

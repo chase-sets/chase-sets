@@ -1008,6 +1008,22 @@ describe("the first policy document", () => {
 
     expect(stored(allEvents)).toEqual([["created", expect.objectContaining({ status, value: { graceDays: 5 } })]]);
   });
+
+  it("reports a conflict that left the policy without a document", async () => {
+    const { eventStore, allEvents } = createInMemoryEventStore();
+    // What the store answers for a lock timeout or a cancelled statement too.
+    const conflict = Object.assign(new Error("lock timeout"), { code: "concurrency_conflict" });
+    const refusingStore: EventStore = { ...eventStore, appendToStreams: () => Promise.reject(conflict) };
+
+    await expect(
+      createPolicyRuntime({ eventStore: refusingStore, db: createFakePolicyDb().db }).createFirstPolicyDocument(
+        gracePeriodPolicy,
+        firstParams,
+        context,
+      ),
+    ).rejects.toBe(conflict);
+    expect(allEvents).toHaveLength(0);
+  });
 });
 
 describe("conditional policy document revision", () => {

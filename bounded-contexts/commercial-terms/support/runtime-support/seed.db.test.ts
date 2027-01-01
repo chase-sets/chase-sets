@@ -110,7 +110,17 @@ describeDb("the first commercial terms policies", () => {
         context,
       );
 
-    await Promise.allSettled([bootstrap(pool()), change(), bootstrap(pool())]);
+    // The operator's change may be refused; neither bootstrap may fail over it.
+    const [firstBootstrap, , secondBootstrap] = await Promise.allSettled([
+      bootstrap(pool()),
+      change(),
+      bootstrap(pool()),
+    ]);
+
+    expect([firstBootstrap, secondBootstrap]).toEqual([
+      { status: "fulfilled", value: undefined },
+      { status: "fulfilled", value: undefined },
+    ]);
 
     expect((await storedPolicies()).filter(([policyKey]) => policyKey === definition.policyKey)).toHaveLength(1);
   });
