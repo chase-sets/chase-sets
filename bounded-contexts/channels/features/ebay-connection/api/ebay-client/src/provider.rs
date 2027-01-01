@@ -271,16 +271,27 @@ impl Ebay {
     /// for no answer: whether eBay did what it was asked is not known then, and the
     /// caller has to look before it asks again.
     pub async fn send(&self, call: Call, path: &str, access_token: &str) -> Option<Answered> {
-        self.send_within(CALLING, call, path, access_token).await
+        self.ask(call, path, access_token).await.ok()
     }
 
-    pub(crate) async fn send_within(
+    /// `send`, which also tells no answer from a success that cannot be read. That one leaves
+    /// as open what eBay did, and its status is the error.
+    pub async fn ask(
+        &self,
+        call: Call,
+        path: &str,
+        access_token: &str,
+    ) -> Result<Answered, Option<u16>> {
+        self.ask_within(CALLING, call, path, access_token).await
+    }
+
+    pub(crate) async fn ask_within(
         &self,
         longest: Duration,
         call: Call,
         path: &str,
         access_token: &str,
-    ) -> Option<Answered> {
+    ) -> Result<Answered, Option<u16>> {
         let until = Instant::now() + longest;
         let (method, body) = match call {
             Call::Get => (Method::GET, None),
@@ -303,19 +314,22 @@ impl Ebay {
             None if method == Method::POST => request.header(header::CONTENT_LENGTH, 0),
             None => request,
         };
-        let reply = Reply(timeout_at(until, request.send()).await.ok()?.ok()?);
+        let Ok(Ok(sent)) = timeout_at(until, request.send()).await else {
+            return Err(None);
+        };
+        let reply = Reply(sent);
         if reply.elsewhere() {
-            return None;
+            return Err(None);
         }
         let (status, ok) = (reply.status(), reply.ok());
         // eBay answers a stored item or offer without a body.
         if stores && ok {
-            return Some(Answered::bare(status));
+            return Ok(Answered::bare(status));
         }
         match timeout_at(until, reply.json(CALLED)).await.ok().flatten() {
-            Some(answer) => Some(Answered::read(status, answer)),
-            None if ok => None,
-            None => Some(Answered::bare(status)),
+            Some(answer) => Ok(Answered::read(status, answer)),
+            None if ok => Err(Some(status)),
+            None => Ok(Answered::bare(status)),
         }
     }
 
@@ -448,7 +462,7 @@ impl Answered {
     }
 
     /// Why eBay refused, in its own words. They are the seller's to read and may name
-    /// what they sell, so they belong in no log and no error.
+    /// what they sell, so they belong in no error, and in no log but the one `errors` is for.
     pub fn explanation(&self) -> Option<&str> {
         self.said.as_deref()
     }

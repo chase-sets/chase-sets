@@ -466,12 +466,13 @@ impl Selling<'_, '_, '_> {
         let until = self.lease.min(self.pass.asked);
         let answered = if Instant::now() < until && self.pass.ended.get().is_none() {
             let called = Called::of(&call, path);
-            let send = self.ebay.send(call, path, &self.token);
-            let answered = timeout_at(until, send).await.ok().flatten();
-            if let Some(line) = refusal::line(self.asking, &called, answered.as_ref()) {
+            let ask = self.ebay.ask(call, path, &self.token);
+            let answered = timeout_at(until, ask).await.unwrap_or(Err(None));
+            let told = answered.as_ref().map_err(|status| *status);
+            if let Some(line) = refusal::line(self.asking, &called, told) {
                 notes::warn(line);
             }
-            answered
+            answered.ok()
         } else {
             None
         };

@@ -3,17 +3,32 @@
 //! for them.
 use std::{fmt::Display, sync::OnceLock};
 
-static WATCHER: OnceLock<fn(&str)> = OnceLock::new();
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Info,
+    Warning,
+}
+
+static WATCHER: OnceLock<fn(Level, &str)> = OnceLock::new();
 
 /// Calls this with each line. A process has one watcher, the first.
-pub fn watch(watcher: fn(&str)) {
+pub fn watch(watcher: fn(Level, &str)) {
     let _ = WATCHER.set(watcher);
 }
 
-/// Says a line. Where nobody watches, as in a test, standard error has it.
+/// `console.warn`. Where nobody watches, as in a test, standard error has the line.
 pub fn warn(line: impl Display) {
+    say(Level::Warning, &line);
+}
+
+/// `console.info`, for what is as it should be.
+pub fn info(line: impl Display) {
+    say(Level::Info, &line);
+}
+
+fn say(level: Level, line: &dyn Display) {
     match WATCHER.get() {
-        Some(watcher) => watcher(&line.to_string()),
+        Some(watcher) => watcher(level, &line.to_string()),
         None => eprintln!("{line}"),
     }
 }

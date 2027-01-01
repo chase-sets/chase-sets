@@ -325,7 +325,7 @@ async fn answer(
     let status = asking.status(task).await?;
     let (status, tasked) = (status.as_str(), claim.tasked.unwrap_or(0.0));
     let connection = &claim.connection;
-    notes::warn(format_args!(
+    notes::info(format_args!(
         "[channels] eBay's status for a label file connection={connection} task={task} status={status} seconds_since_task={tasked:.0} seconds_since_upload={uploaded:.0}"
     ));
     if DONE.contains(&status) {

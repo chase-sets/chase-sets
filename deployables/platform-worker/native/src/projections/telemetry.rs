@@ -85,8 +85,11 @@ fn held(hold: holds::Hold) {
 }
 
 /// A line of a runner's own, which the incumbent writes to its console.
-fn noted(line: &str) {
-    tracing::warn!(r#type = "native-host.noted", "{line}");
+fn noted(level: notes::Level, line: &str) {
+    match level {
+        notes::Level::Info => tracing::info!(r#type = "native-host.noted", "{line}"),
+        notes::Level::Warning => tracing::warn!(r#type = "native-host.noted", "{line}"),
+    }
 }
 
 pub fn serving(groups: usize, jobs: usize) {

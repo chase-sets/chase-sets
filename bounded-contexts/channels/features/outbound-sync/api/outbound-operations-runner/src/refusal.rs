@@ -48,16 +48,21 @@ impl Called {
     }
 }
 
-/// The line for an answer. None where nothing was refused, and for a read that got no answer.
-pub fn line(asking: Asking<'_>, called: &Called, answered: Option<&Answered>) -> Option<String> {
+/// The line for an answer, or for the status of one that could not be read. None where nothing
+/// was refused, and for a read that got no answer.
+pub fn line(
+    asking: Asking<'_>,
+    called: &Called,
+    answered: Result<&Answered, Option<u16>>,
+) -> Option<String> {
     let refused = match answered {
-        Some(answered) if !answered.ok() => {
+        Ok(answered) if !answered.ok() => {
             let status = f64::from(answered.status);
             Some(vec![part(status, answered.errors(), Value::Null)])
         }
         _ if !called.changes => return None,
-        Some(answered) => refused(answered),
-        None => None,
+        Ok(answered) => refused(answered),
+        Err(_) => None,
     };
     if refused.as_ref().is_some_and(Vec::is_empty) {
         return None;
@@ -73,10 +78,10 @@ pub fn line(asking: Asking<'_>, called: &Called, answered: Option<&Answered>) ->
         "channelListingId": asking.listing,
         "call": called.name,
     });
-    match (refused, answered) {
-        (Some(refused), _) => said["refused"] = refused.into(),
-        (None, Some(answered)) => said["status"] = answered.status.into(),
-        (None, None) => {}
+    if let Some(refused) = refused {
+        said["refused"] = refused.into();
+    } else if let Some(status) = answered.map_or_else(|status| status, |said| Some(said.status)) {
+        said["status"] = status.into();
     }
     Some(format!("{what} {}", js::stringify(&said)))
 }

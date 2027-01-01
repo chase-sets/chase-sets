@@ -12,7 +12,15 @@ const ASKING: Asking<'static> = Asking {
 /// The words of a line, and what it says in numbers and eBay's own words.
 fn told(call: &Call, path: &str, answered: Option<(u16, Value)>) -> Option<(String, Value)> {
     let answered = answered.map(|(status, answer)| Answered::read(status, answer));
-    let line = line(ASKING, &Called::of(call, path), answered.as_ref())?;
+    read(call, path, answered.as_ref().ok_or(None))
+}
+
+fn read(
+    call: &Call,
+    path: &str,
+    answered: Result<&Answered, Option<u16>>,
+) -> Option<(String, Value)> {
+    let line = line(ASKING, &Called::of(call, path), answered)?;
     let (words, said) = line.split_once(" {").unwrap();
     let said: Value = serde_json::from_str(&format!("{{{said}")).unwrap();
     assert_eq!(said["operationId"], "cop_1");
@@ -94,6 +102,12 @@ fn an_answer_that_leaves_the_change_open_is_told() {
         (words.as_str(), said["status"].as_u64()),
         (UNREAD, Some(200))
     );
+    let unread = read(&Call::Post(None), CHANGE, Err(Some(200))).unwrap();
+    assert_eq!(
+        (unread.0.as_str(), &unread.1["status"]),
+        (UNREAD, &json!(200))
+    );
+    assert!(read(&Call::Get, CHANGE, Err(Some(200))).is_none());
     let (words, said) = change(None).unwrap();
     assert_eq!(words, UNREAD);
     assert!(said.get("status").is_none() && said.get("refused").is_none());
