@@ -454,6 +454,7 @@ export function createSourceObservationProviderImportRuntime({
     context: EventStoreContext;
     onProgress?: (progress: ProviderAdapterImportProgress) => void | Promise<void>;
     beforeRecordObservation?: () => Promise<void>;
+    beforeProviderRequest?: () => Promise<void>;
     runImportSideEffect?: DurableSideEffectRunner;
     adapterOverride?: ProviderAdapter;
     observedAtForEnvelope?: (envelope: ProviderPayloadEnvelope) => string;
@@ -487,6 +488,7 @@ export function createSourceObservationProviderImportRuntime({
             total: progress.total,
           }),
         onIncomplete: (reason) => leftOut.push(reason),
+        beforeRequest: input.beforeProviderRequest,
       })) {
         const observedAt = input.observedAtForEnvelope?.(envelope) ?? importObservedAt;
         const providerRequestKey = envelope.provenance.sourceUrl?.trim();

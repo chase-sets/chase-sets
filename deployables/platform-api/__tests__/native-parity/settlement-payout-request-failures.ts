@@ -45,7 +45,7 @@ export async function failures(bench: Bench) {
   const { compare } = bench;
   const operations = "settlement_provider_operations";
   for (const [name, write, status, replies, words] of [
-    ["the key", row("settlement_payout_request_idempotency", "INSERT"), 503, [plenty], "payout_request_unconfirmed"],
+    ["the key", row("settlement_payout_request_idempotency", "INSERT"), 503, [], "payout_request_unconfirmed"],
     ["the payout", event, 400, [plenty], unstoredWords],
     ["the fee", { ...event, when: "NEW.payload->>'kind' = 'fee'" }, 400, [plenty], unstoredWords],
     ["the commit", commit, 400, [plenty], unstoredWords],

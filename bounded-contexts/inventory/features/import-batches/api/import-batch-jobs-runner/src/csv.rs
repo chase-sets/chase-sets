@@ -14,9 +14,20 @@ pub enum Unread {
     Encoding,
     Headers(usize),
     Columns(usize),
-    Quotes(usize),
+    Quotes(usize, Quote),
     /// A row is larger than is read here.
     Large,
+}
+
+/// What is wrong with the quotes of a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quote {
+    /// One is in a cell that has none around it.
+    Within,
+    /// More follows the one that ends a cell.
+    Before,
+    /// None ends a cell.
+    Open,
 }
 
 /// A row as its file has it: what each column says, by the column's name.
@@ -126,7 +137,7 @@ impl Iterator for Records<'_> {
             match next {
                 '"' if is_quoted && self.rest.next_if_eq(&'"').is_some() => value.push('"'),
                 '"' if !is_quoted && (was_quoted || !value.is_empty()) => {
-                    return self.stop(Unread::Quotes(self.at));
+                    return self.stop(Unread::Quotes(self.at, Quote::Within));
                 }
                 '"' => {
                     was_quoted = is_quoted;
@@ -146,12 +157,12 @@ impl Iterator for Records<'_> {
                     record.push(value);
                     return Some(Ok(record));
                 }
-                _ if was_quoted => return self.stop(Unread::Quotes(self.at)),
+                _ if was_quoted => return self.stop(Unread::Quotes(self.at, Quote::Before)),
                 next => value.push(next),
             }
         }
         if is_quoted {
-            return self.stop(Unread::Quotes(self.at));
+            return self.stop(Unread::Quotes(self.at, Quote::Open));
         }
         self.is_over = true;
         record.push(value);

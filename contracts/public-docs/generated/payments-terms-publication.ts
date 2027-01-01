@@ -13,6 +13,6 @@ export const publicPaymentsTermsPublicationRecord = {
   ownerApprovalReference: "todd-ruling-4388-6115402920",
   rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
   launchRequired: true,
-  contentFingerprint: "sha256:2736fde9dca646137ebaafebd789e019901948c765beb77ff4a95ef93c69f7f6",
+  contentFingerprint: "sha256:3dcb9d56e8f7a7279f367a6d222374b5ad37d8ffd1b905dd71a4d5070fd4b33e",
   consentActivatable: false,
 } as const satisfies PublicPolicyPublicationRecord<"payments-terms">;
