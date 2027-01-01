@@ -314,6 +314,10 @@ const isPlace = /(?<="maxGlobalPosition":")\d+|^\d+$/gu;
 export type AskOf = Ask | ((side: Side) => Ask);
 type Ports = () => Readonly<Record<Side, Readonly<Record<Door, number>>>>;
 
+/** Whether a text holds this. Digits are not looked for within a longer number, such as the fraction of a time. */
+export const isIn = (text: string, part: string) =>
+  /^\d+$/.test(part) ? new RegExp(`(?<!\\d)${part}(?!\\d)`).test(text) : text.includes(part);
+
 /** Asks both sides the same things and remembers every difference until `settle`. */
 export class Comparison {
   readonly twins = new Twins();

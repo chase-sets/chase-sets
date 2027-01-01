@@ -8,7 +8,7 @@ import { card, cartLine, fill, product, seedCheckoutEntry, type Ware } from "./c
 import { attemptId, sessionId } from "./checkout-fixtures";
 import { checkout } from "./checkout-subject";
 import { strike, type Caught } from "./collections-failures";
-import { nativeHeaders, type Answer, type Answers } from "./compare";
+import { isIn, nativeHeaders, type Answer, type Answers } from "./compare";
 import { sides, type DatabaseName } from "./databases";
 import { align, committing, inserted } from "./identity-attempts";
 import { inventory } from "./inventory-subject";
@@ -940,7 +940,7 @@ export async function kept(bench: Bench) {
     ["what was exported", hosts.exported()],
   ] as const)
     for (const secret of [...fixture.secrets, "Marlow", "Lantern", "62701", "parity-secret", "ctoken_"])
-      compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
+      compare.note(name, isIn(text, secret) ? `hold ${secret.slice(0, 12)}` : null);
   for (const side of sides) {
     const { strangers } = bench.carriers![side];
     compare.note(`the carrier of ${side}`, strangers.length ? `was asked without its key: ${strangers}` : null);
