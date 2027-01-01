@@ -246,8 +246,8 @@ again, to either host, goes on from there and does nothing twice.
    and no other is started. It may still be unpaid or declined, which its own page tells.
    What it was started with is not known here, so no hash of it is kept.
 7. Payments starts the payment of those orders, from the fees and the total the buyer was shown. While Payments does
-   not know the orders yet, it is asked again up to 24 times, half a second apart, and 15 seconds at most where
-   its own reads wait. After that it is 409 `payment_start_pending`. A quote that has changed is 409
+   not know the orders yet, or their stock is not held yet, it is asked again every half second, for 30 seconds.
+   After that it is 409 `payment_start_pending`. A quote that has changed is 409
    `payment_quote_required`.
 8. Payments stores its attempt under one key for each checkout before it asks Stripe, and an attempt whose outcome
    nobody knows is never started again. The buyer is then told 409 `payment_start_ambiguous` or
@@ -408,7 +408,7 @@ READMEs list, even where the environment does not name them:
     both.
 24. Who confirms a Sell List is looked up once, as for any request here. The TypeScript asks Marketplace over HTTP,
     where they are looked up for each step, so a session that ends meanwhile stops the steps that are left there.
-25. A confirmation has the 30 seconds of every answer. After that its buyer is told 503, while the confirmation goes
+25. A confirmation has the 60 seconds of a slow route. After that its buyer is told 503, while the confirmation goes
     on to its end. Sent again it is told what became of it, or that the payment is in progress.
 26. What the payment has to be read after is taken from the header `Chase-Sets-Read-After-Write`. The TypeScript
     route also reads it from the query of the request.

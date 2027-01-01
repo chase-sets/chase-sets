@@ -28,10 +28,11 @@ use std::time::Duration;
 use tokio::time::{Instant, sleep};
 
 /// How often Payments is asked for a payment of orders it does not know yet, and how long after each.
-const MOST_TRIES: usize = 24;
+const MOST_TRIES: usize = 61;
 const BETWEEN: Duration = Duration::from_millis(500);
-/// It takes a while itself to say that it is behind. After this long, one more such answer ends the wait.
-const HELD_FOR: Duration = Duration::from_secs(15);
+/// How long a buyer waits for the orders to become payable. An answer takes time too, so this ends the wait and not
+/// the number of tries: `paymentStartWaitLimitMs`.
+const WAITS_FOR: Duration = Duration::from_secs(30);
 /// How long orders count as just made: `DEFAULT_FRESH_WRITE_MAX_AGE_MS`.
 const FRESH_MS: i64 = 30_000;
 /// Names what Payments has to have read first.
@@ -275,11 +276,12 @@ fn heard(told: Result<Told, Failed>, has_card: bool) -> Result<Told, Halt> {
 /// `paymentOrderReadinessIsPending`
 fn may_be_ready_soon(told: &Told, waited: Duration) -> bool {
     let code = told.body["error"]["code"].as_str().unwrap_or_default();
-    match told.status {
-        StatusCode::SERVICE_UNAVAILABLE => code == HELD && waited < HELD_FOR,
+    let is_behind = match told.status {
+        StatusCode::SERVICE_UNAVAILABLE => code == HELD,
         StatusCode::BAD_REQUEST => NOT_READY.contains(&code),
         _ => false,
-    }
+    };
+    is_behind && waited < WAITS_FOR
 }
 
 /// `RecordPaymentStarted` of `decideCheckoutSession`
@@ -347,13 +349,15 @@ mod tests {
 
     #[test]
     fn payments_is_asked_again_only_while_it_may_catch_up() {
-        let [soon, late] = [14_999, 15_000].map(Duration::from_millis);
+        let [soon, late] = [29_999, 30_000].map(Duration::from_millis);
         for (status, code, waited, is_so) in [
             (503, HELD, soon, true),
             (503, HELD, late, false),
             (503, "unavailable", soon, false),
-            (400, "order_input_not_ready", late, true),
-            (400, "order_not_payment_ready", late, true),
+            (400, "order_input_not_ready", soon, true),
+            (400, "order_input_not_ready", late, false),
+            (400, "order_not_payment_ready", soon, true),
+            (400, "order_not_payment_ready", late, false),
             (400, INVALID, soon, false),
             (409, "order_not_payment_ready", soon, false),
         ] {
