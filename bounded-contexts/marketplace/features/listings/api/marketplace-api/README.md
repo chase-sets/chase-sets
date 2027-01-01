@@ -286,9 +286,9 @@ in Inventory.
     the item's only one. Units that are added have the terms of now, whose fingerprint the seller has to have
     seen, and the newest go first when there are fewer. A quantity of `null` is all there is, also later.
     No change of a listing, a new one included, is decided again where the COMMIT got no answer in time, since it
-    may be stored, also a moment later. The listing is read once more. Where it has the change, that is told, and
-    else the answer is 500. Asking again by the same name tells it then, or makes it. A connection or a query that
-    took too long is 500 too.
+    may be stored, also a moment later. For a change with a name of its own the listing is read once more. Where it
+    has the change, that is told, and else the answer is 500. Asking again by the same name tells it then, or makes
+    it. A change of a photo has no such name and is 500 at once. So is a connection or a query that took too long.
 17. A listing that goes on sale is told first what the policy of evidence asks of it now. That is an append of
     its own, and stays where the listing is not ready. A rule by a Blueprint or a Category is only left out once
     Marketplace has all that Catalog said of the item. Until then nothing is stored, and the seller is told so. A
