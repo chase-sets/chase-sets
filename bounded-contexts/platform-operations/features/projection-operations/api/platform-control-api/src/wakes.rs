@@ -426,6 +426,7 @@ mod tests {
         for none in [
             json!(null),
             json!({}),
+            json!({ "runnerGroups": null }),
             json!({ "runnerGroups": [] }),
             json!({ "runnerGroups": { "wakes": 3 } }),
         ] {
