@@ -8,6 +8,7 @@ import { isTestOnlyOrDocumentationFile } from "./change-scope.mjs";
 import {
   PRODUCTION_RECOVERY_MODE_VERSION,
   classifyProductionRecoveryMode,
+  findCommitFilesNaming,
   parseProductionRecoveryModeArgs,
   readAddedLines,
   readRebuildableTables,
@@ -41,6 +42,12 @@ function classify(added, { tree = {}, baseTree = tree, ...options } = {}) {
         const text = treeOf(commit)[filePath] ?? "";
         if (text instanceof Error) throw text;
         return text;
+      },
+      findFilesNaming: (commit, words) => {
+        if (treeOf(commit).searchFails) throw new Error("fatal: bad object");
+        return Object.entries(treeOf(commit))
+          .filter(([, text]) => typeof text === "string" && text.includes(words))
+          .map(([name]) => name);
       },
     },
   );
@@ -196,6 +203,14 @@ describe("production-recovery-mode", () => {
       { filePath: "infrastructure/raw.ts", line: "a\0b", lineNumber: 1 },
       { filePath: "infrastructure/raw.ts", line: "DROP TABLE raw;", lineNumber: 2 },
     ]);
+
+    expect(findCommitFilesNaming(release, "DROP TABLE after", { cwd: root })).toEqual(["bounded-contexts/a/schema.ts"]);
+    expect(findCommitFilesNaming(release, "DROP TABLE", { cwd: root }).sort()).toEqual([
+      "bounded-contexts/a/schema.ts",
+      "infrastructure/raw.ts",
+    ]);
+    expect(findCommitFilesNaming(release, "no file holds this", { cwd: root })).toEqual([]);
+    expect(() => findCommitFilesNaming("c".repeat(40), "DROP TABLE", { cwd: root })).toThrow();
 
     // Windows cannot create such a name, so the diff is given as git prints it.
     const quoted =
@@ -641,5 +656,63 @@ describe("production-recovery-mode and the tables events can rebuild", () => {
     expect(modes.pitr).toBeGreaterThan(20);
     expect(modes["precreated-fork"]).toBeGreaterThan(200);
     expect(rebuildable.get("catalog").size).toBeGreaterThan(0);
+  });
+});
+
+describe("production-recovery-mode and test helpers kept beside the code", () => {
+  const helper = "bounded-contexts/catalog/features/batches/api/batch-parity.test-support.ts";
+  const other = "bounded-contexts/catalog/features/batches/api/batch-fixtures-test-support.ts";
+  const test = "bounded-contexts/catalog/features/batches/api/batch-parity.db.test.ts";
+  const runtime = "bounded-contexts/catalog/features/batches/api/routes.ts";
+  const added = { [helper]: ["await db.query(`DROP TABLE aside_${table}`);"] };
+  const names = (name) => `import { seed } from "./${name}";`;
+  const tested = {
+    [test]: names("batch-parity.test-support"),
+    "bounded-contexts/catalog/AGENTS.md": "batch-parity.test-support",
+  };
+
+  it("needs no fork for a test helper that only tests, documents and other such helpers name", () => {
+    for (const tree of [
+      {},
+      tested,
+      // Helpers that name each other, and a test that names one of them.
+      { ...tested, [other]: names("batch-parity.test-support"), [helper]: names("batch-fixtures-test-support") },
+    ]) {
+      expect(classify(added, { tree }).record).toMatchObject({
+        mode: "pitr",
+        matchedRules: [],
+        testSupportFiles: [helper],
+      });
+    }
+  });
+
+  it.each([
+    ["deployed code names it", { ...tested, [runtime]: names("batch-parity.test-support") }],
+    [
+      "a package exports it",
+      { "bounded-contexts/catalog/package.json": '"./test-support": "./batch-parity.test-support.ts"' },
+    ],
+    [
+      "deployed code names a helper that names it",
+      { [other]: names("batch-parity.test-support"), [runtime]: names("batch-fixtures-test-support") },
+    ],
+    ["the search fails", { ...tested, searchFails: true }],
+  ])("requires a fork for a test helper when %s", (_case, tree) => {
+    expect(classify(added, { tree }).record).toMatchObject({
+      mode: "precreated-fork",
+      matchedRules: [{ filePath: helper, ruleId: "stored-data-statement", tables: null }],
+      testSupportFiles: [],
+    });
+  });
+
+  it("asks who names a file only when it is named as a test helper and adds such a statement", () => {
+    const tree = { searchFails: true };
+    expect(classify({ [helper]: ["const a = 1;"], [runtime]: ["const b = 2;"] }, { tree }).record.mode).toBe("pitr");
+    expect(
+      classify({ [runtime]: ["await db.query(`DROP TABLE aside_${table}`);"] }, { tree: {} }).record,
+    ).toMatchObject({
+      mode: "precreated-fork",
+      matchedRules: [{ filePath: runtime }],
+    });
   });
 });

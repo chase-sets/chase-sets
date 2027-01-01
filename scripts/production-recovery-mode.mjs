@@ -55,9 +55,12 @@ const ROW_REWRITES = [
   /\bUPDATE\s+(?:ONLY\s+)?(?!(?:SET|ON|OF|OR|SKIP|NOWAIT)\b)(?<table>[\w."$][^\s;]*)/,
   /\bupdate\s+(?:only\s+)?(?<table>[\w."$]+)\s+set\b/i,
 ];
-const STATEMENT_FILES = ["bounded-contexts", "contracts", "deployables", "infrastructure"].flatMap((root) =>
+const DEPLOYED_ROOTS = ["bounded-contexts", "contracts", "deployables", "infrastructure"];
+const STATEMENT_FILES = DEPLOYED_ROOTS.flatMap((root) =>
   ["js", "mjs", "rs", "sql", "ts"].map((extension) => `:(glob)${root}/**/*.${extension}`),
 );
+// A helper that tests keep beside the code they test. It runs in production only if deployed code names it.
+const TEST_SUPPORT_FILE = /[.-]test-support\.[cm]?[jt]sx?$/;
 const TABLE_NAME = /^(?:public\.)?(?<name>[a-z_][a-z0-9_]*)$/i;
 const CONTEXT_OF_FILE = /^bounded-contexts\/(?<context>[^/]+)\//;
 const PROJECTION_MANIFEST = /^bounded-contexts\/[^/]+\/(?:context\.json|.+\/metadata\.json)$/;
@@ -205,10 +208,28 @@ export function storedDataMatches(addedLines, source = {}) {
     return ranges.some(([first, last]) => lineNumber >= first && lineNumber <= last);
   };
 
+  // True when nothing but tests, documents and other such helpers name the file anywhere in the deployed code.
+  const runsOnlyInTests = (filePath, seen = new Set()) => {
+    if (isTestOnlyOrDocumentationFile(filePath) || seen.has(filePath)) return true;
+    if (!TEST_SUPPORT_FILE.test(filePath) || !source.findFilesNaming) return false;
+    seen.add(filePath);
+    const name = filePath.slice(filePath.lastIndexOf("/") + 1).replace(/\.[cm]?[jt]sx?$/, "");
+    return source.findFilesNaming(source.releaseCommit, name).every((other) => runsOnlyInTests(other, seen));
+  };
+  const isTestSupport = (filePath) => {
+    try {
+      return TEST_SUPPORT_FILE.test(filePath) && runsOnlyInTests(filePath);
+    } catch {
+      // A search that fails proves nothing about who names the file.
+      return false;
+    }
+  };
+
   const matches = new Map();
   const spared = new Map();
+  const testSupport = new Set();
   for (const { filePath, line, lineNumber } of addedLines) {
-    if (matches.has(filePath) || isTestOnlyOrDocumentationFile(filePath)) continue;
+    if (matches.has(filePath) || testSupport.has(filePath) || isTestOnlyOrDocumentationFile(filePath)) continue;
     const rewritesRows = ROW_REWRITES.some((rewrite) => rewrite.test(line));
     const schemaWork = rewritesRows && isSchemaWork(filePath, lineNumber);
     // A string can hold a whole script with its line ends written out.
@@ -233,6 +254,10 @@ export function storedDataMatches(addedLines, source = {}) {
         spared.set(filePath, [...new Set([...(spared.get(filePath) ?? []), ...tables])]);
         continue;
       }
+      if (isTestSupport(filePath)) {
+        testSupport.add(filePath);
+        break;
+      }
       matches.set(filePath, {
         filePath,
         ruleId: "stored-data-statement",
@@ -248,6 +273,8 @@ export function storedDataMatches(addedLines, source = {}) {
     matches: [...matches.values()],
     // Statements that touch only tables a projection refills from events. They are recorded, not acted on.
     rebuildableTables: [...spared].map(([filePath, tables]) => ({ filePath, tables })),
+    // Test helpers with such statements that no deployed file names.
+    testSupportFiles: [...testSupport],
   };
 }
 
@@ -261,6 +288,20 @@ export function listCommitFiles(commit, directory, options) {
 
 export function readCommitFile(commit, filePath, options) {
   return git(["show", `${commit}:${filePath}`], options);
+}
+
+// The deployed files of a commit whose text holds these words.
+export function findCommitFilesNaming(commit, words, options) {
+  try {
+    return git(["grep", "-l", "-z", "--text", "-F", "-e", words, commit, "--", ...DEPLOYED_ROOTS], options)
+      .split("\0")
+      .filter(Boolean)
+      .map((name) => name.slice(commit.length + 1));
+  } catch (error) {
+    // git grep exits with 1 and no output when no file holds the words.
+    if (error?.status === 1 && !String(error.stdout ?? "")) return [];
+    throw error;
+  }
 }
 
 export function readAddedLines(baseCommit, releaseCommit, options) {
@@ -354,11 +395,10 @@ export function classifyProductionRecoveryMode(options, dependencies = {}) {
   );
 
   // Only a list of nothing but tests and documents needs no look. An empty one proves nothing by itself.
-  let rebuildableTables = [];
+  let storedData = { rebuildableTables: [], testSupportFiles: [] };
   if (runtimeFiles.length > 0 || changedFiles.length === 0) {
-    const storedData = releaseStoredDataMatches(options, dependencies);
+    storedData = releaseStoredDataMatches(options, dependencies);
     matches.push(...storedData.matches);
-    rebuildableTables = storedData.rebuildableTables;
   }
 
   let mode = "pitr";
@@ -381,7 +421,8 @@ export function classifyProductionRecoveryMode(options, dependencies = {}) {
     reason,
     changedFiles,
     matchedRules: matches,
-    rebuildableTables,
+    rebuildableTables: storedData.rebuildableTables,
+    testSupportFiles: storedData.testSupportFiles,
     restorePointRequired: mode === "precreated-fork" || mode === "manual-hold",
     fallbackRestoreProcedure:
       mode === "pitr"
@@ -396,14 +437,17 @@ export function classifyProductionRecoveryMode(options, dependencies = {}) {
 
 // Without the release's own text there is no proof that it leaves stored data alone, so it gets a fork.
 function releaseStoredDataMatches({ baseCommit, releaseCommit }, dependencies) {
-  const {
-    readAddedLines: read = readAddedLines,
-    listFiles = listCommitFiles,
-    readFile = readCommitFile,
-  } = dependencies;
+  const read = dependencies.readAddedLines ?? readAddedLines;
+  const source = {
+    baseCommit,
+    releaseCommit,
+    listFiles: dependencies.listFiles ?? listCommitFiles,
+    readFile: dependencies.readFile ?? readCommitFile,
+    findFilesNaming: dependencies.findFilesNaming ?? findCommitFilesNaming,
+  };
   try {
     if (!isCommitSha(baseCommit)) throw new Error("no base commit");
-    return storedDataMatches(read(baseCommit, releaseCommit), { baseCommit, releaseCommit, listFiles, readFile });
+    return storedDataMatches(read(baseCommit, releaseCommit), source);
   } catch (error) {
     const detail = error instanceof Error ? error.message.split("\n")[0] : String(error);
     return {
@@ -411,6 +455,7 @@ function releaseStoredDataMatches({ baseCommit, releaseCommit }, dependencies) {
         { filePath: "", ruleId: "release-diff-unread", reason: `The release's changes could not be read: ${detail}.` },
       ],
       rebuildableTables: [],
+      testSupportFiles: [],
     };
   }
 }
