@@ -453,7 +453,7 @@ impl Handler<'_> {
         let only_reads = std::mem::take(&mut self.only_reads);
         let keys = self.owner_keys(&writes).await?;
         self.enrol(&keys).await?;
-        self.write(context, &rendered).await?;
+        self.insert_batch(context, &rendered).await?;
         self.only_reads = only_reads;
         Ok(())
     }
@@ -461,7 +461,11 @@ impl Handler<'_> {
     /// The events of all these streams, each at the version its command loaded. Every other
     /// append of the context may wait for the end of a transaction that has `APPEND_LOCK`, so
     /// whatever can be done before it is taken is.
-    async fn write(&mut self, context: &Context, writes: &[Rendered<'_>]) -> Result<(), Error> {
+    async fn insert_batch(
+        &mut self,
+        context: &Context,
+        writes: &[Rendered<'_>],
+    ) -> Result<(), Error> {
         let ms = clock()?;
         let now = time::iso(ms).ok_or(Error::State)?;
         let streams: Vec<_> = writes.iter().map(|(write, ..)| write.stream).collect();

@@ -2,6 +2,7 @@ use super::{
     Error,
     append::Context,
     clock::{self, Clock},
+    later::Later,
     source::{Audit, PROJECTION_APPLIED, Source},
     statements::{self, Question, Statements},
 };
@@ -172,6 +173,8 @@ pub struct Handler<'a> {
     left: &'a [Fact],
     /// What the open transaction has prepared. A job's work keeps nothing.
     statements: Option<&'a Statements>,
+    /// Where a write waits that goes out together with others. None: at once.
+    later: Option<&'a Later>,
     active: &'a dyn Fn() -> bool,
     deadline: Option<std::time::Instant>,
     /// The time of the pass that applies the fact. A job's work has none.
@@ -277,6 +280,7 @@ impl<'a> Handler<'a> {
             may_leave: false,
             left: &[],
             statements: None,
+            later: None,
             active,
             deadline,
             clock: None,
@@ -308,6 +312,7 @@ impl<'a> Handler<'a> {
             may_leave: false,
             left: &[],
             statements: None,
+            later: None,
             active,
             deadline: None,
             clock: None,
@@ -358,6 +363,12 @@ impl<'a> Handler<'a> {
     /// Prepares each statement once in the transaction that owns `statements`.
     pub(super) fn reusing(mut self, statements: &'a Statements) -> Self {
         self.statements = Some(statements);
+        self
+    }
+
+    /// Lets writes whose answers nobody needs wait for others (see `write`).
+    pub(super) fn gathering(mut self, later: Option<&'a Later>) -> Self {
+        self.later = later;
         self
     }
 
@@ -434,8 +445,17 @@ impl<'a> Handler<'a> {
         Ok(())
     }
 
-    /// `guard` ahead of a statement, which gets no more than the time left.
+    /// `limited` ahead of a statement that runs after every write that still waits.
     async fn ready(&self) -> Result<(), Error> {
+        self.limited().await?;
+        match self.later {
+            Some(later) if !later.is_empty() => later.send(self.db.client()?).await,
+            _ => Ok(()),
+        }
+    }
+
+    /// `guard` ahead of a statement, which gets no more than the time left.
+    async fn limited(&self) -> Result<(), Error> {
         self.guard()?;
         if let Some(timeout) = self.clock.and_then(Clock::shorten) {
             let shortened = clock::statement(timeout);
@@ -473,7 +493,8 @@ impl<'a> Handler<'a> {
     }
 
     pub async fn prepare(&self, sql: &'static str) -> Result<Statement, Error> {
-        self.ready().await?;
+        // No write that waits changes what a statement means.
+        self.limited().await?;
         let client = self.db.client()?;
         match self.statements {
             Some(statements) => statements.prepare(client, sql).await,
@@ -488,12 +509,30 @@ impl<'a> Handler<'a> {
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<u64, Error> {
         self.writes()?;
-        self.ready().await?;
-        self.db
-            .client()?
-            .execute(stmt, params)
-            .await
-            .map_err(rejection)
+        let client = self.db.client()?;
+        self.behind(client.execute(stmt, params)).await
+    }
+
+    /// `execute` for a write whose answer the handler does not need. Where a page's facts share
+    /// a transaction it is sent with the next statement that needs an answer, this fact's or a
+    /// later one's, or with the page's last ones, so that it takes no round trip of its own.
+    /// PostgreSQL runs it in its place, and everything after it finds what it wrote. When one
+    /// fails that was sent later, the page rolls back, each of its facts runs alone, and there
+    /// every write goes out at once: it fails for its own fact, as it would have with `execute`.
+    pub async fn write(
+        &self,
+        stmt: &Statement,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<(), Error> {
+        let Some(later) = self.later else {
+            return self.execute(stmt, params).await.map(drop);
+        };
+        self.writes()?;
+        self.guard()?;
+        if later.add(stmt, params)? {
+            self.ready().await?;
+        }
+        Ok(())
     }
 
     /// `execute`, except that a rejection with SQLSTATE `retry.0` naming
@@ -524,12 +563,23 @@ impl<'a> Handler<'a> {
         stmt: &Statement,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<Vec<Row>, Error> {
-        self.ready().await?;
-        self.db
-            .client()?
-            .query(stmt, params)
-            .await
-            .map_err(rejection)
+        let client = self.db.client()?;
+        self.behind(client.query(stmt, params)).await
+    }
+
+    /// Runs a statement after every write that still waits, in the same round trip.
+    async fn behind<T>(
+        &self,
+        statement: impl Future<Output = Result<T, tokio_postgres::Error>>,
+    ) -> Result<T, Error> {
+        self.limited().await?;
+        let Some(later) = self.later.filter(|later| !later.is_empty()) else {
+            return statement.await.map_err(rejection);
+        };
+        // In this order: what is polled first is sent first.
+        let (written, answer) = tokio::join!(biased; later.send(self.db.client()?), statement);
+        written?;
+        answer.map_err(rejection)
     }
 
     /// Makes a statement ready to be sent. Within a transaction that keeps its statements, this is

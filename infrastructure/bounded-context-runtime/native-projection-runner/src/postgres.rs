@@ -9,6 +9,7 @@ pub mod append;
 mod clock;
 mod deferred;
 mod handler;
+mod later;
 pub use handler::{Cursor, Handler};
 pub use source::Audit;
 
