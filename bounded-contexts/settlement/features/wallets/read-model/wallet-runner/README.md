@@ -24,7 +24,8 @@ statements, with every value sent as text, as node-postgres sends it.
 1. A ledger entry, an entry that becomes available and a movement of Prepaid
    Balance write or change their own row first. When that changes nothing, the
    fact was applied before and no balance moves, so a replay is safe over the
-   kept rows.
+   kept rows. An entry that becomes available moves its amount from the pending to the
+   available balance, or the other way where the fact says that it is a debit.
 2. The part of an entry that came from, or went back to, Prepaid Balance moves
    only that balance.
 3. A proof credit changes no page. Its receipt is read from the wallet's stream.

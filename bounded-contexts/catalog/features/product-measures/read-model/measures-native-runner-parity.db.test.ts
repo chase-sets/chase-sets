@@ -675,6 +675,43 @@ it.skipIf(!config)(
         expect(written.filter((r) => r.catalog_item_id === "ci_3")).toHaveLength(701);
         console.info("n: a product named twice, and more products than one statement writes");
 
+        // A page that ends between a publication's parts leaves those it holds
+        // staged, and the next page completes them.
+        for (let i = 0; i < 98; i++)
+          await appendTo("catalog.product-measures-k_p", resolved, {
+            catalogItemId: "ci_3",
+            products: [product("ci_3", null)],
+          } as JsonObject);
+        const publishInParts = async (unitWeightOunces: number) => {
+          const { parts, completion } = await syntheticPublication(many(unitWeightOunces) as never, 1, "ci_2", 49);
+          expect(parts).toHaveLength(4);
+          for (const { type, data } of [...parts, completion]) await appendTo(stream("ci_2"), type, data as JsonObject);
+        };
+        await publishInParts(0.06);
+        note("p-cut", await probe());
+        await ts();
+        await parity();
+        const held = async () => (await rows(native)).parts.filter((part) => part.stream_id === stream("ci_2"));
+        expect(await held()).toHaveLength(2);
+        note("p-rest", await probe());
+        await ts();
+        await parity();
+        expect(await held()).toEqual([]);
+        // Another part is staged already for the second of a publication that
+        // one page holds: that part is refused, and nothing else of the page is.
+        const second = (await readProductMeasureHistory(store, "ci_2")).length + 2;
+        for (const db of [native, inc])
+          await db.query(
+            "INSERT INTO event_projection_measure_publication_parts (checkpoint_key,stream_id,stream_version,payload) VALUES ($1,$2,$3,'{}')",
+            [key, stream("ci_2"), second],
+          );
+        await publishInParts(0.09);
+        await publish("ci_1", [product("ci_1", "o1")]);
+        note("p-conflict", await probe());
+        await ts();
+        await parity();
+        expect((await quarantineDetail(native)).blocked.map((b) => b.stream_id)).toContain(stream("ci_2"));
+        console.info("p: a page that ends within a publication, and a staged part that differs");
         // A lost recovery marker with blocked streams and the stalled facts in
         // the history: both replay and complete no rebuild. The native replay
         // stops at the first stalled fact.
@@ -699,11 +736,12 @@ it.skipIf(!config)(
         // stalled fact while the incumbent's replay re-applies the later facts
         // (the object product id among them), so the rows those touch
         // legitimately differ. Both block the same streams again, all before
-        // the stall.
+        // the stall, except the last publication of ci_2, which stays blocked since p.
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
-        expect(
-          (await quarantineDetail(native)).blocked.every((b) => Number(b.first_blocked_global_position) < stalledAt.c!),
-        ).toBe(true);
+        const later = (await quarantineDetail(native)).blocked.filter(
+          (b) => Number(b.first_blocked_global_position) >= stalledAt.c!,
+        );
+        expect(later.map((b) => b.stream_id)).toEqual([stream("ci_2")]);
         console.info("e: replay with blocked streams stalls the rebuild on both");
       });
       console.info("receipts", JSON.stringify(receipts));
@@ -744,6 +782,10 @@ const RECEIPTS = [
   "o-incumbent=1",
   "o-resume=applied 22 0",
   "n=applied 24 2",
+  // Ninety-eight facts and two parts, then the other two and the completion.
+  "p-cut=applied 124 100",
+  "p-rest=applied 127 3",
+  "p-conflict=applied 133 6",
   "e-steps=reset,recovery database error",
   "e-incumbent=Projection group 'catalog.catalog-product-measures-projection' cannot complete rebuild with blocked streams.",
 ];

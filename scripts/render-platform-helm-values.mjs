@@ -113,10 +113,22 @@ const databasePoolMaxByComponent = {
   "platform-api": "6",
   // Must cover every worker runner group summed by the worker's startup
   // capacity assertion: 1 projection + 1 operations + 1 job + 1 inventory-import
-  // + 1 outbound + 1 dispatch + 1 scheduled + 2 wake = 9. One more is spare, so
-  // that the job group can take a second slot.
+  // + 1 outbound + 1 dispatch + 1 scheduled + 2 wake = 9. Production's other
+  // job slots need more (doksProductionWorkerEnvOverrides).
   "platform-worker": "10",
   "platform-bootstrap": "4",
+};
+
+/**
+ * Three job lanes at a time: two that promote cards, and one for an import or another job beside them. With one, a
+ * promotion waited for a whole pass of an import, of seconds to minutes, after each card. Each lane keeps its own lease
+ * and claims, so no lane runs twice and no card is applied twice.
+ */
+const workerJobRunnerSlots = {
+  WORKER_JOB_MAX_CONCURRENT_RUNNERS: "3",
+  SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT: "2",
+  SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS: "2",
+  SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB: "2",
 };
 
 // An append tells the relay, which wakes the groups that handle it, for the source contexts the wake registry has
@@ -126,19 +138,20 @@ const stagingWakeNotifications = { PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABL
 
 export const doksStagingWorkerEnvOverrides = {
   ...stagingWakeNotifications,
-  // DOKS staging keeps operation/job runners at the compact Helm baseline but
+  ...workerJobRunnerSlots,
+  // DOKS staging keeps operation runners at the compact Helm baseline but
   // widens the projection runner group to 4: a ~1.8M-event backlog
   // across ~28 independent projection groups was draining serially through the
   // single default slot, so the 2 large discovery cascade groups monopolised it
   // pass-after-pass and 26 small groups (auth, identity, checkout, ordering,
   // settlement, ...) made zero progress. Groups are independent (own lease +
   // checkpoint), so concurrent runners are safe by design. Runner budget:
-  // 4 projection + 1 operations + 1 job + 1 inventory-import + 1 outbound +
-  // 1 dispatch + 1 scheduled + 3 wake = 13, and one spare as in the baseline.
+  // 4 projection + 1 operations + 3 job + 1 inventory-import + 1 outbound +
+  // 1 dispatch + 1 scheduled + 3 wake = 15.
   // DOKS staging query traffic uses managed transaction pools, so these
   // client-side connections do not add cluster backends; direct relay, waiter, and bootstrap connections remain separately
   // budgeted (see docs/architecture/push-wake-connection-budget.md).
-  DATABASE_POOL_MAX: "14",
+  DATABASE_POOL_MAX: "15",
   WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS: "4",
   WORKER_WAKE_MAX_CONCURRENT_RUNNERS: "3",
   WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT: "2",
@@ -482,6 +495,9 @@ export const doksProductionNativeProjectionGroups = [
   "hold-release",
   "funding-source",
   "order-dispatch",
+  // The refunds of cancelled orders and support cases. Both only reserve one; `payments.reconciliation` asks Stripe.
+  "cancel-refund",
+  "support-refund",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -514,10 +530,7 @@ export const doksStagingNativeProjectionGroups = [
   ...doksProductionNativeProjectionGroups,
   // Sign-in emails.
   "magic-link-email",
-  // Refunds, what payments do to a wallet, and protection coverage.
-  // The coverage groups decide on what `payment-source` keeps.
-  "cancel-refund",
-  "support-refund",
+  // What payments do to a wallet, and protection coverage. The coverage groups decide on what `payment-source` keeps.
   "payment-source",
   "coverage-reserve",
   "coverage-recover",
@@ -759,6 +772,8 @@ export const nativeApiStagingExcept = [
   "POST /api/marketplace/account/listings/{id}/photos",
   "POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace",
   "GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg",
+  // What several photos of a listing show, said at once. Tried in previews first.
+  "POST /api/marketplace/account/listings/{id}/photos/views",
   ...manualSyncRoutes,
   // From which places a new connection sells. Tried in previews first.
   "POST /api/channels/connections/{id}/activate",
@@ -1368,6 +1383,9 @@ const productionAppComponentLimits = {
   "platform-worker": { cpu: "1500m", memory: "1536Mi" },
 };
 
+/** 1 projection + 1 operations + 3 job + 1 inventory-import + 1 outbound + 1 dispatch + 1 scheduled + 2 wake = 11. */
+export const doksProductionWorkerEnvOverrides = { ...workerJobRunnerSlots, DATABASE_POOL_MAX: "11" };
+
 // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
 const productionApiEnvOverrides = {
   CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
@@ -1397,6 +1415,7 @@ export function buildPlatformHelmProductionValues(options = {}) {
   const productionWorker = {
     terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
     env: components["platform-worker"].env,
+    envOverrides: doksProductionWorkerEnvOverrides,
   };
 
   return {

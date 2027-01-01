@@ -78,7 +78,7 @@ fn the_typescript_is_the_one_this_follows() {
             SEED,
             "const seedContext: EventStoreContext = {",
             "",
-            0xd09f_8752_23e3_e0cc,
+            0x402e_44d4_37c6_eeaa,
         ),
         (
             WAVES,

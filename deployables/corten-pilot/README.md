@@ -13,7 +13,8 @@ the Corten admin.
 
 [Platform PR](../../.github/workflows/platform-pr.yml) requires Corten Pilot Check and the Corten
 browser suites when selected by change scope. The separate
-[corten-pilot.yml](../../.github/workflows/corten-pilot.yml) workflow is advisory.
+[corten-pilot.yml](../../.github/workflows/corten-pilot.yml) workflow repeats the check on main once a day
+and saves the build these jobs start from.
 
 ## Owner
 

@@ -1,7 +1,6 @@
-//! What agents read of Pricing at `/mcp`: `recommendations/api/mcp.ts`. What it says of the signals behind a price has
-//! no route here and is left to the TypeScript.
+//! What agents read of Pricing at `/mcp`: `recommendations/api/mcp.ts`.
 
-use crate::{NAME, recommendations, routes::RECOMMENDATIONS};
+use crate::{NAME, recommendations, routes::RECOMMENDATIONS, signals};
 use chase_sets_api_mounts::{
     Query,
     agent_tools::{Running, Runs, Stopped, Tool, ToolCall, Tools},
@@ -13,12 +12,14 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 const RECOMMEND: &str = "pricing.recommend-price";
+const EXPLAIN: &str = "pricing.explain-signals";
 const OF_A_CARD: &str = "chase-sets://pricing/catalog-items/{catalogItemId}/recommendations";
 
 pub(crate) const UNSUPPORTED: &str = "Unsupported pricing recommendation resource URI.";
 pub(crate) const NO_ACCOUNT: &str = "An account-scoped actor is required.";
 
-/// Both tell of one card what the list of an account's recommendations tells of all.
+/// Each tells of one card what the list of an account's recommendations tells of all. What those were made of is told
+/// by no route, so it goes by the same one.
 const fn tool(name: &'static str) -> Tool {
     Tool {
         name,
@@ -30,7 +31,7 @@ const fn tool(name: &'static str) -> Tool {
 
 pub static TOOLS: Tools = Tools {
     context: NAME,
-    tools: &[tool(RECOMMEND), tool(OF_A_CARD)],
+    tools: &[tool(RECOMMEND), tool(EXPLAIN), tool(OF_A_CARD)],
     runs: |hosted| {
         Arc::new(Agents {
             db: hosted.database(NAME),
@@ -47,6 +48,7 @@ impl Runs for Agents {
         Box::pin(async move {
             match call.tool.name {
                 RECOMMEND => recommend(&self.db, &call).await,
+                EXPLAIN => explain(&self.db, &call).await,
                 _ => of_a_card(&self.db, &call).await,
             }
         })
@@ -60,6 +62,14 @@ async fn recommend(db: &Pool, call: &ToolCall) -> Result<Value, Stopped> {
     let query = call.asked(10, &[])?;
     let found = recommendations::of_a_card(db, &account, &card, &query).await?;
     Ok(told(&account, &card, Stopped::of(found)?))
+}
+
+/// What the recommendations for a card were made of.
+async fn explain(db: &Pool, call: &ToolCall) -> Result<Value, Stopped> {
+    let account = call.own_account()?;
+    let card = call.id("catalogItemId", "cat")?;
+    let product = call.text("productId");
+    signals::explained(db, &account, &card, product.as_deref()).await
 }
 
 fn told(account: &str, card: &str, found: Value) -> Value {

@@ -35,7 +35,7 @@ countable reviews. Some facts move money:
   part no refunded order can take, moves nothing and is kept as `quarantined` with its
   reason, for an operator.
 - A debit that brings an order's refunds up to everything the seller was credited for it
-  first makes what is still pending of those credits available, in the same append. So a
+  first clears what is still pending of those credits and refunds, in the same append. So a
   whole refund is paid from its own sale. Only the balance after the append decides
   whether the wallet owes money.
 - The reservation is read from the reserve's own events, and from the coverage's row only
@@ -158,7 +158,8 @@ through:
   applied balance
 - refunds paid as they were authorized, and each reason one is quarantined
 - refunds of a whole sale, at once and in parts, that take its pending money, with
-  wallets that owe for something else, and one a cent short of the sale
+  wallets that owe for something else, one a cent short of the sale, and ones whose
+  earlier part is still pending
 - a refund that waits for its coverage until that is reserved, is refused or the 15
   minutes are over
 - handback in both directions with increasing fencing tokens, and the commit wakes
