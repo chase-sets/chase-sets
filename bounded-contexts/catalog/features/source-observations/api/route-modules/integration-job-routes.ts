@@ -73,6 +73,7 @@ export function integrationJobRoutes(services: IntegrationJobRouteServices) {
     try {
       job = await services.enqueueIntegrationJob(jobInput);
     } catch (error) {
+      if (error instanceof CatalogSyncCreditLimitRequiredError) return creditLimitRequiredResponse(c);
       if (error instanceof CatalogIntegrationRolloutControlError) {
         return c.json(rolloutControlErrorResponse(error), 403);
       }
@@ -186,17 +187,8 @@ export function integrationJobRoutes(services: IntegrationJobRouteServices) {
           503,
         );
       }
-      if (error instanceof CatalogSyncCreditLimitRequiredError) {
-        return c.json(
-          {
-            error: {
-              code: "credit_limit_required",
-              message: t("catalog.features.sourceObservations.api.route.import.again.credit.limit.required"),
-            },
-          },
-          409,
-        );
-      }
+      if (error instanceof CatalogSyncCreditLimitRequiredError) return creditLimitRequiredResponse(c);
+
       if (!isCatalogSyncScopeValidationError(error)) {
         throw error;
       }
@@ -362,7 +354,20 @@ function isCatalogSyncScopeValidationError(error: unknown): error is Error {
   return error instanceof Error && error.message.startsWith("Catalog sync scope");
 }
 
+function creditLimitRequiredResponse(c: Context<CatalogAuthoringEnv>) {
+  return c.json(
+    {
+      error: {
+        code: "credit_limit_required",
+        message: t("catalog.features.sourceObservations.api.route.import.again.credit.limit.required"),
+      },
+    },
+    409,
+  );
+}
+
 function integrationJobLifecycleCommandErrorResponse(c: Context<CatalogAuthoringEnv>, error: unknown) {
+  if (error instanceof CatalogSyncCreditLimitRequiredError) return creditLimitRequiredResponse(c);
   if (!isSourceObservationIntegrationJobLifecycleCommandError(error)) {
     throw error;
   }

@@ -96,6 +96,10 @@ export function createScopeSyncBatchRuntime(deps: {
       const current = await resolveConfirmation(input);
       return create({ ...current, preview: { ...current.preview, confirmedPreviewAt: previewedAt } }, context);
     }
+    // Before planning too: what the batch under way holds of the month can change its own plan. The reservation looks
+    // again under its lock.
+    const started = await store.findUnderWay(input.planFingerprint, input.context);
+    if (started) return started;
     const current = await resolveConfirmation(input);
     const hasRefresh = current.plans.some((plan) =>
       plan.participationPreview.units.some(
@@ -192,9 +196,10 @@ export function createScopeSyncBatchRuntime(deps: {
     confirm,
     get: (input: { batchId: string; context: EventStoreContext }) => store.get(input.batchId, input.context),
     cancel,
-    resume: (input: { batchId: string; context: EventStoreContext }) => store.resume(input.batchId, input.context),
+    resume: (input: { batchId: string; context: EventStoreContext }) =>
+      (deps.counts?.resumeBatch ?? store.resume)(input.batchId, input.context),
     retryUnit: (input: { batchId: string; scopeRecordId: string; context: EventStoreContext }) =>
-      store.retryUnit(input.batchId, input.scopeRecordId, input.context),
+      (deps.counts?.retryBatchUnit ?? store.retryUnit)(input.batchId, input.scopeRecordId, input.context),
     processNextScopeSyncBatch: worker.processNext,
   };
 }

@@ -90,10 +90,16 @@ import {
   snapshotCatalogProfileVersion,
   snapshotCatalogReapplyProfileVersion,
 } from "./source-observation-promotion-execution";
-import type { CatalogScopeSyncStateRuntime } from "./source-observation-catalog-sync-run-runtime";
+import {
+  CatalogSyncCreditLimitRequiredError,
+  type CatalogScopeSyncStateRuntime,
+} from "./source-observation-catalog-sync-run-runtime";
 import type { SourceObservationProviderImportRuntime } from "./source-observation-provider-import-runtime";
 import type { SourceObservationPromotionReapplyRuntime } from "./source-observation-promotion-reapply-runtime";
-import { catalogSetNamesProductLineId } from "./providers/catalog-sync-scope-planner";
+import {
+  catalogSetNamesProductLineId,
+  catalogSyncProviderConsumesCredits,
+} from "./providers/catalog-sync-scope-planner";
 import {
   sealedRequestJobKind,
   setNameRequestJobKind,
@@ -368,6 +374,9 @@ export function createSourceObservationIntegrationJobRuntime({
     if (importProfileVersion) {
       assertCatalogIntegrationProfileUnitAllowed(rolloutControlPolicy, "import", importProfileVersion);
       assertProductCoordinateImportAllowed(scope, importProfileVersion);
+      // Only a sync checks what an import spends, and says so by what it has to ask first.
+      if (!input.assertMayStart && catalogSyncProviderConsumesCredits(importProfileVersion.profile.providerKey))
+        throw new CatalogSyncCreditLimitRequiredError();
     }
     if (reapplyActiveProfileVersion) {
       assertCatalogIntegrationProfileUnitAllowed(rolloutControlPolicy, "reapply", reapplyActiveProfileVersion);
@@ -455,6 +464,7 @@ export function createSourceObservationIntegrationJobRuntime({
       );
     }
 
+    refusePaidRequeue(job);
     const retryResult = retryableIntegrationJobResult(job.result, job.progress.total);
     const requeued = await integrationJobStore.requeue({
       jobId: job.jobId,
@@ -489,6 +499,13 @@ export function createSourceObservationIntegrationJobRuntime({
     return retriedJob;
   }
 
+  // A requeue asks the provider again and forgets the attempts before it, which a batch's credit limit counts. The set is
+  // tried again through its batch. An import whose worker was lost is taken up by the next one without a requeue.
+  function refusePaidRequeue(job: SourceObservationIntegrationDurableJobRecord): void {
+    if (catalogSyncProviderConsumesCredits((job.payload.scope?.provider ?? "").trim()))
+      throw new CatalogSyncCreditLimitRequiredError();
+  }
+
   async function resumeIntegrationJob(input: {
     jobId: string;
     context: EventStoreContext;
@@ -510,6 +527,7 @@ export function createSourceObservationIntegrationJobRuntime({
       return toSourceObservationIntegrationJob(job);
     }
 
+    refusePaidRequeue(job);
     const requeued = await integrationJobStore.requeue({
       jobId: job.jobId,
       progress: {

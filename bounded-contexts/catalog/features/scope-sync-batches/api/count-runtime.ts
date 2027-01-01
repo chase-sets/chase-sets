@@ -28,9 +28,9 @@ import {
   type CountTarget,
 } from "../domain/count-acquisition";
 import { scrydexPeriodReserveSchema } from "../domain/scrydex-billing-period";
-import type { ScopeSyncBatchSelection } from "../domain/batch";
+import { ScopeSyncBatchOverlapError, type ScopeSyncBatchSelection } from "../domain/batch";
 import { createCountStore, lockCountHeadroom } from "../read-model/count-store";
-import { createScopeSyncBatchStore } from "../read-model/store";
+import { createScopeSyncBatchStore, type ScopeSyncBatchSnapshot } from "../read-model/store";
 import { createCountAcquisition } from "./count-acquisition";
 import { resolveScopeSyncCountMembership } from "./planner";
 
@@ -185,6 +185,25 @@ export function createScopeSyncCountRuntime(deps: {
       return deps.providerSendRuntime ? runCatalogProviderWork(deps.providerSendRuntime.admission, send) : send();
     },
   });
+  type Batches = ReturnType<typeof createScopeSyncBatchStore>;
+  /** Called under the headroom lock, which is held until commit, so of two batches at the same moment one sees the other. */
+  async function refuseOverlap(batches: Batches, batchId: string, scopeRecordId?: string) {
+    const holder = await batches.findPaidOverlap(batchId, scopeRecordId);
+    if (holder) throw new ScopeSyncBatchOverlapError(holder);
+  }
+  /** Starts a batch or one of its sets again, which nothing but this lock keeps apart from a new batch. */
+  function reopenBatch(
+    reopen: (batches: Batches) => Promise<ScopeSyncBatchSnapshot | null>,
+    scopeRecordId?: string,
+  ): Promise<ScopeSyncBatchSnapshot | null> {
+    return withPgTransaction(deps.pool, async (tx) => {
+      await lockCountHeadroom(tx, deps.store.slot);
+      const batches = createScopeSyncBatchStore(tx);
+      const batch = await reopen(batches);
+      if (batch) await refuseOverlap(batches, batch.batchId, scopeRecordId);
+      return batch;
+    });
+  }
   const owner = (context: EventStoreContext) =>
     countFingerprint({
       tenantId: context.tenantId,
@@ -224,6 +243,10 @@ export function createScopeSyncCountRuntime(deps: {
       return input.view === "preparation" ? deps.store.preparationView(quote) : deps.store.retainedQuote(quote);
     },
     countSpend: (input: { before?: string; limit?: number }) => deps.store.history(input.limit, input.before),
+    resumeBatch: (batchId: string, context: EventStoreContext) =>
+      reopenBatch((batches) => batches.resume(batchId, context)),
+    retryBatchUnit: (batchId: string, scopeRecordId: string, context: EventStoreContext) =>
+      reopenBatch((batches) => batches.retryUnit(batchId, scopeRecordId, context), scopeRecordId),
     reserveBatch: (input: Parameters<ReturnType<typeof createScopeSyncBatchStore>["create"]>[0]) =>
       withPgTransaction(deps.pool, async (tx) => {
         const batches = createScopeSyncBatchStore(tx);
@@ -239,6 +262,10 @@ export function createScopeSyncCountRuntime(deps: {
           if (started) return started;
         }
         await lockCountHeadroom(tx, deps.store.slot);
+        if (!confirmedPreviewAt) {
+          const started = await batches.findUnderWay(planFingerprint, input.context);
+          if (started) return started;
+        }
         if (await deps.store.allocationConflict(tx)) throw new CountAcquisitionRefused();
         const cacheStore = deps.adapterOptions.cacheStore ? createPgCatalogProviderOptionQueryCacheStore(tx) : null;
         for (const plan of input.plans)
@@ -256,7 +283,9 @@ export function createScopeSyncCountRuntime(deps: {
                 throw new CountAcquisitionRefused();
             }
           }
-        return batches.create(input);
+        const batch = await batches.create(input);
+        await refuseOverlap(batches, batch.batchId);
+        return batch;
       }),
   };
 }

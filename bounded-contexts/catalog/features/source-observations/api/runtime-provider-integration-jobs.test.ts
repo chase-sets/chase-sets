@@ -948,6 +948,59 @@ describe("source observation runtime: provider integration jobs", () => {
     expect(harness.insertedJobs.map((job) => job.job_kind)).toEqual(["catalog-sync-scope"]);
   });
 
+  it("refuses a direct import that would spend provider credits before a job is stored", async () => {
+    const harness = createIntegrationJobDedupeHarness();
+    const services = createSourceObservationRuntime(
+      harness.deps,
+      {} as CatalogItemServices,
+      {} as ReferenceDataServices,
+      sharedScrydexProfileVersions(),
+    );
+    await expect(
+      services.enqueueIntegrationJob({
+        action: "import",
+        scope: {
+          provider: "scrydex",
+          language: "en",
+          ingestionUnitKey: "scrydex:one-piece:single-card:source-observation-import",
+          setId: "OP01",
+        },
+        context,
+      }),
+    ).rejects.toThrow("needs a Scope Sync Batch");
+    expect(harness.insertedJobs).toEqual([]);
+  });
+
+  it.each([
+    ["retry", "failed", null],
+    ["retry", "running", "2026-05-28T00:00:00.000Z"],
+    ["resume", "running", "2026-05-28T00:00:00.000Z"],
+  ] as const)("refuses to %s a %s import that spends provider credits", async (action, status, claimedUntil) => {
+    const harness = createIntegrationJobDedupeHarness({
+      existingJob: {
+        ...integrationJobRow({
+          jobId: "job_paid",
+          action: "import",
+          scope: { provider: "scrydex", language: "en", setId: "OP01" },
+          profileSnapshot: tcgdexProfileSnapshot("2026.06.03"),
+          eventContext: context,
+        }),
+        status,
+        claim_owner_id: claimedUntil && "worker-1",
+        claimed_until: claimedUntil,
+      },
+    });
+    const services = createSourceObservationRuntime(
+      harness.deps,
+      {} as CatalogItemServices,
+      {} as ReferenceDataServices,
+      sharedScrydexProfileVersions(),
+    );
+    const again = action === "retry" ? services.retryIntegrationJob : services.resumeIntegrationJob;
+    await expect(again({ jobId: "job_paid", context })).rejects.toThrow("needs a Scope Sync Batch");
+    expect(await services.getIntegrationJob("job_paid", context)).toMatchObject({ status });
+    expect(harness.jobEvents).toEqual([]);
+  });
   it("keeps parent Catalog sync run partial-failure visibility when a child provider job cannot enqueue", async () => {
     const harness = createIntegrationJobDedupeHarness({
       acceptedScopeMappings: [tcgdexBaseSetMappingRow()],

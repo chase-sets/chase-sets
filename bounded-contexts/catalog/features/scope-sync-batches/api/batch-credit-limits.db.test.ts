@@ -170,7 +170,7 @@ const periodUnknown =
       );
   }
 
-  async function confirm(scopeRecordIds: string[], limit: number, more: Record<string, number> = {}) {
+  async function previewed(scopeRecordIds: string[], limit: number, more: Record<string, number> = {}, by = context) {
     const request = {
       selection: { mode: "ids" as const, scopeRecordIds },
       budget: {
@@ -180,13 +180,15 @@ const periodUnknown =
         creditedProviderRequestLimits: { scrydex: limit },
         ...more,
       },
-      context,
+      context: by,
     };
     const { planFingerprint, blockers } = await services.scopeSyncBatches.preview(request);
     expect(blockers).toEqual([]);
-    return (await services.scopeSyncBatches.confirm({ ...request, planFingerprint })).batchId;
+    return { ...request, planFingerprint };
   }
 
+  const confirm = async (...plan: Parameters<typeof previewed>) =>
+    (await services.scopeSyncBatches.confirm(await previewed(...plan))).batchId;
   const turn = (claimOwnerId = "credit-limits-worker") =>
     services.scopeSyncBatches.processNextScopeSyncBatch({ claimOwnerId, claimTtlMs: 30_000 });
   const batch = async (batchId: string) => (await services.scopeSyncBatches.get({ batchId, context }))!;
@@ -346,5 +348,103 @@ const periodUnknown =
     expect(Object.values(await standing(batchId)).map(([state]) => state)).toEqual(
       expect.arrayContaining(["running", "failed"]),
     );
+  });
+
+  describe("one batch at a time asks for a paid set", () => {
+    const stored = async () =>
+      (await pool.query<{ batch_id: string }>("SELECT batch_id FROM catalog_scope_sync_batches")).rows.map(
+        (row) => row.batch_id,
+      );
+    const units = async () => (await pool.query("SELECT 1 FROM catalog_scope_sync_batch_units")).rows.length;
+    const end = (batchId: string, state: "completed" | "failed") =>
+      pool.query(
+        `WITH ended AS (UPDATE catalog_scope_sync_batches SET status='completed',completed_at=now() WHERE batch_id=$1)
+         UPDATE catalog_scope_sync_batch_units SET state=$2,completed_at=now() WHERE batch_id=$1`,
+        [batchId, state],
+      );
+    const refusal = (batchId: string) => ({ code: "scope_sync_batch_overlap", batchId });
+
+    it("answers a repeated confirm with the batch that is queued or running", async () => {
+      const request = await previewed(["op1"], 2);
+      const { batchId } = await services.scopeSyncBatches.confirm(request);
+      expect((await services.scopeSyncBatches.confirm(request)).batchId).toBe(batchId);
+      await turn();
+      expect((await batch(batchId)).status).toBe("running");
+      expect((await services.scopeSyncBatches.confirm(request)).batchId).toBe(batchId);
+      expect(await stored()).toEqual([batchId]);
+      expect(await imports()).toEqual(["scrydex"]);
+    });
+
+    it("stores one batch for two confirms at the same moment", async () => {
+      const request = await previewed(["op1"], 2);
+      const answers = await Promise.all(Array.from({ length: 4 }, () => services.scopeSyncBatches.confirm(request)));
+      expect(new Set(answers.map((answer) => answer.batchId)).size).toBe(1);
+      expect(await stored()).toEqual([answers[0]!.batchId]);
+      expect(await units()).toBe(1);
+    });
+
+    it("refuses another plan with the same paid set, names the batch and stores nothing", async () => {
+      const other = {
+        ...context,
+        audit: { ...context.audit, performedByUserId: "usr_another_operator" },
+      } as EventStoreContext;
+      const requests = [
+        await previewed(["op1"], 9),
+        await previewed(["op1", "op2"], 4),
+        await previewed(["op1"], 2, {}, other),
+      ];
+      const batchId = await confirm(["op1"], 2);
+      for (const request of requests)
+        await expect(services.scopeSyncBatches.confirm(request)).rejects.toMatchObject(refusal(batchId));
+      expect(await stored()).toEqual([batchId]);
+      expect(await units()).toBe(1);
+    });
+
+    it("lets one of two different plans for a set through at the same moment", async () => {
+      const requests = [await previewed(["op1"], 2), await previewed(["op1"], 3)];
+      const answers = await Promise.allSettled(requests.map((request) => services.scopeSyncBatches.confirm(request)));
+      expect(answers.map((answer) => answer.status).sort()).toEqual(["fulfilled", "rejected"]);
+      const [batchId] = await stored();
+      expect(answers.find((answer) => answer.status === "rejected")).toMatchObject({ reason: refusal(batchId!) });
+      expect(await stored()).toHaveLength(1);
+    });
+
+    it("leaves other paid sets and free imports of a shared set alone", async () => {
+      const first = await confirm(["op1", "pk1"], 2);
+      const second = await confirm(["op2", "pk1"], 2);
+      expect((await stored()).sort()).toEqual([first, second].sort());
+    });
+
+    it("stores a new batch once the one before has ended", async () => {
+      const first = await confirm(["op1"], 2);
+      await services.scopeSyncBatches.cancel({ batchId: first, context });
+      const second = await confirm(["op1"], 2);
+      expect(second).not.toBe(first);
+      await end(second, "failed");
+      expect([first, second]).not.toContain(await confirm(["op1"], 2));
+    });
+
+    it("does not start an ended batch or one of its sets again while another batch holds the set", async () => {
+      const cancelled = await confirm(["op1"], 2);
+      await services.scopeSyncBatches.cancel({ batchId: cancelled, context });
+      const failed = await confirm(["op1", "op2"], 4);
+      await end(failed, "failed");
+      const holder = await confirm(["op1"], 2);
+
+      await expect(services.scopeSyncBatches.resume({ batchId: cancelled, context })).rejects.toMatchObject(
+        refusal(holder),
+      );
+      await expect(
+        services.scopeSyncBatches.retryUnit({ batchId: failed, scopeRecordId: "op1", context }),
+      ).rejects.toMatchObject(refusal(holder));
+      expect((await batch(cancelled)).status).toBe("cancelled");
+      expect((await standing(failed)).op1![0]).toBe("failed");
+
+      await services.scopeSyncBatches.retryUnit({ batchId: failed, scopeRecordId: "op2", context });
+      expect((await standing(failed)).op2![0]).toBe("queued");
+      await services.scopeSyncBatches.cancel({ batchId: holder, context });
+      await services.scopeSyncBatches.retryUnit({ batchId: failed, scopeRecordId: "op1", context });
+      expect((await standing(failed)).op1![0]).toBe("queued");
+    });
   });
 });

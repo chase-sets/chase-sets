@@ -192,6 +192,52 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     return row ? hydrateBatch(row) : null;
   }
 
+  /** The batch of the same plan that this operator already confirmed and that has not ended. */
+  async function findUnderWay(
+    planFingerprint: string,
+    context: EventStoreContext,
+  ): Promise<ScopeSyncBatchSnapshot | null> {
+    const result = await db.query<BatchRow>(
+      `SELECT *
+       FROM catalog_scope_sync_batches
+       WHERE plan_fingerprint = $1
+         AND status IN ('queued', 'running')
+         AND event_context->'audit'->>'forAccountId' = $2
+         AND event_context->'audit'->>'performedByUserId' = $3
+       ORDER BY created_at, batch_id
+       LIMIT 1`,
+      [planFingerprint, context.audit.forAccountId, context.audit.performedByUserId],
+    );
+    const row = result.rows[0];
+    return row ? hydrateBatch(row) : null;
+  }
+
+  /** Another batch, of any operator, that has not ended and holds a paid unit of a set this one still has to import. */
+  async function findPaidOverlap(batchId: string, scopeRecordId?: string): Promise<string | null> {
+    const result = await db.query<{ batch_id: string }>(
+      `SELECT holder.batch_id
+       FROM catalog_scope_sync_batch_units own
+       JOIN catalog_scope_sync_batch_units other
+         ON other.scope_record_id = own.scope_record_id AND other.batch_id <> own.batch_id
+       JOIN catalog_scope_sync_batches holder
+         ON holder.batch_id = other.batch_id AND holder.status IN ('queued', 'running')
+       WHERE own.batch_id = $1
+         AND own.state = 'queued'
+         AND ($2::text IS NULL OR own.scope_record_id = $2)
+         AND EXISTS (
+           SELECT FROM jsonb_array_elements(own.plan->'participationPreview'->'units') AS paid
+           WHERE paid->'selected' = 'true'::jsonb
+             AND lower(paid->>'providerKey') = 'scrydex'
+             AND other.plan->'participationPreview'->'units'
+                 @> jsonb_build_array(jsonb_build_object('unitKey', paid->'unitKey', 'selected', true))
+         )
+       ORDER BY holder.created_at, holder.batch_id
+       LIMIT 1`,
+      [batchId, scopeRecordId ?? null],
+    );
+    return result.rows[0]?.batch_id ?? null;
+  }
+
   async function listUnits(batchId: string): Promise<readonly ScopeSyncBatchUnitSnapshot[]> {
     const result = await db.query<UnitRow>(
       `SELECT u.*,
@@ -421,6 +467,8 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     findCompletedByFingerprint,
     lockImportingAgain,
     findImportingAgain,
+    findUnderWay,
+    findPaidOverlap,
     listUnits,
     cancel,
     resume,
