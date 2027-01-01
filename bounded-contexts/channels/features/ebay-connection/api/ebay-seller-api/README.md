@@ -67,7 +67,8 @@ It follows `ebay-connection/api/route.ts` and what that calls, which `src/incumb
    counted here isn't among them, and neither is one with an order that is still being recorded or asked about. The
    seller's word that a card is still there is kept, and the worker then puts back the listings it paused. It repeats what
    the seller was shown, so it is `generation-conflict` for a card that went missing anew since, for one with such an order
-   and for one that eBay may still be selling. The same word again changes nothing.
+   and for one that eBay may still be selling. The same word again keeps the first one, and the
+   worker tries again at once.
 8. **Photos.** They belong to cards added from the list, and to drafts here with the certificate and the grade of a
    listing on it. The worker brings them. A seller names two photos of a draft as its front and its back, for 1 to 25
    drafts at once. Each draft is recorded by itself, at the version it was judged at and up to five times anew when it

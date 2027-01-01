@@ -86,6 +86,8 @@ async function put({ databases }: Bench, name: string, card: Card) {
       external_listing_id: itemOf(name),
       added_at: earlier,
       missing_at: missing,
+      // A word makes it due at once.
+      retry_at: "2199-01-01T00:00:00Z",
       attempts: 3,
       ...origin,
     });
