@@ -406,7 +406,7 @@ impl<'a> Claim<'a> {
                 // Checking a large one takes longest, so a later pass begins with that.
                 return Ok(kept);
             }
-            let payload = match held.take_if(|(held, _)| *held == export) {
+            let payload = match held.take().filter(|(held, _)| *held == export) {
                 Some((_, payload)) => Some(payload),
                 None => load(steps, export).await?,
             };
