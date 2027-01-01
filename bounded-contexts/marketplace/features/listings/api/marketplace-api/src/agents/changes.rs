@@ -59,8 +59,9 @@ pub static TOOLS: Tools = Tools {
         tool(SUBMIT, SUBMITTED),
         tool(COUNTER, SUBMITTED),
         Tool {
+            name: BID,
             same_as: (Method::PATCH, OFFER_PRICE),
-            ..tool(BID, OFFER_PRICE)
+            reads_too: &[],
         },
         tool(TAKE, ACCEPT),
         tool(TURN_DOWN, DECLINE),
