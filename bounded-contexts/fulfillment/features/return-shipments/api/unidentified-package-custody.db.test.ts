@@ -25,7 +25,7 @@ describeDb("the custody identifier of an unidentified package", () => {
   let pool: PgTransactionalPool;
 
   const record = (id: string, custodyIdentifier: string, overrides: Record<string, unknown> = {}, db = pool) =>
-    fulfillmentModule.createServices(db).returnShipments.unidentifiedPackageCommandHandler({
+    fulfillmentModule.createServices(db, {}).returnShipments.unidentifiedPackageCommandHandler({
       streamId: unidentifiedReturnPackageStreamId(id),
       context,
       command: {
@@ -137,9 +137,8 @@ describeDb("the custody identifier of an unidentified package", () => {
   });
 
   it("shared by two packages stored before keeps neither off the list", async () => {
-    const recorded = buildFulfillmentReturnShipmentProjectionHandlers(pool)[
-      "fulfillment.unidentified-return-package.recorded.v1"
-    ]!;
+    const recorded =
+      buildFulfillmentReturnShipmentProjectionHandlers(pool)["fulfillment.unidentified-return-package.recorded.v1"]!;
     for (const id of ["urp_1", "urp_2"]) {
       await recorded(
         {
@@ -162,7 +161,9 @@ describeDb("the custody identifier of an unidentified package", () => {
         {} as never,
       );
     }
-    const listed = await fulfillmentModule.createServices(pool).returnShipments.listUnidentifiedPackages("fac_east");
+    const listed = await fulfillmentModule
+      .createServices(pool, {})
+      .returnShipments.listUnidentifiedPackages("fac_east");
     expect(listed.map((page) => page.unidentified_package_id).sort()).toEqual(["urp_1", "urp_2"]);
   });
 });

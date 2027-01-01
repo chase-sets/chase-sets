@@ -169,6 +169,7 @@ describeDb("fulfillment schema upgrades", () => {
            ORDER BY contype`,
         )
       ).rows.map(({ contype }) => contype);
+    await bootstrapContextDatabase(fulfillmentModule, pool);
     expect(await constraints()).toEqual(["p"]);
 
     await pool.query("ALTER TABLE fulfillment_unidentified_return_package_pages ADD UNIQUE (custody_identifier)");
