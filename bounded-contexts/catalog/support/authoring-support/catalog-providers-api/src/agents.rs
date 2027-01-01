@@ -47,8 +47,9 @@ pub static TOOLS: Tools = Tools {
 struct Agents(Option<Arc<Asking>>);
 
 impl Runs for Agents {
-    fn answers(&self, _tool: &Tool) -> bool {
-        self.0.is_some()
+    fn makes_too(&self, _tool: &Tool) -> Option<&'static [(Method, &'static str)]> {
+        const NO_MORE: &[(Method, &str)] = &[];
+        self.0.as_ref().map(|_| NO_MORE)
     }
 
     fn is_slow(&self) -> bool {
@@ -66,7 +67,7 @@ impl Runs for Agents {
                 // The first changes nothing, and the last is always answered here.
                 _ => true,
             };
-            is_told_here.then_some(()).ok_or(Stopped::Left)
+            is_told_here.then_some(()).ok_or(Stopped::Relayed)
         })
     }
 
@@ -77,7 +78,7 @@ impl Runs for Agents {
 
 impl Agents {
     fn asking(&self) -> Result<&Asking, Stopped> {
-        self.0.as_deref().ok_or(Stopped::Left)
+        self.0.as_deref().ok_or(Stopped::Relayed)
     }
 
     async fn make(&self, call: &ToolCall) -> Result<Value, Stopped> {
@@ -99,7 +100,7 @@ impl Agents {
             REFRESH => {
                 let provider = call.text(PROVIDER);
                 let provider = provider.ok_or_else(|| Stopped::told(NO_PROVIDER))?;
-                let provider = refresh::free(&provider).ok_or(Stopped::Left)?;
+                let provider = refresh::free(&provider).ok_or(Stopped::Relayed)?;
                 // A provider that did not answer is told of in the same way as one that did.
                 let answer = refresh::run(asking, caller, trace, commits, provider).await?;
                 Ok(answer.body)
@@ -186,17 +187,17 @@ mod tests {
     /// A key and a team decide whether a host can ask Scrydex. Nothing is counted or kept for a call without them.
     #[tokio::test]
     async fn without_what_it_takes_to_ask_every_call_is_left() {
-        let agents = Arc::new(Agents(Arc::new(None)));
+        let agents = Arc::new(Agents(None));
         for tool in TOOLS.tools {
-            assert!(!agents.answers(tool), "{}", tool.name);
+            assert_eq!(agents.makes_too(tool), None, "{}", tool.name);
             let ran = agents.clone().run(call(tool.name, json!({}))).await;
-            assert_eq!(ran, Err(Stopped::Left), "{}", tool.name);
+            assert_eq!(ran, Err(Stopped::Relayed), "{}", tool.name);
         }
     }
 
     #[tokio::test]
     async fn a_provider_that_is_not_read_here_is_left_before_its_key_is_used() {
-        let agents = Agents(Arc::new(None));
+        let agents = Agents(None);
         for (provider, left) in [
             (json!("tcgdex"), false),
             (json!(" ScryFall "), false),
@@ -210,7 +211,7 @@ mod tests {
                 json!({ "providerKey": provider }),
             );
             let admitted = agents.admit(&call).await;
-            assert_eq!(admitted == Err(Stopped::Left), left, "{provider}");
+            assert_eq!(admitted == Err(Stopped::Relayed), left, "{provider}");
         }
     }
 
@@ -231,7 +232,7 @@ mod tests {
         let batch = json!({ "batchId": "job_1" });
         let stored = Answer::new(StatusCode::ACCEPTED, batch.clone());
         assert_eq!(confirmed(stored), Ok(batch));
-        assert_eq!(confirmed(Answer::relayed()), Err(Stopped::Left));
+        assert_eq!(confirmed(Answer::relayed()), Err(Stopped::Relayed));
     }
 
     #[test]

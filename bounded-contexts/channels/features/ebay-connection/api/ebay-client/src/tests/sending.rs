@@ -146,14 +146,14 @@ async fn say(stream: &mut TcpStream, text: &str) {
 async fn a_call_that_is_cut_off_or_takes_too_long_ends_with_what_is_known() {
     let begun = |status: u16| format!("HTTP/1.1 {status} A\r\nContent-Length: 99\r\n\r\n{{");
     for (text, told) in [
-        (String::new(), None),
-        ("HTTP/1.1 200".to_owned(), None),
-        (begun(200), None),
-        (begun(400), Some(400)),
+        (String::new(), Err(None)),
+        ("HTTP/1.1 200".to_owned(), Err(None)),
+        (begun(200), Err(Some(200))),
+        (begun(400), Ok(400)),
     ] {
         for hangs_up in [true, false] {
             let (ebay, listener) = stand_in().await;
-            let ask = ebay.send_within(Duration::from_millis(200), Call::Post(None), PATH, "t");
+            let ask = ebay.ask_within(Duration::from_millis(200), Call::Post(None), PATH, "t");
             let serve = async {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 say(&mut stream, &text).await;

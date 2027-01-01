@@ -489,6 +489,17 @@ it.skipIf(!config)(
         await fund("failed", "wfp_b", { ...fact("wfp_b"), reason: "provider_failed" });
         await fund("cancelled", "wfp_b", fact("wfp_b"));
         await fund("created", "wfp_b", { processorPaymentReference: "pi_b2", status: "ignored" });
+        // A debit keeps why the bank refused it until it is tried again, and a card never does.
+        for (const [id, paymentMethodCategory, reason, then] of [
+          ["wfp_l", "bank-account", "insufficient-funds", "cancelled"],
+          ["wfp_m", "bank-account", "debit-refused", "authorized"],
+          ["wfp_n", "bank-account", "stale_pending", "cancelled"],
+          ["wfp_o", "card", "account-unavailable", "cancelled"],
+        ] as const) {
+          await fund("quoted", id, quote(id, { paymentMethodCategory }));
+          await fund("failed", id, { ...fact(id), reason });
+          await fund(then, id, fact(id));
+        }
         // A full refund, and a numeric requested amount that never matches.
         await fund("quoted", "wfp_c", quote("wfp_c"));
         await fund("captured", "wfp_c", fact("wfp_c"));
@@ -789,37 +800,37 @@ it.skipIf(!config)(
 
 const RECEIPTS = [
   "empty=applied 0 0",
-  // 76 handled facts under the prefix; one outside it and another type
+  // 88 handled facts under the prefix; one outside it and another type
   // are passed over.
-  "a=applied 78 76",
+  "a=applied 90 88",
   "b-incumbent=1",
-  "b-native=applied 80 1",
+  "b-native=applied 92 1",
   "f-steps=reset,completed",
   "f-incumbent=completed",
   'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
   "f-current=current",
-  "f-after=applied 80 0",
+  "f-after=applied 92 0",
   "g-steps=reset,completed",
-  "g-after=applied 80 0",
+  "g-after=applied 92 0",
   "h-rebuild=recovery stalled",
   // Throws, a PostgreSQL rejection and a moving stream; wfp_q1's quote is
   // deferred behind its refusal.
-  "d=applied 106 26",
+  "d=applied 118 26",
   'd-blocked=[["payments.wallet-funding-wfp_q1",1],["payments.wallet-funding-wfp_q10",0],["payments.wallet-funding-wfp_q2",0],["payments.wallet-funding-wfp_q3",0],["payments.wallet-funding-wfp_q4",0],["payments.wallet-funding-wfp_q5",0],["payments.wallet-funding-wfp_q6",0],["payments.wallet-funding-wfp_q7",0],["payments.wallet-funding-wfp_q8",0],["payments.wallet-funding-wfp_q9",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
-  "s-setup=applied 110 4",
+  "s-setup=applied 122 4",
   // Each stall is a refused page on the native side.
   "c-native=page refused",
   "c-incumbent=1",
-  "c-resume=applied 111 0",
+  "c-resume=applied 123 0",
   "o-native=page refused",
   "o-incumbent=1",
-  "o-resume=applied 112 0",
+  "o-resume=applied 124 0",
   "r-native=page refused",
   "r-incumbent=1",
-  "r-resume=applied 113 0",
+  "r-resume=applied 125 0",
   "e-steps=reset,recovery database error",
   // The native replay stops at wfp_s1's unported fact, one past its checkpoint.
   "e-native-c=transient",

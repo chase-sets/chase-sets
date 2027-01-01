@@ -517,7 +517,6 @@ impl Fan<'_> {
             "scope": scope,
             "selectedUnits": self.units.iter().map(|unit| &unit.value).collect::<Vec<_>>(),
             "preview": self.plan,
-            "batchId": self.start.purse.batch,
         });
         if let Some(purse) = &self.start.purse {
             payload["batchId"] = json!(purse.batch);

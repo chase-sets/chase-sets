@@ -67,6 +67,7 @@ Starter alerts intentionally stay low-noise:
 
 - elevated API 5xx rate;
 - projections and reactions that keep trying without progress ([Stalled Pass Alert](./projection-operations.md#stalled-pass-alert));
+- a native schedule that gives projection groups no turns ([Stalled Schedule Alert](./projection-operations.md#stalled-schedule-alert));
 - Checkout projection freshness p95/p99 SLO breaches;
 - Checkout projection freshness timeout-rate breaches;
 - missing read-after-write receipt or target-context regressions for critical Checkout session reads;

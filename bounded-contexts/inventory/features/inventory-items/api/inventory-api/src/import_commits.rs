@@ -8,11 +8,11 @@ use crate::{
     import_stock::{read, refuse_unclear},
     imports,
     jobs::{self, Job, snapshot},
-    mutations::{self, Making, Step, Stop, Work, text as bind},
+    mutations::{self, Attempt, Making, Step, Stop, Work, text as bind},
     refused, text,
 };
-use chase_sets_api_mounts::{Answer, Call, Failed, rows};
-use chase_sets_event_store::{Context, Pool, Session, Type, create_id};
+use chase_sets_api_mounts::{Answer, Call, Caller, Commits, Failed, rows};
+use chase_sets_event_store::{Context, Pool, Session, Trace, Type, create_id};
 use chase_sets_inventory_import_batch_jobs_runner::commit::EVIDENCE;
 use chase_sets_projection_runner::js;
 use http::StatusCode;
@@ -70,6 +70,21 @@ pub async fn commit(dbs: [&Pool; 2], call: Call, batch: &str) -> Result<Answer, 
     let Some(attempt) = mutations::attempt(call.header(mutations::NAMED)) else {
         return Ok(refused(NO_NAME));
     };
+    match made(dbs, &caller, call.trace, &call.commits, &attempt, batch).await {
+        Ok(job) => Ok(Answer::new(StatusCode::ACCEPTED, snapshot(&job))),
+        Err(stop) => stop.answer(),
+    }
+}
+
+/// Leaves a file to the import jobs under the name of the change, and answers all that is kept of the job.
+pub async fn made(
+    dbs: [&Pool; 2],
+    caller: &Caller,
+    trace: Option<Trace>,
+    commits: &Commits,
+    attempt: &Attempt,
+    batch: &str,
+) -> Result<Value, Stop> {
     let step = Step {
         path: "",
         family: "import-commit",
@@ -79,30 +94,24 @@ pub async fn commit(dbs: [&Pool; 2], call: Call, batch: &str) -> Result<Answer, 
             "batchId": js::trim(batch),
         }),
     };
-    let mut making = Making::new(dbs, &caller, call.trace, Some(&attempt), &call.commits, 0);
-    let done = async {
-        loop {
-            let mut work = making.begin().await?;
-            let done = make(&mut work, &step).await;
-            if let Some(job) = making.finish(work, done).await? {
-                return Ok::<_, Stop>(job);
-            }
+    let mut making = Making::new(dbs, caller, trace, Some(attempt), commits, 0);
+    loop {
+        let mut work = making.begin().await?;
+        let done = make(&mut work, &step).await;
+        if let Some(job) = making.finish(work, done).await? {
+            return Ok(job);
         }
-    };
-    match done.await {
-        Ok(job) => Ok(Answer::new(StatusCode::ACCEPTED, job)),
-        Err(stop) => stop.answer(),
     }
 }
 
 async fn make(work: &mut Work<'_>, step: &Step<'_>) -> Result<Value, Stop> {
     if let Some(job) = work.accept(step).await? {
-        return Ok(snapshot(&job));
+        return Ok(job);
     }
     let context = work.context().clone();
     let job = ask(work.session(), &context, step.target).await?;
     work.complete(step, &job).await?;
-    Ok(snapshot(&job))
+    Ok(job)
 }
 
 async fn head(session: &mut Session, [account, batch]: [&str; 2]) -> Result<Option<Row>, Stop> {

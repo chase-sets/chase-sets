@@ -9,8 +9,8 @@ use crate::{
     mutations::{Adding, Making, Stop, Work, event},
     refused,
 };
-use chase_sets_api_mounts::{Answer, Call, Failed, coerce, instant, money};
-use chase_sets_event_store::{Pool, Stored, now, read_stream};
+use chase_sets_api_mounts::{Answer, Call, Caller, Commits, Failed, coerce, instant, money};
+use chase_sets_event_store::{Pool, Stored, Trace, now, read_stream};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
 
@@ -89,13 +89,25 @@ pub async fn act(dbs: [&Pool; 2], call: Call, id: &str) -> Result<Answer, Failed
     let Some(body) = coerce::parse(&body) else {
         return Ok(refused(NO_ACTION));
     };
-    let Some(action) = Action::read(&body, &caller.user_id) else {
+    done(dbs, &caller, call.trace, &call.commits, &body, id).await
+}
+
+/// Does what a body asks for, and answers what the card is then.
+pub async fn done(
+    dbs: [&Pool; 2],
+    caller: &Caller,
+    trace: Option<Trace>,
+    commits: &Commits,
+    body: &Value,
+    id: &str,
+) -> Result<Answer, Failed> {
+    let Some(action) = Action::read(body, &caller.user_id) else {
         return Ok(refused(NO_ACTION));
     };
     if action.intent == Intent::Value && !VALUES.contains(&action.text("recoveryType")) {
         return Ok(refused(NO_VALUE));
     }
-    let mut making = Making::new(dbs, &caller, call.trace, None, &call.commits, 0);
+    let mut making = Making::new(dbs, caller, trace, None, commits, 0);
     let done = async {
         loop {
             let mut work = making.begin().await?;

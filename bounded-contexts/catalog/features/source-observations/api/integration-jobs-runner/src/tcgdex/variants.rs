@@ -1,8 +1,8 @@
 //! In which variants a card was printed, after what TCGdex is known to record wrongly:
 //! `providers/tcgdex/card-corrections.ts` and `providers/tcgdex/card-variants.ts`.
 use super::compared;
-use crate::{mapping::plain, normalize::is_truthy};
-use chase_sets_catalog_bulk_review_jobs_runner::promotion::{list, text};
+use crate::mapping::plain;
+use chase_sets_catalog_bulk_review_jobs_runner::promotion::{is_truthy, list, text};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value};
 use std::{cmp::Ordering, collections::HashSet};
@@ -42,16 +42,6 @@ const WITHOUT_REVERSE: [&str; 11] = [
 ];
 /// Expansions whose reverse foil carries the expansion's logo.
 const WITH_LOGO: [&str; 6] = ["ex11", "ex12", "ex13", "ex14", "ex15", "ex16"];
-/// `galleryPictureFolders`: sets whose cards name no picture, and where TCGdex keeps theirs, which is
-/// under the main set each was packed with.
-const GALLERIES: [(&str, &str); 6] = [
-    ("swsh4.5sv", "swsh/swsh4.5"),
-    ("swsh9tg", "swsh/swsh9"),
-    ("swsh10tg", "swsh/swsh10"),
-    ("swsh11tg", "swsh/swsh11"),
-    ("swsh12tg", "swsh/swsh12"),
-    ("swsh12.5gg", "swsh/swsh12.5"),
-];
 const FINISHES: [&str; 3] = ["normal", "holo", "reverse"];
 
 /// The marks of a card in place of an ordinary one that was only filled in.
@@ -150,6 +140,14 @@ const JAPANESE_HOLOS: [(&str, &[u32]); 7] = [
             127, 128, 129, 136, 138, 142, 144,
         ],
     ),
+];
+/// `japaneseMirrorSetIds`: Japanese sets that printed each card without a rarity symbol also as a mirror,
+/// which TCGdex marks nowhere.
+const MIRRORED: [&str; 2] = ["SM8b", "SM12a"];
+/// `japaneseCardCorrections`: Japanese cards that TCGdex has the rarity and the finish of another for.
+const JAPANESE_CORRECTED: [(&str, u32, &str, &str); 2] = [
+    ("SM12a", 11, "Rare Holo", "holo"),
+    ("SM12a", 12, "None", "normal"),
 ];
 
 /// The rarities of the secret cards of a Scarlet & Violet set, printed AR, SR, SAR and UR.
@@ -274,12 +272,6 @@ pub struct Version<'a> {
 #[derive(Clone, Copy)]
 pub struct Rules<'a>(&'a Value);
 
-/// Where the pictures of this set are, if its cards do not say so.
-pub fn gallery(set: &str) -> Option<&'static str> {
-    let own = GALLERIES.iter().find(|(gallery, _)| *gallery == set);
-    own.map(|(_, folder)| *folder)
-}
-
 /// The set and the language a card was asked for in.
 #[derive(Clone, Copy)]
 pub struct Place<'a> {
@@ -310,6 +302,13 @@ pub fn corrected(card: &Value, place: Place<'_>) -> Option<Value> {
             card[*fact] = (*value).into();
         }
     }
+    if place.language.to_lowercase() == "ja" {
+        correct_japanese(&mut card, set);
+        if MIRRORED.contains(&set) && card["rarity"] == "None" && is_without_mark(&card, set) {
+            with_mirror(&mut card, place);
+            return Some(card);
+        }
+    }
     correct_printings(&mut card, place);
     let is_stated = is_truthy(&card["rarity"]) && card["rarity"] != "None";
     if PROMOS.contains(&set) {
@@ -324,6 +323,34 @@ pub fn corrected(card: &Value, place: Place<'_>) -> Option<Value> {
         }
     }
     Some(card)
+}
+
+/// `correctJapaneseCard`
+fn correct_japanese(card: &mut Value, set: &str) {
+    let number = number_of(card);
+    let mut cards = JAPANESE_CORRECTED.iter();
+    let own = cards.find(|(of, at, ..)| *of == set && f64::from(*at) == number);
+    let Some((_, _, rarity, finish)) = own else {
+        return;
+    };
+    card["rarity"] = (*rarity).into();
+    let is_holo = *finish == "holo";
+    mark(card, &[("normal", !is_holo), ("holo", is_holo)]);
+    rename(card, |_| true, finish);
+}
+
+/// `withMirror`: a card in its ordinary print and its mirror. Both are known, so TCGdex's marks don't
+/// count: without an ordinary one the mirror would become the card itself.
+fn with_mirror(card: &mut Value, place: Place<'_>) {
+    let is_holo = is_japanese_holo(card, place);
+    card["rarity"] = NO_MARK.into();
+    mark(
+        card,
+        &[("normal", !is_holo), ("holo", is_holo), ("reverse", true)],
+    );
+    if is_holo {
+        rename(card, |detail| detail["type"] == "normal", "holo");
+    }
 }
 
 /// `isPrintedWithoutRarityMark`: whether TCGdex's "None" is a fact about this card. It also says so

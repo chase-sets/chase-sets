@@ -8,9 +8,9 @@ mount of their own, because they use the rules of
 which itself uses [the crate of the Catalog's other routes](../catalog-api/README.md). What starts an import uses
 the rules of [the lane that starts the sets of a batch](../../../features/scope-sync-batches/api/batch-runner/README.md).
 
-The TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog-promotions`.
-It can be named with or without `catalog`. Both write the same streams, so requests may be split between
-them.
+The TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog-promotions`,
+as staging and previews do. In staging the two routes that start imports stay with TypeScript. It can be named with
+or without `catalog`. Both write the same streams, so requests may be split between them.
 
 | Route | Handler |
 | --- | --- |

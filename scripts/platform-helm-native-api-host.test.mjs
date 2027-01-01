@@ -73,6 +73,7 @@ const withApi = (values, change) => ({
 const crates = {
   auth: "bounded-contexts/auth/support/runtime-support/auth-api",
   catalog: "bounded-contexts/catalog/support/authoring-support/catalog-api",
+  "catalog-promotions": "bounded-contexts/catalog/support/authoring-support/catalog-promotions-api",
   channels: "bounded-contexts/channels/features/connections/api/channels-api",
   checkout: "bounded-contexts/checkout/features/sessions/api/checkout-api",
   collections: "bounded-contexts/collections/features/saved-lists/api/collections-api",
@@ -84,13 +85,26 @@ const crates = {
   inventory: "bounded-contexts/inventory/features/inventory-items/api/inventory-api",
   marketplace: "bounded-contexts/marketplace/features/listings/api/marketplace-api",
   notifications: "bounded-contexts/notifications/features/notification-center/api/notifications-api",
+  "operator-session": "bounded-contexts/catalog/features/operator-session/api/operator-session-api",
   ordering: "bounded-contexts/ordering/features/orders/api/ordering-api",
   payments: "bounded-contexts/payments/features/payments/api/payments-api",
+  "platform-control": "bounded-contexts/platform-operations/features/projection-operations/api/platform-control-api",
   "platform-operations": "bounded-contexts/platform-operations/support/runtime-support/platform-operations-api",
+  "policy-console": "bounded-contexts/platform-operations/support/runtime-support/platform-operations-api",
   pricing: "bounded-contexts/pricing/features/repricing-policies/api/pricing-api",
   "public-presence": "bounded-contexts/public-presence/support/runtime-support/public-presence-api",
   settlement: "bounded-contexts/settlement/features/payouts/api/settlement-api",
 };
+/** The file of a mount, where it is not the `routes.rs` of its crate. */
+const mountFiles = { "operator-session": "lib.rs", "policy-console": "policy_console.rs" };
+/** The context whose projections the reads of a mount that is no context wait for. */
+const waited = {
+  "catalog-promotions": "catalog",
+  "operator-session": "catalog",
+  "platform-control": "platform-operations",
+  "policy-console": "platform-operations",
+};
+const waitsAs = (context) => waited[context] ?? context;
 /**
  * Where open streams are counted, and how. The host leaves every stream to the TypeScript API unless it has
  * the database and counts them there too, which is what turns its streams on.
@@ -225,14 +239,23 @@ describe("the platform API's native host in its pod", () => {
 
   it("makes the changes of these contexts alone in staging, and of all it answers in a preview", () => {
     const changed = [
+      "catalog",
+      "catalog-promotions",
       "channels",
       "collections",
       "commercial-terms",
       "customer-feedback",
       "discovery",
+      "fulfillment",
+      "identity",
       "inventory",
       "marketplace",
       "notifications",
+      "operator-session",
+      "ordering",
+      "platform-control",
+      "platform-operations",
+      "policy-console",
       "pricing",
       "public-presence",
     ];
@@ -247,7 +270,11 @@ describe("the platform API's native host in its pod", () => {
       "POST {id}/photos/views",
     ].map((route) => route.replace(" ", " /api/marketplace/account/listings/"));
     const stock = "POST /api/inventory/checkout-reservations";
-    const except = ["GET /api/marketplace/items", ...photos, ...manualSyncRoutes, ...connections, stock, ...writes];
+    const imports = ["catalog-sync-scope/runs", "integration-jobs"].map(
+      (what) => `POST /api/catalog/source-observations/${what}`,
+    );
+    const apart = [...photos, ...manualSyncRoutes, ...imports, ...connections, stock];
+    const except = ["GET /api/marketplace/items", ...apart, ...writes];
     expect(nativeApiStagingExcept).toEqual(except);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
@@ -325,12 +352,16 @@ describe("the platform API's native host in its pod", () => {
       const files = globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs"));
       const source = files.map((file) => readFileSync(file, "utf8")).join("\n");
       // A crate may have another mount beside its context's.
-      const mount = readFileSync(`${crates[context]}/src/routes.rs`, "utf8");
-      const [, listed] = /^ {4}reads: &\[([^\]]*)\],$/mu.exec(mount);
+      const mount = readFileSync(`${crates[context]}/src/${mountFiles[context] ?? "routes.rs"}`, "utf8");
+      const [, listed] =
+        /^ {4}reads: &\[([^\]]*)\],$/mu.exec(mount) ??
+        /^pub(?:\(crate\))? const (?:READS|OWNERS): &\[&str\] = &\[([^\]]*)\];$/mu.exec(mount);
       const [, byChanges = ""] = /^pub const READ_BY_CHANGES: &\[&str\] = &\[([^\]]*)\];$/mu.exec(mount) ?? [];
       // A route names a context by its text or by a constant of its crate.
       const constants = source.matchAll(/^(?:pub(?:\(crate\))? )?const ([A-Z_]+): &str = "([a-z-]+)";$/gmu);
       const named = new Map([...constants].map(([, name, value]) => [name, value]));
+      // The policy console calls the context of its crate by another name than its own.
+      named.set("PLATFORM_OPERATIONS", "platform-operations");
       const namesIn = (list) =>
         [...list.matchAll(/"([^"]+)"|([A-Z_]+)/gu)].map(([, text, name]) => text ?? named.get(name));
       expect(namesIn(listed)).toEqual(reads);
@@ -372,7 +403,7 @@ describe("the platform API's native host in its pod", () => {
       const handled = JSON.parse(readFileSync(`${mounts}/handled-events.json`, "utf8"));
       const { componentEnv } = host.nativeHost;
       const unread = Object.keys(answered).flatMap((context) =>
-        Object.entries(handled[context] ?? {})
+        Object.entries(handled[waitsAs(context)] ?? {})
           // A reaction keeps to its checkpoint in both.
           .filter(([, events]) => events !== null)
           .map(([checkpoint]) => checkpoint.split(":").at(-2))
@@ -381,7 +412,7 @@ describe("the platform API's native host in its pod", () => {
       );
       expect([...new Set(unread)]).toEqual([]);
       // Each of them, so that none of these passes for want of a list.
-      expect(Object.keys(answered).filter((context) => !(context in handled))).toEqual([]);
+      expect(Object.keys(answered).filter((context) => !(waitsAs(context) in handled))).toEqual([]);
     },
   );
 

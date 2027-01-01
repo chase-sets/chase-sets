@@ -318,11 +318,13 @@ impl AgentTools {
                     None => calls.call(offer, params, calling).await?,
                     Some(named) => calls.read(offer, name, named, calling).await?,
                 };
+                let Some(told) = told else {
+                    return Ok(Answer::relayed());
+                };
                 let (name, told, lacks) = match told {
                     Told::Result(told) => ("result", told, vec![]),
                     Told::Error(told) => ("error", told, vec![]),
                     Told::Lacking(told, scopes) => ("error", told, scopes),
-                    Told::Left => return Ok(Answer::relayed()),
                 };
                 let id = js::stringify(&id);
                 let told = format!(r#"{{"jsonrpc":"2.0","id":{id},"{name}":{told}}}"#);

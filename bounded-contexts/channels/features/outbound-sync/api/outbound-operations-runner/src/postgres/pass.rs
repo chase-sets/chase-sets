@@ -12,17 +12,21 @@ use crate::budget::{self, POLICY_KEY, Policy};
 use crate::claim::Claimed;
 use crate::live_export::Scan;
 use crate::offer::{self, CHANGE, Change, Offer, Price, Refusal};
+use crate::refusal::{self, Asking, Called};
 use crate::settle::Answer;
 use crate::stock::to_show;
 use crate::{LANES, claim_owner, safe_integer};
 use chase_sets_channels_desired_state_runner::postgres::publishable;
 use chase_sets_channels_ebay::{Call, Custody, Ebay, postgres::grant};
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
-use chase_sets_projection_runner::postgres::{
-    Handler,
-    job::Schedule,
-    steps::{Completion, Fault, Steps, run_steps_fenced},
-    sweeps::Failed,
+use chase_sets_projection_runner::{
+    notes,
+    postgres::{
+        Handler,
+        job::Schedule,
+        steps::{Completion, Fault, Steps, run_steps_fenced},
+        sweeps::Failed,
+    },
 };
 use futures_util::future::join_all;
 use serde_json::{Value, json};
@@ -365,6 +369,11 @@ impl Attempts<'_, '_> {
             ebay,
             token,
             listing: &listing,
+            asking: Asking {
+                operation: &operation.operation_id,
+                connection,
+                listing: channel_listing,
+            },
             lease,
         };
         match asked {
@@ -446,6 +455,7 @@ struct Selling<'a, 'p, 's> {
     ebay: &'a Ebay,
     token: Zeroizing<String>,
     listing: &'a Managed,
+    asking: Asking<'a>,
     /// When the attempt has taken longer than its budget lets one take.
     lease: Instant,
 }
@@ -455,8 +465,14 @@ impl Selling<'_, '_, '_> {
     async fn ask(&self, call: Call, path: &str) -> Result<Value, Stop> {
         let until = self.lease.min(self.pass.asked);
         let answered = if Instant::now() < until && self.pass.ended.get().is_none() {
-            let send = self.ebay.send(call, path, &self.token);
-            timeout_at(until, send).await.ok().flatten()
+            let called = Called::of(&call, path);
+            let ask = self.ebay.ask(call, path, &self.token);
+            let answered = timeout_at(until, ask).await.unwrap_or(Err(None));
+            let told = answered.as_ref().map_err(|status| *status);
+            if let Some(line) = refusal::line(self.asking, &called, told) {
+                notes::warn(line);
+            }
+            answered.ok()
         } else {
             None
         };

@@ -37,15 +37,21 @@ pub const OFFERED: &[&Tools] = &[
     &chase_sets_catalog_providers_api::agents::TOOLS,
     &chase_sets_channels_api::agents::TOOLS,
     &chase_sets_checkout_api::agents::TOOLS,
+    &chase_sets_fulfillment_api::agent_changes::TOOLS,
+    &chase_sets_fulfillment_api::agent_shipments::TOOLS,
     &chase_sets_fulfillment_api::agents::TOOLS,
     &chase_sets_identity_api::agents::TOOLS,
     &chase_sets_identity_api::agents::changes::TOOLS,
+    &chase_sets_inventory_api::agent_changes::TOOLS,
     &chase_sets_inventory_api::agents::TOOLS,
     &chase_sets_marketplace_api::agents::TOOLS,
+    &chase_sets_marketplace_api::agents::changes::TOOLS,
+    &chase_sets_ordering_api::agent_changes::TOOLS,
     &chase_sets_ordering_api::agent_reads::TOOLS,
     &chase_sets_platform_control_api::agents::TOOLS,
     &chase_sets_platform_operations_api::agents::TOOLS,
     &chase_sets_pricing_api::agents::TOOLS,
+    &chase_sets_seller_desk_api::agents::TOOLS,
 ];
 
 /// What is said of arguments that do not fit, before each thing that does not.
@@ -58,6 +64,8 @@ const AGAIN: &str = "idempotency-replay";
 /// What is said of a provider's failure where a tool has no better words: `describeMcpFailure`.
 const PROVIDER: &str = "An outside provider couldn't complete this request. Try again later.";
 const PROVIDER_REASON: &str = "provider-error";
+/// What is said instead, whatever words the tool has, where the provider may have made the change.
+const UNCONFIRMED: &str = "An outside provider didn't confirm this request.";
 /// All that is kept of a change that its context did not make, which tells its caller more.
 const NOT_MADE: &str = "owner-command-failed";
 const NO_KEY: &str = "Owner-authoritative tools require a canonical UUIDv4 idempotency key.";
@@ -136,8 +144,6 @@ pub enum Told {
     Error(String),
     /// An error for an agent whose grant lacks scopes, and those it can ask for.
     Lacking(String, Vec<&'static str>),
-    /// Nothing: the call is left to the TypeScript API.
-    Left,
 }
 
 impl Told {
@@ -182,7 +188,11 @@ impl Calls {
                 continue;
             }
             let runs = (of.runs)(hosted);
-            for tool in answered.filter(|tool| runs.answers(tool)) {
+            let answered = answered.filter(|tool| {
+                let routes = runs.makes_too(tool);
+                routes.is_some_and(|routes| routes.iter().all(|route| here.routes.contains(route)))
+            });
+            for tool in answered {
                 let runs = runs.clone();
                 is_slow = is_slow || runs.is_slow();
                 natives.insert(tool.name, Native { tool, runs });
@@ -241,13 +251,14 @@ impl Calls {
     }
 
     /// `callTool`, for what [`Offer`] lets in. An error is a call that found no room or no connection here and
-    /// has left nothing. None of that is kept: another host may still answer it.
+    /// has left nothing, and None one that only the TypeScript API can answer. Neither is kept: another host
+    /// may still answer it.
     pub async fn call(
         &self,
         offer: &Offer,
         params: &Value,
         calling: Calling<'_>,
-    ) -> Result<Told, Failed> {
+    ) -> Result<Option<Told>, Failed> {
         let arguments = params.get("arguments");
         let who = Who::of(calling.asker);
         let keep = |outcome, reason, limit| {
@@ -267,18 +278,18 @@ impl Calls {
             Ok(caller) => caller,
             Err((told, reason)) => {
                 keep(Outcome::Denied, Some(reason), None);
-                return Ok(told);
+                return Ok(Some(told));
             }
         };
         if let Some(refusal) = schema::refusal(&offer.schema, arguments) {
             keep(Outcome::Denied, Some(INVALID.into()), None);
-            return Ok(Told::refusal(&refusal));
+            return Ok(Some(Told::refusal(&refusal)));
         }
         let given = arguments.and_then(Value::as_object);
         let text = |name: &str| given.and_then(|given| given.get(name)?.as_str());
         if offer.keeper == Some(Keeper::Owner) && !text(KEY).is_some_and(is_key) {
             keep(Outcome::Denied, Some(NO_KEY.into()), None);
-            return Ok(Told::refusal(NO_KEY));
+            return Ok(Some(Told::refusal(NO_KEY)));
         }
         let unconfirmed = || {
             let asked = offer.confirmation.as_ref();
@@ -294,16 +305,16 @@ impl Calls {
         );
         if let Some((told, reason)) = refused {
             keep(Outcome::Denied, Some(reason), None);
-            return Ok(told);
+            return Ok(Some(told));
         }
         let unkeyed = offer.keeper.and_then(|_| kept::refused(text(KEY)));
         if let Some(why) = unkeyed {
             keep(Outcome::Denied, Some(why.into()), None);
-            return Ok(Told::refusal(why));
+            return Ok(Some(Told::refusal(why)));
         }
         if offer.keeper.is_some() && self.grants.refuse(calling.asker, &offer.name) {
             keep(Outcome::Denied, Some(TOO_OFTEN.into()), Some(Kind::Write));
-            return Ok(Told::refusal(TOO_OFTEN));
+            return Ok(Some(Told::refusal(TOO_OFTEN)));
         }
         let arguments = given.cloned().unwrap_or_default();
         let mut call = self.for_context(offer, arguments, caller, calling.clone());
@@ -312,12 +323,12 @@ impl Calls {
             if room::ran_short() {
                 return Err(Failed("a change could not be looked at".into()));
             }
-            if stopped == Stopped::Left {
-                return Ok(Told::Left);
+            if stopped == Stopped::Relayed && room::left_nothing() {
+                return Ok(None);
             }
             let (words, reason) = described(stopped);
             keep(Outcome::Denied, Some(reason), None);
-            return Ok(Told::refusal(&words));
+            return Ok(Some(Told::refusal(&words)));
         }
         let key = (offer.keeper == Some(Keeper::Platform))
             .then(|| Key::new(&offer.name, &call.arguments, call.caller.as_ref()));
@@ -332,18 +343,18 @@ impl Calls {
                     }
                     Some(result) => {
                         keep(Outcome::Allowed, Some(AGAIN.into()), None);
-                        return Ok(Told::Result(result));
+                        return Ok(Some(Told::Result(result)));
                     }
                     None => Some(kept::UNKNOWN),
                 },
-                Found::InProgress => return Ok(Told::refusal(kept::IN_PROGRESS)),
+                Found::InProgress => return Ok(Some(Told::refusal(kept::IN_PROGRESS))),
                 Found::Conflict => Some(kept::OTHER_ARGUMENTS),
                 Found::Unknown => Some(kept::UNKNOWN),
                 Found::TooOld => Some(kept::TOO_OLD),
             };
             if let Some(why) = refused {
                 keep(Outcome::Denied, Some(why.into()), None);
-                return Ok(Told::refusal(why));
+                return Ok(Some(Told::refusal(why)));
             }
         }
         // What a repetition comes to changes nothing about its key.
@@ -366,16 +377,12 @@ impl Calls {
                     self.kept.free(key).await?;
                 }
                 keep(Outcome::Denied, Some(why.into()), Some(offer.kind));
-                return Ok(Told::refusal(why));
+                return Ok(Some(Told::refusal(why)));
             }
         };
         let ran = self.run(offer, call).await;
-        if ran == Err(Stopped::Left) {
-            taken.give_back().await;
-            return Ok(Told::Left);
-        }
         let ended = ended(ran, called, Told::refusal, keeper).await;
-        if let Ok(ended) = &ended {
+        if let Ok(Some(ended)) = &ended {
             if let (Some(key), true, Told::Result(told)) = (&key, ended.is_known, &ended.told) {
                 let is_good_once = answers_once && ended.outcome == Outcome::Allowed;
                 let told = if is_good_once { &*kept::NOT_KEPT } else { told };
@@ -385,7 +392,7 @@ impl Calls {
             keep(ended.outcome, ended.reason.clone(), None);
         }
         taken.give_back().await;
-        ended.map(|ended| ended.told)
+        ended.map(|ended| ended.map(|ended| ended.told))
     }
 
     /// `readResource`, as `call` is `callTool`. `named` is what the address names. None is counted.
@@ -395,7 +402,7 @@ impl Calls {
         uri: &str,
         named: Map<String, Value>,
         calling: Calling<'_>,
-    ) -> Result<Told, Failed> {
+    ) -> Result<Option<Told>, Failed> {
         let who = Who::of(calling.asker);
         let content = |mime: &str, text: String| {
             let mut content = Map::new();
@@ -409,7 +416,7 @@ impl Calls {
         }) = &offer.widget
         {
             let words = format!("{title} resource not found.");
-            return Ok(Told::error(-32002, &words));
+            return Ok(Some(Told::error(-32002, &words)));
         }
         let keep = |outcome, reason| {
             self.audit.keep(Record {
@@ -439,7 +446,7 @@ impl Calls {
             Ok(caller) => caller,
             Err((told, reason)) => {
                 keep(Outcome::Denied, Some(reason));
-                return Ok(told);
+                return Ok(Some(told));
             }
         };
         let ended = match &offer.widget {
@@ -457,15 +464,14 @@ impl Calls {
             None => {
                 let call = self.for_context(offer, named, caller, calling);
                 let ran = self.run(offer, call).await;
-                if ran == Err(Stopped::Left) {
-                    return Ok(Told::Left);
-                }
                 let ran = ran.map(|value| content(JSON, stringify(&value)).into());
                 ended(ran, contents, failure, None).await
             }
         }?;
-        keep(ended.outcome, ended.reason);
-        Ok(ended.told)
+        Ok(ended.map(|ended| {
+            keep(ended.outcome, ended.reason);
+            ended.told
+        }))
     }
 
     fn native(&self, offer: &Offer) -> &Native {
@@ -493,18 +499,7 @@ impl Calls {
     }
 
     async fn run(&self, offer: &Offer, call: ToolCall) -> Result<Value, Stopped> {
-        let ran = self.native(offer).runs.clone().run(call).await;
-        logged(offer, leaves(ran, room::left_nothing()))
-    }
-}
-
-/// A call is left to the TypeScript API only while nothing of it can have been stored, which a reserved key is.
-fn leaves(ran: Result<Value, Stopped>, has_left_nothing: bool) -> Result<Value, Stopped> {
-    match ran {
-        Err(Stopped::Left) if !has_left_nothing => {
-            Err(Failed("a call that stored something could not be finished here".into()).into())
-        }
-        ran => ran,
+        logged(offer, self.native(offer).runs.clone().run(call).await)
     }
 }
 
@@ -520,7 +515,7 @@ fn result_in(answer: &str) -> Option<String> {
 }
 
 fn logged<T>(offer: &Offer, ran: Result<T, Stopped>) -> Result<T, Stopped> {
-    if let Err(Stopped::Failed(why) | Stopped::Provider(_, why)) = &ran {
+    if let Err(Stopped::Failed(why) | Stopped::Provider { why, .. }) = &ran {
         tracing::error!(
             r#type = "platform-api.native.failed",
             step = "tool",
@@ -536,9 +531,10 @@ fn logged<T>(offer: &Offer, ran: Result<T, Stopped>) -> Result<T, Stopped> {
 fn described(stopped: Stopped) -> (String, String) {
     match stopped {
         Stopped::Told(words) => (words.clone(), words),
-        // A call that is left to another host never comes here.
-        Stopped::Failed(_) | Stopped::Left => (INTERNAL.into(), INTERNAL_REASON.into()),
-        Stopped::Provider(words, _) => (words.unwrap_or(PROVIDER).into(), PROVIDER_REASON.into()),
+        Stopped::Failed(_) | Stopped::Relayed => (INTERNAL.into(), INTERNAL_REASON.into()),
+        Stopped::Provider { words, .. } => {
+            (words.unwrap_or(PROVIDER).into(), PROVIDER_REASON.into())
+        }
     }
 }
 
@@ -605,14 +601,15 @@ fn failure(words: &str) -> Told {
 }
 
 /// What became of a call that ran: something to tell and to keep, whatever it was. Only one that found no
-/// room or no connection, and has left nothing, has neither. So what is kept once is never asked of another
-/// host as well. `keeper` is whose it is to make a change once.
+/// room or no connection, and has left nothing, has neither, nor has one that is None, for the TypeScript API
+/// to answer. So what is kept once is never asked of another host as well. `keeper` is whose it is to make a
+/// change once.
 async fn ended(
     ran: Result<Value, Stopped>,
     tells: impl FnOnce(&Value) -> String,
     refuses: impl FnOnce(&str) -> Told,
     keeper: Option<Keeper>,
-) -> Result<Ended, Failed> {
+) -> Result<Option<Ended>, Failed> {
     let (told, has_room) = match ran {
         Ok(value) => {
             let told = tells(&value);
@@ -626,7 +623,10 @@ async fn ended(
     if (!has_room || room::ran_short()) && room::left_nothing() {
         return Err(Failed("a tool found no room or no connection".into()));
     }
-    Ok(match told {
+    if matches!(told, Err(Stopped::Relayed)) && keeper.is_none() && room::left_nothing() {
+        return Ok(None);
+    }
+    Ok(Some(match told {
         Ok(told) => Ended {
             told: Told::Result(told),
             outcome: Outcome::Allowed,
@@ -634,14 +634,22 @@ async fn ended(
             is_known: true,
         },
         Err(stopped) => {
-            // `isInternalFailure`: only a failure here leaves open what was done.
-            let is_known = !matches!(stopped, Stopped::Failed(_));
+            // What was done is left open by a failure here and by a provider that gave no clear answer.
+            let is_known = !stopped.is_unknown();
+            let is_providers = matches!(stopped, Stopped::Provider { .. });
             let (words, reason) = described(stopped);
             let (words, reason) = match keeper {
                 None => (words, reason),
                 Some(Keeper::Owner) => (words, NOT_MADE.into()),
                 Some(Keeper::Platform) if is_known => (words, reason),
-                Some(Keeper::Platform) => (format!("{words} {}", kept::UNKNOWN), reason),
+                Some(Keeper::Platform) => {
+                    let words = if is_providers {
+                        UNCONFIRMED
+                    } else {
+                        words.as_str()
+                    };
+                    (format!("{words} {}", kept::UNKNOWN), reason)
+                }
             };
             Ended {
                 told: refuses(&words),
@@ -650,7 +658,7 @@ async fn ended(
                 is_known,
             }
         }
-    })
+    }))
 }
 
 /// `mcpWidgetResourceContent`. `addresses` are those of the shop, for a widget that links to items.
@@ -687,15 +695,14 @@ mod tests {
         super::catalog::{Boundary, Catalog},
         *,
     };
-    use chase_sets_api_mounts::{Access, Acting, Answers, Context, Limits, Rule};
+    use chase_sets_api_mounts::{Access, Acting, Context, Limits, Rule};
     use std::time::Duration;
 
     #[tokio::test]
     async fn whatever_a_tool_ends_with_there_is_something_to_tell() {
         let long = json!({ "text": "a \"b\"\n\u{e9}", "none": null });
-        let ran = ended(Ok(long.clone()), called, Told::refusal, None)
-            .await
-            .unwrap();
+        let ran = ended(Ok(long.clone()), called, Told::refusal, None).await;
+        let ran = ran.unwrap().unwrap();
         assert_eq!((ran.outcome, ran.reason), (Outcome::Allowed, None));
         let Told::Result(told) = ran.told else {
             panic!("a call that ran has a result")
@@ -706,6 +713,11 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(text).unwrap(), long);
 
         let failed = Stopped::Failed(Failed("a column is missing".into()));
+        let provider = |words, is_unclear| Stopped::Provider {
+            words,
+            is_unclear,
+            why: Failed("status 500".into()),
+        };
         for (stopped, words, reason) in [
             (
                 Stopped::Told("Item not found.".into()),
@@ -713,28 +725,37 @@ mod tests {
                 "Item not found.",
             ),
             (failed, INTERNAL, INTERNAL_REASON),
+            (provider(None, false), PROVIDER, PROVIDER_REASON),
+            (provider(None, true), PROVIDER, PROVIDER_REASON),
+            // Nobody knows here whether it has left nothing.
+            (Stopped::Relayed, INTERNAL, INTERNAL_REASON),
             (
-                Stopped::Provider(None, Failed("status 500".into())),
-                PROVIDER,
+                provider(Some("Start again."), false),
+                "Start again.",
                 PROVIDER_REASON,
             ),
             (
-                Stopped::Provider(Some("Start again."), Failed("status 500".into())),
+                provider(Some("Start again."), true),
                 "Start again.",
                 PROVIDER_REASON,
             ),
         ] {
-            let is_known = !matches!(stopped, Stopped::Failed(_));
+            let (is_known, of_provider) = match &stopped {
+                Stopped::Told(_) => (true, false),
+                Stopped::Failed(_) | Stopped::Relayed => (false, false),
+                Stopped::Provider { is_unclear, .. } => (!is_unclear, true),
+            };
             let again = || match &stopped {
                 Stopped::Told(words) => Stopped::Told(words.clone()),
                 Stopped::Failed(Failed(why)) => Stopped::Failed(Failed(why.clone())),
-                Stopped::Provider(words, Failed(why)) => {
-                    Stopped::Provider(*words, Failed(why.clone()))
-                }
-                Stopped::Left => unreachable!("it has nothing to tell"),
+                Stopped::Relayed => Stopped::Relayed,
+                Stopped::Provider {
+                    words, is_unclear, ..
+                } => provider(*words, *is_unclear),
             };
             // Whoever may have changed something by a key the host keeps is told where that leaves them.
-            let unsure = format!("{words} {}", kept::UNKNOWN);
+            let why = if of_provider { UNCONFIRMED } else { words };
+            let unsure = format!("{why} {}", kept::UNKNOWN);
             let of_platform = if is_known { words } else { &unsure };
             for (keeper, words, reason) in [
                 (None, words, reason),
@@ -742,7 +763,7 @@ mod tests {
                 (Some(Keeper::Platform), of_platform, reason),
             ] {
                 let ran = ended(Err(again()), called, Told::refusal, keeper).await;
-                let ran = ran.unwrap();
+                let ran = ran.unwrap().unwrap();
                 assert_eq!(ran.told, Told::refusal(words));
                 assert_eq!(
                     (ran.outcome, ran.reason.as_deref(), ran.is_known),
@@ -785,19 +806,36 @@ mod tests {
             } else {
                 Outcome::Failed
             };
-            assert!(ran.is_err() || ran.is_ok_and(|ran| ran.outcome == expected));
+            assert!(ran.is_err() || ran.is_ok_and(|ran| ran.unwrap().outcome == expected));
         }
     }
 
-    #[test]
-    fn a_call_is_left_to_another_host_only_while_nothing_is_stored() {
-        assert_eq!(leaves(Err(Stopped::Left), true), Err(Stopped::Left));
-        let failed = leaves(Err(Stopped::Left), false);
-        assert!(matches!(failed, Err(Stopped::Failed(_))));
-        for has_left_nothing in [true, false] {
-            let told = || Err(Stopped::told("Not found."));
-            assert_eq!(leaves(told(), has_left_nothing), told());
-            assert_eq!(leaves(Ok(json!(1)), has_left_nothing), Ok(json!(1)));
+    /// The TypeScript API is asked only for a read, and only if nothing was sent that may be stored.
+    #[tokio::test]
+    async fn what_only_the_typescript_can_answer_is_left_to_it_unless_something_was_done() {
+        let rooms = room::Room::new(room::SIZES, Duration::from_millis(1));
+        for (has_sent, keeper) in [
+            (false, None),
+            (false, Some(Keeper::Owner)),
+            (true, None),
+            (true, Some(Keeper::Owner)),
+        ] {
+            let work = async {
+                room::changes_only_databases();
+                if has_sent {
+                    room::sends();
+                }
+                ended(Err(Stopped::Relayed), called, Told::refusal, keeper).await
+            };
+            let (ran, _) = rooms.write(work).await;
+            let reason = ran.unwrap().map(|ran| {
+                assert_eq!(ran.told, Told::refusal(INTERNAL));
+                assert_eq!(ran.outcome, Outcome::Failed);
+                ran.reason.unwrap()
+            });
+            let is_left = !has_sent && keeper.is_none();
+            let expected = (!is_left).then(|| keeper.map_or(INTERNAL_REASON, |_| NOT_MADE));
+            assert_eq!(reason.as_deref(), expected);
         }
     }
 
@@ -883,8 +921,8 @@ mod tests {
         assert_eq!(told, format!("<meta {expected}><meta {ORIGINS}>"));
     }
 
-    /// A context's handlers over databases that never answer.
-    fn answers(context: &Context) -> Arc<dyn Answers> {
+    /// What a context's handlers are made of, with databases that never answer and an account at the carrier.
+    fn nowhere(context: &Context) -> Hosted {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -895,7 +933,16 @@ mod tests {
         let names = context.reads.iter().chain([&context.mount.name]);
         let databases = names.map(|name| (*name, pool.clone())).collect();
         let limits = Arc::new(Limits::new(pool));
-        (context.answers)(&Hosted::new(databases, HashMap::new(), limits))
+        let settings = [
+            ("EASYPOST_API_KEY", "nobody"),
+            ("SCRYDEX_API_KEY", "nobody"),
+            ("SCRYDEX_TEAM_ID", "nobody"),
+            ("DEPLOYMENT_ENVIRONMENT", "staging"),
+        ];
+        let settings = settings
+            .map(|(name, value)| (name, value.to_owned()))
+            .into();
+        Hosted::new(databases, settings, limits)
     }
 
     /// What is offered does what a route here does. A read stores nothing. A change has a key under which its
@@ -905,7 +952,7 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 18] = [
+        const COMPARED: [&str; 24] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-bulk.ts"),
@@ -916,13 +963,19 @@ mod tests {
             include_str!("../../../__tests__/native-parity/agent-channels.ts"),
             include_str!("../../../__tests__/native-parity/agent-economics.ts"),
             include_str!("../../../__tests__/native-parity/agent-fulfillment.ts"),
-            include_str!("../../../__tests__/native-parity/agent-identity-changes.ts"),
+            include_str!("../../../__tests__/native-parity/agent-fulfillment-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-identity.ts"),
-            include_str!("../../../__tests__/native-parity/agent-inventory.ts"),
+            include_str!("../../../__tests__/native-parity/agent-identity-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-kept-keys.ts"),
+            include_str!("../../../__tests__/native-parity/agent-inventory.ts"),
+            include_str!("../../../__tests__/native-parity/agent-inventory-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-marketplace.ts"),
+            include_str!("../../../__tests__/native-parity/agent-marketplace-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-ordering.ts"),
+            include_str!("../../../__tests__/native-parity/agent-ordering-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-pricing.ts"),
+            include_str!("../../../__tests__/native-parity/agent-seller-attention.ts"),
+            include_str!("../../../__tests__/native-parity/agent-shipment-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-support.ts"),
         ];
         /// What only asks, by a route that is sent a body to say what about.
@@ -939,14 +992,33 @@ mod tests {
         ];
         /// What asks for all that it tells of, as its catalog says, and not for the permission of its route's
         /// context, which no agent can be granted.
-        const ASKS_OTHERWISE: [&str; 1] = ["channels.get-sale-earnings"];
-        let nowhere = std::path::Path::new("nowhere");
-        let catalog = Catalog::new(nowhere, Some(&|_| true));
+        const ASKS_OTHERWISE: [&str; 2] = [
+            "channels.get-sale-earnings",
+            "marketplace.get-seller-attention-queue",
+        ];
+        /// What a change looks up for itself, for whoever may make it, by a route for those who may only look.
+        const SOLD: &str = "/api/marketplace/account/sales/shipments/{id}";
+        const LOOKS_UP: [(&str, &str); 7] = [
+            (
+                "inventory.create-import-batch",
+                "/api/inventory/storage-locations",
+            ),
+            ("fulfillment.advance-shipment", SOLD),
+            ("fulfillment.cancel-shipment", SOLD),
+            ("fulfillment.dispatch-shipment", SOLD),
+            ("fulfillment.purchase-label", SOLD),
+            ("fulfillment.raise-shipment-exception", SOLD),
+            ("fulfillment.void-label", SOLD),
+        ];
+        let no_pages = std::path::Path::new("nowhere");
+        let catalog = Catalog::new(no_pages, Some(&|_| true));
         let mut names = Vec::new();
         for of in OFFERED {
             let mut contexts = crate::CONTEXTS.iter();
             let context = contexts.find(|it| it.mount.name == of.context).unwrap();
-            let answers = answers(context);
+            let hosted = nowhere(context);
+            let answers = (context.answers)(&hosted);
+            let runs = (of.runs)(&hosted);
             for tool in of.tools {
                 let (method, path) = &tool.same_as;
                 let mut rules = context.mount.rules.iter();
@@ -980,8 +1052,23 @@ mod tests {
                     let read = rules.find(|it| it.method == Method::GET && it.path == *path);
                     let read = read.unwrap_or_else(|| panic!("{path} is no route"));
                     assert!(!answers.stores(read), "{path} stores");
-                    assert!(
+                    assert_ne!(
                         is_as_strict(read),
+                        LOOKS_UP.contains(&(tool.name, *path)),
+                        "{} asks for less than {path}, or for no less",
+                        tool.name
+                    );
+                }
+                let makes_too = runs.makes_too(tool);
+                for (method, path) in
+                    makes_too.unwrap_or_else(|| panic!("{} lacks something", tool.name))
+                {
+                    let mut rules = context.mount.rules.iter();
+                    let made = rules.find(|it| (&it.method, &it.path) == (method, path));
+                    let made = made.unwrap_or_else(|| panic!("{path} is no route"));
+                    assert!(!asked.is_read, "{} changes something", tool.name);
+                    assert!(
+                        is_as_strict(made),
                         "{} asks for less than {path}",
                         tool.name
                     );
@@ -1005,12 +1092,12 @@ mod tests {
             assert_eq!(offer.confirmation.is_some(), is_change, "{}", offer.name);
         }
         // Without anything to run there is nothing to call but the widgets.
-        let catalog = Catalog::new(nowhere, Some(&|_| false));
+        let catalog = Catalog::new(no_pages, Some(&|_| false));
         assert!(
             catalog
                 .offers()
                 .all(|offer| offer.name.starts_with("ui://"))
         );
-        assert_eq!(Catalog::new(nowhere, None).offers().count(), 0);
+        assert_eq!(Catalog::new(no_pages, None).offers().count(), 0);
     }
 }

@@ -2,7 +2,10 @@
 
 #[cfg(unix)]
 use chase_sets_platform_api::caller::bound;
-use chase_sets_platform_api::{CONTEXTS, config::Config, schema_apply, schema_look, seed, started};
+use chase_sets_platform_api::{
+    CONTEXTS, agent_grant_revocation, config::Config, preview_databases, release_start,
+    schema_apply, schema_look, seed, started, workers_stopped,
+};
 use std::{env, io, process::ExitCode};
 
 /// The TypeScript API's own default. `PORT` overrides it.
@@ -48,10 +51,30 @@ async fn main() -> ExitCode {
         Some((schema_look::COMMAND, arguments)) => {
             Some(schema_look::run(arguments, setting, say).await)
         }
+        Some((preview_databases::COMMAND, [])) => {
+            let settings = env::vars_os().filter_map(|(name, value)| {
+                Some((name.into_string().ok()?, value.into_string().ok()?))
+            });
+            Some(preview_databases::run(settings.collect(), say).await)
+        }
+        Some((release_start::COMMAND, [])) => Some(release_start::run(setting, say).await),
+        Some((agent_grant_revocation::COMMAND, arguments)) => {
+            let complain = |line: String| eprintln!("{line}");
+            Some(agent_grant_revocation::run(arguments, setting, say, complain).await)
+        }
         Some((schema_apply::COMMAND, arguments)) => {
             Some(schema_apply::run(arguments, setting, say).await)
         }
         Some((seed::COMMAND, [])) => Some(seed::run(setting, say).await),
+        Some((workers_stopped::COMMAND, arguments)) => {
+            let Ok(stop) = workers_stopped::Stop::from_signals() else {
+                eprintln!("The signals that end this cannot be heard, so nothing was done.");
+                return ExitCode::FAILURE;
+            };
+            return workers_stopped::run(arguments, setting, stop, say)
+                .await
+                .into();
+        }
         // A command that was meant must not become a host.
         Some(_) => {
             eprintln!("The arguments name no command.");
