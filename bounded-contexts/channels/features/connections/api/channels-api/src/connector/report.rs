@@ -763,6 +763,121 @@ mod tests {
         assert_eq!(report.outcomes, json!([outcome]));
     }
 
+    fn run_end() -> Value {
+        json!({
+            "runId": "tcgplayer-staged-1",
+            "expectedRunRevision": 1,
+            "fromState": "awaiting-live-verification",
+            "toState": "applied",
+            "verificationSnapshotId": null,
+            "verificationSnapshotGeneration": null,
+            "uploadAttemptedAt": null,
+            "uploadFileName": null,
+            "importSummary": null,
+            "stagedReadback": null,
+            "liveReadback": {
+                "kind": "applied",
+                "counts": { "postRows": 9, "members": 1, "soldUnits": 0 },
+            },
+        })
+    }
+
+    fn of_run(end: Value) -> Result<Report, Unfit> {
+        let listing = of_listing(json!({ "kind": "applied" }));
+        read(&json!({ "reservationId": "cor_1", "outcomes": [listing], "runSettlement": end }))
+    }
+
+    #[test]
+    fn the_end_of_a_run_is_told_just_so() {
+        let run = of_run(run_end()).unwrap().run.unwrap();
+        assert_eq!((run.revision, &*run.to), (1, "applied"));
+        assert_eq!(
+            (run.staged, run.live.unwrap()),
+            (None, run_end()["liveReadback"].clone())
+        );
+        let staged = json!({
+            "kind": "outcome-unknown",
+            "reason": "non-member-drift",
+            "counts": { "preRows": 1, "postRows": 2, "members": 1 },
+        });
+        let end = without(
+            with(run_end(), "stagedReadback", staged.clone()),
+            "liveReadback",
+        );
+        let run = of_run(end).unwrap().run.unwrap();
+        assert_eq!((run.staged, run.live), (Some(staged), None));
+        for (name, is) in [
+            ("runId", json!("")),
+            ("expectedRunRevision", json!(-1)),
+            ("fromState", json!("applied")),
+            ("toState", json!("claimed")),
+            ("stagedReadback", json!({ "kind": "applied" })),
+            ("liveReadback", Value::Null),
+            ("liveReadback", json!({ "kind": "basis-diverged" })),
+            ("more", Value::Null),
+        ] {
+            let end = with(run_end(), name, is);
+            assert_eq!(of_run(end), Err(Unfit::Refused), "{name}");
+        }
+        for name in ["importSummary", "stagedReadback", "runId"] {
+            assert_eq!(
+                of_run(without(run_end(), name)),
+                Err(Unfit::Refused),
+                "{name}"
+            );
+        }
+        assert_eq!(of_run(Value::Null), Err(Unfit::Refused));
+    }
+
+    #[test]
+    fn the_end_of_what_a_person_imported_is_left() {
+        for name in BY_HAND {
+            let end = with(run_end(), name, json!("x"));
+            assert_eq!(of_run(end), Err(Unfit::Left), "{name}");
+        }
+        assert_eq!(
+            of_run(with(run_end(), "runId", json!(" "))),
+            Err(Unfit::Left)
+        );
+        let order = of_order(TRACKED, json!({ "kind": "applied", "message": "sent" }));
+        let report = json!({
+            "reservationId": "cor_1",
+            "outcomes": [order],
+            "runSettlement": run_end(),
+        });
+        assert_eq!(read(&report), Err(Unfit::Left));
+    }
+
+    #[test]
+    fn an_upload_is_told_before_it_is_written() {
+        let read = |value: &Value| sent(value.to_string().as_bytes());
+        let begun = json!({ "reservationId": "cor_1", "seller": "a".repeat(64), "stagedRun": 1 });
+        let Sent::Begin(begin) = read(&begun).unwrap() else {
+            panic!("it begins")
+        };
+        assert_eq!((&*begin.reservation, begin.run), ("cor_1", json!(1)));
+        for (name, is) in [
+            ("reservationId", json!("")),
+            ("seller", json!("A".repeat(64))),
+            ("outcomes", json!([])),
+        ] {
+            assert_eq!(read(&with(begun.clone(), name, is)), Err(Unfit::Refused));
+        }
+        let of = json!({ "runId": "run_1", "stagedReadback": null });
+        let moved = json!({ "reservationId": "cor_1", "liveMove": of });
+        let Sent::Move(said) = read(&moved).unwrap() else {
+            panic!("it moves")
+        };
+        assert_eq!((&*said.run, said.staged), ("run_1", Value::Null));
+        for (name, is) in [
+            ("liveMove", json!({ "runId": "run_1", "more": 1 })),
+            ("liveMove", json!([])),
+            ("stagedRun", json!(1)),
+        ] {
+            assert_eq!(read(&with(moved.clone(), name, is)), Err(Unfit::Refused));
+        }
+    }
+
     #[test]
     fn what_is_about_an_order_pull_is_left() {
         let report = json!({ "reservationId": "cor_1", "outcomes": [] });

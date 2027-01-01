@@ -2,7 +2,8 @@
 //! here depends on it, and then take the hash the failure names.
 
 use super::{
-    AUDIT, AUTH, CONTEXT, basis, claims, evidence, grants, history, ingest, pairings, policy, skus,
+    AUDIT, AUTH, CONTEXT, basis, claims, evidence, grants, history, ingest, pairings, policy, runs,
+    skus,
 };
 use crate::{
     history::upload,
@@ -68,6 +69,16 @@ const SHIPPED: &str =
 const OUTBOUND: &str = include_str!("../../../../../outbound-sync/domain/contracts.ts");
 const PORT: &str = include_str!("../../../../../publication-port/domain/contracts.ts");
 const RESULTS: &str = include_str!("../../../../../publication-port/domain/validation.ts");
+const ENDINGS: &str = include_str!("../../../../../connector-feed/domain/run-settlement.ts");
+const BINDING_CONTEXT: &str =
+    include_str!("../../../../../connector-feed/read-model/pairing-context.ts");
+const RAISES: &str = include_str!("../../../../../outbound-sync/api/held-raises.ts");
+const UPLOADED: &str =
+    include_str!("../../../../../tcgplayer-csv/domain/connector-readback-run.ts");
+const RUN_CODEC: &str = include_str!("../../../../../tcgplayer-csv/domain/codec.ts");
+const FILES: &str = include_str!("../../../../../tcgplayer-csv/domain/csv.ts");
+const RUN_ENDS: &str = include_str!("../../../../../tcgplayer-csv/domain/lifecycle.ts");
+const RUNS: &str = include_str!("../../../../../tcgplayer-csv/api/runtime.ts");
 const INDEX: &str = include_str!("../../../../../../index.ts");
 const GRANTS: &str =
     include_str!("../../../../../../../auth/support/ucp-support/connector-oauth.ts");
@@ -832,6 +843,115 @@ fn the_typescript_is_the_one_this_follows() {
             "\n] as const;\n",
             0x9370_2966_8657_6498,
         ),
+        (
+            BINDING_CONTEXT,
+            "export async function readConnectorPairingContext(",
+            whole,
+            0xf8ce_48d9_da3d_b900,
+        ),
+        (
+            RAISES,
+            "export async function refuseHeldRaises(",
+            whole,
+            0x6263_52c7_6c97_ffd9,
+        ),
+        (
+            RAISES,
+            "export async function runRaisesHeldQuantity(",
+            whole,
+            0xc8be_5284_39f3_3ea1,
+        ),
+        (RAISES, "function skuOf(", whole, 0x29ef_95cc_3e41_886c),
+        (
+            UPLOADED,
+            "export const connectorReadbackRunMaxMembers = 500;",
+            "\nasync function sha256(",
+            0x554e_8c35_700b_638d,
+        ),
+        (
+            UPLOADED,
+            "function closed(",
+            "\nfunction invalid(",
+            0x7cd7_ce56_0e8d_2187,
+        ),
+        (
+            RUN_CODEC,
+            "export function assertConnectorReadbackRun(",
+            whole,
+            0x9253_54b0_8653_a021,
+        ),
+        (
+            RUN_CODEC,
+            "export function assertConnectorReadbackHeader(",
+            whole,
+            0x1be7_2b2c_c941_109a,
+        ),
+        (
+            RUN_ENDS,
+            "export function assertChannelSyncRunMoveAdmission(",
+            whole,
+            0x7713_76ee_fdf7_5dd8,
+        ),
+        (
+            RUNS,
+            "  const bindConnectorReadbackRun: TcgplayerCsvServices",
+            "\n  };\n",
+            0x2ba4_d187_ae1c_bb45,
+        ),
+        (
+            RUNS,
+            "  const admitConnectorReadbackMove: TcgplayerCsvServices",
+            "\n  };\n",
+            0x338f_d2a4_7e1f_12de,
+        ),
+        (
+            UPLOADS,
+            "export async function lockConnectorReadbackRunOperations(",
+            whole,
+            0x8292_3447_a667_71c3,
+        ),
+        (
+            CLAIMED,
+            "export function isConnectorStagedRunBinding(",
+            whole,
+            0xff8d_1dbc_8161_b201,
+        ),
+        (
+            CLAIMED,
+            "export function isConnectorLiveMoveAdmission(",
+            whole,
+            0x5296_e22f_48eb_b4a9,
+        ),
+        (
+            ENDINGS,
+            "export function assertConnectorRunSettlement(",
+            "\nfunction invalid(",
+            0x1b5c_a557_b240_3f72,
+        ),
+        (
+            BASIS,
+            "export function isStagedLeftover(",
+            whole,
+            0xc573_6a2d_6d9d_12b3,
+        ),
+        (
+            BASIS,
+            "export function stagedPendingOf(",
+            whole,
+            0xd1a1_d2de_738c_fb21,
+        ),
+        (
+            FILES,
+            "export function formatTcgplayerMinorUnits(",
+            whole,
+            0x1526_91a9_ce90_05ba,
+        ),
+        (
+            RUN_CODEC,
+            "export function connectorReadbackUploadFileName(",
+            whole,
+            0xcd45_9df2_f8b8_135e,
+        ),
     ];
     for (source, from, to, pin) in pins {
         let found = hash(&part(source, from, to));
@@ -897,6 +1017,14 @@ fn a_statement_is_the_typescript_ones() {
         (evidence::SUBJECT, PRICES),
         (evidence::KNOWN, PRICES),
         (evidence::REMEMBER, PRICES),
+        (runs::MAKER, BINDING_CONTEXT),
+        (runs::BEGUN, RAISES),
+        (runs::WAITED, RAISES),
+        (runs::SHOWN, RAISES),
+        (runs::RAISED, RAISES),
+        (runs::OUTSTANDING, RUNS),
+        (runs::LINKS, UPLOADS),
+        (runs::TAKEN, UPLOADS),
     ];
     for (statement, source) in statements {
         let bare = |text: &str| text.replace('\r', "").replace("::timestamptz", "");

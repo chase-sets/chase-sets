@@ -723,3 +723,299 @@ fn are_still_wanted(members: &[Value], taken: &[Taken]) -> bool {
     };
     by_id.len() == members.len() && members.iter().all(is_wanted)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EXTERNAL: &str = "tcgplayer:3:501:9:Near Mint";
+
+    fn row(adds: &str) -> Value {
+        json!({ "TCGplayer Id": "501", "Condition": "Near Mint", ADDS: adds, PRICE: "1.05" })
+    }
+
+    fn header() -> Value {
+        json!(["TCGplayer Id", "Condition", ADDS, PRICE])
+    }
+
+    /// Five are wanted at 1.05, and TCGplayer shows two.
+    fn said() -> Value {
+        json!({
+            "operationId": "op_1",
+            "attemptId": "at_1",
+            "claimGeneration": 2,
+            "desiredStateSequence": 7,
+            "payloadDigest": "a".repeat(64),
+            "externalListingId": EXTERNAL,
+            "targetQuantity": 5,
+            "targetPriceAmountMinor": 105,
+            "externalKey": "501",
+            "basisTotalQuantity": 2,
+            "basisPriceAmountMinor": 99,
+            "csvRow": row("3"),
+        })
+    }
+
+    fn with(mut value: Value, name: &str, is: Value) -> Value {
+        value[name] = is;
+        value
+    }
+
+    fn binding(member: Value) -> Value {
+        json!({ "batchDigest": "b".repeat(64), "csvHeader": header(), "members": [member] })
+    }
+
+    fn taken() -> Taken {
+        Taken {
+            operation: "op_1".into(),
+            attempt: "at_1".into(),
+            generation: 2,
+            sequence: 7,
+            digest: "a".repeat(64),
+            listing: "chl_1".into(),
+            of: "lst_1".into(),
+            revision: 4,
+            payload: json!({ "kind": "draft", "draft": {
+                "channelListingId": "chl_1",
+                "listingRevision": 4,
+                "quantity": 5,
+                "price": { "currency": "USD", "amountMinor": 105 },
+            } }),
+            external: Some(EXTERNAL.into()),
+            until: "2027-01-01T00:10:00.000Z".into(),
+        }
+    }
+
+    fn stored(member: Value, taken: Taken, left: &[Value]) -> Result<Value, Unfit> {
+        let binding = binding(member);
+        let upload = Upload::of(&binding).unwrap();
+        let left = HashMap::from([("chl_1".to_owned(), left.to_vec())]);
+        members("cor_1", &upload, &[taken], &left).map(|mut all| all.remove(0))
+    }
+
+    #[test]
+    fn an_upload_is_told_just_so() {
+        assert!(Upload::of(&binding(said())).is_some());
+        assert!(Upload::of(&binding(with(said(), "csvRow", Value::Null))).is_some());
+        for (name, is) in [
+            ("operationId", json!("")),
+            ("attemptId", json!("a".repeat(513))),
+            ("claimGeneration", json!(0)),
+            ("desiredStateSequence", json!(-1)),
+            ("payloadDigest", json!("A".repeat(64))),
+            ("targetQuantity", json!(1_000_001)),
+            ("basisTotalQuantity", json!(1.5)),
+            ("targetPriceAmountMinor", json!("105")),
+            ("basisPriceAmountMinor", Value::Null),
+            ("csvRow", json!([])),
+            ("csvRow", json!({ "Condition": 1 })),
+            ("csvRow", json!({ "": "x" })),
+            ("csvRow", json!({ "Condition": "\u{1}" })),
+            ("csvRow", json!({ "Condition": "x".repeat(1025) })),
+            ("more", json!(1)),
+        ] {
+            let upload = binding(with(said(), name, is));
+            assert!(Upload::of(&upload).is_none(), "{upload}");
+        }
+        for (name, is) in [
+            ("batchDigest", json!("b")),
+            ("csvHeader", json!([1])),
+            ("csvHeader", json!("x")),
+            ("members", json!([])),
+            ("members", json!(vec![said(); MOST + 1])),
+            ("more", json!(1)),
+        ] {
+            assert!(
+                Upload::of(&with(binding(said()), name, is)).is_none(),
+                "{name}"
+            );
+        }
+        // A tab and the end of a line are of a cell.
+        let lines = with(row("3"), "Condition", json!("Near\tMint\r\n"));
+        assert!(Upload::of(&binding(with(said(), "csvRow", lines))).is_some());
+    }
+
+    #[test]
+    fn what_is_wanted_is_as_it_was_taken() {
+        let kept = stored(said(), taken(), &[]).unwrap();
+        assert_eq!(kept["memberKind"], "composed");
+        assert_eq!(kept["csvRow"], row("3"));
+        assert_eq!(kept["conditionText"], "Near Mint");
+        assert!(kept.get("providerAction").is_none());
+
+        for (name, is, why) in [
+            ("operationId", json!("op_2"), Unfit::Stale),
+            ("attemptId", json!("at_2"), Unfit::Stale),
+            ("claimGeneration", json!(3), Unfit::Stale),
+            ("desiredStateSequence", json!(8), Unfit::Stale),
+            ("payloadDigest", json!("c".repeat(64)), Unfit::Stale),
+            (
+                "externalListingId",
+                json!("tcgplayer:3:501:0:"),
+                Unfit::Stale,
+            ),
+            ("targetQuantity", json!(6), Unfit::Stale),
+            ("targetPriceAmountMinor", json!(106), Unfit::Stale),
+            ("externalKey", json!("502"), Unfit::Wrong),
+            ("csvRow", row("4"), Unfit::Wrong),
+            ("csvRow", row("03"), Unfit::Wrong),
+            ("csvRow", with(row("3"), PRICE, json!("1.5")), Unfit::Wrong),
+            (
+                "csvRow",
+                with(row("3"), "Condition", json!("Near")),
+                Unfit::Wrong,
+            ),
+            ("csvRow", Value::Null, Unfit::Wrong),
+        ] {
+            let found = stored(with(said(), name, is), taken(), &[]);
+            assert_eq!(found, Err(why), "{name}");
+        }
+        let moved = Taken {
+            external: None,
+            ..taken()
+        };
+        assert_eq!(stored(said(), moved, &[]), Err(Unfit::Stale));
+    }
+
+    #[test]
+    fn what_is_there_already_needs_no_line() {
+        let same = with(
+            with(said(), "basisTotalQuantity", json!(5)),
+            "basisPriceAmountMinor",
+            json!(105),
+        );
+        let kept = stored(with(same.clone(), "csvRow", Value::Null), taken(), &[]).unwrap();
+        assert_eq!(kept["memberKind"], "already-satisfied");
+        assert_eq!(kept["providerAction"], "not-attempted-already-satisfied");
+        assert_eq!(kept["csvRow"], Value::Null);
+        // It may be written all the same.
+        assert!(stored(with(same, "csvRow", row("0")), taken(), &[]).is_ok());
+    }
+
+    #[test]
+    fn only_what_an_upload_of_ours_left_may_be_waiting() {
+        let one = with(said(), "csvRow", row("1"));
+        let left =
+            |units: i64, price: i64| json!({ "addToQuantity": units, "priceAmountMinor": price });
+        assert!(stored(one.clone(), taken(), &[left(3, 99), left(2, 99)]).is_ok());
+        for left in [left(2, 105), left(3, 99)] {
+            assert_eq!(stored(one.clone(), taken(), &[left]), Err(Unfit::Wrong));
+        }
+    }
+
+    #[test]
+    fn a_wanted_quantity_is_of_the_listing_that_was_taken() {
+        let of = |payload: Value| Taken { payload, ..taken() };
+        let price = json!({ "currency": "USD", "amountMinor": 105 });
+        let ended = json!({ "channelListingId": "chl_1", "listingRevision": 4, "lastPublishedPrice": price });
+        let delist = |of_it: Value| json!({ "kind": "delist", "delist": of_it });
+        assert_eq!(of(delist(ended.clone())).wanted(), Ok((0, 105)));
+        for (payload, why) in [
+            (
+                delist(with(ended.clone(), "listingRevision", json!(5))),
+                Unfit::Stale,
+            ),
+            (
+                delist(with(ended.clone(), "channelListingId", json!("chl_2"))),
+                Unfit::Stale,
+            ),
+            (
+                delist(with(ended.clone(), "price", Value::Null)),
+                Unfit::Wrong,
+            ),
+            (
+                delist(with(ended.clone(), "quantity", Value::Null)),
+                Unfit::Wrong,
+            ),
+            (
+                delist(with(ended.clone(), "quantity", json!(UNITS + 1))),
+                Unfit::Wrong,
+            ),
+            (json!({ "kind": "draft", "delist": ended }), Unfit::Wrong),
+            (json!({ "kind": "hold" }), Unfit::Wrong),
+            (Value::Null, Unfit::Wrong),
+        ] {
+            assert_eq!(of(payload.clone()).wanted(), Err(why), "{payload}");
+        }
+    }
+
+    #[test]
+    fn numbers_are_written_as_in_a_file() {
+        for (text, is) in [("0", 0), ("7", 7), ("-12", -12), ("9999999", 9_999_999)] {
+            assert_eq!(adds(text), Some(is));
+        }
+        for text in ["", "-", "-0", "00", "+1", "1.0", " 1", "10000000", "--1"] {
+            assert_eq!(adds(text), None, "{text}");
+        }
+        for (amount, is) in [
+            (0, "0.00"),
+            (5, "0.05"),
+            (105, "1.05"),
+            (123_456, "1234.56"),
+        ] {
+            assert_eq!(priced(amount), is);
+        }
+    }
+
+    #[test]
+    fn a_file_has_one_column_for_each_name() {
+        let fits = |header: Value, line: Value| {
+            let binding = with(binding(with(said(), "csvRow", line)), "csvHeader", header);
+            is_header(&Upload::of(&binding).unwrap())
+        };
+        assert!(fits(header(), row("3")));
+        for other in [
+            json!([]),
+            json!(["TCGplayer Id", "Condition", ADDS, "Price"]),
+            json!(["TCGplayer Id", "Condition", ADDS, PRICE, PRICE]),
+            json!(["TCGplayer Id", "Condition", ADDS, PRICE, "Rarity"]),
+            json!(["TCGplayer Id", "", ADDS, PRICE]),
+            json!(["x".repeat(257), "Condition", ADDS, PRICE]),
+        ] {
+            assert!(!fits(other.clone(), row("3")), "{other}");
+        }
+        let other = json!({ "TCGplayer Id": "501", "Rarity": "Rare", ADDS: "3", PRICE: "1.05" });
+        assert!(!fits(header(), other));
+    }
+
+    #[test]
+    fn nothing_is_moved_that_is_wanted_otherwise_by_now() {
+        let member = stored(said(), taken(), &[]).unwrap();
+        let members = [member.clone()];
+        assert!(are_still_wanted(&members, &[taken()]));
+        assert!(!are_still_wanted(&members, &[]));
+        let more = Taken {
+            operation: "op_2".into(),
+            ..taken()
+        };
+        assert!(!are_still_wanted(&members, &[taken(), more]));
+        let sequence = Taken {
+            sequence: 8,
+            ..taken()
+        };
+        let external = Taken {
+            external: Some("tcgplayer:3:501:0:".into()),
+            ..taken()
+        };
+        for other in [sequence, external] {
+            assert!(!are_still_wanted(&members, &[other]));
+        }
+        let refused = [with(member, "memberKind", json!("refused"))];
+        assert!(!are_still_wanted(&refused, &[taken()]));
+    }
+
+    #[test]
+    fn an_upload_is_named_by_its_digest() {
+        let binding = binding(said());
+        let upload = Upload::of(&binding).unwrap();
+        let by = By {
+            connection: "chc_1",
+            pairing: "ccp_1",
+        };
+        assert_eq!(upload.id(), format!("tcgplayer-staged-{}", "b".repeat(64)));
+        assert_eq!(
+            upload.digest(by, "cor_1"),
+            "8de4c802e46a0251fdeee5a2576c8ae4c2483dfc619185c591cef8f35f12efdf"
+        );
+    }
+}

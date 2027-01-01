@@ -6,6 +6,9 @@ const EXPORTS: &str = include_str!("../../live-export.ts");
 const WRITE_BACKS: &str = include_str!("../../tracking-writeback.ts");
 const HOLDS: &str = include_str!("../../staged-holds.ts");
 const ASKED: &str = include_str!("../../../domain/live-export-codec.ts");
+const RUN_ENDS: &str = include_str!("../../../../tcgplayer-csv/domain/lifecycle.ts");
+const RUN_PORT: &str =
+    include_str!("../../../../tcgplayer-csv/integrations/outbound-sync-settlement.ts");
 const INDEX: &str = include_str!("../../../../../index.ts");
 
 /// The source from `from`, which it has once, to before the next `to`.
@@ -84,6 +87,42 @@ fn a_report_is_settled_as_the_incumbent_text_says() {
             "        recordTrackingWriteBackOutcome: async (",
             "\n        },\n",
             0x9ed0_f95b_467d_9965,
+        ),
+        (
+            RUNTIME,
+            "function settlementReceiptRunIdentity(",
+            whole,
+            0x3642_b99b_182d_8696,
+        ),
+        (
+            RUNTIME,
+            "function assertBoundRunIdentity(",
+            whole,
+            0x0f49_c2e2_110f_13b1,
+        ),
+        (
+            RUN_ENDS,
+            "function assertConnectorReadbackSettlement(",
+            whole,
+            0xfd51_deda_7717_bc29,
+        ),
+        (
+            RUN_PORT,
+            "    lockBoundRun: async (",
+            "\n    },\n",
+            0x7726_4f95_7aed_9968,
+        ),
+        (
+            RUN_PORT,
+            "    settleBoundRun: async (",
+            "\n    },\n",
+            0x927e_604a_d0a2_99ab,
+        ),
+        (
+            RUN_PORT,
+            "function toBoundRun(",
+            "\nasync function readRunOriginContext(",
+            0x436a_af6e_b223_eeb1,
         ),
     ];
     for (source, from, to, pin) in pins {
