@@ -124,7 +124,8 @@ pub struct Operation {
 }
 
 impl Operation {
-    const ABSENT: Self = Self {
+    /// One nobody began.
+    pub const ABSENT: Self = Self {
         status: Status::Absent,
         manifest: None,
         evidence: None,
@@ -208,7 +209,7 @@ pub fn ulid_text(text: &str) -> bool {
 
 /// `parseStrictTypedUlid(value, "sao")`: its time fits 48 bits, so the first
 /// character is at most 7.
-fn operation_id(value: &str) -> bool {
+pub fn operation_id(value: &str) -> bool {
     value
         .strip_prefix("sao_")
         .is_some_and(|body| ulid_text(body) && body.as_bytes()[0] <= b'7')

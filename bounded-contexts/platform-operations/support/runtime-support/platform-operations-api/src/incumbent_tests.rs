@@ -12,6 +12,7 @@ use chase_sets_policy_documents::{Definition, reads::Policy as _};
 use http::Method;
 use serde_json::Value;
 
+mod attachments;
 mod cases;
 mod evidence;
 mod opening;
@@ -1409,9 +1410,8 @@ const PARTS: [(&str, &str, &str, &str); 14] = [
 ];
 
 /// The reads that are left to the TypeScript. The README says why, and what is said of the changes.
-const LEFT: [&str; 6] = [
+const LEFT: [&str; 5] = [
     "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
-    "/api/marketplace/support-requests/{id}/attachments/{attachmentId}",
     "/api/platform/policy-console",
     "/api/platform/policy-console/{policyKey}",
     "/api/platform/policy-console/{policyKey}/documents/{documentId}",

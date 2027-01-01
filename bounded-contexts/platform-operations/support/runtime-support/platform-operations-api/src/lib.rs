@@ -37,6 +37,8 @@ macro_rules! rows_incomplete {
 
 mod actions;
 mod alerts;
+mod attachment_store;
+mod attachments;
 mod attention;
 mod cases;
 mod comparisons;
@@ -44,6 +46,7 @@ mod decisions;
 mod doc_reviews;
 mod endings;
 mod evidence;
+mod evidence_access;
 mod feedback;
 mod flows;
 #[cfg(test)]
