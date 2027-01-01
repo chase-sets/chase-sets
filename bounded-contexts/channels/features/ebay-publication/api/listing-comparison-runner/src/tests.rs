@@ -28,7 +28,7 @@ fn the_rules_are_the_incumbents() {
         (
             "a pass",
             pass,
-            "9c70abbede4e96b10a8f0854f0ff2a5cf0aa587cb9930fb3e51b6708a6b9d910",
+            "d6a02e874681663fa88b8b9f619ff158cff8a75bf0c202aea56dcab7bbc361d6",
         ),
         (
             "what is unusable",
