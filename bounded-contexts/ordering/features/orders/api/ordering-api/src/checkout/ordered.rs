@@ -146,10 +146,7 @@ mod tests {
             ..Line::default()
         };
         assert_eq!(Wanted::of(&line, 3), wanted(" p :3", None, 1.0));
-        let named = Line {
-            locked: Some("a".into()),
-            ..line
-        };
-        assert_eq!(Wanted::of(&named, 0), wanted(" p :0", Some("a"), 1.0));
+        line.locked = Some("a".into());
+        assert_eq!(Wanted::of(&line, 0), wanted(" p :0", Some("a"), 1.0));
     }
 }
