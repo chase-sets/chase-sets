@@ -75,6 +75,7 @@ export async function cardMayGoOnSale(db: PgQueryable, accountId: string, itemId
 
 /** How long a daily look that did not finish waits for the next try. */
 const lookAgainSeconds = 3 * 60 * 60;
+const daySeconds = 24 * 60 * 60;
 
 export type DailyLook = Readonly<{ accountId: string; connectionId: string; startedAt: Date }>;
 
@@ -94,10 +95,10 @@ export async function claimDailyLook(db: PgQueryable, environment: ChannelEnviro
              AND item.total_quantity>0
            WHERE origin.binding_id=binding.binding_id AND origin.external_listing_id IS NOT NULL
              AND origin.missing_at IS NULL AND origin.confirmed_at IS NULL
-             AND origin.added_at<now()-interval '1 day' AND NOT ${managedSql})
+             AND origin.added_at<now()-make_interval(secs => $3) AND NOT ${managedSql})
        ORDER BY binding.cards_check_due_at NULLS FIRST,binding.binding_id LIMIT 1 FOR UPDATE SKIP LOCKED)
      RETURNING account_id AS "accountId",current_connection_id AS "connectionId",now() AS "startedAt"`,
-    [environment, lookAgainSeconds],
+    [environment, lookAgainSeconds, daySeconds],
   );
   return rows[0] ?? null;
 }
@@ -105,8 +106,8 @@ export async function claimDailyLook(db: PgQueryable, environment: ChannelEnviro
 /** Whether the scan that names the listings eBay was asked to move is from the last day. After that they are found again. */
 export async function scannedToday(db: PgQueryable, streamId: string, version: string) {
   const { rows } = await db.query(
-    "SELECT 1 FROM event_store_events WHERE stream_id=$1 AND stream_version=$2 AND recorded_at>now()-interval '1 day'",
-    [streamId, version],
+    "SELECT 1 FROM event_store_events WHERE stream_id=$1 AND stream_version=$2 AND recorded_at>now()-make_interval(secs => $3)",
+    [streamId, version, daySeconds],
   );
   return rows.length > 0;
 }
@@ -132,9 +133,9 @@ export async function recordOriginReading(
 ) {
   if (!reading) return;
   const latest = await db.query(
-    `UPDATE channels_ebay_seller_bindings SET cards_read_at=$2,cards_check_due_at=now()+interval '1 day'
+    `UPDATE channels_ebay_seller_bindings SET cards_read_at=$2,cards_check_due_at=now()+make_interval(secs => $3)
      WHERE binding_id=$1 AND (cards_read_at IS NULL OR cards_read_at<=$2) RETURNING binding_id`,
-    [bindingId, startedAt],
+    [bindingId, startedAt, daySeconds],
   );
   if (!latest.rows.length) return;
   await db.query(
