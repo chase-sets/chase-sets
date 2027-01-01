@@ -365,10 +365,11 @@ async fn loaded<S: Store>(store: &mut S, id: &str) -> Result<Candidate, Failed<S
     Ok(Candidate::read(id, &history)?)
 }
 
-/// `MemberRevisions`: what was approved of a record, and what it says now.
+/// `MemberRevisions`: what was approved of a record, what it says now, and all it ever said.
 struct Member {
     approved: Revision,
     current: Revision,
+    recorded: Vec<Revision>,
 }
 
 /// `resolveMemberRevisions`, with what the provider sent for those that `reads` it.
@@ -420,7 +421,11 @@ async fn members<S: Store>(
         }
         let current = revisions.pop().unwrap_or_default();
         let approved = revisions.pop().unwrap_or_default();
-        members.push(Member { approved, current });
+        members.push(Member {
+            approved,
+            current,
+            recorded: folded.revisions,
+        });
     }
     Ok(members)
 }

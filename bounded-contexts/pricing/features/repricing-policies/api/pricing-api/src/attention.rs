@@ -1,7 +1,7 @@
 //! What a seller's repricing needs from them: `getRepricingAttentionSummary` of
 //! `repricing-engine/api/activity.ts`.
 
-use crate::{Row, counted, invalid, policy};
+use crate::{Row, counted, history, invalid, policy};
 use chase_sets_api_mounts::{
     Answer, Failed, Query,
     rows::{self, Bind},
@@ -42,23 +42,42 @@ pub async fn summary(db: &Pool, account: &str, query: &Query) -> Result<Answer, 
         return Ok(invalid());
     }
     let now = now();
-    let days = policy::alert_days(db, &now).await?;
-    let (account, now) = (Bind::Text(account), Bind::Text(&now));
+    let mut told = waiting(db, account, &now).await?;
+    let halt = rows::all(db, HALT, &[Bind::Text(account)]).await?;
+    let engaged = halt.first().and_then(|row: &Row| row.get("engaged"));
+    told["haltEngaged"] = engaged.unwrap_or(&Value::Bool(false)).clone();
+    Ok(Answer::ok(told))
+}
+
+/// The same for the seller's attention queue, which is told of a halt from its own events: it says so as
+/// soon as the halt is stored.
+pub async fn summary_at(db: &Pool, account: &str, now: &str) -> Result<Value, Failed> {
+    let mut told = waiting(db, account, now).await?;
+    let halt = history::halt(&mut db.session().await?, account).await?;
+    told["haltEngaged"] = halt
+        .state
+        .get("engaged")
+        .cloned()
+        .unwrap_or(Value::Bool(false));
+    Ok(told)
+}
+
+async fn waiting(db: &Pool, account: &str, now: &str) -> Result<Value, Failed> {
+    let days = policy::alert_days(db, now).await?;
+    let (account, now) = (Bind::Text(account), Bind::Text(now));
     let floor = count(db, FLOOR, &[account, now, Bind::Whole(days)]).await?;
     let paused = count(db, PAUSED, &[account]).await?;
     let notify = count(db, NOTIFY, &[account, now]).await?;
     let budget = rows::all(db, BUDGET, &[account, now]).await?;
-    let halt = rows::all(db, HALT, &[account]).await?;
     let frozen = rows::all(db, FROZEN, &[account, now]).await?;
-    let engaged = halt.first().and_then(|row: &Row| row.get("engaged"));
-    Ok(Answer::ok(json!({
+    Ok(json!({
         "floorBinding": floor,
         "pausedForMissingInput": paused,
         "notifyRequested": notify,
         "budgetExhaustedToday": budget,
-        "haltEngaged": engaged.unwrap_or(&Value::Bool(false)),
+        "haltEngaged": null,
         "frozenProducts": frozen,
-    })))
+    }))
 }
 
 async fn count(db: &Pool, sql: &str, binds: &[Bind<'_>]) -> Result<i64, Failed> {

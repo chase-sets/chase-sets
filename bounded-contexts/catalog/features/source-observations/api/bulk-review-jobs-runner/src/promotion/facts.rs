@@ -1,8 +1,12 @@
 //! What a record says of the card it describes. `catalog-merge-candidate-matcher.ts`.
 use super::text;
 use chase_sets_projection_runner::js;
-use serde_json::Value;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
+
+/// `unknownFinishVariantKey`: the variant of a card when nothing tells which finish it was printed in.
+pub const UNKNOWN_FINISH: &str = "unknown-finish";
 
 /// `stringFact`
 pub fn fact(of: &Value, member: &str) -> Option<String> {
@@ -41,6 +45,32 @@ impl Identity {
         })
     }
 
+    /// The one a candidate was reviewed under, as its snapshot has it.
+    fn kept(identity: &Value) -> Self {
+        Self {
+            number: fact(identity, "collectorNumber"),
+            language: fact(identity, "languageCode").unwrap_or_default(),
+            form: fact(identity, "productForm"),
+            variant: fact(identity, "variantKey"),
+            barcode: fact(identity, "barcode"),
+        }
+    }
+
+    /// `restatesFinish`: whether a Pokemon card's record has another finish now, and nothing else
+    /// that tells products apart.
+    fn restated_by(self, current: &Value) -> bool {
+        let is_card = text(current, "kind") == Some("pokemon-card");
+        let Some(now) = Self::of(current).filter(|_| is_card) else {
+            return false;
+        };
+        let parted = |of: Self| {
+            let rest = [of.number, Some(of.language), of.form, of.barcode];
+            (small(of.variant), rest.map(small))
+        };
+        let ((before, card), (now, same)) = (parted(self), parted(now));
+        before != now && card == same
+    }
+
     /// `distinguishingSealedProductName`
     fn name(&self, facts: &Value) -> Option<String> {
         let is_told_apart = self.number.is_some() || self.barcode.is_some();
@@ -68,6 +98,41 @@ pub fn same_product(approved: &Value, current: &Value) -> bool {
     };
     let approved = print(approved);
     approved.is_some() && approved == print(current)
+}
+
+/// `restatesFinish` of the identity a candidate was reviewed under.
+pub fn restates_finish(identity: &Value, current: &Value) -> bool {
+    Identity::kept(identity).restated_by(current)
+}
+
+/// The same of an approved record.
+pub fn changes_finish(approved: &Value, current: &Value) -> bool {
+    Identity::of(approved).is_some_and(|approved| approved.restated_by(current))
+}
+
+/// `catalogMergeCandidateFingerprint`
+pub fn fingerprint(identity: &Value, name: Option<&str>) -> String {
+    let of = |member: &str| small(text(identity, member).map(str::to_owned));
+    let mut whole = json!({
+        "scopeRecordId": identity["scopeRecordId"],
+        "collectorNumber": of("collectorNumber"),
+        "languageCode": of("languageCode"),
+        "productForm": of("productForm"),
+        "variantKey": of("variantKey"),
+        "barcode": of("barcode"),
+    });
+    if let Some(name) = name.filter(|name| !name.is_empty()) {
+        whole["productName"] = small(Some(name.to_owned())).into();
+    }
+    let digest = Sha256::digest(js::stringify(&whole));
+    let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("sha256:{digest}")
+}
+
+/// `catalogMergeCandidateIdForFingerprint`
+pub fn id_for(fingerprint: &str) -> String {
+    let digest = fingerprint.strip_prefix("sha256:").unwrap_or(fingerprint);
+    format!("cand_{}", digest.chars().take(24).collect::<String>())
 }
 
 /// `describesDifferentCards`: whether one provider's records are of more than one card.
@@ -115,7 +180,6 @@ pub fn equal(left: &Value, right: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn a_renamed_set_is_the_same_product_and_another_number_is_not() {
@@ -131,6 +195,27 @@ mod tests {
         let nothing = json!({ "kind": "a" });
         assert!(!same_product(&nothing, &nothing));
         assert!(!different_cards([&card, &nothing]));
+    }
+
+    #[test]
+    fn a_card_in_another_finish_is_the_same_card() {
+        let card = |variant: &str, number: &str, kind: &str| json!({ "kind": kind, "languageCode": "en", "cardNumber": number, "cardVariantKey": variant });
+        let approved = card("standard", "1", "pokemon-card");
+        let identity = json!({
+            "scopeRecordId": "s", "collectorNumber": "1", "languageCode": "EN", "barcode": null,
+            "productForm": "pokemon-card", "variantKey": "Standard",
+        });
+        for (current, is) in [
+            (card("holofoil", "1", "pokemon-card"), true),
+            (card(UNKNOWN_FINISH, "1", "pokemon-card"), true),
+            (card(" STANDARD", "1", "pokemon-card"), false),
+            (card("holofoil", "2", "pokemon-card"), false),
+            (card("holofoil", "1", "magic-card-print"), false),
+            (json!({ "kind": "pokemon-card", "cardNumber": "1" }), false),
+        ] {
+            assert_eq!(changes_finish(&approved, &current), is, "{current}");
+            assert_eq!(restates_finish(&identity, &current), is, "{current}");
+        }
     }
 
     #[test]

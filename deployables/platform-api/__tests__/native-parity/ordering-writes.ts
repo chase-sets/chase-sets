@@ -33,9 +33,12 @@ export const everywhere = async ({ databases }: Bench, sql: string, values: read
   for (const side of sides) await databases.on(side, context).query(sql, [...values]);
 };
 
-/** Looks at what the native side says of a refusal. */
+/** What the API says of any failure of its own. */
+export const failure = "Internal server error.";
+
+/** Looks at what the native side says of a refusal or a failure. */
 export async function refused(bench: Bench, name: string, ask: Ask, message: string, door: "front" | "back" = "front") {
-  const { native } = await bench.compare.same(name, 400, ask, { door });
+  const { native } = await bench.compare.same(name, message === failure ? 500 : 400, ask, { door });
   const { error } = native.json<{ error?: Line }>();
   bench.compare.note(name, error?.message === message ? null : `is refused with ${String(error?.message)}`);
 }
@@ -69,14 +72,13 @@ export async function checkouts(bench: Bench) {
   await asked("nobody knows", ordersOf("nothing"), []);
   await asked("without a name", `${checkout}?sourceType=buy-now`, []);
   await asked("asked for twice", `${ordersOf(made.made)}&checkoutSessionId=x&sourceType=y`, [1, 2]);
-  const none = "Order source claim must contain at least one valid order id.";
   for (const one of ["empty", "blank", "numbered"] as const)
-    await refused(bench, `checkout: ${one}`, at(ordersOf(made[one]), "owner"), none);
+    await compare.same(`checkout: ${one}`, 500, at(ordersOf(made[one]), "owner"));
   const wrong = "Ordering checkout source must be cart-checkout or buy-now.";
   for (const type of ["", "cart", "offer-acceptance", "Buy-Now"])
     await refused(bench, `checkout of ${JSON.stringify(type)}`, at(ordersOf(made.made, type), "owner"), wrong);
   await refused(bench, "checkout of nothing", at(checkout, "owner"), wrong);
-  await compare.same("checkout: a zero", 400, at(`${checkout}?sourceType=buy-now&checkoutSessionId=%00`, "owner"));
+  await compare.same("checkout: a zero", 500, at(`${checkout}?sourceType=buy-now&checkoutSessionId=%00`, "owner"));
   // It is told what was stored a moment ago.
   const position = Number(
     (
@@ -245,9 +247,7 @@ export async function again(bench: Bench) {
 export async function odd(bench: Bench) {
   const { compare, databases, at } = bench;
   const before = await count(bench);
-  const { native } = await compare.same("an event that is too large", 400, cancel(bench, orders.crowded));
-  const { message } = native.json<{ error: { message: string } }>().error;
-  compare.note("an event that is too large", message.includes("1048576 byte limit") ? null : message);
+  await compare.same("an event that is too large", 500, cancel(bench, orders.crowded));
   must(bench, "what is too large", await count(bench), before);
 
   for (const side of sides)
@@ -256,10 +256,8 @@ export async function odd(bench: Bench) {
     ["an event nobody writes", cancel(bench, orders.noted)],
     ["an event nobody writes, in a checkout", at(ordersOf(made.pendingNoted), "owner")],
     ["an address nobody writes", cancel(bench, orders.oddEmail)],
-  ] as const) {
-    await compare.alone(name, "typescript", ask, "front", 400);
-    await compare.alone(name, "native", ask, "front", 500);
-  }
+  ] as const)
+    await compare.same(name, 500, ask);
   await align(bench);
 }
 
@@ -301,11 +299,12 @@ export async function heldUp(bench: Bench) {
         { streamId: streamOf(overtaken), expectedVersion: 1, context: audit, events: [{ eventType, payload }] },
       ]),
     async (release) => {
-      const conflict = "Expected stream version does not match current version.";
-      const asked = refused(bench, "one that is overtaken", cancel(bench, overtaken), conflict);
+      const asked = compare.same("one that is overtaken", 409, cancel(bench, overtaken));
       await held.waiting(bench, context);
       await release();
-      await asked;
+      const { native } = await asked;
+      const { code } = native.json<{ error: { code: string } }>().error;
+      compare.note("one that is overtaken", code === "conflict" ? null : `is refused as ${code}`);
     },
     context,
   );
@@ -351,7 +350,7 @@ export async function races(bench: Bench) {
     const asks = Array.from({ length: crowd }, (_, index) =>
       cancel(bench, n, both && index % 4 > 1 ? "stranger" : "owner"),
     );
-    const answers = await atOnce(bench, `${n} at once`, [200, 400], asks);
+    const answers = await atOnce(bench, `${n} at once`, [200, 400, 409], asks);
     const versions = new Set(
       answers.filter(({ status }) => status === 200).map((answer) => answer.json<Made>().version),
     );

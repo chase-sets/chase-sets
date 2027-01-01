@@ -7,7 +7,7 @@ use super::{
     asked::{Asked, Line},
     claims::{self, Claim, Source},
     holds,
-    plan::{Draft, Plan, Ready},
+    plan::{Draft, NOT_NOW, Plan, Ready},
     preview::{Basis, Sources},
     triage::settled,
 };
@@ -34,7 +34,6 @@ const NO_CHECK: &str = "Authenticity check is no longer available for this order
 pub const STALE: &str =
     "The authenticity check fee changed. Review the updated fee before continuing.";
 pub const TOO_LARGE: &str = "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.";
-const NO_NEGATIVE: &str = "Money subtraction cannot produce a negative amount.";
 
 /// What a confirm says beside what a preview does.
 struct Confirm {
@@ -154,7 +153,9 @@ impl Confirm {
         let units = plan.units();
         let is_limited = |(at, _): &(usize, i64)| supply.listings[*at].is_limited_by_account;
         if self.is_guest && units.iter().any(is_limited) {
-            return Err(Stop::refused(SIGN_IN));
+            let code = "account_sign_in_required";
+            let told = Answer::error(StatusCode::BAD_REQUEST, code, SIGN_IN);
+            return Err(Stop::Answered(told));
         }
         let destination = address::normalize(asked.address.as_ref().unwrap_or(&Value::Null));
         let destination =
@@ -162,7 +163,7 @@ impl Confirm {
         basis.taxed(&plan)?;
         let authenticity = opted_in(basis, &plan)?;
         if plan.drafts.is_empty() {
-            return Err(Stop::refused(super::NO_ORDERS));
+            return Err(Stop::threw(super::NO_ORDERS));
         }
         check(basis, &plan, &ready)?;
         let units = units.into_iter().map(|(at, units)| {
@@ -234,7 +235,7 @@ fn check(basis: &Basis, plan: &Plan, ready: &[Ready<'_>]) -> Result<(), Stop> {
         let net = draft.lines.iter().map(|sold| sold.net(supply));
         let net = Cents::sum(net.collect::<Result<Vec<_>, _>>()?)?;
         if net.plus(economics.overage)? < economics.protection_allowance {
-            return Err(Stop::refused(NO_NEGATIVE));
+            return Err(Stop::refused(NOT_NOW));
         }
     }
     for draft in &plan.drafts {
@@ -292,14 +293,17 @@ impl Making {
         if let Some(orders) = claims::claim(&mut session, &self.claim).await? {
             return Ok(told(&orders, &[], &[]));
         }
-        let made = self.make(&mut session).await;
-        if made.is_err() {
-            // The connection may be what failed, so this takes another. What cannot be given back now is
-            // given back by the next confirm.
-            drop(session);
-            let _ = self.give_up().await;
-        }
-        made
+        let stop = match self.make(&mut session).await {
+            Ok(made) => return Ok(made),
+            Err(stop) => stop,
+        };
+        // The connection may be what failed, so this takes another. What cannot be given back now is
+        // given back by the next confirm.
+        drop(session);
+        Err(match self.give_up().await {
+            Ok(()) => stop,
+            Err(kept) => claims::still_claimed(kept, Some(stop)),
+        })
     }
 
     async fn give_up(&self) -> Result<(), Stop> {
@@ -442,7 +446,7 @@ mod tests {
 
     fn refused(confirm: &Confirm, asked: &Value, listings: &[Value]) -> String {
         match worked(confirm, asked, listings) {
-            Err(Stop::Refused(says)) => says,
+            Err(Stop::Refused(says) | Stop::Threw(says)) => says,
             Err(stop) => panic!("{stop:?}"),
             Ok(_) => panic!("orders"),
         }
@@ -509,10 +513,8 @@ mod tests {
         let open = json!({ "productId": "p", "quantity": 1 });
         let gone = line("lst_9", "p", 1);
         let no_orders = "Order source claim must contain at least one valid order id.";
-        assert_eq!(
-            refused(&FRESH, &of(json!([gone, open])), &[json!({})]),
-            no_orders
-        );
+        let failed = worked(&FRESH, &of(json!([gone, open])), &[json!({})]).err();
+        assert_eq!(failed, Some(Stop::threw(no_orders)));
         assert_eq!(
             says(json!({ "seller_account_id": "acc_b" })),
             "Buyer and seller accounts must be different for an order."
@@ -520,7 +522,9 @@ mod tests {
         let taken = json!({
             "price_amount": "200.00", "marketplace_sales_fee_unit_amount": "200.00",
         });
-        assert_eq!(says(taken), NO_NEGATIVE);
+        assert_eq!(says(taken), NOT_NOW);
+        // As if it were not there.
+        assert_eq!(says(json!({ "ship_from_address": {} })), NOTHING);
         let twice = json!([
             { "dimensionId": "d", "optionId": "1" },
             { "dimensionId": " d ", "optionId": "2" },
@@ -544,7 +548,12 @@ mod tests {
             ..FRESH
         };
         let limited = json!({ "max_units_per_day": 3 });
-        assert_eq!(refused(&guest, &one(), &[limited]), SIGN_IN);
+        let Err(Stop::Answered(told)) = worked(&guest, &one(), &[limited]) else {
+            panic!("a guest with a limited listing");
+        };
+        assert_eq!(told.status, StatusCode::BAD_REQUEST);
+        assert_eq!(told.body["error"]["code"], "account_sign_in_required");
+        assert_eq!(told.body["error"]["message"], SIGN_IN);
         let per_order = json!({ "max_units_per_order": 3 });
         assert!(worked(&guest, &one(), &[per_order]).is_ok());
     }
