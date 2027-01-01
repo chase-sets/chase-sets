@@ -18,6 +18,7 @@ use crate::{
     passkey_removal, passkey_sign_in, passkeys,
     password_change::{self, Asker, PasswordChange},
     passwords::{self, SignIn},
+    persona::{self, Personas},
     phone_codes::PhoneCodes,
     providers::{self, Providers},
     reached::With,
@@ -152,6 +153,20 @@ const fn open(path: &'static str, waits: Waits) -> Rule {
     }
 }
 
+/// For whoever brings a secret that is no sign-in. Nobody is looked up by it.
+const fn asked(path: &'static str) -> Rule {
+    Rule {
+        method: Method::POST,
+        path,
+        access: Access::Open,
+        refusals: Refusals {
+            signed_out: None,
+            forbidden: None,
+        },
+        waits: Waits::None,
+    }
+}
+
 /// For a browser on its way to another company or back from it. Whoever is somebody may link a login to themselves.
 const fn company(path: &'static str) -> Rule {
     Rule {
@@ -242,6 +257,7 @@ pub const SETTINGS: &[Setting] = &[
     optional(registering::OLDER_KEYS),
     optional(registering::PROFILE),
     optional(registering::OPENED),
+    optional(persona::VERIFIER),
     optional("CHASE_SETS_RATE_LIMITS_DISABLED"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IDENTIFIER_FAILURES_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IDENTIFIER_FAILURES_WINDOW_MS"),
@@ -312,6 +328,12 @@ pub const SETTINGS: &[Setting] = &[
     optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_IP_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_IP_WINDOW_MS"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_IP_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_STAGING_PERSONA_SIGN_IN_ALIAS_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_STAGING_PERSONA_SIGN_IN_ALIAS_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_STAGING_PERSONA_SIGN_IN_ALIAS_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_STAGING_PERSONA_SIGN_IN_IP_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_STAGING_PERSONA_SIGN_IN_IP_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_STAGING_PERSONA_SIGN_IN_IP_DISABLED"),
 ];
 
 const fn projection(name: &'static str, subscriptions: &'static [Subscription]) -> Projection {
@@ -418,6 +440,7 @@ pub static CONTEXT: Context = Context {
             proof(ACCEPT),
             proof(ACCEPTED),
             proof(START),
+            asked(persona::PERSONA),
             guest(CONTACT, Method::GET, Waits::All),
             guest(CONTACT, Method::POST, Waits::None),
             guest(CLAIM, Method::POST, Waits::None),
@@ -466,6 +489,8 @@ struct Routes {
     guests: Guests,
     social: Social,
     sites: Sites,
+    /// Staging's alone.
+    personas: Option<Personas>,
 }
 
 impl Routes {
@@ -492,6 +517,7 @@ impl Routes {
             guests: Guests::new(hosted),
             social: Social::new(hosted),
             sites: Sites::of(hosted),
+            personas: Personas::of(hosted),
         }
     }
 }
@@ -532,6 +558,12 @@ impl Routes {
                 return told.map(unkept);
             }
             SIGN_OUT => return self.sign_out(call, acting).await,
+            persona::PERSONA => {
+                let Some(personas) = &self.personas else {
+                    return Ok(persona::missing());
+                };
+                return personas.sign_in(&self.db, &self.actors, call).await;
+            }
             COMPANY_STAFF | COMPANY_PILOT | COMPANY | COMPANY_BACK => {
                 return answered(self.with_company(rule.path, call, acting).await);
             }
@@ -1156,7 +1188,8 @@ mod tests {
             // Which providers there are is no secret and in no table, and an owner is no guest.
             // A question after a try that names none is told that nobody knows.
             // Nor does a company that is not set up need the database.
-            let is_told = [PROVIDERS, EXIT, ACCEPTED].contains(&rule.path)
+            // Only staging has the drill's sign-in.
+            let is_told = [PROVIDERS, EXIT, ACCEPTED, persona::PERSONA].contains(&rule.path)
                 || [COMPANY_STAFF, COMPANY_PILOT, COMPANY, COMPANY_BACK].contains(&rule.path);
             // Nothing says that these come from a page of ours, or from one of our own servers.
             let ways = [PASSWORD, CONFIRM, REMOVE];
