@@ -38,6 +38,7 @@ pub const OFFERED: &[&Tools] = &[
     &chase_sets_platform_control_api::agents::TOOLS,
     &chase_sets_platform_operations_api::agents::TOOLS,
     &chase_sets_pricing_api::agents::TOOLS,
+    &chase_sets_seller_desk_api::agents::TOOLS,
 ];
 
 /// What is said of arguments that do not fit, before each thing that does not.
@@ -205,13 +206,14 @@ impl Calls {
     }
 
     /// `callTool`, for what [`Offer`] lets in. An error is a call that found no room or no connection here and
-    /// has left nothing. None of that is kept: another host may still answer it.
+    /// has left nothing, and None one that only the TypeScript API can answer. Neither is kept: another host
+    /// may still answer it.
     pub async fn call(
         &self,
         offer: &Offer,
         params: &Value,
         calling: Calling<'_>,
-    ) -> Result<Told, Failed> {
+    ) -> Result<Option<Told>, Failed> {
         let arguments = params.get("arguments");
         let who = Who::of(calling.asker);
         let keep = |outcome, reason, limit| {
@@ -231,18 +233,18 @@ impl Calls {
             Ok(caller) => caller,
             Err((told, reason)) => {
                 keep(Outcome::Denied, Some(reason), None);
-                return Ok(told);
+                return Ok(Some(told));
             }
         };
         if let Some(refusal) = schema::refusal(&offer.schema, arguments) {
             keep(Outcome::Denied, Some(INVALID.into()), None);
-            return Ok(Told::refusal(&refusal));
+            return Ok(Some(Told::refusal(&refusal)));
         }
         let given = arguments.and_then(Value::as_object);
         let text = |name: &str| given.and_then(|given| given.get(name)?.as_str());
         if offer.has_key && !text(KEY).is_some_and(is_key) {
             keep(Outcome::Denied, Some(NO_KEY.into()), None);
-            return Ok(Told::refusal(NO_KEY));
+            return Ok(Some(Told::refusal(NO_KEY)));
         }
         let unconfirmed = || {
             let asked = offer.confirmation.as_ref();
@@ -258,11 +260,11 @@ impl Calls {
         );
         if let Some((told, reason)) = refused {
             keep(Outcome::Denied, Some(reason), None);
-            return Ok(told);
+            return Ok(Some(told));
         }
         if offer.has_key && self.grants.refuse(calling.asker, &offer.name) {
             keep(Outcome::Denied, Some(TOO_OFTEN.into()), Some(Kind::Write));
-            return Ok(Told::refusal(TOO_OFTEN));
+            return Ok(Some(Told::refusal(TOO_OFTEN)));
         }
         let principal = Principal {
             account: calling.asker.map(|asker| asker.caller.account_id.as_str()),
@@ -274,21 +276,21 @@ impl Calls {
             Ok(taken) => taken,
             Err(why) => {
                 keep(Outcome::Denied, Some(why.into()), Some(offer.kind));
-                return Ok(Told::refusal(why));
+                return Ok(Some(Told::refusal(why)));
             }
         };
         let arguments = given.cloned().unwrap_or_default();
         let ran = self.run(offer, arguments, caller, calling).await;
         let not_made = offer.has_key.then_some(NOT_MADE);
         let ended = ended(ran, called, Told::refusal, not_made).await;
-        if let Ok(Ended {
+        if let Ok(Some(Ended {
             outcome, reason, ..
-        }) = &ended
+        })) = &ended
         {
             keep(*outcome, reason.clone(), None);
         }
         taken.give_back().await;
-        ended.map(|ended| ended.told)
+        ended.map(|ended| ended.map(|ended| ended.told))
     }
 
     /// `readResource`, as `call` is `callTool`. `named` is what the address names. None is counted.
@@ -298,7 +300,7 @@ impl Calls {
         uri: &str,
         named: Map<String, Value>,
         calling: Calling<'_>,
-    ) -> Result<Told, Failed> {
+    ) -> Result<Option<Told>, Failed> {
         let who = Who::of(calling.asker);
         let content = |mime: &str, text: String| {
             let mut content = Map::new();
@@ -312,7 +314,7 @@ impl Calls {
         }) = &offer.widget
         {
             let words = format!("{title} resource not found.");
-            return Ok(Told::error(-32002, &words));
+            return Ok(Some(Told::error(-32002, &words)));
         }
         let keep = |outcome, reason| {
             self.audit.keep(Record {
@@ -342,7 +344,7 @@ impl Calls {
             Ok(caller) => caller,
             Err((told, reason)) => {
                 keep(Outcome::Denied, Some(reason));
-                return Ok(told);
+                return Ok(Some(told));
             }
         };
         let ended = match &offer.widget {
@@ -379,8 +381,10 @@ impl Calls {
                 ended(ran, contents, failure, None).await
             }
         }?;
-        keep(ended.outcome, ended.reason);
-        Ok(ended.told)
+        Ok(ended.map(|ended| {
+            keep(ended.outcome, ended.reason);
+            ended.told
+        }))
     }
 
     async fn run(
@@ -478,14 +482,15 @@ fn failure(words: &str) -> Told {
 }
 
 /// What became of a call that ran: something to tell and to keep, whatever it was. Only one that found no
-/// room or no connection, and has left nothing, has neither. So what is kept once is never asked of another
-/// host as well. `not_made` is what is kept of a change instead of the reason its caller is told.
+/// room or no connection, and has left nothing, has neither, nor has one that is None, for the TypeScript API
+/// to answer. So what is kept once is never asked of another host as well. `not_made` is what is kept of a
+/// change instead of the reason its caller is told.
 async fn ended(
     ran: Result<Value, Stopped>,
     tells: impl FnOnce(&Value) -> String,
     refuses: impl FnOnce(&str) -> Told,
     not_made: Option<&str>,
-) -> Result<Ended, Failed> {
+) -> Result<Option<Ended>, Failed> {
     let (told, has_room) = match ran {
         Ok(value) => {
             let told = tells(&value);
@@ -499,7 +504,10 @@ async fn ended(
     if (!has_room || room::ran_short()) && room::left_nothing() {
         return Err(Failed("a tool found no room or no connection".into()));
     }
-    Ok(match told {
+    if matches!(told, Err(Stopped::Relayed)) && not_made.is_none() && room::left_nothing() {
+        return Ok(None);
+    }
+    Ok(Some(match told {
         Ok(told) => Ended {
             told: Told::Result(told),
             outcome: Outcome::Allowed,
@@ -508,7 +516,7 @@ async fn ended(
         Err(stopped) => {
             let (words, reason) = match stopped {
                 Stopped::Told(words) => (words.clone(), words),
-                Stopped::Failed(_) => (INTERNAL.into(), INTERNAL_REASON.into()),
+                Stopped::Failed(_) | Stopped::Relayed => (INTERNAL.into(), INTERNAL_REASON.into()),
             };
             Ended {
                 told: refuses(&words),
@@ -516,7 +524,7 @@ async fn ended(
                 reason: Some(not_made.map_or(reason, str::to_owned)),
             }
         }
-    })
+    }))
 }
 
 /// `mcpWidgetResourceContent`: the widget with the origins its links and pictures may have.
@@ -540,9 +548,8 @@ mod tests {
     #[tokio::test]
     async fn whatever_a_tool_ends_with_there_is_something_to_tell() {
         let long = json!({ "text": "a \"b\"\n\u{e9}", "none": null });
-        let ran = ended(Ok(long.clone()), called, Told::refusal, None)
-            .await
-            .unwrap();
+        let ran = ended(Ok(long.clone()), called, Told::refusal, None).await;
+        let ran = ran.unwrap().unwrap();
         assert_eq!((ran.outcome, ran.reason), (Outcome::Allowed, None));
         let Told::Result(told) = ran.told else {
             panic!("a call that ran has a result")
@@ -560,16 +567,19 @@ mod tests {
                 "Item not found.",
             ),
             (failed, INTERNAL, INTERNAL_REASON),
+            // Nobody knows here whether it has left nothing.
+            (Stopped::Relayed, INTERNAL, INTERNAL_REASON),
         ] {
             let again = match &stopped {
                 Stopped::Told(words) => Stopped::Told(words.clone()),
                 Stopped::Failed(Failed(why)) => Stopped::Failed(Failed(why.clone())),
+                Stopped::Relayed => Stopped::Relayed,
             };
             for (stopped, not_made, reason) in
                 [(stopped, None, reason), (again, Some(NOT_MADE), NOT_MADE)]
             {
                 let ran = ended(Err(stopped), called, Told::refusal, not_made).await;
-                let ran = ran.unwrap();
+                let ran = ran.unwrap().unwrap();
                 assert_eq!(ran.told, Told::refusal(words));
                 assert_eq!(
                     (ran.outcome, ran.reason.as_deref()),
@@ -612,7 +622,36 @@ mod tests {
             } else {
                 Outcome::Failed
             };
-            assert!(ran.is_err() || ran.is_ok_and(|ran| ran.outcome == expected));
+            assert!(ran.is_err() || ran.is_ok_and(|ran| ran.unwrap().outcome == expected));
+        }
+    }
+
+    /// The TypeScript API is asked only for a read, and only if nothing was sent that may be stored.
+    #[tokio::test]
+    async fn what_only_the_typescript_can_answer_is_left_to_it_unless_something_was_done() {
+        let rooms = room::Room::new(room::SIZES, Duration::from_millis(1));
+        for (has_sent, not_made) in [
+            (false, None),
+            (false, Some(NOT_MADE)),
+            (true, None),
+            (true, Some(NOT_MADE)),
+        ] {
+            let work = async {
+                room::changes_only_databases();
+                if has_sent {
+                    room::sends();
+                }
+                ended(Err(Stopped::Relayed), called, Told::refusal, not_made).await
+            };
+            let (ran, _) = rooms.write(work).await;
+            let reason = ran.unwrap().map(|ran| {
+                assert_eq!(ran.told, Told::refusal(INTERNAL));
+                assert_eq!(ran.outcome, Outcome::Failed);
+                ran.reason.unwrap()
+            });
+            let is_left = !has_sent && not_made.is_none();
+            let expected = (!is_left).then(|| not_made.unwrap_or(INTERNAL_REASON));
+            assert_eq!(reason.as_deref(), expected);
         }
     }
 
@@ -720,7 +759,7 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 11] = [
+        const COMPARED: [&str; 12] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
             include_str!("../../../__tests__/native-parity/agent-channels.ts"),
@@ -731,6 +770,7 @@ mod tests {
             include_str!("../../../__tests__/native-parity/agent-marketplace.ts"),
             include_str!("../../../__tests__/native-parity/agent-ordering.ts"),
             include_str!("../../../__tests__/native-parity/agent-pricing.ts"),
+            include_str!("../../../__tests__/native-parity/agent-seller-attention.ts"),
             include_str!("../../../__tests__/native-parity/agent-support.ts"),
         ];
         /// What only asks, by a route that is sent a body to say what about.
@@ -740,7 +780,10 @@ mod tests {
         ];
         /// What asks for all that it tells of, as its catalog says, and not for the permission of its route's
         /// context, which no agent can be granted.
-        const ASKS_OTHERWISE: [&str; 1] = ["channels.get-sale-earnings"];
+        const ASKS_OTHERWISE: [&str; 2] = [
+            "channels.get-sale-earnings",
+            "marketplace.get-seller-attention-queue",
+        ];
         let nowhere = std::path::Path::new("nowhere");
         let catalog = Catalog::new(nowhere, Some(&|_| true));
         let mut names = Vec::new();

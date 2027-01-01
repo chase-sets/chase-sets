@@ -151,6 +151,9 @@ pub enum Stopped {
     Told(String),
     /// The caller is told that something failed here, and only the log says what.
     Failed(Failed),
+    /// Only the TypeScript API can answer, which is asked instead. This is for tools that change nothing: a change,
+    /// or a call that sent something that may be stored, has failed here.
+    Relayed,
 }
 
 impl Stopped {

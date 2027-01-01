@@ -301,6 +301,7 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `tools/call` of the tools that [Ordering](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#what-agents-read) and [Inventory](../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api/README.md#what-agents-read) read for | What an account bought and sold, its stock, its files and the result of a change, and for operators the postage policies and what came back |
 | `POST /mcp`: `resources/read` of an order, an item in stock and a file | The same of one of them |
 | `POST /mcp`: `tools/call` of the tools that [Fulfillment](../../../bounded-contexts/fulfillment/features/shipments/api/fulfillment-api/README.md#what-agents-read), [Channels](../../../bounded-contexts/channels/features/connections/api/channels-api/README.md#what-agents-read), [Platform Operations](../../../bounded-contexts/platform-operations/support/runtime-support/platform-operations-api/README.md#what-agents-read) and its [reads over all contexts](../../../bounded-contexts/platform-operations/features/projection-operations/api/platform-control-api/README.md#what-agents-read) read for | What an account is sent and sends, how it ships, what its sales earned and its support requests, and for operators what arrives at a facility and what offers bring |
+| `POST /mcp`: `tools/call` of `marketplace.get-seller-attention-queue` | [What waits for a seller](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md#what-agents-read), from every context |
 | `POST /mcp`: `resources/read` of a shipment, a support request and what offers bring | The same of one of them |
 | `POST /mcp`: `resources/read` of an item, of a cart, of an account and of the three widgets | The item, the cart, the account, or the page that shows an answer in a chat |
 
@@ -340,7 +341,9 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    sent on, and one that found no connection is answered 503. A change is sent on only while nothing of it was sent
    to be stored. After that it is told and kept here that it failed, and asking again under its key tells what became
    of it. A host that is told to stop goes on counting and storing
-   until its last request has ended.
+   until its last request has ended. A tool that changes nothing may find that only the TypeScript API can answer
+   (`Stopped::Relayed`): its place is given back, nothing is kept here, and the call is sent on with its body. After
+   something was sent that may be stored, it has failed here instead.
 9. **What stays there.** Every other tool, resource and method; what is not JSON or a batch; an id
    that is a list, an object or a number JavaScript may write another way; and every request of a page, because the
    rules for pages of others are not here: one with an `Origin` header, and a `POST` with `Sec-Fetch-Site`. A
@@ -353,8 +356,8 @@ The other tools and resources and the rules for `Origin` have to be written befo
 `native-agent-identity-parity.test.ts`, `native-agent-marketplace-parity.test.ts`,
 `native-agent-pricing-parity.test.ts`, `native-agent-ordering-parity.test.ts`,
 `native-agent-inventory-parity.test.ts`, `native-agent-fulfillment-parity.test.ts`,
-`native-agent-channels-parity.test.ts`, `native-agent-support-parity.test.ts` and
-`native-agent-economics-parity.test.ts` compare both hosts.
+`native-agent-channels-parity.test.ts`, `native-agent-support-parity.test.ts`,
+`native-agent-economics-parity.test.ts` and `native-agent-seller-attention-parity.test.ts` compare both hosts.
 
 ## What agents that shop read
 
