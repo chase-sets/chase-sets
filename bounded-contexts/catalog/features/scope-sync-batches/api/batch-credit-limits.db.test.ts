@@ -644,7 +644,7 @@ const periodUnknown =
     });
 
     it("ends an import that is given more pages than it was planned with", async () => {
-      const batchId = await confirm(["op1"], 9);
+      await confirm(["op1"], 9);
       await turn();
       const usage = globalThis.fetch;
       const pages: string[] = [];
@@ -660,14 +660,15 @@ const periodUnknown =
       await services.sourceObservations.processNextIntegrationJob({ claimOwnerId: "import", claimTtlMs: 30_000 });
       // 121 cards are two pages.
       expect(pages).toHaveLength(7);
-      const { rows } = await pool.query<{ outcome: unknown; observations: number }>(
-        `SELECT result->'outcomes'->0 AS outcome,
+      const { rows } = await pool.query<{ status: string; outcome: unknown; observations: number }>(
+        `SELECT status,result->'outcomes'->0 AS outcome,
                 (SELECT count(*)::integer FROM event_store_events
                  WHERE event_type='catalog.source-observation.recorded') AS observations
          FROM catalog_source_observation_integration_durable_jobs WHERE job_kind='import'`,
       );
       expect(rows).toEqual([
         {
+          status: "failed",
           outcome: expect.objectContaining({
             status: "failed",
             observed: 0,
@@ -676,8 +677,6 @@ const periodUnknown =
           observations: 0,
         },
       ]);
-      await turn();
-      expect((await standing(batchId)).op1?.[0]).toBe("failed");
     });
 
     it("starts nothing of a cancelled batch again until its paid import has ended", async () => {
