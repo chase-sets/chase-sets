@@ -26,10 +26,16 @@ export const role = "platform_api_native";
 /** The platform's own database, which both sides share. The streams of every host are counted there. */
 const controlName = "platform_control";
 
+/** What a wait reads in the context whose change the caller made. */
+const waits = ["SELECT ON event_store_events", "USAGE ON SEQUENCE event_store_events_global_position_seq"] as const;
+
 export type Databases = Readonly<{
   /** The superuser's address of every context's database. One that is not part of the test does not exist. */
   urls: Readonly<Record<Side, ContextUrls>>;
-  /** The native host's address of each of its side's databases, through the TLS port given. */
+  /**
+   * The native host's address of each of its side's databases, through the TLS port given. As the TypeScript API
+   * does, it has one of every other context's too, which does not exist: a wait asks there and learns nothing.
+   */
   nativeUrls: (port: number, ca: string) => Readonly<Record<string, string>>;
   /** SQL as the superuser, on one side's database of a context. */
   on: (side: Side, context: DatabaseName) => PgTransactionalPool;
@@ -42,7 +48,7 @@ export type Databases = Readonly<{
  * Two copies of the same seeded databases, one for each side.
  *
  * `grants` names what the native host's login may do in each context it reads or writes; anything
- * else it tried would fail the request.
+ * else it tried would fail the request. In a context without an entry it may read what a wait asks for.
  *
  * The platform's own database is one for both sides where it has their streams.
  */
@@ -141,7 +147,7 @@ export async function createDatabases(
   };
   try {
     for (const context of all) {
-      const allowed = grants[context] ?? [];
+      const allowed = grants[context] ?? (context === control ? [] : waits);
       for (const grant of allowed) await on("native", context).query(`GRANT ${grant} TO ${role}`);
     }
     if (hasStreams) {
@@ -169,14 +175,12 @@ export async function createDatabases(
         return url.href;
       };
       return Object.fromEntries([
-        ...contexts
-          .filter((context) => grants[context])
-          .map((context) => [
-            context === control
-              ? "PLATFORM_CONTROL_DATABASE_URL"
-              : `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`,
-            its(urls.native[context]),
-          ]),
+        ...[...contextNames, ...(contexts.includes(control) ? ([control] as const) : [])].map((context) => [
+          context === control
+            ? "PLATFORM_CONTROL_DATABASE_URL"
+            : `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`,
+          its(urls.native[context]),
+        ]),
         ...(hasStreams ? [["PLATFORM_CONTROL_DATABASE_URL", its(controlUrl.href)]] : []),
       ]) as Readonly<Record<string, string>>;
     },
