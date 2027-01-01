@@ -846,6 +846,8 @@ export async function races(bench: Bench) {
   // A checkout that others were ahead of each time is 500, and looks its attempt up.
   const all = async (name: string, asks: readonly Ask[], allowed = [201, 409, 500]) => {
     const answers = await atOnce(bench, name, allowed, asks);
+    const odd = answers.find(({ status, text }) => status === 500 && !text.includes('"code":"internal_error"'));
+    compare.note(name, odd ? `says ${odd.text}` : null);
     return answers.map(({ status, text }, nth) => ({ status, text, isNative: nth % 2 === 0 }));
   };
   const many = (ask: (nth: number) => Ask) => Array.from({ length: crowd }, (_, nth) => ask(nth));
@@ -873,9 +875,12 @@ export async function races(bench: Bench) {
   const won = await all(few, await each(n));
   const kept = won.filter(({ status }) => status === 201).length;
   must(bench, few, (await holds()) - 1, kept);
-  // The TypeScript API turns a buyer away when others were first three times.
-  const turned = won.filter(({ status, isNative }) => status === 409 && isNative).length;
-  compare.note(few, kept === 7 || (kept < 7 && turned === 0) ? null : `${kept} have one, ${turned} were turned away`);
+  // The TypeScript API gives up on a buyer when others were first three times. The native host keeps what there is.
+  const lost = won.filter(({ status, isNative }) => status !== 201 && isNative).length;
+  compare.note(
+    few,
+    kept === 7 || (kept < 7 && lost === 0) ? null : `${kept} have one, ${lost} have none of the native host`,
+  );
 
   await bench.sync();
   const go = "one hold that many let go";
