@@ -185,6 +185,25 @@ pub(crate) trait Store {
     ) -> Result<Advance, Failure>;
 }
 
+/// What the schedule is told of its sources between its own looks.
+#[derive(Default)]
+pub struct Looks {
+    asked: RefCell<BTreeSet<String>>,
+    told: Notify,
+}
+
+impl Looks {
+    /// An event has been stored in `source`, so the schedule reads at once where that ends. One
+    /// that feeds no group is passed over, and what is told while no schedule runs is forgotten.
+    pub fn look_now(&self, source: &str) {
+        let mut asked = self.asked.borrow_mut();
+        if !asked.contains(source) {
+            asked.insert(source.to_owned());
+        }
+        self.told.notify_one();
+    }
+}
+
 /// Schedules the groups until `stop`, then ends once the turn under way has. `gates`: one
 /// for each group.
 pub async fn schedule<H: Host>(
@@ -193,15 +212,27 @@ pub async fn schedule<H: Host>(
     databases: &Databases<'_>,
     host: &H,
     poll: Duration,
+    looks: &Looks,
     stop: impl Future<Output = ()>,
 ) {
-    Schedule::new(groups, gates, databases, host, poll)
-        .run(stop)
-        .await;
+    // Its first look reads every source anyway.
+    looks.asked.take();
+    let schedule = Schedule::new(groups, gates, databases, host, poll);
+    tokio::select! {
+        // The schedule's own end is the only one.
+        biased;
+        () = schedule.run(stop) => {}
+        () = schedule.told(looks) => {}
+    }
 }
 
 /// A look at a context costs one read, so it comes no more often.
 const LOOK_INTERVAL: Duration = Duration::from_secs(1);
+/// The least between two reads of a source's end that it was told to read at once, and how many
+/// times as long as the last read took. Whoever appends waits for such a read, so the longer it
+/// takes the less often it comes, but never less often than without being told.
+const EARLY_INTERVAL: Duration = Duration::from_millis(100);
+const EARLY_REST: u32 = 5;
 /// How long a context is left alone after a read that failed.
 const PAUSE: Duration = Duration::from_secs(5);
 /// How long a fenced read waits for the appends under way: twice as long after each try in
@@ -343,6 +374,8 @@ struct Watched {
     recent: RefCell<Option<Recent>>,
     /// Told when the head, or what came before it, is to be read again.
     moved: Notify,
+    /// An event was stored since the head was last read, as somebody has told.
+    told: Cell<bool>,
     /// Since when its appends have kept every fenced read waiting in vain. Meanwhile the
     /// head it had holds.
     crowded: Cell<Option<Instant>>,
@@ -359,7 +392,8 @@ impl Watched {
     /// The fenced read waits for appends under way, so a quiet source is never asked.
     fn behind(&self) -> bool {
         !self.feeds.is_empty()
-            && (self.headless.borrow().is_some()
+            && (self.told.get()
+                || self.headless.borrow().is_some()
                 || self.crowded.get().is_some()
                 || self.head.get().is_none_or(|head| head < self.taken.get()))
     }
@@ -892,13 +926,23 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
     /// Reads a source's fenced head once its sequence has gone past the last one, beside
     /// the reads of its rows: it can wait as long as an append takes.
     async fn follow(&self, name: &'static str, at: &Watched) {
+        let mut early = Instant::now();
         loop {
             at.moved.notified().await;
+            if at.told.get() {
+                sleep_until(early).await;
+            }
             while at.behind() || at.unscanned() {
+                let began = Instant::now();
                 let read = match at.behind() {
-                    true => self.read_head(name).await,
+                    true => {
+                        at.told.set(false);
+                        self.read_head(name).await
+                    }
                     false => Ok(()),
                 };
+                let rest = (began.elapsed() * EARLY_REST).clamp(EARLY_INTERVAL, LOOK_INTERVAL);
+                early = Instant::now() + rest;
                 if at.unscanned() {
                     self.scan(name, at).await;
                 }
@@ -910,6 +954,19 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                     // Whoever else needs the connection, or the pool's only one, has it.
                     (Ok(()), Some(_)) => sleep(at.patience()).await,
                     (Ok(()), None) => break,
+                }
+            }
+        }
+    }
+
+    /// Has the sources read at once that it is told of. Never ends by itself.
+    async fn told(&self, looks: &Looks) {
+        loop {
+            looks.told.notified().await;
+            for source in looks.asked.take() {
+                if let Some(at) = self.contexts.get(source.as_str()) {
+                    at.told.set(!at.feeds.is_empty());
+                    at.moved.notify_one();
                 }
             }
         }
