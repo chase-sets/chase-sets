@@ -417,7 +417,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    (`Stopped::Provider`), and the log has none of the provider's own words. A tool that changes nothing may find that
    only the TypeScript API can answer (`Stopped::Relayed`): its place is given back, nothing is kept here, and the call
    is sent on with its body. After something was sent that may be stored, it has failed here instead. A change can find
-   the same before its key is used (`Runs::admit`), and is sent on then too.
+   the same before its key is used (`Runs::admit`), and is sent on then too. It has then counted toward the changes that
+   this host allows its grant, and the TypeScript API counts it toward its own.
 10. **What stays there.** Every other tool, resource and method; what is not JSON or a batch; an id
    that is a list, an object or a number JavaScript may write another way; and every request of a page, because the
    rules for pages of others are not here: one with an `Origin` header, and a `POST` with `Sec-Fetch-Site`. A
