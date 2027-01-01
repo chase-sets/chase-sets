@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
@@ -17,7 +18,8 @@ import { module as paymentsModule } from "../index";
 import { paymentsCardDeclineSchemaMigrations } from "../features/payments/api/card-decline-schema";
 import { cardAuthenticationPolicy } from "../features/payments/domain/card-authentication-policy";
 import { buildPaymentsSettlementAccountRiskSourceProjectionHandlers } from "../features/payments/integrations/account-risk-source/account-risk-source-projection";
-import { getPaymentAccountRiskSource } from "../features/payments/read-model/queries";
+import { paymentsPaymentSchemaMigrations } from "../features/payments/read-model/schema";
+import { getPaymentAccountRiskSource, reservePaymentCreation } from "../features/payments/read-model/queries";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (!adminDatabaseUrl && process.env.CI) {
@@ -37,6 +39,34 @@ async function readColumnNames(pool: PgTransactionalPool, tableName: string): Pr
     [tableName],
   );
   return columns.rows.map((row) => row.column_name);
+}
+
+const orderSetIndex = "payments_payment_creation_reservations_order_set_active_idx";
+const orderSetMigrationId = "20261231_payments_creation_reservations_order_set_digest";
+
+async function readOrderSetIndex(pool: PgTransactionalPool): Promise<string | undefined> {
+  const result = await pool.query<{ definition: string }>(
+    "SELECT pg_get_indexdef(to_regclass($1)::oid) AS definition",
+    [orderSetIndex],
+  );
+  return result.rows[0]?.definition;
+}
+
+/** A buyer's checkout of this many orders, as confirm reserves its payment. */
+function creation(paymentNumber: number, orders: number, buyerAccountId = "acc_order_set_buyer") {
+  // As random as real ids: PostgreSQL compresses an index row before it measures it.
+  const orderIds = Array.from(
+    { length: orders },
+    (_, n) => `ord_${createHash("sha256").update(String(n)).digest("hex").slice(0, 26)}`,
+  );
+  return { paymentId: `pay_order_set_${paymentNumber}`, buyerAccountId, orderIds };
+}
+
+/** The table as the release before the digest left it, with `created` as its index. */
+async function restoreEarlierOrderSetIndex(pool: PgTransactionalPool, created: string): Promise<void> {
+  await pool.query(`DROP INDEX ${orderSetIndex}`);
+  await pool.query(created);
+  await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [orderSetMigrationId]);
 }
 
 describeDb("payments schema upgrades", () => {
@@ -265,6 +295,102 @@ describeDb("payments schema upgrades", () => {
     );
     expect(indexes.rows.map((row) => row.indexname)).toContain("payments_refund_pages_remedy_idx");
   });
+
+  it.each([1, 250])("keeps one active payment for the same %i orders", async (orders) => {
+    const pool = pools.payments;
+    await bootstrapContextDatabase(paymentsModule, pool);
+
+    expect(await reservePaymentCreation(pool, creation(1, orders))).toMatchObject({ outcome: "reserved" });
+    expect(await reservePaymentCreation(pool, creation(2, orders))).toMatchObject({
+      outcome: "same-order-set",
+      reservation: { payment_id: "pay_order_set_1" },
+    });
+    expect(await reservePaymentCreation(pool, creation(3, orders + 1))).toMatchObject({ outcome: "reserved" });
+    expect(await reservePaymentCreation(pool, creation(4, orders, "acc_other_buyer"))).toMatchObject({
+      outcome: "reserved",
+    });
+    // The database refuses the second one, not only the statement that steps aside for it.
+    await expect(
+      pool.query(
+        `INSERT INTO payments_payment_creation_reservations
+           (payment_id, buyer_account_id, order_set_key, order_ids, status, created_at, updated_at)
+         SELECT 'pay_order_set_5', buyer_account_id, order_set_key, order_ids, status, now(), now()
+         FROM payments_payment_creation_reservations WHERE payment_id = 'pay_order_set_1'`,
+      ),
+    ).rejects.toMatchObject({ code: "23505", constraint: orderSetIndex });
+  });
+
+  it("moves the index of a payment's orders to their digest and keeps the active payments it covers", async () => {
+    const pool = pools.payments;
+    const earlier = `CREATE UNIQUE INDEX IF NOT EXISTS ${orderSetIndex}
+  ON payments_payment_creation_reservations (buyer_account_id, order_set_key)
+  WHERE status = 'active'`;
+    await bootstrapContextDatabase(paymentsModule, pool);
+    const fresh = await readOrderSetIndex(pool);
+    expect(fresh).toContain("(buyer_account_id, md5(order_set_key))");
+    await restoreEarlierOrderSetIndex(pool, earlier);
+    expect(await readOrderSetIndex(pool)).not.toBe(fresh);
+    await reservePaymentCreation(pool, creation(1, 2));
+    await expect(reservePaymentCreation(pool, creation(2, 250))).rejects.toThrow(/index row (?:size|requires)/);
+
+    await bootstrapContextDatabase(paymentsModule, pool);
+
+    expect(await readOrderSetIndex(pool)).toBe(fresh);
+    expect(await reservePaymentCreation(pool, creation(3, 2))).toMatchObject({ outcome: "same-order-set" });
+    expect(await reservePaymentCreation(pool, creation(4, 250))).toMatchObject({ outcome: "reserved" });
+    // The release before this one asks for the index by its name, so after a rollback it leaves this one alone.
+    await pool.query(earlier);
+    await bootstrapContextDatabase(paymentsModule, pool);
+    expect(await readOrderSetIndex(pool)).toBe(fresh);
+  });
+
+  it("leaves the earlier index of a payment's orders in place when the new one cannot be built", async () => {
+    const pool = pools.payments;
+    await bootstrapContextDatabase(paymentsModule, pool);
+    // Not unique, so that it lets in the two rows that stop the build.
+    await restoreEarlierOrderSetIndex(
+      pool,
+      `CREATE INDEX ${orderSetIndex} ON payments_payment_creation_reservations (buyer_account_id, order_set_key)`,
+    );
+    const earlier = await readOrderSetIndex(pool);
+    await reservePaymentCreation(pool, creation(1, 2));
+    await reservePaymentCreation(pool, creation(2, 2));
+
+    await expect(bootstrapContextDatabase(paymentsModule, pool)).rejects.toThrow();
+
+    expect(await readOrderSetIndex(pool)).toBe(earlier);
+    expect(
+      (
+        await pool.query("SELECT 1 FROM bounded_context_schema_migrations WHERE migration_id = $1", [
+          orderSetMigrationId,
+        ])
+      ).rows,
+    ).toEqual([]);
+  });
+
+  it("stops waiting for a table of payments that is in use and leaves the index alone", async () => {
+    const pool = pools.payments;
+    await bootstrapContextDatabase(paymentsModule, pool);
+    const before = await readOrderSetIndex(pool);
+    const migration = paymentsPaymentSchemaMigrations.find(({ migrationId }) => migrationId === orderSetMigrationId);
+    if (!migration || !("dataStep" in migration)) throw new Error("The migration of the index has no data step.");
+    const busy = await pool.connect();
+    const waiting = await pool.connect();
+    try {
+      await busy.query("BEGIN");
+      await busy.query("LOCK TABLE payments_payment_creation_reservations IN ROW EXCLUSIVE MODE");
+      await waiting.query("BEGIN");
+      // Longer than the step's own limit, which has to be the one that ends the wait.
+      await waiting.query("SET LOCAL statement_timeout = '20s'");
+      await expect(migration.dataStep(waiting)).rejects.toMatchObject({ code: "55P03" });
+    } finally {
+      await waiting.query("ROLLBACK");
+      await busy.query("ROLLBACK");
+      waiting.release();
+      busy.release();
+    }
+    expect(await readOrderSetIndex(pool)).toBe(before);
+  }, 30_000);
 
   it("returns the policy tables to logged storage and gives a kept row the stream version it was projected at", async () => {
     const pool = pools.payments;

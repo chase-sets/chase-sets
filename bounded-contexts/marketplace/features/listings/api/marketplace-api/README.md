@@ -110,7 +110,8 @@ offer becomes takes its place in that of Ordering.
 The host relays every other request under `/api/marketplace`. In `incumbent_tests.rs`, `LEFT_CHANGES` and `LEFT`
 name the context's changes and reads among them:
 
-1. What waits at the seller's desk, which asks other contexts.
+1. What waits at the seller's desk, which asks other contexts and has
+   [a crate and a mount of its own](../../../seller-desk/api/seller-desk-api/README.md).
 2. A new listing that comes as a form, as one with photos does.
 3. What several photos show, named at once.
 4. Photos in a form of more than 64 MiB, or of a length it does not say.
@@ -356,6 +357,36 @@ times in ten minutes, is for the rate limit policy to change.
 
 Each host counts for itself, so an account whose requests are split may send as many to each.
 
+## What agents read
+
+At `/mcp`, `src/agents.rs` answers these tools and addresses with what the read of a route finds. The
+[host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who may call them, and
+answers one only while each route it tells of is native.
+
+| Tool, or address under `chase-sets://marketplace/{accountId}/` | Route under `/api/marketplace`                                      |
+| --------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `marketplace.list-listings`                                     | `/account/listings`                                                 |
+| `marketplace.get-seller-insights`                               | the same, with those of time away, of fee locks and of stock        |
+| `listings/{listingId}`                                          | `/account/listings/{listingId}`                                     |
+| `marketplace.list-offers`                                       | `/account/offers/submitted`, or `/account/offers/matches`           |
+| `offers/{offerId}`                                              | the same for one offer                                              |
+| `marketplace.get-reputation-summary`, `reputation/summaries/{subjectAccountId}` | the public summary of an account                    |
+| `marketplace.list-reviews`                                      | the reviews an account wrote, was given, or is shown with in public |
+| `reviews/{reviewId}`                                            | `/reviews/{reviewId}`                                               |
+| `marketplace.get-unlisted-stock-review`                         | the review of stock that is not on sale, with one page of it        |
+| `marketplace.get-listing-evidence-policy-overview`, `marketplace.get-listing-evidence-policy-selectors` | the operators' reads of the evidence policy |
+
+1. A list of listings is of one `status`, or of every one where none or `all` is asked for. Its `total` counts what is
+   asked for.
+2. The address of a listing tells what is stored of it: neither where it is sold nor whether its evidence is complete.
+3. No offer says whether its buyer is away, not even to that buyer.
+4. Public reviews are told as to a visitor, also those of the caller's own account.
+5. Matches need `listings.view` beside `offers.view`. Without it the address of an offer finds only the caller's own.
+6. A page starts and ends where it was asked to, up to 2^53 - 1. A page of unlisted stock has at most 200 items, and
+   what does not fit is told as the schema says it.
+
+`marketplace.get-seller-attention-queue` is left to the TypeScript API, because its route is.
+
 ## What Checkout asks
 
 The review of a Sell List shows what each offer would pay its seller, and whether the listing has the photos it was
@@ -586,7 +617,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 40. What became of a change is `committed`, with what it changed and its version, `not-observed`, `conflict` for another
     request under the same name, or `ambiguous` where its history cannot be read, a database that fails among it. A
     listing's, an offer's, a policy's or a setting's name that is of another request is told as `not-observed`. A
-    kind, a name, a target or a hash that is none is 400 `invalid_attempt`. A change that is `committed` is told with
+    kind, a name, a target or a hash that is none is 400 `invalid_attempt`. A listing that was asked for at an id of
+    its caller's is found if the question names that id as `listingId`. A change that is `committed` is told with
     the headers of its commit, as its own answer had them. Where the history under the name of an accepted offer
     cannot be read, it is `ambiguous` for whoever asks.
 41. Photos that are added, and one that takes the place of another, are made and kept first and named by the listing
@@ -619,7 +651,8 @@ listings,
 `native-marketplace-offers-parity.test.ts` and `native-marketplace-offer-acceptance-parity.test.ts` for those of offers, `native-marketplace-offer-policies-parity.test.ts`
 for policies and `native-marketplace-offer-payments-parity.test.ts` for how offers are paid, and
 `native-marketplace-evidence-policies-parity.test.ts` for the steps of an evidence policy. They compare what the
-two sides stored, and end hosts while they store. All of them are run like the one for
+two sides stored, and end hosts while they store. `native-agent-marketplace-parity.test.ts` asks for what agents read, and
+compares what is kept of each call. All of them are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.
 

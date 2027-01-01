@@ -13,8 +13,10 @@ pub const PAYLOAD_LIMIT: usize = 64 * 1024;
 pub const LARGE_PAYLOAD_LIMIT: usize = 1024 * 1024;
 /// `LARGE_EVENT_TYPES`.
 const LARGE_EVENTS: &[&str] = &[
+    "checkout.session.started",
     "checkout.session.fulfillment-preview-recorded",
     "checkout.session.reservations-recorded",
+    "checkout.session.orders-created",
     "ordering.order.created",
     "ordering.order.cancelled",
     "fulfillment.shipment.created",
@@ -147,7 +149,10 @@ mod tests {
         let listed: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
         assert_eq!(listed, LARGE_EVENTS);
         assert_eq!(payload_limit("ordering.order.created"), LARGE_PAYLOAD_LIMIT);
-        assert_eq!(payload_limit("checkout.session.started"), PAYLOAD_LIMIT);
+        assert_eq!(
+            payload_limit("ordering.order.reservation-confirmed"),
+            PAYLOAD_LIMIT
+        );
     }
 
     #[test]
