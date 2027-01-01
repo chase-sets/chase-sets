@@ -411,7 +411,8 @@ describe("a batch of checkout reservations", () => {
   it("answers for each line, and goes on after stock somebody else took", async () => {
     const { status, results, tried } = await batch(
       ({ sourceRef }) => {
-        if (sourceRef.lineKey === "line_2") throw new InventoryDomainError("Holds cannot exceed the available quantity.");
+        if (sourceRef.lineKey === "line_2")
+          throw new InventoryDomainError("Holds cannot exceed the available quantity.");
       },
       [line(1), line(2), line(3)],
     );

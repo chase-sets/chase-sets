@@ -13,7 +13,10 @@ import type {
   InventoryCheckoutLineAuthority,
   InventoryCheckoutReservationAuthority,
 } from "./checkout-reservation-authority";
-import { CHECKOUT_RESERVATION_BATCH_BUDGET_MS, type CheckoutReservationBatchResult } from "./checkout-reservation-batch";
+import {
+  CHECKOUT_RESERVATION_BATCH_BUDGET_MS,
+  type CheckoutReservationBatchResult,
+} from "./checkout-reservation-batch";
 import {
   withInventoryMutationAttempt,
   withInventoryMutationTargetAccount,

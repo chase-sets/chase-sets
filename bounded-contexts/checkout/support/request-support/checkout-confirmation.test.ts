@@ -925,9 +925,7 @@ describe("holding many lines at a time", () => {
 
     expect(asked.map((lines) => lines.length)).toEqual([50, 50, 20]);
     expect(asked.flat()).not.toContain("cli_3");
-    expect(result.reservations.map((hold) => hold.lineKey)).toEqual(
-      Array.from({ length: 121 }, (_, n) => `cli_${n}`),
-    );
+    expect(result.reservations.map((hold) => hold.lineKey)).toEqual(Array.from({ length: 121 }, (_, n) => `cli_${n}`));
     expect(result.reservations[3]).toBe(kept);
     expect(result).toMatchObject({ unavailableLines: [] });
     expect(result.failure).toBeUndefined();
@@ -957,7 +955,10 @@ describe("holding many lines at a time", () => {
   });
 
   it("counts a line that was not tried as neither held nor refused when a line before it fails", async () => {
-    const refused = Object.assign(new Error("Refused."), { status: 409, body: { error: { code: "validation_failed" } } });
+    const refused = Object.assign(new Error("Refused."), {
+      status: 409,
+      body: { error: { code: "validation_failed" } },
+    });
     answering(([first]) => [held(first!), { outcome: "refused", error: refused }, { outcome: "not-tried" }]);
 
     const result = await holdRecordedPreview(cart(3));
@@ -1028,7 +1029,11 @@ describe("holding many lines at a time", () => {
     answering(
       (lines) => {
         seen.push([...lines]);
-        return [held(lines[0]!, { holdId: "hld_lapsed", expiresAt: "2000-01-01T00:00:00.000Z" }), held(lines[1]!), { outcome: "not-tried" }];
+        return [
+          held(lines[0]!, { holdId: "hld_lapsed", expiresAt: "2000-01-01T00:00:00.000Z" }),
+          held(lines[1]!),
+          { outcome: "not-tried" },
+        ];
       },
       (lines) => {
         seen.push([...lines]);
