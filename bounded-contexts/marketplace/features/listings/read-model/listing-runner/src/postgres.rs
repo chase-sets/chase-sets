@@ -288,6 +288,9 @@ impl Projection for Measures {
         }
         Ok(())
     }
+    fn leaves(&self, event: &Fact, next: &Fact) -> bool {
+        measures::leaves(event, next)
+    }
 }
 
 struct Listings;
