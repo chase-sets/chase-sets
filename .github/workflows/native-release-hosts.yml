@@ -4,7 +4,7 @@ name: Native Release Hosts
 # variant of each once per set of inputs, and Build Release Image (platform-production.yml) takes the files from
 # here when its own checkout has the same inputs. scripts/native-release-hosts.mjs names the inputs and holds every
 # check. Nothing here restores a cache: any job on main can write the Actions cache, and a release would then run
-# what that job left. native-host-image-cache.yml keeps the caches that pull requests, previews and checks use.
+# what that job left. native-host-image-cache.yml keeps the cache that the image checks use.
 on:
   push:
     branches: ["main"]

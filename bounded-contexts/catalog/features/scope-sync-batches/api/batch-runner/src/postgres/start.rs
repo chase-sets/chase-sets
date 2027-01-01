@@ -60,6 +60,8 @@ const DISPATCHED: &str = "SELECT job_id,
 /// `getCatalogScopeRecord`
 const RECORD: &str = "SELECT lifecycle_status, scope_kind, product_domain
      FROM catalog_scope_records WHERE scope_record_id = $1";
+const HELD_RECORD: &str = "SELECT lifecycle_status, scope_kind, product_domain
+     FROM catalog_scope_records WHERE scope_record_id = $1 FOR SHARE";
 /// `catalogScopesHoldConflictedMergeCandidates`
 const CONFLICTS: &str = "SELECT EXISTS (SELECT FROM catalog_merge_candidates
      WHERE scope_record_id = $1 AND status = 'has-conflicts')";
@@ -194,7 +196,7 @@ pub(super) async fn start(
     if takes_turns && handler.run(TAKE, &[&lease]).await? == 0 {
         return Ok(Started::Later);
     }
-    if asks_the_browser && !is_active(handler, &plan["scope"]).await? {
+    if asks_the_browser && !is_active(handler, &plan["scope"], false).await? {
         handler.run(RELEASE, &[&lease]).await?;
         let words = "Set-name discovery requires an active Catalog scope.";
         return Ok(Started::Refused(words.into()));
@@ -238,12 +240,17 @@ fn asker(context: &Value) -> [&str; 3] {
     })
 }
 
-/// `isActiveExtensionScope`
-async fn is_active(handler: &Handler<'_>, scope: &Value) -> Result<bool, Error> {
+/// `isActiveExtensionScope`. A record that is `held` stays as it is until the transaction ends.
+pub(super) async fn is_active(
+    handler: &Handler<'_>,
+    scope: &Value,
+    held: bool,
+) -> Result<bool, Error> {
     let said = |of: &Value| of.as_str().unwrap_or_default().to_owned();
     let reference = &scope["reference"];
     let record = said(&reference["scopeRecordId"]);
-    let rows = handler.rows(RECORD, &[&record]).await?;
+    let sql = if held { HELD_RECORD } else { RECORD };
+    let rows = handler.rows(sql, &[&record]).await?;
     let Some(row) = rows.first() else {
         return Ok(false);
     };

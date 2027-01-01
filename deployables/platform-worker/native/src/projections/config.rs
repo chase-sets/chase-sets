@@ -308,12 +308,12 @@ fn socket_path(socket: &str) -> bool {
 }
 
 /// The environment variable that carries a context's pooled address.
-fn pooled_variable(context: &str) -> String {
+pub fn pooled_variable(context: &str) -> String {
     let name = context.to_ascii_uppercase().replace('-', "_");
     format!("DISCOVERY_CATEGORY_{name}_POOLED_URL")
 }
 
-fn identifier(s: &str) -> bool {
+pub fn identifier(s: &str) -> bool {
     (1..=63).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
@@ -321,14 +321,14 @@ fn identifier(s: &str) -> bool {
 }
 
 /// A pool's name, which unlike a database's may have hyphens.
-fn pool_name(s: &str) -> bool {
+pub fn pool_name(s: &str) -> bool {
     (1..=63).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
 }
 
 /// A worker's lease owner id, which one word of a fingerprint carries.
-fn owner_name(s: &str) -> bool {
+pub fn owner_name(s: &str) -> bool {
     (1..=255).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_graphic())
 }
 
@@ -429,7 +429,7 @@ pub fn merchant_account(
 /// What the jobs that work with sellers' eBay accounts use, if there are any. The worker says
 /// of both the application and the keyring that it has none, so one that went missing on the
 /// way refuses the host.
-fn ebay_custody(asked: bool, get: impl Fn(&str) -> Option<String>) -> Option<Option<Custody>> {
+pub fn ebay_custody(asked: bool, get: impl Fn(&str) -> Option<String>) -> Option<Option<Custody>> {
     let environment = get(jobs::EBAY_ENVIRONMENT);
     let application = jobs::EBAY.map(&get);
     let keyring = get(jobs::EBAY_KEYRING);
@@ -520,7 +520,7 @@ fn on_or_off(text: &str) -> Option<bool> {
 
 /// Where the job that brings the photos of sellers' eBay listings makes and keeps them, if it is
 /// hosted. While sellers may not ask for that it is given no place.
-fn listing_photos(
+pub fn listing_photos(
     asked: bool,
     get: impl Fn(&str) -> Option<String>,
 ) -> Option<Option<Option<jobs::PhotoStudio>>> {
@@ -544,6 +544,23 @@ fn listing_photos(
         public_url,
     })?;
     Some(Some(Some(studio)))
+}
+
+/// Where the Catalog's pictures are made and kept.
+pub fn studio(
+    names: [&str; 8],
+    endpoint: &str,
+    get: impl Fn(&str) -> Option<String>,
+) -> Option<Studio> {
+    let place = Pictures::read(names, endpoint, get)?;
+    let (maker, library, public_url, bucket) = place.parts();
+    Studio::new(StudioSettings {
+        maker,
+        library,
+        bucket,
+        public_url,
+        stand_in: None,
+    })
 }
 
 /// What the lane that promotes the providers' records goes by, if it is hosted. The worker keeps
@@ -574,15 +591,7 @@ fn catalog_reviews(
         };
         Rollout::read(work, setting).ok()
     };
-    let place = Pictures::read(jobs::PICTURES, jobs::PICTURES_ENDPOINT, &get)?;
-    let (maker, library, public_url, bucket) = place.parts();
-    let studio = Studio::new(StudioSettings {
-        maker,
-        library,
-        bucket,
-        public_url,
-        stand_in: None,
-    })?;
+    let studio = studio(jobs::PICTURES, jobs::PICTURES_ENDPOINT, &get)?;
     Some(Some(catalog_reviews::Settings {
         windows: false,
         promotions: stops(Work::Promotion)?,
