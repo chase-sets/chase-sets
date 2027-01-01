@@ -127,9 +127,12 @@ function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]):
   };
 }
 
-async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+/** A pool for each database a deployment has. Their schemas share one here, and Settlement asks the other two inside a transaction. */
+type Pools = Readonly<Record<"admin" | "payments" | "identity", PgTransactionalPool>>;
+
+async function setup(pools: Pools, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
-  await withPgTransaction(raw, async (db) => {
+  await withPgTransaction(pools.admin, async (db) => {
     expect(
       (
         await db.query(
@@ -149,9 +152,10 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
       await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
     }
   });
-  const [source, native, control, payments, identity, inc, otherControl] = schemas.map((schema) =>
-    schemaPool(raw, schema),
-  ) as [
+  const [source, native, control, payments, identity, inc, otherControl] = schemas.map((schema) => {
+    if (schema === "settlement_fulfillment_source_payments") return schemaPool(pools.payments, schema);
+    return schemaPool(schema === "settlement_fulfillment_source_identity" ? pools.identity : pools.admin, schema);
+  }) as [
     PgTransactionalPool,
     PgTransactionalPool,
     PgTransactionalPool,
@@ -420,12 +424,16 @@ it.skipIf(!config)(
   "keeps shipments and posts label postage natively with the incumbent's rows, appended events, stream heads, wakes, ledger, quarantine, replay and handback",
   async () => {
     if (!config) throw new Error("missing settlement fulfillment source fixture");
-    const pools = createMultiContextTestPools({ admin: config.url.href });
+    const pools = createMultiContextTestPools({
+      admin: config.url.href,
+      payments: config.url.href,
+      identity: config.url.href,
+    });
     const listener = (await pools.admin.connect()) as Awaited<ReturnType<PgTransactionalPool["connect"]>> & {
       on: (event: "notification", listener: (message: { payload?: string }) => void) => void;
     };
     try {
-      const fixture = await setup(pools.admin, config.marker, config.major);
+      const fixture = await setup(pools, config.marker, config.major);
       const { source, native, control, payments, identity, inc, otherControl } = fixture;
 
       // Notifications arrive in commit order, so once a drain's own sentinel

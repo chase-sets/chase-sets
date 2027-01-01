@@ -16,6 +16,8 @@ statement and replay rules to the incumbent's text. The host serves it as the
 The locator finds cleanup candidates. It never authorizes a deletion: the
 cleanup process replays the operation itself before it acts. The native cleanup
 (`api/evidence-cleanup-runner`) does so with this crate's `operation` module.
+An upload decides what it stores with `command`, which appends only what that
+replay accepts.
 
 For each of the eleven attachment operation facts, the incumbent
 `buildSupportEvidenceCleanupLocatorHandlers` reads the operation's complete

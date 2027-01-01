@@ -61,6 +61,13 @@ writes, and leaves the fact to the next pass when another transaction deleted
 an item or gave it another record in between. The incumbent carries every item
 at once instead.
 
+What needs no other answer is sent together and waited for once: an item's templates,
+aliases, names and the first level of the records it names, then each further level of
+those, then its three writes with the fact's patch behind them. A fact that leaves its
+refresh to the next sends its queue entry with its patch. PostgreSQL runs them in the
+order in which they are sent, which is the incumbent's for the writes, and the first that
+fails decides what becomes of the fact.
+
 The group's reset truncates the two page tables and replays every fact, as
 its `truncate-owned-tables` strategy does. Identities and recompute work are
 not owned tables and stay.

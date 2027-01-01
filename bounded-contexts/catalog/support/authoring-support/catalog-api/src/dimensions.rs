@@ -4,6 +4,7 @@
 use crate::{
     Refused, Stop,
     command::{Commands, Event, Record, Status, conflict, read},
+    first_records::{Begun, First},
     must, order, sent,
     table::{Row, Table},
     text,
@@ -12,7 +13,7 @@ use chase_sets_api_mounts::{
     Answer, Body, Failed, Params,
     rows::{self, Bind},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, Stored};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -127,7 +128,7 @@ impl Choice {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Dimension {
+pub(crate) struct Dimension {
     id: String,
     key: String,
     name: Value,
@@ -148,6 +149,32 @@ struct Described {
     description: Value,
     value_kind: Option<ValueKind>,
     option_matching: Option<Matching>,
+}
+
+impl Begun for Dimension {
+    /// `reconcileDimensionOptionMatching`: one from before its events said how a want for an Option is satisfied
+    /// is told once. A choice that its events record is somebody's.
+    fn lacking(&self, first: &First, history: &[Stored]) -> Result<Option<Event>, Refused> {
+        let matching = first.said("optionMatching");
+        let is_told = |event: &Stored| {
+            matches!(event.kind.as_str(), CREATED | REVISED)
+                && event.payload.get("optionMatching").is_some()
+        };
+        if json!(self.option_matching) == *matching
+            || history.iter().any(is_told)
+            || self.value_kind == ValueKind::Unordered
+        {
+            return Ok(None);
+        }
+        let about = About::sent(&json!({
+            "key": self.key,
+            "name": self.name,
+            "description": self.description,
+            "valueKind": self.value_kind,
+            "optionMatching": matching,
+        }))?;
+        Command::Revise(about).decide(Some(self)).map(Some)
+    }
 }
 
 impl Record for Dimension {

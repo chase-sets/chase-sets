@@ -104,9 +104,20 @@ const post = ({ at }: Bench, path: string, whole: Said, change: Said | string, c
 /** A return arrived. */
 export const take = (bench: Bench, of: number | string, change: Said | string = {}) =>
   post(bench, `${base}/${typeof of === "number" ? id("rsh", of) : encodeURIComponent(of)}/complete`, arrival, change);
-/** A parcel arrived that nobody could name. */
+export const custodyOf = (n: number | string) => `custody of ${n}`;
+let nameless = 0;
+/** A parcel arrived that nobody could name. Each has a custody identifier of its own. */
 export const record = (bench: Bench, n: number | null, change: Said | string = {}) =>
-  post(bench, `${base}/unidentified`, n === null ? found : { ...found, unidentifiedPackageId: id("urp", n) }, change);
+  post(
+    bench,
+    `${base}/unidentified`,
+    {
+      ...found,
+      custodyIdentifier: `\u00a0${custodyOf(n ?? `nobody ${++nameless}`)} `,
+      ...(n === null ? {} : { unidentifiedPackageId: id("urp", n) }),
+    },
+    change,
+  );
 /** One picture of a facility. */
 export const pictureOf = (name: string, facilityId: string = facilities.fresh) =>
   `${base}/evidence/${encodeURIComponent(name)}?${new URLSearchParams({ facilityId })}`;

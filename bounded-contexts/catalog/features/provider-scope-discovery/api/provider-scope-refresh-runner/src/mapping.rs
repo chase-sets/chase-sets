@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 const PROPOSED: &str = "catalog.provider-scope-mapping.proposed";
 const POLICY: &str = "provider-scope-mapping-v1";
 /// `SCHEDULED_ACTOR`.
-const ACTOR: &str = "system:scheduled-provider-scope-refresh";
+pub const ACTOR: &str = "system:scheduled-provider-scope-refresh";
 /// What of a proposal only names the observation it was made from.
 const OF_THE_OBSERVATION: [(&str, &str); 3] = [
     ("provenance", "sourceId"),
@@ -161,7 +161,7 @@ impl Mapping {
 
     /// `ProposeProviderScopeMapping`. None where the mapping has been reviewed, which
     /// no refresh undoes, or was proposed in the same words already.
-    pub fn propose(&self, candidate: &Candidate) -> Option<Event> {
+    pub fn propose(&self, candidate: &Candidate, actor: &str) -> Option<Event> {
         match self {
             Self::Reviewed => return None,
             Self::Proposed(proposal) if candidate.stands_in(proposal) => return None,
@@ -179,7 +179,7 @@ impl Mapping {
             "evidence": candidate.evidence,
             "disposition": null,
             "dispositionReason": null,
-            "actor": ACTOR,
+            "actor": actor,
             "policyVersion": POLICY,
         });
         Some((PROPOSED, payload))

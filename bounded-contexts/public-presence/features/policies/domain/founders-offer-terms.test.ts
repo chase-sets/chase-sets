@@ -541,13 +541,13 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
       ],
       [
         "bounded-contexts/commercial-terms/support/runtime-support/seed.ts#seed-schedule-call",
-        /await seedMarketplaceSalesFeeScheduleIfMissing/,
+        /await reconcileCriticalCommercialTermsPolicies/,
       ],
       [
         "bounded-contexts/commercial-terms/support/runtime-support/seed.ts#seed-schedule",
-        /async function seedMarketplaceSalesFeeScheduleIfMissing/,
+        /await services\.policies\.createFirstPolicyDocument\(\s*marketplaceSalesFeeSchedulePolicy,/,
         /value: MARKETPLACE_SALES_FEE_SCHEDULE_LAUNCH_POLICY_VALUE/,
-        /status: "active"/,
+        /effectiveFrom: "2026-07-03T00:00:00.000Z"/,
       ],
       [
         "bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts#schedule-values",
