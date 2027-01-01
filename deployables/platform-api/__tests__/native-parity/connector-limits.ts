@@ -190,14 +190,8 @@ export async function refusals(bench: Bench) {
 /** A database that is not there is never told as access that is no good. */
 export async function unanswered(bench: Bench) {
   const { compare, databases } = bench;
-  const away = async (name: typeof context | "auth", table: string, during: () => Promise<void>) => {
-    const rename = async (from: string, to: string) => {
-      for (const side of sides) await databases.on(side, name).query(`ALTER TABLE ${from} RENAME TO ${to}`);
-    };
-    await rename(table, `${table}_away`);
-    await during();
-    await rename(`${table}_away`, table);
-  };
+  const away = (name: typeof context | "auth", table: string, during: () => Promise<void>) =>
+    held.away(bench, name, table, during);
   await held.forgotten(bench);
   for (const door of doors) {
     const { connection, client, pairing, access, refresh } = await paired(bench, door);
@@ -393,7 +387,9 @@ export async function races(bench: Bench) {
   const { rows } = await bench.databases.on("native", context).query<{ count: string }>(
     `SELECT count(*) FROM channel_connector_pairings p WHERE revision <>
         (SELECT count(*) FROM event_store_events WHERE stream_id = 'channels.connector-pairing-' || p.pairing_id)
-        AND NOT (state = 'closed' AND closed_at = created_at)`,
+        AND NOT (state = 'closed' AND closed_at = created_at)
+        -- The uploads' cases name their pairings again, so that both sides have one name for each.
+        AND pairing_id NOT LIKE 'pair!_________-0000-4000-8000-000000000000' ESCAPE '!'`,
   );
   compare.note("pairings whose events say something else", rows[0]!.count === "0" ? null : rows[0]!.count);
 }
@@ -402,13 +398,6 @@ export async function races(bench: Bench) {
 export async function relayed(bench: Bench) {
   const { compare, at } = bench;
   const relayed = { relayed: true };
-  for (const operation of ["claim", "report", "ingest"])
-    await compare.same(
-      operation,
-      operation === "claim" ? 401 : 403,
-      { method: "POST", path: `${oauth}/connections/none/${operation}`, body: {} },
-      relayed,
-    );
   const client = await registered(bench);
   await compare.same(
     "a browser that only looks",

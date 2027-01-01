@@ -26,6 +26,7 @@ import { lookAtSchemaNatively, skipNativeSchemaLook } from "./native-schema-look
 import { ensurePreviewPostgresDatabases } from "./preview-postgres";
 import { apiContextRegistry } from "./context-registry";
 import { createFakeMoneyMovementGateway, createFakePaymentProcessorGateway } from "./test-support/provider-gateways";
+import { recordWorkerStartRows } from "./worker-start-rows";
 
 // Keep every seed substep budget comfortably inside the deploy-quiesce window (the bootstrap
 // job is killed ~780s in). A 30-minute lock budget could never clear before that kill, so it
@@ -101,6 +102,7 @@ export async function bootstrap(args: readonly string[] = []) {
             },
           }),
         );
+        await runBootstrapPhase("worker-start-rows", () => recordWorkerStartRows(pools, config.runtimeProfile));
 
         const platformAdmin = config.platformAdmin;
         if (platformAdmin) {
