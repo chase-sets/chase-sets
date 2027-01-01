@@ -2056,7 +2056,7 @@ fn the_typescript_is_the_one_this_follows() {
             CANDIDATE_ROUTES,
             "function isRecord(",
             "",
-            0xf931_db2a_7007_a6c2,
+            0xff5d_8630_29d9_ad98,
         ),
         (
             BULK_JOB_ROUTES,
