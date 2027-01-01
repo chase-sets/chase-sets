@@ -304,6 +304,7 @@ export function enumerateListingAttemptCallers(sources) {
 // Every row is a command boundary or a named deterministic authoring exemption. No TypeScript page sends an
 // Offer or a Listing command any more, so a form that does is refused wherever it stands.
 export const marketplaceOfferCallerPartition = new Map([
+  ["infrastructure/platform-runtime/mcp.test.ts::mcp-offer-command", "mcp-attempt-fields"],
   ["deployables/platform-api/__tests__/mcp-sdk-agent-journey.e2e.test.ts::mcp-offer-command", "mcp-attempt-fields"],
   ["deployables/platform-api/__tests__/seller-desk-journey.e2e.test.ts::mcp-offer-command", "mcp-attempt-fields"],
   ["bounded-contexts/checkout/support/request-support/checkout-confirmation.ts::createSubmittedOffer", "attemptId"],
