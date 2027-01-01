@@ -544,7 +544,10 @@ impl Routes {
             account: &caller.account_id,
             books,
         };
-        Requester { seller, books }.request(&asked).await
+        match (Requester { seller, books }).request(&asked).await {
+            Err(Stop::Failed(why)) => Ok(request::unconfirmed(&why, asked.has_key())),
+            told => told,
+        }
     }
 
     /// Where Stripe's money is written down, in the name of `context`.

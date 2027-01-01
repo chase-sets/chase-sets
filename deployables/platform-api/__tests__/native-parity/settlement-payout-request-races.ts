@@ -39,7 +39,7 @@ const requested = "settlement.payout.requested";
 const wallet = walletOf(account);
 
 /** The seller's payouts on one side, the last one first. */
-async function payouts(bench: Bench, side: Side): Promise<readonly string[]> {
+export async function payouts(bench: Bench, side: Side): Promise<readonly string[]> {
   const { rows } = await on(bench, side).query<{ id: string }>(
     `SELECT payload->>'payoutId' AS id FROM event_store_events
       WHERE event_type = '${requested}' AND payload->>'accountId' = $1 ORDER BY global_position DESC`,
@@ -224,7 +224,7 @@ const namesAsked = (bench: Bench) =>
 type Entry = Readonly<{ payout: string | null; entry: string; direction: string; amount: string }>;
 
 /** The native side took and gave nothing twice, and has never paid out more than there was. */
-async function sound(bench: Bench, name: string) {
+export async function sound(bench: Bench, name: string) {
   const { compare } = bench;
   const { rows } = await on(bench, "native").query<Entry>(
     `SELECT payload->>'payoutId' AS payout, payload->>'ledgerEntryId' AS entry, payload->>'direction' AS direction,
@@ -269,13 +269,13 @@ export async function interruptions(bench: Bench) {
   // the same key is told then: nothing was begun, or nobody knows yet, or how it is.
   type Then = "anew" | "unknown" | "requested" | "in-transit";
   const found: readonly (readonly [Death, refused: number, made: number, Then])[] = [
-    [row("the key", "settlement_payout_request_idempotency", "INSERT"), 400, 0, "anew"],
+    [row("the key", "settlement_payout_request_idempotency", "INSERT"), 503, 0, "anew"],
     [deaths(requested)[0], 400, 0, "unknown"],
     [entry("payout"), 400, 0, "unknown"],
     [entry("fee"), 400, 0, "unknown"],
     [deaths(requested)[1], 400, 0, "requested"],
-    [row("the hold", "settlement_work_claims", "INSERT"), 400, 0, "requested"],
-    [row("what is asked", operations, "INSERT"), 400, 0, "requested"],
+    [row("the hold", "settlement_work_claims", "INSERT"), 201, 0, "requested"],
+    [row("what is asked", operations, "INSERT"), 201, 0, "requested"],
     [row("what was made", operations, "UPDATE", "NEW.status = 'succeeded'"), 201, 1, "requested"],
     [deaths("settlement.payout.provider-references-recorded")[0], 201, 1, "requested"],
     [deaths("settlement.payout.provider-references-recorded")[1], 201, 1, "requested"],
@@ -305,8 +305,8 @@ export async function interruptions(bench: Bench) {
     compare.note(name, new Set(before).size === before.length ? null : "asked for one thing twice");
     stripe.answers(then === "anew" ? allWell : []);
     const isUnknown = then === "unknown";
-    const { text, json } = await compare.alone(`${name}, again`, "native", ask, "front", isUnknown ? 400 : 201);
-    if (isUnknown) compare.note(name, text.includes("still being created") ? null : `says ${text}`);
+    const { text, json } = await compare.alone(`${name}, again`, "native", ask, "front", isUnknown ? 503 : 201);
+    if (isUnknown) compare.note(name, text.includes("payout_request_unconfirmed") ? null : `says ${text}`);
     else {
       const { status } = json<{ status: string }>();
       compare.note(name, status === (then === "anew" ? "in-transit" : then) ? null : `is ${status}`);

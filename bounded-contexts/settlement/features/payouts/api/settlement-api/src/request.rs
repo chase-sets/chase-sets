@@ -11,9 +11,7 @@ use crate::{
     preview::{self, Bounds, COOLING, FIELD, Fee},
     readiness::{self, Readiness},
     refused,
-    reported::{
-        Books, Counted, Fall, Own, PAYLOAD_LIMIT, TRIES, Trouble, Write, own, succeeded, undone,
-    },
+    reported::{Books, Counted, Fall, Own, TRIES, Trouble, Write, own, succeeded, undone},
     setup::Seller,
     signals::Signal,
     snapshot::Snapshot,
@@ -46,8 +44,14 @@ const APART: Duration = Duration::from_millis(25);
 /// How long the renewal of a hold may take: what is left of it has to be enough for what Stripe is asked next
 /// (`PROVIDER_REQUESTS_AFTER_RENEWAL_MS`).
 const RENEWAL: Duration = Duration::from_secs(90);
+/// How long a request may take to find out whether its payout was stored, and how long it waits before it looks a
+/// second time, which doubles each time.
+const SETTLING: Duration = Duration::from_secs(5);
+const AGAIN: Duration = Duration::from_millis(100);
 
 const STALE: &str = "Payout setup status must be refreshed before requesting a payout.";
+const UNSTORED: &str =
+    "Your payout wasn't requested, and nothing was taken from your balance. Try again.";
 
 /// `findPayoutRequestIdempotency`
 const KNOWN: &str = "SELECT payout_id, requested_amount::text FROM settlement_payout_request_idempotency \
@@ -99,6 +103,10 @@ impl Asked {
             return Err(refused("Idempotency key is too long."));
         }
         Ok(asked)
+    }
+
+    pub fn has_key(&self) -> bool {
+        self.key.is_some()
     }
 
     /// `settlement.payout.requested`
@@ -190,14 +198,36 @@ fn unready(
 
 impl From<Trouble> for Stop {
     fn from(trouble: Trouble) -> Self {
-        match trouble {
-            Trouble::Overtaken => {
-                refused("Expected stream version does not match current version.")
-            }
-            Trouble::Refused(refused) => Failed(refused.code.into()).into(),
-            Trouble::Other(why) => Failed(why).into(),
-        }
+        Failed(trouble.reason().into()).into()
     }
+}
+
+/// What a seller is told whose payout was not stored after the last try.
+fn unstored(trouble: &Trouble) -> Stop {
+    refused(match trouble {
+        Trouble::Overtaken => "Expected stream version does not match current version.",
+        Trouble::Lost => "Retryable Postgres conflict while appending events.",
+        _ => UNSTORED,
+    })
+}
+
+/// The answer to a request that failed here. It is no refusal: whoever takes it for one asks again under another key,
+/// and may be paid twice.
+pub fn unconfirmed(why: &Failed, has_key: bool) -> Answer {
+    tracing::error!(%why, "A payout request could not be confirmed.");
+    let next = if has_key {
+        "If you send this request again, use the same idempotency key."
+    } else {
+        "Look there before you request another."
+    };
+    let message = format!(
+        "We couldn't confirm your payout request. It may be in your payouts already. {next}"
+    );
+    Answer::error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "payout_request_unconfirmed",
+        &message,
+    )
 }
 
 /// A request that nothing stands in the way of.
@@ -208,30 +238,6 @@ struct Request<'a> {
     amount: i64,
     fees: &'a Value,
     at: &'a str,
-}
-
-/// What the event store says of an event it does not take.
-fn storable(writes: &[Write]) -> Result<(), Stop> {
-    for (_, payload) in writes.iter().flat_map(|write| &write.events) {
-        let text = js::stringify(payload);
-        if text.len() > PAYLOAD_LIMIT {
-            let bytes = text.len();
-            return Err(refused(&format!(
-                "Event payload is {bytes} bytes, which exceeds the {PAYLOAD_LIMIT} byte limit."
-            )));
-        }
-        let texts = payload
-            .as_object()
-            .into_iter()
-            .flat_map(|data| data.values());
-        if texts
-            .filter_map(Value::as_str)
-            .any(|text| text.contains('\0'))
-        {
-            return Err(refused("Failed to append events to Postgres event store."));
-        }
-    }
-    Ok(())
 }
 
 /// A payout that fails before Stripe has made all of it. The wallet is told the same reason.
@@ -349,7 +355,7 @@ impl Requester<'_> {
         let stored = self.store(&request).await?;
         Signal::PayoutRequested.record(Some(account), None);
         let connected = readiness.get("provider_reference").as_str();
-        self.pay(stored, connected.unwrap_or_default()).await
+        Ok(self.pay(&stored, connected.unwrap_or_default()).await)
     }
 
     /// The payout a key asked for before, and how much that was.
@@ -378,9 +384,8 @@ impl Requester<'_> {
             }
             tokio::time::sleep(APART).await;
         }
-        Err(refused(
-            "Payout request is still being created; retry the request shortly.",
-        ))
+        // It may still come.
+        Err(Failed("a payout that has the key is not there".into()).into())
     }
 
     /// The setup, looked at again where nothing but its age is wrong with it, or why it does not do.
@@ -440,36 +445,76 @@ impl Requester<'_> {
         Ok((column(row, 0)?, column(row, 1)?, column(row, 2)?))
     }
 
-    /// Stores the payout, with the month that counts it and what it takes from the wallet. A key is given back while
-    /// nothing can have been stored for it.
+    /// Stores the payout, with the month that counts it and what it takes from the wallet. A key is given back once
+    /// nothing can be stored for it.
     async fn store(&self, request: &Request<'_>) -> Result<Own, Stop> {
         let mut tried = 1;
-        loop {
+        let why = loop {
             let mut db = self.books.db.session().await?;
-            let why = match self.plan(&mut db, request).await {
-                Ok((own, writes)) => {
-                    if writes.is_empty() {
-                        return Ok(own);
-                    }
-                    storable(&writes)?;
-                    match self.books.commit(&mut db, writes).await {
-                        Ok(()) => return Ok(own),
-                        Err(Trouble::Overtaken) if tried < TRIES => {
-                            tried += 1;
-                            continue;
-                        }
-                        Err(Trouble::Overtaken) => Trouble::Overtaken.into(),
-                        Err(why) => return Err(why.into()),
-                    }
-                }
-                Err(why) => why,
+            let (own, writes) = match self.plan(&mut db, request).await {
+                Ok(planned) => planned,
+                Err(why) => break why,
+            };
+            if writes.is_empty() {
+                return Ok(own);
+            }
+            let Err(trouble) = self.books.commit(&mut db, writes).await else {
+                return Ok(own);
             };
             drop(db);
-            if let Some(key) = &request.asked.key {
-                self.free(key, request.id).await?;
+            if !matches!(trouble, Trouble::Overtaken)
+                && let Some(stored) = self.settled(request.id).await?
+            {
+                return Ok(stored);
             }
-            return Err(why);
+            // Nothing is stored, and nothing is left that could store it.
+            let is_worth_it = matches!(trouble, Trouble::Overtaken | Trouble::Lost);
+            if !is_worth_it || tried == TRIES {
+                break unstored(&trouble);
+            }
+            tried += 1;
+        };
+        if let Some(key) = &request.asked.key {
+            self.free(key, request.id).await?;
         }
+        Err(why)
+    }
+
+    /// `settleUnansweredAppend`: what became of a payout that was stored without an answer. It is there, or can never be
+    /// any more, or nobody can say in time, which is a failure.
+    async fn settled(&self, id: &str) -> Result<Option<Own>, Stop> {
+        let looked = tokio::time::timeout(SETTLING, async {
+            let mut apart = AGAIN;
+            for _ in 1..TRIES {
+                if let Ok(settled) = self.look(id).await {
+                    return Ok(settled);
+                }
+                tokio::time::sleep(apart).await;
+                apart *= 2;
+            }
+            self.look(id).await
+        });
+        let Ok(settled) = looked.await else {
+            return Err(Failed("nobody said in time whether a payout is stored".into()).into());
+        };
+        Ok(settled?)
+    }
+
+    /// The payout where it is stored. Otherwise its stream is taken as it is, without an event: that waits for whoever
+    /// still stores something there, and goes well only when nobody did.
+    async fn look(&self, id: &str) -> Result<Option<Own>, Trouble> {
+        let mut db = self.books.db.session().await?;
+        db.begin().await?;
+        let own = own(&mut db, id).await?;
+        if own.is_none() {
+            let nothing = Write {
+                stream: payout_stream(id),
+                version: 0,
+                events: Vec::new(),
+            };
+            self.books.commit(&mut db, vec![nothing]).await?;
+        }
+        Ok(own)
     }
 
     /// `commitPayoutRequest`: the payout and what is stored for it. That is nothing where it was stored before and
@@ -541,36 +586,54 @@ impl Requester<'_> {
         Ok(())
     }
 
-    /// Has Stripe send a payout that is stored and paid for. The payout as it is then.
-    async fn pay(&self, own: Own, connected: &str) -> Result<Snapshot, Stop> {
-        let payout = &own.payout;
-        let attempt = create_id("att");
-        if !self.books.holds(sql::HOLD, &payout.id, &attempt).await? {
-            // A check of the workers has it, and finishes it.
-            return Ok(own.shown);
+    /// Has Stripe send a payout that is stored and paid for. The payout as it is then. Whatever fails from here on is no
+    /// refusal, since the payout is there: a check of the workers finishes it.
+    async fn pay(&self, own: &Own, connected: &str) -> Snapshot {
+        let mut last = own.shown.clone();
+        if let Err(trouble) = self.held(own, connected, &mut last).await {
+            let why = trouble.reason();
+            tracing::error!(payout = %own.payout.id, why, "A requested payout was left to reconciliation.");
         }
-        let sent = self.send(&own, connected, &attempt).await;
+        last
+    }
+
+    async fn held(&self, own: &Own, connected: &str, last: &mut Snapshot) -> Result<(), Trouble> {
+        let (id, attempt) = (&own.payout.id, create_id("att"));
+        if !self.books.holds(sql::HOLD, id, &attempt).await? {
+            // A check of the workers has it, and finishes it.
+            return Ok(());
+        }
+        let sent = self.send(own, connected, &attempt, last).await;
         // A hold that is not ended runs out by itself.
-        let _ = self.books.holds(sql::RELEASE, &payout.id, &attempt).await;
-        Ok(sent?)
+        let _ = self.books.holds(sql::RELEASE, id, &attempt).await;
+        sent
     }
 
     /// Has Stripe send a payout that this request holds, as far as it goes. What is not known to have been made,
-    /// or could not be stored here, is for a check of the workers.
-    async fn send(&self, own: &Own, connected: &str, attempt: &str) -> Result<Snapshot, Trouble> {
+    /// or could not be stored here, is for a check of the workers. `last` is the payout as it is stored so far.
+    async fn send(
+        &self,
+        own: &Own,
+        connected: &str,
+        attempt: &str,
+        last: &mut Snapshot,
+    ) -> Result<(), Trouble> {
         let id = &*own.payout.id;
         // This may have taken so long that a check closed the payout, or sent it.
         let current = self.books.own(id).await?;
         match current.payout.status {
             Status::Requested => {}
-            Status::InTransit | Status::Completed => return Ok(current.shown),
+            Status::InTransit | Status::Completed => {
+                *last = current.shown;
+                return Ok(());
+            }
             Status::Failed => {
                 let at = now();
                 let fall = unsent(&UNSENT, &at, Some(attempt));
-                return self.books.close(&current.payout, &fall).await;
+                *last = self.books.close(&current.payout, &fall).await?;
+                return Ok(());
             }
         }
-        let shown = own.shown.clone();
         let payout = &own.payout;
         let sending = Sending {
             payout_id: id,
@@ -582,52 +645,46 @@ impl Requester<'_> {
 
         let order = Order::new(Kind::Transfer, payout, connected, &[])?;
         if !self.may_ask(&order, attempt).await? {
-            return Ok(shown);
+            return Ok(());
         }
         let made = self.books.stripe.transfer_out(&sending, &order.key).await;
         let transfer = match made {
             Ok(made) => made.reference,
             Err(why) => {
                 let refused = self.not_made(&order, &why).await?;
-                let Some(words) = refused else {
-                    return Ok(shown);
-                };
-                return self
-                    .refused(payout, Cause::TransferRefused, words, attempt)
-                    .await;
+                if let Some(words) = refused {
+                    let cause = Cause::TransferRefused;
+                    *last = self.refused(payout, cause, words, attempt).await?;
+                }
+                return Ok(());
             }
         };
-        let shown = match self.transferred(&order, &transfer).await {
-            Ok(shown) => shown,
-            Err(why) => {
-                self.unrecorded(&order, &why).await?;
-                return Ok(shown);
-            }
-        };
+        match self.transferred(&order, &transfer).await {
+            Ok(shown) => *last = shown,
+            Err(why) => return self.unrecorded(&order, &why).await,
+        }
 
         let order = Order::new(Kind::Payout(transfer.clone()), payout, connected, &[])?;
         if !self.may_ask(&order, attempt).await? {
-            return Ok(shown);
+            return Ok(());
         }
         let made = match self.books.stripe.pay_out(&sending, &order.key).await {
             Ok(made) => made,
             Err(why) => {
                 let refused = self.not_made(&order, &why).await?;
                 Signal::PayoutFailed.record(Some(&payout.account), None);
-                let Some(words) = refused else {
-                    return Ok(shown);
-                };
-                return self
-                    .refused(payout, Cause::PayoutRefused, words, attempt)
-                    .await;
+                if let Some(words) = refused {
+                    let cause = Cause::PayoutRefused;
+                    *last = self.refused(payout, cause, words, attempt).await?;
+                }
+                return Ok(());
             }
         };
-        let mut last = shown;
-        if let Err(why) = self.paid_out(&order, &transfer, &made, &mut last).await {
+        if let Err(why) = self.paid_out(&order, &transfer, &made, last).await {
             self.unrecorded(&order, &why).await?;
             Signal::PayoutFailed.record(Some(&payout.account), None);
         }
-        Ok(last)
+        Ok(())
     }
 
     /// Puts on record what Stripe is asked for, and says whether it may be. It may only while this request has held
@@ -694,7 +751,7 @@ impl Requester<'_> {
         Ok(shown)
     }
 
-    /// Puts on record that Stripe is paying it out. `last` is the payout as it is stored so far.
+    /// Puts on record that Stripe is paying it out.
     async fn paid_out(
         &self,
         order: &Order,
@@ -808,23 +865,27 @@ mod tests {
     }
 
     #[test]
-    fn an_event_nobody_can_store_is_refused_before() {
-        let writes = |note: String| {
-            vec![Write {
-                stream: "settlement.payout-pyo_1".into(),
-                version: 0,
-                events: vec![(REQUESTED, json!({ "note": note }))],
-            }]
-        };
-        let most = PAYLOAD_LIMIT - r#"{"note":""}"#.len();
-        assert!(storable(&writes("n".repeat(most))).is_ok());
-        assert_eq!(
-            message(storable(&writes("n".repeat(most + 1)))),
-            "Event payload is 65537 bytes, which exceeds the 65536 byte limit."
-        );
-        assert_eq!(
-            message(storable(&writes("a\0b".into()))),
-            "Failed to append events to Postgres event store."
-        );
+    fn what_is_not_known_is_no_refusal() {
+        for (has_key, next) in [
+            (
+                true,
+                "If you send this request again, use the same idempotency key.",
+            ),
+            (false, "Look there before you request another."),
+        ] {
+            let told = unconfirmed(&Failed("why".into()), has_key);
+            assert_eq!(told.status, StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(
+                told.body["error"],
+                json!({
+                    "code": "payout_request_unconfirmed",
+                    "message": format!(
+                        "We couldn't confirm your payout request. It may be in your payouts already. {next}"
+                    ),
+                })
+            );
+        }
+        assert!(matches!(Trouble::Lost.into(), Stop::Failed(_)));
+        assert_eq!(message::<()>(Err(unstored(&Trouble::of("why")))), UNSTORED);
     }
 }

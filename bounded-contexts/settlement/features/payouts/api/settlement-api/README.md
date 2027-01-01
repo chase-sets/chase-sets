@@ -262,13 +262,15 @@ Of a payout:
    request changes that.
 3. An `Idempotency-Key` of up to 255 characters stands for one payout of one amount. It is taken just before the
    payout is stored. Whoever sends it again is told of that payout as it is now, and nothing else happens; with
-   another amount it is 400. It is free again when nothing can have been stored for it: the payout is refused,
-   what decides it cannot be read, or others were first each time. When storing it fails in another way, the key is
-   kept, because nobody knows whether it was: until the payout is there, the same key is answered 400 after half a
-   second. Without a key every request is a payout.
+   another amount it is 400. It is free again once nothing can be stored for it: the payout is refused, what
+   decides it cannot be read, or it could not be stored. Otherwise it is kept, and while its payout is not there the
+   same key is answered 503 `payout_request_unconfirmed` after half a second. Without a key every request is a payout.
 4. The month that counts the payout, the payout, and what it takes from the wallet are stored together, at the
    versions that were read, up to five times. Which payout is the first of a month, and what it costs, is decided
-   there.
+   there. When the database does not say whether they were stored, the request looks for the payout for up to five
+   seconds. If it is there, the request goes on with it. If not, it takes the payout's stream without an event, which
+   waits for a write that is still under way; then nothing can store the payout any more, and the request tries again
+   or is 400. If neither can be told in time, it is 503 `payout_request_unconfirmed`.
 5. What is sent and the fee are two entries of the wallet, each under a name made of the payout's. They take only
    what no active hold reserves, and the wallet's own events say how much that is, whatever its pages say. When it
    is not enough for both, the request is 400, nothing is stored, and Stripe is not asked.
@@ -283,9 +285,11 @@ Of a payout:
    Stripe what became of it.
 9. A request goes on when its caller leaves. When the host stops halfway, whatever is on record by then is what the
    workers' check goes on from.
-10. A database that fails before the payout is stored, or while the hold is taken, is 500, where the TypeScript answers
-   400. The record of a request that failed says which kind of failure it was, and has Stripe's own words only when
-   those are its last. No answer and no log has them.
+10. Once the payout is stored it is answered 201, as far as it is known, whatever fails. The log then says that it was
+   left to reconciliation, which is the workers' check. Before that, a database that fails is 503
+   `payout_request_unconfirmed`, because nobody may take it for a refusal and ask under another key. So are rows that
+   nobody can read, where the TypeScript answers 400. The record of a request to Stripe that failed says which kind of
+   failure it was, and has Stripe's own words only when those are its last. No answer and no log has them.
 
 Of a seller's payout account:
 

@@ -360,9 +360,11 @@ export async function sent(bench: Bench) {
     ["a note no database takes", "a\u0000b"],
   ] as const) {
     await has(bench);
-    const ask = pays(bench, { ...ten, note }, "a key that is kept");
-    await does(bench, name, 400, ask, [plenty]);
-    await does(bench, `${name}, again`, 400, ask, []);
+    for (const which of [name, `${name}, again`]) {
+      const { native } = await does(bench, which, 400, pays(bench, { ...ten, note }, "a key"), [plenty]);
+      bench.compare.note(which, native.text.includes("wasn't requested") ? null : `says ${native.text}`);
+      await unstored(bench, which);
+    }
   }
   for (const [name, made] of [
     ["another state", { id: "po_parity_1", status: "in_transit" }],
@@ -417,7 +419,7 @@ export async function repeated(bench: Bench) {
     currency_code: "usd",
     created_at: ago(minute),
   });
-  await does(bench, "a key whose payout is not there", 400, pays(bench, ten, "lost"), []);
+  await does(bench, "a key whose payout is not there", 503, pays(bench, ten, "lost"), []);
   await has(bench);
   const no = refusal(400, "payouts_not_allowed");
   await does(bench, "a key of a payout that fails", 201, pays(bench, ten, "fails"), [plenty, no], "failed");
@@ -462,7 +464,7 @@ export async function uncharged(bench: Bench) {
     stripeOf(bench).answers([plenty]);
     for (const [side, status] of [
       ["typescript", 400],
-      ["native", 500],
+      ["native", 503],
     ] as const)
       await compare.alone(name, side, pays(bench, ten, "a key"), "front", status);
     compare.note(name, stripeOf(bench).difference(1, { twins: compare.twins }));
