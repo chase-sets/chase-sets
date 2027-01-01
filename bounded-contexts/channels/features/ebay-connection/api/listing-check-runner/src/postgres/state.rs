@@ -62,10 +62,12 @@ pub struct Standing {
 }
 
 impl State {
-    /// What a check stands on: another means that something it read has changed. It is
-    /// stored as text, so its members stay in the incumbent's order.
+    /// What a check stands on: another means that something it read has changed. A renewed
+    /// access token is no such change, and a new consent can be one. It is stored as text, so
+    /// its members stay in the incumbent's order.
     pub fn fence(&self, scan: Option<i64>) -> Result<String, Error> {
-        fence(&self.scope, &self.credential, self.connection, scan)
+        let (connection, census) = (self.connection, self.census);
+        fence(&self.scope, &self.credential, connection, census, scan)
     }
 
     /// `fence` of the last check that was committed.
@@ -78,10 +80,11 @@ pub(crate) fn fence(
     scope: &Scope,
     credential: &str,
     connection: i64,
+    census: bool,
     scan: Option<i64>,
 ) -> Result<String, Error> {
     let scan = scan.map(|version| version.to_string());
-    let parts = (scope, credential, connection.to_string(), scan);
+    let parts = (scope, credential, connection.to_string(), census, scan);
     serde_json::to_string(&parts).map_err(|_| Error::State)
 }
 
@@ -153,7 +156,6 @@ pub async fn standing(
         scope: Scope {
             connection_id: connection.into(),
             binding_id: binding.clone(),
-            generation: credential.envelope.generation,
             setup_generation: standing.generation,
             writable: credential.allows("inventoryPublication"),
         },

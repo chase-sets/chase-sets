@@ -14,12 +14,11 @@ use reqwest::{Client, RequestBuilder, StatusCode, header, redirect::Policy};
 use serde_json::Value;
 use std::{
     collections::{HashMap, VecDeque},
-    future::Future,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 use tokio::{
-    sync::{OnceCell, Semaphore},
+    sync::{OnceCell, OwnedSemaphorePermit, Semaphore, watch},
     time::timeout,
 };
 use zeroize::Zeroizing;
@@ -88,49 +87,17 @@ enum Fault {
     Unavailable,
 }
 
-/// What several notices wait for together, by its name. All of them are told the same.
-struct Flights<T>(Mutex<HashMap<String, Flight<T>>>);
-type Flight<T> = Arc<OnceCell<Result<T, Fault>>>;
-
-impl<T: Clone> Flights<T> {
-    fn new() -> Self {
-        Self(Mutex::default())
-    }
-
-    async fn join(
-        &self,
-        name: &str,
-        ask: impl Future<Output = Result<T, Fault>>,
-    ) -> Result<T, Fault> {
-        let flight = locked(&self.0).entry(name.to_owned()).or_default().clone();
-        let waiting = Waiting {
-            flights: self,
-            name,
-            flight,
-        };
-        waiting.flight.get_or_init(|| ask).await.clone()
-    }
-}
-
-/// One that waits. The last to leave, or whoever is told, takes the name away, also where a request was given up.
-struct Waiting<'a, T> {
-    flights: &'a Flights<T>,
-    name: &'a str,
-    flight: Flight<T>,
-}
-
-impl<T> Drop for Waiting<'_, T> {
-    fn drop(&mut self) {
-        let mut flights = locked(&self.flights.0);
-        let is_own = flights
-            .get(self.name)
-            .is_some_and(|now| Arc::ptr_eq(now, &self.flight));
-        // The map has one and this has one.
-        if is_own && (self.flight.initialized() || Arc::strong_count(&self.flight) <= 2) {
-            flights.remove(self.name);
+impl Fault {
+    fn outcome(self) -> Outcome {
+        match self {
+            Self::Refused => Outcome::Refused,
+            Self::Unavailable => Outcome::Unavailable,
         }
     }
 }
+
+/// What came of asking for a key, for everybody who waits for it. None while eBay is asked.
+type Told = Option<(Option<Authority>, Asked)>;
 
 struct Key {
     id: String,
@@ -143,12 +110,14 @@ type Token = Arc<Zeroizing<String>>;
 pub struct Keys {
     client: Client,
     application: Application,
-    places: Semaphore,
+    places: Arc<Semaphore>,
     token: Mutex<Option<(Token, Instant)>>,
-    tokens: Flights<Token>,
+    /// The one request for a token there is at a time. All that wait for it are told the same.
+    minting: Mutex<Arc<OnceCell<Result<Token, Fault>>>>,
     /// The newest last.
     keys: Mutex<VecDeque<Key>>,
-    flights: Flights<Authority>,
+    /// The keys eBay is being asked for, by their names.
+    asking: Mutex<HashMap<String, watch::Receiver<Told>>>,
 }
 
 fn locked<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -167,32 +136,65 @@ impl Keys {
         Self {
             client: client.expect("an HTTPS client with the roots it is built with"),
             application,
-            places: Semaphore::new(PLACES),
+            places: Arc::new(Semaphore::new(PLACES)),
             token: Mutex::default(),
-            tokens: Flights::new(),
+            minting: Mutex::default(),
             keys: Mutex::default(),
-            flights: Flights::new(),
+            asking: Mutex::default(),
         }
     }
 
     /// The key eBay knows by this name. None where eBay did not give it, which is not kept.
-    pub async fn of(&self, id: &str, asked: &mut Asked) -> Option<Authority> {
+    ///
+    /// What has begun goes on without the one who asked, so that its answer is kept for the next.
+    pub async fn of(self: &Arc<Self>, id: &str, asked: &mut Asked) -> Option<Authority> {
         if let Some(known) = self.known(id) {
             return Some(known);
         }
-        let told = self.flights.join(id, self.fetched(id, asked)).await;
-        match told {
-            Ok(authority) => return Some(authority),
-            Err(Fault::Unavailable) => {}
-            Err(Fault::Refused) if asked.key == Outcome::Unavailable => {
-                asked.key = Outcome::Refused
-            }
-            Err(Fault::Refused) if asked.token == Outcome::Unavailable => {
-                asked.token = Outcome::Refused;
-            }
-            Err(Fault::Refused) => {}
+        let running = locked(&self.asking).get(id).cloned();
+        if let Some(running) = running {
+            return told(running).await?.0;
         }
-        None
+        let place = timeout(WAIT, self.places.clone().acquire_owned()).await;
+        let (running, is_own) = self.begun(id, place.ok().and_then(Result::ok))?;
+        let (authority, by_it) = told(running).await?;
+        if is_own {
+            *asked = by_it;
+        }
+        authority
+    }
+
+    /// The request for this key, and whether it began only now. None without a place for it.
+    fn begun(
+        self: &Arc<Self>,
+        id: &str,
+        place: Option<OwnedSemaphorePermit>,
+    ) -> Option<(watch::Receiver<Told>, bool)> {
+        let mut asking = locked(&self.asking);
+        // Another may have got it, or begun, while this one waited.
+        if let Some(known) = self.known(id) {
+            return Some((
+                watch::channel(Some((Some(known), Asked::default()))).1,
+                false,
+            ));
+        }
+        if let Some(running) = asking.get(id) {
+            return Some((running.clone(), false));
+        }
+        let place = place?;
+        let (tell, running) = watch::channel(None);
+        asking.insert(id.to_owned(), running.clone());
+        let begun = Begun {
+            keys: self.clone(),
+            id: id.to_owned(),
+        };
+        tokio::spawn(async move {
+            let mut asked = Asked::default();
+            let authority = begun.keys.fetched(&begun.id, &mut asked).await;
+            drop((begun, place));
+            tell.send_replace(Some((authority, asked)));
+        });
+        Some((running, true))
     }
 
     fn known(&self, id: &str) -> Option<Authority> {
@@ -215,62 +217,88 @@ impl Keys {
         });
     }
 
-    async fn fetched(&self, id: &str, asked: &mut Asked) -> Result<Authority, Fault> {
-        // Another notice may have got it just now.
-        if let Some(known) = self.known(id) {
-            return Ok(known);
-        }
-        let place = timeout(WAIT, self.places.acquire()).await;
-        let _place = place.ok().and_then(Result::ok).ok_or(Fault::Unavailable)?;
+    async fn fetched(&self, id: &str, asked: &mut Asked) -> Option<Authority> {
         let token = self.token(&mut asked.token).await?;
-        asked.key = Outcome::Unavailable;
         let address = format!(
             "{}{KEYS}{}",
             self.application.base,
             encode_uri_component(id)
         );
-        let answer = ask(self.client.get(address).bearer_auth(token.as_str())).await?;
-        let authority = read(&answer).ok_or(Fault::Unavailable)?;
-        asked.key = Outcome::Succeeded;
+        let answer = ask(self.client.get(address).bearer_auth(token.as_str())).await;
+        let authority = answer.and_then(|answer| read(&answer).ok_or(Fault::Unavailable));
+        asked.key = authority
+            .as_ref()
+            .map_or_else(|fault| fault.outcome(), |_| Outcome::Succeeded);
+        let authority = authority.ok()?;
         self.keep(id, authority.clone());
-        Ok(authority)
+        Some(authority)
     }
 
-    async fn token(&self, asked: &mut Outcome) -> Result<Token, Fault> {
-        let kept = || {
-            let token = locked(&self.token);
-            let fresh = token.as_ref().filter(|(_, until)| *until > Instant::now());
-            fresh.map(|(token, _)| token.clone())
-        };
-        if let Some(token) = kept() {
-            return Ok(token);
+    async fn token(&self, asked: &mut Outcome) -> Option<Token> {
+        if let Some(token) = self.kept() {
+            return Some(token);
         }
-        let minted = async {
-            if let Some(token) = kept() {
+        let minting = locked(&self.minting).clone();
+        let mint = async {
+            if let Some(token) = self.kept() {
                 return Ok(token);
             }
-            *asked = Outcome::Unavailable;
-            let Application { id, secret, base } = &self.application;
-            let pair = Zeroizing::new(format!("{id}:{}", secret.as_str()));
-            let request = self
-                .client
-                .post(format!("{base}{TOKENS}"))
-                .header(
-                    header::AUTHORIZATION,
-                    format!("Basic {}", STANDARD.encode(pair.as_bytes())),
-                )
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(WANTED);
-            let answer = ask(request).await?;
-            let (token, lasts) = token_of(&answer).ok_or(Fault::Unavailable)?;
-            let token = Arc::new(token);
-            let until = Instant::now() + Duration::from_secs(lasts.saturating_sub(MARGIN));
-            *locked(&self.token) = Some((token.clone(), until));
-            *asked = Outcome::Succeeded;
-            Ok(token)
+            let minted = self.minted().await;
+            *asked = minted
+                .as_ref()
+                .map_or_else(|fault| fault.outcome(), |_| Outcome::Succeeded);
+            minted
         };
-        self.tokens.join("", minted).await
+        let minted = minting.get_or_init(|| mint).await.clone();
+        // Whoever comes now asks anew.
+        let mut now = locked(&self.minting);
+        if Arc::ptr_eq(&now, &minting) {
+            *now = Arc::default();
+        }
+        minted.ok()
     }
+
+    fn kept(&self) -> Option<Token> {
+        let token = locked(&self.token);
+        let fresh = token.as_ref().filter(|(_, until)| *until > Instant::now());
+        fresh.map(|(token, _)| token.clone())
+    }
+
+    async fn minted(&self) -> Result<Token, Fault> {
+        let Application { id, secret, base } = &self.application;
+        let pair = Zeroizing::new(format!("{id}:{}", secret.as_str()));
+        let request = self
+            .client
+            .post(format!("{base}{TOKENS}"))
+            .header(
+                header::AUTHORIZATION,
+                format!("Basic {}", STANDARD.encode(pair.as_bytes())),
+            )
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(WANTED);
+        let answer = ask(request).await?;
+        let (token, lasts) = token_of(&answer).ok_or(Fault::Unavailable)?;
+        let token = Arc::new(token);
+        let until = Instant::now() + Duration::from_secs(lasts.saturating_sub(MARGIN));
+        *locked(&self.token) = Some((token.clone(), until));
+        Ok(token)
+    }
+}
+
+/// A key eBay is asked for. However that ends, the next may ask again.
+struct Begun {
+    keys: Arc<Keys>,
+    id: String,
+}
+
+impl Drop for Begun {
+    fn drop(&mut self) {
+        locked(&self.keys.asking).remove(&self.id);
+    }
+}
+
+async fn told(mut running: watch::Receiver<Told>) -> Told {
+    running.wait_for(Option::is_some).await.ok()?.clone()
 }
 
 /// eBay's answer, which is JSON.
@@ -418,7 +446,7 @@ mod tests {
     }
 
     /// An eBay that counts what it is asked and gives each answer after a moment.
-    async fn ebay(token: u16, key: u16) -> (Keys, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    async fn ebay(token: u16, key: u16) -> (Arc<Keys>, Arc<AtomicUsize>, Arc<AtomicUsize>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let (tokens, keys) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
@@ -435,7 +463,7 @@ mod tests {
                     }
                     let asked = String::from_utf8_lossy(&asked).to_ascii_lowercase();
                     assert!(asked.contains("accept-language: en-us"));
-                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    tokio::time::sleep(Duration::from_millis(100)).await;
                     let (status, body) = if asked.starts_with("post /identity/v1/oauth2/token ") {
                         tokens.fetch_add(1, Ordering::SeqCst);
                         assert!(asked.contains("authorization: basic yzpz"));
@@ -459,7 +487,7 @@ mod tests {
             secret: Zeroizing::new("s".into()),
             base,
         };
-        (Keys::new(application), tokens, keys)
+        (Arc::new(Keys::new(application)), tokens, keys)
     }
 
     #[tokio::test]
@@ -483,26 +511,60 @@ mod tests {
         let mut later = Asked::default();
         assert!(ebay.of("k", &mut later).await.is_some());
         assert_eq!(later, Asked::default());
-        assert!(locked(&ebay.flights.0).is_empty() && locked(&ebay.tokens.0).is_empty());
+        assert!(locked(&ebay.asking).is_empty());
     }
 
     #[tokio::test]
-    async fn a_request_that_is_given_up_leaves_nothing_behind() {
-        let (ebay, _, keys) = ebay(200, 200).await;
-        let mut asked = [Asked::default(); 2];
-        let [first, second] = &mut asked;
+    async fn a_request_that_has_begun_ends_without_its_asker() {
+        let (ebay, tokens, keys) = ebay(200, 200).await;
         let short = Duration::from_millis(5);
-        assert!(timeout(short, ebay.of("k", first)).await.is_err());
-        assert!(locked(&ebay.flights.0).is_empty() && locked(&ebay.tokens.0).is_empty());
-        // Another that waits asks in its place.
-        let mut third = Asked::default();
-        let (gone, told) = tokio::join!(
-            timeout(short, ebay.of("k", second)),
-            ebay.of("k", &mut third)
+        let counts = || (tokens.load(Ordering::SeqCst), keys.load(Ordering::SeqCst));
+        // Each leaves before eBay has answered, and the next finds the request that runs.
+        for _ in 0..3 {
+            let asked = &mut Asked::default();
+            assert!(timeout(short, ebay.of("k", asked)).await.is_err());
+        }
+        assert!(
+            timeout(short, ebay.of("l", &mut Asked::default()))
+                .await
+                .is_err()
+        );
+        let mut asked = Asked::default();
+        assert!(ebay.of("k", &mut asked).await.is_some());
+        assert!(ebay.of("l", &mut asked).await.is_some());
+        assert_eq!(asked, Asked::default());
+        assert_eq!(counts(), (1, 2));
+        // Nobody waits for this one at its end, and it is kept.
+        assert!(timeout(short, ebay.of("m", &mut asked)).await.is_err());
+        while !locked(&ebay.asking).is_empty() {
+            tokio::time::sleep(short).await;
+        }
+        assert!(ebay.known("m").is_some());
+        assert_eq!(counts(), (1, 3));
+        assert_eq!(ebay.places.available_permits(), PLACES);
+    }
+
+    #[tokio::test]
+    async fn one_that_leaves_before_its_turn_has_asked_nothing() {
+        let (ebay, tokens, keys) = ebay(200, 200).await;
+        let places = ebay.places.clone().acquire_many_owned(PLACES as u32);
+        let places = places.await.unwrap();
+        let short = Duration::from_millis(5);
+        let mut asked = [Asked::default(); 2];
+        let [left, stays] = &mut asked;
+        let (gone, told, ()) = tokio::join!(
+            timeout(short, ebay.of("k", left)),
+            ebay.of("l", stays),
+            async {
+                tokio::time::sleep(4 * short).await;
+                drop(places);
+            }
         );
         assert!(gone.is_err() && told.is_some());
+        assert_eq!(asked[1].key, Outcome::Succeeded);
+        assert_eq!(tokens.load(Ordering::SeqCst), 1);
         assert_eq!(keys.load(Ordering::SeqCst), 1);
-        assert!(locked(&ebay.flights.0).is_empty() && locked(&ebay.tokens.0).is_empty());
+        assert!(ebay.known("k").is_none() && locked(&ebay.asking).is_empty());
     }
 
     #[tokio::test]

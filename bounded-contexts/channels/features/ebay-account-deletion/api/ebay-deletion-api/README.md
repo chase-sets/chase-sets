@@ -17,6 +17,9 @@ It follows `route.ts`, `signature.ts`, `runtime.ts` and `staff-route.ts` beside 
 2. **A notice** counts with eBay's signature. Its header names a key, which the host asks eBay for with the deployment's
    own application and keeps for an hour, 128 of them at most. What eBay signs is the body as `JSON.stringify` writes it.
    A notice that is not signed by eBay is 412, whatever else is wrong with it.
+   Notices that wait for the same key share one request. At most eight keys are asked for at once: a notice waits up to
+   5 seconds for its turn and is 503 after that. A request may take 5 seconds and 64 KiB. Once begun it goes on without
+   the one who asked, so that the key and the token are kept for the next notice.
 3. **A receipt** is kept for 30 days: when the notice was made and a fingerprint of the user, with the user's id sealed.
    The same notice again changes nothing and is 200. Another one under its id is 409.
 4. **200 only when it is kept.** Without a setting, a key from eBay or the database the answer is 503, so eBay sends the
@@ -28,12 +31,9 @@ Acting on a receipt and removing it once it is over are the worker's.
 
 ## Where it differs
 
-1. These go on to the TypeScript API as they came, before anything is stored: `HEAD` on the address, a staff request
-   without a session or with an `Authorization` header, a lookup over 8 KiB or of unsaid length, a body that is text but
-   no JSON this host reads, and a notice whose key is on another curve than P-256.
-2. The host asks eBay for at most eight keys at once. A notice waits up to 5 seconds for its turn and is 503 after that.
-   One request for a token or a key may take 5 seconds and 64 KiB, as there.
-3. Notices that wait for the same key share what eBay answers, also where whoever asked first has gone.
+These go on to the TypeScript API as they came, before anything is stored: `HEAD` on the address, a staff request
+without a session or with an `Authorization` header, a lookup over 8 KiB or of unsaid length, a body that is text but no
+JSON this host reads, and a notice whose key is on another curve than P-256.
 
 Logs say how each request ended, how far asking eBay got and why a signature was refused, never who a notice is about.
 
