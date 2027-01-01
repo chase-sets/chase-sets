@@ -599,22 +599,32 @@ describeDb("promotion target exclusion through real Catalog services", () => {
     });
 
     it.each([
-      ["a first promotion", "before the Item was written", 2, 0],
-      ["a first promotion", "after the Item was written", 3, 0],
-      ["a refresh", "before the Item was written", 2, 0],
+      // The plan and the Item are one commit, the second. Before it nothing is stored, so the retry plans again.
+      ["a first promotion", "this", "before", 2, 1],
+      ["a first promotion", "this", "after", 2, 0],
+      ["a refresh", "this", "before", 2, 1],
       // The Item already holds that plan, so this is a further refresh.
-      ["a refresh", "after the Item was written", 3, 1],
+      ["a refresh", "this", "after", 2, 1],
+      // A plan stored before its Item resumes as it is.
+      ["a first promotion", "an earlier", "after", 2, 0],
+      ["a refresh", "an earlier", "after", 2, 0],
     ])(
-      "finishes %s that stopped %s without a picture once there is one, and the next refresh adds it",
-      async (promotion, _when, commit, pictures) => {
+      "finishes %s of %s release that stopped %s commit %i once there is a picture, which the Item has after the next one",
+      async (promotion, release, crash, commit, pictures) => {
         answer(404);
         await recordCard("first");
         if (promotion === "a refresh") {
           await promoteCard();
           await recordCard("second");
         }
-        const stop = stopPromotion("after", commit);
-        await expect(promoteCard()).rejects.toThrow("synthetic-promotion-crash");
+        const promotions =
+          release === "this"
+            ? createCatalogServices(pool, { catalogAssetStorage: storage }).sourceObservations
+            : earlierSourceObservations(pool, services, storage);
+        const stop = stopPromotion(crash, commit);
+        await expect(promotions.promoteObservation({ observationId: id, context })).rejects.toThrow(
+          "synthetic-promotion-crash",
+        );
         stop.restore();
 
         await serve("#884422");
