@@ -19,8 +19,9 @@ does:
    but the two promotion plan facts then rewrites the integration scope summary
    the observation was in and the one it is in now. Summing up a scope reads
    every observation in it, so the facts of a page leave their summaries to the
-   next one, and each scope's is written once, with the time of the last fact
-   that changed it. Once eight scopes wait, the next fact writes them all.
+   next one, and a scope's is written once for all of them, with the time of the
+   last fact that changed it. Once about eight scopes wait, the next fact writes
+   them all, and a new round begins.
    Nobody else sees the page before it commits, and what it stores is what a
    summary after each fact would have left. When a fact of the page is refused,
    its others run again alone, each with its own summaries.

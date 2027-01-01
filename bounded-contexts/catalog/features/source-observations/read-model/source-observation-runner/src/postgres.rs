@@ -94,7 +94,7 @@ fn stopped(stop: Stop) -> Error {
     }
 }
 
-/// How many scopes may wait for their summaries. Each is read whole, so this bounds what
+/// With so many scopes waiting for their summaries no fact leaves more. Each is read whole, so this bounds what
 /// the page still has to do once its time is up.
 const WAITING: usize = 8;
 
