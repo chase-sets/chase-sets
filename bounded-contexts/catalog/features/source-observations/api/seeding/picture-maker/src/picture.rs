@@ -1,7 +1,7 @@
 //! `prepareProductAssetSource` with `sharpImageProcessor`, both of
 //! `seeding/product-asset-normalization.ts`.
 use crate::{
-    listing,
+    evidence, limits, listing,
     vips::{Api, Asked, Input, Output, Pixels},
 };
 use serde_json::{Value, json};
@@ -40,11 +40,15 @@ enum Request {
     Listing(i64),
     /// The copy that is kept of such a photo, of no more pixels than these.
     Jpeg(i64),
+    Evidence(evidence::Wanted),
 }
 
 impl Request {
     fn read(line: &[u8]) -> Option<Self> {
         let told: Value = serde_json::from_slice(line).ok()?;
+        if !told["evidence"].is_null() {
+            return evidence::Wanted::read(&told).map(Self::Evidence);
+        }
         let most = |most: &Value| most.as_i64().filter(|most| *most > 0);
         match (&told["listing"], &told["jpeg"]) {
             (Value::Null, Value::Null) => Wanted::read(&told).map(Self::Catalog),
@@ -56,7 +60,7 @@ impl Request {
 
     fn largest(&self) -> u64 {
         match self {
-            Self::Catalog(_) => LARGEST,
+            Self::Catalog(_) | Self::Evidence(_) => LARGEST,
             Self::Listing(_) | Self::Jpeg(_) => LARGEST_PHOTO,
         }
     }
@@ -112,6 +116,12 @@ pub fn serve(library: &str, input: impl Read, mut output: impl Write) -> io::Res
         Request::Jpeg(most_pixels) => {
             let api = api.of_at_most(most_pixels);
             listing::jpeg(&api, &body).unwrap_or_else(refused)
+        }
+        Request::Evidence(wanted) => {
+            if !limits::for_lossless() {
+                return Err(io::Error::last_os_error());
+            }
+            evidence::made(api, &wanted, &body).map_err(io::Error::other)?
         }
     };
     serde_json::to_writer(&mut output, &line)?;

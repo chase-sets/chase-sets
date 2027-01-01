@@ -388,6 +388,11 @@ impl Config {
             ownership.hand_back(&Method::POST, ACTIVATED);
         }
 
+        let photos = chase_sets_platform_operations_api::photos_left(set);
+        for (method, path) in photos.chain(chase_sets_fulfillment_api::pictures_left(set)) {
+            ownership.hand_back(&method, path);
+        }
+
         // Only the mount that asks the Catalog's providers knows how they stand.
         let mut named = ownership.contexts().iter();
         let has_providers = named.any(|one| one.mount.name == CATALOG_PROVIDERS);
@@ -595,7 +600,7 @@ mod tests {
 
     use super::*;
     use chase_sets_api_mounts::{Access, Mount, Refusals, Rule, Setting, Waits};
-    use corten::http::HeaderMap;
+    use corten::http::{HeaderMap, HeaderValue, header::CONTENT_LENGTH};
 
     static LISTS: Context = Context {
         mount: &Mount {
@@ -1204,6 +1209,53 @@ mod tests {
             "tcgdex",
             REAPPLY
         ));
+    }
+
+    #[test]
+    fn photos_are_native_only_with_a_place_to_keep_them_and_a_program_to_draw_them() {
+        let shown = [
+            "/api/marketplace/support-requests/case/attachments/one",
+            "/api/marketplace/operations/return-intake/evidence/one",
+        ];
+        let taken = [
+            "/api/marketplace/support-requests/case/attachments",
+            "/api/marketplace/support-requests/participant-attempts/one/attachments",
+            "/api/marketplace/operations/return-intake/evidence",
+        ];
+        let native = |more: &[(&str, &str)]| {
+            let owned = built("fulfillment,platform-operations", more).ownership;
+            // One of unknown length is relayed for that alone.
+            let sent = HeaderMap::from_iter([(CONTENT_LENGTH, HeaderValue::from_static("0"))]);
+            let is_native =
+                |method: &Method, path: &str| owned.route(method, path, None, &sent).is_some();
+            // What a case is does not depend on any of it.
+            let case = "/api/marketplace/support-requests/case";
+            assert!(is_native(&Method::GET, case));
+            (
+                shown.map(|path| is_native(&Method::GET, path)),
+                taken.map(|path| is_native(&Method::POST, path)),
+            )
+        };
+        let bucket = [
+            ("MARKETPLACE_LISTING_PHOTO_STORAGE_KIND", "s3"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_BUCKET", "photos"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_REGION", "auto"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID", "id"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY", "secret"),
+        ];
+        let here = std::env::temp_dir();
+        let here = here.to_str().unwrap();
+        let program = [
+            ("NATIVE_LISTING_PICTURE_MAKER", here),
+            ("NATIVE_LISTING_PICTURE_LIBRARY", here),
+        ];
+        assert_eq!(native(&[]), ([false; 2], [false; 3]));
+        assert_eq!(native(&program), ([false; 2], [false; 3]));
+        assert_eq!(native(&bucket), ([true; 2], [false; 3]));
+        assert_eq!(
+            native(&[&bucket[..], &program].concat()),
+            ([true; 2], [true; 3])
+        );
     }
 
     #[test]
