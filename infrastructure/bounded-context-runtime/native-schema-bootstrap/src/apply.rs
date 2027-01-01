@@ -1,9 +1,9 @@
 //! One database: what each bootstrap applies, then the migrations its ledger lacks.
 
 use crate::{
-    Failure, Lacking, Limits, Note,
+    Failure, Found, Lacking, Limits, Note,
     schema::{Database, Migration, Statement},
-    session::{MADE_TWICE, Session, SqlError, literal},
+    session::{MADE_TWICE, Session, SqlError, Unopened, literal},
 };
 use std::{collections::HashSet, time::Duration};
 use tokio::time::{Instant, sleep};
@@ -55,6 +55,20 @@ GROUP BY activity.pid, activity.usename, activity.state, activity.wait_event_typ
 ORDER BY activity.xact_start NULLS LAST
 LIMIT 5"#;
 
+/// Every table here but those an extension brought.
+const TABLES_SQL: &str = "SELECT quote_ident(relation.relname)
+FROM pg_class AS relation
+WHERE relation.relkind IN ('r', 'p')
+  AND relation.relnamespace = current_schema()::regnamespace
+  AND NOT EXISTS (
+    SELECT FROM pg_depend AS part
+    WHERE part.classid = 'pg_class'::regclass AND part.objid = relation.oid AND part.deptype = 'e'
+  )
+ORDER BY relation.relname";
+
+/// Waits for whoever is storing an event, and keeps others from storing one until the transaction ends.
+const NO_NEW_EVENT_SQL: &str = "LOCK TABLE event_store_events IN SHARE MODE";
+
 /// Waits for a session that is still at work here. Its key is another one than the bootstrap's own lock, which
 /// one of these databases holds in a session of its own.
 const ALONE_SQL: &str = "SELECT pg_advisory_lock(hashtextextended('chase_sets_schema_bootstrap_work:' || current_database(), 0))";
@@ -70,6 +84,64 @@ fn delay(attempt: u32) -> Duration {
     let doubled = FIRST_DELAY.saturating_mul(2_u32.saturating_pow(attempt - 1));
     let odd = Duration::from_millis(u64::from(attempt) * 137 % 500);
     doubled.min(LONGEST_DELAY) + odd
+}
+
+/// What a bootstrap would find here now. It takes no lock and does not wait for one, so it may be asked at any time.
+pub(crate) async fn find(
+    database: &Database,
+    url: &str,
+    patience: Duration,
+) -> Result<Found, Failure> {
+    let name = || database.name.clone();
+    let session = Session::read_only(url, patience)
+        .await
+        .map_err(|unopened| match unopened {
+            Unopened::Connection(error) => Failure::Connection {
+                database: name(),
+                error,
+            },
+            Unopened::Sql(error) => Failure::Sql {
+                database: name(),
+                migration: None,
+                error,
+            },
+        })?;
+    let run = Run {
+        session: &session,
+        database,
+    };
+    let ledger = run.ledger().await.map_err(run.failed(None))?;
+    let is_filled = run.is_filled(&ledger).await.map_err(run.failed(None))?;
+    Ok(found(database, &ledger, is_filled))
+}
+
+fn found(database: &Database, ledger: &HashSet<String>, is_filled: bool) -> Found {
+    let known: HashSet<_> = database
+        .migrations
+        .iter()
+        .map(|migration| migration.id.as_str())
+        .chain([BEGUN_EMPTY])
+        .collect();
+    let mut unknown: Vec<_> = ledger
+        .iter()
+        .filter(|id| !known.contains(id.as_str()))
+        .cloned()
+        .collect();
+    unknown.sort_unstable();
+    Found {
+        database: database.name.clone(),
+        missing: database
+            .migrations
+            .iter()
+            .filter(|migration| !ledger.contains(&migration.id))
+            .map(|migration| migration.id.clone())
+            .collect(),
+        needs_typescript: match standing(database, ledger, is_filled) {
+            Standing::NeedsTypeScript(migrations) => migrations,
+            Standing::Open | Standing::Empty => Vec::new(),
+        },
+        unknown,
+    }
 }
 
 /// The migrations that need TypeScript here, if any. Changes nothing.
@@ -184,7 +256,7 @@ enum Standing {
     NeedsTypeScript(Vec<String>),
 }
 
-fn standing(database: &Database, ledger: &HashSet<String>, has_event: bool) -> Standing {
+fn standing(database: &Database, ledger: &HashSet<String>, is_filled: bool) -> Standing {
     let missing = |migration: &&Migration| !ledger.contains(&migration.id);
     let steps: Vec<_> = database
         .migrations
@@ -195,7 +267,7 @@ fn standing(database: &Database, ledger: &HashSet<String>, has_event: bool) -> S
         .collect();
     if steps.is_empty() {
         Standing::Open
-    } else if has_event {
+    } else if is_filled {
         Standing::NeedsTypeScript(steps)
     } else if ledger.contains(BEGUN_EMPTY) {
         Standing::Open
@@ -281,8 +353,8 @@ impl Run<'_> {
         // A server works on a statement to its end, also when the bootstrap that sent it is gone.
         self.session.execute(ALONE_SQL).await?;
         let ledger = self.ledger().await?;
-        let has_event = self.has_event().await?;
-        Ok((standing(self.database, &ledger, has_event), ledger))
+        let is_filled = self.is_filled(&ledger).await?;
+        Ok((standing(self.database, &ledger, is_filled), ledger))
     }
 
     /// The digest is there only once the whole schema is.
@@ -308,6 +380,27 @@ INSERT INTO bounded_context_schema_versions (digest, schema_name) VALUES ({}, {}
             .iter()
             .filter_map(|row| row.get(0).map(str::to_owned))
             .collect())
+    }
+
+    /// Whether it holds what a migration may have to convert. Without a ledger that is any row at all: a restore may
+    /// have brought tables without their events. With one, each bootstrap has stored rows of its own.
+    async fn is_filled(&self, ledger: &HashSet<String>) -> Result<bool, SqlError> {
+        Ok(self.has_event().await? || (ledger.is_empty() && self.has_row().await?))
+    }
+
+    async fn has_row(&self) -> Result<bool, SqlError> {
+        let tables = self.session.rows(TABLES_SQL).await?;
+        let any: Vec<_> = tables
+            .iter()
+            .filter_map(|row| row.get(0))
+            .map(|table| format!("EXISTS (SELECT FROM {table})"))
+            .collect();
+        if any.is_empty() {
+            return Ok(false);
+        }
+        self.session
+            .is(&format!("SELECT {}", any.join(" OR ")))
+            .await
     }
 
     async fn has_event(&self) -> Result<bool, SqlError> {
@@ -369,6 +462,17 @@ INSERT INTO bounded_context_schema_versions (digest, schema_name) VALUES ({}, {}
         when_empty: &[String],
     ) -> Result<(), Failure> {
         let failed = self.failed(Some(migration));
+        // What each bootstrap applies comes before the migrations and makes this table, where the context has one.
+        if self
+            .has_table("event_store_events")
+            .await
+            .map_err(&failed)?
+        {
+            self.session
+                .execute(NO_NEW_EVENT_SQL)
+                .await
+                .map_err(&failed)?;
+        }
         if self.has_event().await.map_err(&failed)? {
             return Err(Failure::NoLongerEmpty {
                 database: self.database.name.clone(),
@@ -452,7 +556,7 @@ mod tests {
     #[test]
     fn only_an_empty_database_or_one_begun_as_one_goes_without_typescript() {
         let database: Database = serde_json::from_value(exported()).unwrap();
-        let of = |ids: &[&str], has_event| standing(&database, &ledger(ids), has_event);
+        let of = |ids: &[&str], is_filled| standing(&database, &ledger(ids), is_filled);
         let refused = Standing::NeedsTypeScript(vec!["b".to_owned()]);
 
         assert_eq!(of(&[], false), Standing::Empty);
@@ -464,6 +568,32 @@ mod tests {
         assert_eq!(of(&["a"], false), refused);
         assert_eq!(of(&["something else"], false), refused);
         assert_eq!(of(&[BEGUN_EMPTY, "a"], true), refused);
+    }
+
+    #[test]
+    fn a_look_names_what_is_missing_what_needs_typescript_and_what_the_file_does_not_have() {
+        let database: Database = serde_json::from_value(exported()).unwrap();
+        let of = |ids: &[&str], is_filled| {
+            let found = found(&database, &ledger(ids), is_filled);
+            assert_eq!(found.database, database.name);
+            (found.missing, found.needs_typescript, found.unknown)
+        };
+        let names = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+
+        assert_eq!(of(&[], false), (names(&["a", "b", "c"]), vec![], vec![]));
+        assert_eq!(
+            of(&["a", "c"], true),
+            (names(&["b"]), names(&["b"]), vec![])
+        );
+        assert_eq!(of(&["b"], true), (names(&["a", "c"]), vec![], vec![]));
+        assert_eq!(
+            of(&["z", "a", "b", "y", "c"], true),
+            (vec![], vec![], names(&["y", "z"]))
+        );
+        assert_eq!(
+            of(&[BEGUN_EMPTY, "a"], false),
+            (names(&["b", "c"]), vec![], vec![])
+        );
     }
 
     #[test]

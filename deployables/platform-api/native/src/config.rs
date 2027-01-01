@@ -96,7 +96,7 @@ pub const PLATFORM_OPERATIONS: &str = "platform-operations";
 pub const PLATFORM_CONTROL: &str = "control";
 
 /// The setting that says where the database of a context is, or the platform's own.
-fn database_setting(name: &str) -> String {
+pub(crate) fn database_setting(name: &str) -> String {
     if name == PLATFORM_CONTROL || CONTROLLED.contains(&name) {
         return chase_sets_platform_control_api::DATABASE.to_owned();
     }

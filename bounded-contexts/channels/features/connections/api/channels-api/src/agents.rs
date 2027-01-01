@@ -24,6 +24,7 @@ pub static TOOLS: Tools = Tools {
     tools: &[Tool {
         name: GET_EARNINGS,
         same_as: (Method::GET, EARNINGS),
+        answers_once: false,
         reads_too: &[],
     }],
     runs: |hosted| {
