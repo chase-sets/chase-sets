@@ -21,6 +21,7 @@ mod components;
 mod contents;
 pub mod counts;
 mod coverage;
+pub mod creating;
 pub mod dates;
 mod dimensions;
 mod discoveries;
@@ -115,7 +116,7 @@ pub mod requests {
         review_jobs::{Asked, Reapplied, named, promote, scope},
         schedule::list as refresh_schedules,
         scopes::{NOT_FOUND as NO_SCOPE_RECORD, one as scope_record},
-        sent::{any, id},
+        sent::{any, id, without_nul},
     };
 }
 

@@ -485,6 +485,7 @@ mod tests {
             acting: Some(acting),
             is_operators: false,
             is_repeat: false,
+            address: None,
             origin: String::new(),
             trace: None,
         }

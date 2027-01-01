@@ -564,6 +564,8 @@ enum Instead {
     Plain(Box<Box<str>>),
     /// What the TypeScript API answers.
     Relayed,
+    /// Nothing, and what is refused may be stored all the same.
+    Unconfirmed,
 }
 
 impl Answer {
@@ -608,6 +610,19 @@ impl Answer {
 
     pub fn is_relayed(&self) -> bool {
         self.instead == Instead::Relayed
+    }
+
+    /// Says of a refusal that what was asked for may be stored all the same, as when a COMMIT got no answer. Its caller
+    /// is sent the same. An agent is told that the outcome is not known.
+    pub fn unconfirmed(self) -> Self {
+        Self {
+            instead: Instead::Unconfirmed,
+            ..self
+        }
+    }
+
+    pub fn is_unconfirmed(&self) -> bool {
+        self.instead == Instead::Unconfirmed
     }
 
     /// Words that are no JSON: `c.text`. Its `body` is null.
