@@ -270,7 +270,7 @@ export async function listings(bench: Bench) {
       await settles(bench, "the same in another order", reports(access, connection, again), door);
       const other = { ...body, outcomes: body.outcomes.slice(1) };
       await says(bench, "less of it", 409, mismatch, reports(access, connection, other), door);
-      const turned = { ...body, outcomes: body.outcomes.toReversed() };
+      const turned = { ...body, outcomes: [...body.outcomes].reverse() };
       await says(bench, "the other way around", 409, mismatch, reports(access, connection, turned), door);
     }
     await alike(bench, `after many listings, ${here}`);
@@ -562,11 +562,9 @@ export async function relayed(bench: Bench) {
   const [listing, file] = body.outcomes as [Row, Row];
   const pairing = {} as Record<Side, string>;
   for (const side of sides) {
-    const { rows } = await bench.databases
-      .on(side, context)
-      .query<{
-        one: string;
-      }>("SELECT pairing_id AS one FROM channel_connector_pairings WHERE connection_id = $1 AND state = 'paired'", [named(connection)]);
+    const { rows } = await bench.databases.on(side, context).query<{
+      one: string;
+    }>("SELECT pairing_id AS one FROM channel_connector_pairings WHERE connection_id = $1 AND state = 'paired'", [named(connection)]);
     pairing[side] = rows[0]!.one;
   }
   const pulls = await takesOther(bench, "channel_order_pull_operations", connection, pairing);
