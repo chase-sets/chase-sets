@@ -66,6 +66,8 @@ function unreadImport(error: unknown, csvText: string | undefined) {
     switch (error.reason) {
       case "encoding":
         return t("inventory.features.importBatches.api.route.csv.encoding");
+      case "size":
+        return t("inventory.features.importBatches.api.route.csv.size", { row });
       case "headers":
         return t("inventory.features.importBatches.api.route.csv.headers", { row });
       case "columns":

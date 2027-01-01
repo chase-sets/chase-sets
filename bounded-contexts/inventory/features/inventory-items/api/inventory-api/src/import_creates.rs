@@ -197,9 +197,8 @@ fn told(why: Refused, is_blank: bool) -> Answer {
 
 pub fn unread(why: Unread) -> Cow<'static, str> {
     match why {
-        // It is left to the TypeScript API before.
-        Unread::Large => UNREAD.into(),
         Unread::Encoding => ENCODING.into(),
+        Unread::Large(row) => format!("Row {row} names more than 2,000 columns or is larger than 256 KiB, the most one row may have. Leave out the columns you don't need, then try again.").into(),
         Unread::Headers(row) => format!("The column names in row {row} need fixing. Give every column a name, and use each name only once.").into(),
         Unread::Columns(row) => format!("Row {row} doesn't have the same number of columns as the first row. Put quotes around any value with a comma in it, then try again.").into(),
         Unread::Quotes(row, _) => format!("The quotes in row {row} don't match up. Put quotes around the whole value and double any quote inside it, then try again.").into(),
