@@ -2856,7 +2856,6 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       ...listingStore,
       db: deps.db,
       findListingIdsByInventoryItem,
-      withdrawListing: (params, context) => services.withdrawListing(params, context),
       photoStorage: deps.listingPhotoStorage,
       createDraft: async ({ accountId, itemId, listingId, source }, context) => {
         const item = { accountId, inventoryItemId: itemId };
@@ -2875,6 +2874,9 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
             priceCurrencyCode: source.priceCurrencyCode!,
             quantityCap: source.followsStock ? null : 1,
             listingIdOverride: listingId,
+            idempotencyKey: createHash("sha256")
+              .update(JSON.stringify(["replacement-draft", accountId, listingId]))
+              .digest("hex"),
           },
           context,
         );

@@ -113,7 +113,7 @@ export function createSlabCorrectionServices(
     const events = await readCompleteStream(deps.eventStore, { streamId: streamOf(itemId) });
     const state = applyItemEvents(events);
     if (state.id !== itemId || state.accountId !== accountId) return null;
-    const moved = events.findLast(({ eventType }) => eventType === "inventory.item.adjusted")?.payload;
+    const moved = events.filter(({ eventType }) => eventType === "inventory.item.adjusted").at(-1)?.payload;
     return {
       events,
       state,

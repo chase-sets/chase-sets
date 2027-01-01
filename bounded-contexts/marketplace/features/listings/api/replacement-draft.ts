@@ -43,7 +43,6 @@ export function createReplacementDraftServices(
     ) => Promise<unknown>;
     decidedAgainOnConflict: <Result>(decide: () => Promise<Result>) => Promise<Result>;
     findListingIdsByInventoryItem: MarketplaceListingServices["findListingIdsByInventoryItem"];
-    withdrawListing: MarketplaceListingServices["withdrawListing"];
     createDraft: (
       draft: Readonly<{ accountId: string; itemId: string; listingId: ListingId; source: MarketplaceListingState }>,
       context: EventStoreContext,
@@ -136,15 +135,13 @@ export function createReplacementDraftServices(
 
     withdrawListings: async ({ accountId, itemId }, context) => {
       const listings = await listingsOf(accountId, [itemId]);
-      for (const { listingId, status } of listings) {
-        if (status === "withdrawn") continue;
-        try {
-          await deps.withdrawListing({ accountId, listingId: listingId! }, context);
-        } catch (error) {
-          // Another request may have withdrawn it just now.
-          if ((await deps.load(listingId!)).state.status !== "withdrawn") throw error;
-        }
-      }
+      for (const { listingId } of listings)
+        await deps.decidedAgainOnConflict(async () => {
+          const listing = await deps.load(listingId!);
+          if (listing.state.status === "withdrawn") return;
+          const events = decideMarketplaceListing(listing.state, { type: "WithdrawListing" });
+          await deps.commit(listingId!, listing, events, context);
+        });
       return listings.map(({ listingId }) => listingId!);
     },
 

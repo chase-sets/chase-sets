@@ -607,6 +607,8 @@ export const contextManifest = {
         "api-route:bounded-contexts/inventory/features/inventory-items/api/route.ts:POST /:id/offline-sales",
         "api-route:bounded-contexts/inventory/features/inventory-items/api/route.ts:POST /:id/holds",
         "api-route:bounded-contexts/inventory/features/inventory-items/api/route.ts:POST /listing-stock/ensure",
+        "api-route:bounded-contexts/inventory/features/inventory-items/api/slab-correction-route.ts:POST /:id/slab-correction",
+        "api-route:bounded-contexts/inventory/features/inventory-items/api/slab-correction-route.ts:POST /:id/slab-correction/draft",
         "api-route:bounded-contexts/inventory/features/inventory-items/api/stock-intake-route.ts:POST /",
         ...storageLocations.apiCommandSurfaces,
       ],

@@ -32,11 +32,13 @@ export function carriedReceipt(
   acquisitionCostCurrencyCode: string | null;
   acquisitionOccurrence: AcquisitionOccurrence;
 }> {
-  const received = events.findLast(
-    ({ eventType, payload }) =>
-      eventType === "inventory.item.created" ||
-      (eventType === "inventory.item.adjusted" && Number(payload.quantityDelta) > 0),
-  );
+  const received = events
+    .filter(
+      ({ eventType, payload }) =>
+        eventType === "inventory.item.created" ||
+        (eventType === "inventory.item.adjusted" && Number(payload.quantityDelta) > 0),
+    )
+    .at(-1);
   const payload = received?.payload ?? {};
   const acquisitionOccurrence = (payload.acquisitionOccurrence as AcquisitionOccurrence | undefined) ?? {
     kind: "unknown",
