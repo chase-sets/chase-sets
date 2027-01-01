@@ -1,7 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { censusDeferral, type CensusDeferral, type CensusLimits } from "../domain/legacy-listings";
+import {
+  censusDeferral,
+  checksKept,
+  dayOf,
+  type CensusDeferral,
+  type CensusIntent,
+  type CensusLimits,
+  type CensusUsage,
+} from "../domain/legacy-listings";
 
 // Listing census calls are reserved before a check starts, spent one per
 // request and settled to what was used when the check ends. The rows hold
@@ -29,14 +37,16 @@ export const listingCensusBudgetMigrations: readonly BcSchemaMigration[] = [
 const budgetLock = "channels-ebay-listing-census-budget";
 
 // When the limit that refused a check next leaves room for one: the last scan's cooldown ends,
-// or enough of the oldest checks or calls have left the rolling window.
+// or enough of the oldest checks and calls have left the rolling window.
 async function nextCensusAt(
   db: PgQueryable,
   bindingId: string,
   deferred: CensusDeferral,
   limits: CensusLimits,
-  over: Readonly<{ checksToExpire: number; callsToExpire: number }>,
+  kept: number,
+  callsToExpire: number,
 ): Promise<string | undefined> {
+  const day = dayOf(limits.sellerChecksPerDay);
   const { rows } =
     deferred === "seller-cooldown"
       ? await db.query<{ retry_at: Date | null }>(
@@ -46,66 +56,92 @@ async function nextCensusAt(
         )
       : deferred === "seller-daily"
         ? await db.query<{ retry_at: Date | null }>(
-            `SELECT reserved_at+make_interval(secs=>$2) AS retry_at FROM channels_ebay_listing_census_reservations
-   WHERE binding_id=$1 AND reserved_at>now()-make_interval(secs=>$2)
-   ORDER BY reserved_at OFFSET $3 LIMIT 1`,
-            [bindingId, limits.windowSeconds, over.checksToExpire - 1],
+            `SELECT min(reserved_at)+make_interval(secs=>$2) AS retry_at FROM (
+     SELECT reserved_at, count(*) OVER later AS checks, coalesce(sum(calls) OVER later,0) AS calls
+     FROM channels_ebay_listing_census_reservations
+     WHERE binding_id=$1 AND reserved_at>now()-make_interval(secs=>$2)
+     WINDOW later AS (ORDER BY reserved_at, reservation_id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING)
+   ) expired WHERE checks+$3::integer<CASE WHEN calls<$4::integer THEN $5::integer ELSE $6::integer END`,
+            [bindingId, limits.windowSeconds, kept, day.calls, day.longChecks, day.checks],
           )
         : await db.query<{ retry_at: Date | null }>(
             `SELECT min(reserved_at)+make_interval(secs=>$1) AS retry_at FROM (
      SELECT reserved_at, sum(calls) OVER (ORDER BY reserved_at, reservation_id) AS freed
      FROM channels_ebay_listing_census_reservations WHERE reserved_at>now()-make_interval(secs=>$1)
    ) oldest WHERE freed>=$2`,
-            [limits.windowSeconds, over.callsToExpire],
+            [limits.windowSeconds, callsToExpire],
           );
   return rows[0]?.retry_at?.toISOString();
 }
 
-// Reserves one check's worst case, or says why the census must wait. Every
-// reservation in the last day counts, settled ones at what they used; the
+// Every reservation in the last day counts, settled ones at what they used; the
 // retention sweep removes rows older than two days.
-export async function reserveListingCensus(
-  db: PgQueryable,
-  bindingId: string,
-  intent: "scan" | "review" | "manage" | "adopt",
-  limits: CensusLimits,
-  // A check that may start later waits out the time between two scans instead of being refused.
-  mayWait = false,
-  // How many of the seller's daily checks only managing matched listings may use.
-  keptForManaging = 0,
-): Promise<
-  | { reservationId: string; waitSeconds: number }
-  | { deferred: CensusDeferral; deferredAt?: string; managementAvailable?: boolean }
-> {
-  await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [budgetLock]);
-  const { rows } = await db.query<{ app_calls: number; seller_checks: number; since_scan: number | null }>(
+async function usageNow(db: PgQueryable, bindingId: string, limits: CensusLimits): Promise<CensusUsage> {
+  const { rows } = await db.query<{
+    app_calls: number;
+    seller_checks: number;
+    seller_calls: number;
+    since_scan: number | null;
+  }>(
     `SELECT
    (SELECT coalesce(sum(calls),0) FROM channels_ebay_listing_census_reservations
      WHERE reserved_at>now()-make_interval(secs=>$2))::integer AS app_calls,
    (SELECT count(*) FROM channels_ebay_listing_census_reservations
      WHERE binding_id=$1 AND reserved_at>now()-make_interval(secs=>$2))::integer AS seller_checks,
+   (SELECT coalesce(sum(calls),0) FROM channels_ebay_listing_census_reservations
+     WHERE binding_id=$1 AND reserved_at>now()-make_interval(secs=>$2))::integer AS seller_calls,
    (SELECT extract(epoch FROM now()-max(reserved_at))::float8 FROM channels_ebay_listing_census_reservations
      WHERE binding_id=$1 AND intent='scan' AND reserved_at>now()-make_interval(secs=>$2)) AS since_scan`,
     [bindingId, limits.windowSeconds],
   );
   const usage = rows[0]!;
-  // The application's own limit comes before the checks kept for managing.
-  const allowed = limits.sellerChecksPerDay - (intent === "manage" ? 0 : keptForManaging);
-  const refused = censusDeferral(
-    { appCalls: usage.app_calls, sellerChecks: usage.seller_checks, sinceScanSeconds: usage.since_scan },
-    intent,
-    limits,
-  );
-  const deferred = refused !== "app-daily" && usage.seller_checks >= allowed ? "seller-daily" : refused;
+  return {
+    appCalls: usage.app_calls,
+    sellerChecks: usage.seller_checks,
+    sellerCalls: usage.seller_calls,
+    sinceScanSeconds: usage.since_scan,
+  };
+}
+
+// Why a check of this kind would be refused now and when it can start, or null. Nothing is reserved.
+export async function refusedCensus(
+  db: PgQueryable,
+  bindingId: string,
+  intent: CensusIntent,
+  limits: CensusLimits,
+): Promise<{ reason: CensusDeferral; at?: string } | null> {
+  const usage = await usageNow(db, bindingId, limits);
+  const kept = checksKept(intent);
+  const reason = censusDeferral(usage, intent, limits, kept);
+  if (!reason) return null;
+  const callsToExpire = usage.appCalls + limits.callsPerCheck - limits.appCallsPerDay;
+  return { reason, at: await nextCensusAt(db, bindingId, reason, limits, kept, callsToExpire) };
+}
+
+// Reserves one check's worst case, or says why the census must wait.
+export async function reserveListingCensus(
+  db: PgQueryable,
+  bindingId: string,
+  intent: CensusIntent,
+  limits: CensusLimits,
+  // A check that may start later waits out the time between two scans instead of being refused.
+  mayWait = false,
+  // How many of the seller's daily checks this one has to leave.
+  kept = 0,
+): Promise<
+  | { reservationId: string; waitSeconds: number }
+  | { deferred: CensusDeferral; deferredAt?: string; managementAvailable?: boolean }
+> {
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [budgetLock]);
+  const usage = await usageNow(db, bindingId, limits);
+  const deferred = censusDeferral(usage, intent, limits, kept);
   const waits = mayWait && deferred === "seller-cooldown";
   if (deferred && !waits) {
+    const callsToExpire = usage.appCalls + limits.callsPerCheck - limits.appCallsPerDay;
     return {
       deferred,
-      deferredAt: await nextCensusAt(db, bindingId, deferred, limits, {
-        checksToExpire: usage.seller_checks - allowed + 1,
-        callsToExpire: usage.app_calls + limits.callsPerCheck - limits.appCallsPerDay,
-      }),
-      managementAvailable: refused !== "app-daily" && usage.seller_checks < limits.sellerChecksPerDay,
+      deferredAt: await nextCensusAt(db, bindingId, deferred, limits, kept, callsToExpire),
+      managementAvailable: censusDeferral(usage, "manage", limits) === null,
     };
   }
   const reservationId = randomUUID();
@@ -114,7 +150,7 @@ export async function reserveListingCensus(
    VALUES($1,$2,$3,$4)`,
     [reservationId, bindingId, intent, limits.callsPerCheck],
   );
-  return { reservationId, waitSeconds: waits ? Math.ceil(limits.cooldownSeconds - usage.since_scan!) : 0 };
+  return { reservationId, waitSeconds: waits ? Math.ceil(limits.cooldownSeconds - usage.sinceScanSeconds!) : 0 };
 }
 
 // Takes one call before a request. Runs outside any transaction so a call

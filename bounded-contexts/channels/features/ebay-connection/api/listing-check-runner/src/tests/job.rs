@@ -75,22 +75,26 @@ fn calls_are_reserved_and_spent_as_the_incumbent_does() {
             budget::LOCK,
             &format!("const budgetLock = \"{}\";", budget::LOCKED),
             budget::USED,
-            "sinceScanSeconds: usage.since_scan }, intent, limits, );",
+            "const deferred = censusDeferral(usage, intent, limits, kept);",
         ],
     );
     found(
         LEGACY_TS,
         &[
             "export const maximumLegacyPages = 30;",
+            "return { checks, calls: checks * 10, longChecks: checks * 4 };",
             "appCallsPerDay: 2000, callsPerCheck: maximumLegacyPages + 3, windowSeconds: 24 * 60 * 60, };",
-            "if (usage.appCalls + limits.callsPerCheck > limits.appCallsPerDay) return \"app-daily\"; if (usage.sellerChecks >= limits.sellerChecksPerDay) return \"seller-daily\"; if (intent === \"scan\" && ",
+            "if (usage.appCalls + limits.callsPerCheck > limits.appCallsPerDay) return \"app-daily\"; const day = dayOf(limits.sellerChecksPerDay); if (usage.sellerChecks + kept >= (usage.sellerCalls < day.calls ? day.longChecks : day.checks)) return \"seller-daily\"; if (intent === \"scan\" && ",
         ],
     );
     assert_eq!((budget::APP_CALLS, budget::CALLS), (2000, 33));
     assert_eq!(budget::WINDOW_SECONDS, 24.0 * 60.0 * 60.0);
-    assert_eq!(spent(1967, 33, 11, 12), None);
-    assert_eq!(spent(1967, 33, 12, 12), Some(Spent::Seller));
-    assert_eq!(spent(1968, 33, 12, 12), Some(Spent::App));
+    assert_eq!(spent(1967, 33, (11, 341), 12), None);
+    assert_eq!(spent(1967, 33, (12, 372), 12), Some(Spent::Seller));
+    assert_eq!(spent(1967, 33, (12, 120), 12), Some(Spent::Seller));
+    assert_eq!(spent(1967, 33, (47, 119), 12), None);
+    assert_eq!(spent(1967, 33, (48, 119), 12), Some(Spent::Seller));
+    assert_eq!(spent(1968, 33, (12, 372), 12), Some(Spent::App));
 }
 
 #[test]

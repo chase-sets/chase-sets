@@ -11,7 +11,7 @@ use crate::{
     app::{Shared, read_failed, sign_in, url},
     auth::{ChannelsManager, Viewer},
     clock::Clock,
-    text::ChannelsMsg,
+    text::{ChannelsMsg, Pilot},
     views::{EbayCheckPanel, EbayMatchesPage, Layout},
 };
 
@@ -48,6 +48,16 @@ pub struct Matches {
     pub deferred_at: Option<String>,
     /// Whether the deferred scan left the reserved check available for managing matches.
     pub management_available: bool,
+    /// Why a move confirmed now would not start. Absent from a Channels that only says so once asked.
+    pub move_refused: Option<Refused>,
+}
+
+#[derive(Deserialize)]
+pub struct Refused {
+    /// `seller-daily` or `app-daily`.
+    pub reason: String,
+    /// From when a move can start.
+    pub at: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -135,6 +145,16 @@ impl LegacyListing {
     }
 }
 
+/// The most listings one confirmation moves, as Channels accepts them.
+pub const MOST_MOVED: usize = 25;
+
+/// A move the seller confirmed that did not start.
+pub struct Unmoved {
+    pub words: String,
+    /// What they had chosen, so the page keeps it.
+    pub chosen: Vec<String>,
+}
+
 /// What the page offers for a slab the inventory does not have.
 #[derive(Clone, Copy)]
 pub struct Adding<'a> {
@@ -179,6 +199,16 @@ pub(crate) async fn link(
     render(&req, &viewer, &config, &headers, &route.id, &Place { added: None, ..route.place }, Some(form)).await
 }
 
+/// Why listings can't move yet, and from when they can.
+pub(crate) fn wait_words(t: ChannelsMsg, p: Pilot, clock: Clock, reason: &str, at: Option<&str>) -> String {
+    match (reason, at.map(|at| clock.moment(at))) {
+        ("app-daily", Some(time)) => p.ebay_move_wait_all(time).to_string(),
+        (_, Some(time)) => p.ebay_move_wait_seller(time).to_string(),
+        ("app-daily", None) => t.ebay_matches_deferred_app_daily().to_owned(),
+        (_, None) => t.ebay_matches_deferred_seller_daily().to_owned(),
+    }
+}
+
 pub(crate) fn api_path(id: &str) -> String {
     format!("/api/channels/ebay/connections/{}/listing-matches", segment(id))
 }
@@ -202,8 +232,20 @@ async fn render(
     };
     let caller = config.platform.caller(headers, config.proto, None);
     let path = api_path(id);
+    let clock = Clock::of(req);
+    let p: Pilot = req.t();
+    let mut unmoved = None;
     let answer = if let Some(form) = form {
         let choices: Vec<_> = form.choices.into_iter().filter(|value| !value.is_empty()).collect();
+        let moving = form.intent == "adopt";
+        // Channels answers each of these with the same error, and the seller's choices would be gone.
+        let problem = match choices.len() {
+            _ if !moving => None,
+            0 => Some(p.ebay_move_none().to_owned()),
+            count if count > MOST_MOVED => Some(p.ebay_move_too_many(count).to_string()),
+            _ if form.confirm_move != "yes" => Some(t.ebay_matches_legacy_unconfirmed().to_owned()),
+            _ => None,
+        };
         let body = if form.intent == "review" {
             serde_json::json!({"intent":form.intent,"proof":form.proof,"choices":choices,"confirmUnknown":form.confirm_unknown=="yes"})
         } else if form.intent == "manage" {
@@ -213,13 +255,25 @@ async fn render(
         } else {
             serde_json::json!({"intent":"scan"})
         };
-        let request = caller.request(Method::POST, &path, "channels").json(&body);
-        caller.write::<Matches>(request).await.map(|(screen, _)| screen)
+        if let Some(words) = problem {
+            unmoved = Some(Unmoved { words, chosen: choices });
+            caller.read::<Matches>(&path, "channels").await
+        } else {
+            let request = caller.request(Method::POST, &path, "channels").json(&body);
+            let answer = caller.write::<Matches>(request).await.map(|(screen, _)| screen);
+            if let (true, Ok(screen)) = (moving, &answer)
+                && let Some(reason) = screen.deferred.as_deref()
+            {
+                let words = format!("{} {}", p.ebay_move_nothing(), wait_words(t, p, clock, reason, screen.deferred_at.as_deref()));
+                unmoved = Some(Unmoved { words, chosen: choices });
+            }
+            answer
+        }
     } else {
         caller.read::<Matches>(&path, "channels").await
     };
-    let clock = Clock::of(req);
     let (screen, status, reason) = match answer {
+        Ok(screen) if unmoved.is_some() => (Some(screen), StatusCode::CONFLICT, None),
         Ok(screen) => (Some(screen), StatusCode::OK, None),
         Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => return sign_in(req),
         Err(error) if error.status() == Some(StatusCode::FORBIDDEN) => return read_failed(req, Some(viewer), error, None),
@@ -259,11 +313,12 @@ async fn render(
             html! {
                 <EbayMatchesPage
                     t={t}
-                    p={req.t()}
+                    p={p}
                     clock={clock}
                     id={id}
                     screen={screen.as_ref()}
                     reason={reason}
+                    unmoved={unmoved.as_ref()}
                     adding={adding}
                     labels={labels}
                 />
@@ -281,11 +336,12 @@ async fn render(
             >
                 <EbayMatchesPage
                     t={t}
-                    p={req.t()}
+                    p={p}
                     clock={clock}
                     id={id}
                     screen={screen.as_ref()}
                     reason={reason}
+                    unmoved={unmoved.as_ref()}
                     adding={adding}
                     labels={labels}
                 />
