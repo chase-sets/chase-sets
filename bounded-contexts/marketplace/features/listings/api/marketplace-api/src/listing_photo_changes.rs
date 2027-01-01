@@ -377,7 +377,8 @@ pub fn is_token(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::photos::{hydrated, tests::photo};
+    use crate::photos::tests::photo;
+    use chase_sets_marketplace_listing_photos::photos::hydrated;
 
     /// Two that are shown, and one that was removed.
     fn given() -> Vec<Value> {

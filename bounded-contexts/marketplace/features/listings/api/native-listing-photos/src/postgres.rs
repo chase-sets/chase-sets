@@ -49,7 +49,8 @@ impl From<Miss> for Fault {
     }
 }
 
-fn stream(listing: &str) -> String {
+/// The stream of a listing.
+pub fn stream(listing: &str) -> String {
     format!("marketplace.listing-{listing}")
 }
 
@@ -58,7 +59,8 @@ async fn limits(handler: &Handler<'_>) -> Result<Limits, Error> {
     Limits::read(document.as_ref()).ok_or(Error::State)
 }
 
-async fn draft(
+/// The listing, where it is this seller's own.
+pub async fn draft(
     handler: &Handler<'_>,
     listing: &str,
     account: &str,
@@ -75,16 +77,25 @@ pub async fn read(
 ) -> Result<(Limits, HashMap<String, Draft>), Error> {
     steps
         .on(MARKETPLACE, async |handler| {
-            let limits = limits(handler).await?;
-            let mut drafts = HashMap::new();
-            for listing in listings {
-                if let Some(draft) = draft(handler, listing, account).await? {
-                    drafts.insert((*listing).to_owned(), draft);
-                }
-            }
-            Ok((limits, drafts))
+            drafts(handler, account, listings).await
         })
         .await
+}
+
+/// [`read`] in a transaction of Marketplace that its caller has.
+pub async fn drafts(
+    handler: &Handler<'_>,
+    account: &str,
+    listings: &[&str],
+) -> Result<(Limits, HashMap<String, Draft>), Error> {
+    let limits = limits(handler).await?;
+    let mut drafts = HashMap::new();
+    for listing in listings {
+        if let Some(draft) = draft(handler, listing, account).await? {
+            drafts.insert((*listing).to_owned(), draft);
+        }
+    }
+    Ok((limits, drafts))
 }
 
 /// Puts a photo into a draft, in the last place and without saying which side it shows. One the

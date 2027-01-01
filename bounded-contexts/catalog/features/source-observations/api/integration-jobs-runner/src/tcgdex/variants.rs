@@ -141,6 +141,14 @@ const JAPANESE_HOLOS: [(&str, &[u32]); 7] = [
         ],
     ),
 ];
+/// `japaneseMirrorSetIds`: Japanese sets that printed each card without a rarity symbol also as a mirror,
+/// which TCGdex marks nowhere.
+const MIRRORED: [&str; 2] = ["SM8b", "SM12a"];
+/// `japaneseCardCorrections`: Japanese cards that TCGdex has the rarity and the finish of another for.
+const JAPANESE_CORRECTED: [(&str, u32, &str, &str); 2] = [
+    ("SM12a", 11, "Rare Holo", "holo"),
+    ("SM12a", 12, "None", "normal"),
+];
 
 /// The rarities of the secret cards of a Scarlet & Violet set, printed AR, SR, SAR and UR.
 const SECRETS: [&str; 4] = [
@@ -294,6 +302,13 @@ pub fn corrected(card: &Value, place: Place<'_>) -> Option<Value> {
             card[*fact] = (*value).into();
         }
     }
+    if place.language.to_lowercase() == "ja" {
+        correct_japanese(&mut card, set);
+        if MIRRORED.contains(&set) && card["rarity"] == "None" && is_without_mark(&card, set) {
+            with_mirror(&mut card, place);
+            return Some(card);
+        }
+    }
     correct_printings(&mut card, place);
     let is_stated = is_truthy(&card["rarity"]) && card["rarity"] != "None";
     if PROMOS.contains(&set) {
@@ -308,6 +323,34 @@ pub fn corrected(card: &Value, place: Place<'_>) -> Option<Value> {
         }
     }
     Some(card)
+}
+
+/// `correctJapaneseCard`
+fn correct_japanese(card: &mut Value, set: &str) {
+    let number = number_of(card);
+    let mut cards = JAPANESE_CORRECTED.iter();
+    let own = cards.find(|(of, at, ..)| *of == set && f64::from(*at) == number);
+    let Some((_, _, rarity, finish)) = own else {
+        return;
+    };
+    card["rarity"] = (*rarity).into();
+    let is_holo = *finish == "holo";
+    mark(card, &[("normal", !is_holo), ("holo", is_holo)]);
+    rename(card, |_| true, finish);
+}
+
+/// `withMirror`: a card in its ordinary print and its mirror. Both are known, so TCGdex's marks don't
+/// count: without an ordinary one the mirror would become the card itself.
+fn with_mirror(card: &mut Value, place: Place<'_>) {
+    let is_holo = is_japanese_holo(card, place);
+    card["rarity"] = NO_MARK.into();
+    mark(
+        card,
+        &[("normal", !is_holo), ("holo", is_holo), ("reverse", true)],
+    );
+    if is_holo {
+        rename(card, |detail| detail["type"] == "normal", "holo");
+    }
 }
 
 /// `isPrintedWithoutRarityMark`: whether TCGdex's "None" is a fact about this card. It also says so
