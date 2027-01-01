@@ -2588,7 +2588,8 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           payload: {},
         };
         const reservation = await reservePostageProviderEvent(deps.db, event);
-        const { processingResult } = await settleReservedCarrierEvent(event, reservation.payloadHash, context);
+        const applied = await settleReservedCarrierEvent(event, reservation.payloadHash, context);
+        const processingResult = applied.processingResult ?? applied.status;
         return processingResult.startsWith("refund-") || processingResult === "terminal-refund-status-ignored"
           ? { state: "settled" }
           : { state: "not-applied", detail: processingResult };
