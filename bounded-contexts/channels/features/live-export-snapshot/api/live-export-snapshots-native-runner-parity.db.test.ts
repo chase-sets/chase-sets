@@ -2314,18 +2314,18 @@ it.skipIf(!config)(
         await again("z-same");
         expect(await waiting("z")).toEqual(before);
         // One that is being read, waits for its retry, was answered, is ignored or was tried too often stays where it is.
-        const stands = (sku: string, set: string) =>
+        const altered = (sku: string, set: string) =>
           inStock(`UPDATE inventory_channel_sku_links SET ${set} WHERE account_id=$1 AND sku_id=$2`, [
             accountOf("z"),
             sku,
           ]);
-        await stands("2611", `claim_generation=1,attempts=1,next_attempt_at='${ago(-2)}'`);
-        await stands("2612", `attempts=2,next_attempt_at='${ago(-3)}'`);
-        await stands("2613", `facts='{"productId":"1","printing":"Normal"}'`);
-        await stands("2614", "ignored=true");
-        await stands("2615", `attempts=3,next_attempt_at='${ago(1)}'`);
-        await stands("2616", `attempts=7,next_attempt_at='${ago(1)}'`);
-        await stands("2617", `attempts=8,next_attempt_at='${ago(1)}'`);
+        await altered("2611", `claim_generation=1,attempts=1,next_attempt_at='${ago(-2)}'`);
+        await altered("2612", `attempts=2,next_attempt_at='${ago(-3)}'`);
+        await altered("2613", `facts='{"productId":"1","printing":"Normal"}'`);
+        await altered("2614", "ignored=true");
+        await altered("2615", `attempts=3,next_attempt_at='${ago(1)}'`);
+        await altered("2616", `attempts=7,next_attempt_at='${ago(1)}'`);
+        await altered("2617", `attempts=8,next_attempt_at='${ago(1)}'`);
         await placed("z", "2618", "card-z");
         await sent("z", "all", live(ago(6), ...range(2611, 2618).map((sku) => ({ sku }))));
         await again("z-all");
