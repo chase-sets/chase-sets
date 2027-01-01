@@ -16,9 +16,13 @@ export function isProviderOutcomeUnknown(error: ProviderAdapterError): boolean {
   return providerStatus < 400 || providerStatus === 408 || providerStatus === 409 || providerStatus >= 500;
 }
 
+/** A provider's code is one short word. Anything else could be text or a secret put in its place. */
+const loggableCode = (code: string | undefined) =>
+  code === undefined || (/^[\w.-]{1,64}$/u.test(code) && !/_secret_/iu.test(code)) ? code : "[unreadable]";
+
 /** What the log keeps of a provider's failure. Its own words can carry a secret or a buyer's details, so they stay out. */
 export const loggableProviderFailure = ({ category, providerStatus, providerCode }: ProviderAdapterError) => ({
   category,
   providerStatus,
-  providerCode,
+  providerCode: loggableCode(providerCode),
 });
