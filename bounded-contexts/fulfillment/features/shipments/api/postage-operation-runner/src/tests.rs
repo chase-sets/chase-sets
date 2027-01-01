@@ -1,9 +1,6 @@
 use crate::*;
 use chase_sets_projection_runner::Fact;
-use chase_sets_settlement_fulfillment_source_runner::{
-    Stop,
-    wallet::{self, Rule},
-};
+use chase_sets_settlement_fulfillment_source_runner::{Stop, wallet};
 use serde_json::{Value, json};
 
 const AT: &str = "2026-12-24T12:00:00.000Z";
