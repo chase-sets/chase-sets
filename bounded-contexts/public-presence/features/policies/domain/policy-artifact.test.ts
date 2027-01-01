@@ -73,7 +73,7 @@ describe("public policy artifact closed schema", () => {
       sections: [{ ...firstSection, placeholderScope: "legacy field" }, ...rest],
     } as unknown as PublicPolicyArtifact;
     expect(validatePublicPolicyArtifactStructure(withSectionUnknown)).toContain(
-      "Terms of Service artifact has unexpected field 'sections['wallet-nature-custody-interest'].placeholderScope'.",
+      "Terms of Service artifact has unexpected field 'sections['agreement-and-incorporated-policies'].placeholderScope'.",
     );
 
     const withManifestUnknown = {
@@ -84,7 +84,7 @@ describe("public policy artifact closed schema", () => {
       ],
     } as unknown as PublicPolicyArtifact;
     expect(validatePublicPolicyArtifactStructure(withManifestUnknown)).toContain(
-      "Terms of Service artifact has unexpected field 'sections['wallet-nature-custody-interest'].reviewManifest.internalNote'.",
+      "Terms of Service artifact has unexpected field 'sections['agreement-and-incorporated-policies'].reviewManifest.internalNote'.",
     );
 
     const withAssumptionUnknown = {
@@ -101,7 +101,7 @@ describe("public policy artifact closed schema", () => {
       ],
     } as unknown as PublicPolicyArtifact;
     expect(validatePublicPolicyArtifactStructure(withAssumptionUnknown)).toContain(
-      "Terms of Service artifact has unexpected field 'sections['wallet-nature-custody-interest'].reviewManifest.assumptions[].confidence'.",
+      "Terms of Service artifact has unexpected field 'sections['agreement-and-incorporated-policies'].reviewManifest.assumptions[].confidence'.",
     );
   });
 
@@ -145,7 +145,7 @@ describe("public policy artifact closed schema", () => {
       ],
     } as unknown as PublicPolicyArtifact;
     expect(validatePublicPolicyArtifactStructure(withBadDecisionRefs)).toContain(
-      "Terms of Service section 'wallet-nature-custody-interest' review manifest decision refs must be positive issue numbers.",
+      "Terms of Service section 'agreement-and-incorporated-policies' review manifest decision refs must be positive issue numbers.",
     );
 
     const withBadReviewStatus = {
@@ -153,7 +153,7 @@ describe("public policy artifact closed schema", () => {
       sections: [{ ...firstSection, reviewStatus: "approved" }, ...rest],
     } as unknown as PublicPolicyArtifact;
     expect(validatePublicPolicyArtifactStructure(withBadReviewStatus)).toContain(
-      "Terms of Service section 'wallet-nature-custody-interest' review status must be one of counsel-required, owner-approved, counsel-approved.",
+      "Terms of Service section 'agreement-and-incorporated-policies' review status must be one of counsel-required, owner-approved, counsel-approved.",
     );
   });
 
@@ -236,14 +236,14 @@ describe("owner approval", () => {
     });
     expect(found).toContain(noCounsel);
     expect(found.filter((error) => error.endsWith("is not approved."))).toHaveLength(
-      requiredTermsOfServiceSubjectIds.length / 2,
+      Math.floor(requiredTermsOfServiceSubjectIds.length / 2),
     );
   });
 });
 
 describe("publication-to-activation invariant", () => {
   it("rejects publication and activation while the Terms liability floor is still a placeholder", () => {
-    const sectionId = "disclaimers-and-liability-limits";
+    const sectionId = "liability-limits";
     const draftText = termsOfServicePolicyArtifact.sections
       .find((section) => section.id === sectionId)!
       .draftText.replace("US$100", "[LIABILITY-CAP-FLOOR-AMOUNT]");
@@ -260,7 +260,7 @@ describe("publication-to-activation invariant", () => {
 
     const artifact = withPlaceholder(approvedTermsArtifact());
 
-    const error = "Terms of Service section 'disclaimers-and-liability-limits' contains an operative placeholder.";
+    const error = "Terms of Service section 'liability-limits' contains an operative placeholder.";
     expect(validatePublicPolicyArtifactStructure(artifact)).toContain(error);
     expect(evaluatePublicPolicyPublicationReadiness(artifact, requiredTermsOfServiceSubjectIds)).toEqual({
       ready: false,
