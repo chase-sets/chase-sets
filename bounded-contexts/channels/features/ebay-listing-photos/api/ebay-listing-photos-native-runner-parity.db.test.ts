@@ -513,6 +513,8 @@ it.skipIf(!config)(
         own?: string;
         /** What happened to the draft since it was made. */
         since?: readonly string[];
+        /** The slab Marketplace knows the draft by, for the card's number at eBay. */
+        slab?: (listingId: string) => object;
       }>;
       const ownListings = new Map<string, string>();
       const listingOf = (seller: string, card: string) => ownListings.get(seller + "/" + card) ?? draftOf(seller, card);
@@ -520,7 +522,7 @@ it.skipIf(!config)(
       const selling = async (seller: string, listed: Readonly<Record<string, Card>>) => {
         await connected(seller);
         const { accountId, connectionId } = targetOf(seller);
-        for (const [card, { images = [photo(), photo()], draft, own, since = [] }] of Object.entries(listed)) {
+        for (const [card, { images = [photo(), photo()], draft, own, since = [], slab }] of Object.entries(listed)) {
           const listingId = String(120_000_000_000 + cards.size);
           cards.set(seller + "/" + card, listingId);
           if (images) ebay.listed.set(listingId, images);
@@ -547,7 +549,8 @@ it.skipIf(!config)(
           if (draft === null) continue;
           if (own) ownListings.set(seller + "/" + card, own);
           const made = own ?? draftId;
-          await append(inc, made, "created", created(made, draft ?? accountId));
+          const gradedCard = slab?.(listingId) ?? null;
+          await append(inc, made, "created", { ...created(made, draft ?? accountId), gradedCard });
           for (const what of since) await append(inc, made, what, what === "paused" ? { reason: "seller" } : {});
         }
         await passed(inc, 0, seller);
@@ -1104,7 +1107,9 @@ it.skipIf(!config)(
           status?: string;
           company?: string;
           grade?: string | null;
-          number?: (is: string) => string;
+          number?: (is: string) => string | null;
+          /** Its inventory item, if it is not the one of the card. */
+          item?: string;
         }>;
         type Slab = Readonly<{
           card?: Card;
@@ -1118,12 +1123,19 @@ it.skipIf(!config)(
           elsewhere?: true;
           /** The draft that was named when the photos were asked for, if it is not the listing's own. */
           named?: string;
+          /** The draft the list gave the card when it added it. The one that was named is another then. */
+          first?: string;
         }>;
         /** The number on a listing's slab. */
         const certified = (listingId: string) => "7" + listingId.slice(-7);
+        const graded = ({ company = "PSA", grade = "GEM MT 10", number = String }: Here, listingId: string) => ({
+          gradingCompany: company,
+          grade,
+          certificationNumber: number(certified(listingId)),
+        });
         const listedHere = async (side: Side, seller: string, card: string, listings: readonly Here[]) => {
-          for (const { id, status = "draft", company = "PSA", grade = "GEM MT 10", number } of listings) {
-            const certificationNumber = (number ?? String)(certified(numberOf(seller, card)));
+          for (const here of listings) {
+            const { id, status = "draft", item = "inv_" + draftOf(seller, card) } = here;
             await side.channels.query(
               `INSERT INTO channels_listing_publication_facts(listing_id,account_id,inventory_item_id,catalog_item_id,quantity_cap,
                   selected_options,selected_option_key,listing_status,graded_card,updated_at,listing_stream_version)
@@ -1131,25 +1143,31 @@ it.skipIf(!config)(
               [
                 id ?? draftOf(seller, card),
                 targetOf(seller).accountId,
-                "inv_" + draftOf(seller, card),
+                item,
                 status,
-                JSON.stringify({ gradingCompany: company, grade, certificationNumber }),
+                JSON.stringify(graded(here, numberOf(seller, card))),
                 ago(5),
               ],
             );
           }
         };
         const slabs = async (seller: string, given: Readonly<Record<string, Slab>>, list = true) => {
-          await selling(seller, Object.fromEntries(Object.entries(given).map(([name, { card = {} }]) => [name, card])));
+          const drafts = Object.entries(given).map(([name, { card = {}, here = [] }]) => {
+            const own = here.find(({ id }) => !id) ?? {};
+            return [name, { slab: (listingId: string) => graded(own, listingId), ...card }] as const;
+          });
+          await selling(seller, Object.fromEntries(drafts));
           const { accountId, connectionId } = targetOf(seller);
           const { channels: db } = inc;
           const choices: object[] = [];
-          for (const [card, { here = [{}], grades = ["GEM MT 10"], row, elsewhere, named }] of Object.entries(given)) {
+          for (const [card, slab] of Object.entries(given)) {
+            const { here = [{}], grades = ["GEM MT 10"], row, elsewhere, first } = slab;
+            const named = slab.named ?? (row === "added" && !first ? null : draftOf(seller, card));
             const listingId = numberOf(seller, card);
             const ofCard = [connectionId, listingId];
             await db.query(
               "UPDATE channels_ebay_listing_photos SET draft_id=$3 WHERE connection_id=$1 AND listing_id=$2",
-              [...ofCard, named ?? draftOf(seller, card)],
+              [...ofCard, named],
             );
             const stock = "channels_ebay_listing_stock";
             if (elsewhere)
@@ -1162,6 +1180,11 @@ it.skipIf(!config)(
               await db.query(
                 `UPDATE ${stock} SET status=$3,reason=$4,item_id=NULL,draft_id=NULL WHERE connection_id=$1 AND listing_id=$2`,
                 [...ofCard, row, row === "refused" ? "changed" : null],
+              );
+            if (first)
+              await db.query(
+                `UPDATE ${stock} SET draft_id=$3,item_id='inv_'||$3,listing=listing||$4 WHERE connection_id=$1 AND listing_id=$2`,
+                [...ofCard, first, JSON.stringify({ company: "PSA", certificate: certified(listingId) })],
               );
             await listedHere(inc, seller, card, here);
             if (grades)
@@ -1193,7 +1216,29 @@ it.skipIf(!config)(
           },
           "second-grade": { grades: ["GEM MT 10", "PRISTINE 10"], here: [{ grade: "Pristine 10" }] },
           refused: { row: "refused" },
-          "list-made": { row: "added", named: "lst_other" },
+          "list-made": { row: "added" },
+          "another-named": { row: "added", named: "lst_other" },
+          // The card was added from the list, and its draft is gone or is not.
+          again: {
+            row: "added",
+            first: "lst_again",
+            here: [{ id: "lst_again", status: "withdrawn", item: "inv_lst_again" }, { grade: "MINT 9" }],
+            grades: null,
+          },
+          "first-there": {
+            row: "added",
+            first: "lst_there",
+            here: [{ id: "lst_there", item: "inv_lst_there", number: () => "1" }, { grade: "MINT 9" }],
+          },
+          "two-again": {
+            row: "added",
+            first: "lst_gone",
+            here: [{ id: "lst_gone", status: "withdrawn", item: "inv_lst_gone" }, {}, { id: "lst_more" }],
+          },
+          "had-grade": { here: [{ id: "lst_had", status: "withdrawn" }, { grade: "MINT 9" }] },
+          // Marketplace knows what Channels does not know yet.
+          "other-number": { card: { slab: (listingId) => graded({ number: () => "1" }, listingId) } },
+          "no-number": { card: { slab: (listingId) => graded({ number: () => null }, listingId) } },
           renewed: { here: [{ id: "lst_renewed", status: "withdrawn" }, {}] },
           "other-grade": { here: [{ grade: "MINT 9" }] },
           "no-grade": { here: [{ grade: null }] },
@@ -1220,6 +1265,14 @@ it.skipIf(!config)(
           two: { card: { draft: null }, row: "added", here: [{ id: "lst_first" }, { id: "lst_second" }] },
         });
         await pass("j-own", "j-own");
+        // The number changes while a photo is made and kept, and changes back.
+        await slabs("j-renumbered", { card: {} });
+        const numbered = (certificationNumber: string) => (side: Side) =>
+          append(side, draftOf("j-renumbered", "card"), "certification-number-set", { certificationNumber });
+        await pass("j-renumbered", "j-renumbered", {}, whileStored(numbered("1")));
+        await onward(60, "j-renumbered");
+        for (const side of [inc, native]) await numbered(certified(numberOf("j-renumbered", "card")))(side);
+        await pass("j-numbered-back", "j-renumbered");
         console.info("j: slabs that name a draft");
       });
       expect(said).toEqual(RECEIPTS);
@@ -1324,9 +1377,11 @@ const RECEIPTS: readonly string[] = [
   "i-at-once=ran 1 1 1 | processed 1",
   "i-one=card: done with 1+2, draft of 2 | calls 1 of 1",
   "i-two=card: done with 1+2, draft of 2 | calls 1 of 1",
-  "j-found=ran 1 1 1 | interval completed | asked 1 and for 12 pictures | processed 16 | 6 cards: done with 1+2, draft of 2 | 9 cards: waiting tried 1 due in 60 s, draft of 0 | closed: failed closed, draft of 0 | calls 1 of 1",
-  "j-found-later=ran 1 1 1 | interval completed | asked 1 and for 2 pictures | processed 9 | 7 cards: done with 1+2, draft of 2 | 8 cards: waiting tried 2 due in 300 s, draft of 0 | closed: failed closed, draft of 0 | calls 1 of 1+1 of 1",
+  "j-found=ran 1 1 1 | interval completed | asked 1 and for 18 pictures | processed 23 | 8 cards: done with 1+2, draft of 2 | 14 cards: waiting tried 1 due in 60 s, draft of 0 | closed: failed closed, draft of 0 | calls 1 of 1",
+  "j-found-later=ran 1 1 1 | interval completed | asked 1 and for 4 pictures | processed 14 | 9 cards: done with 1+2, draft of 2 | 13 cards: waiting tried 2 due in 300 s, draft of 0 | closed: failed closed, draft of 0 | calls 1 of 1+1 of 1",
   "j-none=ran 1 1 0 | interval completed | asked 0 and for 0 pictures | processed 1 | card: waiting tried 1 due in 60 s, draft of 0",
   "j-no-list=ran 1 1 0 | interval completed | asked 0 and for 0 pictures | processed 1 | card: waiting tried 1 due in 60 s, draft of 0",
   "j-own=ran 1 1 1 | interval completed | asked 1 and for 2 pictures | processed 2 | one: done with 1+2, draft of 2 | two: waiting tried 1 due in 60 s, no draft | calls 1 of 1",
+  "j-renumbered=ran 1 1 0 | interval completed | asked 1 and for 1 pictures | processed 1 | card: waiting tried 1 due in 60 s, draft of 0 | calls 1 of 1",
+  "j-numbered-back=ran 1 1 1 | interval completed | asked 1 and for 2 pictures | processed 1 | card: done with 1+2, draft of 2 | calls 1 of 1+1 of 1",
 ];
