@@ -25,6 +25,8 @@ import {
   insertAccountSelectionToken,
   lockPendingMagicLinkRegistration,
   recordPendingRegistrationAdmission,
+  restoreMagicLinkToken,
+  restorePhoneCodeToken,
   type PendingRegistration,
   insertChallenge,
   insertGuestCheckoutClaimToken,
@@ -160,6 +162,42 @@ describeDb("auth token store persistence boundary", () => {
       ]);
 
       expectExactlyOneWinner(results);
+    });
+  });
+
+  describe("restoring a magic link token", () => {
+    async function storeUsedLink(tokenHash: string) {
+      await insertMagicLinkToken(pool, {
+        tokenId: `cmd_${tokenHash}`,
+        userId: null,
+        email: "new@example.com",
+        tokenHash,
+        deliveryToken: null,
+        expiresAt: futureIso(),
+      });
+      await expect(consumeMagicLinkToken(pool, tokenHash)).resolves.not.toBeNull();
+    }
+
+    it("makes a used link work once more", async () => {
+      await storeUsedLink("hash_restore");
+      await storeUsedLink("hash_restore_other");
+
+      await restoreMagicLinkToken(pool, "cmd_hash_restore");
+
+      await expect(consumeMagicLinkToken(pool, "hash_restore")).resolves.toMatchObject({ email: "new@example.com" });
+      await expect(consumeMagicLinkToken(pool, "hash_restore")).resolves.toBeNull();
+      await expect(consumeMagicLinkToken(pool, "hash_restore_other")).resolves.toBeNull();
+    });
+
+    it("leaves a link that expired since used", async () => {
+      await storeUsedLink("hash_restore_expired");
+      await pool.query("UPDATE identity_magic_link_tokens SET expires_at = $1", [pastIso()]);
+
+      await restoreMagicLinkToken(pool, "cmd_hash_restore_expired");
+
+      await expect(
+        readConsumedAt("identity_magic_link_tokens", "token_hash", "hash_restore_expired"),
+      ).resolves.not.toBeNull();
     });
   });
 
@@ -470,6 +508,52 @@ describeDb("auth token store persistence boundary", () => {
         }),
       ).resolves.toEqual({ status: "rejected", invalidated: false });
       await expect(readConsumedAt("identity_phone_code_tokens", "code_hash", "hash_phone_expired")).resolves.toBeNull();
+    });
+
+    describe("restoring a used code", () => {
+      const verify = (codeHash = "hash_phone_restore") =>
+        verifyPhoneCodeToken(pool, {
+          tokenId: "cmd_phone_restore",
+          phone: "+13125550104",
+          codeHash,
+          maxFailedAttempts: 5,
+        });
+
+      beforeEach(async () => {
+        await insertPhoneCodeToken(pool, {
+          tokenId: "cmd_phone_restore",
+          userId: null,
+          phone: "+13125550104",
+          codeHash: "hash_phone_restore",
+          deliveryCode: "123456",
+          expiresAt: futureIso(),
+        });
+      });
+
+      it("makes it work once more and keeps counting wrong tries", async () => {
+        for (let attempt = 1; attempt < 5; attempt += 1) await verify("hash_phone_wrong");
+        await expect(verify()).resolves.toMatchObject({ status: "verified" });
+
+        await restorePhoneCodeToken(pool, "cmd_phone_restore");
+        await expect(verify()).resolves.toMatchObject({ status: "verified" });
+        await expect(verify()).resolves.toEqual({ status: "rejected", invalidated: false });
+
+        await restorePhoneCodeToken(pool, "cmd_phone_restore");
+        await expect(verify("hash_phone_wrong")).resolves.toEqual({ status: "rejected", invalidated: true });
+        await restorePhoneCodeToken(pool, "cmd_phone_restore");
+        await expect(verify()).resolves.toEqual({ status: "rejected", invalidated: false });
+      });
+
+      it("leaves a code that expired since used", async () => {
+        await verify();
+        await pool.query("UPDATE identity_phone_code_tokens SET expires_at = $1", [pastIso()]);
+
+        await restorePhoneCodeToken(pool, "cmd_phone_restore");
+
+        await expect(
+          readConsumedAt("identity_phone_code_tokens", "code_hash", "hash_phone_restore"),
+        ).resolves.not.toBeNull();
+      });
     });
 
     it("lets exactly one concurrent consumer win a phone code token race", async () => {

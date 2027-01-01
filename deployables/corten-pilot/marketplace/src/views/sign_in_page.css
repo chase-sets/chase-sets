@@ -59,6 +59,20 @@
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
 }
+/* The terms of a new account: one checkbox, and a link to read each policy. */
+.consent {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.consent ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 .advice {
   display: grid;
   gap: var(--space-2);
