@@ -11,7 +11,7 @@ const UNREAD: &str =
 impl Rule {
     /// The rule at a moment for the lots of `Wallet::fundings`, `fundings_past` or `fundings_of`. Nobody is asked
     /// about none. Where nobody can say, all added money waits and the rest of the wallet works as it did; `warn`
-    /// gets a line that names the account and the kind of failure.
+    /// gets a line that says who did not answer, and not for whom they were asked.
     pub async fn asked(
         reads: &mut impl Reads,
         account: &str,
@@ -27,7 +27,7 @@ impl Rule {
         match spendable_at(reads, account, at, &of).await {
             Ok(spendable) => Self::new(at, spendable),
             Err(why) => {
-                warn(&format!("{UNREAD} (account {account}: {why})"));
+                warn(&format!("{UNREAD} ({why})"));
                 Self::default()
             }
         }

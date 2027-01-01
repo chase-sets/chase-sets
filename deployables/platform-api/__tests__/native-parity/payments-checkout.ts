@@ -367,9 +367,27 @@ export async function balances(bench: Bench) {
   // Added money that waits pays for nothing yet, and what was earned does.
   await written(addedAt(when));
   await told("added money that waits", []);
+  const earned: Event = [
+    "ledger-entry-posted",
+    {
+      ledgerEntryId: "led_1",
+      kind: "sale",
+      direction: "credit",
+      amount: "5.00",
+      currencyCode: "usd",
+      fundsStatus: "available",
+      orderId: null,
+      paymentId: null,
+      payoutId: null,
+      description: null,
+      postedAt: when,
+    },
+  ];
   await wallet("5.00", "10.00");
+  await written([...addedAt(when), earned]);
   await told("some money beside added money that waits", [terms]);
   await wallet("0.00", "10.00");
+  await written(addedAt(when));
   await knownSince(bench, account, ago(60 * day));
   await startedAt(bench, account, "wfp_1", when);
   await told("added money of an account of long standing", [terms]);
