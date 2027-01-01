@@ -12,9 +12,8 @@ it for support requests and Fulfillment for the parcels a facility takes in.
    TypeScript API certifies itself with. A host where one comes out differently takes nobody's picture. The files are
    copies of those in `../__fixtures__/evidence`, and a test holds them to these.
 4. At most eleven pictures of a process are being drawn or waiting for it. Another is refused as `busy`.
-
-5. The program may take 1.5 GiB of memory for such a picture. One of 24 megapixels of which nothing may be lost takes
-   about 800 MB. A process has one picture drawn at a time, whichever context asks, so a container needs that much
+5. The program may take 1.5 GiB of memory for such a picture. A lossless one of 24 megapixels takes about
+   800 MB. A process has one picture drawn at a time, whichever context asks, so a container needs that much
    room once, beside what the host itself takes.
 
 `bucket` and `pictures` make what a host needs of its settings, whose names are in `place.rs`.

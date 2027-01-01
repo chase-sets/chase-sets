@@ -266,9 +266,14 @@ export async function races(bench: Bench) {
       times(() => same),
     );
     const isDone = answers.some(({ status }) => status === 201);
-    // Whoever comes before the first has put the photo puts it there too, under its name, which takes two events.
+    // Whoever comes before the first has put the photo puts it there too, under its name, which takes two events each.
     const more = (await stored(bench)) - events - asked - 4;
-    compare.note(name, isDone && more >= 0 && more % 2 === 0 ? null : `store ${more} events more than one alone`);
+    compare.note(
+      name,
+      isDone && more >= 0 && more <= 2 * (crowded - 1) && more % 2 === 0
+        ? null
+        : `store ${more} events more than one alone`,
+    );
     compare.note(name, puts() === before + 1 ? null : `keep ${puts() - before} files`);
 
     for (const door of doors) await compare.alone(`${what} once more`, "native", same, door, 201);
