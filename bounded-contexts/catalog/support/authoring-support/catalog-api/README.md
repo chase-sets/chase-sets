@@ -203,9 +203,9 @@ in the words of the tool. Whether somebody operates the platform the host asks o
 
 They change single Categories, Blueprints, Reference Records and items the same way, with 35 tools in
 `agents/changes.rs`. Each ends in the command of its route, which asks of the relationships of a Reference Record what
-[the routes ask](#what-it-refuses-and-what-it-keeps) (2). Arguments that do not fit are refused before that, in the words and the order of its `mcp.ts`.
-The refusal to publish an item says what the item lacks. The host keeps the keys of these calls
-([What agents find](../../../../../deployables/platform-api/native/README.md#what-agents-find), 7). A text that holds the
+[the routes ask](#what-it-refuses-and-what-it-keeps) (2). Arguments that do not fit are refused before that, in the
+words and the order of its `mcp.ts`. The refusal to publish an item says what the item lacks. The host keeps the keys of
+these calls ([What agents find](../../../../../deployables/platform-api/native/README.md#what-agents-find), 7). A text that holds the
 character NUL, which PostgreSQL cannot store, is refused, while the TypeScript API answers that something failed.
 
 Ten more tools in `agents/many.rs` publish, end or edit many items at once, or publish or end many Blueprints or
