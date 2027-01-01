@@ -63,10 +63,13 @@ a change the other made.
 
 The host relays the rest:
 
-Only the stream `GET /import-batches/jobs/{jobId}/events`, while the host is not told where
-[streams](../../../../../../deployables/platform-api/native/README.md#streams) are counted
-(`PLATFORM_CONTROL_DATABASE_URL`). Every other route is here, and a test fails when one is neither here nor
-left.
+1. `POST /checkout-reservations/batch`, which keeps up to 50 lines of a checkout in one request. Each line has
+   its own attempt and receipt, so either host goes on with what the other kept.
+2. The stream `GET /import-batches/jobs/{jobId}/events`, while the host is not told where
+   [streams](../../../../../../deployables/platform-api/native/README.md#streams) are counted
+   (`PLATFORM_CONTROL_DATABASE_URL`).
+
+Every other route is here, and a test fails when one is neither here nor left.
 
 `selection.rs` reads a card's product schema: which options were chosen, which are graded and which are
 still to choose. The source profiles that `GET /import-batches/sources` tells are those the
@@ -139,7 +142,7 @@ answers one only while each route it tells of is native.
 5. The row of a place is written with its event. The worker writes it again from the event, with the same
    values.
 6. A change that waits 5 seconds for another one, or finds that another was first, is 409 `conflict` and
-   can be sent again.
+   can be sent again. "What a checkout keeps" tells how that differs for a checkout.
 7. Where the answer to the commit is lost it is 500, and the same attempt says what became of it.
 
 ## How an item comes into stock
@@ -293,8 +296,9 @@ answers one only while each route it tells of is native.
    buyer's account too, and only the buyer is told it. More time has no receipt: the same request again
    gives more.
 6. What cannot be kept is 409. Its code is `checkout_reservation_unavailable` where too few are free, and
-   `validation_failed` for anything else. Many buyers may want one item at once: each waits for the one
-   before, for 5 seconds at most.
+   `validation_failed` for anything else that Inventory refuses. Many buyers may want one item at once: each
+   waits for the one before, for 5 seconds at most. Where that is too short, or anything else fails, it is
+   500, because the stock may be kept all the same. The checkout then looks its attempt up.
 7. The TypeScript API cancels a checkout and asks for the release over HTTP. Checkout's native route calls
    `for_checkout.rs` instead, which is the same work, for the same callers, with the same attempt and
    answers, over Inventory's own database access. It does so even where the environment does not name
@@ -354,7 +358,7 @@ answers one only while each route it tells of is native.
 
 ## Before the TypeScript routes go
 
-Three things are left to them that this host has to do itself first:
+Four things are left to them that this host has to do itself first:
 
 1. A file above the limits of "How a file is sent". The largest request the TypeScript API takes is 18 MiB,
    which is a file of 8 MiB as text in JSON.
@@ -363,6 +367,7 @@ Three things are left to them that this host has to do itself first:
    pages.
 3. The start from a seller's own record that needs more than that. Its digest is taken of all its rows at
    once, and they are compared with all of the seller's stock.
+4. `POST /checkout-reservations/batch`.
 
 ## Database access
 
@@ -452,7 +457,8 @@ For its changes it also needs:
 13. A change of stock needs a reason, which `return-restocked` is not: only a restock decision makes such
     a change. An item has 2,147,483,647 at most, and no more is taken away or sold at once. Anything else
     is 400 `validation_failed`. Events that were stored with a blank reason are still read.
-14. A change of stock that waited 5 seconds for another one is always 409 `conflict` here.
+14. A change of stock that waited 5 seconds for another one is always 409 `conflict` here. Stock that a
+    checkout asks for is the exception: that is 500 in both.
 15. A choice of channels in a body that is no JSON is 400 here.
 16. A sale whose key was taken and never ended is 503 `offline_sale_unconfirmed` here. The TypeScript looks
     for its event first. No sale leaves such a key: it is taken and ended in one transaction.
@@ -467,10 +473,10 @@ For its changes it also needs:
 21. Where another change was first while listing stock was seen to, it is 409 `conflict` here and can be sent
     again, and what this API cannot do is 500. The TypeScript answers 400 `validation_failed` to both. A
     field that has no text is 400 "Request failed." here.
-22. Where a checkout asks and a database does not answer, or an event cannot be read, it is 500 here. The
-    TypeScript answers 409. After a 500 the checkout looks its attempt up, so stock that was kept is not
-    taken for stock that was not. A checkout of more than 10,000 events is 500 as well. What a checkout says
-    of the cart it clears is not looked at here.
+22. Where a checkout asks for more time or lets stock go, and a database does not answer or an event cannot be
+    read, it is 500 here. The TypeScript answers 409. It also does so where a checkout asks for stock and the
+    stored history of the item or of a hold cannot be read. A checkout of more than 10,000 events is 500 as
+    well. What a checkout says of the cart it clears is not looked at here.
 23. A hold nobody came back to whose events do not hold together is left as it is here, and the others are
     ended. The TypeScript ends it where it can, and refuses the checkout where it cannot. Which of
     a line's holds is asked for may be the 9,007,199,254,740,966th at most here.

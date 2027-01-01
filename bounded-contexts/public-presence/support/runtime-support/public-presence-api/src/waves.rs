@@ -9,7 +9,7 @@ use chase_sets_event_store::Pool;
 use chase_sets_projection_runner::time::{self, Parsed};
 use serde_json::Value;
 
-const POLICY: &str = "public-presence.beta-waves";
+pub const POLICY: &str = "public-presence.beta-waves";
 
 const IN_FORCE: &str = "\
 SELECT document_id, value FROM platform_policy_documents \
@@ -202,32 +202,8 @@ pub async fn in_force(db: &Pool, now: &str) -> Result<Result<Policy, Refusal>, F
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::first_policies::launch;
     use serde_json::json;
-
-    /// The value at launch, as the TypeScript has it.
-    pub fn launch() -> Value {
-        let wave = |number: i64, opens: &str, invites: i64, exposure: i64| {
-            json!({
-                "waveNumber": number,
-                "opensAt": format!("{opens}T00:00:00.000Z"),
-                "inviteCount": invites,
-                "rolloutExposurePercent": exposure,
-            })
-        };
-        json!({
-            "waves": [
-                wave(1, "2026-07-31", 100, 10),
-                wave(2, "2026-08-07", 250, 25),
-                wave(3, "2026-08-14", 500, 50),
-            ],
-            "publicLaunchAt": "2026-09-01T00:00:00.000Z",
-            "operationsGates": {
-                "maxCheckoutFailureRatePercent": 2,
-                "requireNearRealTimeProjections": true,
-                "requireSupportWithinSoloOperatorCapacity": true,
-            },
-        })
-    }
 
     #[test]
     fn a_policy_is_read_as_its_waves() {

@@ -151,6 +151,15 @@ impl Ownership {
         self.sizes = sizes;
     }
 
+    /// Whether any change of this context is made here. A route that is not a `GET` counts as one, as in
+    /// `<context>:writes`.
+    pub fn makes_changes(&self, context: &str) -> bool {
+        self.routes.iter().any(|route| {
+            let Owned { mount, rule } = route.owned;
+            !route.handed_back && mount.name == context && rule.method != Method::GET
+        })
+    }
+
     /// Whether a context is enabled.
     pub fn has(&self, name: &str) -> bool {
         self.contexts.iter().any(|one| one.mount.name == name)

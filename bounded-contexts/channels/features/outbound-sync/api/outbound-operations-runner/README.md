@@ -8,7 +8,9 @@ exports that are due, and settles what a stopped worker or extension left open.
 
 The smaller `runs` feature has only how the changes for a sync run are taken and how the run
 and its operations end, without eBay's client. Channels' API composes and ends a seller's own
-run with it.
+run with it, and settles what a seller's extension reports of its work and, where it uploaded
+some, of the run of that (`postgres/reports.rs`). That happens on the API's transaction, which
+holds the connection, and a report that is not taken whole is rolled back there.
 
 This crate selects nothing. The worker's native host runs the lane when `WORKER_NATIVE_JOBS`
 lists it, which is empty by default. The host calls `chase_sets_channels_ebay::keep` with the
@@ -76,8 +78,8 @@ completed. The others still have their turn.
 - A host with a commit wake context is told of this lane's Channels events. The incumbent
   tells nobody.
 - Read-backs of a TCGplayer sync that are already stored are not checked for their shape again.
-- Of the settlement of a sync run's members, it has only what an expired claim and a seller's
-  word on a run of their own can end as.
+- Of the settlement of a sync run's members, it has only what an expired claim, a seller's word on
+  a run of their own and an extension's word on what it uploaded can end as.
 - Scheduling order pulls is left out, because no deployment has the authority it needs.
 - eBay's own words for a refusal are not logged. The incumbent logs them
   (`../../../ebay-publication/api/refusal-log.ts`), so this has to be added before the cutover.

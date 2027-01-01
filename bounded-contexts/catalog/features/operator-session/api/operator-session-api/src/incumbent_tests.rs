@@ -62,6 +62,14 @@ fn the_typescript_is_the_one_this_follows() {
             0x049a_21cc_297f_4abf,
         ),
         (
+            part(
+                GRANTS,
+                "  async function requireUnendedGrant(",
+                "  async function authenticate(",
+            ),
+            0xee39_e1ce_ba7c_1908,
+        ),
+        (
             part(GRANTS, "function grantsCatalogManage(", "\n}\n"),
             0x2c8a_ac0c_bff6_be1f,
         ),
@@ -75,7 +83,7 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             part(GRANTS, "    async execute(action", "\n    },\n"),
-            0x1ac2_bf0c_51bd_2d5d,
+            0x0711_d1d1_96b5_8614,
         ),
         (
             part(
@@ -115,6 +123,7 @@ fn the_statements_are_the_same() {
         grants::LAST,
         grants::END_ALL,
         grants::ADD,
+        grants::UNENDED,
         grants::FIND,
         grants::END_ONE,
     ] {
