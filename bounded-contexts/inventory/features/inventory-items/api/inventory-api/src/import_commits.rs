@@ -261,11 +261,12 @@ async fn keep(
     let mut proof = Proof::new(account, batch);
     loop {
         let told = session.query_into(PAGE, &[], |page| {
-            let rows = page.iter().map(|row| column::<Value>(row, 0));
-            rows.map(|row| Ok(proof.takes(&row?)))
-                .collect::<Result<Vec<()>, DbError>>()
+            for row in &page {
+                proof.takes(&column(row, 0)?);
+            }
+            Ok::<_, DbError>(page.len())
         });
-        if told.await??.is_empty() {
+        if told.await?? == 0 {
             break;
         }
     }
