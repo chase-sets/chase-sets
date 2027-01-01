@@ -191,7 +191,7 @@ impl Asked {
         };
         let from = |name| rows::whole(whole(name, 0.0).max(0.0));
         Some(Self {
-            limit: whole("limit", 50.0).clamp(1.0, 200.0) as i64,
+            limit: held(whole("limit", 50.0)),
             items: from("offset")?,
             held: from("held_offset")?,
             failing: from("failing_offset")?,
@@ -199,6 +199,25 @@ impl Asked {
             with_acknowledged: query.get("include_acknowledged") == Some("true"),
         })
     }
+
+    /// The same of numbers that are whole: how many, and after how many open items, held facts, failing facts and
+    /// actions.
+    pub fn of(limit: Option<f64>, after: [Option<f64>; 4]) -> Option<Self> {
+        let [items, held_facts, failing, actions] =
+            after.map(|after| rows::whole(after.unwrap_or(0.0)));
+        Some(Self {
+            limit: held(limit.unwrap_or(50.0)),
+            items: items?,
+            held: held_facts?,
+            failing: failing?,
+            actions: actions?,
+            with_acknowledged: false,
+        })
+    }
+}
+
+fn held(limit: f64) -> i64 {
+    limit.clamp(1.0, 200.0) as i64
 }
 
 /// `GET /wallet/prepaid/attention`. Settlement's own items are told also when Payments' cannot be read.
@@ -221,8 +240,10 @@ pub async fn read(
     Ok(told)
 }
 
-async fn own(db: &mut Session, is_enabled: bool, asked: &Asked) -> Result<Value, Failed> {
+/// `readPrepaidAttention`: what Settlement knows of it.
+pub async fn own(db: &mut Session, is_enabled: bool, asked: &Asked) -> Result<Value, Failed> {
     let items = page(db, ITEMS, asked.limit, asked.items).await?;
+    let count = items.len();
     let [open, kept, held, failing, actions] = counted(&db.query(TOTALS, &[]).await?)?;
     Ok(json!({
         "prepaid_balance_enabled": is_enabled,
@@ -233,9 +254,9 @@ async fn own(db: &mut Session, is_enabled: bool, asked: &Asked) -> Result<Value,
         "failing_funding_facts": page(db, FAILING, asked.limit, asked.failing).await?,
         "kept_funding_fact_action_count": actions,
         "kept_funding_fact_actions": page(db, ACTIONS, asked.limit, asked.actions).await?,
-        "total": open,
-        "count": items.len(),
         "items": items,
+        "total": open,
+        "count": count,
     }))
 }
 

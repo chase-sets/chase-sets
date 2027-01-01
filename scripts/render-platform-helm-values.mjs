@@ -936,7 +936,12 @@ const nativeApiContextSettings = {
     "CHASE_SETS_TRUST_FORWARDED_HEADERS",
   ],
   ordering: ["CHASE_SETS_CHECKOUT_CLOSED", "TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
-  payments: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
+  payments: [
+    "CHASE_SETS_CHECKOUT_CLOSED",
+    "CHASE_SETS_MARKETPLACE_ORIGIN",
+    "STRIPE_PUBLISHABLE_KEY",
+    ...listingPhotoSettings,
+  ],
 };
 
 /** The setting that says where a context's database is, or the platform's own. */

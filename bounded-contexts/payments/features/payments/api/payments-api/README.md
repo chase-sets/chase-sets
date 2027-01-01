@@ -41,6 +41,26 @@ that has a key for it.
 The host relays the rest: every other write, [some of what Stripe reports](#what-stripe-reports) and, unless the host
 has a key for it, [what asks Stripe](#what-asks-stripe).
 
+An agent also reads a payment at `/mcp`. The two tools and the address of a payment are in `agents.rs`, after
+`mcp.ts`, and the host has seen who asks
+([What agents find](../../../../../../deployables/platform-api/native/README.md#what-agents-find)). They tell a payment as
+it is recorded, with what happened to it, and never ask Stripe. So they are answered here while the timeline is,
+also on a host without a key for it. One that waits for its buyer to confirm it has a `payment_page_url` as well, the
+page of the marketplace where the buyer does that (`CHASE_SETS_MARKETPLACE_ORIGIN`). An address that leaves a place empty
+is refused in words, but after one that names another account.
+
+Two more tools save another way to pay. The first has Stripe show a page of its own, where the owner enters it, and
+the second says what came of that. They need what the two routes for a setup need, and are answered here while those are.
+
+1. The key of the call is the id of the attempt, so the routes and the tool never use one id for two changes. The same
+   call again tells the page that was made, and Stripe is not asked. Once that page was filled in, has expired or is
+   23 hours old, the call is refused in words, and another page needs a new key.
+2. A page that Stripe did not name with an `https` address is refused in words. The setup is stored all the same.
+3. Whatever fails while a page is made is told as not confirmed. Where Stripe fails later, or its answer cannot be
+   read, the agent is told that the setup could not be confirmed and that nothing was charged. Any other failure is
+   told as an internal error. The log has its kind, without what Stripe said.
+4. The agent is told how the method is shown and whether it can be used, and nothing that Stripe calls it.
+
 ## Who may read what
 
 1. Payment methods and wallet fundings need `orders.view`. A guest reads the other nine with
@@ -103,7 +123,10 @@ succeed. A payment is a stream of its own, `payments.payment-<id>`. The worker's
 8. When it is not known what Stripe made of it, or it was paid or canceled with another amount or currency, the answer
    is 409 `payment_creation_in_progress`, or `payment_start_ambiguous` for a new card. The payment stays on record as it
    is, and its orders stay reserved.
-9. No part is paid from a balance: see [what it refuses](#what-it-refuses-and-what-it-keeps).
+9. No part is paid from a balance here. A start or a recovery that asks for it is sent on to the TypeScript API, before
+   anything is looked at or stored, when the person who pays agreed in the account to the Terms of Service in force. So
+   it is when nobody can say whether they did. For anybody else none of the balance may be used, and all is paid by the
+   method.
 10. When Stripe fails before it is asked for the payment, which is while it makes the buyer's customer, the answer is
     400 `validation_failed`, and the orders are free. What else fails without a rule of its own is 500. With a new card
     both are 409 `payment_start_ambiguous`. Why is only logged. No log has a card, a token or what Stripe said.
@@ -379,9 +402,12 @@ sequence `event_store_events_global_position_seq`.
 
 In Commercial Terms it needs `SELECT` on `platform_policy_documents`, in Settlement on
 `settlement_wallet_pages`, `settlement_wallet_spend_holds` and `event_store_events`, in Identity on
-`identity_accounts` and `event_store_events`, and in Ordering and Fulfillment on
+`identity_accounts`, `identity_consents`, `identity_consent_current_states` and `event_store_events`, and in Ordering and
+Fulfillment on
 `event_store_events`, which only the waits read, to tell which events of a change Payments handles. For
-them it needs `USAGE` on `event_store_events_global_position_seq` in each.
+them it needs `USAGE` on `event_store_events_global_position_seq` in each. The reads of what a
+checkout costs and of whether money can be added also wait for what Identity's database has of what was agreed to, so
+there it needs `SELECT` on the tables of point 3 above too.
 
 ## What it refuses and what it keeps
 
@@ -393,18 +419,20 @@ them it needs `USAGE` on `event_store_events_global_position_seq` in each.
    `order_input_not_ready`.
 3. A timeline is in the order things happened.
 4. Without a fee policy in force the answer is the launch policy.
-5. A read that names the writes it must see waits for the projections in `routes.rs`, which are all
-   Payments'. One payment, and what the orders of a checkout cost, wait for the projection behind them
-   alone. The TypeScript API waits for the
-   same ones, unless `Chase-Sets-Read-Target-Context` names another context: then it waits for that
-   context's.
+5. A read that names the writes it must see waits for the projections of Payments in `routes.rs`. One payment waits
+   for the projection behind it alone. What a checkout costs waits for Identity's of what a person agreed to, and for
+   that of the orders where it has any. What can be paid again waits for that of the payments too. Whether money can
+   be added waits for that of the money added before, and for Identity's of accounts and of what each agreed to
+   last. The TypeScript API waits for the same ones, unless `Chase-Sets-Read-Target-Context` names another
+   context: then it waits for that context's.
 6. What is stored and cannot be read is 500, and the answer does not say why: a history that no payment
    has, a fee policy, an order's photos. The TypeScript routes answer 400, except for an order's photos
    and for an event of a payment or a wallet that they do not know.
-7. What a checkout costs never has a part paid from the balance. That needs the buyer's agreement to
-   the current Terms of Service, and the ones that are published cannot be agreed to yet. A buyer who
-   asks for it and has a balance is told so. So `checkout/status` does not wait for what buyers agreed
-   to, as the TypeScript API does. `incumbent_tests.rs` fails once they can be agreed to.
+7. What a checkout costs has a part paid from the balance when the buyer asks for it: no more than the orders cost and
+   than the account can spend now. The fee is for the rest, and where nothing is left there is none. It takes that
+   the person who pays agreed in that account to the Terms of Service in force and did not take it back. Who did not is
+   told so where there is a balance, and all of it is left to pay. An agent pays for the person it acts for, and a guest
+   can agree to nothing.
 8. A `HEAD` of the wallet fundings or of one needs what its `GET` needs. The TypeScript routes ask for
    `orders.manage` and refuse an agent.
 9. One wallet funding is read from its own events, not from the page behind the list. Events that make no
@@ -414,9 +442,9 @@ Whether money can be added is told with the first reason why it cannot:
 
 1. The settings, in the order above, and in production the approval and the accounts it is for.
 2. The account is not in good standing in Identity.
-3. The Payments Terms, by the events of their activation. While they are in force nobody can add money, because
-   nobody can agree to the ones that are published; `incumbent_tests.rs` fails once they can be agreed to. In
-   production nobody can while they are not in force either.
+3. The Payments Terms, by the events of their activation. While they are in force, somebody has to have agreed to them
+   for the account: `funding_payments_terms_required`, with a sentence that says where. In production nobody can add
+   money while they are not in force.
 4. The limits in force, or those of the launch. Those of an account (the most it may hold, and the lower ones of a
    new account) are `funding_account_limits_invalid` when they cannot be read, and those of every payment
    `funding_limits_invalid`. The TypeScript API keeps the latter for up to a second.
