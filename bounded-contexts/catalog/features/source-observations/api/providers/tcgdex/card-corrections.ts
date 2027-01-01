@@ -52,8 +52,8 @@ const setIdsWithLogoReverseFoils: ReadonlySet<string> = new Set(["ex11", "ex12",
 
 /**
  * Sets with cards whose picture TCGdex has but does not name, and where it keeps them. A gallery's are
- * under the main set it was packed with. The promos' are in their own folder, for some numbers only:
- * TCGdex answers 404 for the others, and such a card is promoted without a picture.
+ * under the main set it was packed with. Those of the promos and of the Japanese sets are in the set's own folder,
+ * for some numbers only: TCGdex answers 404 for the others, and such a card is promoted without a picture.
  */
 const unnamedPictureFolders: ReadonlyMap<string, string> = new Map([
   ["swsh4.5sv", "swsh/swsh4.5"],
@@ -64,6 +64,12 @@ const unnamedPictureFolders: ReadonlyMap<string, string> = new Map([
   ["swsh12.5gg", "swsh/swsh12.5"],
   ["svp", "sv/svp"],
   ["mep", "me/mep"],
+  ["S8b", "S/S8b"],
+  ["SM12a", "SM/SM12a"],
+  ["S12a", "S/S12a"],
+  ["SM8b", "SM/SM8b"],
+  ["SV5M", "SV/SV5M"],
+  ["SV8", "SV/SV8"],
 ]);
 
 /** The mark a card gets when nothing tells which finish it was printed in, and the key of its variant. */

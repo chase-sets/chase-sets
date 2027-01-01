@@ -30,9 +30,9 @@ const HOSTS: [(&str, &[&str]); 7] = [
     ("ygoprodeck", &["images.ygoprodeck.com"]),
 ];
 /// `unnamedPictureFolders`: sets with cards whose picture TCGdex has but does not name, and where it
-/// keeps them. A gallery's are under the main set it was packed with. The promos' are in a folder of
-/// their own, for some numbers only.
-const UNNAMED: [(&str, &str); 8] = [
+/// keeps them. A gallery's are under the main set it was packed with. Those of the promos
+/// and of the Japanese sets are in the set's own folder, for some numbers only.
+const UNNAMED: [(&str, &str); 14] = [
     ("swsh4.5sv", "swsh/swsh4.5"),
     ("swsh9tg", "swsh/swsh9"),
     ("swsh10tg", "swsh/swsh10"),
@@ -41,6 +41,12 @@ const UNNAMED: [(&str, &str); 8] = [
     ("swsh12.5gg", "swsh/swsh12.5"),
     ("svp", "sv/svp"),
     ("mep", "me/mep"),
+    ("S8b", "S/S8b"),
+    ("SM12a", "SM/SM12a"),
+    ("S12a", "S/S12a"),
+    ("SM8b", "SM/SM8b"),
+    ("SV5M", "SV/SV5M"),
+    ("SV8", "SV/SV8"),
 ];
 /// The hosts of these add the time of a picture to its address.
 const STAMPED: [&str; 2] = ["lorcast", "scryfall"];

@@ -249,6 +249,8 @@ fn an_address_is_worked_out_only_where_the_record_names_no_picture() {
     let other = of("one-piece-card-print", "me/mep", unnamed());
     assert_eq!(other, (false, false));
     assert_eq!(folder_of_set("svp"), Some("sv/svp"));
+    assert_eq!(folder_of_set("SM12a"), Some("SM/SM12a"));
+    assert_eq!(folder_of_set("E1"), None);
     assert_eq!(folder_of_set("sv1"), None);
 }
 
