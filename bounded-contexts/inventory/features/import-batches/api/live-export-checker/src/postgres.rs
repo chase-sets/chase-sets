@@ -24,7 +24,7 @@ const PAGE: usize = 100;
 /// transaction of its own, before the one that queues the check.
 const PART: usize = 10 * PAGE;
 /// How many replaced checks an export clears away.
-const REMOVED: i64 = 20;
+const REMOVED: usize = 20;
 /// The channel `createPostgresDurableJobStore` notifies by default.
 const JOB_CHANNEL: &str = "durable_job_events";
 
@@ -122,9 +122,9 @@ pub enum Outcome {
 
 /// `ingestConnectorLiveSnapshot`: queues the check of one export and marks the
 /// connection's older ones as replaced, in one transaction under the
-/// connection's lock. Two more after it clear away those whose checks are over and end
-/// the checks still open. The same export again changes nothing, so an end that is not
-/// confirmed is safe to repeat.
+/// connection's lock. Others after it clear away those whose checks are over, and the
+/// last ends the checks still open. The same export again changes nothing, so an end
+/// that is not confirmed is safe to repeat.
 ///
 /// Rows are staged until `until` of the pass. An export of up to `PART` rows is staged in
 /// the transaction that queues it: what is not done by then is `Error::Database`, with
@@ -157,19 +157,24 @@ pub async fn check(
             ingest(handler, export, &identity, staged, until).await
         })
         .await?;
-    // Deleting large checks takes long. Should it fail, or the time be up, the export is
-    // queued all the same and Inventory's periodic import cleanup deletes them.
-    if Instant::now() < until {
+    // Deleting a large check takes long, so each goes by itself, and those left when one
+    // fails or the time is up wait for the next export.
+    for _ in 0..REMOVED {
+        if Instant::now() >= until {
+            break;
+        }
         let cleared = steps
             .on(INVENTORY, async |handler: &mut Handler<'_>| {
                 lock(handler, export).await?;
                 let of: [&(dyn ToSql + Sync); 3] =
-                    [&Some(export.account), &Some(export.connection), &REMOVED];
+                    [&Some(export.account), &Some(export.connection), &1_i64];
                 execute(handler, SHADOWS, &of).await
             })
             .await;
-        if let Err(error @ (Error::Lease | Error::Drain)) = cleared {
-            return Err(error);
+        match cleared {
+            Ok(1..) => {}
+            Err(Error::Lease) => return Err(Error::Lease),
+            Ok(0) | Err(_) => break,
         }
     }
     // It waits for the row a worker is storing, which may wait for a marker the first holds.
