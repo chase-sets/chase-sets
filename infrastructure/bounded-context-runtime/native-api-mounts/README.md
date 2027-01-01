@@ -91,9 +91,11 @@ A handler asks a route of another context through an `AskedRoute`, where the Typ
 route runs in this process with its own refusal, wait and body, and `Told` has its status, its body and what it
 committed. `Asker` is the caller the host has resolved, with the headers that `createForwardedAuthHeaders` sends
 on; the key of an attempt is named anew for each question. The context that asks names the databases and settings
-of the one it asks as its own, and the host makes the handlers of a context once, so its limits count both. A route
-that fails, or that only the TypeScript API can answer, is `Failed` for whoever asks. After a change it is then
-unknown whether anything was stored, and the one who asked has to look it up under the key of the attempt.
+of the one it asks as its own, and the host makes the handlers of a context once, so its limits count both. The
+route is a task of its own, because one thread's stack is not enough for the handlers of both in a debug build. It
+ends with the request that asked. A route that fails, or that only the TypeScript API can answer, is
+`Failed` for whoever asks. After a change it is then unknown whether anything was stored, and the one who asked has
+to look it up under the key of the attempt.
 
 Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
 does, and `Query::raw` is the text for a route that reads it otherwise; `coerce` holds JavaScript's
