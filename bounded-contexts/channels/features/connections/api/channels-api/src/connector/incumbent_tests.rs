@@ -1,10 +1,9 @@
 //! The TypeScript this module follows. When one of these parts changes, carry the change over, or see that nothing
 //! here depends on it, and then take the hash the failure names.
 
-use super::{AUDIT, AUTH, CONTEXT, basis, grants, pairings, policy};
+use super::{AUDIT, AUTH, CONTEXT, basis, claims, grants, pairings, policy};
 use crate::incumbent_tests::{hash, part};
 use chase_sets_api_mounts::Access;
-use http::Method;
 
 const API_ROUTES: &str = include_str!("../../../../../connector-feed/api/routes.ts");
 const FEED: &str = include_str!("../../../../../connector-feed/api/runtime.ts");
@@ -23,6 +22,14 @@ const BASES: &str = include_str!("../../../../../connector-feed/api/staged-live-
 const BASIS: &str = include_str!("../../../../../connector-feed/domain/staged-live-basis.ts");
 const UPLOADS: &str = include_str!("../../../../../tcgplayer-csv/read-model/queries.ts");
 const SELLERS: &str = include_str!("../../../../../tcgplayer-orders/read-model/seller-binding.ts");
+const CLAIM_ROUTES: &str = include_str!("../../../../../connector-feed/api/transport-routes.ts");
+const CLAIMS: &str = include_str!("../../../../../connector-feed/api/transport.ts");
+const CLAIMED: &str = include_str!("../../../../../connector-feed/domain/transport.ts");
+const WINDOWS: &str = include_str!("../../../../../connector-feed/read-model/dispatch-window.ts");
+const SERVED: &str = include_str!("../../../../../connector-feed/domain/served-policy-identity.ts");
+const SERVING: &str = include_str!("../../../../../connector-feed/domain/policy.ts");
+const CANARIES: &str = include_str!("../../../../../outbound-sync/domain/ready-to-ship-canary.ts");
+const CANONICAL: &str = include_str!("../../../../../outbound-sync/domain/validation.ts");
 const INDEX: &str = include_str!("../../../../../../index.ts");
 const GRANTS: &str =
     include_str!("../../../../../../../auth/support/ucp-support/connector-oauth.ts");
@@ -282,6 +289,84 @@ fn the_typescript_is_the_one_this_follows() {
             whole,
             0x2b6f_aecb_b808_6a3e,
         ),
+        (
+            CLAIM_ROUTES,
+            "export function createConnectorTransportRoutes(",
+            whole,
+            0x4118_1b9c_db2c_fa7c,
+        ),
+        (
+            CLAIM_ROUTES,
+            "async function readBody(",
+            whole,
+            0x5854_3a67_594b_39bf,
+        ),
+        (
+            CLAIM_ROUTES,
+            "function safeTransportFailure(",
+            whole,
+            0x98a5_3327_566d_5be6,
+        ),
+        (
+            CLAIM_ROUTES,
+            "function claimResponse(",
+            "  // Serialize each",
+            0x23d2_e945_4501_3d7a,
+        ),
+        (
+            CLAIMS,
+            "  async function snapshot(",
+            inner,
+            0x713d_5afa_b9c0_9d2b,
+        ),
+        (
+            CLAIMS,
+            "    async claim(",
+            "\n    },\n",
+            0xa4b2_21fc_8588_064c,
+        ),
+        (
+            CLAIMED,
+            "export function assertConnectorClaim(",
+            whole,
+            0x992c_3244_f8b6_a989,
+        ),
+        (
+            WINDOWS,
+            "export async function changeDispatchWindow(",
+            whole,
+            0xd7f0_620e_6b25_663f,
+        ),
+        (
+            LIVENESS,
+            "export async function recordConnectorHeartbeat(",
+            whole,
+            0x4ee8_c27a_06c5_1716,
+        ),
+        (
+            SERVED,
+            "export function decodeServedConnectorPolicy(",
+            "",
+            0x6774_1ba6_e5bd_45b9,
+        ),
+        (
+            SERVING,
+            "export const connectorPolicyDefaults",
+            "\n});\n",
+            0xd3f9_e328_b2e5_b9f5,
+        ),
+        (
+            SERVING,
+            "export function decodeConnectorPolicy(",
+            whole,
+            0x4882_ffaf_8c6b_c91c,
+        ),
+        (
+            CANONICAL,
+            "export function canonicalJson(",
+            whole,
+            0x03fc_5ca1_94dd_08d5,
+        ),
     ];
     for (source, from, to, pin) in pins {
         let found = hash(&part(source, from, to));
@@ -316,6 +401,10 @@ fn a_statement_is_the_typescript_ones() {
         (basis::LIVE, BASES),
         (basis::MOVED, BASES),
         (basis::UPLOADED, UPLOADS),
+        (claims::COMPLETE, WINDOWS),
+        (claims::BEGIN, WINDOWS),
+        (claims::SEEN, LIVENESS),
+        (claims::ALIVE, LIVENESS),
     ];
     for (statement, source) in statements {
         let bare = |text: &str| text.replace('\r', "").replace("::timestamptz", "");
@@ -373,6 +462,11 @@ fn a_bound_is_the_typescript_ones() {
         ),
         (PACES, "stagedImportMaxBatchRows", policy::MOST.to_string()),
         (
+            CANARIES,
+            "canaryReservationPrefix",
+            format!("\"{}\"", claims::CANARY),
+        ),
+        (
             BASIS,
             "stagedLiveBasisMaxAgeSeconds",
             seconds(basis::OLDEST_MS),
@@ -412,7 +506,7 @@ fn a_route_lets_everybody_as_far_as_its_note() {
     for rule in CONTEXT.mount.rules {
         assert!(matches!(rule.access, Access::Open | Access::Optional));
         let is_extension = rule.path.starts_with("/channel-connector/oauth/");
-        let asks_who = !is_extension || rule.method == Method::GET;
+        let asks_who = !is_extension || rule.path.ends_with("/authorize");
         assert_eq!(rule.access == Access::Optional, asks_who, "{}", rule.path);
     }
     assert!(CONTEXT.reads.contains(&AUTH));

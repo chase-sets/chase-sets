@@ -115,6 +115,11 @@ impl Grant {
         Ok(ends.is_some_and(|ends| ends > now))
     }
 
+    /// Until when its access token lets in.
+    pub fn access_ends(&self) -> Result<i64, Failed> {
+        millis(text(&self.0, "access_expires_at")?)
+    }
+
     pub fn is_valid(&self, now: i64) -> Result<bool, Failed> {
         Ok(column(&self.0, "revoked_at")?.is_null() && self.lasts("expires_at", now)?)
     }

@@ -177,7 +177,7 @@ fn asked(query: &str) -> Result<Asked, Refusal> {
 }
 
 /// The token of `Authorization: Bearer`.
-fn bearer(header: &str) -> Option<&str> {
+pub fn bearer(header: &str) -> Option<&str> {
     let token = header.strip_prefix("Bearer ")?;
     let is_known = |byte: u8| byte.is_ascii_alphanumeric() || b"._~-".contains(&byte);
     (!token.is_empty() && token.bytes().all(is_known)).then_some(token)

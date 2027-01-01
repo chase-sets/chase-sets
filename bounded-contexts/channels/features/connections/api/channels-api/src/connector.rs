@@ -6,6 +6,7 @@
 //! token with nothing to end is told so, and a database that does not answer is `unavailable`.
 
 mod basis;
+mod claims;
 mod grants;
 #[cfg(test)]
 mod incumbent_tests;
@@ -43,6 +44,7 @@ const REGISTER: &str = "/channel-connector/oauth/register";
 const AUTHORIZE: &str = "/channel-connector/oauth/authorize";
 const TOKEN: &str = "/channel-connector/oauth/token";
 const REVOKE: &str = "/channel-connector/oauth/revoke";
+const CLAIM: &str = "/channel-connector/oauth/connections/{id}/claim";
 const PACE: &str = "/channel-connector/oauth/tcgplayer-staged-import-dispatch-policy";
 
 /// The extension waits half a minute for tokens. A lock that is not given up costs it the access Auth has just
@@ -87,6 +89,7 @@ pub static CONTEXT: Context = Context {
             rule(Method::POST, TOKEN, Access::Open, Waits::None),
             rule(Method::POST, REVOKE, Access::Open, Waits::None),
             rule(Method::GET, PACE, Access::Open, Waits::None),
+            rule(Method::POST, CLAIM, Access::Open, Waits::None),
         ],
         // It is refused, which no handler of a `GET` can tell from one.
         relayed: &[Relayed {
@@ -271,6 +274,9 @@ impl Connector {
         call: Call,
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
+        if rule.path == CLAIM {
+            return Ok(self.claim(call).await);
+        }
         let mut identity = Identity::default();
         if rule.path == PACE {
             let authorization = call.header("authorization");
