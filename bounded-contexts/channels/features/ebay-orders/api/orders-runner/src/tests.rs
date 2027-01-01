@@ -1753,7 +1753,7 @@ mod job {
                 (
                     "addedCardsCountFromSql(\"reads.connection_id\")",
                     "import { addedCardsCountFromSql, addedCardVariation, findCountedCards, nameSoldCards } from \"./added-cards\";",
-                    &added,
+                    added,
                 ),
             ],
         );
