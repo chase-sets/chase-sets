@@ -1,5 +1,5 @@
 //! Which version of the protocol a request speaks, as `mcp-protocol.ts` reads it, for the methods that
-//! are answered here. None of them has a target that `Mcp-Name` would have to repeat.
+//! are answered here.
 
 use corten::http::HeaderMap;
 use serde_json::{Value, json};
@@ -57,8 +57,14 @@ pub struct Protocol {
 }
 
 impl Protocol {
-    /// `resolveMcpRequestProtocol` and then `validateMcpRoutingHeaders`, by the native policy.
-    pub fn of(headers: &HeaderMap, method: &str, params: &Value) -> Result<Self, Refused> {
+    /// `resolveMcpRequestProtocol` and then `validateMcpRoutingHeaders`, by the native policy. `target` is the
+    /// tool or the resource the request names.
+    pub fn of(
+        headers: &HeaderMap,
+        method: &str,
+        target: Option<&str>,
+        params: &Value,
+    ) -> Result<Self, Refused> {
         let header = |name: &str| {
             let text = chase_sets_api_mounts::text_of(headers, name)?;
             some(&text).map(str::to_owned)
@@ -117,8 +123,8 @@ impl Protocol {
                 }
             }
         }
-        let routed = header(METHOD);
-        if is_stateless || routed.is_some() || header(NAME).is_some() {
+        let (routed, named) = (header(METHOD), header(NAME));
+        if is_stateless || routed.is_some() || named.is_some() {
             match routed {
                 None => {
                     return told(
@@ -133,6 +139,16 @@ impl Protocol {
                     );
                 }
                 Some(_) => {}
+            }
+            match named.as_deref() {
+                None if target.is_some() => {
+                    return told(INVALID_HEADER, format!("{NAME} is required for {method}."));
+                }
+                Some(named) if target.is_some_and(|target| target != named) => {
+                    let message = format!("{NAME} must match the MCP request target.");
+                    return told(INVALID_HEADER, message);
+                }
+                _ => {}
             }
         }
         Ok(Self {
@@ -192,7 +208,7 @@ mod tests {
             let name: HeaderName = name.parse().unwrap();
             (name, HeaderValue::from_str(value).unwrap())
         });
-        Protocol::of(&headers.collect(), "tools/list", params)
+        Protocol::of(&headers.collect(), "tools/list", None, params)
     }
 
     fn code(told: Result<Protocol, Refused>) -> Option<i32> {
@@ -258,6 +274,35 @@ mod tests {
         assert_eq!(code(of(&[version, method], &bare)), Some(INVALID_PARAMS));
         for (can, expected) in [("{}", None), ("[]", Some(INVALID_PARAMS)), ("{", Some(0))] {
             assert_eq!(code(with(can)), expected, "{can}");
+        }
+    }
+
+    #[test]
+    fn a_header_that_names_the_target_names_the_same() {
+        let of = |headers: &[(&str, &str)], target: Option<&str>| {
+            let headers = headers.iter().map(|(name, value)| {
+                let name: HeaderName = name.parse().unwrap();
+                (name, HeaderValue::from_str(value).unwrap())
+            });
+            code(Protocol::of(
+                &headers.collect(),
+                "tools/call",
+                target,
+                &Value::Null,
+            ))
+        };
+        let method = (METHOD, "tools/call");
+        let refused = Some(INVALID_HEADER);
+        for (headers, target, expected) in [
+            (&[][..], Some("a"), None),
+            (&[method], Some("a"), refused),
+            (&[method], None, None),
+            (&[method, (NAME, " a ")], Some("a"), None),
+            (&[method, (NAME, "b")], Some("a"), refused),
+            (&[method, (NAME, "b")], None, None),
+            (&[(NAME, "a")], Some("a"), refused),
+        ] {
+            assert_eq!(of(headers, target), expected, "{headers:?} {target:?}");
         }
     }
 
