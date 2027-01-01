@@ -1270,6 +1270,33 @@ it.skipIf(!config)(
         await recreate("e-cards");
         await forget();
 
+        // The answer to the request, or what is found, is of other money than was asked for. Nothing is recorded of
+        // it, and the next pass asks with the same key again. A cancellation that names no amount counts.
+        const others = ["othershort", "othereuros", "otherended", "otherendedeuros"];
+        for (const id of [...others, "otherblank", "otherfound"]) await begin(id, card);
+        const answersWith = (of: string, status: string, more: More): Script => ({
+          ...foundIntent(of, status, more),
+          ["CREATE " + of]: [stands(of, status, more)],
+        });
+        stripe.says({
+          ...answersWith("othershort", "succeeded", { amount_received: 1 }),
+          ...answersWith("othereuros", "succeeded", { currency: "eur" }),
+          ...answersWith("otherended", "canceled", { amount: 1 }),
+          ...answersWith("otherendedeuros", "canceled", { currency: "eur" }),
+          ...answersWith("otherblank", "canceled", { amount: null }),
+          ...answersWith("otherfound", "canceled", { amount: 1 }),
+          ...foundIntent("otherfound", "processing"),
+        });
+        await recreate("e-other-money");
+        stripe.says({
+          ...madeIntent("othershort", "succeeded"),
+          ...madeIntent("othereuros", "succeeded"),
+          ...madeIntent("otherended", "canceled"),
+          ...madeIntent("otherendedeuros", "canceled"),
+        });
+        await recreate("e-other-money-twice");
+        await forget();
+
         // Stripe cannot take some of them as they are, and cannot be heard about others. An operator is told after
         // the third time.
         for (const id of ["bad", "broken", "cutoff"]) await begin(id);
@@ -2115,20 +2142,25 @@ it.skipIf(!config)(
         await forget();
         console.info("l: handover and handback");
 
-        // What it was paid is not what was asked for.
-        for (const id of ["short", "euros"])
+        // What it was paid is not what was asked for, or it was cancelled as another amount.
+        for (const id of ["short", "euros", "endshort", "endeuros", "endblank"])
           expect(await pay(id, stands(id, "processing"), card), id).toBe("pending-confirmation");
         expect(await pay("shortly", open("shortly"))).toBe("pending-confirmation");
         stripe.says({
           "GET pi_short": [stands("short", "succeeded", { amount_received: 2602 })],
           "GET pi_euros": [stands("euros", "succeeded", { currency: "eur" })],
           "GET cs_shortly": [shows("shortly", "expired", "unpaid", { amount_total: 2604 })],
+          "GET pi_endshort": [stands("endshort", "canceled", { amount: 2602 })],
+          "GET pi_endeuros": [stands("endeuros", "canceled", { currency: "eur" })],
+          "GET pi_endblank": [stands("endblank", "canceled", { amount: null, currency: "eur" })],
         });
         await again("m-mismatched");
         stripe.says({
           "GET pi_short": [stands("short", "succeeded")],
           "GET pi_euros": [stands("euros", "succeeded")],
           "GET cs_shortly": [shows("shortly", "expired", "unpaid")],
+          "GET pi_endshort": [stands("endshort", "canceled")],
+          "GET pi_endeuros": [stands("endeuros", "canceled")],
         });
         await again("m-matched");
         await forget();
@@ -2415,6 +2447,8 @@ const RECEIPTS = [
   "e-sessions=ran 9 8 8 spent=wallet-not-settled | 0 0 9 8 0 | CREATE made, CREATE bought, CREATE absent, CREATE pair, CREATE bank, CREATE risky, CREATE keeps, CREATE credited, CREATE spent | made+provider-session-attached made+created bought+provider-session-attached bought+created bought+captured absent+provider-session-attached absent+created pair+provider-session-attached pair+created bank+provider-session-attached bank+created risky+provider-session-attached risky+created keeps+provider-session-attached keeps+created credited+provider-session-attached credited+created spent+provider-session-attached spent+created spent+captured wallet-acc_buyer+spend-hold-expiry-set",
   "e-spent=ran 1 1 0 | 0 0 1 1 0 |  | ",
   "e-cards=ran 8 8 8 | 0 0 8 8 0 | CREATE cardmade, CREATE cardpaid, CREATE cardnew, CREATE cardrefused, FIND cardrefused, CREATE carddeclined, CREATE cardfound, FIND cardfound, CREATE cardcredit, CREATE cardagents | cardmade+provider-session-attached cardmade+created cardpaid+provider-session-attached cardpaid+created cardpaid+captured cardnew+provider-session-attached cardnew+created cardrefused+provider-session-attached cardrefused+created cardrefused+failed carddeclined+provider-rejected cardfound+provider-session-attached cardfound+created cardcredit+provider-rejected cardagents+provider-session-attached cardagents+created wallet-acc_buyer+spend-hold-released",
+  "e-other-money=ran 6 2 2 othershort=creation-unclear othereuros=creation-unclear otherended=creation-unclear otherendedeuros=creation-unclear | 0 0 6 2 0 | CREATE othershort, FIND othershort, GET ch_othershort, CREATE othereuros, FIND othereuros, GET ch_othereuros, CREATE otherended, FIND otherended, CREATE otherendedeuros, FIND otherendedeuros, CREATE otherblank, CREATE otherfound, FIND otherfound | otherblank+provider-session-attached otherblank+created otherblank+cancelled otherfound+provider-session-attached otherfound+created",
+  "e-other-money-twice=ran 4 4 4 | 0 0 4 4 0 | CREATE othershort, CREATE othereuros, CREATE otherended, CREATE otherendedeuros | othershort+provider-session-attached othershort+created othershort+captured othereuros+provider-session-attached othereuros+created othereuros+captured otherended+provider-session-attached otherended+created otherended+cancelled otherendedeuros+provider-session-attached otherendedeuros+created otherendedeuros+cancelled",
   "e-failing=ran 5 0 0 bad=creation-refused broken=creation-uncertain cutoff=creation-uncertain cardbad=creation-refused cardcut=creation-uncertain | 0 0 5 0 0 | CREATE bad, CREATE broken, CREATE cutoff, CREATE cardbad, FIND cardbad, CREATE cardcut, FIND cardcut | ",
   "e-failing-twice=ran 5 0 0 bad=creation-not-repeatable broken=creation-uncertain cutoff=creation-uncertain cardbad=creation-not-repeatable cardcut=creation-uncertain | 0 0 5 0 0 | CREATE broken, CREATE cutoff, FIND cardbad, CREATE cardcut, FIND cardcut | ",
   "e-failing-thrice=ran 5 2 2 bad=creation-not-repeatable broken=creation-uncertain cardbad=creation-not-repeatable | 0 0 5 2 3 | CREATE broken, CREATE cutoff, FIND cardbad, CREATE cardcut, FIND cardcut | cutoff+provider-session-attached cutoff+created cardcut+provider-session-attached cardcut+created",
@@ -2472,8 +2506,8 @@ const RECEIPTS = [
   "l-incumbent-waits=not due",
   "l-incumbent=1 1 0 0 0 | GET pi_handtwo, GET ch_handtwo | handtwo+captured",
   "l-native-waits=not due",
-  "m-mismatched=ran 3 1 1 short=capture-mismatch euros=capture-mismatch | 3 1 0 0 2 | GET pi_short, GET ch_short, GET pi_euros, GET ch_euros, GET cs_shortly | shortly+cancelled",
-  "m-matched=ran 2 2 2 | 2 2 0 0 0 | GET pi_short, GET ch_short, GET pi_euros, GET ch_euros | short+captured euros+captured",
+  "m-mismatched=ran 6 1 1 short=capture-mismatch euros=capture-mismatch endshort=cancellation-mismatch endeuros=cancellation-mismatch shortly=cancellation-mismatch | 6 1 0 0 5 | GET pi_short, GET ch_short, GET pi_euros, GET ch_euros, GET pi_endshort, GET pi_endeuros, GET pi_endblank, GET cs_shortly | endblank+cancelled",
+  "m-matched=ran 5 5 5 | 5 5 0 0 0 | GET pi_short, GET ch_short, GET pi_euros, GET ch_euros, GET pi_endshort, GET pi_endeuros, GET cs_shortly | short+captured euros+captured endshort+cancelled endeuros+cancelled shortly+cancelled",
   "m-unauthenticated=ran 1 1 1 | 1 1 0 0 0 | GET cs_secfail, GET pi_secfail, GET ch_secfail | secfail+failed secfail+liability-shift-recorded",
   "m-unauthenticated-still=ran 1 1 0 | 1 0 0 0 0 | GET cs_secfail, GET pi_secfail, GET ch_secfail | ",
   "n-creations=ran 2 2 1 | SESSIONS, CREATE fourth | oldhook+provider-session-attached oldhook+created oldhook+captured fourth+provider-session-attached fourth+created",

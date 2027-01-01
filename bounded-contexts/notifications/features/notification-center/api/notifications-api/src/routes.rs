@@ -103,7 +103,17 @@ pub static CONTEXT: Context = Context {
             },
         ],
     },
-    reads: &[],
+    // Only for the waits, which look there for the events of a change that become a notification.
+    reads: &[
+        "pricing",
+        "ordering",
+        "fulfillment",
+        "inventory",
+        "settlement",
+        "marketplace",
+        "customer-feedback",
+        "payments",
+    ],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };

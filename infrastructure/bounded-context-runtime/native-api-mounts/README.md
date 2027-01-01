@@ -108,7 +108,8 @@ About the wait:
    uses `Waits::Through`, which also waits until the projections in `Reaction::readers` have applied
    the events the reaction appended. `Waits::On` must not name a reaction.
 4. `Waits::Through` reads the events of the write from the context that wrote them, so
-   `Context::reads` must name it.
+   `Context::reads` must name it. All projections of a mount are of one context, and the wait asks
+   that context's database, also for a mount that is no context itself.
 5. A write too large to name its events waits until the readers reach the last event the context has.
    Both hosts read that without the append fence.
 6. With `Patience::handled_events_only` a projection has to reach only the last event of the write
@@ -118,7 +119,8 @@ About the wait:
    A context that is not in it waits for checkpoints as before, so a new one is right before it is
    added to that test's list. A reaction, `Waits::Through` and a source whose database the host
    does not have wait for checkpoints too. The host has those of Auth, Identity and Platform
-   Operations and of every context it answers, whether or not the `Context` names them.
+   Operations and of every context it answers, whether or not the `Context` names them. A test of the
+   rendered values holds each environment to the databases of every source its contexts wait for.
 7. Some routes give up at a time of their own instead of the host's. `route-waits.json` lists them with
    their limits. A context's rules do not repeat them, so a route has them from its first day. The list
    is the TypeScript API's `CRITICAL_READ_CONSISTENCY_ROUTE_TUNING`, and a test there writes and
