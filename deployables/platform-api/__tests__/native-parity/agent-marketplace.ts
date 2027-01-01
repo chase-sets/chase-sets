@@ -1,10 +1,11 @@
 import { sameKept, throwAway } from "./agent-call-logs";
-import { call, expected, read, same } from "./agent-calls";
+import { call, expected, read, same, wrong } from "./agent-calls";
 import { during, minted, throughMemberships } from "./agent-operators";
 import {
   content,
   counts,
   internal,
+  invalid,
   is,
   misfitting,
   nobody,
@@ -111,7 +112,24 @@ export async function listed(bench: Bench) {
   await page(bench, listListings, {}, "owner", [13, 13, 13]);
   await page(bench, listListings, {}, "stranger", [50, 54, 50]);
   await page(bench, listListings, {}, "recovery", [2, 2, 2]);
-  for (const status of ["draft", "nothing", ""]) await page(bench, listListings, { status }, "owner", [13, 13, 13]);
+  await page(bench, listListings, { status: "all" }, "owner", [13, 13, 13]);
+  let known = 0;
+  for (const status of ["draft", "active", "paused", "withdrawn"]) {
+    const what = `the listings that are ${status}`;
+    const { headers } = bench.fixture.callers.owner;
+    const told = content(await said(bench, what, call(listListings, { ...its, status, limit: 1 }, headers), null));
+    const total = Number(told?.total);
+    bench.compare.note(what, total > 0 ? null : `are ${total}`);
+    is(bench, `${what}, one at a time`, told?.count, 1);
+    known += total;
+  }
+  is(bench, "the listings of every status", known, 13);
+  for (const status of ["sold", "Draft", " draft", "", null, 1]) {
+    const { headers } = bench.fixture.callers.owner;
+    const what = `the listings that are ${JSON.stringify(status)}`;
+    const words = wrong(await same(bench.compare, what, 200, call(listListings, { ...its, status }, headers)));
+    bench.compare.note(what, words?.startsWith(invalid) ? null : `says ${words}`);
+  }
   for (const [given, right] of pagesOf(54, 250)) await page(bench, listListings, given, "stranger", right);
 
   const { headers } = bench.fixture.callers.owner;

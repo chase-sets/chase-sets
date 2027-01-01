@@ -43,6 +43,8 @@ pub(crate) const NO_OFFER: &str = "Unsupported marketplace offer resource URI.";
 pub(crate) const NO_REPUTATION: &str = "Unsupported marketplace reputation summary resource URI.";
 pub(crate) const NO_REVIEW: &str = "Unsupported marketplace review resource URI.";
 
+/// `readListingStatus`
+pub(crate) const NO_STATUS: &str = "status must be one of draft, active, paused, withdrawn or all.";
 pub(crate) const OFFERS_OF_NOBODY: &str = "side must be submitted or matched.";
 pub(crate) const REVIEWS_OF_NOBODY: &str = "side must be written, received, or public.";
 
@@ -95,7 +97,7 @@ impl Agents {
         match call.tool.name {
             LIST_LISTINGS => {
                 let account = call.own_account()?;
-                let query = call.asked(50, &[])?;
+                let query = call.asked(50, &[("status", status(call)?)])?;
                 let listings = listings::list(db, self.photos.as_ref(), &account, &query).await?;
                 let Page { items, total } = page(listings)?;
                 let count = items.len();
@@ -265,6 +267,16 @@ fn sees_listings(call: &ToolCall) -> bool {
     caller.is_some_and(|caller| caller.may(LISTINGS_VIEW))
 }
 
+/// `readListingStatus`: which listings are listed. Every one where nothing or `all` is asked for.
+fn status(call: &ToolCall) -> Result<&str, Stopped> {
+    match call.arguments.get("status") {
+        None | Some(Value::Null) => Ok(""),
+        Some(Value::String(status)) if status.is_empty() || status == "all" => Ok(""),
+        Some(Value::String(status)) if listings::STATUSES.contains(&status.as_str()) => Ok(status),
+        Some(_) => Err(Stopped::told(NO_STATUS)),
+    }
+}
+
 /// Whose something is and which, as an address names them. The host has seen that the account is the caller's.
 fn addressed<'a>(
     call: &'a ToolCall,
@@ -341,6 +353,23 @@ mod tests {
             json!({ "accountId": "acc_1" }),
         ] {
             assert_eq!(named(given), Err(Stopped::told(NO_LISTING)));
+        }
+    }
+
+    #[test]
+    fn listings_are_of_one_status_or_of_all() {
+        for (given, right) in [
+            (json!({}), Some("")),
+            (json!({ "status": null }), Some("")),
+            (json!({ "status": "" }), Some("")),
+            (json!({ "status": "all" }), Some("")),
+            (json!({ "status": "paused" }), Some("paused")),
+            (json!({ "status": "Paused" }), None),
+            (json!({ "status": " all" }), None),
+            (json!({ "status": 1 }), None),
+        ] {
+            let right = right.ok_or_else(|| Stopped::told(NO_STATUS));
+            assert_eq!(status(&call(LIST_LISTINGS, given)), right);
         }
     }
 

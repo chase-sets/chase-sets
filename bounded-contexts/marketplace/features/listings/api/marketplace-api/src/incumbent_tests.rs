@@ -218,7 +218,7 @@ fn the_typescript_is_the_one_this_follows() {
             AGENTS,
             "function readOptionalPositiveIntegerArgument(",
             "function readPositiveInteger(",
-            0xc331_a8fd_992d_564c,
+            0x10ed_954d_3fbe_db4f,
         ),
         (
             AGENTS,
@@ -227,10 +227,16 @@ fn the_typescript_is_the_one_this_follows() {
             0x03f7_a90b_6a3c_335f,
         ),
         (
+            DOMAIN,
+            "export const LISTING_STATUSES",
+            "\n",
+            0xd7b8_13a9_6499_2e49,
+        ),
+        (
             AGENTS,
             "  const listListings: McpToolHandler",
             "  const createListing: McpToolHandler",
-            0x9e5d_54e0_e18e_7d35,
+            0xd726_1506_1c57_e727,
         ),
         (
             AGENTS,

@@ -38,7 +38,7 @@ const STATUS_COUNTS: &str = "SELECT \
     FROM marketplace_listing_pages WHERE account_id = $1";
 
 /// `SELLER_LISTING_STATUSES`, in the order their counts are told.
-const STATUSES: [&str; 4] = ["active", "draft", "paused", "withdrawn"];
+pub const STATUSES: [&str; 4] = ["active", "draft", "paused", "withdrawn"];
 
 /// The pages `chosen` says, with what is left to sell, what else keeps a sold-out one off sale by its
 /// latest pause, and the catalog's picture of the item. They are chosen before the pictures are joined.

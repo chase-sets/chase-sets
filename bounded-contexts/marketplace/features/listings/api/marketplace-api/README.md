@@ -375,7 +375,8 @@ answers one only while each route it tells of is native.
 | `marketplace.get-unlisted-stock-review`                         | the review of stock that is not on sale, with one page of it        |
 | `marketplace.get-listing-evidence-policy-overview`, `marketplace.get-listing-evidence-policy-selectors` | the operators' reads of the evidence policy |
 
-1. A list of listings is of every status.
+1. A list of listings is of one `status`, or of every one where none or `all` is asked for. Its `total` counts what is
+   asked for.
 2. The address of a listing tells what is stored of it: neither where it is sold nor whether its evidence is complete.
 3. No offer says whether its buyer is away, not even to that buyer.
 4. Public reviews are told as to a visitor, also those of the caller's own account.
