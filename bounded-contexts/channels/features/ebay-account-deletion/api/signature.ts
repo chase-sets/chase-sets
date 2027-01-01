@@ -1,5 +1,6 @@
 import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import type { EbayApplicationKeyAuthorityConfiguration } from "../domain/configuration";
+import type { EbayNotificationKeyNames } from "../read-model/key-names";
 import type { ProviderKeyAuthorityOutcome, ProviderSignatureRefusal } from "@chase-sets/http/provider-errors";
 import { createInMemoryRateLimiter } from "@chase-sets/http/rate-limit";
 
@@ -144,11 +145,17 @@ export function createEbayDeletionKeyAuthority(
   config: EbayApplicationKeyAuthorityConfiguration | null,
   fetcher: typeof fetch = fetch,
   now: () => number = Date.now,
+  storedNames: EbayNotificationKeyNames | null = null,
 ) {
   let token: { value: string; refreshAt: number } | undefined;
   let tokenFlight: Promise<string> | undefined;
   /** An expired key stays, because its name is one that eBay knows. */
   const keys = new Map<string, EbayNotificationKey & { expiresAt: number }>();
+  /** Names that an earlier process stored. */
+  const earlier = new Set<string>();
+  let earlierFlight: Promise<void> | undefined;
+  /** Fetched keys whose name this process stored. A key fetched again is stored again. */
+  const stored = new WeakSet<KeyObject>();
   /** Until when eBay is not asked again about a name it did not know. */
   const refused = new Map<string, number>();
   /** New names share one limit. Each known name has its own, so new names never use it up. */
@@ -165,15 +172,42 @@ export function createEbayDeletionKeyAuthority(
     });
   }
 
+  /** Without the stored names the process starts with none, as on its first day. */
+  function readEarlierNames() {
+    if (earlierFlight || !storedNames || questions.check("stored names").limited) return earlierFlight;
+    earlierFlight = deadline(() => storedNames.read()).then(
+      (names) => names.forEach((name) => earlier.add(name)),
+      () => {
+        earlierFlight = undefined;
+        console.warn("[channels] the names of eBay's notification keys could not be read");
+      },
+    );
+    return earlierFlight;
+  }
+
   return {
+    /** Call it once a notice signed with this key is stored. It never throws. */
+    async keepName(name: string) {
+      const key = keys.get(name)?.key;
+      if (!storedNames || !key || stored.has(key)) return;
+      stored.add(key);
+      try {
+        await deadline(() => storedNames.keep(name));
+      } catch {
+        stored.delete(key);
+        console.warn("[channels] the name of an eBay notification key could not be stored");
+      }
+    },
     async verify(value: unknown, signature: EbayDeletionSignature) {
       const outcomes: { tokenMint: ProviderKeyAuthorityOutcome; keyFetch: ProviderKeyAuthorityOutcome } = {
         tokenMint: "not-attempted",
         keyFetch: "not-attempted",
       };
       if (!config) return { status: "unavailable" as const, ...outcomes };
-      const known = keys.get(signature.kid);
-      const cached = known && known.expiresAt > now() ? known : undefined;
+      if (!keys.has(signature.kid)) await readEarlierNames();
+      const fetchedBefore = keys.get(signature.kid);
+      const cached = fetchedBefore && fetchedBefore.expiresAt > now() ? fetchedBefore : undefined;
+      const known = fetchedBefore !== undefined || earlier.has(signature.kid);
       let authority: EbayNotificationKey;
       try {
         if (cached) authority = cached;
@@ -230,6 +264,7 @@ export function createEbayDeletionKeyAuthority(
                 const status = error instanceof EbayAuthorityRefusal ? error.status : null;
                 if (status === 404 || (status === 400 && !known)) {
                   keys.delete(signature.kid);
+                  earlier.delete(signature.kid);
                   keep(refused, signature.kid, now() + refusedLifetimeMs);
                 }
                 throw error;
