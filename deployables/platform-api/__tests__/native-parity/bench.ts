@@ -261,6 +261,7 @@ export async function openBench(
         logins,
         keeps?.(side),
         carriers?.[side].ports(),
+        side,
       );
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());

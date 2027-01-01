@@ -559,7 +559,11 @@ impl Answers for Routes {
     }
 
     fn asks_grants(&self, rule: &Rule) -> bool {
-        [PHOTO, PHOTOS].contains(&rule.path)
+        match rule.path {
+            PHOTO => self.files.shows(),
+            PHOTOS => self.files.draws(),
+            _ => false,
+        }
     }
 
     fn answer_granted(

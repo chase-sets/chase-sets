@@ -172,6 +172,16 @@ impl Files {
         }
     }
 
+    /// Whether this host can show one.
+    pub fn shows(&self) -> bool {
+        self.bucket.is_some()
+    }
+
+    /// Whether this host may take some.
+    pub fn draws(&self) -> bool {
+        self.shows() && self.pictures.is_some()
+    }
+
     /// Both, where this host draws what the TypeScript API would.
     pub async fn taking(&self) -> Result<(&Pictures, &Bucket), Stop> {
         let both = self.pictures.as_ref().zip(self.bucket.as_ref());

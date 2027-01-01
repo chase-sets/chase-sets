@@ -121,7 +121,9 @@ For the changes it also needs:
 To ask for a review of payouts it needs the same three on Settlement's database, and `SELECT` on its
 `event_store_events`. On Identity's it needs `SELECT` on `identity_user_memberships`, `event_store_events`,
 `event_projection_group_generations`, `event_projection_blocked_streams`, `event_projection_recovery_markers`,
-`event_subscription_checkpoints` and `event_subscription_applications`.
+`event_subscription_checkpoints` and `event_subscription_applications`. For the photos of a case it needs `SELECT` on
+`auth_identity_account_capabilities` of Auth's, which tells whose staff may look at every case. That is read only where
+this host has a bucket.
 
 ## Photos of a case
 
@@ -395,9 +397,9 @@ Of a change:
     somebody looked. Where it refused one, or has something else there, the upload has ended and its photos go.
 56. Photos for a case that is not opened yet belong to the attempt that will open it, and to its order, kind and
     lines. The same upload for anything else is 400 `attachment_reference_unknown`.
-57. Nothing is stored of an upload before all of its photos are drawn, except who asked, and of one for a case to come
-    what it is for. The TypeScript draws and keeps them one after another, and may have kept some when a later one is
-    refused. No photo is begun 40 seconds after the first: 503 `storage-unavailable`.
+57. Nothing is stored of an upload before all of its photos are drawn. Where one of them is refused, who asked is
+    recorded all the same, and of an upload for a case to come what it is for. The TypeScript records both before it
+    draws. No photo is begun 40 seconds after the first: 503 `storage-unavailable`.
 58. A form that says it is `application/x-www-form-urlencoded` is 400 `invalid-multipart`, where the TypeScript finds
     no photo in it. One with more than 1 MiB beside its photos goes to the TypeScript API.
 
