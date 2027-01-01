@@ -197,7 +197,7 @@ fn a_session_names_the_lines_that_stayed_in_the_cart() {
     let told = |plan: Option<Value>| {
         let state = State::of(&history(&[started(json!({})), ordered(plan)])).unwrap();
         let row = state.row().unwrap();
-        let last = row.keys().last().unwrap().clone();
+        let last = row.keys().next_back().unwrap().clone();
         (last, row.get("cart_line_ids_left_out").cloned())
     };
     let of = |lines: Value| {
