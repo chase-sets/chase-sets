@@ -192,7 +192,8 @@ export async function refusals(bench: Bench) {
     // It is the time that is refused where the value is not.
     const never = { effectiveFrom: "soon" };
     const taken = new Set<string>();
-    for (const [n, value] of [...oddities, launch, others[key]!(launch), ...bent(launch)].entries()) {
+    const values = [...oddities, launch, { ...launch, ...more }, others[key]!(launch), ...bent(launch)];
+    for (const [n, value] of values.entries()) {
       const { native } = await compare.same(`${key}: value ${n}`, 400, post(bench, key, { value, ...never }));
       if (native.status === 400) taken.add(String(native.json<{ error: Row }>().error.message));
     }
