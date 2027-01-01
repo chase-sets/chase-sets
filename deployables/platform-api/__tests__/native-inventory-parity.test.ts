@@ -14,6 +14,7 @@ const added = () => import("./native-parity/inventory-new-items");
 const counted = () => import("./native-parity/inventory-stock-intake");
 const holds = () => import("./native-parity/inventory-holds");
 const buyers = () => import("./native-parity/inventory-checkouts");
+const baskets = () => import("./native-parity/inventory-checkout-batches");
 const returned = () => import("./native-parity/inventory-returns");
 const recovered = () => import("./native-parity/inventory-recovered");
 const channel = () => import("./native-parity/inventory-channel-skus");
@@ -96,6 +97,10 @@ describeParity(
     "receipts of checkouts that are damaged": async () => (await buyers()).damaged,
     "checkouts that wait for each other": async () => (await buyers()).heldUp,
     "checkouts that are cut off": async () => (await buyers()).failures,
+    "lines no checkout may have": async () => (await baskets()).refused,
+    "several lines of a checkout": async () => (await baskets()).kept,
+    "lines that wait for each other": async () => (await baskets()).heldUp,
+    "lines that are cut off": async () => (await baskets()).failures,
     "decisions nobody may make": async () => (await returned()).refused,
     "a decision by every caller": async () => (await returned()).callers,
     "what becomes of what came back": async () => (await returned()).recordedOnce,
@@ -151,6 +156,7 @@ describeParity(
     "cards at one time": async () => (await counted()).races,
     "holds at one time": async () => (await holds()).races,
     "checkouts at one time": async () => (await buyers()).races,
+    "lines at one time": async () => (await baskets()).races,
     "decisions at one time": async () => (await returned()).races,
     "actions at one time": async () => (await recovered()).races,
     "answers at one time": async () => (await channel()).races,
