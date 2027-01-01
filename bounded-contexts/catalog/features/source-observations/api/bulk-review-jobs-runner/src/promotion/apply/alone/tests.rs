@@ -195,35 +195,81 @@ fn an_item_of_an_earlier_revision_is_refreshed() {
     let (stream, _) = made_of(&whole);
     // Whoever made it stopped before the observation said so, and its record changed since.
     whole.streams.get_mut(RECORD).unwrap().truncate(1);
-    let mut since = whole.streams[RECORD][0].payload["normalized"].clone();
-    since["rarity"] = "Secret".into();
+    let first = whole.streams[RECORD][0].payload.clone();
     let mut world = whole.clone();
-    record(&mut world, "o1", "recorded", &since);
+    recorded(&mut world, secret(&first));
     let told = run(&mut world);
     assert_eq!(told.status, "promoted", "{}", told.value);
     let now = Item::read(&world.streams[&stream]).unwrap();
     assert_eq!(now.field("id-rarity"), Some(&json!("Secret")));
     assert_eq!(world.kinds(RECORD), ["recorded", "recorded", "promoted"]);
 
-    // A record that says the same again leaves the plan to be finished.
-    let mut world = whole.clone();
-    let same = world.streams[RECORD][0].payload.clone();
-    let mut same = same.as_object().unwrap().clone();
-    same.insert("status".into(), "observed".into());
-    world.add(
-        RECORD,
-        "catalog.source-observation.refreshed",
-        Value::Object(same),
-    );
-    let length = world.streams[&stream].len();
-    assert_eq!(run(&mut world).status, "promoted");
-    assert_eq!(world.streams[&stream].len(), length);
-
     // One that has only a part of its plan can be finished by that plan alone.
     let mut world = whole;
     world.streams.get_mut(&stream).unwrap().pop();
-    record(&mut world, "o1", "recorded", &since);
+    recorded(&mut world, secret(&first));
     assert_eq!(refusal(&mut world), "promotion-target-resume-conflict");
+}
+
+fn recorded(world: &mut World, payload: Value) {
+    world.add(RECORD, "catalog.source-observation.recorded", payload);
+}
+
+/// What the record says once its provider calls the card another rarity.
+fn secret(first: &Value) -> Value {
+    let mut since = first.clone();
+    since["normalized"]["rarity"] = "Secret".into();
+    since["sourceRecordHash"] = "h2".into();
+    since
+}
+
+/// Somebody edits an Item, which a refresh takes back and the end of its first plan does not.
+fn edit(world: &mut World, stream: &str) -> usize {
+    let mut kinds = world.streams[stream].iter().map(|entry| &entry.kind);
+    let kind = kinds.rfind(|kind| kind.contains("field"));
+    let kind = kind.expect("an Item has fields").clone();
+    let edited = json!({ "fieldId": "id-rarity", "value": "Common" });
+    world.add(stream, &kind, edited);
+    world.streams[stream].len()
+}
+
+#[test]
+fn an_item_of_the_same_revision_is_completed() {
+    let mut whole = world();
+    run(&mut whole);
+    let (stream, _) = made_of(&whole);
+    whole.streams.get_mut(RECORD).unwrap().truncate(1);
+    let first = whole.streams[RECORD][0].payload.clone();
+    // Its provider only dates the same record anew, whatever the import calls that.
+    let mut dated = first.clone();
+    dated["observedAt"] = "2026-02-01T00:00:00.000Z".into();
+    dated["status"] = "observed".into();
+    for kind in ["recorded", "refreshed"] {
+        let mut world = whole.clone();
+        let length = edit(&mut world, &stream);
+        let kind = format!("catalog.source-observation.{kind}");
+        world.add(RECORD, &kind, dated.clone());
+        assert_eq!(run(&mut world).status, "promoted", "{kind}");
+        assert_eq!(world.streams[&stream].len(), length, "{kind}");
+    }
+
+    // A record that changed and went back to what it said before is not the same all along.
+    let mut world = whole;
+    let length = edit(&mut world, &stream);
+    recorded(&mut world, secret(&first));
+    recorded(&mut world, first.clone());
+    assert_eq!(run(&mut world).status, "promoted");
+    assert!(world.streams[&stream].len() > length);
+
+    // One that changed before its plan was bound, and not since, has that plan completed.
+    let mut world = self::world();
+    recorded(&mut world, secret(&first));
+    run(&mut world);
+    world.streams.get_mut(RECORD).unwrap().truncate(2);
+    let (stream, _) = made_of(&world);
+    let length = edit(&mut world, &stream);
+    assert_eq!(run(&mut world).status, "promoted");
+    assert_eq!(world.streams[&stream].len(), length);
 }
 
 #[test]
@@ -547,6 +593,28 @@ fn a_revision_is_the_last_one_until_an_import_says_something_else() {
     world.add(RECORD, "catalog.source-observation.refreshed", same);
     assert!(is_last(&world));
     assert!(!row.is_last_of(&[]));
+}
+
+#[test]
+fn a_revision_is_another_by_its_content_its_profile_or_its_mapping() {
+    let row = done(world().observation("o1")).unwrap().unwrap().row;
+    let dated = Revision {
+        observed_at: None,
+        status: "changed".into(),
+        ..row.clone()
+    };
+    assert!(row.is_same(&dated));
+    let others: [fn(&mut Revision) -> &mut String; 4] = [
+        |of| &mut of.hash,
+        |of| &mut of.profile,
+        |of| &mut of.profile_version,
+        |of| &mut of.mapping_fingerprint,
+    ];
+    for (at, member) in others.into_iter().enumerate() {
+        let mut other = row.clone();
+        member(&mut other).push('x');
+        assert!(!row.is_same(&other) && !other.is_same(&row), "{at}");
+    }
 }
 
 fn reapplied(world: &mut World, choice: &Choice) -> Told {

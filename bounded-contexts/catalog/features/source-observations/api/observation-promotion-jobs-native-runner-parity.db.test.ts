@@ -1372,6 +1372,44 @@ it.skipIf(!config)(
             await since("x-set", await submit([set]), set, "catalog.reference-%");
             await both("x-set-after", await submit([set]));
           },
+
+          async "y: a record whose Item was made before the promotion ended"() {
+            const length = async (id: string) => {
+              const [row] = await all(
+                native,
+                "SELECT count(*)::int AS length FROM event_store_events WHERE stream_id=$1",
+                [item(itemOf(id))],
+              );
+              return row!.length as number;
+            };
+            /** The Item is whole and somebody has renamed it, but the record does not say that it was promoted. */
+            const left = async (id: string) => {
+              await project();
+              await broken(id, { before: "source-observation.promoted" });
+              await project();
+              await retitled(itemOf(id));
+              return id;
+            };
+            // Its provider only dates the record anew, so the plan is completed and the name stays.
+            const dated = await left(await pokemon("obs_left_dated", "610"));
+            await onObservation(dated, {
+              type: "RecordSourceObservation",
+              ...(await recordOf(dated)),
+              sourceUpdatedAt: "2026-11-01T00:00:00.000Z",
+            });
+            // So it is after a change that the plan knew of.
+            await pokemon("obs_left_known", "611");
+            const known = await left(await revised("obs_left_known", "611", "Another"));
+            // One that the plan did not know of makes it a refresh.
+            await left(await pokemon("obs_left_changed", "612"));
+            const changed = await revised("obs_left_changed", "612", "Another");
+            const ids = [dated, known, changed];
+            const before = await Promise.all(ids.map(length));
+            await both("y-left", await submit(ids));
+            const after = await Promise.all(ids.map(length));
+            expect(after.map((now, at) => now > before[at]!)).toEqual([false, false, true]);
+            await both("y-left-again", await submit(ids));
+          },
         };
         for (const [name, run] of Object.entries(cases)) {
           await run();

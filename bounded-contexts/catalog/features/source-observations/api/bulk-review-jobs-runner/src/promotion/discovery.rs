@@ -99,21 +99,29 @@ impl Evidence {
         Ok(targets)
     }
 
-    /// `createdByEarlierRevision`: whether a plan of an earlier revision of this record made the
+    /// `createdByEarlierRevision`: whether a plan that was bound before this record changed made the
     /// Item, all of it. That promotion stopped before it said so, and what the record says now can
     /// never complete its plan.
     pub fn is_of_earlier_revision(&self, observation: &str, item: &str) -> Result<bool, Refusal> {
-        let record = self.history(&format!("{}{observation}", source::STREAM));
-        let revised = record.iter().rfind(|entry| source::is_revision(entry));
-        let Some(revised) = revised.and_then(|entry| entry.at) else {
+        let Some(source) = self.sources.get(observation) else {
             return Ok(false);
+        };
+        let record = self.history(&format!("{}{observation}", source::STREAM));
+        let has_changed_since = |bound: &Entry| {
+            let is_later = |version: &usize| record[version - 1].at > bound.at;
+            let later = source.versions.iter().position(is_later);
+            // The revision before those was the record's when the plan was bound.
+            later.filter(|later| *later > 0).is_some_and(|later| {
+                let planned = &source.revisions[later - 1];
+                let mut since = source.revisions[later..].iter();
+                since.any(|revision| !planned.is_same(revision))
+            })
         };
         let held = self.item_history(item);
         for key in self.keys.values() {
-            // A later try binds an older plan again, so only what was bound before the revision
-            // tells what the plan was made from.
+            // A later try binds an older plan again, so each of these may be the one that made it.
             for entry in self.history(&key.stream()?) {
-                if entry.at.is_none_or(|at| at > revised) {
+                if !has_changed_since(entry) {
                     continue;
                 }
                 let bound = binding::bound_by(entry)?.filter(|bound| bound.target == item);

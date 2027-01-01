@@ -65,6 +65,21 @@ impl Revision {
         text(self.facts(), "kind").unwrap_or_default()
     }
 
+    /// What tells one revision from another. A provider's newer date for the same does not.
+    fn marks(&self) -> [&str; 4] {
+        [
+            &self.hash,
+            &self.profile,
+            &self.profile_version,
+            &self.mapping_fingerprint,
+        ]
+    }
+
+    /// `isSameSourceObservationRevision`
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.marks() == other.marks()
+    }
+
     /// `requireAppliedRevision`: whether this is still what its provider said last.
     pub fn is_last_of(&self, history: &[Entry]) -> bool {
         let is_record = |entry: &&Entry| {
@@ -73,19 +88,15 @@ impl Revision {
         };
         history.iter().rfind(is_record).is_some_and(|last| {
             let said = |member| text(&last.payload, member).unwrap_or_default();
-            said("sourceRecordHash") == self.hash
-                && js::trim(said("sourceProfileKey")).to_lowercase() == self.profile
-                && js::trim(said("sourceProfileVersion")) == self.profile_version
-                && js::trim(said("sourceMappingFingerprint")) == self.mapping_fingerprint
+            self.marks()
+                == [
+                    said("sourceRecordHash"),
+                    &js::trim(said("sourceProfileKey")).to_lowercase(),
+                    js::trim(said("sourceProfileVersion")),
+                    js::trim(said("sourceMappingFingerprint")),
+                ]
         })
     }
-}
-
-/// `sourceRevisionEventTypes`: an event that changes what a record says. One that refreshes it says
-/// the same again.
-pub fn is_revision(entry: &Entry) -> bool {
-    let kind = entry.kind.strip_prefix(RECORD);
-    matches!(kind, Some("recorded" | "changed"))
 }
 
 /// `PromotionTargetSource`

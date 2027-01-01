@@ -235,7 +235,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "function requirePromotable(",
             "function requireReviewable(",
-            0xc712_fdb1_73d4_5374,
+            0xc7b4_ef3b_ea4f_fccd,
         ),
         (
             REVIEWS,
