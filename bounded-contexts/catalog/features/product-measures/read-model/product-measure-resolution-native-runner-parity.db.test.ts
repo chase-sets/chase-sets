@@ -24,6 +24,7 @@ import {
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
+import { syntheticPublication } from "@chase-sets/event-core-postgres/measure-publication-test-support";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
@@ -537,8 +538,6 @@ it.skipIf(!config)(
         await leased(c, "catalog-measure-resolution-setup", (ctx) =>
           rebuildProjectionGroup(incumbent(db, source).group, ctx),
         );
-      // The one publication the fixture deletes, still on its ledger row.
-      const removed = new Map<string, string>();
       async function parity() {
         const appended = await events(native);
         expect(appended).toEqual(await events(inc));
@@ -547,7 +546,7 @@ it.skipIf(!config)(
         // The incumbent publishes straight on its event store, which leaves the
         // positions out of its ledger. The native row lists them, each on its
         // own item's publication.
-        const streams = new Map([...removed, ...appended.map((e) => [e.global_position, e.stream_id] as const)]);
+        const streams = new Map(appended.map((e) => [e.global_position, e.stream_id] as const));
         const settled = async (db: PgQueryable) =>
           (await ledger(db)).map(({ output_global_positions: output, ...row }) => ({
             ...row,
@@ -739,38 +738,55 @@ it.skipIf(!config)(
         expect(await quarantined()).toEqual([]);
         console.info("w: dependency waits hold the fact and then resolve it");
 
-        // A publication past one event's budget is recorded in parts with its
-        // completion. Said again it appends nothing; one left without its
-        // completion is recorded again; one that shrank is one event.
+        // The measures of 400 Products are one event, and said again they append
+        // nothing. Neither do they when an earlier release stored them in parts;
+        // parts without their completion, or that the publication contract
+        // refuses, are published again in one event.
         const options = Array.from({ length: 400 }, (_, i) => "opt_" + i);
+        const large = snapshot("mv_" + "\u00e9".repeat(150));
         await blueprint("bp_many", [{ dimensionId: "n", required: true, allowedOptionIds: options }], ["n"]);
-        await profile("many", snapshot("mv_" + "\u00e9".repeat(150)), { blueprint: "bp_many", precedence: 5 });
+        await profile("many", large, { blueprint: "bp_many", precedence: 5 });
         await item("many", { blueprint: "bp_many" });
         await happened("many");
         await happened("many", "category-assigned");
         await both("m");
-        const whole = (await published("many")).map(({ type }) => type);
-        note("m-parts", whole.join(","));
+        const [whole, ...more] = await published("many");
+        expect([whole!.type, whole!.products!.length, more]).toEqual(["resolved", 400, []]);
         const many = publication("many");
-        removed.set((await events(native)).filter((event) => event.stream_id === many).at(-1)!.global_position, many);
-        await onBoth("DELETE FROM event_store_events WHERE stream_id=$1 AND stream_version=$2", [many, whole.length]);
-        await onBoth("UPDATE event_store_streams SET current_version=$2 WHERE stream_id=$1", [many, whole.length - 1]);
+        const storeInParts = async (change: object = {}) => {
+          const products = whole!.products!.map((product) => ({ ...product, ...change }));
+          const { parts, completion } = await syntheticPublication(products as never, 1, "many");
+          for (const pool of targets)
+            await createPostgresEventStore({ pool }).appendToStream({
+              streamId: many,
+              expectedVersion: "any",
+              context: context(),
+              events: [...parts, completion].map(({ type, data }) => ({ eventType: type, payload: data as never })),
+            });
+        };
+        await storeInParts();
+        const stored = (await published("many")).length;
+        await happened("many");
+        await both("m-parts");
+        expect(await published("many")).toHaveLength(stored);
+        await onBoth("DELETE FROM event_store_events WHERE stream_id=$1 AND stream_version=$2", [many, stored]);
+        await onBoth("UPDATE event_store_streams SET current_version=$2 WHERE stream_id=$1", [many, stored - 1]);
         await happened("many");
         await both("m-unfinished");
-        expect((await published("many")).map(({ type }) => type)).toEqual([...whole.slice(0, -1), ...whole]);
+        expect((await published("many")).at(-1)).toEqual(whole);
         await profile("many", { note: "small" });
         await happened("many");
         await both("m-small");
-        expect((await published("many")).at(-1)).toMatchObject({ type: "resolved" });
-        // A confidence the publication contract refuses leaves the stored parts
-        // unreadable, so each fact records them again.
-        await profile("many", { ...snapshot("mv_" + "\u00e9".repeat(150)), confidence: "estimated" });
-        await happened("many");
+        expect((await published("many")).at(-1)).toMatchObject({ type: "resolved", products: { length: 400 } });
+        await profile("many", { ...large, confidence: "estimated" });
+        await storeInParts({ confidence: "estimated" });
         await happened("many", "category-removed");
         await both("m-refused");
-        const recorded = (await published("many")).filter(({ type }) => type === "publication-completed");
-        expect(recorded).toHaveLength(3);
-        console.info("m: a publication in parts");
+        expect((await published("many")).slice(-2).map(({ type }) => type)).toEqual([
+          "publication-completed",
+          "resolved",
+        ]);
+        console.info("m: a large publication, and one stored in parts");
 
         // Hand the leased checkpoint to the incumbent on the native target and
         // back; each publishes the next item and finds the other's.
@@ -794,7 +810,7 @@ it.skipIf(!config)(
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
 
         // A host given Catalog as a wake context notifies as the incumbent
-        // does: once for each publication, in parts or not.
+        // does: once for each publication.
         await item("g");
         await item("h", { blueprint: "bp_box" });
         await profile("many", { ...snapshot("mv_many3"), note: "x".repeat(300) });
@@ -818,9 +834,8 @@ it.skipIf(!config)(
         expect(nativeWakes).toMatchObject([
           wake("event", "resolved"),
           wake("0af7651916cd43dd8448eb211c80319c", "resolved"),
-          { correlationId: "event" },
+          wake("event", "resolved"),
         ]);
-        note("o-types", JSON.stringify((nativeWakes[2] as { payload: { eventTypes: unknown } }).payload.eventTypes));
         await parity();
         console.info("o: commit wakes");
 
@@ -1007,7 +1022,7 @@ it.skipIf(!config)(
         // stream family. k keeps moving.
         await blueprint("bp_bad", [{ dimensionId: "d", allowedOptions: "raw" }], ["d"]);
         await blueprint("bp_huge", [], []);
-        await profile("huge", { note: "x".repeat(70_000) }, { blueprint: "bp_huge", precedence: 1 });
+        await profile("huge", { note: "x".repeat(1_000_000) }, { blueprint: "bp_huge", precedence: 1 });
         await item("q1", { blueprint: "bp_bad" });
         await item("q2", { blueprint: "bp_huge" });
         await item("k");
@@ -1305,17 +1320,17 @@ const RECEIPTS: string[] = [
   "w-resume-incumbent=processed 1",
   "m=applied 15 2",
   "m-incumbent=processed 2",
-  "m-parts=publication-part-recorded,publication-part-recorded,publication-part-recorded,publication-part-recorded,publication-part-recorded,publication-completed",
-  "m-unfinished=applied 16 1",
+  "m-parts=applied 16 1",
+  "m-parts-incumbent=processed 1",
+  "m-unfinished=applied 17 1",
   "m-unfinished-incumbent=processed 1",
-  "m-small=applied 17 1",
+  "m-small=applied 18 1",
   "m-small-incumbent=processed 1",
-  "m-refused=applied 19 2",
-  "m-refused-incumbent=processed 2",
+  "m-refused=applied 19 1",
+  "m-refused-incumbent=processed 1",
   "b-incumbent=2",
   "b-native=applied 23 2",
   "o=applied 27 4",
-  'o-types=["catalog.catalog-item.product-measures-publication-part-recorded","catalog.catalog-item.product-measures-publication-completed"]',
   "f-steps=reset,completed",
   "f-incumbent=completed",
   "f-appended=card,e,f,g",
