@@ -10,7 +10,7 @@ use chase_sets_projection_runner::{
         Audit, Handler,
         append::{Context, Decided, now},
         job::Schedule,
-        steps::{Fault, Steps, Tally, run_steps_fenced},
+        steps::{Fault, Steps, Tally},
     },
 };
 use chase_sets_settlement_fulfillment_source_runner::{postgres::stopped, wallet};

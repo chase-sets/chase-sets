@@ -1694,6 +1694,7 @@ dependencies = [
 name = "chase-sets-fulfillment-carrier-event-retry-runner"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-easypost",
  "chase-sets-fulfillment-order-source-runner",
  "chase-sets-fulfillment-postage-operation-runner",
  "chase-sets-fulfillment-return-label-runner",
