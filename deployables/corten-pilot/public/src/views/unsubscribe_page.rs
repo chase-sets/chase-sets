@@ -6,11 +6,7 @@ use platform::{
     heading::ReadingTitle,
 };
 
-use crate::{
-    app::url::files::Unsubscribe,
-    text::Pilot,
-    unsubscribe::Said,
-};
+use crate::{app::url::files::Unsubscribe, text::Pilot, unsubscribe::Said};
 
 #[component(css = crate::views::welcome_page::WelcomePage)]
 pub fn UnsubscribePage(p: Pilot, said: Said, stop: Unsubscribe, resume: Unsubscribe) -> impl Render {
