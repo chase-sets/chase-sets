@@ -514,13 +514,38 @@ describe("production-recovery-mode and whole statements", () => {
         "const SQL = `DELETE FROM prices -- retired\\\n  WHERE currency = 'XXX'`;",
       ),
     ).toMatchObject(fork);
-    // A line end written out for the one that stood there says the same.
+  });
+
+  it("does not take a backslash for what a string would make of it when it compares two texts", () => {
+    const change = (filePath, base, release) => classify({ [filePath]: { base, release } }).record;
+    const sqlFile = "infrastructure/event-core-postgres/schema.sql";
+    const rust = "infrastructure/platform-runtime/jobs/src/schema.rs";
+
+    // A backslash at the end of a comment joins no lines in SQL or in a raw string: the condition below it holds.
+    const kept = "DELETE FROM prices -- retired \\\n  WHERE currency = 'XXX';";
+    const gone = "DELETE FROM prices -- retired   WHERE currency = 'XXX';";
+    expect(change(sqlFile, `${kept}\n`, `${gone}\n`)).toMatchObject(fork);
+    expect(change(rust, `const FIX: &str = r"${kept}";`, `const FIX: &str = r"${gone}";`)).toMatchObject(fork);
+    // A written-out carriage return for a written-out line end.
     expect(
       change(
-        "const SQL = `DELETE FROM prices\n  WHERE currency = 'XXX'`;",
-        "const SQL = `DELETE FROM prices\\n  WHERE currency = 'XXX'`;",
+        schema,
+        "const SQL = \"DELETE FROM prices -- retired\\n  WHERE currency = 'XXX'\";",
+        "const SQL = \"DELETE FROM prices -- retired\\r  WHERE currency = 'XXX'\";",
       ),
-    ).toMatchObject(pitr);
+    ).toMatchObject(fork);
+    // A backslash and an n, which a raw string keeps as they are, for the line end that closed the comment.
+    expect(
+      change(
+        rust,
+        "const FIX: &str = r\"DELETE FROM prices -- retired\n  WHERE currency = 'XXX'\";",
+        "const FIX: &str = r\"DELETE FROM prices -- retired\\n  WHERE currency = 'XXX'\";",
+      ),
+    ).toMatchObject(fork);
+    // Keywords are still found in both readings of a backslash.
+    expect(change(rust, null, 'const CLEAR: &str = "TRUNCATE \\\n    jobs";')).toMatchObject(fork);
+    expect(change(rust, null, 'const CLEAR: &str = "TRUN\\\nCATE jobs";')).toMatchObject(fork);
+    expect(change(sqlFile, null, "DROP\\nTABLE old_events;\n")).toMatchObject(fork);
   });
 
   it("does not see statements that only change places", () => {

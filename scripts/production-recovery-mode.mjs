@@ -79,25 +79,33 @@ const STATEMENT_FILES = DEPLOYED_ROOTS.flatMap((root) =>
 // A helper that tests keep beside the code they test. It runs in production only if deployed code names it.
 const TEST_SUPPORT_FILE = /[.-]test-support\.[cm]?[jt]sx?$/;
 
-// The lines and the statements of a file, without the statements that run only in an empty database. Their text is
-// kept as it is written, apart from how a line ends: a space or a line end can change what SQL means, after a `--`
-// or inside a quoted value. A string can hold a whole script with its line ends written out.
+// The lines and the statements of a file as they are written, without the statements that run only in an empty
+// database. Only the two ways to end a line are made one. Nothing else is changed before two texts are compared: a
+// space, a line end or a backslash can change what SQL means, after a `--` or inside a quoted value, and what a
+// backslash stands for depends on the kind of string around it.
 function piecesOf(filePath, text) {
   const read = String(text ?? "")
-    .replace(/\r\n?/g, "\n")
-    .replace(EMPTY_DATABASE_STATEMENTS, "")
-    // A backslash at the end of a line joins it to the next one.
-    .replace(/\\\n/g, "")
-    .replace(/\\r\\n|\\[nr]/g, "\n")
-    .replace(/\\t/g, "\t");
+    .replace(/\r\n/g, "\n")
+    .replace(EMPTY_DATABASE_STATEMENTS, "");
   // A template without a placeholder cannot hold another template, so it ends at its own quote.
   const endsAtQuote = (statement) => /\.[cm]?[jt]s$/.test(filePath) && !statement.includes("${");
   return {
-    lines: read.split("\n"),
+    // A line that ends in a backslash can carry on in the next one.
+    lines: read.split(/(?<!\\)\n/),
     statements: read
       .split(";")
       .flatMap((statement) => (endsAtQuote(statement) ? statement.split(/(?<!\\)`/) : [statement])),
   };
+}
+
+// Whether a piece holds what a pattern looks for, as it is written or as a string would hold it when the program
+// runs: with its line ends and tabs written out, and carried on over a line end that a backslash hides.
+function holds(patterns, piece) {
+  const cooked = piece
+    .replace(/\\\n/g, "")
+    .replace(/\\r\\n|\\[nr]/g, "\n")
+    .replace(/\\t/g, "\t");
+  return [piece, cooked].some((view) => patterns.some((pattern) => pattern.test(view)));
 }
 
 // The pieces that a text holds more often than the text before it did.
@@ -141,10 +149,8 @@ export function storedDataMatches(changedFiles, source = {}) {
     const after = piecesOf(filePath, releaseText);
     const statement =
       added(before.statements, after.statements).find(
-        (text) =>
-          DESTRUCTIVE_STATEMENTS.some((pattern) => pattern.test(text)) ||
-          (rewritesCount && ROW_REWRITES.some((pattern) => pattern.test(text))),
-      ) ?? added(before.lines, after.lines).find((line) => DESTRUCTIVE_LINES.some((pattern) => pattern.test(line)));
+        (text) => holds(DESTRUCTIVE_STATEMENTS, text) || (rewritesCount && holds(ROW_REWRITES, text)),
+      ) ?? added(before.lines, after.lines).find((line) => holds(DESTRUCTIVE_LINES, line));
     if (statement === undefined) continue;
     if (isTestSupport(filePath)) testSupportFiles.push(filePath);
     else
