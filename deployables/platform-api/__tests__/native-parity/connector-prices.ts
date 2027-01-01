@@ -371,7 +371,7 @@ export async function refusals(bench: Bench) {
     "another request in it": sent(wish, batch(wish, both, { requestId: randomUUID() })),
     "another way to read": sent(wish, batch(wish, both, { posture: posture(1) })),
     "one card": sent(wish, batch(wish, both.slice(1))),
-    "the cards turned": sent(wish, batch(wish, both.toReversed())),
+    "the cards turned": sent(wish, batch(wish, [...both].reverse())),
     "a label of another script": sent(wish, text.replace("Near Mint", "N\u00e9ar Mint")),
     "a price without cents": sent(wish, text.replace('"4.25"', '"4"')),
     "too many sold": sent(wish, text.replace('"quantity":1,', '"quantity":100001,')),

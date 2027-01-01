@@ -102,7 +102,7 @@ const parts = new RegExp(String.raw`(?<id>\bconsent_[0-9A-HJKMNP-TV-Z]{26}\b)|${
  * is signed in for two weeks and has ten minutes to choose an account or to let an agent in, whose token lasts an
  * hour, and fifteen to use a link. An extension comes again after a minute, and an agent may hand a buyer over for
  * six hours. A founder is one for
- * sixty days. A time that only one side puts ahead still differs, because the two may not be `apart`.
+ * sixty days, and a card's prices are read in full again after ninety. A time that only one side puts ahead still differs, because the two may not be `apart`.
  */
 const ahead = [
   0,
@@ -123,6 +123,7 @@ const ahead = [
   14 * day,
   month,
   2 * month,
+  3 * month,
 ];
 /** The two sides are asked at the same time. */
 const apart = 20_000;
