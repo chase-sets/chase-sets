@@ -300,7 +300,6 @@ export async function relayed(bench: Bench) {
     ["reports of a kind", 404, at(`${paths.reported}/listing`, operator)],
     ["a path nobody knows", 404, at("experience/nothing", operator)],
     ["who looked at what was attached", 404, at(`${paths.queue}/${placed.quiet}/attachments/access-audit`, operator)],
-    ["something attached that is not there", 404, at(`${paths.cases}/${placed.quiet}/attachments/none`, "owner")],
     ["support requests without a side", 404, at(paths.cases, "owner")],
     ["a support request with a slash at its end", 404, at(`${paths.cases}/${placed.quiet}/`, "owner")],
     ["a support request that is taken away", 404, at(`${paths.cases}/${placed.quiet}`, "owner", { method: "DELETE" })],

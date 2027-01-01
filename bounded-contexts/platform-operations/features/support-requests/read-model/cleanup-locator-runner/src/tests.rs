@@ -1,3 +1,4 @@
+use super::command::{self, Command, Image};
 use super::operation::*;
 use super::*;
 use serde_json::{Value, json};
@@ -657,4 +658,117 @@ fn the_port_follows_the_incumbent_files() {
         (name, text.len(), fnv(&text))
     });
     assert_eq!(files, PINS, "an incumbent file changed: revisit the port");
+}
+
+fn owner() -> Owner {
+    Owner {
+        tenant: "tnt_1".into(),
+        account: "acc_1".into(),
+        request: "sup_1".into(),
+        operation: OPERATION.into(),
+    }
+}
+
+#[test]
+fn a_manifest_is_made_as_the_incumbent_makes_it() {
+    let (a, b) = ("a".repeat(64), "b".repeat(64));
+    let image = |sha256, content_type, length| Image {
+        sha256,
+        content_type,
+        length,
+    };
+    let images = [
+        image(a.as_str(), "image/jpeg", 1024),
+        image(b.as_str(), "image/webp", 10_485_760),
+    ];
+    let encoder = staged()["encoderFingerprint"].clone();
+    let made = command::staged(&owner(), &encoder, &images).unwrap();
+    assert_eq!(made, staged());
+    let long = image(a.as_str(), "image/jpeg", 10_485_761);
+    for images in [&[][..], &[long], &[images[0]; 6]] {
+        let refused = command::staged(&owner(), &encoder, images);
+        assert_eq!(refused, Err(Stop::Invalid));
+    }
+    let nobody = Owner {
+        operation: "sao_1".into(),
+        ..owner()
+    };
+    assert!(command::staged(&nobody, &encoder, &images).is_err());
+}
+
+#[test]
+fn an_upload_is_decided_as_the_incumbent_decides_it() {
+    let after = |facts: &[(&str, Value)]| replay(&history(facts)).unwrap();
+    let begun = (STAGED, staged());
+    let mut other = staged();
+    other["encoderFingerprint"]["libc"] = json!("musl");
+    let mut rest = other.clone();
+    rest.as_object_mut().unwrap().remove("manifestFingerprint");
+    other["manifestFingerprint"] = json!(fingerprint(&rest));
+    let manifest = staged();
+    let same = Command::Stage(&manifest);
+    let different = Command::Stage(&other);
+    let admit = |index, attempt| Command::Admit { index, attempt };
+    let settle = |index, attempt, is_completed| Command::Settle {
+        index,
+        attempt,
+        is_completed,
+    };
+    let clean = Command::RequireCleanup("put-failed");
+    let put = || vec![begun.clone(), admitted(0, 1)];
+    let failed = with(put(), &[settled(0, 1, "failed")]);
+    let cleaning = with(put(), &[required()]);
+    let held = with(complete(), &[reference()]);
+    let claim = with(vec![begun.clone(), required()], &[claimed(1)]);
+    // What it says, None for nothing, and an error for a refusal.
+    for (facts, command, said) in [
+        (vec![], same, Ok(Some(STAGED))),
+        (vec![], admit(0, 1), Err(Stop::Invalid)),
+        (vec![], Command::Stored(0), Err(Stop::Invalid)),
+        (put(), same, Ok(None)),
+        (put(), different, Err(Stop::Invalid)),
+        (complete(), same, Ok(None)),
+        (held.clone(), same, Ok(None)),
+        (cleaning.clone(), same, Err(Stop::Invalid)),
+        (claim.clone(), same, Err(Stop::Invalid)),
+        (put(), admit(0, 2), Ok(Some(PUT_ADMITTED))),
+        (put(), admit(0, 1), Err(Stop::Invalid)),
+        (put(), admit(2, 1), Err(Stop::Invalid)),
+        (complete(), admit(0, 2), Err(Stop::Invalid)),
+        (failed.clone(), admit(0, 2), Err(Stop::Invalid)),
+        (cleaning.clone(), admit(0, 2), Err(Stop::Invalid)),
+        (held.clone(), admit(0, 2), Err(Stop::Invalid)),
+        (put(), settle(0, 1, true), Ok(Some(PUT_SETTLED))),
+        (put(), settle(0, 2, true), Err(Stop::Invalid)),
+        (put(), settle(0, 0, true), Err(Stop::Invalid)),
+        (put(), settle(1, 1, true), Err(Stop::Invalid)),
+        (failed.clone(), settle(0, 1, false), Ok(None)),
+        (failed.clone(), settle(0, 1, true), Err(Stop::Invalid)),
+        (cleaning.clone(), settle(0, 1, true), Ok(Some(PUT_SETTLED))),
+        (
+            with(failed.clone(), &[required()]),
+            settle(0, 1, false),
+            Ok(None),
+        ),
+        (claim.clone(), settle(0, 1, true), Err(Stop::Invalid)),
+        (held.clone(), settle(0, 1, true), Err(Stop::Invalid)),
+        (put(), Command::Stored(0), Ok(Some(STORED))),
+        (complete(), Command::Stored(0), Ok(None)),
+        (held.clone(), Command::Stored(0), Ok(None)),
+        (failed.clone(), Command::Stored(0), Err(Stop::Invalid)),
+        (cleaning.clone(), Command::Stored(0), Err(Stop::Invalid)),
+        (vec![begun.clone()], clean, Ok(Some(CLEANUP_REQUIRED))),
+        (failed, clean, Ok(Some(CLEANUP_REQUIRED))),
+        (cleaning, clean, Ok(None)),
+        (claim, clean, Ok(None)),
+        (held, clean, Err(Stop::Invalid)),
+    ] {
+        let before = after(&facts);
+        let decided = before.decide(command);
+        let told = decided.clone().map(|made| made.map(|(kind, ..)| kind));
+        assert_eq!(told, said, "{command:?} after {}", facts.len());
+        if let Ok(Some((kind, data, next))) = decided {
+            assert_eq!(next, after(&with(facts, &[(kind, data)])));
+        }
+    }
 }

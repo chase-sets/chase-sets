@@ -1749,7 +1749,7 @@ async fn alias_review(caller: &Caller<'_>, route: &RouteContext) -> Option<super
 /// How far the promotion of the scope the surface is for is, which its review actions need.
 async fn scope_promotion(caller: &Caller<'_>, route: &RouteContext) -> Option<super::api::PromotionRun> {
     let scope = route.scope_record_id.as_deref().filter(|id| !id.is_empty())?;
-    super::api::promotion_run(caller, scope).await
+    super::api::scope_promotion(caller, scope).await.promotion
 }
 
 #[expect(

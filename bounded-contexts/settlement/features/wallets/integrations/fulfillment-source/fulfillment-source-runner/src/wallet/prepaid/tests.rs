@@ -114,12 +114,35 @@ fn entered(balance: &str, minute: u8) -> Event {
     (ENTERED, data)
 }
 
+/// A rule at the end of the day: the money of each of these can be spent from then on.
+pub fn rule(spendable: &[(&str, &str)]) -> Rule {
+    let from = spendable.iter();
+    let from = from.map(|(funding, from)| ((*funding).to_owned(), (*from).to_owned()));
+    Rule::new(NOW, from)
+}
+
+pub const NOW: &str = "2026-12-01T12:00:00.000Z";
+
+/// Nothing waits.
+pub fn free() -> Rule {
+    rule(&[("wfp_1", NOW), ("wfp_2", NOW), ("wfp_3", NOW)])
+}
+
 /// A purchase that `prepaid` names the source of, or a credit that returns one.
 fn post(entry: &str, cents: i64, prepaid: Prepaid) -> impl Fn(&Wallet) -> Result<Vec<Event>, Stop> {
+    post_by(entry, cents, prepaid, free())
+}
+
+fn post_by(
+    entry: &str,
+    cents: i64,
+    prepaid: Prepaid,
+    rule: Rule,
+) -> impl Fn(&Wallet) -> Result<Vec<Event>, Stop> {
     let credit = matches!(prepaid, Prepaid::Returns(_));
     move |wallet| {
         let at = at(if credit { 6 } else { 5 });
-        wallet.post(&Posting {
+        let posting = Posting {
             account: "acc_seller".into(),
             entry: entry.into(),
             kind: PURCHASE,
@@ -132,7 +155,8 @@ fn post(entry: &str, cents: i64, prepaid: Prepaid) -> impl Fn(&Wallet) -> Result
             overdraw: prepaid == Prepaid::Spends,
             prepaid: prepaid.clone(),
             at: Some(&at),
-        })
+        };
+        wallet.post_by(&posting, &rule)
     }
 }
 
@@ -315,6 +339,10 @@ fn a_label_spends_added_funds_first() {
 }
 
 fn charge(hold: &str, cents: i64) -> impl Fn(&Wallet) -> Result<Vec<Event>, Stop> {
+    charge_by(hold, cents, free())
+}
+
+fn charge_by(hold: &str, cents: i64, rule: Rule) -> impl Fn(&Wallet) -> Result<Vec<Event>, Stop> {
     move |wallet| {
         wallet.charge(&Charge {
             account: "acc_seller".into(),
@@ -324,6 +352,7 @@ fn charge(hold: &str, cents: i64) -> impl Fn(&Wallet) -> Result<Vec<Event>, Stop
             reason: "channel-label-purchased",
             description: String::new(),
             at: Some(&at(5)),
+            rule: &rule,
         })
     }
 }
@@ -539,7 +568,7 @@ fn a_refund_that_fails_after_it_was_paid_is_back_in_its_lot() {
     let failed = paid().and([part(REFUND_FAILURE_CREDITED)]);
     failed.stands([5000, 0, 5000, 0], &lots(1000));
     let wallet = fold(&failed.0).unwrap();
-    assert_eq!(wallet.spendable(), "80.00");
+    assert_eq!(wallet.spendable(&free()), "80.00");
     assert_eq!(wallet.updated, Some(at(9)));
     assert_eq!(wallet.added.reservations[0].status, Status::Credited);
     // A purchase takes the whole lot again.
@@ -716,7 +745,12 @@ fn a_purchase_can_take_what_nothing_set_aside() {
         (vec![withdrawn("90.00")], "0.00"),
     ] {
         let stream = Stream::new().and(since);
-        assert_eq!(fold(&stream.0).unwrap().spendable(), left, "{:?}", stream.0);
+        assert_eq!(
+            fold(&stream.0).unwrap().spendable(&free()),
+            left,
+            "{:?}",
+            stream.0
+        );
     }
 }
 
@@ -744,4 +778,195 @@ fn added_funds_have_one_form() {
     }
     let unknown = ("settlement.wallet.prepaid-moved.v1", json!({}));
     assert_eq!(stop(unknown), Some(Stop::Poison));
+}
+
+/// One millisecond after `NOW`.
+const LATER: &str = "2026-12-01T12:00:00.001Z";
+
+/// What was earned, and added money of which `wfp_old` can be spent and `wfp_new` waits.
+fn mixed(earned: &str, old: Option<&str>, new: &str) -> Stream {
+    let old = old.map(|amount| funded("wfp_old", amount, 1));
+    let first = [Some(opened()), old, Some(funded("wfp_new", new, 2))];
+    let earned = (earned != "0.00").then(|| self::earned(earned));
+    Stream(first.into_iter().chain([earned]).flatten().collect())
+}
+
+fn waits() -> Rule {
+    rule(&[("wfp_old", NOW), ("wfp_new", LATER)])
+}
+
+/// What of a purchase's debit came from each lot, and the available balance after it.
+fn took(stream: &Stream, command: impl Fn(&Wallet) -> Result<Vec<Event>, Stop>) -> (Value, String) {
+    let mut wallet = fold(&stream.0).unwrap();
+    let events = command(&wallet).unwrap();
+    wallet.record(&events).unwrap();
+    let debit = events.iter().find(|(kind, _)| *kind == POSTED).unwrap();
+    let portions = debit.1.get("prepaidPortions").cloned();
+    (
+        portions.unwrap_or_else(|| json!([])),
+        format_cents(wallet.available),
+    )
+}
+
+#[test]
+fn money_that_waits_pays_after_what_was_earned() {
+    let new = |amount| [("wfp_new", amount)];
+    let both = |old, new| [("wfp_old", old), ("wfp_new", new)];
+    // The hold took 10.00 of what was earned, and so does the charge.
+    let held = || mixed("10.00", None, "50.00").and([placed("hold_1", "10.00", &[])]);
+    let whole = charge_by("hold_1", 1_000, waits());
+    assert_eq!(took(&held(), whole), (json!([]), "0.00".into()));
+    // A hold of 5.00 that was added long ago and 7.00 that was earned.
+    let old = [("wfp_old", "5.00")];
+    let held = || mixed("10.00", Some("5.00"), "50.00").and([placed("hold_1", "12.00", &old)]);
+    for (cents, portions, left) in [
+        (1_100, parts(&old), "4.00"),
+        (1_200, parts(&old), "3.00"),
+        (1_400, parts(&old), "1.00"),
+        (1_700, parts(&both("5.00", "2.00")), "0.00"),
+    ] {
+        let expected = (portions, left.to_owned());
+        assert_eq!(took(&held(), charge_by("hold_1", cents, waits())), expected);
+        // A captured payment names its hold, and takes the same.
+        let captured = post_by("led_spend", cents, Prepaid::Hold("hold_1".into()), waits());
+        assert_eq!(took(&held(), captured), expected, "{cents}");
+    }
+    // What another hold reserves is not there for one whose own has ended.
+    let other = || mixed("3.00", None, "50.00").and([placed("hold_2", "2.00", &[])]);
+    let expected = (parts(&new("4.00")), "2.00".to_owned());
+    assert_eq!(took(&other(), charge_by("hold_1", 500, waits())), expected);
+    let captured = post_by("led_spend", 500, Prepaid::Hold("hold_1".into()), waits());
+    assert_eq!(took(&other(), captured), expected);
+    // A label without a hold.
+    let label = |cents| post_by("led_spend", cents, Prepaid::Spends, waits());
+    let all = mixed("3.00", Some("1.00"), "50.00");
+    let expected = (parts(&both("1.00", "2.00")), "0.00".to_owned());
+    assert_eq!(took(&all, label(600)), expected);
+    // Nobody owes while there is money that waits, and then the rest is owed.
+    let only = mixed("0.00", None, "50.00");
+    assert_eq!(
+        took(&only, label(400)),
+        (parts(&new("4.00")), "0.00".into())
+    );
+    let expected = (parts(&new("50.00")), "-1.00".to_owned());
+    assert_eq!(took(&only, label(5_100)), expected);
+    // Money owed already is no reason to take less of it.
+    let owed = posted("led_out", "debit", "5.00", 4, json!({ "kind": "fee" }));
+    let owing = mixed("3.00", None, "50.00").and([owed]);
+    assert_eq!(
+        took(&owing, label(400)),
+        (parts(&new("4.00")), "-2.00".into())
+    );
+}
+
+#[test]
+fn a_hold_takes_nothing_that_waits() {
+    let place = |stream: &Stream, cents, rule: &Rule| {
+        let wallet = fold(&stream.0).unwrap();
+        let events = wallet
+            .place_whole("hold_1", cents, NOW, LATER, rule)
+            .unwrap();
+        events.first().map(|(_, data)| {
+            let portions = data.get("prepaidPortions").cloned();
+            portions.unwrap_or_else(|| json!([]))
+        })
+    };
+    let stream = mixed("10.00", Some("5.00"), "50.00");
+    assert_eq!(place(&stream, 1_501, &waits()), None);
+    let old = [("wfp_old", "5.00")];
+    assert_eq!(place(&stream, 1_500, &waits()), Some(parts(&old)));
+    // Under the default rule nobody can say, and only what was earned is there.
+    assert_eq!(place(&stream, 1_001, &Rule::default()), None);
+    assert_eq!(place(&stream, 1_000, &Rule::default()), Some(json!([])));
+    // A moment later it does not wait any more.
+    let over = Rule::new(LATER, waits().spendable);
+    let both = [("wfp_old", "5.00"), ("wfp_new", "50.00")];
+    assert_eq!(place(&stream, 6_500, &over), Some(parts(&both)));
+    assert_eq!(place(&stream, 6_501, &over), None);
+    // One that was placed on money that waits now is charged as it was placed.
+    let placed = stream.and([placed("hold_1", "20.00", &[("wfp_new", "20.00")])]);
+    let charged = (parts(&[("wfp_new", "20.00")]), "10.00".to_owned());
+    let charge = charge_by("hold_1", 2_000, Rule::default());
+    assert_eq!(took(&placed, charge), charged);
+}
+
+#[test]
+fn what_waits_is_told_for_each_lot() {
+    let told = |wallet: &Wallet, rule: &Rule| -> Vec<_> {
+        let waiting = wallet.waiting(rule).into_iter();
+        waiting
+            .map(|lot| (lot.funding, lot.amount, lot.spendable))
+            .collect()
+    };
+    let lot = |funding: &str, amount: &str, from: Option<&str>| {
+        (
+            funding.to_owned(),
+            amount.to_owned(),
+            from.map(str::to_owned),
+        )
+    };
+    let stream = mixed("10.00", Some("5.00"), "50.00");
+    let wallet = fold(&stream.0).unwrap();
+    assert_eq!(wallet.spendable(&waits()), "15.00");
+    let new = lot("wfp_new", "50.00", Some(LATER));
+    assert_eq!(told(&wallet, &waits()), [new]);
+    let unknown = [lot("wfp_old", "5.00", None), lot("wfp_new", "50.00", None)];
+    assert_eq!(told(&wallet, &Rule::default()), unknown);
+    assert_eq!(wallet.spendable(&Rule::default()), "10.00");
+    // A time nobody can read waits, and is told as it was given.
+    let unread = rule(&[("wfp_old", NOW), ("wfp_new", "soon")]);
+    assert_eq!(
+        told(&wallet, &unread),
+        [lot("wfp_new", "50.00", Some("soon"))]
+    );
+    let timeless = Rule::new("now", waits().spendable);
+    assert_eq!(told(&wallet, &timeless).len(), 2);
+    // What a hold or a refund set aside is not told, nor a lot a lost dispute closed.
+    let less = stream.and([placed("hold_1", "20.00", &[("wfp_new", "20.00")])]);
+    let wallet = fold(&less.0).unwrap();
+    assert_eq!(
+        told(&wallet, &waits()),
+        [lot("wfp_new", "30.00", Some(LATER))]
+    );
+    let none = less.and([refund(REFUND_RESERVED, "wfp_new", "30.00")]);
+    assert_eq!(told(&fold(&none.0).unwrap(), &waits()), []);
+    let closed = Stream(vec![
+        opened(),
+        funded("wfp_1", "10.00", 1),
+        lost("10.00", "15.00"),
+    ]);
+    let wallet = fold(&closed.0).unwrap();
+    assert_eq!(told(&wallet, &Rule::default()), []);
+    let label = post_by("led_spend", 400, Prepaid::Spends, Rule::default());
+    let taken = label(&wallet).unwrap();
+    assert_eq!(taken[0].1.get("prepaidPortions"), None);
+}
+
+#[test]
+fn payments_is_asked_only_about_what_is_left_and_not_covered() {
+    let ids = |fundings: Vec<Funding>| -> Vec<_> {
+        let ids = fundings.into_iter();
+        ids.map(|funding| (funding.id, funding.captured)).collect()
+    };
+    let first = ("wfp_old".to_owned(), at(1).as_str().unwrap().to_owned());
+    let second = ("wfp_new".to_owned(), at(2).as_str().unwrap().to_owned());
+    let held = mixed("10.00", Some("5.00"), "50.00").and([placed("hold_1", "10.00", &[])]);
+    let wallet = fold(&held.0).unwrap();
+    let all = [first, second.clone()];
+    assert_eq!(ids(wallet.fundings()), all);
+    let past = |hold, cents| ids(wallet.fundings_past(hold, cents).unwrap());
+    assert_eq!(past(Some("hold_1"), 1_000), []);
+    assert_eq!(past(Some("hold_1"), 1_001), all);
+    assert_eq!(past(Some("hold_2"), 1), all);
+    assert_eq!(past(None, 1), all);
+    let ended = held.and([
+        released("hold_1", "10.00"),
+        spent("5.00", &[("wfp_old", "5.00")], json!({})),
+    ]);
+    let wallet = fold(&ended.0).unwrap();
+    assert_eq!(
+        ids(wallet.fundings_past(Some("hold_1"), 1_000).unwrap()),
+        [second]
+    );
+    assert_eq!(Wallet::default().fundings(), []);
 }

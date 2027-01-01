@@ -403,6 +403,8 @@ export async function callers(bench: Bench) {
     ["GET", preview("search=pikachu"), 200],
     ["GET", printings(pikachu), 200],
     ["GET", printings(), 400],
+    ["GET", "/items/cards/sets?catalogItemIds=nothing", 200],
+    ["GET", "/items/cards/sets", 400],
     ["GET", alike(pikachu), 200],
     ["GET", alike("nothing"), 404],
     ["GET", "/sets/scarlet-violet", 200],

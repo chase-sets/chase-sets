@@ -68,6 +68,8 @@ export function unidentifiedReturnPackageStreamId(unidentifiedPackageId: string)
 
 type ReturnShipmentRuntimeDeps = Readonly<{
   eventStore: EventStore;
+  /** Refuses a custody identifier another unidentified package has. */
+  unidentifiedPackageEventStore: EventStore;
   db: PgQueryable;
   postageLabelProvider?: PostageLabelProvider;
   facilityDirectory?: ReturnFacilityDirectory;
@@ -175,7 +177,7 @@ export function createFulfillmentReturnShipmentRuntime(
     decide: decideReturnShipment,
   });
   const { commandHandler: unidentifiedPackageCommandHandler } = createAggregateCommandHandler({
-    eventStore: deps.eventStore,
+    eventStore: deps.unidentifiedPackageEventStore,
     codec: createPassthroughDomainEventCodec<UnidentifiedReturnPackageEvent>(),
     initialState: () => initialUnidentifiedReturnPackageState,
     evolve: evolveUnidentifiedReturnPackage,

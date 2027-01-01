@@ -83,8 +83,8 @@ pub struct Written {
 }
 
 impl Written {
-    pub fn of(resolution: Resolution) -> Self {
-        let written = Self {
+    fn held_out() -> Self {
+        Self {
             state: "excluded",
             reason: None,
             dimension: None,
@@ -93,7 +93,19 @@ impl Written {
             product: None,
             evidence: None,
             raw: None,
-        };
+        }
+    }
+
+    /// A SKU that TCGplayer does not list.
+    pub fn not_found() -> Self {
+        Self {
+            reason: Some("not-found-on-channel"),
+            ..Self::held_out()
+        }
+    }
+
+    pub fn of(resolution: Resolution) -> Self {
+        let written = Self::held_out();
         match resolution {
             Resolution::Excluded(reason) => Self {
                 reason: Some(reason),

@@ -108,6 +108,7 @@ const REQUESTED_PAYOUTS = "job:settlement.payout-reconciliation-jobs.lane-1";
 const DEADLINES = "ordering.payment-deadline-sweep";
 const LOST = "ordering.payment-dispute-lost";
 const REFUNDED = "ordering.refunded-order-cancellation";
+const INTERRUPTED = "ordering.interrupted-order-release";
 const PAYMENTS = "payments.reconciliation";
 const FUNDINGS = "payments.wallet-funding-reconciliation";
 const DISPATCHER = "settlement.notification-dispatcher";
@@ -388,7 +389,7 @@ describe("native scheduled jobs", () => {
   it("registers the jobs the host's registry serves, on the contexts each works on", () => {
     const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
     const listed = [
-      ...registry.matchAll(/^ {4}"((?:job:)?[a-z0-9.-]+)" => \w+::\w+, \w+(?:, (?:FURTHER|FEEDBACK))?;$/gmu),
+      ...registry.matchAll(/^ {4}"((?:job:)?[a-z0-9.-]+)" => \w+::\w+, \w+(?:, (?:FURTHER|FEEDBACK|CHARGING))?;$/gmu),
     ].map((match) => match[1]);
     expect(Object.keys(NATIVE_JOBS).sort()).toEqual(listed.sort());
     expect(hostContexts(false, [], [RESTORES, STARTS])).toEqual(["marketplace"]);
@@ -466,7 +467,10 @@ describe("native scheduled jobs", () => {
     expect(nativeJobSchedules([LOST], { ...intervals, lostDisputeCancellationFrom: from })).toEqual([
       { name: LOST, intervalMs: 300_000, from },
     ]);
-    expect(nativeJobSchedules([REFUNDED], intervals)).toEqual([{ name: REFUNDED, intervalMs: 60_000 }]);
+    expect(nativeJobSchedules([REFUNDED, INTERRUPTED], intervals)).toEqual([
+      { name: REFUNDED, intervalMs: 60_000 },
+      { name: INTERRUPTED, intervalMs: 60_000 },
+    ]);
     // The refresh runs in neither runtime until it is given an interval; the lane is always due.
     expect(nativeJobSchedules([SCOPES, AUTHORING], intervals)).toEqual([{ name: AUTHORING, intervalMs: 1_000 }]);
   });
@@ -613,7 +617,13 @@ describe("native scheduled jobs", () => {
       const listed = [{ name, intervalMs: 300_000 }];
       const env = categoryHostEnvironment(
         "/tmp/x/host.sock",
-        categoryHostTargets({ ...urls, marketplace, fulfillment, settlement }, false, [], {}, listed),
+        categoryHostTargets(
+          { ...urls, marketplace, fulfillment, settlement, payments: url("payments"), identity: url("identity") },
+          false,
+          [],
+          {},
+          listed,
+        ),
         {},
         undefined,
         undefined,
@@ -1442,6 +1452,8 @@ describe("native scheduled jobs", () => {
       // Up to 100 orders each, every one of which waits on Payments' database.
       LOST,
       REFUNDED,
+      // As many of up to 100 stopped confirms as fit in its seconds.
+      INTERRUPTED,
       // Up to 50 waiting refunds of cancelled orders and 50 of support requests.
       "payments.refund-decisions",
       // Likewise up to 100 payments, creations or refunds each, and up to 100 wallet fundings.

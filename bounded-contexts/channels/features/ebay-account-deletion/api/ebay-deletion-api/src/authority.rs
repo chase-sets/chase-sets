@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    sync::{OnceCell, OwnedSemaphorePermit, Semaphore, watch},
+    sync::{OnceCell, watch},
     time::timeout,
 };
 use zeroize::Zeroizing;
@@ -26,12 +26,14 @@ use zeroize::Zeroizing;
 /// The longest one request to eBay may take, its answer included, and the most bytes that may have.
 const LONGEST: Duration = Duration::from_secs(5);
 const LARGEST: usize = 64 * 1024;
-/// For how many keys eBay is asked at once, and how long another waits for its turn.
-const PLACES: usize = 8;
-const WAIT: Duration = Duration::from_secs(5);
-/// How many keys are kept, and for how long.
+/// How many keys are kept, and for how long each is used.
 const KEPT: usize = 128;
 const KEPT_FOR: Duration = Duration::from_secs(60 * 60);
+/// For how long eBay is not asked again for a key it does not have.
+const REFUSED_FOR: Duration = Duration::from_secs(10 * 60);
+/// How often eBay is asked in a minute: for each known key, and for all others together.
+const TIMES: u32 = 5;
+const MINUTE: Duration = Duration::from_secs(60);
 /// An access token is not used in its last five minutes.
 const MARGIN: u64 = 300;
 /// No token of eBay's lasts longer than this is counted.
@@ -50,6 +52,8 @@ pub enum Outcome {
     NotAttempted,
     Unavailable,
     Refused,
+    /// eBay was asked too often in this minute.
+    Limited,
     Succeeded,
 }
 
@@ -59,6 +63,7 @@ impl Outcome {
             Self::NotAttempted => "not-attempted",
             Self::Unavailable => "unavailable",
             Self::Refused => "refused",
+            Self::Limited => "limited",
             Self::Succeeded => "succeeded",
         }
     }
@@ -82,15 +87,15 @@ pub enum Authority {
 
 #[derive(Clone, Copy)]
 enum Fault {
-    /// eBay answered that it will not.
-    Refused,
+    /// eBay answered that it will not, with this status.
+    Refused(u16),
     Unavailable,
 }
 
 impl Fault {
     fn outcome(self) -> Outcome {
         match self {
-            Self::Refused => Outcome::Refused,
+            Self::Refused(_) => Outcome::Refused,
             Self::Unavailable => Outcome::Unavailable,
         }
     }
@@ -105,19 +110,85 @@ struct Key {
     since: Instant,
 }
 
+/// What eBay said of its keys, and how often it was asked.
+#[derive(Default)]
+struct Book {
+    /// The newest last. The name of one that is too old to be used is still known.
+    keys: VecDeque<Key>,
+    /// The names eBay has no key for, and since when. The newest last.
+    refused: VecDeque<(String, Instant)>,
+    /// When a minute began and how often eBay was asked in it: for each known name, and under None for all others.
+    minutes: HashMap<Option<String>, (Instant, u32)>,
+    /// The keys eBay is being asked for, by their names.
+    asking: HashMap<String, watch::Receiver<Told>>,
+}
+
+enum Next {
+    Use(Authority),
+    Wait(watch::Receiver<Told>),
+    /// eBay is not asked now.
+    Stop(Outcome),
+    /// This is counted already.
+    Ask {
+        is_known: bool,
+    },
+}
+
+impl Book {
+    fn next(&mut self, id: &str, now: Instant) -> Next {
+        let key = self.keys.iter().find(|key| key.id == id);
+        if let Some(key) = key.filter(|key| now - key.since < KEPT_FOR) {
+            return Next::Use(key.authority.clone());
+        }
+        let is_known = key.is_some();
+        if let Some(running) = self.asking.get(id) {
+            return Next::Wait(running.clone());
+        }
+        let mut refused = self.refused.iter();
+        if refused.any(|(name, since)| name == id && now - *since < REFUSED_FOR) {
+            return Next::Stop(Outcome::Refused);
+        }
+        self.minutes.retain(|_, (since, _)| now - *since < MINUTE);
+        let name = is_known.then(|| id.to_owned());
+        let (_, times) = self.minutes.entry(name).or_insert((now, 0));
+        if *times >= TIMES {
+            return Next::Stop(Outcome::Limited);
+        }
+        *times += 1;
+        Next::Ask { is_known }
+    }
+
+    fn keep(&mut self, id: &str, authority: Authority, now: Instant) {
+        self.keys.retain(|key| key.id != id);
+        if self.keys.len() >= KEPT {
+            self.keys.pop_front();
+        }
+        self.keys.push_back(Key {
+            id: id.to_owned(),
+            authority,
+            since: now,
+        });
+    }
+
+    fn refuse(&mut self, id: &str, now: Instant) {
+        self.keys.retain(|key| key.id != id);
+        self.refused.retain(|(name, _)| name != id);
+        if self.refused.len() >= KEPT {
+            self.refused.pop_front();
+        }
+        self.refused.push_back((id.to_owned(), now));
+    }
+}
+
 type Token = Arc<Zeroizing<String>>;
 
 pub struct Keys {
     client: Client,
     application: Application,
-    places: Arc<Semaphore>,
     token: Mutex<Option<(Token, Instant)>>,
     /// The one request for a token there is at a time. All that wait for it are told the same.
     minting: Mutex<Arc<OnceCell<Result<Token, Fault>>>>,
-    /// The newest last.
-    keys: Mutex<VecDeque<Key>>,
-    /// The keys eBay is being asked for, by their names.
-    asking: Mutex<HashMap<String, watch::Receiver<Told>>>,
+    book: Mutex<Book>,
 }
 
 fn locked<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -136,27 +207,28 @@ impl Keys {
         Self {
             client: client.expect("an HTTPS client with the roots it is built with"),
             application,
-            places: Arc::new(Semaphore::new(PLACES)),
             token: Mutex::default(),
             minting: Mutex::default(),
-            keys: Mutex::default(),
-            asking: Mutex::default(),
+            book: Mutex::default(),
         }
     }
 
-    /// The key eBay knows by this name. None where eBay did not give it, which is not kept.
+    /// The key eBay knows by this name. None where eBay did not give it, or is not asked now.
     ///
     /// What has begun goes on without the one who asked, so that its answer is kept for the next.
     pub async fn of(self: &Arc<Self>, id: &str, asked: &mut Asked) -> Option<Authority> {
-        if let Some(known) = self.known(id) {
-            return Some(known);
-        }
-        let running = locked(&self.asking).get(id).cloned();
-        if let Some(running) = running {
-            return told(running).await?.0;
-        }
-        let place = timeout(WAIT, self.places.clone().acquire_owned()).await;
-        let (running, is_own) = self.begun(id, place.ok().and_then(Result::ok))?;
+        let (running, is_own) = {
+            let mut book = locked(&self.book);
+            match book.next(id, Instant::now()) {
+                Next::Use(authority) => return Some(authority),
+                Next::Wait(running) => (running, false),
+                Next::Stop(outcome) => {
+                    asked.key = outcome;
+                    return None;
+                }
+                Next::Ask { is_known } => (self.begun(&mut book, id, is_known), true),
+            }
+        };
         let (authority, by_it) = told(running).await?;
         if is_own {
             *asked = by_it;
@@ -164,60 +236,23 @@ impl Keys {
         authority
     }
 
-    /// The request for this key, and whether it began only now. None without a place for it.
-    fn begun(
-        self: &Arc<Self>,
-        id: &str,
-        place: Option<OwnedSemaphorePermit>,
-    ) -> Option<(watch::Receiver<Told>, bool)> {
-        let mut asking = locked(&self.asking);
-        // Another may have got it, or begun, while this one waited.
-        if let Some(known) = self.known(id) {
-            return Some((
-                watch::channel(Some((Some(known), Asked::default()))).1,
-                false,
-            ));
-        }
-        if let Some(running) = asking.get(id) {
-            return Some((running.clone(), false));
-        }
-        let place = place?;
+    fn begun(self: &Arc<Self>, book: &mut Book, id: &str, is_known: bool) -> watch::Receiver<Told> {
         let (tell, running) = watch::channel(None);
-        asking.insert(id.to_owned(), running.clone());
+        book.asking.insert(id.to_owned(), running.clone());
         let begun = Begun {
             keys: self.clone(),
             id: id.to_owned(),
         };
         tokio::spawn(async move {
             let mut asked = Asked::default();
-            let authority = begun.keys.fetched(&begun.id, &mut asked).await;
-            drop((begun, place));
+            let authority = begun.keys.fetched(&begun.id, is_known, &mut asked).await;
+            drop(begun);
             tell.send_replace(Some((authority, asked)));
         });
-        Some((running, true))
+        running
     }
 
-    fn known(&self, id: &str) -> Option<Authority> {
-        let mut keys = locked(&self.keys);
-        keys.retain(|key| key.since.elapsed() < KEPT_FOR);
-        let known = keys.iter().find(|key| key.id == id);
-        known.map(|key| key.authority.clone())
-    }
-
-    fn keep(&self, id: &str, authority: Authority) {
-        let mut keys = locked(&self.keys);
-        keys.retain(|key| key.id != id);
-        if keys.len() >= KEPT {
-            keys.pop_front();
-        }
-        keys.push_back(Key {
-            id: id.to_owned(),
-            authority,
-            since: Instant::now(),
-        });
-    }
-
-    async fn fetched(&self, id: &str, asked: &mut Asked) -> Option<Authority> {
+    async fn fetched(&self, id: &str, is_known: bool, asked: &mut Asked) -> Option<Authority> {
         let token = self.token(&mut asked.token).await?;
         let address = format!(
             "{}{KEYS}{}",
@@ -229,9 +264,16 @@ impl Keys {
         asked.key = authority
             .as_ref()
             .map_or_else(|fault| fault.outcome(), |_| Outcome::Succeeded);
-        let authority = authority.ok()?;
-        self.keep(id, authority.clone());
-        Some(authority)
+        let mut book = locked(&self.book);
+        match &authority {
+            Ok(authority) => book.keep(id, authority.clone(), Instant::now()),
+            // eBay has no key of this name.
+            Err(Fault::Refused(404)) => book.refuse(id, Instant::now()),
+            // eBay cannot read the name. It can read that of a key it gave before.
+            Err(Fault::Refused(400)) if !is_known => book.refuse(id, Instant::now()),
+            Err(_) => {}
+        }
+        authority.ok()
     }
 
     async fn token(&self, asked: &mut Outcome) -> Option<Token> {
@@ -293,7 +335,7 @@ struct Begun {
 
 impl Drop for Begun {
     fn drop(&mut self) {
-        locked(&self.keys.asking).remove(&self.id);
+        locked(&self.keys.book).asking.remove(&self.id);
     }
 }
 
@@ -325,7 +367,7 @@ async fn ask(request: RequestBuilder) -> Result<Value, Fault> {
         .await
         .map_err(|_| Fault::Unavailable)??;
     if !status.is_success() {
-        return Err(Fault::Refused);
+        return Err(Fault::Refused(status.as_u16()));
     }
     match notice::parse(&body) {
         Text::Json(answer) => Ok(answer),
@@ -511,7 +553,7 @@ mod tests {
         let mut later = Asked::default();
         assert!(ebay.of("k", &mut later).await.is_some());
         assert_eq!(later, Asked::default());
-        assert!(locked(&ebay.asking).is_empty());
+        assert!(locked(&ebay.book).asking.is_empty());
     }
 
     #[tokio::test]
@@ -536,44 +578,22 @@ mod tests {
         assert_eq!(counts(), (1, 2));
         // Nobody waits for this one at its end, and it is kept.
         assert!(timeout(short, ebay.of("m", &mut asked)).await.is_err());
-        while !locked(&ebay.asking).is_empty() {
+        while !locked(&ebay.book).asking.is_empty() {
             tokio::time::sleep(short).await;
         }
-        assert!(ebay.known("m").is_some());
+        assert!(ebay.of("m", &mut asked).await.is_some());
         assert_eq!(counts(), (1, 3));
-        assert_eq!(ebay.places.available_permits(), PLACES);
     }
 
     #[tokio::test]
-    async fn one_that_leaves_before_its_turn_has_asked_nothing() {
-        let (ebay, tokens, keys) = ebay(200, 200).await;
-        let places = ebay.places.clone().acquire_many_owned(PLACES as u32);
-        let places = places.await.unwrap();
-        let short = Duration::from_millis(5);
-        let mut asked = [Asked::default(); 2];
-        let [left, stays] = &mut asked;
-        let (gone, told, ()) = tokio::join!(
-            timeout(short, ebay.of("k", left)),
-            ebay.of("l", stays),
-            async {
-                tokio::time::sleep(4 * short).await;
-                drop(places);
-            }
-        );
-        assert!(gone.is_err() && told.is_some());
-        assert_eq!(asked[1].key, Outcome::Succeeded);
-        assert_eq!(tokens.load(Ordering::SeqCst), 1);
-        assert_eq!(keys.load(Ordering::SeqCst), 1);
-        assert!(ebay.known("k").is_none() && locked(&ebay.asking).is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_failure_is_told_and_not_kept() {
+    async fn a_failure_is_told_and_only_a_name_without_a_key_is_kept() {
         use Outcome::{NotAttempted, Refused, Succeeded, Unavailable};
         for (token, key, told) in [
             (403, 200, (Refused, NotAttempted)),
             (302, 200, (Unavailable, NotAttempted)),
+            (200, 403, (Succeeded, Refused)),
             (200, 404, (Succeeded, Refused)),
+            (200, 400, (Succeeded, Refused)),
             (200, 308, (Succeeded, Unavailable)),
         ] {
             let (ebay, tokens, keys) = ebay(token, key).await;
@@ -590,7 +610,11 @@ mod tests {
                     (again, told.1),
                     "{token} {key} {turn}"
                 );
-                let of_keys = if token == 200 { turn } else { 0 };
+                let of_keys = match (token, key) {
+                    (200, 400 | 404) => 1,
+                    (200, _) => turn,
+                    _ => 0,
+                };
                 assert_eq!(keys.load(Ordering::SeqCst), of_keys);
                 let of_tokens = if token == 200 { 1 } else { turn };
                 assert_eq!(tokens.load(Ordering::SeqCst), of_tokens);
@@ -599,12 +623,137 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_newest_keys_are_kept() {
-        let (ebay, ..) = ebay(200, 200).await;
-        for number in 0..=KEPT {
-            ebay.keep(&number.to_string(), Authority::Foreign);
+    async fn ebay_is_asked_for_a_few_names_in_a_minute() {
+        let (ebay, tokens, keys) = ebay(200, 200).await;
+        for name in ["a", "b", "c", "d", "e"] {
+            assert!(ebay.of(name, &mut Asked::default()).await.is_some());
         }
-        assert!(ebay.known("0").is_none());
-        assert!(ebay.known("1").is_some() && ebay.known(&KEPT.to_string()).is_some());
+        let mut asked = Asked::default();
+        assert!(ebay.of("f", &mut asked).await.is_none());
+        let limited = Asked {
+            token: Outcome::NotAttempted,
+            key: Outcome::Limited,
+        };
+        assert_eq!(asked, limited);
+        assert!(ebay.of("a", &mut Asked::default()).await.is_some());
+        assert_eq!(
+            (tokens.load(Ordering::SeqCst), keys.load(Ordering::SeqCst)),
+            (1, 5)
+        );
+    }
+
+    /// What `next` says, in a word.
+    fn next(book: &mut Book, id: &str, now: Instant) -> &'static str {
+        match book.next(id, now) {
+            Next::Use(_) => "use",
+            Next::Wait(_) => "wait",
+            Next::Stop(outcome) => outcome.name(),
+            Next::Ask { is_known: true } => "ask again",
+            Next::Ask { is_known: false } => "ask",
+        }
+    }
+
+    #[test]
+    fn each_known_name_is_counted_by_itself_and_the_others_together() {
+        let mut book = Book::default();
+        let start = Instant::now();
+        let hour = start + KEPT_FOR;
+        for id in ["a", "b"] {
+            book.keep(id, Authority::Foreign, start);
+            assert_eq!(next(&mut book, id, hour - Duration::from_nanos(1)), "use");
+        }
+        for number in 0..TIMES {
+            assert_eq!(next(&mut book, "a", hour), "ask again");
+            assert_eq!(next(&mut book, &format!("new-{number}"), hour), "ask");
+        }
+        let last = hour + MINUTE - Duration::from_nanos(1);
+        for (id, said) in [("a", "limited"), ("new", "limited"), ("b", "ask again")] {
+            assert_eq!(next(&mut book, id, last), said, "{id}");
+        }
+        // A minute goes by what was asked first in it, and what was not asked does not count.
+        let later = hour + MINUTE;
+        for (id, said) in [("a", "ask again"), ("new", "ask")] {
+            assert_eq!(next(&mut book, id, later), said, "{id}");
+        }
+        assert_eq!(book.minutes.len(), 3);
+        // One that runs is shared, whatever was counted.
+        let running = watch::channel(None).1;
+        book.asking.insert("new".into(), running);
+        for _ in 0..2 * TIMES {
+            assert_eq!(next(&mut book, "new", later), "wait");
+        }
+        assert_eq!(next(&mut book, "newer", later), "ask");
+    }
+
+    #[test]
+    fn a_name_without_a_key_is_remembered_for_ten_minutes() {
+        let mut book = Book::default();
+        let start = Instant::now();
+        book.keep("a", Authority::Foreign, start);
+        book.refuse("a", start);
+        for _ in 0..2 * TIMES {
+            assert_eq!(next(&mut book, "a", start), "refused");
+        }
+        let end = start + REFUSED_FOR;
+        assert_eq!(
+            next(&mut book, "a", end - Duration::from_nanos(1)),
+            "refused"
+        );
+        // It is no longer a known one.
+        assert_eq!(next(&mut book, "a", end), "ask");
+    }
+
+    #[tokio::test]
+    async fn a_name_ebay_cannot_read_is_remembered_unless_it_was_known() {
+        for (status, is_known, said) in [
+            (400, true, "ask again"),
+            (400, false, "refused"),
+            (404, true, "refused"),
+            (404, false, "refused"),
+            (403, false, "ask"),
+        ] {
+            let (ebay, ..) = ebay(200, status).await;
+            if is_known {
+                locked(&ebay.book).keep("k", Authority::Foreign, Instant::now());
+            }
+            let mut asked = Asked::default();
+            assert!(ebay.fetched("k", is_known, &mut asked).await.is_none());
+            assert_eq!(asked.key, Outcome::Refused);
+            // The key is used for an hour. After that the name is known or not.
+            let mut book = locked(&ebay.book);
+            for key in &mut book.keys {
+                key.since -= KEPT_FOR;
+            }
+            let found = next(&mut book, "k", Instant::now());
+            assert_eq!(found, said, "{status} {is_known}");
+        }
+    }
+
+    #[test]
+    fn the_newest_names_are_kept() {
+        let mut book = Book::default();
+        let now = Instant::now();
+        for number in 0..KEPT {
+            book.keep(&format!("key {number}"), Authority::Foreign, now);
+            book.refuse(&format!("none {number}"), now);
+        }
+        // Written again, a name is the newest.
+        book.keep("key 0", Authority::Foreign, now);
+        book.refuse("none 0", now);
+        book.keep("key", Authority::Foreign, now);
+        book.refuse("none", now);
+        for (id, said) in [
+            ("key 0", "use"),
+            ("key 1", "ask"),
+            ("key 2", "use"),
+            ("key", "use"),
+            ("none 0", "refused"),
+            ("none 1", "ask"),
+            ("none 2", "refused"),
+            ("none", "refused"),
+        ] {
+            assert_eq!(next(&mut book, id, now), said, "{id}");
+        }
+        assert_eq!((book.keys.len(), book.refused.len()), (KEPT, KEPT));
     }
 }

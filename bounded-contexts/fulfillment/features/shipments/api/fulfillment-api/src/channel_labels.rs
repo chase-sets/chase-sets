@@ -19,8 +19,11 @@ use chase_sets_fulfillment_postage_operation_runner::{
     operation::{
         AMBIGUOUS, APPLIED, EXPIRE, FAILED, INVOKING, Move, RESERVED, SUCCEEDED, UNINSURED,
     },
-    purchase::{Funds, Label, Reserved, Stop, Wallet, WalletEvent, release, wallet_stream},
+    purchase::{
+        Funding, Funds, Label, Reserved, Rule, Stop, Wallet, WalletEvent, release, wallet_stream,
+    },
 };
+use chase_sets_payments_account_limits::Pools;
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -366,6 +369,8 @@ pub struct Labels<'a> {
     pub db: &'a Pool,
     /// Settlement's database, which has the seller's wallet.
     pub settlement: &'a Pool,
+    /// Who says when money added by card stops waiting. None where nothing is paid: all of it waits.
+    pub waits: Option<Pools<'a>>,
     pub context: &'a Context,
     /// What the answer tells of what was stored. As in the TypeScript API, that is the wallet's events alone.
     pub commits: &'a Commits,
@@ -875,7 +880,10 @@ impl Labels<'_> {
         label: &Value,
     ) -> Result<(), Failed> {
         let label = Label::read(label).ok_or_else(unread)?;
-        let settled = self.pays(|wallet, at| funds.settle(wallet, &label, at));
+        let asks = |wallet: &Wallet| funds.fundings(wallet, &label);
+        let settled = self.pays(asks, |wallet, at, rule| {
+            funds.settle(wallet, &label, at, rule)
+        });
         if settled.await?.unwrap_or(false) {
             tracing::warn!(operation = %claim.id, "A label was charged whose hold had ended.");
         }
@@ -893,9 +901,20 @@ impl Labels<'_> {
     /// `reserve` of the seller's wallet: whether the whole price of a label is held for its purchase. A test
     /// label costs nothing.
     pub async fn hold(&self, funds: &Funds<'_>) -> Result<Reserved, Failed> {
-        let held = self.pays(|wallet, at| funds.reserve(wallet, at)).await?;
-        Ok(held.unwrap_or(Reserved::Held))
+        let asks = |wallet: &Wallet| Ok(wallet.fundings());
+        let held = self.pays(asks, |wallet, at, rule| funds.reserve(wallet, at, rule));
+        Ok(held.await?.unwrap_or(Reserved::Held))
     }
+
+    /// The rule for the seller's money added by card, at a moment.
+    async fn rule(&self, at: &str, fundings: &[Funding]) -> Rule {
+        let Some(mut waits) = self.waits else {
+            return Rule::default();
+        };
+        let warn = |line: &str| tracing::warn!("{line}");
+        Rule::asked(&mut waits, self.seller(), at, fundings, warn).await
+    }
+
     /// The seller's wallet as it stands, and its version.
     async fn wallet(&self) -> Result<(Wallet, usize), Failed> {
         let stream = wallet_stream(self.seller());
@@ -915,7 +934,7 @@ impl Labels<'_> {
         folded.await
     }
 
-    /// `source` of what pays for labels: the cents the seller's wallet can spend. None with a test account,
+    /// `source` of what pays for labels: the cents the seller's wallet can spend now. None with a test account,
     /// whose labels cost nothing.
     pub async fn spendable(&self) -> Result<Option<i64>, Failed> {
         if self.mode != "production" {
@@ -923,21 +942,33 @@ impl Labels<'_> {
         }
         let (wallet, _) = self.wallet().await?;
         // It is never negative, and always has its two decimals.
-        let cents = wallet.spendable().replace('.', "").parse();
+        let rule = self.rule(&now(), &wallet.fundings()).await;
+        let cents = wallet.spendable(&rule).replace('.', "").parse();
         cents.map(Some).map_err(|_| unread())
     }
 
     /// `release` of the seller's wallet: returns what was held for a purchase.
     pub async fn release(&self, purchase: &str) -> Result<(), Failed> {
-        let released = self.pays(|wallet, at| Ok((release(purchase, wallet, at)?, ())));
-        released.await.map(|_| ())
+        let credited = self.gives_back(|wallet, at| release(purchase, wallet, at));
+        credited.await
+    }
+
+    /// Stores what gives the seller's wallet something back, which takes none of its money.
+    pub async fn gives_back(
+        &self,
+        make: impl Fn(&Wallet, &str) -> Result<Vec<WalletEvent>, Stop>,
+    ) -> Result<(), Failed> {
+        let made = |wallet: &Wallet, at: &str, _: &Rule| Ok((make(wallet, at)?, ()));
+        self.pays(|_| Ok(Vec::new()), made).await.map(|_| ())
     }
 
     /// Stores what is made of the seller's wallet as it stands, and says what came of it. None with a test
-    /// account, for whose labels nothing is ever held or charged.
-    pub async fn pays<T>(
+    /// account, for whose labels nothing is ever held or charged. `asks` names the money added by card whose
+    /// wait decides it.
+    async fn pays<T>(
         &self,
-        make: impl Fn(&Wallet, &str) -> Result<(Vec<WalletEvent>, T), Stop>,
+        asks: impl Fn(&Wallet) -> Result<Vec<Funding>, Stop>,
+        make: impl Fn(&Wallet, &str, &Rule) -> Result<(Vec<WalletEvent>, T), Stop>,
     ) -> Result<Option<T>, Failed> {
         if self.mode != "production" {
             return Ok(None);
@@ -946,8 +977,10 @@ impl Labels<'_> {
         let mut tried = 1;
         loop {
             let (wallet, version) = self.wallet().await?;
-            let made = make(&wallet, &now());
-            let (events, came) = made.map_err(|_| Failed("a wallet that refuses this".into()))?;
+            let refuses = |_| Failed("a wallet that refuses this".into());
+            let at = now();
+            let rule = self.rule(&at, &asks(&wallet).map_err(refuses)?).await;
+            let (events, came) = make(&wallet, &at, &rule).map_err(refuses)?;
             if events.is_empty() {
                 return Ok(Some(came));
             }
