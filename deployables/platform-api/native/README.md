@@ -512,7 +512,7 @@ to the other with the cursor it has. These differ:
 `/internal/realtime/status` says how many such streams this process holds, and of each context that keeps patches its
 topics and the number of its last patch, or null when that can't be read. It asks for no session, and the ingress lets
 nobody through to it. The TypeScript API's settings, which its own answer lists too, are left out. Who holds the
-streams tells of them: where they stay with the TypeScript API, so does this.
+streams tells of them: where one of them stays with the TypeScript API, so does this.
 
 ## What a caller sees
 

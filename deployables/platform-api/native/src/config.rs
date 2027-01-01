@@ -360,7 +360,6 @@ impl Config {
         if set(CURSOR_SECRET).is_some() {
             ownership.hand_back(&Method::GET, realtime::ACCOUNT);
             ownership.hand_back(&Method::GET, realtime::PUBLIC);
-            ownership.hand_back(&Method::GET, realtime::STATUS);
         }
 
         let environment = set("DEPLOYMENT_ENVIRONMENT");
@@ -443,10 +442,17 @@ impl Config {
                 for route in streams::ROUTES {
                     ownership.hand_back(&Method::GET, route);
                 }
-                ownership.hand_back(&Method::GET, realtime::STATUS);
                 None
             }
         };
+        // Who holds the streams tells of them.
+        let is_held = |path| ownership.answered().any(|rule| rule.path == path);
+        if ![realtime::ACCOUNT, realtime::PUBLIC]
+            .into_iter()
+            .all(is_held)
+        {
+            ownership.hand_back(&Method::GET, realtime::STATUS);
+        }
 
         let mut urls = BTreeMap::new();
         if !ownership.contexts().is_empty() {
@@ -1025,6 +1031,15 @@ mod tests {
             };
             Config::from(var, crate::CONTEXTS)
         };
+        for left in [
+            "GET /api/realtime/account/events",
+            "GET /api/realtime/public/events",
+        ] {
+            let one_is_left = told(&[(CONTROL, URL), (EXCEPT, left)]).unwrap().ownership;
+            let none = HeaderMap::new();
+            let status = one_is_left.route(&Method::GET, realtime::STATUS, None, &none);
+            assert!(status.is_none(), "{left}");
+        }
         for (more, is_native) in [
             (&[][..], false),
             (&[(CONTROL, " ")], false),

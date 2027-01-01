@@ -17,6 +17,7 @@ use chase_sets_api_mounts::{
     Rule, Setting, Waits,
 };
 use corten::http::{Method, StatusCode};
+use futures_util::future::join_all;
 use serde_json::json;
 use std::{sync::Arc, time::Duration};
 use stores::{BATCH, Listening, Store};
@@ -168,17 +169,17 @@ impl Realtime {
 impl Realtime {
     /// How many streams this process holds, and how far each context has told: `createRealtimeStatusSnapshot`.
     async fn status(&self) -> Answer {
-        let mut stores = Vec::new();
-        for (keeper, store) in &self.stores {
+        let stores = join_all(self.stores.iter().map(|(keeper, store)| async move {
             // Why it is not known is in the log.
             let head = store.head().await.ok().map(|head| head.to_string());
-            stores.push(json!({
+            json!({
                 "contextName": keeper.name,
                 "exactTopics": keeper.exact,
                 "topicPrefixes": keeper.prefixes,
                 "head": head,
-            }));
-        }
+            })
+        }))
+        .await;
         Answer::ok(json!({
             "activeConnectionCount": Arc::strong_count(&self.open) - 1,
             "stores": stores,

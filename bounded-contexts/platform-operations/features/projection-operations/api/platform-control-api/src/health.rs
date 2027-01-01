@@ -184,8 +184,8 @@ impl Health {
     async fn looked(&self) -> Looked {
         let (control, unreached) = (self.control.clone(), Arc::clone(&self.unreached));
         let look = async move {
-            // No other look is under way, so what is taken here is missed by nobody.
-            let left = std::mem::take(&mut *locked(&unreached));
+            // The list stays as it is until every answer is there: a look that broke off has reached nobody.
+            let left = locked(&unreached).clone();
             let mut looks = JoinSet::new();
             for (name, db) in left {
                 looks.spawn(async move { (!answers(name, &db).await).then_some((name, db)) });
