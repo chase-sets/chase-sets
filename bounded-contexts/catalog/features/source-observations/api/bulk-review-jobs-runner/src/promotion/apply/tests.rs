@@ -583,18 +583,23 @@ fn told_by(world: &mut World, provider: &str) {
 
 /// The Item that has such a name.
 fn misnamed(provider: &str) -> (World, String) {
+    named(provider, UNREADABLE)
+}
+
+/// The Item that was made of a record with this name.
+fn named(provider: &str, name: &str) -> (World, String) {
     let mut world = world_of("magic-card-print");
     told_by(&mut world, provider);
-    let card = json!({ "printed_name": UNREADABLE });
-    say(&mut world, "recorded", UNREADABLE, "Rare", card);
+    let card = json!({ "printed_name": name });
+    say(&mut world, "recorded", name, "Rare", card);
     world.streams.get_mut(RECORD).unwrap().remove(0);
     let created = &mut world.streams.get_mut(CANDIDATE).unwrap()[0].payload["snapshot"];
-    created["proposedCatalogItemFacts"]["name"] = UNREADABLE.into();
-    created["membership"][0]["sourceRecordHash"] = format!("{UNREADABLE} Rare").into();
+    created["proposedCatalogItemFacts"]["name"] = name.into();
+    created["membership"][0]["sourceRecordHash"] = format!("{name} Rare").into();
     let told = run(&mut world);
     assert_eq!(told.status, "promoted", "{}", told.value);
     let (stream, item) = item(&world);
-    assert_eq!(item.told["title"], plan::localized(UNREADABLE));
+    assert_eq!(item.told["title"], plan::localized(name));
     (world, stream)
 }
 
@@ -732,6 +737,89 @@ fn a_name_stays_unless_it_is_still_the_one_that_was_set_aside() {
     created["fieldProvenance"] =
         json!([{ "fieldPath": "catalogItem.name", "confidence": "manual" }]);
     set_aside(&mut world, "Rare");
+    assert_eq!(added(&mut world, &stream), []);
+}
+
+/// The name an Item goes by: its title and its card name are the same one.
+fn goes_by(world: &World) -> String {
+    let (_, item) = item(world);
+    assert_eq!(item.field("id-name"), Some(&item.told["title"]));
+    item.told["title"]["values"]["en"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn a_name_tcgdex_corrects_is_corrected_and_can_go_back() {
+    let (mut world, stream) = named("tcgdex", "Empoleon");
+    let names = [
+        "Empoleon LV.X",
+        "Empoleon LV. X",
+        "Empoleon",
+        "Empoleon LV.X",
+    ];
+    for name in names {
+        say(&mut world, "changed", name, "Rare", Value::Null);
+        let written = added(&mut world, &stream);
+        let [revised, field, shown] = written.as_slice() else {
+            panic!("{name}: {written:?}");
+        };
+        let title = plan::localized(name);
+        assert_eq!(revised.kind, "catalog.catalog-item.metadata-revised");
+        assert_eq!(revised.payload["title"], title);
+        assert_eq!(
+            field.payload,
+            json!({ "fieldId": "id-name", "value": title })
+        );
+        assert_eq!(shown.payload["title"], name);
+        assert!({ written.iter() }.all(|entry| entry.corrects == Some(Correction::of("c1"))));
+        assert_eq!(goes_by(&world), name);
+        assert_eq!(added(&mut world, &stream), [], "{name}");
+    }
+}
+
+#[test]
+fn a_name_that_is_not_tcgdexs_former_one_stays() {
+    let own = plan::localized("Empoleon Level X");
+    let edits: [(&str, Value); 2] = [
+        (
+            "catalog.catalog-item.metadata-revised",
+            json!({ "languageCode": "en", "title": own, "subtitle": null, "description": null }),
+        ),
+        (
+            item::FIELD_SET,
+            json!({ "fieldId": "id-name", "value": own }),
+        ),
+    ];
+    for (kind, payload) in edits {
+        // Before a correction, and after one.
+        for (corrected, next) in [(false, "Empoleon LV.X"), (true, "Empoleon")] {
+            let (mut world, stream) = named("tcgdex", "Empoleon");
+            if corrected {
+                say(&mut world, "changed", "Empoleon LV.X", "Rare", Value::Null);
+                assert_eq!(added(&mut world, &stream).len(), 3);
+            }
+            world.add(&stream, kind, payload.clone());
+            say(&mut world, "changed", next, "Rare", Value::Null);
+            assert_eq!(added(&mut world, &stream), [], "{kind} {corrected}");
+        }
+    }
+    // Whoever reviewed the candidate chose the name.
+    let (mut world, stream) = named("tcgdex", "Empoleon");
+    let created = &mut world.streams.get_mut(CANDIDATE).unwrap()[0].payload["snapshot"];
+    created["fieldProvenance"] =
+        json!([{ "fieldPath": "catalogItem.name", "confidence": "manual" }]);
+    say(&mut world, "changed", "Empoleon LV.X", "Rare", Value::Null);
+    assert_eq!(added(&mut world, &stream), []);
+    // No other provider's name is looked at, and no name of another card.
+    let (mut world, stream) = named("scrydex", "Empoleon");
+    say(&mut world, "changed", "Empoleon LV.X", "Rare", Value::Null);
+    assert_eq!(added(&mut world, &stream), []);
+    let (mut world, stream) = named("tcgdex", "Empoleon");
+    say(&mut world, "changed", "Infernape LV.X", "Rare", Value::Null);
+    let said = world.streams.get_mut(RECORD).unwrap().last_mut().unwrap();
+    said.payload["normalized"]["cardNumber"] = "8".into();
     assert_eq!(added(&mut world, &stream), []);
 }
 
