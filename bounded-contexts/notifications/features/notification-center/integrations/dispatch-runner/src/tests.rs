@@ -634,7 +634,12 @@ fn the_incumbent_s_code_is_unchanged() {
             0x7ebb_09a8_f645_b092,
         ),
         ("the guard", guard.as_str(), 2413, 0x5f9d_1773_ceab_29a0),
-        ("the last word on a waitlist email", waitlist.as_str(), 2599, 0xfd24_bbdc_3555_a3bb),
+        (
+            "the last word on a waitlist email",
+            waitlist.as_str(),
+            2599,
+            0xfd24_bbdc_3555_a3bb,
+        ),
         (
             "what it reads",
             slice(&choices, "export async function readWaitlistSend(", end),

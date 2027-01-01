@@ -137,11 +137,9 @@ export async function emails(bench: Bench) {
       await compare.same(name, 500, say(bench, { key: key("a"), wanted }), { door });
     compare.note(name, (await said()) === stored ? null : "stored an event");
     compare.note(name, (await held(name)) === left ? null : "ended an email");
-    const rows = await databases
-      .on("native", own)
-      .query<{
-        stopped: boolean;
-      }>(`SELECT stopped_at IS NOT NULL AS stopped FROM ${choices} WHERE link_key = $1`, [key("a")]);
+    const rows = await databases.on("native", own).query<{
+      stopped: boolean;
+    }>(`SELECT stopped_at IS NOT NULL AS stopped FROM ${choices} WHERE link_key = $1`, [key("a")]);
     compare.note(name, rows.rows[0]?.stopped === wanted ? null : "changed the choice");
   };
   const ofA = `OLD.link_key = '${key("a")}'`;
