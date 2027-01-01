@@ -1962,6 +1962,48 @@ describe("MCP runtime routes", () => {
     );
   });
 
+  it("changes an Offer's price once for an agent that repeats the call", async () => {
+    const handler = vi.fn(async () => ({
+      accountId: "account_1",
+      id: "off_1",
+      offerId: "off_1",
+      version: 2,
+      status: "submitted",
+      resourceUri: "chase-sets://marketplace/account_1/offers/off_1",
+    }));
+    const app = createActorApp(
+      { ...actor, permissions: ["offers.manage"] },
+      { toolHandlers: { "marketplace.update-offer-price": handler } },
+    );
+    const call = async () => {
+      const response = await app.request("/", {
+        method: "POST",
+        body: JSON.stringify(
+          createRequest("tools/call", {
+            name: "marketplace.update-offer-price",
+            arguments: {
+              accountId: "account_1",
+              offerId: "off_1",
+              attemptId: "mcp_offer_price_attempt_0001",
+              requestHash: "a".repeat(64),
+              priceAmount: "12.00",
+              priceCurrencyCode: "USD",
+              idempotencyKey: "mcp_offer_price_0001",
+              confirmed: true,
+              confirmationText: "Update Offer Price.",
+            },
+          }),
+        ),
+      });
+      return response.json();
+    };
+
+    const first = await call();
+    expect(first.result).toMatchObject({ structuredContent: { offerId: "off_1", version: 2 } });
+    expect((await call()).result).toEqual(first.result);
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
   it("returns an OAuth scope challenge when an agent grant needs incremental consent", async () => {
     const handler = vi.fn();
     const audit = vi.fn();
