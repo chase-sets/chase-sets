@@ -23,6 +23,7 @@
     "./evidence-window-provider-write-executor": "./evidence-window-provider-write-executor.ts",
     "./feature-flags/contract": "./feature-flags/contract.ts",
     "./health": "./health.ts",
+    "./internal-failure": "./internal-failure.ts",
     "./http": "./http.ts",
     "./internal-auth": "./internal-auth.ts",
     "./inline-seed-db-test-support": "./inline-seed-db-test-support.ts",

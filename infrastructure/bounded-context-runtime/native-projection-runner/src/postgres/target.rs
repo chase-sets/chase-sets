@@ -4,6 +4,7 @@ use super::{
     contexts,
     deferred::Deferred,
     handler::OnRejection,
+    holds::Held,
     job::{Schedule, commit},
     lease::together,
     member::Member,
@@ -76,6 +77,8 @@ pub(crate) struct Target<'a> {
     left: Vec<Fact>,
     /// Whether a fact of the open transaction has appended (`Handler::follows_append`).
     has_appended: bool,
+    /// How long the open transaction has held the append lock, for the host's metrics.
+    held: Held,
 }
 impl<'a> Target<'a> {
     pub(super) async fn new(
@@ -167,6 +170,7 @@ impl<'a> Target<'a> {
             may_leave: false,
             left: Vec::new(),
             has_appended: false,
+            held: Held::new(member.replay, member.reaction),
         })
     }
     /// Lets this target's handlers ask whether a source projection has applied
@@ -374,6 +378,11 @@ impl<'a> Target<'a> {
         self.statements.close();
         self.state = State::Uncertain;
         let committed = commit(self.session.db.client()).await;
+        self.held.ended(match committed {
+            Ok(()) => "committed",
+            Err(Error::Drain) => "released",
+            Err(_) => "rolled_back",
+        });
         // Any end that is confirmed leaves nothing to roll back.
         if committed != Err(Error::Drain) {
             self.state = State::Idle;
@@ -393,6 +402,7 @@ impl<'a> Target<'a> {
                     .batch_execute("ROLLBACK")
                     .await
                     .map_err(|_| Error::Drain)?;
+                self.held.ended("rolled_back");
                 self.clock.closed();
                 let unsettled = std::mem::take(&mut self.unsettled);
                 if self.clock.over() {
@@ -594,7 +604,8 @@ impl<'a> Target<'a> {
         .reacting(self.member.reaction)
         .only_reading(self.member.only_reads)
         .signalling(self.member.signals)
-        .following(self.has_appended);
+        .following(self.has_appended)
+        .telling(self.held.since());
         let applied = self.member.apply(&mut handler, row).await;
         let applied = applied.map_err(|error| self.clock.fault(error));
         let refreshed = handler.refreshed();
