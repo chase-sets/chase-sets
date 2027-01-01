@@ -511,7 +511,8 @@ impl Drop for Session {
 }
 
 /// Whether a statement begins with `SELECT`, or with `WITH` and nowhere has a word that changes rows. Such a word
-/// counts wherever it stands, so a read that locks its rows is taken for a change.
+/// counts wherever it stands, so a read that locks its rows is taken for a change. A function that stores something
+/// is not seen: a statement that calls one has to run in a transaction.
 fn only_reads(sql: &str) -> bool {
     let sql = sql.trim_start();
     let mut words = sql.split(|next: char| !next.is_ascii_alphanumeric() && next != '_');
