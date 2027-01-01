@@ -418,6 +418,16 @@ fn an_answer_is_taken_only_as_the_incumbent_takes_it() {
     }
     let access = |token: &str| RENEWED.replace("synthetic-next", token);
     assert!(renewed(&access(&"a".repeat(16384))).is_some());
+    // Of a member that is given again the last counts, whatever came before it.
+    for first in [
+        r#""expires_in":"a""#,
+        r#""token_type":null"#,
+        r#""access_token":[1]"#,
+    ] {
+        let answer = RENEWED.replace('{', &format!("{{{first},"));
+        let renewed = renewed(&answer).expect(first);
+        assert_eq!(renewed.encode().unwrap().as_slice(), written(PRESENT));
+    }
     for wrong in [
         lasts("0"),
         lasts("-1"),
@@ -434,6 +444,7 @@ fn an_answer_is_taken_only_as_the_incumbent_takes_it() {
         RENEWED.replace("User", "Application"),
         RENEWED.replace("access_token", "token"),
         more(r#""more":1"#),
+        more(r#""expires_in":"7200""#),
         more(r#""refresh_token":"a""#),
         more(r#""refresh_token_expires_in":1"#),
         more(r#""refresh_token":null,"refresh_token_expires_in":1"#),

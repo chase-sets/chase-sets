@@ -1,8 +1,9 @@
 //! A stored credential: what its row says of it, and the tokens sealed in it
 //! (`credentials/domain/codecs.ts`).
 use chase_sets_projection_runner::time::{self, Parsed};
-use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::json;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, value::RawValue};
+use std::collections::HashMap;
 use zeroize::Zeroizing;
 
 pub(crate) const FORMAT: &str = "ChannelOAuthTokenSet/v1";
@@ -84,21 +85,44 @@ pub enum Refresh {
 
 /// eBay's answer to a refresh or to a seller who signed in. The last two fields come
 /// together, when it gives a refresh token to use from then on, or not at all.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Answer {
     access_token: Zeroizing<String>,
     expires_in: f64,
     token_type: String,
-    #[serde(default, deserialize_with = "given")]
     refresh_token: Option<Zeroizing<String>>,
-    #[serde(default, deserialize_with = "given")]
     refresh_token_expires_in: Option<f64>,
 }
 
-/// A field that is there, which null does not stand in for.
-fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(field: D) -> Result<Option<T>, D::Error> {
-    T::deserialize(field).map(Some)
+impl Answer {
+    /// None for one that has other members than these.
+    fn read(answer: &[u8]) -> Option<Self> {
+        let mut members = members(answer)?;
+        let read = Self {
+            access_token: member(members.remove("access_token")?)?,
+            expires_in: member(members.remove("expires_in")?)?,
+            token_type: member(members.remove("token_type")?)?,
+            // Null does not stand in for one that is left out.
+            refresh_token: match members.remove("refresh_token") {
+                Some(token) => Some(member(token)?),
+                None => None,
+            },
+            refresh_token_expires_in: match members.remove("refresh_token_expires_in") {
+                Some(lasts) => Some(member(lasts)?),
+                None => None,
+            },
+        };
+        members.is_empty().then_some(read)
+    }
+}
+
+/// The members of an object, unread and not copied. As JSON.parse has it, one that is
+/// given again is what it was given as last.
+pub(crate) fn members(object: &[u8]) -> Option<HashMap<String, &RawValue>> {
+    serde_json::from_slice(object).ok()
+}
+
+pub(crate) fn member<'a, T: Deserialize<'a>>(value: &'a RawValue) -> Option<T> {
+    serde_json::from_str(value.get()).ok()
 }
 
 impl TokenSet {
@@ -116,11 +140,7 @@ impl TokenSet {
     }
 
     fn given(answer: &[u8], now: i64, kept: Option<&Refresh>) -> Option<Self> {
-        // serde would take a list of the values as well.
-        if answer.trim_ascii_start().first() != Some(&b'{') {
-            return None;
-        }
-        let answer: Answer = serde_json::from_slice(answer).ok()?;
+        let answer = Answer::read(answer)?;
         let until = |seconds: f64| {
             let whole = seconds.fract() == 0.0 && (1.0..=315_360_000.0).contains(&seconds);
             whole.then(|| time::iso(now + seconds as i64 * 1000))?

@@ -1,12 +1,14 @@
 //! What the native jobs ask eBay: tokens of its identity service, as
 //! `createEbayOAuthProvider` asks it, and what a seller has there.
-use crate::{Environment, Invalid, Refresh, TokenSet};
+use crate::{
+    Environment, Invalid, Refresh, TokenSet,
+    credential::{member, members},
+};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chase_sets_projection_runner::js;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::{Client, Method, StatusCode, Url, header, redirect::Policy};
 use ring::rand::{SystemRandom, generate};
-use serde::Deserialize;
 use serde_json::Value;
 use std::{
     fmt,
@@ -487,16 +489,8 @@ async fn told(
 
 /// The id in what eBay says of a user (`parseIdentity`). Nothing else of it is read.
 fn user(answer: &[u8]) -> Option<Zeroizing<String>> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct User {
-        user_id: Zeroizing<String>,
-    }
-    // serde would take a list of the values as well.
-    if answer.trim_ascii_start().first() != Some(&b'{') {
-        return None;
-    }
-    let User { user_id } = serde_json::from_str(&String::from_utf8_lossy(answer)).ok()?;
+    let answer = String::from_utf8_lossy(answer);
+    let user_id: Zeroizing<String> = member(members(answer.as_bytes())?.remove("userId")?)?;
     let is_id = (1..=USER).contains(&user_id.len()) && !user_id.contains(|c| c < ' ');
     is_id.then_some(user_id)
 }

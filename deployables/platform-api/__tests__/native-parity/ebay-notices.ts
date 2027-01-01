@@ -162,7 +162,9 @@ async function start(): Promise<Ebay> {
       const { authorization = "", "content-type": type = "", "accept-language": language } = request.headers;
       const sent = Buffer.concat(chunks).toString("utf8");
       const side: Side = request.headers[incumbent] ? "typescript" : "native";
-      const said = [language, request.headers["content-language"], type].join();
+      // The one API's fetch names every language where it is told of none, and the other names none.
+      const named = language === "*" ? undefined : language;
+      const said = [named, request.headers["content-language"], type].join();
       const isSeller = authorization.startsWith(`Bearer ${sellerTokens.access}`);
       const told =
         (await signingIn(side, request.method ?? "", path, authorization, said, sent)) ??

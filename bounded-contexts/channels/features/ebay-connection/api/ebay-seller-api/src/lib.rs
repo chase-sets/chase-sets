@@ -310,6 +310,23 @@ impl By<'_> {
         let audit = json!({ "performedByUserId": user, "forAccountId": account });
         json!({ "tenantId": self.caller.tenant_id, "audit": audit })
     }
+
+    /// The same with the trace of this request, as the renewals of a credential keep it.
+    fn traced(&self, account: &str) -> Value {
+        let mut context = self.context(account);
+        if let Some(trace) = &self.trace {
+            let said = [
+                ("traceId", Some(&trace.trace_id)),
+                ("spanId", trace.span_id.as_ref()),
+                ("parentSpanId", trace.parent_span_id.as_ref()),
+                ("traceState", trace.trace_state.as_ref()),
+            ];
+            let said = said.into_iter();
+            let said = said.filter_map(|(name, value)| Some((name.to_owned(), json!(value?))));
+            context["trace"] = Value::Object(said.collect());
+        }
+        context
+    }
 }
 
 /// What a body says. One that this host reads no JSON in is left to the TypeScript API.

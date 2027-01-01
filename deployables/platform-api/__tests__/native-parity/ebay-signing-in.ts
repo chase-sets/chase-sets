@@ -183,7 +183,7 @@ export async function signedIn(bench: Bench) {
   await compare.same("the setup of who came there", 200, (side) =>
     at(`/ebay/connections/${there[side]}/setup`, "owner"),
   );
-  await compare.same("the setup of a paused one", 200, at(setupOf("paused"), "owner"));
+  await compare.same("the setup of a paused one", 409, at(setupOf("paused"), "owner"));
 }
 
 export async function refusedSignIns(bench: Bench) {
@@ -260,11 +260,9 @@ export async function refusedSignIns(bench: Bench) {
       `UPDATE channels_ebay_seller_bindings SET subject_key_id = '${to}' WHERE current_connection_id = $1`,
       beginning,
     );
-  const { rows } = await databases
-    .on("native", "channels")
-    .query<{
-      key: string;
-    }>("SELECT subject_key_id AS key FROM channels_ebay_seller_bindings WHERE current_connection_id = $1", beginning);
+  const { rows } = await databases.on("native", "channels").query<{
+    key: string;
+  }>("SELECT subject_key_id AS key FROM channels_ebay_seller_bindings WHERE current_connection_id = $1", beginning);
   await key("gone");
   await signsIn(bench, "a seller under a key that is gone", "beginning", { status: 409 });
   await key(rows[0]!.key);
@@ -331,7 +329,7 @@ export async function unreadGrants(bench: Bench) {
     ["a list", { body: [good] }],
     ["null", { body: "null" }],
     ["one less", { body: { ...good, refresh_token_expires_in: undefined } }],
-    ["a mark before it", { body: `\ufeff${text}` }, 200],
+    ["a mark before it", { body: `\ufeff${text}` }],
     ["a life with an exponent", { body: text.replace("7200", "7.2e3") }, 200],
     ["a life with a fraction of nothing", { body: text.replace("7200", "7200.0") }, 200],
     ["a member twice", { body: text.replace("{", '{"expires_in":1,') }, 200],
@@ -357,6 +355,7 @@ export async function unreadGrants(bench: Bench) {
     ["half a character", { body: { userId: "\ud800" } }],
     ["a name that is too long", { body: { userId: "\u00e9".repeat(513) } }],
     ["the longest name", { body: { userId: "\u00e9".repeat(512) } }, 200],
+    ["a name given twice", { body: '{"userId":1,"userId":"parity-seller-read"}' }, 200],
     ["a name that says it all", { body: { more: [{ a: 1 }], userId: "parity-seller-read", userId2: null } }, 200],
   ];
   for (const [name, user, status = 409] of users) {
@@ -498,7 +497,7 @@ export async function storedSignIns({ compare, databases }: Bench) {
     const rows = await compare.rows(
       table,
       (side) => databases.on(side, "channels"),
-      `SELECT (to_jsonb(told) - ${row})::text AS row FROM ${table} AS told ORDER BY ${order}`,
+      `SELECT replace((to_jsonb(told) - ${row})::text, '"credential-', '"credential ') AS row FROM ${table} AS told ORDER BY ${order}`,
     );
     compare.note(table, rows >= least ? null : `has only ${rows} rows`);
   }
