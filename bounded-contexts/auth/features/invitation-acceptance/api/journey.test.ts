@@ -473,6 +473,7 @@ describe("invitation-acceptance-stage-recovery", () => {
     vi.mocked(f.identity.resolveRegistrationConsent).mockResolvedValue(now);
     const reordered = { ...now, requirements: [...now.requirements].reverse() };
     const older = { ...now, requirements: [{ ...now.requirements[0]!, version: "v2" }, now.requirements[1]!] };
+    const stale = { ...now, resolvedAt: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString() };
     for (const [registrationConsent, code] of [
       [undefined, "registration_consent_affirmation_required"],
       [{ resolution: now, affirmed: false }, "registration_consent_affirmation_required"],
@@ -480,6 +481,7 @@ describe("invitation-acceptance-stage-recovery", () => {
       [{ affirmed: true }, "registration_consent_expired"],
       [{ resolution: older, affirmed: true }, "registration_consent_expired"],
       [{ resolution: reordered, affirmed: true }, "registration_consent_expired"],
+      [{ resolution: stale, affirmed: true }, "registration_consent_expired"],
     ] as const) {
       await expect(
         acceptInvitationAttempt(f.services, f.identity, { ...f.input, registrationConsent }, request, context),
@@ -488,7 +490,7 @@ describe("invitation-acceptance-stage-recovery", () => {
     }
     expect(f.identity.createPersonalIdentity).not.toHaveBeenCalled();
 
-    const agreed = { resolution: { ...now, resolvedAt: "2026-12-31T00:00:00.000Z" }, affirmed: true };
+    const agreed = { resolution: { ...now, resolvedAt: new Date(Date.now() - 60_000).toISOString() }, affirmed: true };
     await acceptInvitationAttempt(
       f.services,
       f.identity,

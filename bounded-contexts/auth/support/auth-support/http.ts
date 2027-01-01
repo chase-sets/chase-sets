@@ -14,12 +14,12 @@ export function readCookie(request: Request, name: string) {
 }
 
 /** The answer to the terms the registration page kept for this way of signing up; none when there is no readable one. */
-export function readRegistrationConsentCookie(request: Request, provider: string): unknown {
+export function readRegistrationConsentCookie(request: Request, provider: string, state: string): unknown {
   const kept = readCookie(request, AUTH_REGISTRATION_CONSENT_COOKIE_NAME);
   if (!kept) return null;
   try {
-    const answer = JSON.parse(kept) as Readonly<{ for?: unknown; submission?: unknown }> | null;
-    return answer?.for === provider ? (answer.submission ?? null) : null;
+    const answer = JSON.parse(kept) as Readonly<{ for?: unknown; attempt?: unknown; submission?: unknown }> | null;
+    return state && answer?.for === provider && answer.attempt === state ? (answer.submission ?? null) : null;
   } catch {
     return null;
   }

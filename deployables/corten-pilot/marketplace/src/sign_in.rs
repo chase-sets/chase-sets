@@ -366,7 +366,19 @@ pub(crate) fn complete(req: &Req, config: &Config, return_to: &str, result: Auth
             req.redirect(&url::AccountSelect { back: Back { return_to: Some(return_to.to_owned()) } })?
         }
     };
-    Ok(res.with_cookie(secure(config, SetCookie::remove(SELECTION_COOKIE))).with_cookie(secure(config, keep)))
+    Ok(res
+        .with_cookie(secure(config, SetCookie::remove(registration_consent::COOKIE)))
+        .with_cookie(secure(config, SetCookie::remove(SELECTION_COOKIE)))
+        .with_cookie(secure(config, keep)))
+}
+
+/// A new attempt without an agreement must not carry an earlier person's answer.
+pub(crate) fn forget_agreement(result: HtmlResult, config: &Config, headers: &HeaderMap) -> HtmlResult {
+    let res = result?;
+    Ok(match cookie::get(headers, registration_consent::COOKIE) {
+        Some(_) => res.with_cookie(secure(config, SetCookie::remove(registration_consent::COOKIE))),
+        None => res,
+    })
 }
 
 /// A guest who saved its checkout to an account signed in: the same, with the guest checkout's
@@ -486,7 +498,7 @@ pub(crate) async fn write(
             return match call::<Value>(&caller, client, "/api/auth/magic-link/request", body).await {
                 Ok(_) => {
                     screen.notice = Some(Notice::MagicLinkSent);
-                    render(&req, StatusCode::OK, &screen)
+                    forget_agreement(render(&req, StatusCode::OK, &screen), &config, &headers)
                 }
                 Err(error) => failed(screen, error),
             };
@@ -497,7 +509,7 @@ pub(crate) async fn write(
             {
                 Ok(sent) => {
                     screen.notice = Some(Notice::PhoneCodeSent { token_id: sent.token_id });
-                    render(&req, StatusCode::OK, &screen)
+                    forget_agreement(render(&req, StatusCode::OK, &screen), &config, &headers)
                 }
                 Err(error) => failed(screen, error),
             };
@@ -566,8 +578,7 @@ pub(crate) async fn magic(
     client: Option<ClientIp>,
     Params(route): Params<crate::app::url::sign_in::MagicLink>,
 ) -> HtmlResult {
-    let kept = registration_consent::kept(cookie::get(&headers, registration_consent::COOKIE), "magic-link");
-    open_link(req, config, headers, client, route.link, kept.map_or(Answer::Absent, Answer::Given)).await
+    open_link(req, config, headers, client, route.link, None).await
 }
 
 /// The same link, with the terms agreed to on its page.
@@ -579,7 +590,7 @@ pub(crate) async fn agree(
     Params(route): Params<crate::app::url::sign_in::MagicLink>,
     Form(form): Form<MagicForm>,
 ) -> HtmlResult {
-    open_link(req, config, headers, client, route.link, Answer::of(&form.terms, &form.agree)).await
+    open_link(req, config, headers, client, route.link, Some(Answer::of(&form.terms, &form.agree))).await
 }
 
 async fn open_link(
@@ -588,7 +599,7 @@ async fn open_link(
     headers: HeaderMap,
     client: Option<ClientIp>,
     link: Link,
-    agreement: Answer,
+    submitted: Option<Answer>,
 ) -> HtmlResult {
     let p: Pilot = req.t();
     let return_to = safe_return_to(link.return_to.as_deref(), DEFAULT_SUCCESS);
@@ -613,15 +624,25 @@ async fn open_link(
         return failed(StatusCode::BAD_REQUEST, p.sign_in_link_broken(), p.sign_in_link_broken_about());
     };
     let caller = config.platform.caller(&headers, config.proto, None);
+    let again = submitted.is_some();
+    let mut body = json!({ "token": token });
+    let agreement = submitted.unwrap_or_else(|| {
+        match registration_consent::kept(cookie::get(&headers, registration_consent::COOKIE), "magic-link") {
+            Some((id, answer)) => {
+                body["registrationConsentTokenId"] = Value::String(id);
+                Answer::Given(answer)
+            }
+            None => Answer::Absent,
+        }
+    });
     let answer = match agreement {
         Answer::Missing => None,
         _ => {
-            let body = agreement.with(json!({ "token": token }));
+            let body = agreement.with(body);
             Some(call_written::<Authenticated>(&caller, client, "/api/auth/magic-link/consume", body).await)
         }
     };
-    let again = answer.is_none();
-    if again || matches!(&answer, Some(Err(error)) if registration_consent::refused(error)) {
+    if answer.is_none() || matches!(&answer, Some(Err(error)) if registration_consent::refused(error)) {
         // The link makes a new account, so its terms are asked for here first.
         let Terms::Shown(shown) = Terms::read(&caller, req.t(), None).await else {
             return failed(StatusCode::BAD_GATEWAY, p.sign_in_terms_unavailable(), p.sign_in_link_down_about());
@@ -643,11 +664,7 @@ async fn open_link(
             // The link may have made the account or verified its email, which the page it goes back
             // to is about.
             platform::auth::settle(&config.platform, &headers, config.proto, &result, receipt.as_ref()).await;
-            let res = complete(&req, &config, &return_to, result)?;
-            Ok(match cookie::get(&headers, registration_consent::COOKIE) {
-                Some(_) => res.with_cookie(secure(&config, SetCookie::remove(registration_consent::COOKIE))),
-                None => res,
-            })
+            complete(&req, &config, &return_to, result)
         }
         Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => {
             failed(StatusCode::UNAUTHORIZED, p.sign_in_link_used(), p.sign_in_link_used_about())
@@ -757,5 +774,5 @@ pub(crate) async fn sign_out(req: Req, State(config): State<Shared>, headers: He
     for name in cleared {
         res = res.with_cookie(secure(&config, SetCookie::remove(name)));
     }
-    Ok(res)
+    forget_agreement(Ok(res), &config, &headers)
 }

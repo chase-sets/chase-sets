@@ -53,7 +53,7 @@ use crate::{
     registration_consent::{self, Answer, Terms},
     sign_in::{
         Authenticated, DEFAULT_SUCCESS, Journey, call, call_written, complete, context, refusal, safe_return_to, secure,
-        social_error, social_start,
+        forget_agreement, social_error, social_start,
     },
     text::Pilot,
     views::{self, Layout},
@@ -341,12 +341,26 @@ pub(crate) async fn write(
     }
     if let Some(provider) = ["google", "facebook"].into_iter().find(|provider| *provider == form.provider) {
         let start = social_start(provider, Journey::Registration, &screen.return_to);
-        let to: Uri = start.parse().map_err(|_| corten::Error::status(StatusCode::INTERNAL_SERVER_ERROR))?;
-        let res = req.redirect(&to)?;
-        return Ok(match agreement.given().and_then(|given| registration_consent::keep(provider, given)) {
-            Some(cookie) => res.with_cookie(secure(&config, cookie)),
-            None => res,
-        });
+        let Some(given) = agreement.given() else {
+            let to: Uri = start.parse().map_err(|_| corten::Error::status(StatusCode::INTERNAL_SERVER_ERROR))?;
+            return forget_agreement(req.redirect(&to), &config, &headers);
+        };
+        // Ask Auth for the redirect, never the provider. Its state binds this answer to this one trip.
+        let mut sent = caller.request_unfollowed(crate::api::Method::GET, &start, AUTH);
+        if let Some(host) = headers.get("host").and_then(|h| h.to_str().ok()) {
+            sent = sent.header("host", host);
+        }
+        let bad = || corten::Error::status(StatusCode::BAD_GATEWAY);
+        let reply = sent.send().await.map_err(|_| bad())?;
+        let location = reply.headers().get("location").and_then(|h| h.to_str().ok()).ok_or_else(bad)?;
+        let url = reqwest::Url::parse(location).map_err(|_| bad())?;
+        if reply.status() != StatusCode::FOUND || url.scheme() != "https" {
+            return Err(bad());
+        }
+        let (_, state) = url.query_pairs().find(|(key, _)| key == "state").ok_or_else(bad)?;
+        let cookie = registration_consent::keep(provider, &state, given).ok_or_else(bad)?;
+        let to: Uri = location.parse().map_err(|_| bad())?;
+        return Ok(req.redirect(&to)?.with_cookie(secure(&config, cookie)));
     }
     let failed = |mut screen: RegisterScreen, error| {
         // A magic link's refusals are the sign-in's request's.
@@ -364,13 +378,14 @@ pub(crate) async fn write(
         "magic-link-register" => {
             let body = json!({ "email": form.email, "landingPath": url::MagicLink::PATH, "returnTo": screen.return_to });
             return match call::<Value>(&caller, client, "/api/auth/magic-link/request", body).await {
-                Ok(_) => {
+                Ok(sent) => {
                     screen.notice = Some(Notice::MagicLinkSent);
                     let res = answer(&req, &caller, StatusCode::OK, screen, agreement.given()).await?;
-                    Ok(match agreement.given().and_then(|given| registration_consent::keep("magic-link", given)) {
-                        Some(cookie) => res.with_cookie(secure(&config, cookie)),
-                        None => res,
-                    })
+                    let id = sent["tokenId"].as_str().unwrap_or_default();
+                    match agreement.given().and_then(|given| registration_consent::keep("magic-link", id, given)) {
+                        Some(cookie) => Ok(res.with_cookie(secure(&config, cookie))),
+                        None => forget_agreement(Ok(res), &config, &headers),
+                    }
                 }
                 Err(error) => {
                     let (status, screen, answered) = failed(screen, error);
@@ -384,7 +399,8 @@ pub(crate) async fn write(
             {
                 Ok(sent) => {
                     screen.notice = Some(Notice::PhoneCodeSent { token_id: sent.token_id });
-                    answer(&req, &caller, StatusCode::OK, screen, agreement.given()).await
+                    let page = answer(&req, &caller, StatusCode::OK, screen, agreement.given()).await;
+                    forget_agreement(page, &config, &headers)
                 }
                 Err(error) => {
                     let (status, screen, answered) = failed(screen, error);

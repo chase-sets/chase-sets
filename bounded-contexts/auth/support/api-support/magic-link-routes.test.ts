@@ -245,7 +245,12 @@ describe("magic link auth routes", () => {
     return Object.assign(new Error("synthetic Identity failure"), { status, body });
   }
 
-  async function requestWithIdentityError(status: number, body: unknown, registrationConsent?: unknown) {
+  async function requestWithIdentityError(
+    status: number,
+    body: unknown,
+    registrationConsent?: unknown,
+    keptFor?: string,
+  ) {
     mockRestoreMagicLinkToken.mockReset();
     contractRequestId += 1;
     const token = `magic_token_contract_${contractRequestId}`;
@@ -263,7 +268,8 @@ describe("magic link auth routes", () => {
     mockCreateIdentityAuthRequestClient.mockReturnValue({
       createPersonalIdentity: vi.fn(async (params: { registrationConsent: unknown }) => {
         expect(params.registrationConsent).toEqual(
-          registrationConsent ?? SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION,
+          (keptFor && keptFor !== "cmd_contract" ? undefined : registrationConsent) ??
+            SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION,
         );
         throw identityError(status, body);
       }),
@@ -276,9 +282,23 @@ describe("magic link auth routes", () => {
         "Content-Type": "application/json",
         "x-forwarded-for": `203.0.117.${contractRequestId}`,
       },
-      body: JSON.stringify({ token, registrationConsent }),
+      body: JSON.stringify({ token, registrationConsent, registrationConsentTokenId: keptFor }),
     });
   }
+
+  it.each(["cmd_contract", "cmd_someone_else"])(
+    "a shared browser's agreement belongs only to its link (%s)",
+    async (id) => {
+      const response = await requestWithIdentityError(
+        400,
+        { error: consentRejections[1] },
+        AFFIRMED_REGISTRATION_CONSENT_SUBMISSION,
+        id,
+      );
+      expect(response.status).toBe(400);
+      expect(mockRestoreMagicLinkToken).toHaveBeenCalledExactlyOnceWith(expect.anything(), "cmd_contract");
+    },
+  );
 
   it("hands on the answer the page brought, and keeps the link usable when Identity wants another", async () => {
     const error = consentRejections[1];

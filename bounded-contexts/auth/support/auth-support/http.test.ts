@@ -41,15 +41,18 @@ describe("the kept answer to the registration terms", () => {
 
   it("is read only for the way of signing up it was given for", () => {
     const submission = { resolution: { requirements: [] }, affirmed: true };
-    expect(readRegistrationConsentCookie(kept({ for: "google", submission }), "google")).toEqual(submission);
-    expect(readRegistrationConsentCookie(kept({ for: "facebook", submission }), "google")).toBeNull();
+    const google = kept({ for: "google", attempt: "one", submission });
+    expect(readRegistrationConsentCookie(google, "google", "one")).toEqual(submission);
+    expect(readRegistrationConsentCookie(google, "google", "two")).toBeNull();
+    expect(readRegistrationConsentCookie(google, "facebook", "one")).toBeNull();
+    expect(readRegistrationConsentCookie(kept({ for: "google", submission }), "google", "one")).toBeNull();
   });
 
   it("is absent when there is none or it can't be read", () => {
-    expect(readRegistrationConsentCookie(asked(), "google")).toBeNull();
-    expect(readRegistrationConsentCookie(asked("not-json"), "google")).toBeNull();
-    expect(readRegistrationConsentCookie(kept(null), "google")).toBeNull();
-    expect(readRegistrationConsentCookie(kept({ for: "google" }), "google")).toBeNull();
+    expect(readRegistrationConsentCookie(asked(), "google", "one")).toBeNull();
+    expect(readRegistrationConsentCookie(asked("not-json"), "google", "one")).toBeNull();
+    expect(readRegistrationConsentCookie(kept(null), "google", "one")).toBeNull();
+    expect(readRegistrationConsentCookie(kept({ for: "google" }), "google", "one")).toBeNull();
   });
 
   it("is cleared only when the browser sent one", () => {

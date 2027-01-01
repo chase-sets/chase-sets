@@ -3999,8 +3999,8 @@ fn notification_center(session: &str, method: &Method, path: &str, headers: &Hea
 /// (state `st_cart`, `/account/cart`; state `st_away`, a path the pilot does not serve), code
 /// `member` asks which account, and any other state goes back to the sign-in with `invalid_state`.
 fn social_login(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
-    let step = uri.path().strip_prefix("/api/auth/social/google/")?;
-    if *method != Method::GET {
+    let (provider, step) = uri.path().strip_prefix("/api/auth/social/")?.split_once('/')?;
+    if *method != Method::GET || !matches!(provider, "google" | "facebook") {
         return None;
     }
     let query = uri.query().unwrap_or_default();
@@ -4020,7 +4020,7 @@ fn social_login(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Respo
     };
     Some(match step {
         "start" => {
-            let back = format!("http://{host}/api/auth/social/google/callback");
+            let back = format!("http://{host}/api/auth/social/{provider}/callback");
             let back = percent_encoding::utf8_percent_encode(&back, percent_encoding::NON_ALPHANUMERIC).to_string();
             found(&format!("https://provider.test/authorize?state=st_cart&redirect_uri={back}"), &[])
         }
@@ -4259,7 +4259,8 @@ fn terms_asked(stand: &Stand, method: &Method, path: &str, body: &str) -> Option
     }
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
     let consent = &sent["registrationConsent"];
-    Some(if consent["affirmed"] != json!(true) {
+    let other_link = sent.get("registrationConsentTokenId").is_some_and(|id| id != "ml_1" || sent["token"] != "good");
+    Some(if other_link || consent["affirmed"] != json!(true) {
         refusal(StatusCode::BAD_REQUEST, "registration_consent_affirmation_required", "Agree first.")
     } else if consent["resolution"] != resolution {
         refusal(StatusCode::BAD_REQUEST, "registration_consent_expired", "The terms changed.")
@@ -28477,6 +28478,7 @@ async fn the_registration_page_shows_exactly_the_policies_the_server_asks_for() 
         // One the page cannot name: it says so, and has no form that makes an account.
         let (_, html) = shown(&[TERMS_V3, ("a-new-policy", "v1", "/new")], method).await;
         assert!(text(&html).contains("show the terms right now"), "{method}: {}", text(&html));
+        assert!(html.contains(r#"href="/sign-in"#), "an existing account can still sign in: {method}");
         assert!(!html.contains(r#"name="intent""#) && !html.contains("social/google"), "{method}: {html}");
     }
 }
@@ -28548,16 +28550,14 @@ async fn google_and_facebook_take_the_agreement_along_in_a_cookie() {
         let (status, headers, _) =
             pilot.send(sign_in_post("/register?returnTo=%2Faccount%2Fcart", None, &form(provider, true))).await;
         assert_eq!(status, StatusCode::SEE_OTHER);
-        assert_eq!(
-            headers[header::LOCATION].to_str().unwrap(),
-            format!("/api/auth/social/{provider}/start?journey=registration&returnTo=%2Faccount%2Fcart")
-        );
+        let to = reqwest::Url::parse(headers[header::LOCATION].to_str().unwrap()).unwrap();
+        let state = to.query_pairs().find(|(k, _)| k == "state").unwrap().1;
         let cookie = &cookies_set(&headers)["chase_sets_registration_consent"];
         assert!(cookie.contains("HttpOnly") && cookie.contains("Max-Age=1800") && cookie.contains("SameSite=Lax"), "{cookie}");
         let value = cookie.split_once('=').unwrap().1.split(';').next().unwrap();
         let kept: Value = serde_json::from_str(&percent_encoding::percent_decode_str(value).decode_utf8().unwrap()).unwrap();
         let submission = json!({ "resolution": resolution(&[TERMS_V3]), "affirmed": true });
-        assert_eq!(kept, json!({ "for": provider, "submission": submission }));
+        assert_eq!(kept, json!({ "for": provider, "attempt": state, "submission": submission }));
     }
     assert!(auth_calls(&pilot, "/api/auth/register").is_empty(), "the button makes no account itself");
 
@@ -28575,6 +28575,12 @@ async fn an_emailed_link_that_makes_an_account_brings_the_agreement_or_asks_for_
     let (status, headers, html) = pilot.send(sign_in_post("/register", None, &body)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let kept = cookies_set(&headers)["chase_sets_registration_consent"].split(';').next().unwrap().to_owned();
+    let value = kept.split_once('=').unwrap().1;
+    let saved: Value = serde_json::from_str(&percent_encoding::percent_decode_str(value).decode_utf8().unwrap()).unwrap();
+    assert_eq!(saved["attempt"], "ml_1");
+    let (status, _, html) = pilot.send(with_cookie("/sign-in/magic?token=other", &kept)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("name=\"agree\""), "{html}");
     let (status, headers, _) = pilot.send(with_cookie(at, &kept)).await;
     assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, "/search"));
     assert!(cookies_set(&headers)["chase_sets_registration_consent"].contains("Max-Age=0"), "{headers:?}");
@@ -28591,6 +28597,16 @@ async fn an_emailed_link_that_makes_an_account_brings_the_agreement_or_asks_for_
     assert_eq!(auth_calls(&pilot, "/api/auth/magic-link/consume").len(), used, "not agreed to: the link is not used");
     let (status, headers, _) = pilot.send(sign_in_post(at, None, &terms_fields(&[TERMS_V3], true))).await;
     assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, "/search"));
+}
+
+#[tokio::test]
+async fn an_emailed_link_explains_when_its_terms_changed_after_it_opened() {
+    let pilot = Pilot::new().await;
+    *pilot.stand.terms.lock().unwrap() = vec![TERMS_V3];
+    let old = terms_fields(&[("terms-of-service", "v2", "/terms")], true);
+    let (status, _, html) = pilot.send(sign_in_post("/sign-in/magic?token=good", None, &old)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(html.contains("autofocus") && text(&html).contains("read the terms below and agree to them"), "{html}");
 }
 
 #[tokio::test]

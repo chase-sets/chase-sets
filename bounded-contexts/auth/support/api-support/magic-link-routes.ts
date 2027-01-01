@@ -189,7 +189,13 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
         identity = await identityMutations.createPersonalIdentity({
           email: record.email,
           displayName: createOwnedUserDisplayName(record.email),
-          registrationConsent: await registrationConsentFrom(body.registrationConsent, identityMutations),
+          // A form answers for this link directly. A browser's saved answer is for exactly one request.
+          registrationConsent: await registrationConsentFrom(
+            body.registrationConsentTokenId === undefined || body.registrationConsentTokenId === record.token_id
+              ? body.registrationConsent
+              : undefined,
+            identityMutations,
+          ),
           foundersBetaAccessStartedAt: admission.foundersBetaAccessStartedAt,
         });
       } catch (error) {
