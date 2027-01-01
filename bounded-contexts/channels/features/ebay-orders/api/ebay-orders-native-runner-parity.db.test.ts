@@ -2454,7 +2454,7 @@ it.skipIf(!config)(
         // Two orders sold both there were. One has no readable count, one is cancelled, and one card is not known yet.
         await adds("5", 2, 60);
         await adds("6", 1, 60);
-        await adds("7", 1, 60);
+        await adds("7", 1, 300);
         await adds("8", 1, 60, { heard: false });
         const ninth = await adds("9", 5, 60);
         // Two listings here sell the same item, so the link names the draft the card came with.
