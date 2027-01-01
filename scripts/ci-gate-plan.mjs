@@ -35,7 +35,7 @@ const hostedOnlyReasons = Object.freeze({
 
 export const CI_GATE_DEFINITIONS = Object.freeze([
   gate("change-scope", "Change Scope", "always-required", "REPOSITORY_LOCAL"),
-  // Both hosted static jobs share static_required, but the local runner only proves source checks.
+  // The hosted job also runs the static script tests, but the local runner only proves source checks.
   gate("static", "Static Source Checks", "scope-gated", "REPOSITORY_LOCAL", "localChecksRequired"),
   gate("typecheck", "Typecheck", "always-required", "REPOSITORY_LOCAL"),
   gate("unit-tests", "Unit Tests", "scope-gated", "REPOSITORY_LOCAL", "unitTestsRequired"),

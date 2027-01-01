@@ -234,6 +234,7 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "PLATFORM_CONTROL_DATABASE_URL" => Some("postgresql://nobody@localhost:1/control".into()),
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS" => Some("200".into()),
         "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL" => Some("https://photos.example.test".into()),
+        "NATIVE_SCRYDEX_CREDENTIALS" => Some("missing".into()),
         "STRIPE_PUBLISHABLE_KEY" => Some("pk_test_fixture".into()),
         "NATIVE_STRIPE_SECRET_KEY" => Some("sk_test_fixture".into()),
         "STRIPE_CONNECT_WEBHOOK_SECRET" => Some("whsec_fixture".into()),
@@ -323,8 +324,8 @@ async fn a_host_that_answers_for_the_whole_api_tells_of_its_own_health() {
     }
 }
 
-/// Every context this build knows, enabled together: each finds the databases its handlers ask for,
-/// and no route is answered by another's rule.
+/// Every context this build knows, enabled alone and together: each finds the databases its handlers ask for,
+/// no route is answered by another's rule, and those outside `/api` have an address here.
 #[tokio::test]
 async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
     let names: Vec<_> = CONTEXTS.iter().map(|context| context.mount.name).collect();
@@ -367,7 +368,13 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "settlement"
         ]
     );
-    let config = owning(nobody().await, CONTEXTS, &names.join(","), "");
+    let upstream = nobody().await;
+    for name in &names {
+        // Ends here when a handler asks for a database that only another context says it reads.
+        drop(app(owning(upstream, CONTEXTS, name, "")));
+    }
+    let config = owning(upstream, CONTEXTS, &names.join(","), "");
+    let mut elsewhere = Vec::new();
     for context in CONTEXTS {
         // Those without which a route of this context is relayed.
         let needed = context.mount.relayed.iter().filter_map(|one| {
@@ -386,9 +393,24 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
                 .route(&rule.method, &path, None, &headers)
                 .unwrap();
             assert!(std::ptr::eq(owned.rule, rule), "{} {path}", rule.method);
+            if !path.starts_with("/api/") {
+                elsewhere.push(format!("{} {path}", rule.method));
+            }
         }
     }
-    app(config);
+    assert!(elsewhere.len() > 20, "{elsewhere:?}");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap();
+    tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));
+    let mut asked = tokio::task::JoinSet::new();
+    for line in elsewhere {
+        let ask = async move { (exchange(host, &request(&line, &[], "")).await, line) };
+        asked.spawn(ask);
+    }
+    // Corten has a page for an address nobody has.
+    for (answer, line) in asked.join_all().await {
+        assert!(!answer.contains("<html"), "{line}");
+    }
 }
 
 /// The TypeScript API refuses these routes for all contexts at once while nobody may check out. A context that
