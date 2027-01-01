@@ -1,4 +1,3 @@
-import { ProviderAdapterError } from "@chase-sets/http/provider-errors";
 import { createActorEventStoreContext } from "@chase-sets/platform-runtime/auth";
 import { resolveMarketplacePageOrigin } from "@chase-sets/platform-runtime/http";
 import {
@@ -9,8 +8,10 @@ import {
   type McpToolHandler,
   type McpToolHandlerInput,
 } from "@chase-sets/platform-runtime/mcp";
+import { isProviderFailure } from "@chase-sets/platform-runtime/provider-failure";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import type { PaymentServices } from "./runtime";
+import { SETUP_NOT_CONFIRMED } from "./setup-confirmation";
 
 export type PaymentMcpHandlers = Readonly<{
   toolHandlers: Readonly<Record<string, McpToolHandler>>;
@@ -223,11 +224,8 @@ export function createPaymentMcpHandlers(
         createActorEventStoreContext(scopedActor),
       )
       .catch((error: unknown) => {
-        if (!(error instanceof ProviderAdapterError)) throw error;
-        throw new Error(
-          "The payment provider couldn't confirm the card setup. Nothing was charged. Try again in a moment, or start the card setup again.",
-          { cause: error },
-        );
+        if (!isProviderFailure(error)) throw error;
+        throw new Error(SETUP_NOT_CONFIRMED, { cause: error });
       });
 
     if (!instrument) {

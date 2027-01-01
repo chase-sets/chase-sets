@@ -58,8 +58,7 @@ import {
 } from "./idempotency";
 import { agentGrantIdFromActor, type AgentGrantRateLimiter } from "./agent-guardrails";
 import { resolveClientAddress, resolvePublicRequestOrigin } from "./http";
-import type { ProviderAdapterError } from "@chase-sets/http/provider-errors";
-import { stringifyAgentAnswer } from "./agent-answers";
+import { isProviderFailure, loggableProviderFailure } from "./provider-failure";
 import { isInternalFailure, loggableFailure } from "./internal-failure";
 import { createMcpHttpOriginPolicyMiddleware, type McpHttpOriginPolicyOptions } from "./mcp-http";
 import { mcpWidgetResourceContent, type McpWidgetResourceProvider } from "./mcp-widget-resources";
@@ -1518,15 +1517,6 @@ async function callTool(
   } finally {
     await Promise.resolve(limit.lease?.release()).catch(() => undefined);
   }
-}
-
-/** By a field only this error and its subclasses have, because the scripts that read this module cannot load the class. */
-const isProviderFailure = (error: unknown): error is ProviderAdapterError =>
-  error instanceof Error && "definiteRefusal" in error && "category" in error;
-
-/** A provider's own words can name its ids, so they are for the log only, and there without a client secret. */
-function loggableProviderFailure({ name, category, providerStatus, providerCode, message }: ProviderAdapterError) {
-  return JSON.parse(stringifyAgentAnswer({ name, category, providerStatus, providerCode, message })) as unknown;
 }
 
 /**

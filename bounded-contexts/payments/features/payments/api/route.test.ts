@@ -8,7 +8,7 @@ import type { PaymentServices } from "./runtime";
 import { PaymentDeclineLimitUnavailableError, PaymentsRateLimitExceededError } from "./runtime";
 import { MarketplaceCheckoutFeePolicyUnavailableError } from "./marketplace-checkout-fee-policy";
 import { PaymentsDomainError } from "../../../support/runtime-support/common";
-import { ProviderWebhookError } from "@chase-sets/http/provider-errors";
+import { ProviderAdapterError, ProviderWebhookError } from "@chase-sets/http/provider-errors";
 import { DEPLOYMENT_ENVIRONMENTS } from "@chase-sets/platform-runtime/config-schema";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { PAYMENT_PROVIDER_DEPLOYMENT_ENVIRONMENTS, parsePaymentProviderModeResponse } from "./contracts";
@@ -981,6 +981,63 @@ describe("payments routes", () => {
     });
     expect(JSON.stringify(body)).not.toContain("provider_reference");
     expect(JSON.stringify(body)).not.toContain("provider_customer_reference");
+  });
+
+  it.each([
+    ["an agent", { agentGrant: { grantId: "grant_1" } }],
+    ["a buyer's browser", {}],
+  ])("tells %s in our own words that the provider could not confirm a card setup", async (_name, caller) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const services = createServices();
+      const reconcile = vi.mocked(services.reconcileSavedCheckoutSetupSession);
+      const app = buildAccountApp({
+        actor: {
+          sessionId: "ses_1",
+          tenantId: "tnt_identity",
+          userId: "usr_1",
+          accountId: "acc_buyer",
+          membershipId: "mbr_1",
+          roleKey: "owner",
+          permissions: ["orders.view", "orders.manage"],
+          ...caller,
+        } as never,
+        services,
+      });
+      app.onError(errorHandler);
+      const ask = () => app.request("/account/payment-methods/setup-sessions/cs_setup_1/reconcile", { method: "POST" });
+
+      reconcile.mockRejectedValueOnce(
+        new ProviderAdapterError("configuration", "No such setupintent: 'seti_1' (seti_1_secret_2)", 404),
+      );
+      const failed = await ask();
+      expect(failed.status).toBe(400);
+      expect(await failed.json()).toEqual({
+        error: {
+          code: "validation_failed",
+          message:
+            "The payment provider couldn't confirm the card setup. Nothing was charged. Try again in a moment, or start the card setup again.",
+        },
+      });
+      expect(logged).toHaveBeenCalledExactlyOnceWith(
+        "A card setup could not be confirmed at the provider:",
+        expect.objectContaining({ providerStatus: 404, message: "No such setupintent: 'seti_1' ([removed])" }),
+      );
+
+      reconcile.mockRejectedValueOnce(new PaymentsDomainError("Setup reference is required."));
+      const refused = await ask();
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toEqual({
+        error: { code: "validation_failed", message: "Setup reference is required." },
+      });
+
+      reconcile.mockRejectedValueOnce(new Error("relation payments_x does not exist"));
+      const broken = await ask();
+      expect(broken.status).toBe(500);
+      expect(await broken.text()).not.toContain("payments_x");
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it("returns saved payment method default and removal snapshots without provider credentials", async () => {

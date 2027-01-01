@@ -46,6 +46,7 @@
     "./projection-push-migration": "./projection-push-migration.ts",
     "./projection-wake-relay": "./projection-wake-relay.ts",
     "./projection-wake-scheduler": "./projection-wake-scheduler.ts",
+    "./provider-failure": "./provider-failure.ts",
     "./pwa": "./pwa.ts",
     "./runtime-profiles": "./runtime-profiles.ts",
     "./signed-payload": "./signed-payload.ts",

@@ -8,6 +8,8 @@ import { Hono, type Context, type TypedResponse } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { resolveClientAddress, resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
+import { isProviderFailure, loggableProviderFailure } from "@chase-sets/platform-runtime/provider-failure";
+import { SETUP_NOT_CONFIRMED } from "./setup-confirmation";
 import { paymentWebhookErrorFromUnknown } from "./webhook-errors";
 import {
   buyerPayment,
@@ -700,7 +702,11 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
             : null,
         });
       } catch (error) {
-        return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+        if (isProviderFailure(error)) {
+          console.error("A card setup could not be confirmed at the provider:", loggableProviderFailure(error));
+          return c.json({ error: { code: "validation_failed", message: SETUP_NOT_CONFIRMED } }, 400);
+        }
+        return c.json({ error: { code: "validation_failed", message: statedRefusal(error).message } }, 400);
       }
     })
     .post(
