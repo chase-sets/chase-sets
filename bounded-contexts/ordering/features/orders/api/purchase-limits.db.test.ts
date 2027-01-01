@@ -159,11 +159,11 @@ describeDb("ordering purchase limits db", () => {
     return { claims: claims.rows, usage: usage.rows, sources: sources.rows, streams: streams.rows };
   }
 
-  function failQuery(match: string): PgTransactionalPool {
+  function failQuery(...matches: string[]): PgTransactionalPool {
     const wrap =
       (db: PgQueryable): PgQueryable["query"] =>
       async <Row = Record<string, unknown>>(sql: string, params?: readonly unknown[]) => {
-        if (sql.includes(match)) throw new Error("injected database failure");
+        if (matches.some((match) => sql.includes(match))) throw new Error("injected database failure");
         return db.query<Row>(sql, params);
       };
     return {
@@ -303,10 +303,10 @@ describeDb("ordering purchase limits db", () => {
   it("recovers when completing the source and compensating it both fail", async () => {
     await supply("lst_a");
     await expect(
-      runtime(undefined, failQuery("UPDATE ordering_order_source_claims")).createOrdersFromCheckout(
-        checkout(),
-        context,
-      ),
+      runtime(
+        undefined,
+        failQuery("SET order_ids = $4::jsonb", "SET status = 'compensating'"),
+      ).createOrdersFromCheckout(checkout(), context),
     ).rejects.toThrow("injected database failure");
     // The compensation fails too, so the limit stays claimed until a retry finds the claim old enough.
     const before = await snapshot();

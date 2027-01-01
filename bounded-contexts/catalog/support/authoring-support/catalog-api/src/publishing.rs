@@ -126,7 +126,7 @@ fn unread(_: Error) -> Failed {
 
 /// The version a caller wants an item to have. None for whichever it has.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Wanted {
+pub enum Wanted {
     Any,
     None,
     Version(i64),
@@ -141,7 +141,7 @@ impl Wanted {
     }
 
     /// `toExpectedVersion`
-    fn sent(given: Option<&Value>) -> Result<Self, Refused> {
+    pub fn sent(given: Option<&Value>) -> Result<Self, Refused> {
         let told = "expectedVersion must be a non-negative integer, any, or no_stream.";
         Ok(match given {
             None => Self::Any,
