@@ -396,13 +396,14 @@ export async function lost(bench: Bench) {
   says(bench);
   stripeOf(bench).answers([], makes());
   const held = () => kindsOf(bench, "inventory", "inventory.hold.placed");
-  for (const [name, asks, status, code, holds] of [
-    ["a hold that is lost", [1], 409, required, 2],
-    ["two holds that are lost", [1, 3], 400, "validation_failed", 1],
+  for (const [name, asks, status, code, holds, line] of [
+    ["a hold that is lost", [1], 409, required, 2, 614],
+    ["two holds that are lost", [1, 3], 400, "validation_failed", 1, 616],
   ] as const) {
+    // Other lines than before, or it is the checkout that began with those.
     await fill(bench, accounts.stranger, [
-      cartLine(accounts.stranger, 614, "plain"),
-      cartLine(accounts.stranger, 615, "other"),
+      cartLine(accounts.stranger, line, "plain"),
+      cartLine(accounts.stranger, line + 1, "other"),
     ]);
     const source = await judge(bench, "stranger");
     const { typescript } = await compare.same(`a cart, ${name}`, 201, begin(bench, { source }));
