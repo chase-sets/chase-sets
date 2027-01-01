@@ -318,12 +318,12 @@ export async function refused(bench: Bench) {
     await told(bench, `stock for a checkout ${name}`, status, reserve(bench, body), word);
   await told(bench, "stock without a name", 400, reserve(bench, open, { attempt: "" }), notAccepted);
   await told(bench, "stock for another's checkout", 404, reserve(bench, open, { caller: "owner" }), nowhere);
-  await apart(
+  await told(
     bench,
     "stock for a checkout that says what nobody knows",
+    500,
     reserve(bench, await wished(bench, line, "stranger", event("checkout.session.other", {}))),
-    409,
-    [500, "internal_error"],
+    "internal_error",
   );
 
   const ended = `{"error":{"code":"checkout_reservation_extension_unavailable"}}`;
@@ -690,16 +690,17 @@ export async function heldUp(bench: Bench) {
     ["a receipt that is held", receipts],
   ] as const) {
     const [longer, done] = [await before(), await before()];
-    const asks: (readonly [string, Ask, number, string])[] = [
-      ["a checkout", reserve(bench, await wished(bench, wants(n, 1))), 201, notKept],
-      ["a release", letGo(bench, done.hold, of(done.wish)), 200, notReleased],
+    // Whether stock was kept is not known then, so the checkout has to look.
+    const asks: (readonly [string, Ask, number, readonly [number, string]])[] = [
+      ["a checkout", reserve(bench, await wished(bench, wants(n, 1))), 201, [500, "internal_error"]],
+      ["a release", letGo(bench, done.hold, of(done.wish)), 200, [409, notReleased]],
     ];
     // More time has no receipt.
-    if (hold === settled) asks.push(["more time", extend(bench, longer.hold, of(longer.wish)), 200, noMoreTime]);
-    for (const [what, ask, status, word] of asks) {
+    if (hold === settled) asks.push(["more time", extend(bench, longer.hold, of(longer.wish)), 200, [409, noMoreTime]]);
+    for (const [what, ask, status, [late, word]] of asks) {
       const title = `${what} with ${name}`;
       const forLong = async () => {
-        const { text } = await compare.alone(title, "native", ask, "front", 409);
+        const { text } = await compare.alone(title, "native", ask, "front", late);
         compare.note(`${title}, for long`, text.includes(word) ? null : `says ${text}`);
       };
       const forAMoment = async (free: () => Promise<void>) => {
@@ -808,7 +809,9 @@ export async function failures(bench: Bench) {
     if (!isStored) {
       // Whether anything was kept is not known where a database fails, so the checkout has to look.
       const undo = [await trap(native, true, write), await trap(databases.on("typescript", "inventory"), true, write)];
-      await apart(bench, `what a database refuses ${word}`, ask, 409, [500, "internal_error"]);
+      const title = `what a database refuses ${word}`;
+      if (status === 201) await told(bench, title, 500, ask, "internal_error");
+      else await apart(bench, title, ask, 409, [500, "internal_error"]);
       for (const drop of undo) await drop();
     } else await compare.alone(`what is cut off ${word}, on the other side`, "typescript", ask, "front", status);
     const drop = await trap(native, false, write);

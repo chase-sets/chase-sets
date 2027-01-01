@@ -1229,7 +1229,7 @@ fn the_typescript_is_the_one_this_follows() {
             CONFIRMING,
             "async function recoverCheckoutInventoryWrite<",
             "\n}\n",
-            0x2480_da2f_cdfd_610b,
+            0x44f4_b00f_79ea_baa6,
         ),
         (
             CONFIRMING,
