@@ -533,7 +533,7 @@ fn the_rules_are_the_incumbent_text() {
             YGOPRODECK,
             "    async planImport(scope) {",
             "\n    async getCredentialReadiness(",
-            0xc872_4ffc_f020_1f59,
+            0x9a03_99c4_e988_13a7,
         ),
         (
             YGOPRODECK,
@@ -545,7 +545,7 @@ fn the_rules_are_the_incumbent_text() {
             YGOPRODECK,
             "function sanitizeYgoprodeckCard(",
             "\nfunction assertYgoprodeckUnit(",
-            0x9428_5553_3853_c815,
+            0xacf3_ef44_62cb_c51b,
         ),
         (
             YGOPRODECK,

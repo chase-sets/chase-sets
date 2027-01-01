@@ -83,8 +83,10 @@ requires setCode."
 YGOPRODeck is asked for the cards of a set by the set's name. Where the job gives only a code, the name is
 looked up in the list of all sets. Each rarity of a card's number in the set is a record of its own. A row
 whose rarity is only a note about the print counts where no other row has the number. Prices are left out.
-A card has a picture only if all pictures YGOPRODeck lists for it are the same. The other unit records the
-set itself, as it is on the list.
+A card has its picture if all pictures YGOPRODeck lists for it are the same. YGOPRODeck does not say which
+print of a card with several artworks shows which, so such a print has the scan that YGOJSON names for its
+card's name, code and rarity, or none. Those scans are in `src/ygoprodeck/ygojson-pictures.json`, a copy of the
+incumbent's list that a test holds equal to it. The other unit records the set itself, as it is on the list.
 
 YGOJSON is asked for a set or a sealed product by its id. A set's name alone is refused, because YGOJSON
 has no file under it.

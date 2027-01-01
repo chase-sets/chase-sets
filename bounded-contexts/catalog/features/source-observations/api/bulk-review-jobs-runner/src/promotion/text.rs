@@ -149,7 +149,7 @@ fn the_files_are_the_incumbent_text() {
             0x570f_f15f_e7a4_6c8f
         ),
         whole!("providers/", "magic-finishes.ts", 0x5177_f1f4_51a9_cdee),
-        whole!("providers/", "picture-hosts.ts", 0xcc29_03a3_ea94_dd44),
+        whole!("providers/", "picture-hosts.ts", 0x2087_a2de_fc5c_9ebe),
         whole!(
             "seeding/",
             "product-asset-normalization.ts",

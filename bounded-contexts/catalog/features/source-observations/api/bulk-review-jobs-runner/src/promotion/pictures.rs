@@ -26,7 +26,7 @@ const HOSTS: [(&str, &[&str]); 7] = [
     ("scryfall", &["cards.scryfall.io"]),
     ("tcgdex", &["assets.tcgdex.net", POKEMON_TCG_DATA]),
     ("ygojson", &["ms.yugipedia.com"]),
-    ("ygoprodeck", &["images.ygoprodeck.com"]),
+    ("ygoprodeck", &["images.ygoprodeck.com", "ms.yugipedia.com"]),
 ];
 /// `unnamedPictureFolders`: sets with cards whose picture TCGdex has but does not name, and where it
 /// keeps them. A gallery's are under the main set it was packed with. Those of `sm3.5` and `sm7.5`
