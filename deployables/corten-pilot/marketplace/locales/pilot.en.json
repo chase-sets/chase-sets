@@ -3176,6 +3176,7 @@
       "empty": "Nothing has moved your balance yet",
       "empty_note": "Sales, payouts and fees show here.",
       "pending": "Pending",
+      "from_pending": "From pending money",
       "sale": "Sale",
       "sale_change": "Sale change",
       "shipping": "Shipping credit",
