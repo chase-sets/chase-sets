@@ -1012,7 +1012,9 @@ mod tests {
         let mut counted = Counted::new(&sql, &[], Weight::ANSWER);
         for cost in costs {
             counted.owed += cost * PIECE;
-            if !counted.settle(SHARE.get()).await {
+            if let Ok(share) = SHARE.try_with(Arc::clone)
+                && !counted.settle(share).await
+            {
                 return false;
             }
         }
