@@ -203,6 +203,7 @@ pub fn InventoryItemPage<'a>(
     let listing = format!("{}?inventoryItemId={}", url::NewListing.href(), segment(id));
     let title = item.item_title.as_deref().unwrap_or(&item.catalog_catalog_item_id);
     let sale = drafts.sale();
+    let graded = item.product_summary.as_deref().is_some_and(|summary| summary.contains("Grading Company: "));
     html! {
         <header class={(HeadRow {}, Header, Motion {effect: Effect::Controls})}>
             <div class={HeadStack {}}>
@@ -229,6 +230,11 @@ pub fn InventoryItemPage<'a>(
                 if screen.can_manage && item.available_quantity > 0 {
                     <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={&listing}>
                         {t.list_create_listing()}
+                    </a>
+                }
+                if crate::correct_card::can_correct(viewer) && graded {
+                    <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::CorrectCard { id }}>
+                        {p.correct_card_link()}
                     </a>
                 }
             </p>

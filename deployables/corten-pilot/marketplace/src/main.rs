@@ -31,6 +31,7 @@ mod chrome;
 mod clock;
 mod command_center;
 mod consents;
+mod correct_card;
 mod desk;
 mod ebay;
 mod ebay_labels;
