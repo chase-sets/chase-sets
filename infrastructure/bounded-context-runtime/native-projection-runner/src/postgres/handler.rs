@@ -197,6 +197,8 @@ pub struct Handler<'a> {
     unsettled: Vec<String>,
     /// Whether it left work for after its rollback.
     pub(super) deferred: bool,
+    /// Since when it has the lock every append of the context shares.
+    pub(super) append_locked: Option<std::time::Instant>,
 }
 
 pub(super) fn rejection(error: tokio_postgres::Error) -> Error {
@@ -292,6 +294,7 @@ impl<'a> Handler<'a> {
             on_rejection: None,
             unsettled: Vec::new(),
             deferred: false,
+            append_locked: None,
         }
     }
 
@@ -323,6 +326,7 @@ impl<'a> Handler<'a> {
             on_rejection: None,
             unsettled: Vec::new(),
             deferred: false,
+            append_locked: None,
         }
     }
 

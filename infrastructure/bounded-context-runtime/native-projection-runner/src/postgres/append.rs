@@ -27,7 +27,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio_postgres::types::ToSql;
 
 /// 122 random bits per id from the server's strong source; an id uses 80.
@@ -493,6 +493,7 @@ impl Handler<'_> {
         };
 
         self.rows(SHARE_APPEND, &[&APPEND_LOCK]).await?;
+        self.append_locked.get_or_insert_with(Instant::now);
         let mut positions = Vec::with_capacity(rows.len());
         for part in parts(rows.iter().map(|row| (row.size(), row.occurred.is_some()))) {
             self.insert(context, &insert, &now, &rows[part], &mut positions)

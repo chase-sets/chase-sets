@@ -17,7 +17,10 @@
 use std::{collections::HashMap, io::IsTerminal, sync::OnceLock};
 
 use http::{HeaderMap, Request, Response};
-pub use opentelemetry::{KeyValue, metrics::Counter};
+pub use opentelemetry::{
+    KeyValue,
+    metrics::{Counter, Histogram},
+};
 use opentelemetry::{
     global,
     propagation::{Extractor, Injector, TextMapPropagator as _},
@@ -478,6 +481,24 @@ pub fn inject() -> Vec<(&'static str, String)> {
 /// meter provider.
 pub fn counter(cell: &'static OnceLock<Counter<u64>>, name: &'static str) -> &'static Counter<u64> {
     cell.get_or_init(|| global::meter(SCOPE).u64_counter(name).build())
+}
+
+/// How long something took, in the TypeScript hosts' scope, under the name and the labels they record it by.
+pub fn duration(
+    cell: &'static OnceLock<Histogram<f64>>,
+    name: &'static str,
+    took: std::time::Duration,
+    labels: &[(&'static str, &'static str)],
+) {
+    let histogram = cell.get_or_init(|| {
+        let histogram = global::meter(SCOPE).f64_histogram(name);
+        histogram.with_unit("ms").build()
+    });
+    let labels: Vec<_> = labels
+        .iter()
+        .map(|(name, value)| KeyValue::new(*name, *value))
+        .collect();
+    histogram.record(took.as_secs_f64() * 1_000.0, &labels);
 }
 
 #[cfg(test)]
