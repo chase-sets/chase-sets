@@ -754,6 +754,14 @@ export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
     status: 200,
     answerKey: "items",
   },
+  {
+    id: "SMOKE-READ-PLATFORM-CONTROL-ATTENTION",
+    context: "platform-control",
+    path: "/api/platform/operations-attention",
+    needs: null,
+    status: 200,
+    answerKey: "items",
+  },
 ];
 
 function requiresFulfillmentPostage(row) {

@@ -709,6 +709,12 @@ export const nativeApiContexts = {
     ...["fulfillment", "catalog", "payments", "settlement"],
   ],
   payments: ["commercial-terms", "settlement", "identity", "ordering", "fulfillment"],
+  // How every context's projections stand, and what operators read over several contexts.
+  "platform-control": [
+    ...["auth", "authenticity", "catalog", "channels", "checkout", "collections", "commercial-terms"],
+    ...["customer-feedback", "discovery", "fulfillment", "identity", "inventory", "marketplace", "notifications"],
+    ...["ordering", "payments", "platform-operations", "pricing", "public-presence", "settlement"],
+  ],
   "platform-operations": ["identity", "settlement"],
   pricing: ["catalog", "marketplace", "commercial-terms", "authenticity"],
   "public-presence": ["commercial-terms", "settlement", "platform-operations"],
@@ -825,9 +831,9 @@ const nativeApiContextSettings = {
   payments: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
 
-/** The setting that says where a context's database is, or the platform's own. */
+/** The setting that says where a context's database is, or the platform's own, which `platform-control` has too. */
 const nativeApiDatabase = (context) =>
-  context === "control"
+  ["control", "platform-control"].includes(context)
     ? "PLATFORM_CONTROL_DATABASE_URL"
     : `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`;
 
@@ -864,7 +870,7 @@ function nativeApiSettings(contexts, more, connections) {
     "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
     "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
     ...[...own].sort(),
-    ...[...databases].sort().map(nativeApiDatabase),
+    ...new Set([...databases].sort().map(nativeApiDatabase)),
   ];
 }
 
@@ -897,6 +903,7 @@ function nativeApiResources(contexts) {
 
 /** The same host where it answers contexts itself. */
 function nativeApiHostOf(contexts, { except = [], more = [], connections } = {}) {
+  const componentEnv = nativeApiSettings(contexts, more, connections);
   return {
     ...nativeApiRelay,
     nativeHost: {
@@ -907,9 +914,9 @@ function nativeApiHostOf(contexts, { except = [], more = [], connections } = {})
         ...(except.length > 0 ? { PLATFORM_API_NATIVE_EXCEPT: except.join(",") } : {}),
         ...(connections ? { DATABASE_POOL_MAX: String(connections) } : {}),
         // Streams stay with the TypeScript API until they are turned on by themselves.
-        ...(Object.values(contexts).flat().includes("control") ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
+        ...(componentEnv.includes("PLATFORM_CONTROL_DATABASE_URL") ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
       },
-      componentEnv: nativeApiSettings(contexts, more, connections),
+      componentEnv,
     },
   };
 }

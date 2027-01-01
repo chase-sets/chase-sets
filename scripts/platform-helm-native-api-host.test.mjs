@@ -83,11 +83,16 @@ const crates = {
   notifications: "bounded-contexts/notifications/features/notification-center/api/notifications-api",
   ordering: "bounded-contexts/ordering/features/orders/api/ordering-api",
   payments: "bounded-contexts/payments/features/payments/api/payments-api",
+  "platform-control": "bounded-contexts/platform-operations/features/projection-operations/api/platform-control-api",
   "platform-operations": "bounded-contexts/platform-operations/support/runtime-support/platform-operations-api",
   pricing: "bounded-contexts/pricing/features/repricing-policies/api/pricing-api",
   "public-presence": "bounded-contexts/public-presence/support/runtime-support/public-presence-api",
   settlement: "bounded-contexts/settlement/features/payouts/api/settlement-api",
 };
+/** What has the platform's own database: a context that reads it, and the mount that is no context. */
+const platform = ["control", "platform-control"];
+/** That mount's reads over several contexts wait for Platform Operations' projections. */
+const waitsAs = (context) => (context === "platform-control" ? "platform-operations" : context);
 /**
  * Where open streams are counted, and how. The host leaves every stream to the TypeScript API unless it has
  * the database and counts them there too, which is what turns its streams on.
@@ -234,6 +239,7 @@ describe("the platform API's native host in its pod", () => {
       "marketplace",
       "notifications",
       "ordering",
+      "platform-control",
       "platform-operations",
       "pricing",
       "public-presence",
@@ -325,7 +331,9 @@ describe("the platform API's native host in its pod", () => {
       const source = files.map((file) => readFileSync(file, "utf8")).join("\n");
       // A crate may have another mount beside its context's.
       const mount = readFileSync(`${crates[context]}/src/routes.rs`, "utf8");
-      const [, listed] = /^ {4}reads: &\[([^\]]*)\],$/mu.exec(mount);
+      const [, listed] =
+        /^ {4}reads: &\[([^\]]*)\],$/mu.exec(mount) ??
+        /^pub\(crate\) const READS: &\[&str\] = &\[([^\]]*)\];$/mu.exec(mount);
       // A route names a context by its text or by a constant of its crate.
       const constants = source.matchAll(/^(?:pub(?:\(crate\))? )?const ([A-Z_]+): &str = "([a-z-]+)";$/gmu);
       const named = new Map([...constants].map(([, name, value]) => [name, value]));
@@ -334,9 +342,10 @@ describe("the platform API's native host in its pod", () => {
     }
     const databases = nativeHost.componentEnv.filter((name) => name.startsWith("DATABASE_URL_"));
     const all = ["auth", "identity", "platform-operations", ...Object.entries(answered).flat(2)];
-    // The platform's own database has a setting of its own.
-    const contexts = all.filter((name) => name !== "control");
-    expect(nativeHost.componentEnv.includes("PLATFORM_CONTROL_DATABASE_URL")).toBe(all.includes("control"));
+    // The platform's own database has a setting of its own, given once.
+    const contexts = all.filter((name) => !platform.includes(name));
+    const own = nativeHost.componentEnv.filter((name) => name === "PLATFORM_CONTROL_DATABASE_URL");
+    expect(own).toHaveLength(all.some((name) => platform.includes(name)) ? 1 : 0);
     expect(databases.map((name) => name.slice(13).toLowerCase().replaceAll("_", "-"))).toEqual(
       [...new Set(contexts)].sort(),
     );
@@ -355,7 +364,7 @@ describe("the platform API's native host in its pod", () => {
       const handled = JSON.parse(readFileSync(`${mounts}/handled-events.json`, "utf8"));
       const { componentEnv } = host.nativeHost;
       const unread = Object.keys(answered).flatMap((context) =>
-        Object.entries(handled[context] ?? {})
+        Object.entries(handled[waitsAs(context)] ?? {})
           // A reaction keeps to its checkpoint in both.
           .filter(([, events]) => events !== null)
           .map(([checkpoint]) => checkpoint.split(":").at(-2))
@@ -364,7 +373,7 @@ describe("the platform API's native host in its pod", () => {
       );
       expect([...new Set(unread)]).toEqual([]);
       // Each of them, so that none of these passes for want of a list.
-      expect(Object.keys(answered).filter((context) => !(context in handled))).toEqual([]);
+      expect(Object.keys(answered).filter((context) => !(waitsAs(context) in handled))).toEqual([]);
     },
   );
 
@@ -430,7 +439,9 @@ describe("the platform API's native host in its pod", () => {
     expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !apart.includes(name))));
     expect(native.filter((name) => [...withheld, stripeKey].includes(name))).toEqual([]);
     // Streams stay with the TypeScript API, which counts them in that database.
-    const isControlRead = Object.values(answered).flat().includes("control");
+    const isControlRead = Object.entries(answered)
+      .flat(2)
+      .some((name) => platform.includes(name));
     expect(native.filter((name) => streams.includes(name)).sort()).toEqual(isControlRead ? streams : []);
     expect(given.REALTIME_STREAM_LIMITER).toEqual(isControlRead ? { value: "memory" } : undefined);
   });
