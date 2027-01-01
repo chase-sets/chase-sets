@@ -104,7 +104,7 @@ function withHostCensusCorpus(action: (root: string) => void) {
       file,
       source: `${hostCall}\n${file.endsWith("/main.ts") ? "providerModeObservation: config.providerModeObservation" : ""}`,
     })),
-    { file: "deployables/platform-api/__tests__/app.test.ts", source: Array(20).fill(hostCall).join("\n") },
+    { file: "deployables/platform-api/__tests__/app.test.ts", source: Array(21).fill(hostCall).join("\n") },
     { file: "deployables/platform-api/__tests__/database-pools.test.ts", source: hostCall },
   ];
   try {
