@@ -9,9 +9,17 @@ fn read(env: &Texts) -> Result<Program, Vec<String>> {
     Program::read(&|name| env.get(name).cloned(), "/run/worker", &|_| true)
 }
 
-/// A program with every setting there is.
+/// Every setting there is but the eBay application, with which a job runs that has no native runner.
+fn startable(edits: &[(&str, Option<&str>)]) -> Texts {
+    let mut env = with(edits);
+    env.retain(|name, _| {
+        !name.starts_with("EBAY_APPLICATION_CLIENT_") && name != "EBAY_OAUTH_RUNAME"
+    });
+    env
+}
+
 fn program() -> Program {
-    read(&everything()).expect("a program")
+    read(&startable(&[])).expect("a program")
 }
 
 fn objects(lines: &str) -> Vec<Value> {
@@ -21,8 +29,11 @@ fn objects(lines: &str) -> Vec<Value> {
 
 #[test]
 fn a_part_without_a_native_runner_keeps_it_from_starting() {
+    let origins = "channels.ebay-card-origins: typescript-only";
+    assert_eq!(read(&everything()).err().expect("a refusal"), [origins]);
+
     let recheck = "channels.listing-recheck: typescript-only";
-    let env = with(&[("CHANNEL_LISTING_RECHECK_ENABLED", Some("true"))]);
+    let env = startable(&[("CHANNEL_LISTING_RECHECK_ENABLED", Some("true"))]);
     assert_eq!(read(&env).err().expect("a refusal"), [recheck]);
 
     let groups = everything()["WORKER_NATIVE_PROJECTION_GROUPS"].replace("policy-pricing", "");
@@ -70,7 +81,7 @@ fn its_jobs_are_named_before_the_line_that_starts_them() {
 #[test]
 fn it_begins_anew_later_each_time_that_it_did_not_last() {
     let after = |restarts: &str, seconds| {
-        let program = read(&with(&[(RESTARTS, Some(restarts))])).expect("a program");
+        let program = read(&startable(&[(RESTARTS, Some(restarts))])).expect("a program");
         let (restarts, pause) = program.pause(Duration::from_secs(seconds));
         (restarts, pause.as_secs())
     };
