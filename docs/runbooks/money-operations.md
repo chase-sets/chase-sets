@@ -25,28 +25,34 @@ This runbook covers checkout, wallet, Stripe payments, Connect payouts, transfer
 
 ## Servers that share a payout's key
 
-A repeated payout request carries on with the payout its key already names, also when another server took the key. That is safe only beside servers that lock the key's row when they store a payout and when they give a key back. **Deploy it to an environment only when every API pod there already runs a release with that lock.** A finished deploy workflow is not enough: read the pods.
+A repeated payout request carries on with the payout its key already names, also when another server took the key. That is safe only beside servers that lock the key's row when they store a payout and when they give a key back. The oldest release with that lock is `c17228db2f`, in TypeScript and in the native API, which runs in the same pod. **Deploy it to an environment only when every API pod there runs `c17228db2f` or a later release.** A finished deploy workflow is not enough: read the pods.
 
 Check that `kubectl config current-context` names the environment's cluster ([DOKS platform operations](./doks-platform-operations.md) shows how to select it). Then run this read-only check in Bash from a checkout of this repository:
 
 ```bash
 git fetch origin main
-FIRST_COMMIT="$(git log --diff-filter=A --format=%H origin/main -- \
-  bounded-contexts/settlement/features/payouts/api/payout-request-commit.ts | tail -n 1)"
+OLDEST_RELEASE=c17228db2f
 kubectl --namespace chase-sets-platform get pods \
   --selector 'app.kubernetes.io/instance=chase-sets-platform,app.kubernetes.io/component=platform-api' \
   --output json \
   | jq -r '.items[] | [.metadata.name,
       ([.spec.containers[].env[]? | select(.name == "CHASE_SETS_IMPLEMENTATION_SHA") | .value] | first // "unknown")] | @tsv' \
   | while IFS=$'\t' read -r pod commit; do
-      if git merge-base --is-ancestor "$FIRST_COMMIT" "$commit"; then answer=ready; else answer=WAIT; fi
+      if git merge-base --is-ancestor "$OLDEST_RELEASE" "$commit"; then answer=ready; else answer=WAIT; fi
       printf '%s\t%s\t%s\n' "$answer" "$pod" "$commit"
     done
 ```
 
-Go on only when `FIRST_COMMIT` is not empty, the list has at least one pod and every line says `ready`. A pod that is still shutting down counts. On any `WAIT`, an error or an empty list, do not deploy: finish or abort the rollout, then run the check again. Then check in `pg_stat_activity` of the Settlement database that no transaction is left from before the last older pod stopped.
+Go on only when the list has at least one pod and every line says `ready`. A pod that is still shutting down counts. On any `WAIT`, an error or an empty list, do not deploy: finish or abort the rollout, then run the check again. Then check in `pg_stat_activity` of the Settlement database that no transaction is left from before the last older pod stopped.
 
-The same holds afterwards. Do not roll the API back to a release without the lock while a server of this release runs: stop these first. A native API may serve payout requests only when it has the lock too.
+Once a release that carries on with a repeated request has run in an environment, do not roll the API back past `c17228db2f` there, also not by hand with Helm. `c17228db2f` itself and every later release are allowed. Before a rollback, take the commit of its target: for the production workflow's own rollback that is the `production` marker, and for a Helm revision it is `global.image.tag` in `helm get values chase-sets-platform --namespace chase-sets-platform --revision <revision> --all --output json`. Then check it:
+
+```bash
+TARGET_COMMIT="<commit of the rollback target>"
+if git merge-base --is-ancestor c17228db2f "$TARGET_COMMIT"; then echo allowed; else echo "NOT ALLOWED"; fi
+```
+
+On `NOT ALLOWED` or an error, choose a later target or deploy a fix forward. After the rollback run the pod check above again: every line must say `ready`.
 
 ## Wallet Funding
 
