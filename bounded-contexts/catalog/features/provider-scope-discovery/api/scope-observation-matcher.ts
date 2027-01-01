@@ -180,7 +180,13 @@ export async function matchScopeObservationsToScopeRecords(
           target: input.target,
           record,
           matchedBy: match.matchedBy,
-          reviewStatus: record.proposalStatus === null && !match.wasAmbiguous ? "auto-accepted" : "proposed",
+          reviewStatus:
+            record.proposalStatus === null &&
+            !match.wasAmbiguous &&
+            (match.matchedBy !== "exact-id-or-code" ||
+              isSafeIdentityMatch(observation, record, currentObservations, productDomain, matchesByName))
+              ? "auto-accepted"
+              : "proposed",
         });
         if (!candidate) {
           continue;
@@ -356,6 +362,56 @@ function matchObservation(
     ),
   );
   return byAlias.length > 0 ? resolveAmbiguity(observation, byAlias, "accepted-alias") : null;
+}
+
+/**
+ * A provider's own id names one set. A set code may not: providers give a reprint or a whole family of promos
+ * the same one, and a code can belong to another set of ours. So a code counts only when one set of the
+ * provider has it and that set's name has every word of ours.
+ */
+function isSafeIdentityMatch(
+  observation: ProviderScopeObservationRecord,
+  record: MatchableScopeRecord,
+  current: readonly ProviderScopeObservationRecord[],
+  productDomain: CatalogScopeProductDomain,
+  comparesNames: boolean,
+): boolean {
+  const own = normalizedIdentifierKeys(observation.externalId);
+  if (own.some((key) => key && record.identityKeys.includes(key))) return true;
+  const codes = new Set(observationSetCodes(observation).flatMap(normalizedIdentifierKeys));
+  const shared = current.some(
+    (other) =>
+      other.externalId !== observation.externalId &&
+      other.scopeKind === observation.scopeKind &&
+      other.languageCode === observation.languageCode &&
+      observationSetCodes(other)
+        .flatMap(normalizedIdentifierKeys)
+        .some((key) => codes.has(key)),
+  );
+  if (shared) return false;
+  if (!comparesNames) return true;
+  const theirs = new Set(setNameWords(observation.label, productDomain));
+  return record.matchNames.some((name) => {
+    const ours = setNameWords(name, productDomain);
+    return ours.length > 0 && ours.every((word) => theirs.has(word));
+  });
+}
+
+const GAME_NAME_WORDS: Readonly<Record<CatalogScopeProductDomain, string>> = {
+  pokemon: "pokemon",
+  magic: "magic the gathering",
+  yugioh: "yu gi oh",
+  "one-piece": "one piece",
+  lorcana: "disney lorcana",
+};
+
+/** The words that tell one set of a game from another: no game name, no "and", and no plural. */
+function setNameWords(name: string, productDomain: CatalogScopeProductDomain): readonly string[] {
+  return ` ${normalizeScopeMatchKey(name)} `
+    .replace(` ${GAME_NAME_WORDS[productDomain]} `, " ")
+    .split(" ")
+    .filter((word) => word && word !== "and")
+    .map((word) => (word.length > 3 && word.endsWith("s") ? word.slice(0, -1) : word));
 }
 
 function resolveAmbiguity(

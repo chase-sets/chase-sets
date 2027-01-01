@@ -57,6 +57,7 @@ function servicesStub(overrides: Partial<ProviderScopeMappingServices> = {}): Pr
     getMapping: vi.fn().mockResolvedValue(null),
     getUnmappedScopeInbox: vi.fn().mockResolvedValue(emptyInbox()),
     getScopeCoverageMatrix: vi.fn().mockResolvedValue(emptyMatrix("ref_expansion_paldean_fates")),
+    countItemsWithProductId: vi.fn().mockResolvedValue(0),
     projectors: [],
     ...overrides,
   };
@@ -67,6 +68,15 @@ function commandHandlerStub(reviewStatus: string) {
     state: { reviewStatus },
     version: 2,
     newEvents: [],
+    storedEvents: [],
+  });
+}
+
+function handled(reviewStatus: string, version: number, events: readonly string[]) {
+  return vi.fn().mockResolvedValue({
+    state: { reviewStatus },
+    version,
+    newEvents: events.map((name) => ({ type: `catalog.provider-scope-mapping.${name}` })),
     storedEvents: [],
   });
 }
@@ -313,16 +323,17 @@ describe("Provider Scope Mapping review route", () => {
     expect(commandHandler).toHaveBeenCalledTimes(1);
     expect(commandHandler).toHaveBeenCalledWith(
       expect.objectContaining({
-        command: expect.objectContaining({ type: "ProposeProviderScopeMapping", actor: "usr_reviewer" }),
+        command: expect.objectContaining({
+          type: "CorrectProviderScopeMapping",
+          accept: false,
+          actor: "usr_reviewer",
+        }),
       }),
     );
   });
 
   it("proposes and immediately accepts a manual mapping when autoAccept is set", async () => {
-    const commandHandler = vi
-      .fn()
-      .mockResolvedValueOnce({ state: { reviewStatus: "proposed" }, version: 1, newEvents: [], storedEvents: [] })
-      .mockResolvedValueOnce({ state: { reviewStatus: "accepted" }, version: 2, newEvents: [], storedEvents: [] });
+    const commandHandler = handled("accepted", 2, ["proposed", "accepted"]);
     const app = buildApp(servicesStub({ commandHandler }));
 
     const response = await app.request("/provider-scope-mappings/propose", {
@@ -338,12 +349,43 @@ describe("Provider Scope Mapping review route", () => {
     });
 
     expect(response.status).toBe(201);
-    const body = (await response.json()) as { reviewStatus: string };
-    expect(body.reviewStatus).toBe("accepted");
-    expect(commandHandler).toHaveBeenCalledTimes(2);
-    expect(commandHandler.mock.calls[1][0]).toEqual(
-      expect.objectContaining({ command: expect.objectContaining({ type: "AcceptProviderScopeMapping" }) }),
+    expect(await response.json()).toMatchObject({ reviewStatus: "accepted", changed: true, replaced: false });
+    expect(commandHandler).toHaveBeenCalledTimes(1);
+    expect(commandHandler.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        command: expect.objectContaining({ type: "CorrectProviderScopeMapping", accept: true }),
+      }),
     );
+  });
+
+  it("says that a mapping was replaced and how many Items keep a product id, or that nothing changed", async () => {
+    const countItemsWithProductId = vi.fn().mockResolvedValue(125);
+    const send = (commandHandler: ReturnType<typeof vi.fn>) =>
+      buildApp(servicesStub({ commandHandler, countItemsWithProductId })).request("/provider-scope-mappings/propose", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          scopeRecordId: "ref_set",
+          providerKey: "tcgplayer",
+          unitKey: "tcgplayer:one-piece:single-card:source-observation-import",
+          coordinates: { setName: "OP01: Romance Dawn" },
+          autoAccept: true,
+        }),
+      });
+    expect(await (await send(handled("accepted", 5, ["proposed", "accepted"]))).json()).toMatchObject({
+      changed: true,
+      replaced: true,
+      itemsWithProductId: 125,
+    });
+    expect(countItemsWithProductId).toHaveBeenCalledWith("ref_set", "tcgplayer");
+    countItemsWithProductId.mockClear();
+    expect(await (await send(handled("accepted", 5, []))).json()).toMatchObject({
+      reviewStatus: "accepted",
+      changed: false,
+      replaced: false,
+      itemsWithProductId: 0,
+    });
+    expect(countItemsWithProductId).not.toHaveBeenCalled();
   });
 
   it("rejects a manual proposal missing required fields", async () => {

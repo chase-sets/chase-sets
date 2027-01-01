@@ -46,13 +46,13 @@ use crate::{
 #[derive(Id, Clone, Copy)]
 pub struct ScopeProposeDialogId;
 
-/// The page: `cursor` is the completed jobs' page shown, `notice` the toast of the write before,
+/// The page: `at` is its address's query, `notice` the toast of the write before,
 /// `back` a refused write's message or Propose mapping's form, and `manage` whether the viewer
 /// may write (`catalog.manage`). The words are the request's (`req`).
 pub fn scope_page<'a>(
     req: &'a Req,
     screen: &'a ScopeScreen,
-    cursor: Option<&'a str>,
+    at: &'a ScopeAt,
     notice: Option<String>,
     back: ScopeBack,
     manage: bool,
@@ -79,6 +79,7 @@ pub fn scope_page<'a>(
                     id={id}
                     coverage={screen.coverage.as_ref()}
                     propose={propose.as_ref()}
+                    kept_ids={at.kept_ids()}
                     manage={manage}
                     via={Via::Scope}
                 />
@@ -91,7 +92,7 @@ pub fn scope_page<'a>(
                     manage={manage}
                 />
                 <WorkspacePart t={t} p={p} req={req} screen={screen} href={&workspace} />
-                <JobsPart t={t} p={p} id={id} jobs={screen.jobs.as_ref()} cursor={cursor} manage={manage} />
+                <JobsPart t={t} p={p} id={id} jobs={screen.jobs.as_ref()} cursor={at.jobs.as_deref()} manage={manage} />
                 if let Some(editions) = &screen.editions {
                     <EditionsPart t={t} action={&aliases} editions={editions} manage={manage} />
                 }
@@ -666,7 +667,8 @@ fn coverage_tone(state: &str) -> Tone {
 
 /// The coverage matrix (`CatalogScopeCoverageMatrixPanel`): its counts, its commands, and each
 /// provider's row. A coverage that could not be read is its banner, never an empty table. `via`
-/// is the page it is on, which its writes answer with.
+/// is the page it is on, which its writes answer with, and `kept_ids` how many items kept a product
+/// id when a mapping was just replaced.
 #[component(css = ScopePage)]
 pub fn CoveragePart<'a>(
     t: Cat,
@@ -674,9 +676,11 @@ pub fn CoveragePart<'a>(
     id: &'a str,
     coverage: Option<&'a Coverage>,
     propose: Option<&'a (ProposeInput, String)>,
+    kept_ids: Option<u32>,
     manage: bool,
     via: Via,
 ) -> impl Render {
+    let kept = kept_ids.map(|count| t.coverage_mapping_replaced_ids(count).to_string());
     let via = url::ViaQuery { via: (via == Via::Coverage).then_some(via) };
     let rows: &[CoverageRow] = coverage.map_or(&[], |c| c.providers.as_slice());
     let count = |state: &str| rows.iter().filter(|r| r.state == state).count();
@@ -709,6 +713,13 @@ pub fn CoveragePart<'a>(
                     <TonePill text={&settled_text} tone={if settled > 0 { Tone::Success } else { Tone::Neutral }} />
                 </span>
             </div>
+            if let Some(kept) = &kept {
+                <div class={Callout::WARNING} role="status" data-mapping-replaced="ids-kept">
+                    <p class={BannerTitle}>{t.coverage_mapping_replaced()}</p>
+                    <p>{kept}</p>
+                    <p>{t.coverage_mapping_replaced_next()}</p>
+                </div>
+            }
             if manage && coverage.is_some() {
                 <div class={Actions}>
                     if draft {

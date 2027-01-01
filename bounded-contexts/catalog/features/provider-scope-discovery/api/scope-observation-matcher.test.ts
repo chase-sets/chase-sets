@@ -145,6 +145,55 @@ describe("matching observations against accepted canonical proposals", () => {
   });
 });
 
+describe("which matches accept themselves", () => {
+  const statusOf = async (
+    records: readonly Readonly<[name: string, code: string]>[],
+    observations: readonly ProviderScopeObservationRecord[],
+  ) => {
+    const candidates = await matchScopeObservationsToScopeRecords(
+      matcherDb({
+        canonical: records.map(([name, code]) => canonicalSet(`ref_${code}`, name, code)),
+        proposals: [],
+      }),
+      { target, observations, scanId: "scan-2" },
+    );
+    return candidates.map(({ candidate }) => [candidate.coordinates.setName, candidate.reviewStatus]);
+  };
+
+  it("only proposes a code several provider sets share, also when only one of them changed", async () => {
+    const original = observation("Light of Destruction", "LODT");
+    const reprint = observation("Light of Destruction (2020 Date Reprint)", "LODT");
+    expect(await statusOf([["Light of Destruction", "LODT"]], [original, reprint])).toEqual([
+      ["Light of Destruction", "proposed"],
+      ["Light of Destruction (2020 Date Reprint)", "proposed"],
+    ]);
+    expect(await statusOf([["Light of Destruction", "LODT"]], [original, { ...reprint, changed: false }])).toEqual([
+      ["Light of Destruction", "proposed"],
+    ]);
+  });
+
+  it("only proposes a set whose name lacks a word of ours", async () => {
+    expect(await statusOf([["Team Rocket Returns", "TR"]], [observation("Team Rocket", "TR")])).toEqual([
+      ["Team Rocket", "proposed"],
+    ]);
+  });
+
+  it.each([
+    ["Lost Sanctuary Structure Deck", "Structure Deck: Lost Sanctuary"],
+    ["2018 Mega-Tin Mega Pack", "2018 Mega-Tins Mega Pack"],
+    ["Starter Deck: Yu-Gi-Oh! 5D's 2009", "5D's Starter Deck 2009"],
+    ["Ruby and Sapphire", "EX Ruby & Sapphire"],
+  ])("accepts %s as the provider's %s", async (ours, theirs) => {
+    expect(await statusOf([[ours, "ABC"]], [observation(theirs, "ABC")])).toEqual([[theirs, "auto-accepted"]]);
+  });
+
+  it("accepts the same name when the codes differ", async () => {
+    expect(await statusOf([["Legendary Hero Decks", "LEHD"]], [observation("Legendary Hero Decks", "LDK4")])).toEqual([
+      ["Legendary Hero Decks", "auto-accepted"],
+    ]);
+  });
+});
+
 describe("matching observations by language edition", () => {
   const englishExpansions = listProviderScopeDiscoveryTargets(
     catalogProviderIntegrationProfileVersions,
