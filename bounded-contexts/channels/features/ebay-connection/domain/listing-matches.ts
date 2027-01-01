@@ -69,7 +69,6 @@ export type Assignment = Link & { managed: boolean };
 export type MatchScope = Readonly<{
   connectionId: string;
   bindingId: string;
-  generation: number;
   setupGeneration: number;
   writable: boolean;
 }>;
@@ -175,6 +174,8 @@ export function matchEbayListings(
   previous: Scan | null,
   command: Command,
   census: LegacyCensus,
+  // Listings of a move that just ended which may have moved. They are not offered again on this list.
+  open: readonly string[] = [],
 ) {
   // Selling changes some of these on its own and the rest only explain the others, so they never
   // undo what the seller reviewed or dismissed.
@@ -463,13 +464,13 @@ export function matchEbayListings(
         match = "unmatched";
       } else unidentified = true;
     }
-    const blocker: LegacyBlocker | null = listing.items.some(
-      (entry) => entry.certificate && certificates.get(entry.certificate)! > 1,
-    )
-      ? "duplicate"
-      : listedTwice(index)
-        ? "listed-twice"
-        : (legacyBlocker(listing) ?? (!identity.length ? "unmatched" : !candidates.length ? "stock" : null));
+    const blocker: LegacyBlocker | null = open.includes(listing.listingId)
+      ? "move-open"
+      : listing.items.some((entry) => entry.certificate && certificates.get(entry.certificate)! > 1)
+        ? "duplicate"
+        : listedTwice(index)
+          ? "listed-twice"
+          : (legacyBlocker(listing) ?? (!identity.length ? "unmatched" : !candidates.length ? "stock" : null));
     const adoptKey = scope.writable && !blocker ? digest([snapshot, "adopt", listing.listingId]) : null;
     if (adoptKey && moves.delete(adoptKey)) adopt.push(listing.listingId);
     const single = listing.items.length === 1 ? listing.items[0]! : null;

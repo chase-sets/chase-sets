@@ -900,8 +900,9 @@ it.skipIf(!config)(
           number: string,
           finish: keyof typeof printedIn,
           revision: string,
-          rarity = "Common",
+          rarity: string | null = "Common",
           name = "Empoleon",
+          languageCode?: string,
         ) => {
           const [variant, variants] = printedIn[finish];
           const products = [id, id + "-" + finish].map((key) => ({
@@ -909,6 +910,7 @@ it.skipIf(!config)(
             externalKey: "product:" + key,
           }));
           return pokemon(id, number, {
+            ...(languageCode && { languageCode }),
             ...{ variant: { ...variant, parallelSet: false, isPrimaryImage: true }, variants },
             card: { ...tcgdexCard.card, localId: number, rarity, name },
             mergeIdentity: { ...tcgdexCard.mergeIdentity, cardNumber: number, variant: variant.key },
@@ -1954,6 +1956,26 @@ it.skipIf(!config)(
         });
         await both("z-stopped", unfinished);
         await rarities("z", ["stopped"]);
+
+        // The rarity its own record states since needs no English print, in the same finish or another.
+        await scene("art_rated");
+        const rated = { rated: "standard", "rated and foil": "foil", "foil and then rated": "foil" } as const;
+        // What TCGdex says later: of the last card the finish first, and its rarity after that.
+        const withoutOne = { learned: "foil and then rated", stated: null } as const;
+        for (const [at, label] of Object.keys(rated).entries())
+          await matched(label, [
+            await inFinish("obs_rated_" + at, `42${at}`, "standard", "first", null, "Empoleon", "ja"),
+          ]);
+        await submit();
+        await drained(picturing, otherControl);
+        for (const [revision, unrated] of Object.entries(withoutOne)) {
+          for (const [at, [label, finish]] of Object.entries(rated).entries()) {
+            const rarity = label === unrated ? null : "ACE SPEC Rare";
+            await inFinish("obs_rated_" + at, `42${at}`, finish, revision, rarity, "Empoleon", "ja");
+          }
+          await pictured("z-" + revision, await submit());
+          await rarities("z-" + revision, Object.keys(rated));
+        }
         console.info("z: rarities of English prints");
       },
     );
@@ -2346,4 +2368,16 @@ const RECEIPTS: readonly string[] = [
   "z-stopped=ran 1 1 1 0 | processed 1",
   "z-stopped-says=stopped: promoted create",
   "z-stopped=Special illustration rare of sv08.5-151",
+  "z-learned=ran 3 3 3 0 | processed 3",
+  "z-learned-says=foil and then rated: promoted create; rated and foil: promoted create; rated: promoted create",
+  "z-learned-kept=0 asked, 0 kept",
+  "z-learned-rated=ACE SPEC Rare",
+  "z-learned-rated and foil=ACE SPEC Rare",
+  "z-learned-foil and then rated=none",
+  "z-stated=ran 3 3 1 0 | processed 3",
+  "z-stated-says=foil and then rated: promoted create; rated and foil: skipped-not-eligible Catalog Merge Candidate application is already complete.; rated: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "z-stated-kept=0 asked, 0 kept",
+  "z-stated-rated=ACE SPEC Rare",
+  "z-stated-rated and foil=ACE SPEC Rare",
+  "z-stated-foil and then rated=ACE SPEC Rare",
 ];

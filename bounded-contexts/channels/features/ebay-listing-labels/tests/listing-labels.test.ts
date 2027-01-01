@@ -10,7 +10,7 @@ import {
   singleListings,
 } from "../domain/listing-labels";
 
-const scope = { connectionId: "conn", bindingId: "seller", generation: 1, setupGeneration: 2, writable: true };
+const scope = { connectionId: "conn", bindingId: "seller", setupGeneration: 2, writable: true };
 const item: EbayLegacyItem = {
   variation: null,
   product: "567",

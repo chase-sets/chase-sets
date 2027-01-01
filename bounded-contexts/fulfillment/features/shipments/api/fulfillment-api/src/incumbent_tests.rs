@@ -358,13 +358,13 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    purchaseUspsLabel: async (params, context) => {",
             "\n    },\n",
-            0xda43_a278_d263_620b,
+            0x413f_6f63_ea40_ee63,
         ),
         (
             RUNTIME,
             "    voidLabel: async (params, context) => {",
             "\n    },\n",
-            0xafd0_9668_6368_9a18,
+            0x7f23_1c96_043d_5030,
         ),
         (
             LABEL_WORK,
