@@ -13,6 +13,51 @@ pub struct Owned {
     pub rule: &'static Rule,
 }
 
+/// Why the TypeScript API answers a request.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Why {
+    /// Its path could be read in two ways.
+    UnclearPath,
+    /// No context of this build has a rule for it.
+    NoRule,
+    /// Its context is not enabled.
+    NotEnabled,
+    /// The configuration names the route, or all writes of its context.
+    Excepted,
+    /// Another setting, or the lack of one, leaves the route there.
+    Setting,
+    /// The context answers the route, but not what this request asks of it.
+    Asked,
+    /// The handler left it there.
+    Handler,
+    /// It needs more memory than one request may have here.
+    NoRoom,
+}
+
+impl Why {
+    /// As metrics and the log name it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::UnclearPath => "unclear-path",
+            Self::NoRule => "no-rule",
+            Self::NotEnabled => "not-enabled",
+            Self::Excepted => "excepted",
+            Self::Setting => "setting",
+            Self::Asked => "asked",
+            Self::Handler => "handler",
+            Self::NoRoom => "no-room",
+        }
+    }
+}
+
+/// A request that is left to the TypeScript API.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Left {
+    /// The route as this build lists it. None where it lists none, and never the path that was asked for.
+    pub route: Option<&'static str>,
+    pub why: Why,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub enum OwnershipRefused {
     UnknownContext(String),
@@ -38,6 +83,8 @@ impl fmt::Display for OwnershipRefused {
 #[derive(Debug, Default)]
 pub struct Ownership {
     contexts: Vec<&'static Context>,
+    /// The contexts of this build that are not enabled.
+    others: Vec<&'static Context>,
     routes: Vec<Route>,
     relayed: Vec<&'static Relayed>,
     /// What the answers of this host may hold.
@@ -48,7 +95,8 @@ pub struct Ownership {
 #[derive(Debug)]
 struct Route {
     owned: Owned,
-    handed_back: bool,
+    /// Why it was handed back.
+    handed_back: Option<Why>,
 }
 
 /// After the name of a context: all of its writes, those it gains later too.
@@ -83,9 +131,15 @@ impl Ownership {
             owned.contexts.push(context);
             owned.routes.extend(mount.rules.iter().map(|rule| Route {
                 owned: Owned { mount, rule },
-                handed_back: false,
+                handed_back: None,
             }));
         }
+        let is_enabled = |context: &&&'static Context| {
+            let mut enabled = owned.contexts.iter();
+            enabled.any(|one| one.mount.name == context.mount.name)
+        };
+        let others = known.iter().filter(|context| !is_enabled(context));
+        owned.others = others.copied().collect();
         // One context relays the routes of another, but only until that one answers them itself.
         for mount in owned.contexts.iter().map(|context| context.mount) {
             let answered = |one: &&Relayed| {
@@ -106,12 +160,12 @@ impl Ownership {
             let (method, path) = route.split_once(' ').ok_or_else(unknown)?;
             let named = |route: &&mut Route| {
                 let rule = route.owned.rule;
-                !route.handed_back
+                route.handed_back.is_none()
                     && rule.method.as_str() == method
                     && rule.path == path.trim_start()
             };
             let route = owned.routes.iter_mut().find(named).ok_or_else(unknown)?;
-            route.handed_back = true;
+            route.handed_back = Some(Why::Excepted);
         }
         let mut named = Vec::new();
         for name in listed(except).filter_map(|entry| entry.strip_suffix(WRITES)) {
@@ -124,7 +178,9 @@ impl Ownership {
             named.push(name);
             for route in &mut owned.routes {
                 let Owned { mount, rule } = route.owned;
-                route.handed_back |= mount.name == name && rule.method != Method::GET;
+                if mount.name == name && rule.method != Method::GET {
+                    route.handed_back = Some(Why::Excepted);
+                }
             }
         }
         Ok(owned)
@@ -135,10 +191,12 @@ impl Ownership {
     pub fn hand_back(&mut self, method: &Method, path: &str) -> bool {
         let named = |route: &&mut Route| {
             let rule = route.owned.rule;
-            !route.handed_back && rule.method == *method && rule.path == path
+            route.handed_back.is_none() && rule.method == *method && rule.path == path
         };
         let route = self.routes.iter_mut().find(named);
-        route.map(|route| route.handed_back = true).is_some()
+        route
+            .map(|route| route.handed_back = Some(Why::Setting))
+            .is_some()
     }
 
     /// Answers here what a context relays only for want of a setting.
@@ -156,7 +214,7 @@ impl Ownership {
     pub fn makes_changes(&self, context: &str) -> bool {
         self.routes.iter().any(|route| {
             let Owned { mount, rule } = route.owned;
-            !route.handed_back && mount.name == context && rule.method != Method::GET
+            route.handed_back.is_none() && mount.name == context && rule.method != Method::GET
         })
     }
 
@@ -178,14 +236,15 @@ impl Ownership {
                 one.asked.is_none() && one.method == rule.method && one.path == rule.path
             })
         };
-        let kept = self.routes.iter().filter(|route| !route.handed_back);
+        let kept = self
+            .routes
+            .iter()
+            .filter(|route| route.handed_back.is_none());
         kept.map(|route| route.owned.rule)
             .filter(move |rule| !left(rule))
     }
 
-    /// The route of a request this process answers. `HEAD` is a `GET` whose body is dropped, as in
-    /// the TypeScript API. A path the two could read differently has none: the TypeScript API
-    /// decides what it means.
+    /// The route of a request this process answers.
     pub fn route(
         &self,
         method: &Method,
@@ -193,42 +252,92 @@ impl Ownership {
         query: Option<&str>,
         headers: &HeaderMap,
     ) -> Option<Owned> {
-        let segments = path.strip_prefix('/')?;
-        if !segments.split('/').all(is_plain) {
-            return None;
+        self.decide(method, path, query, headers).ok()
+    }
+
+    /// The route of a request this process answers, or why it does not. `HEAD` is a `GET` whose body is
+    /// dropped, as in the TypeScript API. A path the two could read differently has no route: the
+    /// TypeScript API decides what it means.
+    pub fn decide(
+        &self,
+        method: &Method,
+        path: &str,
+        query: Option<&str>,
+        headers: &HeaderMap,
+    ) -> Result<Owned, Left> {
+        let segments = path.strip_prefix('/').map(|rest| rest.split('/'));
+        if !segments.is_some_and(|mut segments| segments.all(is_plain)) {
+            return Err(Left {
+                route: None,
+                why: Why::UnclearPath,
+            });
         }
         // What a context relays of `HEAD` alone it answers when it is a `GET`.
         let is_head_relayed = |one: &&Relayed| {
             one.method == *method && *method == Method::HEAD && matches(one.path, path)
         };
-        if self.relayed.iter().any(is_head_relayed) {
-            return None;
+        if let Some(one) = self.relayed.iter().find(is_head_relayed) {
+            return Err(Left {
+                route: Some(one.path),
+                why: Why::Asked,
+            });
         }
         let method = if method == Method::HEAD {
             &Method::GET
         } else {
             method
         };
-        if self.relayed.iter().any(|one| {
+        let relayed = self.relayed.iter().filter(|one| {
             one.method == *method
                 && matches(one.path, path)
                 && one
                     .asked
                     .is_none_or(|asked| asked.by(query, headers, self.sizes))
-        }) {
-            return None;
+        });
+        let mut is_asked = false;
+        for one in relayed {
+            if one.asked.is_none() {
+                return Err(self.elsewhere(method, path));
+            }
+            is_asked = true;
         }
         let serves = |route: &&Route| {
             let rule = route.owned.rule;
             rule.method == *method && matches(rule.path, path)
         };
         // A fixed segment is more specific than a parameter at the same place.
-        let route = self
-            .routes
-            .iter()
-            .filter(serves)
-            .min_by_key(|route| parameters(route.owned.rule.path))?;
-        (!route.handed_back).then_some(route.owned)
+        let route = self.routes.iter().filter(serves);
+        let route = route.min_by_key(|route| parameters(route.owned.rule.path));
+        let Some(Route { owned, handed_back }) = route else {
+            return Err(self.elsewhere(method, path));
+        };
+        match handed_back.or(is_asked.then_some(Why::Asked)) {
+            None => Ok(*owned),
+            Some(why) => Err(Left {
+                route: Some(owned.rule.path),
+                why,
+            }),
+        }
+    }
+
+    /// A request no enabled context answers: whether another one of this build would. What a context lists as
+    /// relayed is known without having a rule.
+    fn elsewhere(&self, method: &Method, path: &str) -> Left {
+        let others = self.others.iter().map(|context| context.mount);
+        let rules = others.flat_map(|mount| mount.rules);
+        let rules = rules.map(|rule| (&rule.method, rule.path, Why::NotEnabled));
+        let all = self.others.iter().chain(&self.contexts);
+        let listed = all.flat_map(|context| context.mount.relayed);
+        let listed = listed.filter(|one| one.asked.is_none());
+        let listed = listed.map(|one| (&one.method, one.path, Why::NoRule));
+        let known = rules
+            .chain(listed)
+            .filter(|(of, template, _)| *of == method && matches(template, path))
+            .min_by_key(|(_, template, _)| parameters(template));
+        Left {
+            route: known.map(|(_, template, _)| template),
+            why: known.map_or(Why::NoRule, |(_, _, why)| why),
+        }
     }
 }
 
@@ -556,6 +665,77 @@ mod tests {
                 "{given} {headers:?}"
             );
         }
+    }
+
+    #[test]
+    fn what_is_left_says_which_route_it_is_and_why() {
+        let except = "GET /api/lists/recent, lists:writes";
+        let mut ownership = Ownership::new(&[&LISTS, &OTHER], "lists", except).unwrap();
+        assert!(ownership.hand_back(&Method::GET, "/api/lists"));
+        let (one, lines) = ("/api/lists/{listId}", "/api/lists/{listId}/lines");
+        for (method, asked, route, why) in [
+            (Method::GET, "/api/lists/", None, Why::UnclearPath),
+            (Method::GET, "api/lists", None, Why::UnclearPath),
+            (Method::GET, "/api/orders/ord_1", None, Why::NoRule),
+            (Method::PUT, "/api/lists/svl_1", None, Why::NoRule),
+            (
+                Method::POST,
+                "/api/other",
+                Some("/api/other"),
+                Why::NotEnabled,
+            ),
+            (Method::GET, "/api/lists", Some("/api/lists"), Why::Setting),
+            (Method::HEAD, "/api/lists", Some("/api/lists"), Why::Setting),
+            (
+                Method::GET,
+                "/api/lists/svl_1?live=1",
+                Some(one),
+                Why::Asked,
+            ),
+            // What another context of this build would answer, and what none would.
+            (
+                Method::GET,
+                "/api/lists/forecast",
+                Some("/api/lists/forecast"),
+                Why::NotEnabled,
+            ),
+            (
+                Method::DELETE,
+                "/api/lists/recent/lines/7",
+                Some("/api/lists/recent/lines/{lineId}"),
+                Why::NoRule,
+            ),
+            // Configuration comes before what the request asks: this one has no `x-key`.
+            (
+                Method::POST,
+                "/api/lists/svl_1/lines",
+                Some(lines),
+                Why::Excepted,
+            ),
+            (
+                Method::GET,
+                "/api/lists/recent",
+                Some("/api/lists/recent"),
+                Why::Excepted,
+            ),
+        ] {
+            let (path, query) = asked
+                .split_once('?')
+                .map_or((asked, None), |(path, query)| (path, Some(query)));
+            let left = ownership.decide(&method, path, query, &HeaderMap::new());
+            assert_eq!(left.unwrap_err(), Left { route, why }, "{method} {asked}");
+        }
+        // Nothing is enabled, so everything this build has is known to be left.
+        let relay = Ownership::new(&[&LISTS, &OTHER], "", "").unwrap();
+        let left = relay.decide(&Method::GET, "/api/lists/svl_1", None, &HeaderMap::new());
+        let why = Why::NotEnabled;
+        assert_eq!(
+            left.unwrap_err(),
+            Left {
+                route: Some(one),
+                why
+            }
+        );
     }
 
     /// An entry that no rule would answer for says nothing, so it is a mistake.
