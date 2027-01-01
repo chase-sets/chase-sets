@@ -133,7 +133,7 @@ pub static CONTEXT: Context = Context {
     },
     reads: &[CATALOG],
     settings: &SETTINGS,
-    answers: |hosted| Arc::new(Routes(asking(hosted))),
+    answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
 /// Each is none where the TypeScript API answers.
