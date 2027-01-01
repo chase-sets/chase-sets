@@ -75,6 +75,8 @@ SET processor_setup_reference = EXCLUDED.processor_setup_reference,
 const PAGE: &str = "/account/payment-methods";
 pub const BAD_RETURN: &str = "Payment method setup return URL is invalid.";
 pub const NO_SETUP: &str = "Setup reference is required.";
+/// What is said when the provider could not say what came of a setup. Its own words are never told.
+pub const NOT_CONFIRMED: &str = "The payment provider couldn't confirm the card setup. Nothing was charged. Try again in a moment, or start the card setup again.";
 
 /// What the setup of a method is made with.
 pub struct Desk<'a> {
@@ -271,6 +273,13 @@ impl Desk<'_> {
         Ok(match self.finished(&changer, name).await {
             Ok(method) => Answer::ok(json!({ "instrument": method })),
             Err(Stop::Unconfirmed(why)) => return Err(Failed(why)),
+            Err(Stop::Provider(error)) => {
+                tracing::error!(
+                    ?error,
+                    "A card setup could not be confirmed at the provider."
+                );
+                Stop::Refused(NOT_CONFIRMED).answer()
+            }
             Err(stop) => stop.answer(),
         })
     }

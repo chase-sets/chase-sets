@@ -1,12 +1,28 @@
 import { AUTH_GUEST_CHECKOUT_COOKIE_NAME, parseCookieHeader } from "@chase-sets/auth-context";
 import { serializeCookie } from "@chase-sets/http/cookies";
 import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
-import { AUTH_ACCOUNT_SELECTION_COOKIE_NAME, AUTH_SESSION_COOKIE_NAME } from "../request-support/cookies";
+import {
+  AUTH_ACCOUNT_SELECTION_COOKIE_NAME,
+  AUTH_REGISTRATION_CONSENT_COOKIE_NAME,
+  AUTH_SESSION_COOKIE_NAME,
+} from "../request-support/cookies";
 
 const DOCUMENT_REDIRECT_HEADER = "X-Remix-Reload-Document";
 
 export function readCookie(request: Request, name: string) {
   return parseCookieHeader(request.headers.get("cookie")).get(name) ?? null;
+}
+
+/** The answer to the terms the registration page kept for this way of signing up; none when there is no readable one. */
+export function readRegistrationConsentCookie(request: Request, provider: string, state: string): unknown {
+  const kept = readCookie(request, AUTH_REGISTRATION_CONSENT_COOKIE_NAME);
+  if (!kept) return null;
+  try {
+    const answer = JSON.parse(kept) as Readonly<{ for?: unknown; attempt?: unknown; submission?: unknown }> | null;
+    return state && answer?.for === provider && answer.attempt === state ? (answer.submission ?? null) : null;
+  } catch {
+    return null;
+  }
 }
 
 export function createRedirectResponse(location: string, headers?: HeadersInit) {
@@ -67,6 +83,15 @@ export function appendAccountSelectionCookie(
 
 export function clearAccountSelectionCookie(headers: Headers, request?: Request) {
   appendCookie(headers, AUTH_ACCOUNT_SELECTION_COOKIE_NAME, "", {
+    request,
+    maxAgeSeconds: 0,
+  });
+}
+
+/** The answer was used or refused; the registration page asks again when it is needed. */
+export function clearRegistrationConsentCookie(headers: Headers, request: Request) {
+  if (readCookie(request, AUTH_REGISTRATION_CONSENT_COOKIE_NAME) === null) return;
+  appendCookie(headers, AUTH_REGISTRATION_CONSENT_COOKIE_NAME, "", {
     request,
     maxAgeSeconds: 0,
   });

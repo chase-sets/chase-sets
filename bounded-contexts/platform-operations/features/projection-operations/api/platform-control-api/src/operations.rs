@@ -1,7 +1,12 @@
 //! The work an operator starts, and what became of it: the projection operations of
 //! `control-plane.ts`. A worker does the work, or hands a natively hosted group to its host.
 
-use chase_sets_event_store::{DbError, Param, Row, Session, Type, column, now};
+use chase_sets_api_mounts::{
+    Failed,
+    job_events::{self, Found, Job},
+    rows::Bind,
+};
+use chase_sets_event_store::{DbError, Param, Pool, Row, Session, Type, column, now};
 use chase_sets_projection_runner::{js, postgres::row::node_row};
 use serde_json::{Map, Value, json};
 
@@ -38,6 +43,15 @@ const TELL: &str = "INSERT INTO platform_projection_operation_events \
     (operation_id, sequence, event_name, snapshot, created_at) VALUES ($1, $2, 'status', $3::jsonb, now())";
 
 const NOTIFY: &str = "SELECT pg_notify('platform_projection_operation_events', $1)";
+
+/// What became of an operation after an event, and whether it has ended: `listProjectionOperationEvents`.
+const EVENTS: &str = "SELECT CASE WHEN operation.state IN ('succeeded', 'failed', 'cancelled') THEN 'completed' \
+        ELSE operation.state END AS job_status, event.sequence, event.event_name, event.snapshot \
+    FROM (SELECT $1::text AS operation_id) AS asked \
+    LEFT JOIN platform_projection_operations AS operation ON operation.operation_id = asked.operation_id \
+    LEFT JOIN LATERAL (SELECT sequence, event_name, snapshot FROM platform_projection_operation_events \
+        WHERE operation_id = asked.operation_id AND sequence > $2 ORDER BY sequence LIMIT 100) AS event ON true \
+    ORDER BY event.sequence";
 
 const COUNTS: &str = "SELECT COUNT(*) FILTER (WHERE state = 'queued') AS queued_count, \
       COUNT(*) FILTER (WHERE state = 'running') AS running_count, \
@@ -156,6 +170,40 @@ pub async fn find(db: &mut Session, id: &str) -> Result<Option<Value>, DbError> 
         format!("SELECT {COLUMNS} FROM platform_projection_operations WHERE operation_id = $1");
     let rows = db.query(&sql, &[(&id, Type::TEXT)]).await?;
     rows.first().map(told).transpose()
+}
+
+/// An operation whose events somebody follows.
+pub struct Followed {
+    db: Pool,
+    id: String,
+}
+
+impl Followed {
+    /// None where there is no such operation.
+    pub async fn of(db: &Pool, id: &str) -> Result<Option<Self>, DbError> {
+        let found = find(&mut db.session().await?, id).await?;
+        Ok(found.map(|_| Self {
+            db: db.clone(),
+            id: id.to_owned(),
+        }))
+    }
+}
+
+impl Job for Followed {
+    async fn after(&self, sequence: i64) -> Result<Found, Failed> {
+        let of = [Bind::Text(&self.id), Bind::Whole(sequence)];
+        job_events::events(&self.db, EVENTS, &of).await
+    }
+
+    async fn now(&self) -> Result<Option<Value>, Failed> {
+        Ok(find(&mut self.db.session().await?, &self.id).await?)
+    }
+
+    fn is_last(data: &Value) -> bool {
+        ["succeeded", "failed", "cancelled"]
+            .iter()
+            .any(|state| data["state"] == *state)
+    }
 }
 
 /// Leaves work to the workers. The same work, asked for while it waits or is done, is not done twice:

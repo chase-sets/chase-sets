@@ -66,7 +66,12 @@ struct Stand {
     printings: Printings,
     /// How many more reads of a new item's supply find Marketplace behind it.
     supply_behind: Arc<Mutex<usize>>,
+    /// The policies a new account agrees to (`terms_asked`).
+    terms: Arc<Mutex<Vec<Asked>>>,
 }
+
+/// A policy a new account agrees to: its key, version and href.
+type Asked = (&'static str, &'static str, &'static str);
 
 /// What Discovery answers a page that asks which printings its items are.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -1032,6 +1037,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         let status = if session.starts_with("prover") { "needs-confirmation" } else { "active" };
         return Json(json!({ "status": status })).into_response();
     }
+    if let Some(answer) = terms_asked(&stand, &method, uri.path(), &body) {
+        return answer;
+    }
     if let Some(answer) = auth(&method, uri.path(), &body) {
         return answer;
     }
@@ -1694,6 +1702,18 @@ fn checkout_session(id: &str) -> Value {
             session["fulfillment_preview_snapshot"] = Value::Null;
         }
         "chk_paid" => session["payment_id"] = json!("pay_1"),
+        // Ordered from a cart of two, one of which could no longer be had.
+        "chk_left_out" => {
+            session["payment_id"] = json!("pay_1");
+            session["order_ids"] = json!(["ord_1"]);
+            session["source_type"] = json!("cart");
+            let mut left = session["lines"][0].clone();
+            left["cartLineId"] = json!("cln_left");
+            left["itemTitle"] = json!("Blastoise");
+            session["lines"][0]["cartLineId"] = json!("cln_lugia");
+            session["lines"].as_array_mut().unwrap().push(left);
+            session["cart_line_ids_left_out"] = json!(["cln_left"]);
+        }
         "chk_paydown" => session["payment_id"] = json!("pay_down"),
         "chk_paymismatch" => session["payment_id"] = json!("pay_mismatch"),
         "chk_payunknown" => session["payment_id"] = json!("pay_unknown"),
@@ -2374,6 +2394,7 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
     }
     match id {
         "pay_1" => {}
+        "pay_left_out" => payment["source_reference_id"] = json!("chk_left_out"),
         "pay_cs" => payment["processor_client_secret"] = json!("cs_test_1_secret"),
         // Confirmed with the card the buyer entered on the checkout page: no secret to draw fields with.
         "pay_deferred" => {
@@ -3991,8 +4012,8 @@ fn notification_center(session: &str, method: &Method, path: &str, headers: &Hea
 /// (state `st_cart`, `/account/cart`; state `st_away`, a path the pilot does not serve), code
 /// `member` asks which account, and any other state goes back to the sign-in with `invalid_state`.
 fn social_login(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
-    let step = uri.path().strip_prefix("/api/auth/social/google/")?;
-    if *method != Method::GET {
+    let (provider, step) = uri.path().strip_prefix("/api/auth/social/")?.split_once('/')?;
+    if *method != Method::GET || !matches!(provider, "google" | "facebook") {
         return None;
     }
     let query = uri.query().unwrap_or_default();
@@ -4012,7 +4033,7 @@ fn social_login(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Respo
     };
     Some(match step {
         "start" => {
-            let back = format!("http://{host}/api/auth/social/google/callback");
+            let back = format!("http://{host}/api/auth/social/{provider}/callback");
             let back = percent_encoding::utf8_percent_encode(&back, percent_encoding::NON_ALPHANUMERIC).to_string();
             found(&format!("https://provider.test/authorize?state=st_cart&redirect_uri={back}"), &[])
         }
@@ -4224,6 +4245,50 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
         "/api/auth/sign-out" | "/api/auth/guest-checkout/exit" => Json(json!({ "ok": true })).into_response(),
         _ => return None,
     })
+}
+
+/// Auth while Identity asks for policies (`Stand::terms`): the resolution, and every route that makes
+/// an account, which wants that resolution back, agreed to. An answer to other policies is out of
+/// date. Everybody here is a new person, the invited one too.
+fn terms_asked(stand: &Stand, method: &Method, path: &str, body: &str) -> Option<Response> {
+    let asked = stand.terms.lock().unwrap().clone();
+    if asked.is_empty() {
+        return None;
+    }
+    let resolution = resolution(&asked);
+    if *method == Method::GET && path == "/api/auth/registration-consent" {
+        return Some(Json(resolution).into_response());
+    }
+    if path == "/api/auth/invitations/inspect" {
+        let pending = json!({
+            "status": "pending", "invitationId": "ivt_1", "email": "invitee@example.test", "accountName": "Chase Sets Shop",
+            "invitedByName": "Ann Owner", "roleLabel": "Viewer", "registers": true,
+        });
+        return Some(Json(pending).into_response());
+    }
+    let makes = ["register", "passkeys/register", "phone-code/consume", "magic-link/consume", "invitations/accept"];
+    if !makes.contains(&path.strip_prefix("/api/auth/")?) {
+        return None;
+    }
+    let sent: Value = serde_json::from_str(body).unwrap_or_default();
+    let consent = &sent["registrationConsent"];
+    let other_link = sent.get("registrationConsentTokenId").is_some_and(|id| id != "ml_1" || sent["token"] != "good");
+    Some(if other_link || consent["affirmed"] != json!(true) {
+        refusal(StatusCode::BAD_REQUEST, "registration_consent_affirmation_required", "Agree first.")
+    } else if consent["resolution"] != resolution {
+        refusal(StatusCode::BAD_REQUEST, "registration_consent_expired", "The terms changed.")
+    } else {
+        let started = json!({
+            "type": "session-started", "sessionToken": "tok_agreed", "session": { "expires_at": "2099-01-01T00:00:00.000Z" },
+        });
+        Json(if path.ends_with("passkeys/register") { json!({ "authResult": started }) } else { started }).into_response()
+    })
+}
+
+fn resolution(asked: &[(&str, &str, &str)]) -> Value {
+    let requirements: Vec<Value> =
+        asked.iter().map(|(key, version, href)| json!({ "policyKey": key, "version": version, "href": href })).collect();
+    json!({ "bundleKey": "registration", "requirements": requirements, "resolvedAt": "2026-12-31T00:00:00.000Z", "signature": "s" })
 }
 
 /// The platform's internal capability the stand-in expects, and the pilot is configured with.
@@ -17752,6 +17817,19 @@ fn multipart_fields(headers: &HeaderMap, body: &str) -> Option<Vec<(String, Opti
     )
 }
 
+/// What the previewed listing's own units pay, beside today's fee of 4.50: less than today's for
+/// `lst_active`, more for `lst_draft`, and both for `lst_all`. The others are not told, as an earlier
+/// API does not.
+fn previewed_units(listing: &Value) -> Value {
+    let pays = |count: u64, fee: &str, net: &str| json!({ "unit_count": count, "marketplace_sales_fee_unit_amount": fee, "seller_net_unit_amount": net });
+    match listing.as_str().unwrap_or_default() {
+        "lst_active" => json!([pays(2, "1.20", "10.80")]),
+        "lst_draft" => json!([pays(1, "6.00", "39.00")]),
+        "lst_all" => json!([pays(1, "6.00", "39.00"), pays(3, "4.50", "40.50")]),
+        _ => json!([]),
+    }
+}
+
 /// Create listing's reads and its multipart create, as the stand-in answers them. The seller has
 /// two inventory items in its first page and `inv_late` and `inv_missing` past it; `inv_missing`
 /// is ahead in Marketplace's read, so Inventory does not know it. Only `lister` has its Listing
@@ -17791,11 +17869,20 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
         ("POST", TERMS_PREVIEW) if sent["priceAmount"] == "1.00" => {
             Some(refusal(StatusCode::BAD_REQUEST, "command-rejected", "Listing price is below the marketplace minimum."))
         }
+        // Today's fee is above this price, and the listing's own is not.
+        ("POST", TERMS_PREVIEW) if sent["priceAmount"] == "0.10" => Some(
+            Json(json!({
+                "basis_amount": "0.10",
+                "listing_units": [{ "unit_count": 1, "marketplace_sales_fee_unit_amount": "0.00", "seller_net_unit_amount": "0.10" }],
+            }))
+            .into_response(),
+        ),
         ("POST", TERMS_PREVIEW) => Some(
             Json(json!({
                 "account_type": "individual", "basis_amount": sent["priceAmount"], "marketplace_sales_fee_unit_amount": "4.50",
                 "seller_net_unit_amount": "40.50", "shipping_allowance_percentage_bps": 500, "schedule_id": "fs_1",
                 "fee_quote_fingerprint": "fq_preview",
+                "listing_units": previewed_units(&sent["listingId"]),
             }))
             .into_response(),
         ),
@@ -19493,6 +19580,15 @@ fn seller_listings(method: &Method, path: &str, headers: &HeaderMap, body: &str)
             };
             Json(json!({ "items": items })).into_response()
         }
+        ("POST", "quantity-cap") if sent["quantityCap"] == 77 => (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": { "code": "fee-quote-stale", "message": "Fee quote is stale.", "currentQuote": {
+                "account_type": "individual", "fee_quote_fingerprint": "fq_current", "basis_amount": "399.99",
+                "marketplace_sales_fee_unit_amount": "12.00", "seller_net_unit_amount": "387.99",
+                "shipping_allowance_percentage_bps": 250, "schedule_id": "fs_1",
+            } } })),
+        )
+            .into_response(),
         ("POST", "price") if sent["priceAmount"] == "1.00" => (
             StatusCode::CONFLICT,
             Json(json!({ "error": { "code": "fee-quote-stale", "message": "Fee quote is stale.", "currentQuote": {
@@ -20399,16 +20495,63 @@ async fn preview_fees_is_a_get_of_the_page_and_the_price_form_sends_its_quote() 
         pilot.send(get("/account/listings/lst_active?preview=1&priceAmount=12.00&priceCurrencyCode=USD", Some("lister"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("At $12.00 you get $"), "{page}");
+    // What saving gives: the listing's own fee. Today's is higher, which changes nothing for it.
+    assert!(page.contains("At $12.00 you get $10.80 for each one sold, after a $1.20 sales fee"), "{page}");
+    assert!(!page.contains("keep the sales fee") && !page.contains("$4.50"), "{page}");
     assert!(control(&html, "priceAmount").contains(r#" value="12.00""#), "{html}");
     assert!(html.contains(r#"name="feeQuoteFingerprint" value="fq_preview""#), "{html}");
     let sent: Vec<Call> = pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path == TERMS_PREVIEW).cloned().collect();
-    assert_eq!(serde_json::from_str::<Value>(&sent[0].body).unwrap()["priceAmount"], "12.00");
+    assert_eq!(
+        serde_json::from_str::<Value>(&sent[0].body).unwrap(),
+        json!({ "priceAmount": "12.00", "listingId": "lst_active" })
+    );
     // A preview the API refuses says why.
     let (status, _, html) =
         pilot.send(get("/account/listings/lst_active?preview=1&priceAmount=1.00&priceCurrencyCode=USD", Some("lister"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(text(&html).contains("Listing price is below the marketplace minimum."), "{html}");
+}
+
+#[tokio::test]
+async fn a_price_check_says_what_each_unit_keeps_and_when_todays_fee_is_lower() {
+    let pilot = Pilot::new().await;
+    let keeps = "Units you&#39;ve already listed keep the sales fee they were listed with. \
+                 Today&#39;s sales fee at this price is $4.50, for new listings and units you add.";
+    let (_, _, html) =
+        pilot.send(get("/account/listings/lst_draft?preview=1&priceAmount=45.00&priceCurrencyCode=USD", Some("lister"))).await;
+    let page = text(&html);
+    assert!(page.contains("At $45.00 you get $39.00 for each one sold, after a $6.00 sales fee"), "{page}");
+    assert!(page.contains(keeps), "{page}");
+    // Units listed at different times can pay differently.
+    let (_, _, html) =
+        pilot.send(get("/account/listings/lst_all?preview=1&priceAmount=45.00&priceCurrencyCode=USD", Some("lister"))).await;
+    let page = text(&html);
+    assert!(page.contains("At $45.00, before shipping and order protection, you get:"), "{page}");
+    assert!(page.contains("$39.00 for 1 unit, after a $6.00 sales fee"), "{page}");
+    assert!(page.contains("$40.50 each for 3 units, after a $4.50 sales fee"), "{page}");
+    assert!(page.contains(keeps) && !page.contains("At $45.00 you get"), "{page}");
+    // A price under today's fee is still one the listing can have.
+    let (status, _, html) =
+        pilot.send(get("/account/listings/lst_all?preview=1&priceAmount=0.10&priceCurrencyCode=USD", Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("At $0.10 you get $0.10 for each one sold, after a $0.00 sales fee"), "{page}");
+    assert!(!page.contains("keep the sales fee"), "{page}");
+}
+
+#[tokio::test]
+async fn a_quantity_refused_for_a_new_fee_says_what_the_added_units_pay_and_nothing_about_the_price() {
+    let pilot = Pilot::new().await;
+    let body = format!("intent=update-quantity-cap&quantityCap=77&attempt={}", new_attempt());
+    let (status, _, html) = pilot.send(post("/account/listings/lst_active", "lister", &body, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let page = text(&html);
+    assert!(
+        page.contains("Units you add now: at $399.99 you get $387.99 for each one sold, after a $12.00 sales fee, before shipping and order protection."),
+        "{page}"
+    );
+    assert!(!page.contains("At $399.99 you get"), "{page}");
+    assert!(html.contains(r#"name="feeQuoteFingerprint" value="fq_current""#), "{html}");
 }
 
 #[tokio::test]
@@ -26709,6 +26852,28 @@ async fn checkout_received_shows_the_started_payment_and_continues_to_marketplac
 }
 
 #[tokio::test]
+async fn every_page_after_pay_now_names_what_stayed_in_the_cart() {
+    let pilot = Pilot::new().await;
+    for path in [
+        "/checkout/buy/session/chk_left_out",
+        "/checkout/buy/session/chk_left_out/confirmation",
+        "/account/payments/pay_left_out",
+    ] {
+        let (status, _, html) = pilot.send(get(path, Some("payer"))).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {html}");
+        let said = html.split("data-checkout-left-out").nth(1).unwrap_or_else(|| panic!("{path}: {html}"));
+        let said = said.split("</section>").next().unwrap();
+        assert!(said.contains("Not everything was ordered"), "{path}: {said}");
+        assert!(said.contains("Blastoise") && !said.contains("Lugia"), "{path}: {said}");
+        assert_eq!(hrefs(said, "Go to your cart"), ["/account/cart"], "{path}: {said}");
+    }
+    for path in ["/checkout/buy/session/chk_paid", "/account/payments/pay_1"] {
+        let (_, _, html) = pilot.send(get(path, Some("payer"))).await;
+        assert!(!html.contains("data-checkout-left-out"), "everything was ordered: {path}");
+    }
+}
+
+#[tokio::test]
 async fn checkout_received_without_a_payment_is_the_checkout_and_recovers_as_the_checkout_does() {
     let pilot = Pilot::new().await;
     let (status, headers, _) = pilot.send(get("/checkout/buy/session/chk_1/confirmation", Some("payer"))).await;
@@ -28356,6 +28521,255 @@ async fn a_magic_link_registration_sends_the_link_and_a_phone_code_registration_
     assert_eq!(sent["displayName"], "New Seller");
 }
 
+const TERMS_V3: Asked = ("terms-of-service", "v3", "/terms");
+const PRIVACY_V2: Asked = ("privacy-policy", "v2", "/legal/privacy-notice");
+
+/// The fields a form sends back for `asked`, agreed to or not.
+fn terms_fields(asked: &[(&str, &str, &str)], agreed: bool) -> String {
+    let raw =
+        percent_encoding::utf8_percent_encode(&resolution(asked).to_string(), percent_encoding::NON_ALPHANUMERIC).to_string();
+    format!("terms={raw}{}", if agreed { "&agree=on" } else { "" })
+}
+
+/// Each way to register and what its form sends besides the terms.
+fn registrations() -> [(&'static str, String); 3] {
+    let credential = "challengeId=cmd_1&challenge=Y2hhbGxlbmdl&externalCredentialId=cred_1&webauthnResponse=created";
+    let person = "displayName=New+Seller&email=new%40example.test";
+    [
+        ("/api/auth/register", format!("intent=password&{person}&password=long-enough-7")),
+        ("/api/auth/passkeys/register", format!("intent=passkey-register&{person}&{credential}")),
+        ("/api/auth/phone-code/consume", "intent=phone-code-consume&tokenId=pc_1&phone=%2B15550100&code=123456".to_owned()),
+    ]
+}
+
+#[tokio::test]
+async fn the_registration_page_shows_exactly_the_policies_the_server_asks_for() {
+    let pilot = Pilot::new().await;
+    let shown = async |asked: &[Asked], method: &str| {
+        *pilot.stand.terms.lock().unwrap() = asked.to_vec();
+        let (status, headers, html) = pilot.send(get(&format!("/register?registrationMethod={method}"), None)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        (headers, html)
+    };
+    for method in ["passkey", "phone-code", "magic-link", "password"] {
+        // Nothing to agree to: no checkbox, and Google and Facebook are links.
+        let (_, html) = shown(&[], method).await;
+        assert!(!html.contains(r#"type="checkbox""#) && html.contains("/api/auth/social/google/start"), "{method}: {html}");
+
+        for (asked, says, hrefs) in [
+            (&[TERMS_V3][..], "I agree to the Terms of Service.", &["/terms"][..]),
+            (
+                &[TERMS_V3, PRIVACY_V2][..],
+                "I agree to the Terms of Service and Privacy Policy.",
+                &["/terms", "/legal/privacy-notice"][..],
+            ),
+            (
+                &[PRIVACY_V2, TERMS_V3][..],
+                "I agree to the Privacy Policy and Terms of Service.",
+                &["/legal/privacy-notice", "/terms"][..],
+            ),
+        ] {
+            let (headers, html) = shown(asked, method).await;
+            assert!(text(&html).contains(says), "{method}: {}", text(&html));
+            assert_eq!(html.matches(r#"type="checkbox""#).count(), 1, "{method}: {html}");
+            assert!(html.contains(r#"name="agree" value="on" required"#), "{method}: not agreed to yet: {html}");
+            let at: Vec<usize> =
+                hrefs.iter().map(|href| html.find(&format!(r#"href="{}""#, crate::views::on_public(href))).unwrap()).collect();
+            assert!(at.is_sorted(), "the server's order: {at:?}");
+            let raw = resolution(asked).to_string().replace('"', "&quot;");
+            assert!(
+                html.contains(&raw) || html.contains(&raw.replace("&quot;", "&#34;")),
+                "{method}: the server's answer: {html}"
+            );
+            // Google and Facebook go by the form, so the same checkbox answers for them, and browsers let them.
+            assert!(!html.contains("/api/auth/social/google/start"), "{method}: {html}");
+            assert!(html.contains(r#"name="provider" value="google" formnovalidate"#), "{method}: {html}");
+            let csp = headers["content-security-policy"].to_str().unwrap();
+            let forms = csp.split(';').find(|part| part.trim().starts_with("form-action ")).unwrap();
+            assert!(forms.ends_with(" https://accounts.google.com https://*.facebook.com"), "{csp}");
+        }
+
+        // One the page cannot name: it says so, and has no form that makes an account.
+        let (_, html) = shown(&[TERMS_V3, ("a-new-policy", "v1", "/new")], method).await;
+        assert!(text(&html).contains("show the terms right now"), "{method}: {}", text(&html));
+        assert!(html.contains(r#"href="/sign-in"#), "an existing account can still sign in: {method}");
+        assert!(!html.contains(r#"name="intent""#) && !html.contains("social/google"), "{method}: {html}");
+    }
+}
+
+#[tokio::test]
+async fn an_account_is_made_only_with_the_answer_to_what_the_page_showed() {
+    let pilot = Pilot::new().await;
+    *pilot.stand.terms.lock().unwrap() = vec![TERMS_V3];
+    for (path, form) in registrations() {
+        // Not agreed: nothing is sent, and the page asks again with what was typed.
+        let body = format!("{form}&{}", terms_fields(&[TERMS_V3], false));
+        let (status, _, html) = pilot.send(sign_in_post("/register", None, &body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {html}");
+        assert!(text(&html).contains("read the terms below and agree to them"), "{path}: {}", text(&html));
+        assert!(html.contains(r#"name="agree" value="on" required"#), "{path}: {html}");
+        assert!(auth_calls(&pilot, path).is_empty(), "{path}");
+
+        // Agreed to a version that has been replaced: refused, and the page shows the new one, not agreed to.
+        let body = format!("{form}&{}", terms_fields(&[("terms-of-service", "v2", "/terms")], true));
+        let (status, _, html) = pilot.send(sign_in_post("/register", None, &body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {html}");
+        assert!(html.contains(r#"name="agree" value="on" required"#) && !html.contains("checked"), "{path}: {html}");
+        assert!(!html.contains(r#"type="hidden" name="agree""#), "{path}: {html}");
+
+        // A page from before the terms were drawn is refused by the server, and shows them.
+        let (status, _, html) = pilot.send(sign_in_post("/register", None, &form)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {html}");
+        assert!(html.contains(r#"name="agree" value="on" required"#), "{path}: {html}");
+
+        let body = format!("{form}&{}", terms_fields(&[TERMS_V3], true));
+        let (status, headers, html) = pilot.send(sign_in_post("/register", None, &body)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{path}: {html}");
+        assert!(cookies_set(&headers)["chase_sets_session"].contains("tok_agreed"), "{path}");
+        let sent: Value = serde_json::from_str(&auth_calls(&pilot, path).pop().unwrap().body).unwrap();
+        assert_eq!(sent["registrationConsent"], json!({ "resolution": resolution(&[TERMS_V3]), "affirmed": true }), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn an_agreement_goes_with_the_phones_code_to_the_step_that_makes_the_account() {
+    let pilot = Pilot::new().await;
+    *pilot.stand.terms.lock().unwrap() = vec![TERMS_V3];
+    let ask = "intent=phone-code-request&displayName=New+Seller&phone=%2B15550100";
+    let (status, _, html) =
+        pilot.send(sign_in_post("/register", None, &format!("{ask}&{}", terms_fields(&[TERMS_V3], true)))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"type="hidden" name="agree" value="on""#) && !html.contains(r#"type="checkbox""#), "{html}");
+
+    // The terms changed between the two pages: they are asked for with the code.
+    *pilot.stand.terms.lock().unwrap() = vec![TERMS_V3, PRIVACY_V2];
+    let (_, _, html) = pilot.send(sign_in_post("/register", None, &format!("{ask}&{}", terms_fields(&[TERMS_V3], true)))).await;
+    assert!(html.contains(r#"type="checkbox" name="agree" value="on" required"#), "{html}");
+    assert!(!html.contains(r#"type="hidden" name="agree""#), "{html}");
+}
+
+#[tokio::test]
+async fn google_and_facebook_take_the_agreement_along_in_a_cookie() {
+    let pilot = Pilot::new().await;
+    *pilot.stand.terms.lock().unwrap() = vec![TERMS_V3];
+    let form = |provider: &str, agreed| {
+        format!("intent=password&displayName=&email=&password=&provider={provider}&{}", terms_fields(&[TERMS_V3], agreed))
+    };
+    let (status, headers, html) =
+        pilot.send(sign_in_post("/register?returnTo=%2Faccount%2Fcart", None, &form("google", false))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(headers.get(header::SET_COOKIE).is_none() && text(&html).contains("agree to them"), "{html}");
+
+    for provider in ["google", "facebook"] {
+        let (status, headers, _) =
+            pilot.send(sign_in_post("/register?returnTo=%2Faccount%2Fcart", None, &form(provider, true))).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let to = reqwest::Url::parse(headers[header::LOCATION].to_str().unwrap()).unwrap();
+        let state = to.query_pairs().find(|(k, _)| k == "state").unwrap().1;
+        let cookie = &cookies_set(&headers)["chase_sets_registration_consent"];
+        assert!(cookie.contains("HttpOnly") && cookie.contains("Max-Age=1800") && cookie.contains("SameSite=Lax"), "{cookie}");
+        let value = cookie.split_once('=').unwrap().1.split(';').next().unwrap();
+        let kept: Value = serde_json::from_str(&percent_encoding::percent_decode_str(value).decode_utf8().unwrap()).unwrap();
+        let submission = json!({ "resolution": resolution(&[TERMS_V3]), "affirmed": true });
+        assert_eq!(kept, json!({ "for": provider, "attempt": state, "submission": submission }));
+    }
+    assert!(auth_calls(&pilot, "/api/auth/register").is_empty(), "the button makes no account itself");
+
+    // Back from the provider after a refusal, the page asks.
+    let (_, _, html) = pilot.send(get("/register?socialLoginError=registration_consent_unavailable", None)).await;
+    assert!(text(&html).contains("read the terms below and agree to them"), "{}", text(&html));
+}
+
+#[tokio::test]
+async fn an_emailed_link_that_makes_an_account_brings_the_agreement_or_asks_for_it() {
+    let pilot = Pilot::new().await;
+    *pilot.stand.terms.lock().unwrap() = vec![TERMS_V3];
+    let at = "/sign-in/magic?token=good&returnTo=%2Fsearch";
+    let body = format!("intent=magic-link-register&email=new%40example.test&{}", terms_fields(&[TERMS_V3], true));
+    let (status, headers, html) = pilot.send(sign_in_post("/register", None, &body)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let kept = cookies_set(&headers)["chase_sets_registration_consent"].split(';').next().unwrap().to_owned();
+    let value = kept.split_once('=').unwrap().1;
+    let saved: Value = serde_json::from_str(&percent_encoding::percent_decode_str(value).decode_utf8().unwrap()).unwrap();
+    assert_eq!(saved["attempt"], "ml_1");
+    let (status, _, html) = pilot.send(with_cookie("/sign-in/magic?token=other", &kept)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("name=\"agree\""), "{html}");
+    let (status, headers, _) = pilot.send(with_cookie(at, &kept)).await;
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, "/search"));
+    assert!(cookies_set(&headers)["chase_sets_registration_consent"].contains("Max-Age=0"), "{headers:?}");
+
+    // In another browser, or by a link asked for on the sign-in page, the link's page asks.
+    let (status, headers, html) = pilot.send(get(at, None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(headers.get(header::SET_COOKIE).is_none());
+    assert!(text(&html).contains("I agree to the Terms of Service."), "{}", text(&html));
+    assert!(html.contains(r#"method="post" action="/sign-in/magic?token=good&amp;returnTo=%2Fsearch""#), "{html}");
+    let used = auth_calls(&pilot, "/api/auth/magic-link/consume").len();
+    let (status, _, html) = pilot.send(sign_in_post(at, None, &terms_fields(&[TERMS_V3], false))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert_eq!(auth_calls(&pilot, "/api/auth/magic-link/consume").len(), used, "not agreed to: the link is not used");
+    let (status, headers, _) = pilot.send(sign_in_post(at, None, &terms_fields(&[TERMS_V3], true))).await;
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, "/search"));
+}
+
+#[tokio::test]
+async fn an_emailed_link_explains_when_its_terms_changed_after_it_opened() {
+    let pilot = Pilot::new().await;
+    *pilot.stand.terms.lock().unwrap() = vec![TERMS_V3];
+    let old = terms_fields(&[("terms-of-service", "v2", "/terms")], true);
+    let (status, _, html) = pilot.send(sign_in_post("/sign-in/magic?token=good", None, &old)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(html.contains("autofocus") && text(&html).contains("read the terms below and agree to them"), "{html}");
+}
+
+#[tokio::test]
+async fn a_new_persons_code_on_the_sign_in_page_asks_for_the_terms() {
+    let pilot = Pilot::new().await;
+    *pilot.stand.terms.lock().unwrap() = vec![TERMS_V3];
+    let code = "intent=phone-code-consume&tokenId=pc_1&phone=%2B15550100&code=123456";
+    let (status, _, html) = pilot.send(sign_in_post("/sign-in", None, code)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains("I agree to the Terms of Service."), "{}", text(&html));
+    assert!(html.contains(r#"name="tokenId" value="pc_1""#), "the same code works: {html}");
+    let sent = auth_calls(&pilot, "/api/auth/phone-code/consume").len();
+    let (status, _, _) =
+        pilot.send(sign_in_post("/sign-in", None, &format!("{code}&{}", terms_fields(&[TERMS_V3], false)))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(auth_calls(&pilot, "/api/auth/phone-code/consume").len(), sent);
+    let (status, _, _) = pilot.send(sign_in_post("/sign-in", None, &format!("{code}&{}", terms_fields(&[TERMS_V3], true)))).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn an_invited_new_person_agrees_to_the_terms_before_joining() {
+    let pilot = Pilot::new().await;
+    // Somebody with an account is asked nothing.
+    let (_, _, html) = pilot.send(get("/invite/ivt_1?token=good", None)).await;
+    assert!(!html.contains(r#"type="checkbox""#), "{html}");
+
+    *pilot.stand.terms.lock().unwrap() = vec![TERMS_V3];
+    let at = "/invite/ivt_1?token=good";
+    for method in ["passkey", "password"] {
+        let (_, _, html) = pilot.send(get(&format!("{at}&credentialMethod={method}"), None)).await;
+        assert!(text(&html).contains("I agree to the Terms of Service."), "{method}: {}", text(&html));
+    }
+    let accept = format!("attempt={INVITE_ATTEMPT}&password=right");
+    let (status, _, html) = pilot.send(sign_in_post(at, None, &format!("{accept}&{}", terms_fields(&[TERMS_V3], false)))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("read the terms below and agree to them"), "{}", text(&html));
+    assert!(auth_calls(&pilot, "/api/auth/invitations/accept").is_empty());
+
+    let old = terms_fields(&[("terms-of-service", "v2", "/terms")], true);
+    let (status, _, html) = pilot.send(sign_in_post(at, None, &format!("{accept}&{old}"))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("read the terms below") && !html.contains("checked"), "{html}");
+
+    let (status, headers, _) = pilot.send(sign_in_post(at, None, &format!("{accept}&{}", terms_fields(&[TERMS_V3], true)))).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(cookies_set(&headers)["chase_sets_session"].contains("tok_agreed"));
+}
+
 const INVITE_ATTEMPT: &str = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b";
 
 #[tokio::test]
@@ -29600,6 +30014,10 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
         ("POST", "/api/settlement/payouts") if sent["amount"] == "13.00" => {
             refusal(StatusCode::BAD_REQUEST, "validation_failed", "Recent sales are held until delivery and risk checks clear.")
         }
+        // Settlement cannot say whether the payout was stored.
+        ("POST", "/api/settlement/payouts") if sent["amount"] == "14.00" => {
+            refusal(StatusCode::SERVICE_UNAVAILABLE, "payout_request_unconfirmed", "We couldn't confirm your payout request.")
+        }
         ("POST", "/api/settlement/payouts") => {
             committed(StatusCode::CREATED, "settlement", "42", json!({ "id": "pyo_new", "version": 1, "status": "requested" }))
         }
@@ -30745,6 +31163,20 @@ async fn a_payout_is_previewed_then_confirmed_with_its_attempt() {
     let (status, _, _) = pilot.send(post(MONEY, "banker", "intent=confirm-payout&amount=5.00&attempt=nope", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "no attempt, nothing sent");
     assert_eq!(money_writes(&pilot).iter().filter(|(p, ..)| p == "/api/settlement/payouts").count(), 2);
+
+    // One that may have been made is no refusal. The page offers no new form with a new attempt, and the
+    // 5xx makes the browser keep the attempt of the form it has (`SubmitKey`), so sending it again is the
+    // same request to Settlement.
+    let unconfirmed = format!("intent=confirm-payout&amount=14.00&attempt={ATTEMPT}");
+    for sent in 3..=4 {
+        let (status, _, html) = pilot.send(post(MONEY, "banker", &unconfirmed, false)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
+        assert!(text(&html).contains("Check your payouts before you ask for another, or contact support."), "{html}");
+        assert!(!html.contains(r#"name="attempt""#) && !html.contains("That didn’t work"), "{html}");
+        let writes: Vec<_> = money_writes(&pilot).into_iter().filter(|(p, ..)| p == "/api/settlement/payouts").collect();
+        assert_eq!(writes.len(), sent);
+        assert_eq!(writes.last().unwrap().2.as_deref(), Some(ATTEMPT));
+    }
 }
 
 #[tokio::test]
@@ -39632,7 +40064,7 @@ async fn ebay_photos_show_what_each_card_has_and_what_it_still_needs() {
         "3 cards need photos",
         "Its draft has one photo.",
         "This listing isn’t active on eBay any more",
-        "This card has no draft listing.",
+        "This card has no draft listing yet. If none shows up in your listings, create the listing from the card’s inventory page. Then bring the photos again.",
         "Get the photos of all 3 cards",
         "2 cards are ready to look over",
         "Front and back saved",

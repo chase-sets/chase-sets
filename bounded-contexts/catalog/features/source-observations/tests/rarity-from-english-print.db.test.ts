@@ -120,7 +120,7 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
     return latest! as T;
   }
 
-  async function importSet(language: "ja" | "en", again = false) {
+  async function importSet(language: "ja" | "en", generatesCandidates = language === "ja") {
     const { jobId } = await services.sourceObservations.enqueueIntegrationJob({
       action: "import",
       scope: { provider: "tcgdex", language, setId: sets[language].id },
@@ -131,8 +131,9 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
       () =>
         services.sourceObservations.processNextIntegrationJob({ claimOwnerId: "rarity-importer", claimTtlMs: 30_000 }),
     );
-    // A sync of the scope makes the candidates itself, and keeps the ones already promoted.
-    if (language === "en" || again) return;
+    await project();
+    if (!generatesCandidates) return;
+    // A sync of the scope does this itself, and keeps the candidates already promoted.
     await services.sourceObservations.generateCatalogMergeCandidates({ scope: { language: "ja" }, context });
     await project();
   }
@@ -197,7 +198,7 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
 
     // As an import reads the card once its rarity is listed.
     sets.ja.cards = [{ ...plainCards[0]!, rarity: "Ultra Rare" }, plainCards[1]!];
-    await importSet("ja", true);
+    await importSet("ja", false);
     const before = await readCompleteStream(store, { streamId: known });
     expect(await promoteAll()).toMatchObject({ promoted: 1, skippedNotEligible: 1, failed: 0 });
     expect((await readCompleteStream(store, { streamId: known })).slice(before.length)).toMatchObject([
@@ -218,7 +219,7 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
       await expect(publish(known)).rejects.toMatchObject({ missingFieldIds: ["fld_seed_rarity"] });
 
       sets.ja.cards = sets.ja.cards.map((card, index) => (index === 0 ? { ...card, rarity: "Character Rare" } : card));
-      await importSet("ja", true);
+      await importSet("ja", false);
       expect(await promoteAll()).toMatchObject({ promoted: 1, skippedNotEligible: 1, failed: 0 });
       await expect(publish(known)).resolves.toMatchObject({ state: { status: "active" } });
       expect(await promoteAll()).toMatchObject({ promoted: 0, skippedNotEligible: 2, failed: 0 });
@@ -279,6 +280,41 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
     expect(await promoteAll()).toMatchObject({ promoted: 0, skippedNotEligible: 2, failed: 0 });
     expect(await storedOf(streamId)).toEqual(after);
   }, 60_000);
+
+  it.each([
+    { said: "nobody else", alone: false },
+    { said: "a record promoted on its own", alone: true },
+  ])(
+    "replaces a rarity it filled in with the card's own unless it was said last by: $said",
+    async ({ alone }) => {
+      await importSet("en");
+      await importSet("ja");
+      expect(await promoteAll()).toMatchObject({ promoted: 2, failed: 0 });
+      const streamId = await itemOf("307");
+      const rarities = async () => (await storedOf(streamId)).flatMap(({ shown }) => shown ?? []);
+      expect(await rarities()).toEqual([rarity.shown]);
+      const importCard = async (own: string) => {
+        sets.ja.cards = [{ ...plainCards[0]!, rarity: own } as (typeof plainCards)[number], plainCards[1]!];
+        await importSet("ja", false);
+      };
+
+      await importCard(rarity.shown);
+      if (alone) {
+        const { rows } = await pool.query<{ observation_id: string }>(
+          "SELECT observation_id FROM catalog_source_observations WHERE external_key LIKE '%SV8a-307%'",
+        );
+        expect(rows).toHaveLength(1);
+        await services.sourceObservations.promoteObservation({ observationId: rows[0]!.observation_id, context });
+        await project();
+        expect(await rarities()).toEqual([rarity.shown, rarity.shown]);
+      }
+      const before = await rarities();
+      await importCard("Synthetic own rarity");
+      await promoteAll();
+      expect(await rarities()).toEqual(alone ? before : [...before, "Synthetic own rarity"]);
+    },
+    60_000,
+  );
 
   it("fills them on their first promotion when the English set is there already", async () => {
     await importSet("en");
