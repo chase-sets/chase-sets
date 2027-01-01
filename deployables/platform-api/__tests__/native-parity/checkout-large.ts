@@ -14,6 +14,7 @@ import {
   required,
   says,
   usual,
+  working,
 } from "./checkout-confirms";
 import { begin, judge, type Begun } from "./checkout-entry";
 import { fill } from "./checkout-entry-fixtures";
@@ -25,13 +26,19 @@ import { makes, ready } from "./payments-start";
 import { stripeOf } from "./settlement-stripe";
 import { ago, day, hour } from "./times";
 
+const created = "payments.payment.created";
+
 type Row = Readonly<Record<string, unknown>>;
 type Pools = ReturnType<typeof composeTypeScriptApi>["pools"];
 
 /** The most cards an order takes. */
 const most = 250;
 /** From how many sellers they are bought, each time others. */
-const crowds = [1, 25, most] as const;
+const crowds = [1, 25, most, most] as const;
+/** The last of them, which are bought where there is no room for so many. */
+const handed = crowds.length - 1;
+/** Room for the largest confirmation, in MiB. As it is set in an environment a write may hold 32 in all. */
+const roomy = { PLATFORM_API_NATIVE_ANSWERS_MIB: "256" };
 
 /** As long as the names of real cards are. */
 const names = {
@@ -46,8 +53,8 @@ const selectedOptions = ["condition", "finish", "language"].map((name) => ({
 const seller = (n: number) => id("acc", 10_000 + n);
 const shelf = (n: number) => id("loc", 10_000 + n);
 
-/** The number of a card that is bought from one of so many sellers. */
-const numberOf = (sellers: number, n: number) => 10_000 + crowds.indexOf(sellers as 1) * 1_000 + n;
+/** The number of a card that one of these crowds sells. */
+const numberOf = (crowd: number, n: number) => 10_000 + crowd * 1_000 + n;
 const known = (at: number) => ({
   catalog_catalog_item_id: id("cat", at),
   product_id: `${id("cat", at)}::near-mint`,
@@ -131,8 +138,8 @@ async function seedCards(urls: ContextUrls) {
         ship_from_code: "AUS",
       });
     }
-    for (const sellers of crowds)
-      for (let n = 0; n < most; n += 1) await seedCard(api.pools, numberOf(sellers, n), n % sellers);
+    for (const [crowd, sellers] of crowds.entries())
+      for (let n = 0; n < most; n += 1) await seedCard(api.pools, numberOf(crowd, n), n % sellers);
     await api.sync("inventory");
   } finally {
     await api.close();
@@ -176,14 +183,13 @@ const inCart = (at: number) =>
     quantity: 1,
   });
 
-/** A cart of all of them is started, told its fee, ordered and paid. */
-export const from = (sellers: (typeof crowds)[number]) => async (bench: Bench) => {
+/** A checkout of a cart of all that one of these crowds sells. */
+async function opens(bench: Bench, name: string, crowd: number) {
   const { compare, databases } = bench;
-  const name = `${most} cards of ${sellers}`;
   await ready(bench);
   says(bench);
   await level(bench);
-  const all = Array.from({ length: most }, (_, n) => numberOf(sellers, n));
+  const all = Array.from({ length: most }, (_, n) => numberOf(crowd, n));
   for (const side of sides) {
     const db = databases.on(side, "checkout");
     const { rows } = await db.query<{ version: number }>(
@@ -205,9 +211,19 @@ export const from = (sellers: (typeof crowds)[number]) => async (bench: Bench) =
   compare.note(name, rows[0]!.bytes > 256 * 1024 ? null : `begins with only ${rows[0]!.bytes} bytes`);
   await bench.sync();
   await level(bench);
-
-  const orders = await kindsOf(bench, "ordering", "ordering.order.created");
   stripeOf(bench).answers([], makes());
+  return opened;
+}
+
+const ordered = (bench: Bench) => kindsOf(bench, "ordering", "ordering.order.created");
+
+/** It is told its fee, ordered and paid by the native host itself, which has the room. */
+export const from = (crowd: number) => async (bench: Bench) => {
+  const sellers = crowds[crowd]!;
+  const name = `${most} cards of ${sellers}`;
+  await bench.restart(roomy);
+  const opened = await opens(bench, name, crowd);
+  const orders = await ordered(bench);
   const early = await refused(
     bench,
     `${name}, at another fee`,
@@ -219,10 +235,26 @@ export const from = (sellers: (typeof crowds)[number]) => async (bench: Bench) =
   const began = Date.now();
   await paid(bench, name, opened, "stranger", right);
   console.info(`${name}: paid at both hosts, and again, in ${Date.now() - began} ms`);
-  expected(
-    bench,
-    `the orders of ${name}`,
-    (await kindsOf(bench, "ordering", "ordering.order.created")) - orders,
-    sellers,
-  );
+  expected(bench, `the orders of ${name}`, (await ordered(bench)) - orders, sellers);
 };
+
+/** With the usual room it stores nothing of it and leaves each request whole to the TypeScript API, which pays once. */
+export async function handsOver(bench: Bench) {
+  const { compare } = bench;
+  const name = `${most} cards there is no room for`;
+  const relay = { relayed: true };
+  await bench.restart();
+  const opened = await opens(bench, name, handed);
+  const before = { orders: await ordered(bench), payments: await kindsOf(bench, "payments", created) };
+  const early = await working(bench, () =>
+    compare.same(`${name}, at another fee`, 409, confirm(bench, opened, usual, "stranger"), relay),
+  );
+  const right = { ...usual, marketplaceCheckoutFeeQuoteFingerprint: feeOf(early) };
+  const ask = confirm(bench, opened, right, "stranger");
+  await working(bench, () => compare.same(name, 200, ask, relay));
+  for (const door of ["front", "back"] as const)
+    await compare.same(`${name}, again, ${door}`, 200, ask, { ...relay, door });
+  expected(bench, `the orders of ${name}`, (await ordered(bench)) - before.orders, crowds[handed]!);
+  const payments = (await kindsOf(bench, "payments", created)) - before.payments;
+  expected(bench, `the payments of ${name}`, payments, 1);
+}

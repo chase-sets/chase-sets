@@ -6,8 +6,9 @@ describeParity(
   "the native host confirms a checkout of 250 cards",
   async () => (await import("./native-parity/checkout-large")).checkoutLarge,
   {
-    "from one seller": async () => (await large()).from(1),
-    "from 25 sellers": async () => (await large()).from(25),
-    "from 250 sellers": async () => (await large()).from(250),
+    "from one seller": async () => (await large()).from(0),
+    "from 25 sellers": async () => (await large()).from(1),
+    "from 250 sellers": async () => (await large()).from(2),
+    "from 250 sellers, without room for them": async () => (await large()).handsOver,
   },
 );

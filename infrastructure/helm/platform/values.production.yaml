@@ -563,7 +563,6 @@ components:
         PLATFORM_API_NATIVE_CONTEXTS: "checkout,collections,notifications,ordering,payments,platform-operations,settlement"
         PLATFORM_API_NATIVE_EXCEPT: "checkout:writes,collections:writes,notifications:writes,ordering:writes,payments:writes,platform-operations:writes,settlement:writes"
         DATABASE_POOL_MAX: "3"
-        REALTIME_STREAM_LIMITER: "memory"
       componentEnv:
         - "DEPLOYMENT_ENVIRONMENT"
         - "NODE_ENV"
@@ -589,7 +588,6 @@ components:
         - "DATABASE_URL_CHECKOUT"
         - "DATABASE_URL_COLLECTIONS"
         - "DATABASE_URL_COMMERCIAL_TERMS"
-        - "PLATFORM_CONTROL_DATABASE_URL"
         - "DATABASE_URL_CUSTOMER_FEEDBACK"
         - "DATABASE_URL_FULFILLMENT"
         - "DATABASE_URL_IDENTITY"

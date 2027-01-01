@@ -711,6 +711,21 @@ export const nativeApiContexts = {
   settlement: ["identity", "payments", "marketplace", "inventory"],
 };
 
+// Of these, the databases that only the changes of a context read (`READ_BY_CHANGES` in its crate).
+export const nativeApiReadByChanges = {
+  checkout: ["pricing", "control"],
+};
+
+/** What a host reads that answers these contexts. A single excepted route leaves the others their databases. */
+export function nativeApiReads(contexts, except = []) {
+  const reads = Object.entries(contexts).flatMap(([context, all]) => {
+    const unread = except.includes(`${context}:writes`) ? (nativeApiReadByChanges[context] ?? []) : [];
+    return [context, ...all.filter((name) => !unread.includes(name))];
+  });
+  // Sessions, permissions and rate limits, whichever context answers.
+  return new Set(["auth", "identity", "platform-operations", ...reads]);
+}
+
 // Those a preview's host answers. Signing in and registering are tried there before staging names them.
 export const nativeApiPreviewContexts = {
   auth: ["identity", "marketplace", "public-presence"],
@@ -849,9 +864,7 @@ const nativeApiStagingSettings = ["SETTLEMENT_PREPAID_BALANCE_ENABLED"];
 const nativeApiConnections = 3;
 
 /** The TypeScript API's settings the native host needs too, by name. */
-function nativeApiSettings(contexts, more, connections) {
-  // Sessions, permissions and rate limits, whichever context answers.
-  const databases = new Set(["auth", "identity", "platform-operations", ...Object.entries(contexts).flat(2)]);
+function nativeApiSettings(contexts, databases, more, connections) {
   const own = new Set([
     ...Object.keys(contexts).flatMap((context) => nativeApiContextSettings[context] ?? []),
     ...more,
@@ -902,7 +915,8 @@ function nativeApiResources(contexts) {
 }
 
 /** The same host where it answers contexts itself. */
-function nativeApiHostOf(contexts, { except = [], more = [], connections } = {}) {
+export function nativeApiHostOf(contexts, { except = [], more = [], connections } = {}) {
+  const databases = nativeApiReads(contexts, except);
   return {
     ...nativeApiRelay,
     nativeHost: {
@@ -913,9 +927,9 @@ function nativeApiHostOf(contexts, { except = [], more = [], connections } = {})
         ...(except.length > 0 ? { PLATFORM_API_NATIVE_EXCEPT: except.join(",") } : {}),
         ...(connections ? { DATABASE_POOL_MAX: String(connections) } : {}),
         // Streams stay with the TypeScript API until they are turned on by themselves.
-        ...(Object.values(contexts).flat().includes("control") ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
+        ...(databases.has("control") ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
       },
-      componentEnv: nativeApiSettings(contexts, more, connections),
+      componentEnv: nativeApiSettings(contexts, databases, more, connections),
     },
   };
 }

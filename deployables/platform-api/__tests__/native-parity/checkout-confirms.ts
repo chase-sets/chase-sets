@@ -99,7 +99,7 @@ const heard = async (bench: Bench) => {
   for (const context of ["inventory", "ordering", "payments"] as const) await bench.sync(context);
 };
 /** Does this while both sides' workers run, and lets them finish. */
-async function working<T>(bench: Bench, task: () => Promise<T>): Promise<T> {
+export async function working<T>(bench: Bench, task: () => Promise<T>): Promise<T> {
   let isOver = false;
   const worker = (async () => {
     while (!isOver) {
