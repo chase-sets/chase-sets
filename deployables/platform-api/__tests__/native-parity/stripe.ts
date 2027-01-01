@@ -1,5 +1,6 @@
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Twins } from "./compare";
 import { sides, type Side } from "./databases";
 
 /** The keys both hosts are given. Nobody ever gave them out, and they are sent to this machine only. */
@@ -16,14 +17,16 @@ export type Reply = Readonly<{
   status?: number;
   /** Text goes as it is, anything else as JSON. */
   body?: unknown;
+  /** What it says besides, such as the name it gives the request. */
+  headers?: Readonly<Record<string, string>>;
   /** Milliseconds until it is said. */
   after?: number;
   /** The connection ends halfway through the body, or before anything is said. */
   ends?: "early" | "unsaid";
 }>;
 
-/** One answer for everything, or what is said to a request for a path. */
-type Always = Reply | ((path: string) => Reply);
+/** One answer for everything, or what is said to a request for a path with this body. */
+type Always = Reply | ((path: string, body: string, side: Side) => Reply);
 
 type Asked = Readonly<{ method: string; path: string; headers: readonly string[]; body: string }>;
 
@@ -40,17 +43,18 @@ const ofTheClient = new Set([
   "user-agent",
 ]);
 
-async function standIn() {
+async function standIn(side: Side) {
   const asked: Asked[] = [];
   let next: Reply[] = [];
   let always: Always | undefined;
-  const say = (response: ServerResponse, { status = 200, body = "", ends }: Reply) => {
+  const say = (response: ServerResponse, { status = 200, body = "", headers = {}, ends }: Reply) => {
     if (ends === "unsaid") return response.destroy();
     const text = typeof body === "string" ? body : JSON.stringify(body);
     const more = ends === "early" ? 10 : 0;
     response.writeHead(status, {
       "content-type": "application/json",
       "content-length": String(Buffer.byteLength(text) + more),
+      ...headers,
     });
     if (more === 0) return response.end(text);
     return response.write(text, () => response.destroy());
@@ -64,13 +68,9 @@ async function standIn() {
         const name = request.rawHeaders[at]!.toLowerCase();
         if (!ofTheClient.has(name)) headers.push(`${name}: ${request.rawHeaders[at + 1]}`);
       }
-      asked.push({
-        method: request.method ?? "",
-        path: request.url ?? "",
-        headers: headers.sort(),
-        body: Buffer.concat(chunks).toString("latin1"),
-      });
-      const usual = typeof always === "function" ? always(request.url ?? "") : always;
+      const [path, body] = [request.url ?? "", Buffer.concat(chunks).toString("latin1")];
+      asked.push({ method: request.method ?? "", path, headers: headers.sort(), body });
+      const usual = typeof always === "function" ? always(path, body, side) : always;
       const reply = next.shift() ?? usual ?? { ends: "unsaid" };
       if (reply.after === undefined) say(response, reply);
       else setTimeout(() => say(response, reply), reply.after);
@@ -94,6 +94,13 @@ async function standIn() {
   };
 }
 
+type Alike = Readonly<{
+  /** Knows the ids that each side minted for itself. */
+  twins?: Twins;
+  /** Whether they may ask in any order, as of several things at once. */
+  isUnordered?: boolean;
+}>;
+
 export type StripeStandIns = Readonly<{
   urls: Readonly<Record<Side, string>>;
   /** What tells the native host of its account. */
@@ -103,7 +110,7 @@ export type StripeStandIns = Readonly<{
   /** What each side asked since then. */
   asked: () => Readonly<Record<Side, readonly Asked[]>>;
   /** Where the two sides asked something else, or not so many times. */
-  difference: (times?: number) => string | null;
+  difference: (times?: number, alike?: Alike) => string | null;
   close: () => Promise<void>;
 }>;
 
@@ -118,6 +125,8 @@ export async function startStripe(): Promise<StripeStandIns> {
       NATIVE_STRIPE_SECRET_KEY: keys.secret,
       NATIVE_STRIPE_API_BASE_URL: both.native.url,
       STRIPE_PUBLISHABLE_KEY: keys.publishable,
+      STRIPE_WEBHOOK_SECRET: keys.webhook,
+      STRIPE_WEBHOOK_SECRET_PREVIOUS: keys.webhookBefore,
       STRIPE_CONNECT_WEBHOOK_SECRET: keys.webhook,
       STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS: keys.webhookBefore,
     },
@@ -125,12 +134,21 @@ export async function startStripe(): Promise<StripeStandIns> {
       for (const side of sides) both[side].answers(replies, then);
     },
     asked,
-    difference: (times) => {
-      const { typescript: one, native: other } = asked();
+    difference: (times, { twins, isUnordered = false } = {}) => {
+      const [one, other] = sides.map((side) => {
+        const all = asked()[side].map((request) => {
+          const text = JSON.stringify(request);
+          // An id behind an escaped colon or slash looks like the end of a longer word.
+          return twins ? text.replaceAll(/%(?:3A|2F)/gu, "$& ") : text;
+        });
+        return isUnordered ? all.sort() : all;
+      }) as [string[], string[]];
       if (one.length !== other.length || (times !== undefined && one.length !== times))
         return `asked Stripe ${one.length} and ${other.length} times${times === undefined ? "" : `, not ${times}`}`;
-      const at = one.findIndex((request, n) => JSON.stringify(request) !== JSON.stringify(other[n]));
-      return at < 0 ? null : `asked Stripe ${JSON.stringify(one[at])} and ${JSON.stringify(other[at])}`;
+      const at = one.findIndex((request, n) =>
+        twins ? twins.difference(request, other[n]!) !== null : request !== other[n],
+      );
+      return at < 0 ? null : `asked Stripe ${one[at]} and ${other[at]}`;
     },
     close: async () => {
       for (const side of sides) await both[side].close();

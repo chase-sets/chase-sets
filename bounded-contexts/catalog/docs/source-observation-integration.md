@@ -160,7 +160,24 @@ Promoted variant Catalog Items keep printed card facts such as card name, card n
 
 Promotion subtitles are likewise template-resolved from the Expansion, meaningful variant label, and rarity. The plain `Standard Set` variant label is omitted because it is the normal case; visible variants such as `1st Edition`, `Standard Set Foil`, reverse foil, and premium parallel labels remain in the subtitle and optional `Card Variant` field. If TCGdex provides only the shared card-number image, non-primary variants receive a description note that the image may not show the exact foil or pattern. The note is a Catalog Item presentation fact only; it does not change `catalog_item_id`, `product_id`, or Product option resolution.
 
+TCGdex gives no rarity for many Japanese cards numbered above their set's printed count. For the Scarlet & Violet sets listed in `providers/tcgdex/english-print-rarity.ts`, promoting a merge candidate fills the empty Rarity Field from the English print of the same artwork, using the English observations Catalog already stores:
+
+- The prints match when the illustrator, HP, retreat cost and attacks agree and both are Pokemon numbered above their set's count. Every matching English card must have the same rarity, and it must be `Illustration rare`, `Special illustration rare` or `Ultra Rare`.
+- Every English set the table names for the Japanese set must be imported completely. Import those first, or promote the Japanese set again afterwards: that fills the drafts it left.
+- The card's own rarity always wins, also when TCGdex adds it later. A rarity a person set or cleared stays.
+- The `field-value-set` event names the English observation in its metadata (`rarityFromEnglishObservationId`, `rarityFromEnglishExternalKey`, `rarityFromEnglishRecordHash`).
+
+Any other card without a rarity stays a draft that lacks a required field, until someone enters it. Sword & Shield sets are not in the table, because their English art rares are plain `Rare`.
+
 Re-importing the same provider Expansion is the refresh path. Observations that are still `observed` refresh in place when the normalized provider facts or source payload hash changes. If the provider hash is unchanged, Catalog records a Source Observation refreshed fact instead of duplicating the original observation or mutating a promoted Catalog Item. That refreshed fact carries the current review state so Source Observation and Catalog Integrations read models can repair missing rows even when projection checkpoints are already caught up. If a promoted Source Observation changes, the Source Observation moves to `changed` and keeps its promoted Catalog Item link so operators can review the updated provider facts before Catalog truth changes. Broad provider pulls and row-level resyncs are background jobs so long TCGdex imports do not run in the browser request lifecycle.
+
+### When TCGdex states another finish for a card already reviewed
+
+The finish is part of a merge candidate's identity. An import that finds another finish for a card whose candidate was promoted, rejected, deferred or otherwise reviewed keeps that candidate and its decision, counts it among the reviewed cards whose provider data changed, and goes on with the rest of the set. A new record of the finish the reviewed card still holds is left out, and the import says how many were.
+
+To correct the Items, import the set again and then promote the set again. Promotion writes the new finish to the same Item, draft or active, together with a corrected rarity, product form or release year. It creates no second Item. It leaves the finish alone when a person chose it, when the new finish is unknown, when the card is still printed in the approved finish, or when another candidate holds the new finish; those need an operator. A finish the provider corrects again, also back to the approved one, is written the same way.
+
+A marketplace product is of one finish. An import links a new product of a TCGdex card to its Item only while the Item has the finish the card's record states. Correcting the finish unlinks the products TCGdex named for the other finish and no longer names. So after the promotion, import the set once more to link the products of the corrected finish.
 
 Import, promote, reject, and sync jobs complete when their command/event work is durably written. They do not run Catalog projectors inline and do not guarantee that Integrations, Source Observation, Catalog Item, or Reference Data read models have caught up at the instant the job result is shown. Worker-hosted projector consumers advance those read models independently and publish admin invalidations as projections catch up. Operators should treat a completed job with stale list counts as projection lag or projector health to investigate, not as evidence that the browser page controls projection execution.
 

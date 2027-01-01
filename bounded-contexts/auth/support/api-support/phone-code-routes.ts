@@ -141,11 +141,10 @@ export function registerPhoneCodeRoutes(app: AuthApiApp, services: AuthServices)
     const record = verification.token;
 
     // The code proves the phone, whether the person is new, known, or made a moment ago.
-    const provePhone = (userId: string, verified: boolean) =>
+    const provePhone = (userId: string) =>
       applyFirstProof(services, identityMutations, {
         userId,
         contact: { type: "phone", value: record.phone },
-        verified,
         actor: c.var.actor,
         context: getBootstrapContext(c),
       });
@@ -191,7 +190,7 @@ export function registerPhoneCodeRoutes(app: AuthApiApp, services: AuthServices)
       if (identity.userExisted && (await isSignInMethodSwitchedOff(identityMutations, identity.userId, "sms-code"))) {
         return refuseCode();
       }
-      const firstProof = identity.userExisted ? await provePhone(identity.userId, false) : null;
+      const firstProof = identity.userExisted ? await provePhone(identity.userId) : null;
       if (firstProof?.outcome === "refused") return c.json(userUnavailable(), 403);
       await insertCreatedAuthIdentityAccountMirror(services.db, {
         accountId: identity.accountId,
@@ -226,7 +225,7 @@ export function registerPhoneCodeRoutes(app: AuthApiApp, services: AuthServices)
     const phoneContact = (
       user.contact_methods as readonly { type?: unknown; value?: unknown; verifiedAt?: unknown }[]
     ).find((method) => method.type === "phone" && method.value === record.phone);
-    const firstProof = await provePhone(user.user_id, Boolean(phoneContact?.verifiedAt));
+    const firstProof = await provePhone(user.user_id);
     if (firstProof.outcome === "refused") return c.json(userUnavailable(), 403);
     if (!phoneContact?.verifiedAt) {
       await identityMutations.verifyPhoneContactMethod({ userId: user.user_id, phone: record.phone });

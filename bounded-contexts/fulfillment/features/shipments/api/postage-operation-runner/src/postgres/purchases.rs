@@ -1,12 +1,10 @@
 //! `fulfillment.channel-label-purchase-reconciliation`: channel order labels and return
 //! labels whose purchase no request of the seller's finished. It asks the carrier only what
 //! became of a shipment, and never buys.
-use super::{
-    CLAIM, CLAIM_SECONDS, FULFILLMENT, Void, WALLET_TRIES, release, settle,
-    shipments::{EXPIRE, Move, UNINSURED, shift},
-};
+use super::{CLAIM_SECONDS, FULFILLMENT, Void, WALLET_TRIES, release, settle, shipments::shift};
 use crate::{
-    PROVIDER,
+    PROVIDER, carrier,
+    operation::{CLAIM, EXPIRE, Move, UNINSURED, VOID_LABEL},
     purchase::{Confirmation, Funds, Label, Package, Unread, requested_by, void_request},
     text,
 };
@@ -25,7 +23,7 @@ use chase_sets_settlement_fulfillment_source_runner::{
     postgres::stopped,
     wallet::{self, Wallet},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::HashMap,
     num::NonZeroU32,
@@ -93,32 +91,6 @@ pub(crate) const CONFIRMATION: &str =
     "SELECT event_type, payload, tenant_id, performed_by_user_id, for_account_id,
        occurred_at < $2::text::timestamptz - interval '15 minutes'
      FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version";
-/// `reserveChannelLabelVoid` for a purchase, which works out the names the incumbent computes
-/// beforehand (`channelLabelVoidDigest`, `opaqueProviderKey`).
-pub(crate) const VOID: &str = r"WITH digested AS (
-       SELECT *, encode(sha256(convert_to(E'channel-postage-void/v1\n' || operation_id, 'UTF8')), 'hex') AS digest
-       FROM fulfillment_postage_label_operations WHERE operation_id = $1 AND tenant_id = $2
-     ), named AS (
-       SELECT *, 'cs_ful_' || translate(rtrim(encode(sha256(convert_to(E'postage-provider/v1\n' || digest, 'UTF8')),
-         'base64'), '='), '+/', '-_') AS provider_key FROM digested
-     )
-     INSERT INTO fulfillment_postage_label_operations (
-       operation_key, operation_id, operation_kind, subject_kind, subject_id, tenant_id, seller_account_id,
-       key_digest, request_hash, target_key, provider_name, provider_mode, idempotency_key,
-       provider_idempotency_key, request_json, status, lifecycle_generation,
-       provider_invoked, created_at, updated_at
-     ) SELECT 'postage-operation/v1:' || tenant_id || ':' || seller_account_id || ':' || digest,
-       'pop_' || gen_random_uuid()::text, 'void-label', subject_kind, subject_id, tenant_id, seller_account_id,
-       digest, digest, 'void:' || operation_id, provider_name, provider_mode, provider_key, provider_key,
-       $3::text::jsonb, 'reserved', 0, false, $4::text::timestamptz, $4::text::timestamptz
-       FROM named WHERE EXISTS (
-         SELECT 1 FROM fulfillment_channel_fulfillment_record_tenant_resolutions AS authority
-         WHERE authority.channel_fulfillment_record_id = named.subject_id
-           AND authority.status = 'resolved'
-           AND authority.tenant_id = named.tenant_id
-           AND authority.seller_account_id = named.seller_account_id)
-     RETURNING operation_id";
-
 /// `batchPrefix`
 pub(crate) const CONFIRMATIONS: &str = "fulfillment.channel-postage-batch-";
 
@@ -580,20 +552,7 @@ async fn bought(
     payer: &Confirmed,
     sold: &Sold,
 ) -> Result<Came, Fault> {
-    let label = json!({
-        "providerName": PROVIDER,
-        "providerMode": sold.mode.as_str(),
-        "providerShipmentId": sold.shipment_id,
-        "providerLabelId": sold.label_id,
-        "carrierName": sold.carrier,
-        "serviceLevel": sold.service,
-        "labelDocumentUrl": sold.document_url,
-        "trackingIdentifier": sold.tracking,
-        "publicTrackingUrl": sold.tracking_url,
-        "postageAmountCents": sold.amount_cents,
-        "postageCurrency": sold.currency,
-        "purchasedAt": now()?,
-    });
+    let label = carrier::on_shipment(sold, &now()?);
     let result = js::stringify(&label);
     let tracking = sold.tracking.as_deref().filter(|_| payer.package.is_parcel);
     let recorded = Move {
@@ -661,7 +620,7 @@ async fn give_back(
                 return Ok(None);
             }
             // It has none yet: a void needs a label that was bought, or this.
-            let void = handler.prepare(VOID).await?;
+            let void = handler.prepare(VOID_LABEL).await?;
             let rows = handler
                 .query(&void, &[operation, tenant, &asked, &at])
                 .await?;

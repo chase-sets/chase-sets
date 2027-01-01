@@ -36,19 +36,8 @@ const SUPPORT_HOLD_RUNTIME: &str =
 const SUPPORT_HOLD: &str =
     include_str!("../../../../wallets/domain/support-hold-operator-release.ts");
 const SUPPORT_HOLD_READS: &str = include_str!("../../../../wallets/read-model/support-holds.ts");
-const OPERATOR_ACCOUNTS: &str = include_str!("../../../../wallets/api/operator-accounts.ts");
-const MEMBERSHIPS: &str =
-    include_str!("../../../../../../identity/features/memberships/read-model/user-accounts.ts");
-const PROJECTION_GROUPS: &str = include_str!(
-    "../../../../../../../infrastructure/bounded-context-runtime/projection-groups.ts"
-);
-const SUBSCRIPTIONS: &str = include_str!(
-    "../../../../../../../infrastructure/bounded-context-runtime/subscription-store.ts"
-);
 const HOLD_RUNTIME: &str = include_str!("../../../../wallets/api/payout-review-hold-runtime.ts");
 const HOLD: &str = include_str!("../../../../wallets/domain/payout-review-hold.ts");
-const HOLD_FACTS: &str =
-    include_str!("../../../../../../../contracts/event-core/payout-review-hold-facts.ts");
 const ADJUSTMENT_ROUTES: &str = include_str!("../../../../wallets/api/wallet-adjustment-route.ts");
 const ADJUSTMENT_RUNTIME: &str =
     include_str!("../../../../wallets/api/wallet-adjustment-runtime.ts");
@@ -76,9 +65,13 @@ const ADJUSTMENT_REPORT: &str =
 const READINESS_ROUTES: &str = include_str!("../../../../payout-readiness/api/route.ts");
 const READINESS_QUERIES: &str = include_str!("../../../../payout-readiness/read-model/queries.ts");
 const SETUP_PROGRESS: &str = include_str!("../../../../payout-readiness/domain/setup-progress.ts");
+const SELLER_EMAIL: &str =
+    include_str!("../../../../payout-readiness/api/request-support/identity-current-actor.ts");
 const READINESS_COMMIT: &str = include_str!("../../../../payout-readiness/api/readiness-commit.ts");
 const READINESS_RUNTIME: &str = include_str!("../../../../payout-readiness/api/runtime.ts");
 const READINESS_DOMAIN: &str = include_str!("../../../../payout-readiness/domain/domain.ts");
+const RISK: &str = include_str!("../../../../seller-checkout-risk/read-model/queries.ts");
+const RISK_POLICY: &str = include_str!("../../../../seller-checkout-risk/domain/policy.ts");
 const PAYOUT: &str = include_str!("../../../domain/domain.ts");
 const PROVIDER_ERRORS: &str = include_str!("../../../../../support/runtime-support/operations.ts");
 const STRIPE: &str = include_str!("../../../../../../../infrastructure/stripe-connect/index.ts");
@@ -114,6 +107,7 @@ const DURABLE_JOBS: &str =
 const WORK_UNITS: &str =
     include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-work-units.ts");
 const TYPED_ID: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
+const TYPED_IDS: &str = include_str!("../../../../../../../contracts/primitives/typed-ids.ts");
 const MONEY_WORDS: &str = include_str!("../../../../../../../contracts/http/money-status.ts");
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/settlement.ts");
@@ -142,6 +136,13 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (RISK, "const absent:", "", 0xb681_8c68_0405_c309),
+        (
+            RISK_POLICY,
+            "export function evaluateSellerCheckoutRisk(",
+            "",
+            0xda25_715b_bc45_86dc,
+        ),
         (
             API,
             "app.get(\"/account-status\"",
@@ -647,6 +648,84 @@ fn the_typescript_is_the_one_this_follows() {
             0x7df8_d42b_0785_940e,
         ),
         (
+            PAYOUT_ROUTES,
+            "app.post(\"/payouts\", ",
+            "\n  });\n",
+            0x72a7_7268_0a08_e559,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "const MAX_PAYOUT_IDEMPOTENCY_KEY_LENGTH ",
+            "\nfunction payoutReadinessIsStale(",
+            0x6ca9_0f27_3f7e_bfe3,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "  async function replayReservedPayout(",
+            "\n  }\n",
+            0xcea0_8c34_85d9_240c,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "  async function commitPayoutRequest(",
+            "\n  }\n",
+            0x55d2_a0ab_2f57_343f,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "    async requestPayout(",
+            "\n    async markPayoutInTransit(",
+            0x8aaf_73ad_7fb8_9b03,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "const PROVIDER_ATTEMPT_TTL_MS ",
+            "\nexport function providerOperationByKind(",
+            0xa8dd_c376_e8ce_911d,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "export function isTerminalProviderFailure(",
+            "\n}\n",
+            0xb921_3a61_e6af_d065,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "  async function claimProviderAttempt(",
+            "\n  }\n",
+            0x9e1e_1e05_70e3_4cab,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "  async function recordPayoutProviderReferences(",
+            "\n  }\n",
+            0xd0ac_4a6e_d28f_0bc9,
+        ),
+        (
+            PAYOUT_QUERIES,
+            "export type PayoutRequestIdempotencyRecord ",
+            "\nexport async function recordSettlementProviderOperationPending(",
+            0xb08f_44c4_88ed_29b8,
+        ),
+        (
+            PAYOUT_POLICY,
+            "export function assertPayoutAmountWithinPolicy(",
+            "\n}\n",
+            0x0193_1c11_9c56_489d,
+        ),
+        (
+            PAYOUT,
+            "export function planPayoutMonthRequest(",
+            "\n}\n",
+            0x50f2_3e4c_4043_24af,
+        ),
+        (
+            WALLET_RUNTIME,
+            "    async postEntry(params, context) {",
+            "\n    },\n",
+            0xab60_1c53_6bde_235d,
+        ),
+        (
             PAYOUT_PRIMITIVES,
             "export function payoutReconciliationErrorCode(",
             "\n}\n",
@@ -687,6 +766,60 @@ fn the_typescript_is_the_one_this_follows() {
             "export function payoutMonthStreamId(",
             "",
             0x8d81_5675_dd45_e486,
+        ),
+        (
+            SELLER_EMAIL,
+            "export async function resolveCurrentActorPrimaryEmail(",
+            "",
+            0x3c05_92af_7fd2_59e7,
+        ),
+        (
+            READINESS_ROUTES,
+            "function accountManagementErrorBody(",
+            "\n}\n",
+            0x3dde_61ef_039b_3c6b,
+        ),
+        (
+            READINESS_ROUTES,
+            "async function contactEmailFromRequest(",
+            "\n}\n",
+            0x551b_67b9_af02_4c24,
+        ),
+        (
+            READINESS_ROUTES,
+            "  app.post(\"/payout-setup/embedded-session\"",
+            "\n  return app;\n",
+            0x2b04_160d_641f_9cdd,
+        ),
+        (
+            READINESS_RUNTIME,
+            "  function recentlyAuthenticated(",
+            "\n  }\n",
+            0x5586_68d1_a89a_1af4,
+        ),
+        (
+            READINESS_RUNTIME,
+            "    async createPayoutSetupSession(",
+            "\n    async createHostedPayoutSetupLink(",
+            0x89f8_ae8e_2d59_dec2,
+        ),
+        (
+            READINESS_RUNTIME,
+            "    async createPayoutAccountManagementSession(",
+            "\n    async refreshProviderReadiness(",
+            0xb49b_625f_05c3_cbb9,
+        ),
+        (
+            STRIPE,
+            "function expiresAtFromStripeTimestamp(",
+            "\n}\n",
+            0x649d_235b_753b_9c9e,
+        ),
+        (
+            STRIPE,
+            "  async function configureOnDemandPayouts(",
+            "\n    async createPayoutSetupLink(",
+            0x3e6c_9fc6_5a7c_2162,
         ),
         (
             READINESS_RUNTIME,
@@ -757,14 +890,14 @@ fn the_typescript_is_the_one_this_follows() {
         (
             STRIPE,
             "  function createAccountsV1Strategy(",
-            "\n    return {\n",
-            0x7978_676f_f023_4894,
+            "\n  }\n",
+            0xa74e_cb5d_48bb_d8d5,
         ),
         (
             STRIPE,
             "  function createAccountsV2Strategy(",
-            "\n    return {\n",
-            0x1b39_d270_8cab_a072,
+            "\n  }\n",
+            0x9a1a_adee_c29d_f756,
         ),
         (
             STRIPE,
@@ -884,7 +1017,7 @@ fn the_typescript_is_the_one_this_follows() {
             READINESS_RUNTIME,
             "  function payoutDestinationNotice(",
             "\n  }\n",
-            0x9de5_2816_ae09_ee81,
+            0x7457_1832_3474_20d3,
         ),
         (
             READINESS_RUNTIME,
@@ -921,6 +1054,55 @@ fn the_typescript_is_the_one_this_follows() {
             "    async parseMoneyMovementWebhook(",
             "\n    },\n",
             0x46e0_b69a_2812_6244,
+        ),
+        (STRIPE, "const HOUR_MS = ", "\n", 0xf01c_52c7_2a5b_5106),
+        (
+            STRIPE,
+            "const CREATION_KEY_KEPT_MS",
+            "\n};\n",
+            0xf7f8_b5be_2e6d_53d5,
+        ),
+        (
+            STRIPE,
+            "    async ensurePayoutAccount(input) {\n      const readiness = await ensureOneAccount(",
+            "\n    },\n",
+            0x668c_7951_6247_e599,
+        ),
+        (
+            STRIPE,
+            "async function ensureOneAccount(",
+            "\n}\n",
+            0xbecc_e136_9bc0_02d7,
+        ),
+        (
+            STRIPE,
+            "async function findOwnersAccount(",
+            "\n}\n",
+            0x81ba_b520_835c_642c,
+        ),
+        (
+            STRIPE,
+            "async function listOwnersAccounts(",
+            "\n}\n",
+            0xece7_7370_5afb_7d14,
+        ),
+        (
+            STRIPE,
+            "const ACCOUNT_LOOKUP_TIME_LIMIT_MS",
+            "\n",
+            0x0868_08ab_4a35_32f4,
+        ),
+        (
+            STRIPE,
+            "const ACCOUNT_LOOKUP_PAGE_LIMIT",
+            "\n",
+            0xab7b_d7b2_6e87_8e95,
+        ),
+        (
+            TYPED_IDS,
+            "export function typedUlidTime(",
+            "\n}\n",
+            0x6a47_d431_dfa7_577a,
         ),
         (
             STRIPE,
@@ -1171,6 +1353,36 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             WALLET_ROUTES,
+            "function operatorIds(",
+            "\n}\n",
+            0x4648_f5f5_79e4_0d12,
+        ),
+        (
+            WALLET_ROUTES,
+            "function fundingRefundRefusal(",
+            "\n}\n",
+            0x9e86_1451_fcf0_3420,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.post(\"/wallet/prepaid/funding-refunds/:fundingId/:refundId/recheck\"",
+            "\n  });\n",
+            0xb91e_b76b_fdfe_8780,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.post(\"/wallet/prepaid/funding-refunds/:fundingId/:refundId/settle-outside-refund\"",
+            "\n  });\n",
+            0x0161_4377_e535_8a9d,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.post(\"/wallet/prepaid/funding-refund-attention/:fundingId/:index/acknowledge\"",
+            "\n  });\n",
+            0x4dfb_c774_fe01_abc3,
+        ),
+        (
+            WALLET_ROUTES,
             "app.get(\"/wallet/prepaid/attention\"",
             "\n  });\n",
             0xcc7b_401b_9064_6927,
@@ -1266,42 +1478,6 @@ fn the_typescript_is_the_one_this_follows() {
             0x58af_3bd7_09ec_f7f8,
         ),
         (
-            OPERATOR_ACCOUNTS,
-            "export async function readOperatorAccounts(",
-            "",
-            0xd470_8bf0_80a8_9b36,
-        ),
-        (
-            MEMBERSHIPS,
-            "export function createIdentityUserAccountsReader(",
-            "",
-            0x61f8_b0b3_6c89_fef8,
-        ),
-        (
-            HOLD_RUNTIME,
-            "  async function requireOtherAccount(",
-            "\n  }\n",
-            0x7a0e_e519_c6fb_68dc,
-        ),
-        (
-            HOLD_RUNTIME,
-            "  async function run(",
-            "\n  }\n",
-            0x3393_ad06_1120_d258,
-        ),
-        (
-            HOLD_RUNTIME,
-            "    place: async (input, context) => {",
-            "\n  };\n",
-            0x4180_abff_ac67_e383,
-        ),
-        (
-            HOLD,
-            "function payload(command: {",
-            "\nexport const evolvePayoutReviewHold",
-            0x0cd8_973c_1cb3_8fca,
-        ),
-        (
             SUPPORT_HOLD_ROUTES,
             "const refusals = {",
             "",
@@ -1330,12 +1506,6 @@ fn the_typescript_is_the_one_this_follows() {
             "\"settlement.features.wallets.api.support.hold.changed\": ",
             " is required.\",\n",
             0xfbcd_a835_8932_3fa3,
-        ),
-        (
-            HOLD_FACTS,
-            "export const payoutReviewHoldFactTypes",
-            "",
-            0xd2ef_19a1_fc34_4ac8,
         ),
         (
             PAYOUT_ROUTES,
@@ -1450,16 +1620,8 @@ const FEATURES: [(&str, &str); 9] = [
 ];
 
 /// The routes that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 10] = [
+const LEFT: [&str; 2] = [
     "GET /wallet/staging-proof-credits/{accountId}",
-    "POST /payout-setup/account-management-embedded-session",
-    "POST /payout-setup/embedded-session",
-    "POST /payout-setup/notification-banner-session",
-    "POST /payout-setup/refresh",
-    "POST /payouts",
-    "POST /wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge",
-    "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
-    "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",
     "POST /wallet/staging-proof-credits",
 ];
 
@@ -1777,62 +1939,4 @@ fn a_caller_reads_the_same_words() {
         let line = format!("\"{code}\": \"{message}\",\n");
         assert_eq!(words.matches(&line).count(), 1, "{code}");
     }
-}
-
-#[test]
-fn an_operator_s_accounts_are_read_by_the_incumbent_statement() {
-    let between = |text: &str, from: &str, to: &str| {
-        let text = text.replace('\r', "");
-        let (_, rest) = text.split_once(from).unwrap();
-        rest.split_once(to).unwrap().0.to_owned()
-    };
-    let applied = between(
-        SUBSCRIPTIONS,
-        "const subscriptionAppliedSql = (projectionKeySql: string) => `",
-        "`;",
-    )
-    .replace("${projectionKeySql}", "requested.checkpoint_key");
-    let recovery = between(
-        SUBSCRIPTIONS,
-        "export function subscriptionCheckpointsRequireRecoverySql(parameterIndex: number): string {\n  return `",
-        "`;\n}",
-    )
-    .replace("${subscriptionAppliedSql(\"requested.checkpoint_key\")}", &applied)
-    .replace("${SUBSCRIPTION_CHECKPOINTS_TABLE}", "event_subscription_checkpoints")
-    .replace("${PROJECTION_RECOVERY_MARKERS_TABLE}", "event_projection_recovery_markers")
-    .replace("${parameterIndex}", "4");
-    let groups = PROJECTION_GROUPS.replace('\r', "");
-    let (_, groups) = groups
-        .split_once("export function projectionGroupRowsIncompleteSql(")
-        .unwrap();
-    let incomplete = between(groups, "  return `", "`;\n}")
-        .replace(
-            "${PROJECTION_GROUP_GENERATIONS_TABLE}",
-            "event_projection_group_generations",
-        )
-        .replace("${parameters.targetContextName}", "2")
-        .replace("${parameters.projectionName}", "3")
-        .replace(
-            "${subscriptionCheckpointsRequireRecoverySql(parameters.checkpointKeys)}",
-            &recovery,
-        );
-    let incumbent = between(MEMBERSHIPS, "`SELECT\n", "`,\n").replace(
-        "${projectionGroupRowsIncompleteSql({ targetContextName: 2, projectionName: 3, checkpointKeys: 4 })}",
-        &incomplete,
-    );
-    // The two columns come as one object here.
-    let own = memberships::ACCOUNTS
-        .replace("SELECT json_build_object('account_ids',\n", "")
-        .replace("), 'accounts_unknown',\n", ") AS account_ids,\n");
-    let own = own.strip_suffix(')').unwrap();
-    assert_eq!(format!("{own} AS accounts_unknown"), incumbent);
-    let projection = format!(
-        "const membershipProjection = \"{}\";",
-        memberships::PROJECTION
-    );
-    assert!(MEMBERSHIPS.contains(&projection));
-    assert_eq!(
-        memberships::CHECKPOINT,
-        format!("{}:identity:v1", memberships::PROJECTION)
-    );
 }

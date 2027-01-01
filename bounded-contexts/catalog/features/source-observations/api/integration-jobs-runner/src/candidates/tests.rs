@@ -1,5 +1,5 @@
 use super::{
-    matching::{Mapping, Units, Unplaced, candidates, fingerprint, id_for},
+    matching::{Finishes, Mapping, Units, Unplaced, candidates, fingerprint, id_for},
     plan::{Evidence, Import, Linked, Loaded, Plan, Stop, TOGETHER, reason, without},
     stored::{CREATED, Candidate, REFRESHED, SUPERSEDED},
     *,
@@ -51,7 +51,7 @@ fn proposed(rows: &[Row]) -> Vec<Proposed> {
     let mut units = Units::default();
     units.add("scryfall", "cards", "1", "unit");
     let rows: Vec<&Row> = rows.iter().collect();
-    candidates(&rows, &units, &[mapping()], NOW).0
+    candidates(&rows, &units, &[mapping()], &Finishes::new(), NOW).0
 }
 
 /// What the import of these rows does to candidates with these histories.
@@ -71,6 +71,7 @@ fn planned(held: Vec<(&str, Candidate)>, batch: Vec<Proposed>, rows: &[Row]) -> 
         scopes: &HashSet::from(["scope".to_owned()]),
         rows: &rows.collect::<HashMap<_, _>>(),
         evidence: &Evidence::new(),
+        finishes: &Finishes::new(),
         now: NOW,
     };
     import.plan(batch)
@@ -136,7 +137,11 @@ fn a_record_that_two_scopes_have_is_left_out() {
         scope: "other".into(),
         ..mapping()
     };
-    let count = |mappings: &[Mapping]| candidates(&[&one], &units, mappings, NOW).0.len();
+    let count = |mappings: &[Mapping]| {
+        candidates(&[&one], &units, mappings, &Finishes::new(), NOW)
+            .0
+            .len()
+    };
     assert_eq!(count(&[mapping(), mapping()]), 1);
     assert_eq!(count(&[mapping(), other]), 0);
     assert_eq!(count(&[]), 0);
@@ -174,7 +179,7 @@ fn only_its_set_places_a_card() {
     };
     let scope = |row: &Row, mappings: &[&Mapping]| {
         let mappings: Vec<Mapping> = mappings.iter().map(|one| (*one).clone()).collect();
-        let (proposed, unplaced) = candidates(&[row], &units, &mappings, NOW);
+        let (proposed, unplaced) = candidates(&[row], &units, &mappings, &Finishes::new(), NOW);
         match proposed.as_slice() {
             [one] => Ok(plan::scope_of(&one.snapshot).to_owned()),
             _ => Err(unplaced["a"]),
@@ -331,7 +336,7 @@ fn an_outcome_says_what_is_in_no_candidate() {
         let of = why.iter().enumerate();
         without(5, &of.map(|(id, why)| (id.to_string(), *why)).collect())
     };
-    use Unplaced::{Ambiguous, Nameless, Unmapped};
+    use Unplaced::{Ambiguous, Held, Nameless, Unmapped};
     assert_eq!(of(&[]), None);
     assert_eq!(
         of(&[Ambiguous]).unwrap(),
@@ -341,6 +346,126 @@ fn an_outcome_says_what_is_in_no_candidate() {
         of(&[Nameless, Unmapped, Ambiguous, Unmapped, Ambiguous]).unwrap(),
         "5 of 5 imported products got no merge candidate: 2 match no accepted scope mapping; 2 match more than one Catalog scope; 1 has no language."
     );
+    assert_eq!(
+        of(&[Held, Nameless]).unwrap(),
+        "2 of 5 imported products got no merge candidate: 1 has no language; 1 has a finish that a reviewed card already holds."
+    );
+    assert_eq!(
+        of(&[Held, Held]).unwrap(),
+        "2 of 5 imported products got no merge candidate: 2 have a finish that a reviewed card already holds."
+    );
+}
+
+/// What TCGdex says of card 7 in this finish, with the product it is sold as.
+fn card(id: &str, finish: &str, label: &str, product: &str) -> Row {
+    let mut row = row(id, "7");
+    row.provider = "tcgdex".into();
+    row.hash = format!("hash-{finish}");
+    row.normalized = Arc::new(json!({
+        "kind": "pokemon-card",
+        "languageCode": "en",
+        "name": "Pikachu",
+        "expansionId": "TSP",
+        "cardNumber": "7",
+        "cardVariantKey": finish,
+        "cardVariantLabel": label,
+        "externalCatalogItemReferences": [{ "providerKey": "tcgplayer", "externalKey": product }],
+    }));
+    row
+}
+
+fn standard(id: &str) -> Row {
+    card(id, "standard", "Standard Set", "product:1")
+}
+
+fn foil(id: &str) -> Row {
+    card(id, "holofoil", "Standard Set Foil", "product:2")
+}
+
+fn of_tcgdex(rows: &[Row], finishes: &Finishes) -> (Vec<Proposed>, HashMap<String, Unplaced>) {
+    let mut units = Units::default();
+    units.add("tcgdex", "cards", "1", "unit");
+    let rows: Vec<&Row> = rows.iter().collect();
+    let of = Mapping {
+        provider: "tcgdex".into(),
+        ..mapping()
+    };
+    candidates(&rows, &units, &[of], finishes, NOW)
+}
+
+#[test]
+fn a_reviewed_card_keeps_its_finish_when_tcgdex_learns_another() {
+    let before = standard("a");
+    let (first, _) = of_tcgdex(&[before.clone()], &Finishes::new());
+    let id = first[0].id.clone();
+    let scopes = HashSet::from(["scope".to_owned()]);
+    // The old print is recorded anew, and so waits for the reviewed card to have its new finish.
+    let now = [foil("a"), standard("b")];
+    let rows = now.iter().map(|row| (row.id.clone(), row.clone()));
+    let rows: HashMap<_, _> = rows.collect();
+    let import = |held: Candidate| {
+        let mut loaded = Loaded::default();
+        loaded.add(id.clone(), held);
+        let finishes = loaded.held_finishes(&scopes, &rows);
+        let (batch, unplaced) = of_tcgdex(&now, &finishes);
+        for one in &batch {
+            if loaded.of(&one.id).is_none() {
+                loaded.add(one.id.clone(), Candidate::default());
+            }
+        }
+        let said = Some(vec![before.normalized.clone()]);
+        let import = Import {
+            loaded: &loaded,
+            scopes: &scopes,
+            rows: &rows,
+            evidence: &Evidence::from([((id.clone(), "a".to_owned()), said)]),
+            finishes: &finishes,
+            now: NOW,
+        };
+        (import.plan(batch).unwrap(), unplaced)
+    };
+
+    let mut applied = reviewed(created(&first[0]), "promoted");
+    let event = json!({ "catalogItemId": "item" });
+    let kind = "catalog.merge-candidate.promotion-applied";
+    applied.follow(kind, &event).unwrap();
+    // One that a reviewer put off holds its finish as well.
+    let deferred = reviewed(created(&first[0]), "deferred");
+    for (held, items) in [(applied, vec!["item"]), (deferred, vec![])] {
+        let (plan, unplaced) = import(held);
+        assert_eq!(unplaced, HashMap::from([("b".into(), Unplaced::Held)]));
+        assert!(plan.together.is_empty() && plan.apart.is_empty());
+        assert_eq!((plan.changed, plan.pending), (1, 0));
+        let of: Vec<&str> = plan.refreshes.iter().map(|of| of.item.as_str()).collect();
+        assert_eq!(of, items);
+    }
+
+    // Nobody looked at this one yet, so both prints are as TCGdex says.
+    let (plan, unplaced) = import(created(&first[0]));
+    assert_eq!((unplaced.len(), plan.changed), (0, 0));
+    let writes: Vec<_> = plan
+        .together
+        .concat()
+        .into_iter()
+        .chain(plan.apart)
+        .collect();
+    assert_eq!(writes.len(), 2);
+}
+
+#[test]
+fn a_card_whose_finish_nobody_knows_waits() {
+    let unknown = card(
+        "a",
+        "unknown-finish",
+        "Unclassified Variant - Unknown Finish",
+        "product:1",
+    );
+    for (row, codes) in [(foil("a"), json!([])), (unknown, json!(["unknown-finish"]))] {
+        let (of, _) = of_tcgdex(&[row], &Finishes::new());
+        let conflicts = of[0].snapshot["conflicts"].as_array().unwrap().iter();
+        let told: Value = conflicts.map(|of| of["code"].clone()).collect();
+        assert_eq!(told, codes);
+    }
 }
 
 #[test]

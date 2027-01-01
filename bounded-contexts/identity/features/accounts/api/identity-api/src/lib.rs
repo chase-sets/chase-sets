@@ -7,16 +7,21 @@
 mod accepting;
 mod account_commands;
 mod accounts;
+mod activation;
+mod address_checks;
 mod addresses;
+pub mod agents;
 mod api_key_changes;
 mod api_keys;
 mod attempts;
 mod books;
+mod capabilities;
 mod changes;
 mod closing;
 mod cohort;
 mod commands;
 mod consents;
+mod contact_proof;
 mod display;
 mod fences;
 pub mod for_auth;
@@ -32,6 +37,7 @@ mod members;
 mod memberships;
 mod names;
 mod owners;
+mod preference_changes;
 mod preferences;
 mod registering;
 mod registration_consent;
@@ -43,7 +49,10 @@ mod user_commands;
 mod users;
 mod wallet;
 
-pub use history::{Membership, membership};
+pub use display::primary_email;
+pub use history::{
+    Membership, UNKNOWN as OPERATOR_UNKNOWN, denies_operator, is_operator, membership, operates,
+};
 pub use routes::CONTEXT;
 pub use switched_off::{SwitchedOff, switched_off};
 
@@ -104,6 +113,13 @@ fn id<'a>(given: &'a str, prefix: &str, field: &str) -> Result<&'a str, Answer> 
         "validation_failed",
         &message,
     ))
+}
+
+/// `sha256:` and a digest, as texts and settings are named by one.
+fn is_fingerprint(text: &str) -> bool {
+    let is_digit = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    let digest = text.strip_prefix("sha256:");
+    digest.is_some_and(|digest| digest.len() == 64 && digest.bytes().all(is_digit))
 }
 
 /// A text that is there and not empty.

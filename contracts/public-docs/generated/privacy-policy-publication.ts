@@ -4,14 +4,15 @@ import type { PublicPolicyPublicationRecord } from "../policy-corpus";
 
 export const publicPrivacyPolicyPublicationRecord = {
   policyKey: "privacy-policy",
-  version: "v1",
+  version: "v2",
   locale: "en",
   href: "/privacy",
-  publicationStatus: "counsel-review-required",
+  publicationStatus: "approved-not-in-effect",
   effectiveAt: null,
   counselApprovalReference: null,
-  rolloutJurisdictionsOrProductLimits: [],
+  ownerApprovalReference: "todd-ruling-4388-6115402920",
+  rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
   launchRequired: true,
-  contentFingerprint: "sha256:0814f75a83e890bb1c20a62c4eb5da4e23b965b2eece788444d1abfed4001e83",
+  contentFingerprint: "sha256:1ba4884ccdb67127b9963f1832936fb159bfe648df00a1523d9e19751844e645",
   consentActivatable: false,
 } as const satisfies PublicPolicyPublicationRecord<"privacy-policy">;

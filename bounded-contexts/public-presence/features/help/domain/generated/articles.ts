@@ -1316,7 +1316,7 @@ export const helpArticles = [
       "How cancellations, order problems, returns, and refunds work — what each side provides and what happens on the deadlines.",
     audience: "buyer",
     category: "buying",
-    reviewedAt: "2026-12-29",
+    reviewedAt: "2026-12-31",
     citedPolicies: ["platform-operations.support-deadlines", "platform-operations.platform-remedies"],
     relatedFlows: [
       "return-request",
@@ -1382,6 +1382,15 @@ export const helpArticles = [
         tests: [
           "bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts",
           "bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.test.ts",
+        ],
+      },
+      {
+        claim:
+          "When support decides against a refund for an item that came back, the refund isn't sent and the item is still the buyer's.",
+        issues: ["#14989"],
+        tests: [
+          "bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts",
+          "bounded-contexts/payments/tests/refund-effect-durability.db.test.ts",
         ],
       },
       {
@@ -1613,6 +1622,16 @@ export const helpArticles = [
         ],
       },
       {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "If support decides against a refund after the item came back, the item is still the buyer's. The seller must offer to send it back. The buyer pays that postage, unless the refund was refused because of a mistake by Chase Sets or the seller. If the seller won't send the item back, support looks at the refund again.",
+          },
+        ],
+      },
+      {
         type: "heading",
         level: 2,
         id: "what-refunds-do-on-the-seller-side",
@@ -1829,7 +1848,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: " by card, ",
+            value: " by card, or ",
           },
           {
             type: "policy-value",
@@ -1845,24 +1864,8 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: " by bank account, and ",
-          },
-          {
-            type: "policy-value",
-            key: "checkout-processing-fee.platform-credit.bps",
-          },
-          {
-            type: "text",
-            value: " plus ",
-          },
-          {
-            type: "policy-value",
-            key: "checkout-processing-fee.platform-credit.fixed",
-          },
-          {
-            type: "text",
             value:
-              " with Chase Sets credit. The total can also include shipping, sales tax, and any optional authenticity check the buyer adds.",
+              " by bank account. The total can also include shipping, sales tax, and any optional authenticity check the buyer adds.",
           },
         ],
       },
@@ -1989,8 +1992,6 @@ export const helpArticles = [
       "checkout-processing-fee.card.fixed",
       "checkout-processing-fee.bank-account.bps",
       "checkout-processing-fee.bank-account.fixed",
-      "checkout-processing-fee.platform-credit.bps",
-      "checkout-processing-fee.platform-credit.fixed",
       "settlement.clearance.base.days",
       "settlement.clearance.extended.days",
     ],
@@ -7065,7 +7066,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " per item.",
+              value: " per item. The fee is rounded up to the next cent for each item.",
             },
           ],
           [
@@ -7093,7 +7094,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " by card, ",
+              value: " by card, or ",
             },
             {
               type: "policy-value",
@@ -7109,23 +7110,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " by bank account, and ",
-            },
-            {
-              type: "policy-value",
-              key: "checkout-processing-fee.platform-credit.bps",
-            },
-            {
-              type: "text",
-              value: " plus ",
-            },
-            {
-              type: "policy-value",
-              key: "checkout-processing-fee.platform-credit.fixed",
-            },
-            {
-              type: "text",
-              value: " with Chase Sets credit.",
+              value: " by bank account.",
             },
           ],
         ],
@@ -7295,8 +7280,6 @@ export const helpArticles = [
       "checkout-processing-fee.card.fixed",
       "checkout-processing-fee.bank-account.bps",
       "checkout-processing-fee.bank-account.fixed",
-      "checkout-processing-fee.platform-credit.bps",
-      "checkout-processing-fee.platform-credit.fixed",
     ],
   },
   {
@@ -7450,7 +7433,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: " per item.",
+            value: " per item. The fee is worked out for each item and rounded up to the next cent.",
           },
         ],
       },
@@ -7664,24 +7647,6 @@ export const helpArticles = [
               key: "checkout-processing-fee.bank-account.fixed",
             },
           ],
-          [
-            {
-              type: "text",
-              value: "Chase Sets credit: ",
-            },
-            {
-              type: "policy-value",
-              key: "checkout-processing-fee.platform-credit.bps",
-            },
-            {
-              type: "text",
-              value: " plus ",
-            },
-            {
-              type: "policy-value",
-              key: "checkout-processing-fee.platform-credit.fixed",
-            },
-          ],
         ],
       },
       {
@@ -7819,8 +7784,6 @@ export const helpArticles = [
       "checkout-processing-fee.card.fixed",
       "checkout-processing-fee.bank-account.bps",
       "checkout-processing-fee.bank-account.fixed",
-      "checkout-processing-fee.platform-credit.bps",
-      "checkout-processing-fee.platform-credit.fixed",
       "settlement.payout-fee.bps",
       "settlement.payout-fee.fixed",
       "settlement.payout-fee.monthly",

@@ -2,7 +2,9 @@
 
 The opt-in `native-postgres` feature runs the worker's `payments.reconciliation` job.
 Each pass finds out from Stripe what became of whatever nobody has settled, and records
-it. In this order it
+it. The worker has the [Payments API](../payments-api/README.md#disputes-whose-report-never-arrived) look up disputes
+whose report never arrived before that, for at most 35 seconds. What that leaves open does not stop the pass, and a
+database that fails does. In this order the pass
 
 1. frees the orders of payments that were announced and never begun, and has Settlement
    give back the wallet credit held for them;
@@ -43,8 +45,7 @@ version. When it is asked again, and what is believed of its answer:
   recorded as rejected (`local-preflight`), its orders are free and its wallet credit goes back. Stripe is asked
   nothing. One that is marked may have been paid, so it is only looked for and never ended for want of an answer.
 - **A payment whose creation is unknown is asked for again first**, with the recorded key:
-  within 15 minutes of the first time, while no evidence window is open, and only if the
-  request written from the record has the digest that was recorded. Stripe then answers with
+  within 15 minutes of the first time, and only if the request written from the record has the digest that was recorded. Stripe then answers with
   the payment it made the first time, if it made one. A request that Stripe refuses as it is
   (400) is never sent again.
 - **The request for a saved method names the types that method can have**, by the category recorded
@@ -58,8 +59,10 @@ version. When it is asked again, and what is believed of its answer:
 - Otherwise the payment is looked for: a payment intent by its `metadata.payment_id`, a
   Checkout Session among those made around the time Stripe was first asked, and only once
   those 15 minutes are over. What is found counts however late it is, and while an evidence
-  window is open. Two sessions for one payment (`stripe-unreadable`), and a capture of another
-  amount or currency (`creation-unclear`), are left for a person.
+  window is open. Two sessions for one payment (`stripe-unreadable`), and a payment captured or
+  cancelled for another amount or currency (`creation-unclear`), are left for a person. That
+  holds for the answer to the request too: nothing is recorded of it, and the next pass repeats
+  the request under the same key.
 - The secret a buyer confirms a payment with is recorded from the answer to the request
   itself, and not from a payment that was looked for.
 - A payment that was begun in an evidence window is never sent again, and that window's
@@ -78,10 +81,10 @@ version. When it is asked again, and what is believed of its answer:
   Stripe's code. Stripe's message is not kept.
 - A refund for a fraud warning (`early-fraud-refund`) ends when Stripe has it, whatever its
   status there. What becomes of it reaches Payments through Stripe's report.
-- Refunds and detached methods go on while an evidence window is open.
-- **Amount and currency of a capture must match.** Nothing is recorded of a payment for which
-  Stripe collected something else. It is reported with `capture-mismatch` in every pass, and an
-  operation that depends on it stays pending.
+- **Amount and currency must match.** Nothing is recorded of a payment for which Stripe
+  collected something else (`capture-mismatch`), or that it cancelled and names with another
+  amount or currency (`cancellation-mismatch`). A cancellation that names no amount counts. Such
+  a payment is reported in every pass, and an operation that depends on it stays pending.
 - A payment that failed and was then captured is recorded as captured only if no other
   payment is open for its orders, and it holds them again.
   Ordering is told that such a payment was captured and could not be recorded, so an order the
@@ -142,7 +145,8 @@ Settlement therefore never change together.
 
 ## Evidence and cutover
 
-`../../../../tests/payment-reconciliation-native-runner-parity.db.test.ts` runs the job
+`../../../../tests/payment-reconciliation-native-runner-parity.db.test.ts` runs the job, as the Payments API
+builds it for the worker (`payments_reconciliation_runner_parity`, an example there),
 against the incumbent over copies of the deployed Payments and Settlement schemas, with one stand-in for
 Stripe on the same machine. It compares every row of every table, the facts, the run row, the
 schedule, and every request with its key, body and API version. It covers payments that
@@ -150,7 +154,7 @@ settled, failed, are under way, were cancelled, do not match or are unknown to S
 Stripe that refuses, hangs up, answers nonsense or takes too long; webhooks that arrive
 during a call; creations of every kind; refunds of every kind and detached methods; passes that are killed
 before and after each database, or lose their lease; two workers at once; open evidence
-windows; and handover in both directions. What the two do differently is run natively alone.
+windows; disputes whose report never arrived; and handover in both directions. What the two do differently is run natively alone.
 
 Nothing here was tried against Stripe itself. The stand-in filters Checkout Sessions by their
 time of creation as the job expects. If Stripe answered with none, a payment whose 15 minutes
@@ -165,13 +169,13 @@ The host binds Payments, Settlement and the control plane. The Payments role nee
   `payments_support_refund_effects`
 - SELECT, INSERT and UPDATE on `payments_work_claims` and
   `payments_provider_idempotency_keys`
-- SELECT and INSERT on `payments_reconciliation_runs`
+- SELECT and INSERT on `payments_reconciliation_runs` and `payments_provider_webhook_events`
+- SELECT on `payments_wallet_funding_pages`
 - SELECT and INSERT on `event_store_events`, with USAGE on its position sequence
 - SELECT, INSERT and UPDATE on `event_store_streams`
 
 The Settlement role needs SELECT on `settlement_wallet_spend_holds` and the same on the two
-event store tables. The control role needs SELECT on `evidence_window` besides what every
-scheduled job needs.
+event store tables. The control role needs what every scheduled job needs.
 
 Before the cutover, look for pending `dispute-evidence-submit` operations and for payments
 whose amount or currency differs at Stripe: a person has to settle both. Confirm also that

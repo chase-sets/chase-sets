@@ -316,8 +316,8 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
       { role: "provider funding correlation", file: queries, lines: [105], receiver: "db" },
       { role: "projection current version", file: projection, lines: [31], receiver: "db" },
       { role: "projection version-fenced upsert", file: projection, lines: [42], receiver: "db" },
-      { role: "bounded non-refused sweep", file: runtime, lines: [1217], receiver: "deps.pool" },
-      { role: "sweep scheduling progress", file: runtime, lines: [1297], receiver: "deps.pool" },
+      { role: "bounded non-refused sweep", file: runtime, lines: [1230], receiver: "deps.pool" },
+      { role: "sweep scheduling progress", file: runtime, lines: [1310], receiver: "deps.pool" },
     ];
     expect(obligations).toHaveLength(12);
     const result = classify([queries, projection, runtime]);
@@ -333,7 +333,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     const anchors = [
       ["bounded-contexts/ordering/features/orders/read-model/support-lookup.ts", 37, "db"],
       ["infrastructure/event-core-postgres/catalog-mirror.ts", 242, "db"],
-      ["infrastructure/event-core-postgres/types.ts", 92, "client"],
+      ["infrastructure/event-core-postgres/types.ts", 116, "client"],
       [
         "bounded-contexts/catalog/features/source-observations/api/governance/catalog-integration-data-verification.ts",
         190,

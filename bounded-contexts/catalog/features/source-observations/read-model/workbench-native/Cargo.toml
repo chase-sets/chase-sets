@@ -1,0 +1,19 @@
+[package]
+name = "chase-sets-catalog-workbench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# What a failure may say of why (`job_failure_reason`).
+catalog-control-plane-readiness = { path = "../control-plane-readiness-native" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# `localeCompare`: the same data as the other crates that sort as the API does.
+icu_collator = "=2.4.0"
+icu_locale_core = "2.4"
+# `normalize("NFKC")` and the `\p{L}\p{N}` of a pattern, from the versions the collator brings.
+icu_normalizer = "=2.4.0"
+icu_properties = "=2.4.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+url = "=2.5.9"

@@ -9,8 +9,10 @@ use catalog_scope_sync_count_quote::{
     PREPARATION_ALLOCATIONS_SQL, PreparationAllocationsQuery, RetainedDebitQuery, ScrydexCountKind,
     ScrydexCountRequest, USAGE_AUTHORITY_SQL, USAGE_HISTORY_SQL, USAGE_TOTALS_SQL,
     UsageAuthorityQuery, UsageAuthorityReads, UsageAuthorityRow, UsageHistoryQuery,
-    UsageHistoryRow, UsageTotals, UsageTotalsQuery, count_ledger_lock, read_import_credits,
+    UsageHistoryRow, UsageTotals, UsageTotalsQuery, count_ledger_lock, hold_credits,
+    read_import_credits, recent_allocations,
 };
+use chase_sets_catalog_integration_jobs_runner::postgres::Reads;
 use chase_sets_catalog_sync_scope_planner::{
     profile::Profile,
     scrydex::{Count, Counts, Kind, PROVIDER, counts},
@@ -21,7 +23,7 @@ use std::{
     sync::LazyLock,
     time::{SystemTime, UNIX_EPOCH},
 };
-use tokio_postgres::Row;
+use tokio_postgres::{Row, types::Type};
 
 /// Catalog's one revision of the account, `countAccountRevision`.
 const REVISION: &str = "runtime";
@@ -150,28 +152,28 @@ pub(super) fn environment(variable: impl Fn(&str) -> Option<String>) -> String {
         .unwrap_or_else(|| "runtime".into())
 }
 
-fn slot(settings: &Settings) -> CountAccountSlot {
-    CountAccountSlot::from_configuration(&settings.environment, REVISION)
+fn slot(environment: &str) -> CountAccountSlot {
+    CountAccountSlot::from_configuration(environment, REVISION)
 }
 
 /// The counts that a plan made without them asks for, of those that are current.
 pub(super) async fn counted(
-    handler: &Handler<'_>,
-    settings: &Settings,
+    db: &impl Reads,
+    environment: &str,
     plan: &Value,
     profiles: &[Profile],
 ) -> Result<Counts, Error> {
     let mut found = Counts::new();
     for count in counts(plan, profiles) {
-        let query = query(settings, &count).ok_or(Error::State)?;
-        let slot = slot(settings);
+        let query = query(environment, &count).ok_or(Error::State)?;
+        let slot = slot(environment);
         let wanted = CurrentCount::of(&slot, &query).ok_or(Error::State)?;
         let started = millis();
         let cache = match wanted.cache() {
-            Some(query) => cached(handler, &query).await?.map(|row| (row, millis())),
+            Some(query) => cached(db, &query).await?.map(|row| (row, millis())),
             None => None,
         };
-        let debit = latest(handler, &wanted.debit()).await?;
+        let debit = latest(db, &wanted.debit()).await?;
         if let Some(source) = wanted.answer(cache, &debit, started) {
             found.insert(count.unit, source);
         }
@@ -179,8 +181,53 @@ pub(super) async fn counted(
     Ok(found)
 }
 
+/// Whether a batch of these plans may be stored: no quote that was admitted whole still holds credits,
+/// and each count that a plan was made by is still the current one. Until this transaction ends nobody
+/// else counts a set or stores a batch.
+pub(super) async fn may_reserve(
+    db: &impl Reads,
+    environment: &str,
+    plans: &[&Value],
+    profiles: &[Profile],
+) -> Result<bool, Error> {
+    let slot = slot(environment);
+    db.read(
+        COUNT_LEDGER_LOCK_SQL,
+        &[(&count_ledger_lock(&slot), Type::TEXT)],
+    )
+    .await?;
+    let now = millis();
+    if hold_credits(
+        &allocations(db, &recent_allocations(&slot, now)).await?,
+        now,
+    ) {
+        return Ok(false);
+    }
+    for plan in plans {
+        let units = plan["units"].as_array().into_iter().flatten();
+        let units = units.filter(|unit| {
+            unit["selected"] == true
+                && unit["providerKey"] == PROVIDER
+                && !unit["estimate"]["countSource"].is_null()
+        });
+        let by: Vec<&Value> = units.collect();
+        if by.is_empty() {
+            continue;
+        }
+        let current = counted(db, environment, plan, profiles).await?;
+        let is_current = |unit: &&Value| {
+            let current = unit["unitKey"].as_str().and_then(|key| current.get(key));
+            current == Some(&unit["estimate"]["countSource"])
+        };
+        if !by.iter().all(is_current) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// `scrydexCountQuery`
-fn query(settings: &Settings, count: &Count) -> Option<Value> {
+fn query(environment: &str, count: &Count) -> Option<Value> {
     let (kind, domain, what) = match count.kind {
         Kind::OnePieceCards => (ScrydexCountKind::OnePieceCards, "one-piece", "cards"),
         Kind::LorcanaCards => (ScrydexCountKind::LorcanaCards, "lorcana", "cards"),
@@ -188,7 +235,7 @@ fn query(settings: &Settings, count: &Count) -> Option<Value> {
     };
     let request = ScrydexCountRequest::page_one(kind, &count.set)?;
     Some(json!({
-        "environment": settings.environment,
+        "environment": environment,
         "accountRevision": REVISION,
         "providerKey": PROVIDER,
         "productDomain": domain,
@@ -218,7 +265,7 @@ pub(super) async fn refusal(
     purse: &Purse<'_>,
     unit: &Value,
 ) -> Result<Option<String>, Error> {
-    let slot = slot(settings);
+    let slot = slot(&settings.environment);
     handler
         .rows(COUNT_LEDGER_LOCK_SQL, &[&count_ledger_lock(&slot)])
         .await?;
@@ -268,10 +315,12 @@ fn number(row: &Row, column: usize) -> Result<u64, Error> {
 }
 
 async fn cached(
-    handler: &Handler<'_>,
+    db: &impl Reads,
     query: &OptionCacheQuery,
 ) -> Result<Option<OptionCacheRow>, Error> {
-    let rows = handler.rows(&SQL.cache, &[&query.binding()]).await?;
+    let rows = db
+        .read(&SQL.cache, &[(&query.binding(), Type::TEXT)])
+        .await?;
     let read = |row: &Row| {
         Ok(OptionCacheRow {
             cache_key: at(row, 0)?,
@@ -295,11 +344,13 @@ async fn cached(
 }
 
 async fn latest(
-    handler: &Handler<'_>,
+    db: &impl Reads,
     query: &RetainedDebitQuery<'_>,
 ) -> Result<LatestObservation, Error> {
     let [slot, key] = query.bindings();
-    let rows = handler.rows(&SQL.debit, &[&slot, &key]).await?;
+    let rows = db
+        .read(&SQL.debit, &[(&slot, Type::TEXT), (&key, Type::TEXT)])
+        .await?;
     let read = |row: &Row| -> Result<LatestDebit, Error> {
         let result = at::<Option<String>>(row, 1)?.map(RawValue::from_string);
         Ok(LatestDebit {
@@ -311,6 +362,29 @@ async fn latest(
         read_at_ms: millis(),
         debit: rows.first().map(read).transpose()?,
     })
+}
+
+async fn allocations(
+    db: &impl Reads,
+    query: &PreparationAllocationsQuery<'_>,
+) -> Result<Vec<AllocationRow>, Error> {
+    let (slot, quote, since) = query.bindings();
+    let binds: [(&(dyn tokio_postgres::types::ToSql + Sync), Type); 3] = [
+        (&slot, Type::TEXT),
+        (&quote, Type::TEXT),
+        (&since, Type::INT8),
+    ];
+    let rows = db.read(&SQL.allocations, &binds).await?;
+    let read = |row: &Row| {
+        Ok(AllocationRow {
+            quote_id: at(row, 0)?,
+            payload: raw(row, 1)?,
+            converted: number(row, 2)?,
+            recorded_at: at(row, 3)?,
+            ended_at: at(row, 4)?,
+        })
+    };
+    rows.iter().map(read).collect()
 }
 
 impl UsageAuthorityReads<Error> for Books<'_, '_> {
@@ -367,19 +441,7 @@ impl ImportCreditReads<Error> for Books<'_, '_> {
         &mut self,
         query: PreparationAllocationsQuery<'_>,
     ) -> Result<Vec<AllocationRow>, Error> {
-        let (slot, quote, since) = query.bindings();
-        let binds: [&(dyn tokio_postgres::types::ToSql + Sync); 3] = [&slot, &quote, &since];
-        let rows = self.0.rows(&SQL.allocations, &binds).await?;
-        let read = |row: &Row| {
-            Ok(AllocationRow {
-                quote_id: at(row, 0)?,
-                payload: raw(row, 1)?,
-                converted: number(row, 2)?,
-                recorded_at: at(row, 3)?,
-                ended_at: at(row, 4)?,
-            })
-        };
-        rows.iter().map(read).collect()
+        allocations(self.0, &query).await
     }
 
     async fn import_period_credits(

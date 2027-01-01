@@ -120,7 +120,7 @@ previewPostgres:
     emptyDir: {}
   resources: {}
   settings:
-    max_connections: 450
+    max_connections: 500
     reserved_connections: 0
     superuser_reserved_connections: 3
 components:
@@ -585,7 +585,7 @@ components:
       - name: "DATABASE_POOL_IDLE_TIMEOUT_MS"
         value: "5000"
       - name: "DATABASE_POOL_MAX"
-        value: "8"
+        value: "10"
       - name: "DATABASE_URL_AUTH"
         secret: true
         secretKey: "DATABASE_URL_AUTH"
@@ -864,7 +864,7 @@ components:
     source:
       digitalOceanKind: "job"
       instanceCountExpression: "1"
-    command: "pnpm --filter @chase-sets/app-platform-api run bootstrap:production"
+    command: "node --enable-source-maps deployables/platform-api/dist/bootstrap.js"
     env:
       - name: "CATALOG_ASSET_PUBLIC_BASE_URL"
         value: ""
@@ -911,6 +911,8 @@ components:
       - name: "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE"
         value: ""
       - name: "CHASE_SETS_MARKETPLACE_INDEXING"
+        value: "false"
+      - name: "CHASE_SETS_NATIVE_SCHEMA_LOOK"
         value: "false"
       - name: "CHASE_SETS_RUNTIME_PROFILE"
         value: "public"

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { resolveRecentAuthenticationStatus } from "@chase-sets/auth-context";
 import { links } from "../../../support/runtime-support/link-intents";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
@@ -52,6 +53,15 @@ import type { PayoutDestinationFrictionPolicy } from "../../payouts/api/runtime"
 import type { PayoutReadinessCommit } from "./readiness-commit";
 
 const MAX_RECORD_ATTEMPTS = 5;
+
+/**
+ * The provider holds one set of keys for the whole platform, so a key a caller chose is never sent as it is.
+ * The account keeps sellers apart, and the digest stays within the provider's 255 characters.
+ */
+function hostedSetupKey(accountId: AccountId, callerKey: string) {
+  const digest = createHash("sha256").update(callerKey).digest("hex");
+  return `settlement:payout-account:${accountId}:hosted-setup:${digest}`;
+}
 
 type PayoutReadinessRuntimeDeps = Readonly<{
   evidenceWindowCorrelation?: import("@chase-sets/evidence-window-provider-write").ProviderWriteCorrelation;
@@ -422,10 +432,11 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
     const title = "Payout destination changed";
     const body =
       "The payout destination for your Chase Sets account changed. If this was not you, contact support before requesting a payout.";
-    const emailChannel: EmailNotificationChannel | null = params.contactEmail
+    const email = normalizeOptionalText(params.contactEmail);
+    const emailChannel: EmailNotificationChannel | null = email
       ? {
           channel: "email",
-          to: [{ email: params.contactEmail }],
+          to: [{ email }],
           subject: title,
           templateId: "settlement_payout_destination_changed",
           templateVersion: 1,
@@ -656,7 +667,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           contactEmail: params.contactEmail,
           returnUrl: params.returnUrl,
           refreshUrl: params.refreshUrl,
-          idempotencyKey: params.idempotencyKey,
+          idempotencyKey: hostedSetupKey(params.accountId, params.idempotencyKey),
         });
         requireProviderAccountOwner(params.accountId, link.readiness, providerReference);
 

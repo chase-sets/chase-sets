@@ -112,6 +112,8 @@ behind a default-closed admission and roll out in two phases:
    while any worker that started or heartbeated since it predates
    `consumedEventTypes` or reads the anchor event without the new types,
    whatever its heartbeat age, and until one of those capable workers is active.
+   Heartbeats are kept for seven days, so the database hands it only the workers
+   and the event types that can change its answer.
 3. Open the switch in a later API-only change. Its deployment quiesces the
    workers again. Refusals log the blocking reason and worker ids, so a refusal
    after opening names the worker still in the way.

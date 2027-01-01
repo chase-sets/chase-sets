@@ -1,10 +1,11 @@
 //! What an account pays: its payments, the orders it is about to pay and what that costs, its saved
-//! payment methods with the one it pays with, and what it added to its balance, for the platform
+//! payment methods with every change of them, and what it added to its balance, for the platform
 //! API's native host. README.md lists the routes and the database access they need.
 
 mod affordances;
 mod attempts;
 mod availability;
+mod changes;
 mod checkout;
 mod chosen;
 mod disputes;
@@ -14,12 +15,32 @@ pub mod for_checkout;
 mod funding;
 #[cfg(test)]
 mod incumbent_tests;
+mod keeping;
 mod methods;
+mod mode;
 mod orders;
 mod payments;
+#[cfg(feature = "native-postgres")]
+pub mod reconciliation;
+mod refreshed;
+mod removed;
+mod resumed;
 mod routes;
+mod setups;
+mod starts;
+mod waiting;
+mod webhook;
 
-pub use routes::{ASKED_OF_STRIPE, CONTEXT};
+/// What an operator does about refunds that wait, which Settlement's routes offer.
+pub mod reviewing {
+    pub use crate::funding::{
+        books::Halt,
+        reviewed::{Outcome, Reviewer, Waiting},
+    };
+}
+
+pub use mode::is_told_here;
+pub use routes::{ASKED_OF_STRIPE, ASKING_STRIPE, CONTEXT, MODE, WEBHOOK};
 
 use chase_sets_api_mounts::{Failed, rows};
 use serde_json::{Map, Value};

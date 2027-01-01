@@ -461,7 +461,7 @@ fn the_names_are_the_incumbent_s() {
 #[cfg(feature = "native-postgres")]
 mod sending {
     use super::*;
-    use crate::send::{Found, LIMIT, LookUp, Sender, Webhook, authorities};
+    use crate::send::{Found, LIMIT, LookUp, Sender, Unread, Webhook, authorities};
     use std::{
         io,
         net::{Ipv4Addr, SocketAddr},
@@ -840,6 +840,114 @@ mod sending {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(told.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_document_is_read_once_when_it_is_a_success_and_no_longer_than_it_may_be() {
+        let told = |status: u16, body: &str| {
+            let length = body.len();
+            let head = format!("HTTP/1.1 {status} Told\r\nlocation: /other\r\n");
+            Some(format!("{head}content-length: {length}\r\n\r\n{body}"))
+        };
+        for (status, body, most, expected) in [
+            (200, "{}", 2, Some("{}")),
+            (203, "", 2, Some("")),
+            (200, "{ }", 2, None),
+            (302, "{}", 2, None),
+            (404, "{}", 2, None),
+            (500, "{}", 2, None),
+        ] {
+            let (port, mut asked) = receiver(told(status, body)).await;
+            let url = format!("http://127.0.0.1:{port}/agent.json?of=a%20b");
+            let read = here().read(&url, LIMIT, most).await;
+            assert_eq!(read.as_deref(), expected.map(str::as_bytes), "{status}");
+            let request = asked.recv().await.unwrap();
+            let mut lines: Vec<&str> = request.trim_end().lines().collect();
+            lines[1..].sort_unstable();
+            let host = format!("host: 127.0.0.1:{port}");
+            assert_eq!(
+                lines,
+                [
+                    "GET /agent.json?of=a%20b HTTP/1.1",
+                    "accept: application/json",
+                    "connection: close",
+                    &host,
+                ]
+            );
+            assert!(asked.try_recv().is_err());
+        }
+        // One that tells its length only by its end.
+        let endless = Some(format!("HTTP/1.1 200 Told\r\n\r\n{}", "x".repeat(100)));
+        let (port, _asked) = receiver(endless).await;
+        let url = format!("http://127.0.0.1:{port}/");
+        assert_eq!(here().read(&url, LIMIT, 99).await, None);
+        assert!(here().read(&url, LIMIT, 100).await.is_some());
+    }
+
+    /// What became of an address, with and without the reason.
+    async fn unread(sender: &Sender, url: &str, limit: Duration) -> Unread {
+        assert_eq!(sender.read(url, limit, 2).await, None);
+        match sender.find(url, limit).await {
+            Ok(found) => found.read(2).await.unwrap_err(),
+            Err(why) => why,
+        }
+    }
+
+    #[tokio::test]
+    async fn it_is_said_why_a_document_was_not_read() {
+        let whole = "HTTP/1.1 200 Told\r\ncontent-length: 3\r\n\r\n{ }";
+        let cut = "HTTP/1.1 200 Told\r\ncontent-length: 2\r\n\r\n{";
+        let moved = "HTTP/1.1 302 Told\r\nlocation: /other\r\ncontent-length: 3\r\n\r\n{ }";
+        for (told, expected) in [
+            (whole, Unread::TooLong),
+            (cut, Unread::Unreachable),
+            (moved, Unread::Unreachable),
+        ] {
+            let (port, _asked) = receiver(Some(told.into())).await;
+            let url = format!("http://127.0.0.1:{port}/");
+            assert_eq!(unread(&here(), &url, LIMIT).await, expected, "{told}");
+        }
+        let (port, _asked) = receiver(None).await;
+        let url = format!("http://127.0.0.1:{port}/");
+        let soon = Duration::from_millis(50);
+        assert_eq!(unread(&here(), &url, soon).await, Unread::Unreachable);
+
+        // A name without an address, with one that is not public, and one nobody answers for in time.
+        for (answers, expected) in [
+            (vec![], Unread::Refused),
+            (ips(&["8.8.8.8", "10.0.0.1"]), Unread::Refused),
+        ] {
+            let (look_up, asked) = look_ups(vec![answers.clone(), answers]);
+            let public = sender(Reach::Public, LIMIT, &look_up);
+            let url = "https://agent.example.test/";
+            assert_eq!(unread(&public, url, LIMIT).await, expected);
+            assert_eq!(asked.load(Ordering::SeqCst), 2);
+        }
+        let never: LookUp = Arc::new(|_| Box::pin(std::future::pending()));
+        let public = sender(Reach::Public, LIMIT, &never);
+        let url = "https://agent.example.test/";
+        assert_eq!(unread(&public, url, soon).await, Unread::Unreachable);
+    }
+
+    #[tokio::test]
+    async fn a_document_is_not_waited_for_and_not_read_from_this_machine() {
+        let (port, _asked) = receiver(None).await;
+        let url = format!("http://127.0.0.1:{port}/");
+        let limit = Duration::from_millis(50);
+        assert_eq!(here().read(&url, limit, 100).await, None);
+
+        let (port, mut asked) = receiver(answer(200, "")).await;
+        let (look_up, _) = look_ups(vec![ips(&["127.0.0.1"])]);
+        let public = sender(Reach::Public, LIMIT, &look_up);
+        for url in [
+            format!("https://agent.example.test:{port}/"),
+            format!("https://127.0.0.1:{port}/"),
+            format!("http://agent.example.test:{port}/"),
+            "agent.json".into(),
+        ] {
+            assert_eq!(public.read(&url, LIMIT, 100).await, None, "{url}");
+        }
+        assert!(asked.try_recv().is_err());
     }
 
     /// Outside of tests there is one sender, and it reaches public hosts alone.

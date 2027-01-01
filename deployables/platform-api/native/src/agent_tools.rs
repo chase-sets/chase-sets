@@ -1,45 +1,60 @@
-//! What agents find at `/mcp` before they call anything: which tools and resources there are for them.
-//! Calls and reads of a resource are left to the TypeScript API, which has the handlers.
-//! README.md says who sees what.
+//! What agents find at `/mcp`: which tools and resources there are for them, and what some of them answer.
+//! Every other call and read of a resource is left to the TypeScript API, which has the handlers.
+//! README.md says who sees what, and what is answered here.
 
+mod admission;
+mod audit;
+mod calls;
 mod catalog;
+mod confirmation;
+mod grants;
 #[cfg(test)]
 mod incumbent_tests;
+mod places;
 mod protocol;
+mod schema;
 
-use catalog::{Capability, Catalog};
+use crate::realtime::address;
+use admission::{Asker, NOBODY};
+pub use calls::Here;
+use calls::{Calling, Calls, Told};
+use catalog::{Capability, Catalog, Offer, Scope};
+use chase_sets_agent_documents_api::RESOURCE as METADATA;
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Asked, Call, Caller, Context, Failed, Hosted,
-    Mount, PLATFORM_ADMIN, Refusals, Relayed, Rule, Waits,
+    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount,
+    Refusals, Relayed, Rule, Setting, Waits,
+    origin::{self, TRUST_FORWARDED},
 };
-use chase_sets_auth_request_actor::of_role;
-use chase_sets_event_store::{Pool, room};
-use chase_sets_identity_api::membership;
+use chase_sets_discovery_api::agents::PICTURES;
+use chase_sets_event_store::{Pool, Trace, room};
+use chase_sets_identity_api::OPERATOR_UNKNOWN;
 use chase_sets_projection_runner::js;
-use corten::http::{HeaderMap, Method, StatusCode};
+use corten::http::{HeaderMap, HeaderValue, Method, StatusCode, header::WWW_AUTHENTICATE};
+pub use grants::{SETTINGS as GRANTED, rule as grants_rule};
+pub use places::{Most, SETTINGS};
 use protocol::Protocol;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{path::Path, sync::Arc};
 
 /// The mount. It is no bounded context and has no database of its own.
 pub const NAME: &str = "agent-tools";
 
 const TALK: &str = "/mcp";
+const CALL: &str = "tools/call";
+const READ: &str = "resources/read";
+
 const SERVICES: &str = "/mcp/services";
 const TOOLS: &str = "/mcp/tools";
 const RESOURCES: &str = "/mcp/resources";
 
-const OPERATE: &str = "operations:write";
-const OBSERVE: &str = "operations:read";
-
 /// What asks for a list is a few hundred bytes. Anything longer is a call, and goes to the TypeScript API
 /// as it arrives, which sets it no limit.
-const LONGEST: usize = 64 * 1024;
+pub const LONGEST: usize = 64 * 1024;
 
 /// Where the image has the built widgets, from the directory both of the pod's servers start in.
 const WIDGETS: &str = "deployables/agent-apps/build";
 
-const fn optional(method: Method, path: &'static str) -> Rule {
+pub const fn optional(method: Method, path: &'static str) -> Rule {
     Rule {
         method,
         path,
@@ -54,7 +69,7 @@ const fn optional(method: Method, path: &'static str) -> Rule {
 
 /// Which pages of others may ask, and what their browsers are told, is the TypeScript API's to say.
 /// Agents do not send these headers.
-const fn from_a_page(method: Method, path: &'static str, header: &'static str) -> Relayed {
+pub const fn from_a_page(method: Method, path: &'static str, header: &'static str) -> Relayed {
     Relayed {
         method,
         path,
@@ -86,104 +101,113 @@ pub static CONTEXT: Context = Context {
         projections: &[],
     },
     reads: &[],
-    settings: &[],
+    settings: &[
+        may(SETTINGS[0]),
+        may(SETTINGS[1]),
+        may(SETTINGS[2]),
+        may(SETTINGS[3]),
+        may(GRANTED[0]),
+        may(GRANTED[1]),
+        may(GRANTED[2]),
+        may(GRANTED[3]),
+        may(GRANTED[4]),
+        may(GRANTED[5]),
+        may(GRANTED[6]),
+        may(TRUST_FORWARDED),
+        may(PICTURES[0]),
+        may(PICTURES[1]),
+    ],
     answers: |hosted| Arc::new(AgentTools::new(hosted, Path::new(WIDGETS))),
 };
+
+const fn may(name: &'static str) -> Setting {
+    Setting {
+        name,
+        is_needed: false,
+    }
+}
 
 struct AgentTools {
     identity: Pool,
     catalog: Catalog,
+    /// None where every call is left to the TypeScript API.
+    calls: Option<Calls>,
+    trusts_forwarded: bool,
 }
 
-/// Who asks, as far as it decides what there is for them.
-struct Asker<'a> {
-    caller: &'a Caller,
-    membership_id: &'a str,
-    /// What an agent was granted. None for a person.
-    scopes: Option<&'a [String]>,
+/// Where a request came from and to, read before its body.
+struct Way {
+    /// None where only the TypeScript API can say.
+    origin: Option<String>,
+    address: Option<String>,
+    trace: Option<Trace>,
+}
+
+/// What a request names that is answered here.
+struct Target<'a> {
+    calls: &'a Calls,
+    /// The origin the caller used.
+    origin: &'a str,
+    /// The tool, or the address of a resource.
+    name: &'a str,
+    offer: &'a Offer,
+    /// What the address of a resource names. None for a tool.
+    of: Option<Map<String, Value>>,
 }
 
 /// What one request may see. An operator's authority is looked up at most once for it.
 #[derive(Clone, Copy)]
 struct Sight<'a> {
-    asker: Option<&'a Asker<'a>>,
-    is_operator: bool,
-}
-
-impl Asker<'_> {
-    /// Whether a grant's scopes reach an operator's tool at all. A person's session always does.
-    fn reaches(&self, one: &Capability) -> bool {
-        self.scopes.is_none_or(|scopes| {
-            let has = |scope: &str| scopes.iter().any(|granted| granted == scope);
-            has(OPERATE) || (one.is_read && has(OBSERVE))
-        })
-    }
-
-    fn may(&self, one: &Capability) -> bool {
-        self.scopes.is_none_or(|scopes| {
-            one.permissions.iter().all(|it| self.caller.may(it))
-                && one.scopes.iter().all(|it| scopes.contains(it))
-        })
-    }
+    asker: Option<Asker<'a>>,
+    /// Why they do not operate the platform.
+    denied: Option<&'static str>,
 }
 
 impl Sight<'_> {
     fn sees(self, one: &Capability) -> bool {
         match self.asker {
-            None => one.is_public && one.is_available(),
-            Some(asker) if one.is_operators => {
-                self.is_operator
-                    && asker.reaches(one)
-                    && (one.permissions.iter())
-                        .all(|it| of_role(PLATFORM_ADMIN).contains(&it.as_str()))
-            }
-            Some(asker) => asker.may(one),
+            None => one.boundary.scope == Scope::Public && one.is_available(),
+            Some(asker) if one.boundary.scope == Scope::Operator => asker
+                .refused_as_operator(&one.boundary, self.denied)
+                .is_none(),
+            Some(asker) => asker.sees(&one.boundary),
         }
     }
 }
 
 impl AgentTools {
     fn new(hosted: &Hosted, widgets: &Path) -> Self {
+        let calls = Calls::new(hosted);
+        let has = calls.as_ref().map(|calls| |name: &str| calls.has(name));
         Self {
             identity: hosted.database(crate::config::IDENTITY),
-            catalog: Catalog::new(widgets),
+            catalog: Catalog::new(
+                widgets,
+                has.as_ref().map(|has| has as &dyn Fn(&str) -> bool),
+            ),
+            calls,
+            trusts_forwarded: origin::trusts_forwarded(|name| hosted.setting(name)),
         }
-    }
-
-    /// `createIdentityOperatorAuthority`: only the membership's own stream says who operates the
-    /// platform, not the projection the caller's role comes from. Whatever cannot be read is a no.
-    async fn is_operator(&self, asker: &Asker<'_>) -> bool {
-        let reaches = |scope: &String| scope == OPERATE || scope == OBSERVE;
-        let may = (asker.scopes).is_none_or(|scopes| scopes.iter().any(reaches));
-        if !may || asker.membership_id.is_empty() {
-            return false;
-        }
-        let Ok(told) = membership(&self.identity, asker.membership_id).await else {
-            return false;
-        };
-        told.id.is_some()
-            && told.user_id.as_deref() == Some(&asker.caller.user_id)
-            && told.account_id.as_deref() == Some(&asker.caller.account_id)
-            && told.is_active
-            && told.role_key.as_deref() == Some(PLATFORM_ADMIN)
     }
 
     /// A list between the two texts given. None leaves the request to the TypeScript API.
     async fn list(
         &self,
         what: &str,
-        asker: Option<&Asker<'_>>,
+        asker: Option<Asker<'_>>,
         [before, after]: [&str; 2],
     ) -> Result<Answer, Failed> {
         // No tool depends on the widgets.
         if what != TOOLS && !self.catalog.knows_widgets {
             return Ok(Answer::relayed());
         }
-        let is_operator = match asker {
-            Some(asker) => self.is_operator(asker).await,
-            None => false,
+        // Whatever cannot be read is a no.
+        let denied = match asker {
+            Some(asker) => asker.denied(&self.identity).await,
+            None => Ok(None),
         };
-        let sight = Sight { asker, is_operator };
+        let denied = denied.unwrap_or(Some(OPERATOR_UNKNOWN));
+        let sight = Sight { asker, denied };
         let sees = |one: &Capability| sight.sees(one);
         let mut told = match what {
             SERVICES => self.catalog.services(sees),
@@ -196,11 +220,37 @@ impl AgentTools {
         Ok(Answer::written(told.concat()))
     }
 
+    /// The tool or the resource a request names. None for what is not answered here.
+    fn target<'a>(&'a self, method: &str, params: &'a Value, way: &'a Way) -> Option<Target<'a>> {
+        let calls = self.calls.as_ref()?;
+        let origin = way.origin.as_deref()?;
+        let (name, offer, of) = if method == CALL {
+            let name = params["name"].as_str()?;
+            (name, self.catalog.tool(name)?, None)
+        } else {
+            let uri = params["uri"].as_str()?;
+            let (offer, named) = self.catalog.resource(uri)?;
+            // Only a host that sees where the widgets are built to can say which there are.
+            if offer.widget.is_some() && !self.catalog.knows_widgets {
+                return None;
+            }
+            (uri, offer, Some(named))
+        };
+        Some(Target {
+            calls,
+            origin,
+            name,
+            offer,
+            of,
+        })
+    }
+
     async fn talk(
         &self,
         headers: &HeaderMap,
         sent: &[u8],
-        asker: Option<&Asker<'_>>,
+        asker: Option<Asker<'_>>,
+        way: Way,
     ) -> Result<Answer, Failed> {
         // What does not read as JSON here may in JavaScript.
         let Ok(asked) = serde_json::from_slice::<Value>(sent) else {
@@ -213,11 +263,20 @@ impl AgentTools {
             Some(method @ ("server/discover" | "initialize" | "tools/list" | "resources/list")) => {
                 method
             }
+            Some(method @ (CALL | READ)) => method,
             _ => return Ok(Answer::relayed()),
         };
         let failed = |code: i32, message: String| json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } });
         let params = &asked["params"];
-        let protocol = match Protocol::of(headers, method, params) {
+        let target = match method {
+            CALL | READ => match self.target(method, params, &way) {
+                Some(target) => Some(target),
+                None => return Ok(Answer::relayed()),
+            },
+            _ => None,
+        };
+        let name = target.as_ref().map(|target| target.name);
+        let protocol = match Protocol::of(headers, method, name, params) {
             Ok(protocol) => protocol,
             Err(protocol::Refused::Unclear) => return Ok(Answer::relayed()),
             Err(protocol::Refused::Told(code, message, data)) => {
@@ -234,6 +293,45 @@ impl AgentTools {
                 Ok(begun) => begun,
                 Err(message) => return Ok(Answer::ok(failed(-32601, message))),
             },
+            CALL | READ => {
+                let Some(Target {
+                    calls,
+                    origin,
+                    name,
+                    offer,
+                    of,
+                }) = target
+                else {
+                    unreachable!("a call has a target")
+                };
+                if asker.is_none() && offer.boundary.scope != Scope::Public {
+                    let told = failed(-32001, NOBODY.into());
+                    return challenged(Answer::ok(told), origin, &[]);
+                }
+                let calling = Calling {
+                    asker,
+                    origin,
+                    address: way.address.as_deref(),
+                    trace: way.trace.clone(),
+                };
+                let told = match of {
+                    None => calls.call(offer, params, calling).await?,
+                    Some(named) => calls.read(offer, name, named, calling).await?,
+                };
+                let (name, told, lacks) = match told {
+                    Told::Result(told) => ("result", told, vec![]),
+                    Told::Error(told) => ("error", told, vec![]),
+                    Told::Lacking(told, scopes) => ("error", told, scopes),
+                };
+                let id = js::stringify(&id);
+                let told = format!(r#"{{"jsonrpc":"2.0","id":{id},"{name}":{told}}}"#);
+                let told = Answer::written(told);
+                return if lacks.is_empty() {
+                    Ok(told)
+                } else {
+                    challenged(told, origin, &lacks)
+                };
+            }
             _ => {
                 let what = if method == "tools/list" {
                     TOOLS
@@ -248,6 +346,20 @@ impl AgentTools {
             json!({ "jsonrpc": "2.0", "id": id, "result": result }),
         ))
     }
+}
+
+/// `mcpProtectedResourceChallenge`: a 401 that says where a caller learns how to sign in, and what to
+/// ask for.
+fn challenged(mut told: Answer, origin: &str, scopes: &[&str]) -> Result<Answer, Failed> {
+    let mut challenge = format!(r#"Bearer resource_metadata="{origin}{METADATA}""#);
+    if !scopes.is_empty() {
+        challenge += &format!(r#", scope="{}""#, scopes.join(" "));
+    }
+    let challenge =
+        HeaderValue::try_from(challenge).map_err(|_| Failed("a challenge is no header".into()))?;
+    told.status = StatusCode::UNAUTHORIZED;
+    told.headers.push((WWW_AUTHENTICATE, challenge));
+    Ok(told)
 }
 
 /// An id as it is sent back. None for a number JavaScript may write another way, and for what holds one.
@@ -276,18 +388,20 @@ impl Answers for AgentTools {
     ) -> Answering {
         Box::pin(async move {
             let asker = call.caller.as_ref().zip(acting.as_ref());
-            let asker = asker.map(|(caller, acting)| Asker {
-                caller,
-                membership_id: &acting.membership_id,
-                scopes: acting.scopes.as_deref(),
-            });
+            let asker = asker.map(|(caller, acting)| Asker { caller, acting });
             if rule.path != TALK {
-                return self.list(rule.path, asker.as_ref(), [""; 2]).await;
+                return self.list(rule.path, asker, [""; 2]).await;
             }
-            // It stores nothing, so whatever is left to the TypeScript API may go there.
+            // What a call stores is only that there was one, once nobody else can be asked any more. So
+            // whatever is left to the TypeScript API may go there.
             room::changes_only_databases();
+            let way = Way {
+                origin: origin::of(|name| call.header(name), self.trusts_forwarded),
+                address: address::of(&call, self.trusts_forwarded),
+                trace: call.trace.clone(),
+            };
             match call.body.read().await {
-                Ok(sent) => self.talk(&call.headers, &sent, asker.as_ref()).await,
+                Ok(sent) => self.talk(&call.headers, &sent, asker, way).await,
                 Err(refused) => Ok(refused),
             }
         })

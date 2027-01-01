@@ -220,8 +220,8 @@ mod tests {
         ConsentsMsg::default()
     }
 
-    const TERMS: (&str, &str, &str) = ("terms-of-service", "v2", "/terms");
-    const PRIVACY: (&str, &str, &str) = ("privacy-policy", "v3", "/legal/privacy-notice");
+    const TERMS: (&str, &str, &str) = ("terms-of-service", "v3", "/terms");
+    const PRIVACY: (&str, &str, &str) = ("privacy-policy", "v2", "/legal/privacy-notice");
 
     #[test]
     fn the_page_shows_the_servers_policies_in_its_order_with_its_links() {
@@ -259,7 +259,7 @@ mod tests {
         assert!(agreed(given(resolution(&[TERMS, PRIVACY])), later.clone()));
         assert!(!agreed(given(resolution(&[PRIVACY, TERMS])), later.clone()));
         assert!(!agreed(given(resolution(&[TERMS])), later));
-        assert!(!agreed(given(resolution(&[TERMS])), resolution(&[("terms-of-service", "v3", "/terms")])));
+        assert!(!agreed(given(resolution(&[TERMS])), resolution(&[("terms-of-service", "v4", "/terms")])));
     }
 
     #[test]

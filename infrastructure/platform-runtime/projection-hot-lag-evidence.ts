@@ -12,7 +12,7 @@
 export const PROJECTION_HOT_LAG_EVIDENCE_VERSION = "projection-hot-lag-evidence/v1";
 
 const HOT_LANE_STATES = new Set(["queued", "failed"]);
-const BACKGROUND_LOOP_NAMES = new Set(["jobs", "inventory-jobs", "dispatch", "scheduled"]);
+const BACKGROUND_LOOP_NAMES = new Set(["jobs", "inventory-jobs", "outbound-jobs", "dispatch", "scheduled"]);
 
 export type ProjectionHotLagPrimaryCause =
   | "worker-absent-or-stale"

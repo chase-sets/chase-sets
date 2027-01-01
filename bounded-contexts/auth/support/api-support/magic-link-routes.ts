@@ -29,7 +29,6 @@ import {
   insertRegisteredAuthIdentityUserMirror,
 } from "../auth-support/identity-projection";
 import {
-  isEmailVerified,
   startInteractiveAuth,
   startOrResumeReservedAuth,
   type AuthServices,
@@ -166,11 +165,10 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
     }
 
     // The link proves the address, whether the person is new, known, or made by somebody else a moment ago.
-    const proveEmail = (userId: string, verified: boolean) =>
+    const proveEmail = (userId: string) =>
       applyFirstProof(services, identityMutations, {
         userId,
         contact: { type: "email", value: services.identity.normalizeEmail(record.email) },
-        verified,
         actor: c.var.actor,
         context: getBootstrapContext(c),
       });
@@ -214,7 +212,7 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
       if (identity.userExisted && (await isSignInMethodSwitchedOff(identityMutations, identity.userId, "magic-link"))) {
         return refuseLink();
       }
-      const firstProof = identity.userExisted ? await proveEmail(identity.userId, false) : null;
+      const firstProof = identity.userExisted ? await proveEmail(identity.userId) : null;
       if (firstProof?.outcome === "refused") return c.json(userUnavailable(), 403);
       const verifiedEmail = await identityMutations.verifyEmailContactMethod({
         userId: identity.userId,
@@ -247,7 +245,7 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
     if (isUserUnavailable(user)) return c.json(userUnavailable(), 403);
     if (await isSignInMethodSwitchedOff(identityMutations, user.user_id, "magic-link")) return refuseLink();
 
-    const firstProof = await proveEmail(user.user_id, isEmailVerified(user, record.email));
+    const firstProof = await proveEmail(user.user_id);
     if (firstProof.outcome === "refused") return c.json(userUnavailable(), 403);
 
     const verifiedEmail = await identityMutations.verifyEmailContactMethod({
@@ -385,11 +383,10 @@ async function finalizePendingRegistration(
   // Both bearers, the Session Token and the Account Selection token, commit only with the link's consumption.
   const tokens = { client: lockClient, epochs };
 
-  const proveEmail = (userId: string, verified: boolean): Promise<FirstProofDecision> =>
+  const proveEmail = (userId: string): Promise<FirstProofDecision> =>
     applyFirstProof(services, identityMutations, {
       userId,
       contact: { type: "email", value: services.identity.normalizeEmail(link.email) },
-      verified,
       actor: c.var.actor,
       context,
     });
@@ -400,7 +397,7 @@ async function finalizePendingRegistration(
   ): Promise<PendingRegistrationOutcome> => {
     const userId = user.user_id;
     if (await isSignInMethodSwitchedOff(identityMutations, userId, "magic-link")) return invalidLink();
-    const firstProof = await proveEmail(userId, isEmailVerified(user, link.email));
+    const firstProof = await proveEmail(userId);
     if (firstProof.outcome === "refused") return unavailableUser();
     const verifiedEmail = await identityMutations.verifyEmailContactMethod({ userId, email: link.email });
     const result = await startOrResumeReservedAuth(

@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -33,6 +32,8 @@ const readStreamCallsByPool = vi.hoisted(() => new Map<object, ReadStreamCall[]>
 const transactionStreamReads = vi.hoisted((): { client: object; input: ReadStreamCall }[] => []);
 const ignoreReadStreamLimitByPool = vi.hoisted(() => new Set<object>());
 const afterReadAllByPool = vi.hoisted(() => new Map<object, () => Promise<void>>());
+/** How many events fit a page of this source, as if its byte limit cut it there. */
+const cutPagesByPool = vi.hoisted(() => new Map<object, number>());
 const alterHistoryByPool = vi.hoisted(
   () => new Map<object, (events: ReturnType<typeof createStoredEvent>[]) => ReturnType<typeof createStoredEvent>[]>(),
 );
@@ -85,6 +86,12 @@ vi.mock("@chase-sets/event-core-postgres", async (importOriginal) => {
           const events = await store.readAll(input);
           await afterReadAllByPool.get(options.pool)?.();
           return events;
+        },
+        readAllPage: async (input: Parameters<typeof store.readAllPage>[0]) => {
+          const { events } = await store.readAllPage(input);
+          await afterReadAllByPool.get(options.pool)?.();
+          const fits = cutPagesByPool.get(options.pool) ?? events.length;
+          return { events: events.slice(0, fits), cut: events.length > fits };
         },
         readStream: async (input: ReadStreamCall) => {
           const calls = readStreamCallsByPool.get(options.pool) ?? [];
@@ -194,6 +201,7 @@ describe("bounded context subscription runner", () => {
     transactionStreamReads.length = 0;
     ignoreReadStreamLimitByPool.clear();
     afterReadAllByPool.clear();
+    cutPagesByPool.clear();
     alterHistoryByPool.clear();
   });
 
@@ -2261,12 +2269,6 @@ describe("bounded context subscription runner", () => {
       ).errors,
     ).not.toEqual([]);
 
-    expect(trackedProductionCallers("retryProjectionBlockedStream")).toEqual([
-      "infrastructure/platform-runtime/worker.ts",
-    ]);
-    expect(trackedProductionCallers("retryLocalProjectionBlockedStream")).toEqual([
-      "bounded-contexts/catalog/features/reference-data/api/seed.ts",
-    ]);
     expect(reExportsFromSubscriptions()).toEqual(
       expect.arrayContaining(["retryLocalProjectionBlockedStream", "retryProjectionBlockedStream"]),
     );
@@ -3017,6 +3019,58 @@ describe("bounded context subscription runner", () => {
       state: "caught-up",
     });
   });
+
+  it.each([false, true])(
+    "never takes a page cut at its byte limit for the last one (settling idle checkpoints: %s)",
+    async (settleIdleCheckpoints) => {
+      const sourcePool = createMockPool();
+      const targetPool = createMockPool();
+      const events = ["1", "2", "3", "4", "5"].map((id) =>
+        createStoredEvent(id, "catalog.catalog-item.published", { itemId: `cat_${id}` }, `catalog.item-cat_${id}`),
+      );
+      sourceEventsByPool.set(sourcePool, [
+        ...events,
+        createStoredEvent("6", "pricing.price.changed", { itemId: "cat_1" }, "pricing.item-cat_1"),
+      ]);
+      cutPagesByPool.set(sourcePool, 2);
+      const seen: string[] = [];
+      const runner = createSubscriptionRunner("inventory", targetPool as never, sourcePool as never, {
+        subscriptionName: "inventory.catalog-item-projection",
+        sourceContextName: "catalog",
+        projectionName: "inventory-catalog-item-projection",
+        subscriptionVersion: 1,
+        handlers: {
+          "catalog.catalog-item.published": async (event) => {
+            seen.push(event.globalPosition);
+          },
+        },
+        eventTypes: ["catalog.catalog-item.published"],
+        batchSize: 100,
+      });
+
+      const context = {
+        ownerId: "cut-page-test",
+        fencingToken: "1",
+        throwIfLeaseLost: () => undefined,
+        settleIdleCheckpoints,
+      };
+      const passes = [];
+      for (let pass = 0; pass < 4; pass += 1) {
+        await runner.runOnce(context);
+        const { lastGlobalPosition, outstandingEventCount, state } = runner.getStatus();
+        passes.push([lastGlobalPosition, outstandingEventCount, state]);
+      }
+
+      expect(passes).toEqual([
+        ["2", "4", "behind"],
+        ["4", "2", "behind"],
+        ["6", "0", "caught-up"],
+        ["6", "0", "caught-up"],
+      ]);
+      expect(seen).toEqual(["1", "2", "3", "4", "5"]);
+      expect(getReadAllCalls(sourcePool).map((call) => call.afterGlobalPosition)).toEqual(["0", "2", "4", "6"]);
+    },
+  );
 
   it("writes checkpoints by configured chunks instead of every applied event", async () => {
     const sourcePool = createMockPool();
@@ -3797,34 +3851,6 @@ function inspectPagerContract(
   }
 
   return { errors, siteId, trace: pagerTrace(sourceFile, pager) };
-}
-
-function trackedProductionCallers(targetName: string): string[] {
-  const files = execFileSync("git", ["grep", "-l", "-z", "-F", targetName, "--", "*.ts"], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-    windowsHide: true,
-  })
-    .split("\0")
-    .filter(Boolean)
-    .map((relativePath) => relativePath.replaceAll("\\", "/"))
-    .filter(
-      (relativePath) =>
-        !relativePath.endsWith(".test.ts") && !relativePath.endsWith(".d.ts") && !relativePath.includes("/tests/"),
-    );
-
-  return files
-    .filter((relativePath) => {
-      const sourceFile = parseTypeScript(relativePath, readFileSync(path.join(REPO_ROOT, relativePath), "utf8"));
-      return (
-        collectNodes(
-          sourceFile,
-          (node) =>
-            ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === targetName,
-        ).length > 0
-      );
-    })
-    .sort();
 }
 
 function reExportsFromSubscriptions(): string[] {

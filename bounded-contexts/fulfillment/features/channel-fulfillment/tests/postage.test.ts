@@ -3694,6 +3694,37 @@ describe("weighed packages and label sheets", () => {
     ).toBeNull();
   });
 
+  it("refuses a sheet with a damaged label image, and makes it once the label is whole", async () => {
+    const { accept, postage, provider, buyAll } = setup();
+    const { batch } = await buyAll([await accept("parcel")]);
+    // A one-pixel PNG without its last chunk.
+    const cut = Uint8Array.from(
+      atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="),
+      (char) => char.charCodeAt(0),
+    ).slice(0, -12);
+    vi.mocked(provider.provider.readLabelDocument!).mockResolvedValueOnce({ contentType: "image/png", bytes: cut });
+    const app = new Hono<FulfillmentApiEnv>()
+      .use("*", async (c, next) => {
+        c.set("actor", actor);
+        c.set("context", context as never);
+        await next();
+      })
+      .route("/p", createChannelPostageRoutes(postage));
+    const sheet = () =>
+      app.request("/p/labels", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ attempt: batch.attempt, size: "4x6", mode: "test" }),
+      });
+    const refused = await sheet();
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "labels_unavailable", nextAction: expect.stringContaining("open each label") },
+    });
+    expect((await sheet()).status).toBe(200);
+    expect(provider.charges).toHaveLength(1);
+  });
+
   it("holds no more label bytes for a sheet than its budget, across every read", async () => {
     const one = labelPdf("shp_1").byteLength;
     const { accept, postage, provider, buyAll } = setup({ concurrency: 2, labelSheetBytes: one * 2 + one / 2 });

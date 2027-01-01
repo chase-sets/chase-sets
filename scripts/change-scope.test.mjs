@@ -851,7 +851,12 @@ const changeKinds = [
     name: "a context's metadata",
     changedFiles: ["bounded-contexts/pricing/context.json"],
     flags: [...runtimeChange, "integrationRiskRequired", "cortenPilotCheckRequired"],
-    direct: ["@chase-sets/app-platform-api", "@chase-sets/platform-runtime", "@chase-sets/pricing"],
+    direct: [
+      "@chase-sets/app-platform-api",
+      "@chase-sets/app-platform-worker",
+      "@chase-sets/platform-runtime",
+      "@chase-sets/pricing",
+    ],
   },
   {
     name: "a provider adapter",
@@ -1089,6 +1094,20 @@ describe("change-scope", () => {
     });
     expect(sweep.dbTestsRequired).toBe(true);
     expect(sweep.affectedWorkspaces).toEqual([]);
+  });
+
+  it.each([
+    "scripts/repository-wide-tests.mjs",
+    "scripts/lib/repository-read-guard.mjs",
+    "scripts/lib/repository-read-scope.mjs",
+  ])("runs every workspace's unit tests, and no DB tests, for %s", (changedFile) => {
+    expect(existsSync(changedFile)).toBe(true);
+    const workspaces = listWorkspacePackages({ repoRoot });
+    const scope = classifyChanges({ changedFiles: [changedFile], workspaces, baseDir: repoRoot });
+    expect(scope.affectedWorkspaces).toEqual(workspaces.map(({ name }) => name));
+    expect(scope.unitTestsRequired).toBe(true);
+    expect(scope.dbTestsRequired).toBe(false);
+    expect(scope.runtimeAffectedWorkspaces).toEqual([]);
   });
 
   it("treats a lockfile change as a runtime change of every workspace", () => {
@@ -1406,6 +1425,35 @@ describe("change-scope", () => {
       expect(scope.directlyAffectedWorkspaces).toEqual(["@test/app-platform-api", "@test/platform-runtime"]);
       expect(scope.directlyTestOnlyAffectedWorkspaces).toEqual(["@test/app-platform-api", "@test/platform-runtime"]);
     }
+  });
+
+  it.each([
+    ["bounded-contexts/checkout/features/sell-list/api/marketplace-handoff.ts", "@chase-sets/marketplace"],
+    ["bounded-contexts/checkout/support/request-support/checkout-confirmation.ts", "@chase-sets/marketplace"],
+    ["deployables/platform-api/__tests__/listing-channel-activation-composition.db.test.ts", "@chase-sets/marketplace"],
+    ["scripts/check-structure/marketplace-attempt-callers.mjs", "@chase-sets/marketplace"],
+    ["scripts/provider-object-disposition/provider-object-disposition-option-b.fixture.json", "@chase-sets/payments"],
+    ["deployables/platform-worker/src/context-registry.ts", "@chase-sets/app-platform-api"],
+    ["bounded-contexts/authenticity/context.json", "@chase-sets/app-platform-worker"],
+    ["bounded-contexts/checkout/tests/worker-graph.contract.json", "@chase-sets/app-platform-worker"],
+    [
+      "bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner/src/lib.rs",
+      "@chase-sets/app-platform-worker",
+    ],
+    [
+      "bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend/src/apply.rs",
+      "@chase-sets/app-platform-worker",
+    ],
+    ["scripts/workspace-source-aliases.mjs", "@chase-sets/app-tcgplayer-connector-extension"],
+    ["infrastructure/digitalocean/observability/locals.tf", "@chase-sets/observability"],
+    ["infrastructure/helm/platform/templates/observability-config.yaml", "@chase-sets/observability"],
+    ["deployables/platform-worker/src/main.ts", "@chase-sets/observability"],
+    ["bounded-contexts/checkout/features/sessions/api/checkout-observability-contract.ts", "@chase-sets/observability"],
+  ])("runs the unit tests that read %s from outside their dependencies", (changedFile, workspaceName) => {
+    expect(existsSync(changedFile)).toBe(true);
+    const scope = classifyChanges({ changedFiles: [changedFile] });
+    expect(scope.affectedWorkspaces).toContain(workspaceName);
+    expect(scope.runtimeAffectedWorkspaces).not.toContain(workspaceName);
   });
 
   it("escalates pricing event-subscription metadata to targeted DB admission", () => {
@@ -2985,23 +3033,25 @@ describe("change-scope", () => {
     expect(scope.composeSmokeRequired).toBe(false);
   });
 
-  it.each(["infrastructure/digitalocean/doks/main.tf", "infrastructure/digitalocean/doks/variables.tf"])(
-    "keeps DOKS-only Terraform changes plan-only and off cluster preview: %s",
-    (file) => {
-      const baseDir = path.join(process.cwd(), "repo");
-      const scope = classifyChanges({
-        baseDir,
-        changedFiles: [file],
-        workspaces: [workspace(baseDir, "deployables", "public-web", "@test/public-web")],
-      });
+  it.each([
+    "infrastructure/digitalocean/doks/main.tf",
+    "infrastructure/digitalocean/doks/variables.tf",
+    "infrastructure/digitalocean/observability/main.tf",
+    "infrastructure/digitalocean/observability/templates/docker-compose.yml.tftpl",
+  ])("keeps cluster and monitoring host Terraform changes plan-only and off cluster preview: %s", (file) => {
+    const baseDir = path.join(process.cwd(), "repo");
+    const scope = classifyChanges({
+      baseDir,
+      changedFiles: [file],
+      workspaces: [workspace(baseDir, "deployables", "public-web", "@test/public-web")],
+    });
 
-      expect(scope.terraformRequired).toBe(true);
-      expect(scope.deployRequired).toBe(false);
-      expect(scope.dockerImageRequired).toBe(false);
-      expect(scope.clusterPreviewRequired).toBe(false);
-      expect(scope.composeSmokeRequired).toBe(false);
-    },
-  );
+    expect(scope.terraformRequired).toBe(true);
+    expect(scope.deployRequired).toBe(false);
+    expect(scope.dockerImageRequired).toBe(false);
+    expect(scope.clusterPreviewRequired).toBe(false);
+    expect(scope.composeSmokeRequired).toBe(false);
+  });
 
   it.each([
     "deployables/corten-pilot/admin/src/app.rs",

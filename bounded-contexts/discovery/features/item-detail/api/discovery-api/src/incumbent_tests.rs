@@ -18,6 +18,7 @@ const ITEM_RELATIONS: &str = include_str!("item_page_relations.sql");
 const ITEM_MARKET: &str = include_str!("../../../domain/item-detail-market.ts");
 const ITEM_RUNTIME: &str = include_str!("../../runtime.ts");
 const SEARCH_ROUTES: &str = include_str!("../../../../search/api/route.ts");
+const CARD_SET_ROUTES: &str = include_str!("../../../../search/api/card-sets-route.ts");
 const SEARCH_RUNTIME: &str = include_str!("../../../../search/api/runtime.ts");
 const SEARCH_QUERIES: &str = include_str!("../../../../search/read-model/queries.ts");
 const SEARCH_TEXT: &str = include_str!("../../../../search/domain/normalization.ts");
@@ -45,6 +46,7 @@ const REFERENCES: &str = include_str!("../../../../../support/item-support/refer
 const SERVICES: &str = include_str!("../../../../../support/runtime-support/services.ts");
 const SHOPPING_ROUTES: &str = include_str!("../../../../google-shopping-operations/api/route.ts");
 const SHOPPING: &str = include_str!("../../../../google-shopping-operations/api/sync-job.ts");
+const SHOPPING_CALLED: &str = include_str!("../../../../google-shopping-operations/api/mcp.ts");
 const LIST_QUERY: &str =
     include_str!("../../../../../../../infrastructure/event-core-postgres/list-query.ts");
 const JOBS: &str =
@@ -71,6 +73,12 @@ const VISIBILITY: &str =
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/discovery.ts");
 const LIST_WORDS: &str = include_str!("../../../../../../../contracts/localization/locales/en.ts");
+const AGENTS: &str = include_str!("../../../../../support/ucp-support/catalog.ts");
+const CALLED: &str = include_str!("../../../../../support/item-support/mcp.ts");
+const MONEY: &str = include_str!("../../../../../../../contracts/localization/money.ts");
+const PICTURES: &str = include_str!("../../../../../support/item-support/public-product-images.ts");
+const ADDRESSES: &str =
+    include_str!("../../../../../../../infrastructure/platform-runtime/public-product-urls.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
 const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
 
@@ -96,6 +104,36 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            AGENTS,
+            "export const PRICE_FILTER_IGNORED_CONTENT",
+            "",
+            0x6483_a892_29d3_20d1,
+        ),
+        (
+            CALLED,
+            "function readOptionalPositiveInteger(",
+            "",
+            0xf753_a0ae_3bba_3f44,
+        ),
+        (
+            MONEY,
+            "export function formatMoney(",
+            "\n}\n",
+            0x478b_b346_d745_4780,
+        ),
+        (
+            PICTURES,
+            "import type { createPublicProductUrlPolicy }",
+            "",
+            0x6ab3_bdb0_919e_1ea5,
+        ),
+        (
+            ADDRESSES,
+            "export function absoluteHttpsUrl(",
+            "",
+            0x743e_1fa8_e70a_5aad,
+        ),
         (
             ITEM_ROUTES,
             "app.get(\"/:id/seller-overlay\"",
@@ -154,7 +192,7 @@ fn the_typescript_is_the_one_this_follows() {
             SEARCH_QUERIES,
             "const FACET_VALUE_LIMIT = ",
             "",
-            0x5ae0_3270_0e1b_ed53,
+            0x32e4_0888_b522_08de,
         ),
         (
             RETRIEVAL,
@@ -287,7 +325,7 @@ fn the_typescript_is_the_one_this_follows() {
             SIMILAR,
             "export const DISCOVERY_SIMILAR_ITEMS_DEFAULT_LIMIT",
             "",
-            0x2b98_e0f8_d324_9988,
+            0x2d11_a529_61a9_8b3a,
         ),
         (
             SET_ROUTES,
@@ -432,6 +470,24 @@ fn the_typescript_is_the_one_this_follows() {
             "app.get(\"/sync-jobs/:jobId\", ",
             "\n  app.get(\"/sync-jobs/:jobId/events\"",
             0xc8a8_bdfa_29d2_719b,
+        ),
+        (
+            SHOPPING_CALLED,
+            "const GOOGLE_SHOPPING_PERMISSION",
+            "\nfunction readDryRunMode(",
+            0xf2f6_199c_2fb5_7b56,
+        ),
+        (
+            SHOPPING_CALLED,
+            "function readRequiredString(",
+            "\nexport function createGoogleShoppingMcpHandlers(",
+            0x07b8_65f3_a383_dc1d,
+        ),
+        (
+            SHOPPING_CALLED,
+            "  const getSyncJob: McpToolHandler",
+            "\n  return {\n    toolHandlers: {\n",
+            0x884f_ad59_fa9f_6fac,
         ),
         (
             SHOPPING_ROUTES,
@@ -787,7 +843,7 @@ fn the_item_page_reads_what_the_reader_views_show() {
 const BASE: &str = "/api/marketplace";
 
 /// The function that registers the routes of each feature, and the file that has it.
-const FEATURES: [(&str, &str); 9] = [
+const FEATURES: [(&str, &str); 10] = [
     ("createProductAlertRoutes", ALERT_ROUTES),
     ("createSavedListPickerRoutes", RECENT_ROUTES),
     ("createGuestProductAlertRoutes", ALERT_ROUTES),
@@ -796,11 +852,12 @@ const FEATURES: [(&str, &str); 9] = [
     ("createGoogleShoppingSyncRoutes", SHOPPING_ROUTES),
     ("discoveryMarketRoutes", MARKET_ROUTES),
     ("discoveryItemSearchRoutes", SEARCH_ROUTES),
+    ("discoveryCardSetsRoutes", CARD_SET_ROUTES),
     ("discoveryItemDetailRoutes", ITEM_ROUTES),
 ];
 
-/// The routes that stay with the TypeScript API whatever the host is told: none.
-const LEFT: [(Method, &str); 0] = [];
+/// The routes that stay with the TypeScript API whatever the host is told.
+const LEFT: [(Method, &str); 1] = [(Method::GET, "/items/cards/sets")];
 
 /// A path and its method.
 type Route = (String, String);

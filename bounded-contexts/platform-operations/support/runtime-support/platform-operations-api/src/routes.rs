@@ -20,6 +20,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_policy_documents::{self as documents, reads};
+use chase_sets_settlement_payout_review_hold::Decider;
 use http::Method;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -32,6 +33,7 @@ const TAKE: &str = "/api/experience/reported-content/{targetType}/{targetId}/ack
 const ALERTS: &str = "/api/experience/risk-alerts";
 const ALERT_METRICS: &str = "/api/experience/risk-alerts/metrics";
 const ALERT: &str = "/api/experience/risk-alerts/{alertId}";
+const ALERT_ACT: &str = "/api/experience/risk-alerts/{alertId}/actions";
 const FEEDBACK: &str = "/api/experience/platform-feedback";
 const FEEDBACK_METRICS: &str = "/api/experience/platform-feedback/metrics";
 const FEEDBACK_PROMPT: &str = "/api/experience/platform-feedback/prompt";
@@ -54,9 +56,9 @@ const DEADLINES: &str = "/api/platform/support-deadline-policy";
 const DEADLINE: &str = "/api/platform/support-deadline-policy/{id}";
 const QUEUE: &str = "/api/marketplace/support-requests/ops";
 const FLOWS: &str = "/api/marketplace/support-requests/flows";
-const PURCHASES: &str = "/api/marketplace/support-requests/purchases";
-const SALES: &str = "/api/marketplace/support-requests/sales";
-const CASE: &str = "/api/marketplace/support-requests/{id}";
+pub(crate) const PURCHASES: &str = "/api/marketplace/support-requests/purchases";
+pub(crate) const SALES: &str = "/api/marketplace/support-requests/sales";
+pub(crate) const CASE: &str = "/api/marketplace/support-requests/{id}";
 const ORDER: &str = "/api/marketplace/support-requests/orders/{orderId}";
 const OPS_CASE: &str = "/api/marketplace/support-requests/ops/{id}";
 const DECISION: &str = "/api/marketplace/support-requests/{id}/return-decision";
@@ -91,6 +93,11 @@ const RETRY: &str =
     "/api/marketplace/support-requests/ops/{id}/remedies/{remedyId}/effects/{effect}/retry";
 const WAIVE: &str =
     "/api/marketplace/support-requests/ops/{id}/remedies/{remedyId}/effects/{effect}/override";
+
+/// Knows which accounts an operator belongs to.
+const IDENTITY: &str = "identity";
+/// Holds an account's payouts for a risk alert.
+const SETTLEMENT: &str = "settlement";
 
 const fn read(path: &'static str, access: Access, refusals: Refusals, waits: Waits) -> Rule {
     Rule {
@@ -228,6 +235,7 @@ pub static CONTEXT: Context = Context {
             of_reports(ALERTS, OF_ALERTS, Waits::All),
             of_reports(ALERT_METRICS, OF_ALERTS, FOR_ALERTS),
             of_reports(ALERT, OF_ALERTS, FOR_ALERTS),
+            post(ALERT_ACT, REPORTS_VIEW, OF_ALERTS),
             of_feedback(FEEDBACK, FEEDBACK_VIEW),
             of_feedback(FEEDBACK_METRICS, FEEDBACK_VIEW),
             of_feedback(FEEDBACK_PROMPT, Access::SignedIn),
@@ -300,7 +308,7 @@ pub static CONTEXT: Context = Context {
 
         projections: PROJECTIONS,
     },
-    reads: &[],
+    reads: &[IDENTITY, SETTLEMENT],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -486,12 +494,16 @@ pub const PROJECTIONS: &[Projection] = &[
 
 struct Routes {
     db: Pool,
+    identity: Pool,
+    settlement: Pool,
 }
 
 impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             db: hosted.database(NAME),
+            identity: hosted.database(IDENTITY),
+            settlement: hosted.database(SETTLEMENT),
         }
     }
 }
@@ -667,6 +679,23 @@ impl Routes {
             let body = coerce::parse(&body);
             return moderation::act(db, target, body.as_ref(), key, shown.as_deref(), &maker).await;
         }
+        if rule.path == ALERT_ACT {
+            let said = alerts::Said {
+                alert: call.params.get("alertId"),
+                body: coerce::parse(&body),
+                id: key,
+                shown,
+                may_hold: caller.may(alerts::HOLDS_MANAGE),
+            };
+            let decider = Decider {
+                settlement: &self.settlement,
+                identity: &self.identity,
+                user: &caller.user_id,
+                account: &caller.account_id,
+                maker: &documents::Maker::new(&caller, call.trace, call.commits),
+            };
+            return alerts::act(db, said, decider, &maker).await;
+        }
         let is_of_staff = !matches!(rule.path, FEEDBACK | DISMISS);
         let or_nothing = || (is_of_staff && !holds_half(&body)).then(|| json!({}));
         let body = coerce::parse(&body).or_else(or_nothing);
@@ -807,6 +836,7 @@ mod tests {
     async fn answered(rule: &'static Rule, query: &str) -> Result<Answer, Failed> {
         let body = match rule.path {
             ACT => r#"{"action":"dismiss"}"#.to_owned(),
+            ALERT_ACT => r#"{"action":"acknowledge"}"#.to_owned(),
             DEADLINES | DEADLINE => json!({ "flows": Policy::Deadlines.launch() }).to_string(),
             _ => SAID.to_owned(),
         };
@@ -837,7 +867,7 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([(NAME, pool.clone())]),
+            HashMap::from([NAME, IDENTITY, SETTLEMENT].map(|name| (name, pool.clone()))),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
@@ -857,6 +887,7 @@ mod tests {
         };
         let key = match rule.path {
             ACT => HeaderValue::from_static("rca_01KDWZ0000000000000000000A"),
+            ALERT_ACT => HeaderValue::from_static("raa_01KDWZ0000000000000000000A"),
             _ => HeaderValue::from_static("0123456789-0123456789_"),
         };
         let hash = HeaderValue::from_str(&"0".repeat(64)).unwrap();

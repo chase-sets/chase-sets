@@ -14,14 +14,15 @@ use crate::{
 };
 use chase_sets_api_mounts::rows;
 use chase_sets_event_store::{Pool, Session, Type, column};
-use chase_sets_identity_api::for_auth::{Contact, ForAuth, Sort};
+use chase_sets_identity_api::for_auth::{Contact, ContactProof, ForAuth, Sort};
 use chase_sets_owner_writes::transaction;
 use serde_json::{Value, json};
 
 /// `readFirstProof`. What it ends began before the millisecond after it.
 const PROOF: &str = "SELECT to_char((date_trunc('milliseconds', proven_at) + interval '1 millisecond') \
             AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
-        unconfirmed_contact_ids::text, ended_earlier AND settled_at IS NULL \
+        unconfirmed_contact_ids::text, ended_earlier AND settled_at IS NULL, \
+        to_char(proven_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
     FROM auth_first_contact_proofs WHERE user_id = $1";
 /// `recordFirstProof`
 const RECORD: &str = "INSERT INTO auth_first_contact_proofs \
@@ -46,8 +47,6 @@ const CLOCK: &str = "SELECT clock_timestamp()::text AS now";
 pub struct Proof<'a> {
     pub user: &'a str,
     pub contact: (Sort, &'a str),
-    /// Whether it is known to be theirs already.
-    pub is_verified: bool,
     /// Whether the request comes from a sign-in of theirs.
     pub is_own: bool,
 }
@@ -73,9 +72,10 @@ impl Stands {
 /// A first proof as it is stored.
 struct Stored {
     before: String,
-    /// Of what they were reached by when it was made, and had not shown to be theirs.
+    /// What else they were reached by when it was made.
     unconfirmed: Vec<String>,
     is_unfinished: bool,
+    proven: String,
 }
 
 impl Stored {
@@ -90,7 +90,20 @@ impl Stored {
             before: column(row, 0)?,
             unconfirmed: ids(unconfirmed),
             is_unfinished: column(row, 2)?,
+            proven: column(row, 3)?,
         }))
+    }
+
+    /// `isUnconfirmed`: whether this was there before it, and nobody has confirmed it since. One they do not have is
+    /// not refused. The times are written alike, to the millisecond.
+    fn refuses(&self, known: &ContactProof, contact: (Sort, &str)) -> bool {
+        let mut contacts = known.contacts.iter();
+        let own = contacts.find(|it| is_it(it, contact));
+        own.filter(|own| self.unconfirmed.contains(&own.id))
+            .is_some_and(|own| {
+                let confirmed = known.confirmed_at(&own.id);
+                !own.is_verified || confirmed.is_some_and(|at| at <= self.proven.as_str())
+            })
     }
 }
 
@@ -115,8 +128,8 @@ pub async fn clock(changes: &Changes<'_>) -> Result<String, Ended> {
     Ok(now.ok_or_else(rows::unread)?.to_owned())
 }
 
-/// None where it is refused: somebody entered the address or the number before the first proof, and nobody has
-/// confirmed it since.
+/// None where it is refused: the address or the number was there before the first proof of another one, and nobody
+/// has confirmed it since.
 pub async fn apply(
     changes: &Changes<'_>,
     identity: &ForAuth<'_>,
@@ -133,27 +146,23 @@ pub async fn apply(
     };
     let began = clock(changes).await?;
     let stored = Stored::of(&mut db.session().await?, user).await?;
-    if proof.is_verified && !stored.as_ref().is_some_and(|it| it.is_unfinished) {
-        return Ok(goes_on(began));
-    }
     let stored = match stored {
         Some(stored) => stored,
         None => {
-            let contacts = identity.contacts(user).await?;
-            if contacts.iter().any(|it| it.is_verified) {
+            let known = identity.contact_proof(user).await?;
+            // What an operator confirmed is verified, and they have not proved it.
+            if known.is_by_person {
                 return Ok(goes_on(began));
             }
-            let others = contacts.iter().filter(|it| !is_it(it, proof.contact));
+            let others = known.contacts.iter().filter(|it| !is_it(it, proof.contact));
             let others: Vec<&str> = others.map(|it| it.id.as_str()).collect();
             record(changes, user, (!proof.is_own).then_some(&others)).await?
         }
     };
-    if !stored.unconfirmed.is_empty() {
-        let contacts = identity.contacts(user).await?;
-        let own = contacts.iter().find(|it| is_it(it, proof.contact));
-        if own.is_some_and(|own| !own.is_verified && stored.unconfirmed.contains(&own.id)) {
-            return Ok(None);
-        }
+    if !stored.unconfirmed.is_empty()
+        && stored.refuses(&identity.contact_proof(user).await?, proof.contact)
+    {
+        return Ok(None);
     }
     if !stored.is_unfinished {
         return Ok(goes_on(clock(changes).await?));
@@ -213,6 +222,32 @@ mod tests {
         assert_eq!(ids(r#"["ctm_1",7,"ctm_2"]"#), ["ctm_1", "ctm_2"]);
         for none in ["[]", "null", "{}", r#""ctm_1""#] {
             assert!(ids(none).is_empty(), "{none}");
+        }
+    }
+
+    #[test]
+    fn one_that_is_verified_without_a_time_lets_them_in() {
+        let stored = Stored {
+            before: String::new(),
+            unconfirmed: vec!["ctm_1".into()],
+            is_unfinished: false,
+            proven: "2020-01-01T00:00:00.000Z".into(),
+        };
+        let email = Sort::Email;
+        for (id, is_verified, refuses) in [
+            ("ctm_1", false, true),
+            ("ctm_1", true, false),
+            ("ctm_2", false, false),
+        ] {
+            let mut known = ContactProof::default();
+            known.contacts.push(Contact {
+                id: id.into(),
+                sort: email.name().into(),
+                value: "a@example.test".into(),
+                is_verified,
+            });
+            assert_eq!(stored.refuses(&known, (email, "a@example.test")), refuses);
+            assert!(!stored.refuses(&known, (email, "b@example.test")));
         }
     }
 

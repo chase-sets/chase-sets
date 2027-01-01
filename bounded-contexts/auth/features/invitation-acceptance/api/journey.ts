@@ -218,7 +218,6 @@ export async function acceptInvitationAttempt(
       const proof = await applyFirstProof(services, identity, {
         userId: user.userId,
         contact: { type: "email", value: services.identity.normalizeEmail(authority.email) },
-        verified: user.emailVerified,
         actor,
         context,
       });

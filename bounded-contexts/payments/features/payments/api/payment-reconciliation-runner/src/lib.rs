@@ -9,6 +9,7 @@ use chase_sets_settlement_fulfillment_source_runner::wallet::signed_cents;
 use chase_sets_stripe::payments::{self, Liability, Outcome, Returned};
 use serde_json::{Map, Value, json};
 
+pub mod creation;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 mod reason;
@@ -49,7 +50,7 @@ const INTENT: &str = "payment-intent";
 const CREATION_REJECTED: &str = "payment_creation_rejected";
 /// How long after Stripe was first asked for a payment it may be asked again
 /// (`CREATE_REPLAY_MS`).
-pub(crate) const RESENDING_MS: i64 = 15 * 60 * 1000;
+pub const RESENDING_MS: i64 = 15 * 60 * 1000;
 /// How long after that the request that recorded the payment can still be on its way
 /// (`REQUEST_ON_ITS_WAY_MS`).
 pub(crate) const ON_ITS_WAY_MS: i64 = 75 * 1000;
@@ -111,6 +112,17 @@ impl Branch {
         })
     }
 
+    /// As a payment's first fact names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Balance => "balance",
+            Self::Session => "checkout-session",
+            Self::Saved => "saved",
+            Self::Agentic => "agentic",
+            Self::Inline => "buyer-inline",
+        }
+    }
+
     /// `creationPaymentKind`.
     fn kind(self) -> &'static str {
         match self {
@@ -129,7 +141,7 @@ impl Branch {
     }
 
     /// Whether what was sent to Stripe for it is known in full, and so can be sent again.
-    fn repeatable(self) -> bool {
+    pub fn repeatable(self) -> bool {
         matches!(self, Self::Session | Self::Saved)
     }
 }
@@ -358,6 +370,21 @@ impl Payment {
         self.reference.as_deref()
     }
 
+    /// What it is at Stripe, once that is known.
+    pub fn kind(&self) -> Option<&str> {
+        self.kind.as_deref()
+    }
+
+    /// Whether what Stripe made for it is recorded, for one that was recorded before that.
+    pub fn is_attached(&self) -> bool {
+        self.attached
+    }
+
+    /// A field of the first fact of it.
+    pub fn recorded(&self, field: &str) -> Option<&Value> {
+        self.root.get(field)
+    }
+
     /// Whether it was ever captured, whatever became of it since.
     pub fn captured(&self) -> bool {
         self.captured
@@ -407,15 +434,31 @@ impl Payment {
         }
     }
 
-    /// Why a capture that Stripe reports cannot be recorded as this payment's
-    /// (`captureMismatch`). Once one is recorded, what is returned of it has its own facts.
-    pub fn capture_mismatch(&self, seen: &payments::Payment) -> Option<Reason> {
-        if seen.outcome != Outcome::Captured {
-            None
-        } else if !self.captured && seen.returned.is_some() {
+    /// Whether `seen` was captured or cancelled for other money than was asked for
+    /// (`isAboutOtherMoney`). A capture has to name its amount. A cancellation that names
+    /// none is no different.
+    pub fn other_money(&self, seen: &payments::Payment) -> bool {
+        let compared = match seen.outcome {
+            Outcome::Captured => true,
+            Outcome::Cancelled => seen.amount.is_some_and(|cents| cents > 0),
+            _ => false,
+        };
+        compared && !(self.same_amount(seen) && self.same_currency(seen))
+    }
+
+    /// Why a capture or a cancellation that Stripe reports cannot be recorded as this
+    /// payment's (`amountMismatch`). Once a capture is recorded, what is returned of it has
+    /// its own facts.
+    pub fn amount_mismatch(&self, seen: &payments::Payment) -> Option<Reason> {
+        let captured = seen.outcome == Outcome::Captured;
+        if captured && !self.captured && seen.returned.is_some() {
             Some(CAPTURE_RETURNED)
-        } else if !self.same_amount(seen) || !self.same_currency(seen) {
-            Some(OTHER_CAPTURE)
+        } else if self.other_money(seen) {
+            Some(if captured {
+                OTHER_CAPTURE
+            } else {
+                OTHER_CANCELLATION
+            })
         } else {
             None
         }
@@ -436,7 +479,7 @@ impl Payment {
     }
 
     /// What Stripe said of it at `at` (`applyProviderPaymentResult`), when that is neither
-    /// a `mismatch` nor a `capture_mismatch`. A reason means that it still waits for its
+    /// a `mismatch` nor an `amount_mismatch`. A reason means that it still waits for its
     /// buyer or its bank.
     pub fn record(&mut self, seen: &payments::Payment, at: &str) -> Result<Option<Reason>, Reason> {
         match seen.outcome {
@@ -456,7 +499,7 @@ impl Payment {
     }
 
     /// `RecordPaymentAuthorization`.
-    fn authorize(&mut self, status: &str, at: &str) -> Result<(), Reason> {
+    pub fn authorize(&mut self, status: &str, at: &str) -> Result<(), Reason> {
         if self.status == Status::ProviderPending {
             return Err(NOT_ATTACHED);
         }
@@ -472,7 +515,7 @@ impl Payment {
     }
 
     /// `RecordPaymentCapture`.
-    fn capture(&mut self, status: &str, at: &str) -> Result<(), Reason> {
+    pub fn capture(&mut self, status: &str, at: &str) -> Result<(), Reason> {
         match self.status {
             Status::Captured => return Ok(()),
             Status::ProviderPending => return Err(NOT_ATTACHED),
@@ -512,7 +555,7 @@ impl Payment {
     }
 
     /// `RecordPaymentFailure`, of nothing that was ever captured.
-    fn fail(&mut self, seen: &payments::Payment, at: &str) -> Result<(), Reason> {
+    pub fn fail(&mut self, seen: &payments::Payment, at: &str) -> Result<(), Reason> {
         match self.status {
             Status::Failed => return Ok(()),
             Status::ProviderPending => return Err(NOT_ATTACHED),
@@ -528,7 +571,7 @@ impl Payment {
     }
 
     /// `CancelPayment`.
-    fn cancel(&mut self, at: &str) -> Result<(), Reason> {
+    pub fn cancel(&mut self, at: &str) -> Result<(), Reason> {
         match self.status {
             Status::ProviderPending => Err(NOT_ATTACHED),
             Status::Cancelled => Ok(()),

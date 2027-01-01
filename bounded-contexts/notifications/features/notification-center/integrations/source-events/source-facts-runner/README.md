@@ -20,7 +20,7 @@ A member with a blocked stream stops the members after it, as the incumbent's
 group does.
 
 The worker's native host runs it as group `notice-facts` when
-`WORKER_NATIVE_PROJECTION_GROUPS` lists it; nothing does by default, so the
+`WORKER_NATIVE_PROJECTION_GROUPS` lists it, as staging's does. Elsewhere the
 TypeScript incumbent keeps running. The pass, its recovery and the operator's
 blocked-stream retry go through the shared projection runner. The tests pin the
 mappers, the intents, the handler registration, the case directory, the link
@@ -62,6 +62,20 @@ A case's notifications depend on the stored parties at the time the fact is
 applied. A later opening of the same case replaces them, and a rebuild rewrites a
 pending notification from the parties as they are then, as the incumbent does.
 
+## Payment disputes
+
+The crate also runs `notifications-payment-dispute-outbox-projection`, a group of its own whose
+one source is Payments. The host serves it as `notice-disputes`, off by default. Each
+`payments.payment-disputed` tells the seller of each of the payment's orders whether the bank asks
+about the payment, closed its question, disputed it, or how the dispute ended.
+
+A notice is queued once for each dispute, order and stage. Reports can come out of order, so the group
+first looks in `notification_outbox` for a later stage of the same dispute and order, sent or not, and
+tells nothing if there is one. The group owns no table and is `replay-only`.
+
+An order id that no page can link to quarantines the stream of the payment. A stage, a dispute id or a
+seller that is no text, or `sellerPayouts` that is no list, stalls the group until a handback.
+
 ## Differences from the incumbent
 
 A handler that throws quarantines the stream on both sides: an id a page link
@@ -102,6 +116,8 @@ ledger and the quarantine through:
 - throws in six members, last to first, each of which stops the members after it
 - the operator's retries, one still blocked and one that applies
 - a recovery that blocked streams keep from finishing
+- payment disputes: every stage in and out of order, several sellers, a handover, a lost marker, a
+  rebuild, a refused order with its retry, and a stall with its handback
 
 The deploy's bootstrap still applies this group in TypeScript, under the same
 lease (`requiredDuringBootstrap`).

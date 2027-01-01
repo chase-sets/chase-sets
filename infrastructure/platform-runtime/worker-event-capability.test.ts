@@ -159,6 +159,7 @@ describe("worker event capability", () => {
     await expect(admission.check()).resolves.toEqual({ admitted: true });
     expect(query).toHaveBeenLastCalledWith(expect.stringContaining("FROM platform_worker_quiesces"), [
       PLATFORM_WORKER_KIND,
+      JSON.stringify(capable),
     ]);
     workers = [...workers, worker("wrk_rolled_back", { startedSecondsAgo: 1, heartbeatSecondsAgo: 1 }, old)];
     await expect(admission.check()).resolves.toEqual({

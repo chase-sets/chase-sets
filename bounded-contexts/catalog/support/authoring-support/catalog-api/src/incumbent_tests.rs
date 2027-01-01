@@ -3,9 +3,10 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, acceptance, aliases, attention, batches, blueprints, categories, components, coverage,
-    dimensions, fields, impact, import_changes, imports, items, jobs, mappings, observations,
-    profiles, publishing, references, scopes, templates, uses,
+    CONTEXT, acceptance, aliases, attention, attention_queue, batches, blueprints, categories,
+    components, coverage, dimensions, fields, impact, import_changes, imports, items, jobs,
+    mappings, observations, profiles, publishing, references, scopes, table::iso_utc, templates,
+    uses,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -176,6 +177,15 @@ const ATTENTION_ITEMS: &str =
     include_str!("../../../../features/attention-queue/read-model/attention-item.ts");
 const ATTENTION_WORDS: &str =
     include_str!("../../../../features/attention-queue/ui/localization/locales/en.ts");
+const QUEUE: &str = include_str!("../../../../features/attention-queue/api/runtime.ts");
+const QUEUE_CONTRACT: &str = include_str!("../../../../features/attention-queue/api/contracts.ts");
+const QUEUE_ITEMS: &str =
+    include_str!("../../../../features/attention-queue/read-model/collectors.ts");
+const QUEUE_DRAFTS: &str =
+    include_str!("../../../../features/attention-queue/read-model/missing-field-queries.ts");
+const QUEUE_ASIDE: &str =
+    include_str!("../../../../features/attention-queue/read-model/dismissal-queries.ts");
+const SEED_IDS: &str = include_str!("../../../../../../contracts/catalog-seed/ids.ts");
 const OBSERVATION_ROUTES: &str =
     include_str!("../../../../features/source-observations/api/route.ts");
 const OBSERVATION_REVIEW_ROUTES: &str = include_str!(
@@ -186,6 +196,9 @@ const CANDIDATE_ROUTES: &str = include_str!(
 );
 const BULK_JOB_ROUTES: &str = include_str!(
     "../../../../features/source-observations/api/route-modules/bulk-review-job-routes.ts"
+);
+const SCOPE_PROMOTION_ROUTES: &str = include_str!(
+    "../../../../features/source-observations/api/route-modules/scope-promotion-routes.ts"
 );
 const OPTION_ROUTES: &str = include_str!(
     "../../../../features/source-observations/api/route-modules/provider-options-routes.ts"
@@ -253,6 +266,14 @@ const BATCH_RUNTIME: &str = include_str!("../../../../features/scope-sync-batche
 const BATCH_CREDITS: &str =
     include_str!("../../../../features/scope-sync-batches/domain/import-credits.ts");
 const BATCHES: &str = include_str!("../../../../features/scope-sync-batches/read-model/store.ts");
+const HELD_FILE: &str =
+    include_str!("../../../../features/scope-sync-batches/domain/held-set-export.ts");
+const HELD_UPLOAD: &str =
+    include_str!("../../../../features/scope-sync-batches/api/held-set-upload.ts");
+const HELD_SETS: &str =
+    include_str!("../../../../features/scope-sync-batches/api/held-set-resolution.ts");
+const TCGPLAYER: &str =
+    include_str!("../../../../features/source-observations/api/providers/tcgplayer/adapter.ts");
 const BATCH_WORDS: &str =
     include_str!("../../../../features/scope-sync-batches/ui/localization/locales/en.ts");
 const SCOPE_PLANS: &str = include_str!(
@@ -933,7 +954,7 @@ fn the_typescript_is_the_one_this_follows() {
             ALIAS_SOURCES,
             "export const catalogAliasSourceGovernancePolicies =",
             "\n]",
-            0x7da5_af86_f693_85a6,
+            0x4b52_42ad_4f52_39b1,
         ),
         (
             ALIAS_SOURCES,
@@ -1537,12 +1558,6 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             BATCH_ROUTES,
-            "  app.use(\"*\", async (c, next) => {",
-            "  // Every capture outcome",
-            0x4b1f_ed41_bfbe_6cf8,
-        ),
-        (
-            BATCH_ROUTES,
             "  app.get(\"/:batchId\", async (c) => {",
             "\n  return app;\n",
             0x8110_c83d_6f09_3c53,
@@ -1552,6 +1567,18 @@ fn the_typescript_is_the_one_this_follows() {
             "  async function cancel(input: {",
             "\n  return {\n",
             0xec0d_17b9_9c43_2ce3,
+        ),
+        (
+            BATCHES,
+            "  async function create(input: {",
+            "  async function get(batchId: string",
+            0x3a67_c5cd_01dc_925b,
+        ),
+        (
+            BATCHES,
+            "  async function findCompletedByFingerprint(",
+            "  async function listUnits(",
+            0x3778_cdd5_937e_9fa3,
         ),
         (
             BATCHES,
@@ -1582,6 +1609,42 @@ fn the_typescript_is_the_one_this_follows() {
             "const costUnknown =",
             "",
             0x097f_fae0_8c4c_7d9e,
+        ),
+        (
+            BATCH_ROUTES,
+            "  app.post(\"/resolve-held-sets\"",
+            "  app.post(\"/preview\"",
+            0x1fb3_e5c1_15bb_2a74,
+        ),
+        (
+            HELD_FILE,
+            "export const heldSetExportContract = ",
+            "",
+            0xd928_f4cf_5417_e42c,
+        ),
+        (
+            HELD_UPLOAD,
+            "async function readHeldSetMultipart(",
+            "",
+            0x1bc9_0bab_3b0c_0214,
+        ),
+        (
+            HELD_SETS,
+            "export async function resolveHeldSetExport(",
+            "",
+            0x5064_526c_433d_f570,
+        ),
+        (
+            TCGPLAYER,
+            "export const TCGPLAYER_POKEMON_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY = ",
+            "export const TCGPLAYER_ONE_PIECE_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY = ",
+            0x3d6a_da0d_cf59_3b2d,
+        ),
+        (
+            TCGPLAYER,
+            "export const tcgplayerSingleCardUnitConstraints: ",
+            "export function constraintsForTcgplayerUnit(",
+            0x5b63_8ded_2ea1_809f,
         ),
         (
             ATTENTION,
@@ -2086,7 +2149,7 @@ fn the_typescript_is_the_one_this_follows() {
             ALIAS_SOURCES,
             "export const catalogAliasSourceGovernancePolicies = ",
             "] as const",
-            0x140e_ee54_fcac_2344,
+            0x4f01_077d_c8b8_18c1,
         ),
         (
             ALIAS_SOURCES,
@@ -2425,6 +2488,54 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0xbbe5_893d_8fb8_efd0,
         ),
+        (
+            ATTENTION_ROUTES,
+            "  app.get(\"/\"",
+            "  app.post(\"/commands\"",
+            0x2e99_6b7b_8b86_ed05,
+        ),
+        (
+            ATTENTION_ITEMS,
+            "export const CATALOG_ATTENTION_SEVERITY_RANK: ",
+            "export type CatalogAttentionResolutionMode = ",
+            0x6286_ddd5_9a18_88e0,
+        ),
+        (
+            ATTENTION_ITEMS,
+            "export function sortCatalogAttentionItems(",
+            "",
+            0xab93_9711_1017_e1f1,
+        ),
+        (
+            QUEUE,
+            "  async function readObservedControlPlane(",
+            "",
+            0x763b_8706_f0da_42bb,
+        ),
+        (
+            QUEUE_CONTRACT,
+            "export function parseCatalogAttentionQueueWindow(",
+            "",
+            0xaaf4_40b5_df41_5f7d,
+        ),
+        (
+            QUEUE_ITEMS,
+            "function drawerResolution(",
+            "",
+            0x4bd1_1ac8_2ff5_230d,
+        ),
+        (
+            QUEUE_DRAFTS,
+            "export async function readCatalogMissingFieldAttentionRows(",
+            "",
+            0xbbb4_8ac6_82ea_aee1,
+        ),
+        (
+            QUEUE_ASIDE,
+            "function activeDismissalSql(",
+            "export async function listAttentionDismissals(",
+            0xcd4c_3dd0_f215_f317,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -2486,6 +2597,116 @@ fn the_names_and_the_cards_of_a_set_are_read_as_the_typescript_reads_them() {
     assert_eq!(flat(&counts), scopes::CARDS);
 }
 
+/// The statements of the attention queue, whose parts the TypeScript puts together, besides how they are
+/// laid out and that the times they are given are said to be times.
+#[test]
+fn what_waits_for_an_operator_is_read_as_the_typescript_reads_it() {
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let quoted = |source: &str, from: &str| {
+        let text = part(source, from, "`");
+        text[from.len()..].to_owned()
+    };
+    let aside = |of: &str| {
+        let text = quoted(QUEUE_ASIDE, "nowSql: string): string {\n  return `(");
+        flat(&format!("({text}"))
+            .replace("${alias}", of)
+            .replace("${nowSql}", "$1::timestamptz")
+    };
+    let parked = |text: &str| {
+        let whole = quoted(QUEUE_ASIDE, "return `EXISTS (");
+        let whole = format!("EXISTS ({whole}").replace(
+            "${activeDismissalSql(\"parked\", nowSql)}",
+            &aside("parked"),
+        );
+        let (before, rest) = text
+            .split_once("${catalogAttentionItemParkedSql(\"")
+            .unwrap();
+        let (key, after) = rest.split_once("\", \"$1\")}").unwrap();
+        format!("{before}{}{after}", whole.replace("${itemKeySql}", key))
+    };
+    let timed = |text: &str| {
+        let mut text = text.to_owned();
+        while let Some((before, rest)) = text.split_once("${catalogIsoUtcTimestamp(\"") {
+            let (named, after) = rest.split_once("\")}").unwrap();
+            let (column, name) = named.split_once("\", \"").unwrap();
+            text = format!("{before}{}{after}", iso_utc(column, name));
+        }
+        text
+    };
+    let status = part(ALIAS_QUERIES, "const candidateReviewStatus = \"", "\";");
+    let status = status.split_once('"').unwrap().1;
+    let from = quoted(ALIAS_QUERIES, "const candidateReviewFrom = `");
+    let superseded = part(
+        OBSERVATION_QUERIES,
+        "export function supersededCatalogMergeCandidateSql(",
+        "\n}\n",
+    );
+    let superseded = superseded.split('`').nth(1).unwrap();
+    let superseded = superseded.replace("${alias}", "c");
+    for (source, function, query) in [
+        (
+            MAPPING_ROWS,
+            "readProposedProviderScopeMappingAttentionWindow",
+            attention_queue::MAPPINGS,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "readCatalogMergeCandidateAttentionWindow",
+            attention_queue::CANDIDATES,
+        ),
+        (
+            ALIAS_QUERIES,
+            "readPendingAliasCandidateAttentionWindow",
+            attention_queue::ALIASES,
+        ),
+        (
+            SCOPE_QUERIES,
+            "readStaleActiveCatalogScopeRecordAttentionWindow",
+            attention_queue::SCOPES,
+        ),
+    ] {
+        let code = part(
+            source,
+            &format!("export async function {function}("),
+            "\n}\n",
+        );
+        let texts: Vec<&str> = code.split('`').skip(1).step_by(2).collect();
+        let [cohort, counted, told] = texts[..] else {
+            panic!("{function}: {}", texts.len());
+        };
+        let cohort = parked(cohort)
+            .replace("${candidateReviewFrom}", &from)
+            .replace("${candidateReviewStatus}", status)
+            .replace("${supersededCatalogMergeCandidateSql(\"c\")}", &superseded)
+            .replace("updated_at < $2", "updated_at < $2::timestamptz");
+        let put = |text: &str| {
+            let text = text.replace("${cohort}", &cohort);
+            flat(&timed(&text.replace("${candidateReviewStatus}", status)))
+        };
+        assert_eq!(put(counted), query.counted(), "{function}");
+        assert_eq!(put(told), query.told(), "{function}");
+    }
+    let drafts = quoted(QUEUE_DRAFTS, "await db.query<DraftGroupRow>(\n    `");
+    assert_eq!(flat(&timed(&drafts)), attention_queue::DRAFTS);
+    let asked = quoted(QUEUE_ASIDE, "await db.query<{ item_key: string }>(\n    `");
+    let asked = asked.replace(
+        "${activeDismissalSql(\"dismissal\", \"$1\")}",
+        &aside("dismissal"),
+    );
+    assert_eq!(flat(&asked), attention_queue::ASIDE);
+    for (name, id) in ["set", "expansion"].iter().zip(attention_queue::SET_FIELDS) {
+        let line = format!("{name}: \"{id}\" as SeedFieldId,");
+        assert!(SEED_IDS.contains(&line), "{line}");
+    }
+    let [usual, most] = attention_queue::LIMITS;
+    for line in [
+        format!("CATALOG_ATTENTION_DEFAULT_WINDOW_LIMIT = {usual};"),
+        format!("CATALOG_ATTENTION_MAX_WINDOW_LIMIT = {most};"),
+    ] {
+        assert!(ATTENTION_ITEMS.contains(&line), "{line}");
+    }
+}
+
 /// What a change of a version would race is counted by the TypeScript's own query, besides how it is
 /// laid out.
 #[test]
@@ -2545,11 +2766,12 @@ const FEATURES: [(&str, &str, &str); 17] = [
 ];
 
 /// What the routes of source observations are put together from.
-const OBSERVATION_PARTS: [(&str, &str); 8] = [
+const OBSERVATION_PARTS: [(&str, &str); 9] = [
     ("providerOptionRoutes", OPTION_ROUTES),
     ("providerProfileRoutes", PROFILE_ROUTES),
     ("promotionReviewRoutes", PROMOTION_ROUTES),
     ("bulkReviewJobRoutes", BULK_JOB_ROUTES),
+    ("scopePromotionRoutes", SCOPE_PROMOTION_ROUTES),
     ("integrationJobRoutes", IMPORT_ROUTES),
     ("catalogMergeCandidateRoutes", CANDIDATE_ROUTES),
     ("primaryWorkbenchSurfaceRoutes", WORKBENCH_ROUTES),
@@ -2559,9 +2781,10 @@ const OBSERVATION_PARTS: [(&str, &str); 8] = [
     ),
 ];
 
-/// The reads of source observations that are left: what asks a provider or a setting of the API, and
-/// the pages made of all of it.
-const OBSERVATION_READS_LEFT: [&str; 7] = [
+/// The reads of source observations that are left: how far the promotion of a set is, what asks a
+/// provider or a setting of the API, and the pages made of all of it.
+const OBSERVATION_READS_LEFT: [&str; 8] = [
+    "/scopes/{scopeRecordId}/promotion",
     "/integration-options",
     "/integration-control-plane/readiness",
     "/workbench-surfaces/daily/import-preview",
@@ -2586,7 +2809,7 @@ const OBSERVATION_CHANGES_LEFT: [(&str, &str); 8] = [
     ("POST", "/reapply"),
 ];
 
-/// What the TypeScript API still answers of these features.
+/// What this crate leaves of these features. `catalog-promotions-api` answers the second.
 const LEFT: [(&str, &str); 4] = [
     ("GET", "/api/catalog/attention-queue"),
     (
@@ -2604,19 +2827,10 @@ const LEFT: [(&str, &str); 4] = [
 ];
 
 /// What is left of the batches of sets: whatever plans one or counts what it would cost.
-const BATCHES_LEFT: [(&str, &str); 14] = [
-    ("POST", "/count-capture/baseline"),
-    ("POST", "/count-capture/initial-notice"),
-    ("POST", "/count-capture/usage"),
-    ("POST", "/count-capture/quote-readback"),
-    ("POST", "/count-capture/final-notice"),
-    ("POST", "/count-capture/freeze"),
-    ("POST", "/count-capture/complete"),
-    ("POST", "/count-capture/pre-confirm"),
+const BATCHES_LEFT: [(&str, &str); 5] = [
     ("POST", "/counts/quote"),
     ("POST", "/counts/acquire"),
     ("GET", "/counts/quote/{quoteId}"),
-    ("POST", "/resolve-held-sets"),
     ("POST", "/preview"),
     ("POST", "/confirm"),
 ];
@@ -2943,6 +3157,7 @@ fn a_caller_reads_the_same_words() {
         ("kindRequired", attention::NO_KIND),
         ("reasonRequired", attention::NO_REASON),
         ("deferTimeRequired", attention::NO_TIME),
+        ("unknownKind", attention_queue::UNKNOWN),
     ] {
         let line = format!("\"catalog.features.attentionQueue.api.route.{one}\": \"{told}\",");
         said(&words, &line);

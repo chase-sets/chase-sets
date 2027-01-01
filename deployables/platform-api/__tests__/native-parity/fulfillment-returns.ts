@@ -26,7 +26,7 @@ const numbers = '{"whole":1.0,"small":1e-7,"large":1e21,"exact":1234567890123456
 const words = "Glurak: “Rúnir” 🐉 <b>&amp;</b> \\ \"\t'";
 const outbound = id("shp", 8_001);
 
-const returned = (n: number, change: Row = {}) => ({
+export const returned = (n: number, change: Row = {}) => ({
   return_shipment_id: id("rsh", n),
   remedy_id: id("rem", n),
   support_request_id: id("spr", n),
@@ -58,7 +58,7 @@ const intake = (...types: readonly string[]) => ({
 });
 
 /** Returns by what is special about each. */
-const parcels = {
+export const parcels = {
   full: 1,
   first: 2,
   corrected: 20,
@@ -284,7 +284,7 @@ const metadata = {
   idempotencyKey: "k",
   policyVersion: "return-1",
 };
-const requested = (n: number, version = 2, change: Row = {}): Stored => [
+export const requested = (n: number, version = 2, change: Row = {}): Stored => [
   `fulfillment.return-shipment.requested.v${version}`,
   {
     returnShipmentId: id("rsh", n),

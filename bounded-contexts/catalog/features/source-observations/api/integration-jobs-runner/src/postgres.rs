@@ -54,9 +54,11 @@ mod candidates;
 mod cards;
 mod listed;
 mod patience;
+mod reads;
 mod reapply;
 pub use listed::listed;
 use patience::Patience;
+pub use reads::Reads;
 
 /// How long a set may take to be read.
 const READING: Duration = Duration::from_secs(40);
@@ -76,7 +78,7 @@ const TRIES: usize = 3;
 const ATTEMPTS: i32 = 5;
 
 /// `listProfileVersions` of one provider, or of all.
-const PROFILES: &str = "SELECT provider_key, profile_key, profile_version, ingestion_unit_key,
+pub const PROFILES: &str = "SELECT provider_key, profile_key, profile_version, ingestion_unit_key,
             lifecycle, active, profile_json,
             executable_mapping_contract_json #>> '{ingestionUnitIdentity,unitKey}',
             executable_mapping_contract_json,
@@ -91,7 +93,8 @@ const PROFILES: &str = "SELECT provider_key, profile_key, profile_version, inges
 const STREAMS: &str = "SELECT stream_id, stream_version, event_type,
             CASE WHEN payload ? 'sourcePayload'
                 THEN payload || '{\"sourcePayload\": null}'::jsonb
-                ELSE payload - 'encodedPayload' END
+                ELSE payload - 'encodedPayload' END,
+            metadata->>'correctedByCandidateId'
      FROM event_store_events
      WHERE stream_id = ANY($1)
      ORDER BY stream_id, stream_version";
@@ -844,31 +847,34 @@ async fn histories(handler: &Handler<'_>, streams: &[String]) -> Result<Historie
 /// The stored versions of a provider's profiles, or of every provider for an empty key. `Halt::Fail` says
 /// which cannot be read.
 pub async fn versions(handler: &Handler<'_>, provider: &str) -> Result<Vec<Stored>, Halt> {
-    let mut versions = Vec::new();
-    for row in handler.rows(PROFILES, &[&provider]).await? {
-        let version = Version::read(Stated {
-            provider: at(&row, 0)?,
-            key: at(&row, 1)?,
-            version: at(&row, 2)?,
-            unit: at::<Option<String>>(&row, 3)?.unwrap_or_default(),
-            lifecycle: at(&row, 4)?,
-            is_active: at(&row, 5)?,
-            profile: at(&row, 6)?,
-            contract_unit: at(&row, 7)?,
-            seal: String::new(),
-        });
-        let contract = match at::<Option<Value>>(&row, 8)?.unwrap_or_default() {
-            // An older row keeps its JSON as a text.
-            Value::String(json) => crate::json::parse(&json).unwrap_or_default(),
-            contract => contract,
-        };
-        versions.push(Stored {
-            version: version.map_err(fail)?,
-            contract,
-            place: at(&row, 9)?,
-        });
-    }
-    Ok(versions)
+    let rows = handler.rows(PROFILES, &[&provider]).await?;
+    rows.iter().map(|row| stored(row)?.map_err(fail)).collect()
+}
+
+/// A row of `PROFILES`. The refusal says which cannot be read.
+pub fn stored(row: &Row) -> Result<Result<Stored, Refusal>, Error> {
+    let version = Version::read(Stated {
+        provider: at(row, 0)?,
+        key: at(row, 1)?,
+        version: at(row, 2)?,
+        unit: at::<Option<String>>(row, 3)?.unwrap_or_default(),
+        lifecycle: at(row, 4)?,
+        is_active: at(row, 5)?,
+        profile: at(row, 6)?,
+        contract_unit: at(row, 7)?,
+        seal: String::new(),
+    });
+    let contract = match at::<Option<Value>>(row, 8)?.unwrap_or_default() {
+        // An older row keeps its JSON as a text.
+        Value::String(json) => crate::json::parse(&json).unwrap_or_default(),
+        contract => contract,
+    };
+    let place = at(row, 9)?;
+    Ok(version.map(|version| Stored {
+        version,
+        contract,
+        place,
+    }))
 }
 
 fn at<'a, T: FromSql<'a>>(row: &'a Row, column: usize) -> Result<T, Error> {

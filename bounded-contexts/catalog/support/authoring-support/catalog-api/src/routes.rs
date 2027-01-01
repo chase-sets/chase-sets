@@ -5,7 +5,7 @@ use crate::{
     NAME, Stop, acceptance, aliases, attention, authored, batches, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
-    components, contents, coverage, dimensions, discoveries, fields, impact, import_changes,
+    components, contents, coverage, dimensions, discoveries, fields, held, impact, import_changes,
     imports, items, jobs, mappings, measures, observation, observations, profiles, publishing,
     queue,
     references::{self, ReferenceRecord, ReferenceType},
@@ -82,15 +82,6 @@ const fn relayed(path: &'static str) -> Relayed {
     }
 }
 
-/// A request that belongs to a recorded count.
-const fn counting(method: Method, path: &'static str) -> Relayed {
-    Relayed {
-        method,
-        path,
-        asked: Some(Asked::Header(batches::MARKER)),
-    }
-}
-
 /// A preview changes nothing, and is still only for those who may change something.
 const fn manage(method: Method, path: &'static str) -> Rule {
     Rule {
@@ -131,6 +122,30 @@ macro_rules! projections {
         }),+]
     };
 }
+
+/// What a read of the Catalog waits for where nobody says which of them it needs.
+pub const PROJECTIONS: &[Projection] = projections! {
+    "catalog-dimension-projection" "v1"
+    "catalog-display-template-projection" "v1"
+    "catalog-field-projection" "v1"
+    "catalog-reference-data-projection" "v1"
+    "catalog-component-projection" "v1"
+    "catalog-admin-component-detail-projection" "v1"
+    "catalog-blueprint-projection" "v1"
+    "catalog-admin-blueprint-detail-projection" "v1"
+    "catalog-category-projection" "v1"
+    "catalog-admin-category-projection" "v1"
+    "catalog-item-projection" "v1"
+    "catalog-admin-catalog-item-projection" "v1"
+    "catalog-product-contents-projection" "v1"
+    "catalog-product-measures-projection" "v1"
+    "catalog-scope-registry-projection" "v1"
+    "catalog-provider-scope-mapping-projection" "v1"
+    "catalog-source-observation-projection" "v1"
+    "catalog-alias-projection" "v1"
+    "catalog-attention-dismissal-projection" "v1"
+    "catalog-product-measure-resolution" "v2"
+};
 
 pub static CONTEXT: Context = Context {
     mount: &Mount {
@@ -293,6 +308,7 @@ pub static CONTEXT: Context = Context {
             post(batches::CANCEL),
             post(batches::RESUME),
             post(batches::RETRY),
+            post(held::RESOLVE),
             read(measures::ALL),
             post(measures::ALL),
             post(measures::PREVIEW),
@@ -331,33 +347,14 @@ pub static CONTEXT: Context = Context {
         relayed: &[
             relayed(observations::OPTIONS),
             relayed(observations::SURFACE),
-            counting(Method::GET, batches::ONE),
-            counting(Method::POST, batches::CANCEL),
-            counting(Method::POST, batches::RESUME),
-            counting(Method::POST, batches::RETRY),
+            // A file that this host has no room for. The TypeScript API takes up to 16 MiB.
+            Relayed {
+                method: Method::POST,
+                path: held::RESOLVE,
+                asked: Some(Asked::Larger(held::LARGEST)),
+            },
         ],
-        projections: projections! {
-            "catalog-dimension-projection" "v1"
-            "catalog-display-template-projection" "v1"
-            "catalog-field-projection" "v1"
-            "catalog-reference-data-projection" "v1"
-            "catalog-component-projection" "v1"
-            "catalog-admin-component-detail-projection" "v1"
-            "catalog-blueprint-projection" "v1"
-            "catalog-admin-blueprint-detail-projection" "v1"
-            "catalog-category-projection" "v1"
-            "catalog-admin-category-projection" "v1"
-            "catalog-item-projection" "v1"
-            "catalog-admin-catalog-item-projection" "v1"
-            "catalog-product-contents-projection" "v1"
-            "catalog-product-measures-projection" "v1"
-            "catalog-scope-registry-projection" "v1"
-            "catalog-provider-scope-mapping-projection" "v1"
-            "catalog-source-observation-projection" "v1"
-            "catalog-alias-projection" "v1"
-            "catalog-attention-dismissal-projection" "v1"
-            "catalog-product-measure-resolution" "v2"
-        },
+        projections: PROJECTIONS,
     },
     // Where the requests are that rest on what an item is in.
     reads: &[MARKETPLACE],
@@ -506,6 +503,7 @@ impl Routes {
                 changes_only_databases();
                 batches::command(db, path, (id, ""), call.signed_in()?).await?
             }
+            ("POST", held::RESOLVE) => held::resolve(db, call).await?,
             ("POST", batches::RETRY) => {
                 let (id, set) = (call.params.get("batchId"), call.params.get("scopeRecordId"));
                 changes_only_databases();
@@ -713,7 +711,13 @@ mod tests {
             }),
             params: rule.params(path),
             query: Query::parse(Some("scopeRecordId=csr_1&operation=retire")),
-            headers: HeaderMap::from_iter([(http::header::IF_MATCH, "a".parse().unwrap())]),
+            headers: HeaderMap::from_iter([
+                (http::header::IF_MATCH, "a".parse().unwrap()),
+                (
+                    http::header::CONTENT_TYPE,
+                    "multipart/form-data; boundary=a".parse().unwrap(),
+                ),
+            ]),
             body: Body::new(async { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
@@ -775,6 +779,7 @@ mod tests {
             attention::COMMANDS => r#"{ "intent": "restore", "itemKey": "a" }"#,
             impact::REAPPLY => r#"{ "providerKey": "a", "profileVersion": "v1" }"#,
             scope_states::STATE => SCOPE,
+            held::RESOLVE => HELD,
             measures::ALL => MEASURED,
             measures::PREVIEW => r#"{ "action": "archive", "profileId": "pmp_1" }"#,
             path if path.starts_with(measures::ALL) => "",
@@ -804,6 +809,12 @@ mod tests {
         "observationIds": ["obs_1"], "splitObservationIds": ["obs_1"], "edit": {},
         "fields": {}, "targetProfileVersion": "v2", "lifecycleConfirmation": "confirmed"
     }"#;
+
+    /// A file with one set.
+    const HELD: &str = concat!(
+        "--a\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.csv\"\r\n\r\n",
+        "Product Line,Set Name\r\nMagic,A\r\n--a--",
+    );
 
     /// A set, as a page asks how far it is.
     const SCOPE: &str = r#"{

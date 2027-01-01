@@ -6,6 +6,7 @@
 //! host. README.md lists them, those left to the TypeScript, and the database access they need.
 
 mod account;
+pub mod agents;
 mod attempts;
 mod authored_text;
 mod authoring;
@@ -13,7 +14,7 @@ mod batch_changes;
 mod batch_prepare;
 mod batches;
 mod changes;
-mod collation;
+pub mod collation;
 mod commands;
 mod consent;
 mod documents;
@@ -21,7 +22,9 @@ mod drafts;
 mod evidence;
 mod evidence_policy;
 mod evidence_rules;
+mod evidence_steps;
 mod fees;
+pub mod for_checkout;
 mod gate;
 #[cfg(test)]
 mod incumbent_tests;
@@ -29,6 +32,8 @@ mod listing;
 mod listing_changes;
 mod listing_create;
 mod listing_photo_changes;
+mod listing_photo_files;
+mod listing_photo_lines;
 mod listing_reports;
 mod listing_snapshot;
 mod listing_state;
@@ -47,6 +52,7 @@ mod photos;
 mod policy_changes;
 mod previews;
 mod public;
+mod recovery;
 mod reports;
 mod reviews;
 mod routes;

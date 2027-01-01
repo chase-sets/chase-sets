@@ -327,6 +327,36 @@ fn what_is_not_the_payment_says_nothing_of_it() {
 }
 
 #[test]
+fn a_cancellation_counts_unless_it_names_other_money() {
+    let payment = read([created()]);
+    for (amount, currency, other) in [
+        (Some(2103), Some("usd"), false),
+        (Some(2103), Some("USD"), false),
+        (Some(2102), Some("usd"), true),
+        (Some(2103), Some("eur"), true),
+        (Some(2103), None, true),
+        (None, Some("eur"), false),
+        (Some(0), Some("usd"), false),
+    ] {
+        let seen = payments::Payment {
+            amount,
+            currency: currency.map(str::to_owned),
+            ..seen(Outcome::Cancelled)
+        };
+        let code = other.then_some("cancellation-mismatch");
+        let mismatch = payment.amount_mismatch(&seen).map(|why| why.code);
+        assert_eq!(mismatch, code, "{amount:?} {currency:?}");
+        assert_eq!(payment.other_money(&seen), other);
+    }
+    // What was returned is not looked at in the answer to the request that made it.
+    let returned = payments::Payment {
+        returned: Some(Returned::All),
+        ..seen(Outcome::Captured)
+    };
+    assert!(!payment.other_money(&returned));
+}
+
+#[test]
 fn only_a_whole_capture_whose_money_is_still_there_is_recorded() {
     let payment = read([created()]);
     let own = || seen(Outcome::Captured);
@@ -349,23 +379,23 @@ fn only_a_whole_capture_whose_money_is_still_there_is_recorded() {
         (returned(Returned::Some), Some("capture-returned")),
         (returned(Returned::All), Some("capture-returned")),
     ] {
-        let mismatch = payment.capture_mismatch(&seen).map(|why| why.code);
+        let mismatch = payment.amount_mismatch(&seen).map(|why| why.code);
         assert_eq!(mismatch, code, "{:?}", (seen.amount, seen.returned));
         assert_eq!(payment.mismatch(&seen), None);
-        // Only a capture is compared.
+        // One that failed is not compared.
         let open = payments::Payment {
             outcome: Outcome::Failed,
             ..seen
         };
-        assert_eq!(payment.capture_mismatch(&open), None);
+        assert_eq!(payment.amount_mismatch(&open), None);
     }
     // What is returned of a recorded one has its own facts.
     let paid = read([created(), then(CAPTURED)]);
-    assert_eq!(paid.capture_mismatch(&returned(Returned::All)), None);
+    assert_eq!(paid.amount_mismatch(&returned(Returned::All)), None);
     // An amount this does not read is nobody's.
     let mut odd = created();
     odd.payload["processorAmount"] = "21.030".into();
-    let mismatch = read([odd]).capture_mismatch(&own()).unwrap();
+    let mismatch = read([odd]).amount_mismatch(&own()).unwrap();
     assert_eq!(mismatch.code, "capture-mismatch");
 
     // It failed here, and Stripe gave back all it collected after that.
@@ -1154,8 +1184,12 @@ fn why_a_refund_was_not_made_is_said_in_the_incumbent_s_words() {
         "Refund rfd_1 was refused by the payment processor and needs manual review: no reason was recorded."
     );
     assert_eq!(
-        refund::undone("rfd_1", "failed", Some("lost_or_stolen_card")),
+        refund::undone("rfd_1", "failed", Some("lost_or_stolen_card"), false),
         "Refund rfd_1 was accepted by the payment processor, which then failed it (lost_or_stolen_card). It did not reach the buyer and needs manual review."
+    );
+    assert_eq!(
+        refund::undone("rfd_1", "cancelled", None, true),
+        "Refund rfd_1 was recorded as issued and the payment processor then cancelled it. It did not reach the buyer and needs manual review."
     );
     let runtime = include_str!("../../../../refunds/api/runtime.ts");
     for words in [
@@ -1246,7 +1280,7 @@ fn what_this_was_written_from_has_not_changed() {
         (
             "function paymentCommandFromProviderResult(",
             "const checkoutRecoverySource",
-            0x7e5f_53e9_bc7b_539f,
+            0x870c_c974_42a7_f7f6,
         ),
         (
             "function buildMarketplaceRiskMetadata(",
@@ -1256,7 +1290,7 @@ fn what_this_was_written_from_has_not_changed() {
         (
             "  async function applyProviderPaymentResult(",
             "  return {\n    commandHandler,",
-            0xd6ee_ab58_0942_aa6e,
+            0xd523_e6c4_fda9_d21e,
         ),
         (
             "    async scanPaymentsNeedingReconciliation(",
@@ -1266,7 +1300,7 @@ fn what_this_was_written_from_has_not_changed() {
         (
             "    async reconcileOrderPaymentBeforeDeadline(",
             "    submitDisputeEvidence:",
-            0xb690_5944_b682_36d1,
+            0x3fb2_e8e1_b1ee_3592,
         ),
         (
             "type ReconcileOrderPaymentBeforeDeadline",
@@ -1337,7 +1371,7 @@ fn what_this_was_written_from_has_not_changed() {
         (include_str!("../../runtime.ts"), runtime),
         (
             include_str!("../../creation-recovery.ts"),
-            &[(from_start, to_end, 0xf4d8_67f9_486f_460d)],
+            &[(from_start, to_end, 0x6b9b_8119_8191_e6d2)],
         ),
         (
             include_str!("../../reservation-sweep.ts"),
@@ -1406,6 +1440,7 @@ fn the_reasons_are_in_the_incumbent_s_words() {
         OTHER_PAYMENT,
         CAPTURE_RETURNED,
         OTHER_CAPTURE,
+        OTHER_CANCELLATION,
         PAID_OTHERWISE,
         STILL_PENDING,
         OTHER_REFUND,

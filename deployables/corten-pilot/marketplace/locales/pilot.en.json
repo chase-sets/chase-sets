@@ -499,6 +499,13 @@
     "add_named": "Add {title} to inventory",
     "added": "Added certificate {number} to your inventory. When you’ve added the rest, choose “Check for existing eBay listings” to match them."
   },
+  "ebay_move": {
+    "nothing": "Nothing was moved.",
+    "none": "Nothing was moved. Choose at least one listing.",
+    "over_limit": "Nothing was moved. You chose {count} listings, and only 25 can move at a time. Clear some and try again.",
+    "wait_seller": "You’ve used your eBay checks for now, and a move takes one. You can move listings after {time}.",
+    "wait_all": "Chase Sets has reached the number of requests it can make to eBay for now. You can move listings after {time}."
+  },
   "ebay_labels": {
     "title": "Add custom labels on eBay",
     "intro": "Chase Sets tells your eBay listings apart by their custom label (SKU). Listings that match your inventory but have none can get one here, without editing each in Seller Hub.",
@@ -1221,6 +1228,8 @@
       "cancelled": "Order cancelled",
       "cancelled_on": "Cancelled {date}.",
       "cancelled_text": "If you had already paid, we refund you.",
+      "cancelled_refunding": "We’re refunding {amount}. This page will show when it’s sent.",
+      "cancelled_refunded": "We sent your refund of {amount}.",
       "sale_reserving": "We’re reserving your stock",
       "sale_awaiting": "Waiting for the buyer to pay",
       "sale_awaiting_by": "They have until {deadline}. Don’t send anything yet.",
@@ -1232,7 +1241,8 @@
       "sale_started": "Order paid",
       "sale_preparing_text": "We’re setting up its shipment. You can pack it in a few minutes.",
       "sale_started_text": "The buyer can’t cancel it now. Your shipments show the next step.",
-      "sale_cancelled_text": "Don’t send anything for it."
+      "sale_cancelled_text": "Don’t send anything for it.",
+      "sale_cancelled_refunded": "We refunded the buyer in full. Don’t send anything for it."
     },
     "shipments": "View shipments",
     "case_open": "View support case",
@@ -1278,8 +1288,8 @@
       "opened_on": "Opened {day}.",
       "ended_on": "Ended {day}.",
       "inquiry_title": "Your bank asked about this payment",
-      "inquiry": "Your order goes on as usual. Any refund from us waits until your bank has closed its question.",
-      "inquiry_done": "Any refund from us waits until your bank has closed its question.",
+      "inquiry": "Your order goes on as usual. If we refund only part of this payment, that waits until your bank has closed its question.",
+      "inquiry_done": "If you paid for several orders together, this refund waits until your bank has closed its question.",
       "open_title": "This payment is disputed",
       "open": "Your bank decides how the dispute ends. Any refund from us waits until then.",
       "open_held": "The seller can’t send this order before that.",
@@ -1292,7 +1302,7 @@
       "lost_maybe": "If the seller hasn’t sent this order yet, they can’t now.",
       "sale_inquiry_title": "The buyer’s bank asked about this payment",
       "sale_inquiry": "You can still ship. The bank’s question doesn’t take any money from your balance.",
-      "sale_inquiry_done": "Any refund to the buyer waits until the bank has closed its question.",
+      "sale_inquiry_done": "A refund of only part of the payment waits until the bank has closed its question.",
       "sale_open": "The buyer’s bank decides how the dispute ends, and the money is out of your balance until then.",
       "sale_open_held": "You can’t pack or ship this order before that.",
       "sale_open_maybe": "If you haven’t shipped this order, you can’t before that.",
@@ -2556,13 +2566,24 @@
     "check": {
       "buyer_after": "We send your refund after {date}.",
       "seller_after": "The buyer gets the refund after {date}. You don’t need to do anything.",
+      "back_buyer": "The seller has the item back",
       "reported_title": "The item is back, and support has to decide",
+      "reported_title_buyer": "The seller has the item back, and support has to decide",
       "seller_reported": "You told us something is wrong with it. The buyer’s refund waits until support has decided.",
       "buyer_reported": "The seller says something is wrong with it. Your refund waits until support has decided. You don’t need to do anything right now.",
       "progress": "Waiting for support to decide",
       "buyer_unsent": "We haven’t sent your refund yet. You don’t need to do anything unless support contacts you.",
       "seller_unsent": "We haven’t sent the buyer’s refund yet. You don’t need to do anything unless support contacts you.",
-      "unsent": "Not sent yet"
+      "unsent": "Not sent yet",
+      "buyer_if_refused": "If support decides against a refund, the item is still yours and the seller must offer to send it back. You pay that postage, unless the refund was refused because of a mistake by us or the seller.",
+      "seller_if_refused": "If support decides against a refund, the item is still the buyer’s and you must offer to send it back. The buyer pays that postage, unless the refund was refused because of a mistake by us or you.",
+      "refused_title": "Support decided against a refund",
+      "buyer_refused": "The seller has the item, but it’s still yours, so they must offer to send it back. You pay that postage, unless the refund was refused because of a mistake by us or the seller. Support will tell you who pays.",
+      "seller_refused": "The item is still the buyer’s, so you must offer to send it back. The buyer pays that postage, unless the refund was refused because of a mistake by us or you. Support will tell you who pays.",
+      "buyer_refused_next": "Contact support to get it back. If the seller won’t send it, we’ll look at the refund again.",
+      "seller_refused_next": "Contact support to arrange it, and keep the item safe until then. If you don’t send it back, we’ll look at the refund again.",
+      "refused_contact": "Contact support",
+      "refused_progress": "No refund"
     }
   },
   "agents": {
@@ -2612,8 +2633,10 @@
     "account_cart": "Items you saved to your account show up after you sign in.",
     "guest_limit_title": "Try again in a few minutes",
     "guest_limit": "Too many guest checkouts were started from your connection. You can also sign in and check out now. Nothing was ordered or charged.",
+    "not_started_title": "Checkout didn't start",
+    "not_started": "We couldn't start your checkout. Nothing was ordered. Try again in a moment.",
     "cart_too_large_title": "This cart is too large for one checkout",
-    "cart_too_large": "Remove some items, check out, and then buy the rest. Nothing was ordered or charged.",
+    "cart_too_large": "Nothing was ordered or charged.",
     "go": "Continue to checkout",
     "go_offer": "Continue",
     "sign_in": "Sign in",

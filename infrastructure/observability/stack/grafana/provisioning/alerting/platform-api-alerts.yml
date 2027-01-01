@@ -5,6 +5,17 @@ deleteRules:
     uid: checkout-operator-alert-events
   - orgId: 1
     uid: platform-api-projection-errors
+  - orgId: 1
+    uid: checkout-launch-alert-events
+  # Test alerts from setting up the alert email. They fire all the time.
+  - orgId: 1
+    uid: acceptance-staging-alert-path
+  - orgId: 1
+    uid: acceptance-production-alert-path
+  - orgId: 1
+    uid: acceptance-final-staging
+  - orgId: 1
+    uid: acceptance-final-production
 
 groups:
   - orgId: 1

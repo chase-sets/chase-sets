@@ -99,6 +99,7 @@ export function composeWorkerJobs<TInput>(
   const groups: Record<ScheduledJobDeclaration["group"], WorkerRunner[]> = {
     jobs: [],
     "inventory-jobs": [],
+    "outbound-jobs": [],
     dispatch: [],
     scheduled: [],
   };

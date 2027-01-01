@@ -68,10 +68,15 @@ import {
 } from "../lib/repo.mjs";
 import { defaultSkippedDirectories } from "../lib/files.mjs";
 import { checkDbDurationBaseline } from "./db-duration-baseline.mjs";
+import { staleCargoLocks, trackedCargoFiles } from "./cargo-locks.mjs";
 import {
+  enumerateListingAttemptCallers,
   enumerateMarketplaceAttemptCallers,
+  enumerateReviewReportAttemptCallers,
   readTrackedMarketplaceCallerSources,
+  unpartitionedListingAttemptCallers,
   unpartitionedMarketplaceOfferCallers,
+  unpartitionedReviewReportAttemptCallers,
 } from "./marketplace-attempt-callers.mjs";
 import { scanTcgplayerHostCredentialPolicy } from "./tcgplayer-host-credential-guard.mjs";
 
@@ -4107,10 +4112,15 @@ export async function runStructureCheck(options = {}) {
   const doksIngressChartVersionResult = await validateDoksIngressChartVersion({ repoRoot });
   violations.push(...doksIngressChartVersionResult.violations);
   violations.push(...checkDbDurationBaseline({ repoRoot }).map(({ file, message }) => `${file}: ${message}`));
+  violations.push(...staleCargoLocks(trackedCargoFiles(repoRoot)));
   violations.push(
-    ...unpartitionedMarketplaceOfferCallers(
-      enumerateMarketplaceAttemptCallers(readTrackedMarketplaceCallerSources(repoRoot)),
-    ).map(({ path, line, method }) => `${path}:${line}: Unpartitioned Marketplace attempt caller: ${method}`),
+    ...readTrackedMarketplaceCallerSources(repoRoot)
+      .flatMap((source) => [
+        ...unpartitionedMarketplaceOfferCallers(enumerateMarketplaceAttemptCallers([source])),
+        ...unpartitionedListingAttemptCallers(enumerateListingAttemptCallers([source])),
+        ...unpartitionedReviewReportAttemptCallers(enumerateReviewReportAttemptCallers([source])),
+      ])
+      .map(({ path, line, method }) => `${path}:${line}: Unpartitioned Marketplace attempt caller: ${method}`),
   );
 
   const retentionSweepCoverageResult = await validateRetentionSweepCoverage({ repoRoot });

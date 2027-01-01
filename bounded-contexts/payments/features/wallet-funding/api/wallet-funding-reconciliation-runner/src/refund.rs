@@ -4,7 +4,7 @@ use crate::{Funding, Object, Refused, minor_units, money, object, text};
 use chase_sets_payments_wallet_funding_runner::{
     REFUND_ATTENTION_RECORDED, REFUND_FAILED, REFUND_OPERATION_RECORDED, REFUNDED,
 };
-use chase_sets_stripe::refunds::{Listed, Refund, Rejection, Status};
+use chase_sets_stripe::refunds::{Listed, Lookup, Made, NotMade, Refund, Rejection, Status};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -31,11 +31,12 @@ pub const UNPROVEN: &str = "create-rejected-proof-indeterminate";
 const OTHER_REFUND: &str = "create-rejected-unknown-live-refund";
 
 const REFUSED: &str = "refused";
-const SUBMITTING: &str = "submitting";
-const UNKNOWN: &str = "unknown";
-const TO_COMMIT: &str = "success-awaiting-commit";
-const TO_RELEASE: &str = "failure-awaiting-release";
+pub(crate) const SUBMITTING: &str = "submitting";
+pub(crate) const UNKNOWN: &str = "unknown";
+pub(crate) const TO_COMMIT: &str = "success-awaiting-commit";
+pub(crate) const TO_RELEASE: &str = "failure-awaiting-release";
 const TO_CREDIT: &str = "failure-awaiting-credit";
+pub(crate) const COMMITTED: &str = "committed";
 const CONTRADICTION: &str = "refund_terminal_outcome_conflict";
 
 /// What a refund needs next.
@@ -114,14 +115,14 @@ pub fn definite(rejection: &Rejection) -> bool {
 }
 
 impl Funding {
-    fn operation(&self, id: &str) -> Result<Object, Refused> {
+    pub(crate) fn operation(&self, id: &str) -> Result<Object, Refused> {
         let refunds = self.state.get("refunds").ok_or(Refused)?;
         let operation = refunds.get(id).and_then(Value::as_object);
         operation.cloned().ok_or(Refused)
     }
 
     /// Every refund as it stands.
-    fn operations(&self) -> impl Iterator<Item = (&String, &Object)> {
+    pub(crate) fn operations(&self) -> impl Iterator<Item = (&String, &Object)> {
         let refunds = self.state.get("refunds").and_then(Value::as_object);
         let refunds = refunds.into_iter().flatten();
         refunds.filter_map(|(id, operation)| Some((id, operation.as_object()?)))
@@ -212,7 +213,7 @@ impl Funding {
     }
 
     /// Keeps something for an operator, once.
-    fn attend(&mut self, attention: Object) -> Result<(), Refused> {
+    pub(crate) fn attend(&mut self, attention: Object) -> Result<(), Refused> {
         let known = self.state.get("refundAttention").cloned();
         self.apply(REFUND_ATTENTION_RECORDED, &attention)?;
         if self.state.get("refundAttention") != known.as_ref() {
@@ -279,7 +280,7 @@ impl Funding {
         let before = self.operation(id)?;
         let was = status(&before)?;
         let refusal = matches!(exception, REFUSED_BY_AUTHORITY | MALFORMED_GRANT);
-        if matches!(was, "committed" | "released" | "credited" | REFUSED)
+        if matches!(was, COMMITTED | "released" | "credited" | REFUSED)
             || (refusal && was != "intent")
         {
             return Ok(());
@@ -326,7 +327,7 @@ impl Funding {
     }
 
     /// `ObserveRefund`. One that contradicts what is known is kept for an operator, once.
-    fn observe_refund(&mut self, observation: Object) -> Result<(), Refused> {
+    pub(crate) fn observe_refund(&mut self, observation: Object) -> Result<(), Refused> {
         let given = |field| text(&observation, field).ok_or(Refused);
         let id = given("refundId")?;
         let before = self.operation(id)?;
@@ -382,6 +383,49 @@ impl Funding {
         after.insert("outcomeEvidenceId".into(), given("evidenceId")?.into());
         after.insert("updatedAt".into(), given("at")?.into());
         self.keep(&before, after)
+    }
+
+    /// What asking Stripe for the refund `id` came to. Whether its whole list now has to
+    /// show that it did not make it.
+    pub fn submitted(
+        &mut self,
+        id: &str,
+        answer: &Result<Made, NotMade>,
+        at: &str,
+    ) -> Result<bool, Refused> {
+        match answer {
+            Ok(made) => {
+                self.answered(id, &made.reference, made.status, at)?;
+                Ok(false)
+            }
+            Err(NotMade::Rejected(rejection)) if definite(rejection) => {
+                self.reject(id, rejection, at)?;
+                Ok(self.next(id)? == Next::Prove)
+            }
+            Err(_) => {
+                self.except(id, UNKNOWN_AT_PROVIDER, at)?;
+                Ok(false)
+            }
+        }
+    }
+
+    /// `proveRefundNotMade`: what looking for the refund `id` came to, which Stripe refused
+    /// to make. Only its whole list without it frees its money.
+    pub fn proved(&mut self, id: &str, found: &Lookup, at: &str) -> Result<(), Refused> {
+        match found {
+            Lookup::Absent { evidence, refunds } => {
+                return self.not_made(id, evidence, refunds, at);
+            }
+            // It is there after all, and how it stands decides, once that is known.
+            Lookup::Found(refund) => {
+                self.looked_up(id, refund, at)?;
+                if !self.unknown(id)? {
+                    return Ok(());
+                }
+            }
+            Lookup::Unclear => {}
+        }
+        self.except(id, UNPROVEN, at)
     }
 
     /// `RecordRefundRejection`, for an answer that is `definite`.
@@ -474,7 +518,7 @@ impl Funding {
     }
 
     /// Whether the refund `refund` of Stripe's list is one that this funding made.
-    fn own<'a>(&self, refund: &'a Listed) -> Option<&'a str> {
+    pub(crate) fn own<'a>(&self, refund: &'a Listed) -> Option<&'a str> {
         let id = refund.refund_id.as_deref()?;
         let own = refund.payment_id.as_deref() == self.quoted("fundingId")
             && refund.purpose.as_deref() == Some("wallet-funding")
@@ -482,14 +526,28 @@ impl Funding {
         own.then_some(id)
     }
 
-    /// `listedRefundContradictions`: each refund that the list shows as paid or on its way
-    /// although it is on record as not made or failed.
+    /// Keeps what the list contradicts for an operator.
     fn contradictions(
         &mut self,
         evidence: &str,
         listed: &[Listed],
         at: &str,
     ) -> Result<(), Refused> {
+        for matter in self.contradicting(evidence, listed, at)? {
+            self.attend(matter)?;
+        }
+        Ok(())
+    }
+
+    /// `listedRefundContradictions`: each refund that the list shows as paid or on its way
+    /// although it is on record as not made or failed.
+    pub(crate) fn contradicting(
+        &self,
+        evidence: &str,
+        listed: &[Listed],
+        at: &str,
+    ) -> Result<Vec<Object>, Refused> {
+        let mut found = Vec::new();
         for refund in listed {
             let Some(id) = self.own(refund) else {
                 continue;
@@ -508,7 +566,7 @@ impl Funding {
                 Some(known) => known == refund.reference && seen == "succeeded",
             };
             if contradicts {
-                self.attend(object(json!({
+                found.push(object(json!({
                     "reason": CONTRADICTION,
                     "observation": {
                         "refundId": id,
@@ -519,21 +577,27 @@ impl Funding {
                         "evidenceId": evidence,
                         "at": at,
                     },
-                })))?;
+                })));
             }
         }
-        Ok(())
+        Ok(found)
     }
 
-    /// `unknownLiveRefunds`: those that may pay out, that this funding did not make and
-    /// that no operator had taken off the balance.
-    fn foreign(&self, listed: &[Listed]) -> Vec<Value> {
-        let settled: HashSet<&str> = self
-            .operations()
+    /// `settledOutsideRefunds`: those that Payments did not make and that an operator had
+    /// taken off the balance. One can be there more than once.
+    pub(crate) fn settled_outside(&self) -> impl Iterator<Item = &Value> {
+        self.operations()
             .filter_map(|(_, operation)| operation.get("outsideSettlement")?.as_object())
             .filter(|settlement| text(settlement, "settledAt").is_some())
             .filter_map(|settlement| settlement.get("refunds")?.as_array())
             .flatten()
+    }
+
+    /// `unknownLiveRefunds`: those that may pay out, that this funding did not make and
+    /// that no operator had taken off the balance.
+    pub(crate) fn foreign(&self, listed: &[Listed]) -> Vec<Value> {
+        let settled: HashSet<&str> = self
+            .settled_outside()
             .filter_map(|refund| refund.get("processorRefundReference")?.as_str())
             .collect();
         let foreign = listed.iter().filter(|refund| {
@@ -634,13 +698,11 @@ impl Funding {
             (TO_RELEASE, Err(_)) => {
                 let rejection = operation.get("rejection").and_then(Value::as_object);
                 let rejection = rejection.ok_or(Refused)?;
-                let named = ["code", "messageCode", "type"];
-                let code = named.iter().find_map(|field| text(rejection, field));
                 How::ReleaseRejected {
                     request: text(rejection, "providerRequestId")
                         .ok_or(Refused)?
                         .to_owned(),
-                    code: code.unwrap_or("unknown").to_owned(),
+                    code: rejection_code(rejection).to_owned(),
                     absence: of("absenceEvidenceId")?,
                 }
             }
@@ -671,12 +733,28 @@ impl Funding {
         }))
     }
 
+    /// Whether what proves how a refund ended is on record (`refund_terminal_evidence_required`). Without it nothing is
+    /// [`owed`](Self::owed) that can be told of.
+    pub fn is_proven(&self, id: &str) -> Result<bool, Refused> {
+        let operation = self.operation(id)?;
+        let has = |field| text(&operation, field).is_some();
+        let is_refusal = status(&operation)? == TO_RELEASE && !has("processorRefundReference");
+        let is_seen = if is_refusal {
+            let rejection = operation.get("rejection").and_then(Value::as_object);
+            let is_named = rejection.is_some_and(|it| text(it, "providerRequestId").is_some());
+            is_named && has("absenceEvidenceId")
+        } else {
+            has("processorRefundReference") && has("outcomeEvidenceId")
+        };
+        Ok(has("reservationId") && is_seen)
+    }
+
     /// `SettleRefundAuthority`: Settlement did what it owed.
     pub fn paid_up(&mut self, id: &str, how: &How, at: &str) -> Result<(), Refused> {
         let before = self.operation(id)?;
         let was = status(&before)?;
         let (from, to) = match how {
-            How::Commit { .. } => (TO_COMMIT, "committed"),
+            How::Commit { .. } => (TO_COMMIT, COMMITTED),
             How::Credit { .. } => (TO_CREDIT, "credited"),
             How::ReleaseEnded { .. } | How::ReleaseRejected { .. } => (TO_RELEASE, "released"),
         };
@@ -709,7 +787,7 @@ impl Funding {
 }
 
 /// `lookedUp`.
-fn looked_up(id: &str, refund: &Refund, at: &str) -> Object {
+pub(crate) fn looked_up(id: &str, refund: &Refund, at: &str) -> Object {
     let (reference, status) = (&refund.reference, refund.status.as_str());
     let mut observation = object(json!({
         "refundId": id,
@@ -735,7 +813,10 @@ fn looked_up(id: &str, refund: &Refund, at: &str) -> Object {
 }
 
 /// `refundObservationConflict`.
-fn conflict(operation: &Object, observation: &Object) -> Result<Option<&'static str>, Refused> {
+pub(crate) fn conflict(
+    operation: &Object,
+    observation: &Object,
+) -> Result<Option<&'static str>, Refused> {
     let same = |field| operation.get(field) == observation.get(field);
     let given = |field| text(observation, field).is_some();
     if !(same("refundId") && same("amount") && same("currencyCode"))
@@ -761,8 +842,15 @@ fn status(operation: &Object) -> Result<&str, Refused> {
 }
 
 /// Whether Stripe refused to make it.
-fn rejected(operation: &Object) -> bool {
+pub(crate) fn rejected(operation: &Object) -> bool {
     operation.get("rejection").is_some_and(Value::is_object)
+}
+
+/// `refundRejectionCode`: the word for why Stripe refused to make it.
+pub(crate) fn rejection_code(rejection: &Object) -> &str {
+    let named = ["code", "messageCode", "type"];
+    let code = named.iter().find_map(|field| text(rejection, field));
+    code.unwrap_or("unknown")
 }
 
 /// The report of a success after its failure that nobody has asked Stripe about.
@@ -774,7 +862,7 @@ fn unverified(operation: &Object) -> Option<&str> {
 }
 
 fn paid(status: &str) -> bool {
-    matches!(status, "committed" | TO_COMMIT)
+    matches!(status, COMMITTED | TO_COMMIT)
 }
 
 fn unpaid(status: &str) -> bool {
@@ -782,7 +870,7 @@ fn unpaid(status: &str) -> bool {
 }
 
 /// `isLiveListedRefund`.
-fn live(refund: &Listed) -> bool {
+pub(crate) fn live(refund: &Listed) -> bool {
     !matches!(refund.status.as_str(), "failed" | "canceled" | "cancelled")
 }
 

@@ -2,8 +2,9 @@
 //! a transaction of its own, so nothing is locked while a picture is made, and what an ended
 //! step wrote is found again by whoever tries the unit next.
 use super::{
-    Refusal, alike,
+    Correction, Refusal, alike,
     approval::{self, Candidate},
+    artwork,
     author::{self, Author, Versions, authors},
     discovery::{self, Reads},
     duplicate::{Card, Items, Verdict},
@@ -23,7 +24,11 @@ use super::{
     target, text,
 };
 use crate::candidate::{self, Actor};
-use chase_sets_catalog_admin_item_runner::{history::Item as Named, identity::Identity};
+use chase_sets_catalog_admin_item_runner::{
+    Collation,
+    history::Item as Named,
+    identity::{self, Identity},
+};
 use chase_sets_projection_runner::js;
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value, json};
@@ -31,6 +36,7 @@ use std::collections::{HashMap, hash_map::Entry};
 
 pub mod alone;
 mod backfill;
+mod english;
 
 /// `promotionApplicationVersion`
 pub const VERSION: u64 = 1;
@@ -76,6 +82,13 @@ pub trait Store:
 
     async fn identity(&mut self, item: &Named) -> Result<Identity, <Self as Store>::Fault>;
 
+    /// The same behind this alias, whichever ones the rows have. None shows no alias.
+    async fn behind(
+        &mut self,
+        item: &Named,
+        alias: Option<&identity::Alias>,
+    ) -> Result<Identity, <Self as Store>::Fault>;
+
     /// Waits for whoever may reserve these categories of an Item, before a stream is locked.
     async fn reserve(
         &mut self,
@@ -92,12 +105,25 @@ pub trait Store:
     /// another version.
     async fn write(&mut self, writes: &[Write]) -> Result<bool, <Self as Store>::Fault>;
 
-    /// The same for events that correct an Item after the later evidence of this candidate.
+    /// The same for events that an applied candidate adds to its Item.
     async fn correct(
         &mut self,
         write: &Write,
-        candidate: &str,
+        why: &Correction,
     ) -> Result<bool, <Self as Store>::Fault>;
+
+    /// The card of an observation, while this is the record that is stored of it.
+    async fn tcgdex_card(
+        &mut self,
+        observation: &str,
+        hash: &str,
+    ) -> Result<Option<artwork::Card>, <Self as Store>::Fault>;
+
+    /// Every card of these English sets of TCGdex.
+    async fn tcgdex_cards(
+        &mut self,
+        sets: &[&str],
+    ) -> Result<Vec<artwork::Card>, <Self as Store>::Fault>;
 }
 
 type Failed<S> = <S as Store>::Fault;
@@ -155,6 +181,8 @@ pub enum Rest {
     Plan(Prepared),
     Bound(Bound),
     Backfill(backfill::Found),
+    Rarity(Applied),
+    English(Applied),
 }
 
 impl Rest {
@@ -270,12 +298,21 @@ pub async fn go_on<S: Store>(
     rest: Rest,
     made: Option<Made>,
 ) -> Result<Step, Failed<S>> {
-    let told = match rest {
+    let step = match rest {
         Rest::Plan(prepared) => planned(store, unit, prepared, made).await,
         Rest::Bound(bound) => carried_on(store, unit, bound).await,
-        Rest::Backfill(found) => backfill::finish(store, unit, found, made).await,
+        Rest::Backfill(found) => {
+            let candidate = found.candidate.clone();
+            let told = backfill::finish(store, unit, found, made).await;
+            told.map(|told| follow(unit, candidate, told))
+        }
+        Rest::Rarity(applied) => {
+            let applied = backfill::rarity::finish(store, unit, applied).await;
+            applied.map(english::follow)
+        }
+        Rest::English(applied) => english::finish(store, unit, applied).await.map(Step::End),
     };
-    ended(unit, told.map(Step::End))
+    ended(unit, step)
 }
 
 fn ended<F: Fault>(unit: Unit<'_>, done: Result<Step, F>) -> Result<Step, F> {
@@ -300,7 +337,7 @@ async fn begun<S: Store>(store: &mut S, unit: Unit<'_>) -> Result<Step, Failed<S
         if is("jobId", unit.job) && is("unitId", unit.unit) {
             let assets = candidate.plan.as_ref().map(|plan| &plan["assetPlan"]);
             let told = promoted(&candidate, application, assets.unwrap_or(&Value::Null));
-            return Ok(Step::End(told));
+            return Ok(follow(unit, candidate, told));
         }
         return backfill::begin(store, unit, candidate).await;
     }
@@ -311,7 +348,7 @@ async fn begun<S: Store>(store: &mut S, unit: Unit<'_>) -> Result<Step, Failed<S
         let words = format!("Catalog Merge Candidate is {}.", candidate.status);
         return Ok(Step::End(skipped(id, &words)));
     }
-    let members = members(store, snapshot).await?;
+    let members = members(store, snapshot, |_| false).await?;
     let approved: Vec<&Revision> = members.iter().map(|member| &member.approved).collect();
     let authors = authors_of(store, unit, &approved).await?;
     if authors.is_empty() {
@@ -328,14 +365,19 @@ async fn loaded<S: Store>(store: &mut S, id: &str) -> Result<Candidate, Failed<S
     Ok(Candidate::read(id, &history)?)
 }
 
-/// `MemberRevisions`: what was approved of a record, and what it says now.
+/// `MemberRevisions`: what was approved of a record, what it says now, and all it ever said.
 struct Member {
     approved: Revision,
     current: Revision,
+    recorded: Vec<Revision>,
 }
 
-/// `resolveMemberRevisions`
-async fn members<S: Store>(store: &mut S, snapshot: &Value) -> Result<Vec<Member>, Failed<S>> {
+/// `resolveMemberRevisions`, with what the provider sent for those that `reads` it.
+async fn members<S: Store>(
+    store: &mut S,
+    snapshot: &Value,
+    reads: fn(&Revision) -> bool,
+) -> Result<Vec<Member>, Failed<S>> {
     let mut members = Vec::new();
     for member in list(snapshot, "membership") {
         let id = text(member, "observationId").unwrap_or_default();
@@ -364,8 +406,8 @@ async fn members<S: Store>(store: &mut S, snapshot: &Value) -> Result<Vec<Member
         let mut revisions = Vec::new();
         for at in [approved, folded.revisions.len() - 1] {
             let mut revision = folded.revisions[at].clone();
-            // Only a Magic card says something in its provider's own record.
-            if revision.kind() == "magic-card-print" {
+            // A Magic card always says something in its provider's own record.
+            if revision.kind() == "magic-card-print" || reads(&revision) {
                 let at = source::payload_of(&history, folded.versions[at]);
                 revision.payload = match at.map_err(conflict)? {
                     Payload::Inline(payload) => payload,
@@ -379,7 +421,11 @@ async fn members<S: Store>(store: &mut S, snapshot: &Value) -> Result<Vec<Member
         }
         let current = revisions.pop().unwrap_or_default();
         let approved = revisions.pop().unwrap_or_default();
-        members.push(Member { approved, current });
+        members.push(Member {
+            approved,
+            current,
+            recorded: folded.revisions,
+        });
     }
     Ok(members)
 }
@@ -661,7 +707,7 @@ async fn planned<S: Store>(
     unit: Unit<'_>,
     prepared: Prepared,
     made: Option<Made>,
-) -> Result<Told, Failed<S>> {
+) -> Result<Step, Failed<S>> {
     let Prepared {
         candidate,
         mut snapshot,
@@ -817,7 +863,7 @@ async fn carried_on<S: Store>(
     store: &mut S,
     unit: Unit<'_>,
     bound: Bound,
-) -> Result<Told, Failed<S>> {
+) -> Result<Step, Failed<S>> {
     let item = text(&bound.plan, "catalogItemId").unwrap_or_default();
     reserved(store, item, list(&bound.plan, "commands")).await?;
     execute(store, unit, bound).await
@@ -862,7 +908,7 @@ async fn carried_out<S: Store>(
 
 /// `executeBoundPlan`: what the plan still has to do to its Item, and the candidate's word that
 /// it is done.
-async fn execute<S: Store>(store: &mut S, unit: Unit<'_>, bound: Bound) -> Result<Told, Failed<S>> {
+async fn execute<S: Store>(store: &mut S, unit: Unit<'_>, bound: Bound) -> Result<Step, Failed<S>> {
     let Bound {
         candidate,
         plan,
@@ -902,7 +948,57 @@ async fn execute<S: Store>(store: &mut S, unit: Unit<'_>, bound: Bound) -> Resul
         let is_same = now.application.is_some_and(|now| alike(&now, &application));
         must::<S>(is_same)?;
     }
-    Ok(promoted(&candidate, &application, &plan["assetPlan"]))
+    let told = promoted(&candidate, &application, &plan["assetPlan"]);
+    Ok(follow(unit, candidate, told))
+}
+
+/// A candidate whose application is complete, and how its unit ends but for what follows.
+#[derive(Debug, Clone)]
+pub struct Applied {
+    candidate: Candidate,
+    told: Told,
+}
+
+impl Applied {
+    /// A unit that changed its Item says so.
+    fn after(mut self, is_changed: bool) -> Self {
+        if is_changed && self.told.status != "promoted" {
+            let none = Value::Null;
+            let application = self.candidate.application.as_ref().unwrap_or(&none);
+            self.told = promoted(&self.candidate, application, &self.told.value);
+        }
+        self
+    }
+}
+
+/// What follows a complete application: a rarity its own record lacks, then its English name. Each
+/// has a step of its own, so a unit that stops before it does it when it is claimed again.
+fn follow(unit: Unit<'_>, candidate: Candidate, told: Told) -> Step {
+    let may_lack_rarity = backfill::rarity::may_lack(unit, &candidate);
+    let applied = Applied { candidate, told };
+    if may_lack_rarity {
+        return Step::Next(Box::new(Rest::Rarity(applied)));
+    }
+    english::follow(applied)
+}
+
+/// What an Item is shown by without a template, behind this alias.
+fn own(named: &Named, alias: Option<&identity::Alias>) -> Result<Identity, Refusal> {
+    let own = Collation::new().and_then(|collation| identity::own(named, alias, collation));
+    own.map_err(|_| Refusal::plain("The Item cannot be shown by its own words."))
+}
+
+/// Nothing where this was refused for a reason a promotion knows. Any other one is passed on.
+fn spared<T: Default, F: Fault>(done: Result<T, F>) -> Result<T, F> {
+    let error = match done {
+        Err(error) => error,
+        done => return done,
+    };
+    let refusal = error.refused()?;
+    if refusal.code.is_some() {
+        return Ok(T::default());
+    }
+    Err(refusal.into())
 }
 
 /// How much of a plan an Item must have.

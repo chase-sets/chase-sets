@@ -34,7 +34,7 @@ Activating a profile version validates fixture coverage, profile identity, inges
 
 Active profile selection is unit-aware. A provider may have more than one active profile version when those versions represent different ingestion units, such as separate card, set/reference-data, or image-evidence units. Activating a new version deactivates only competing active versions for the same provider profile key or ingestion-unit key; unrelated active units for the same provider remain active. Provider-only active lookup is compatibility sugar: it returns the single active unit, returns `null` when none exists, and fails closed with a selector-required diagnostic when multiple active units exist.
 
-Admin activation is guarded by the fixture harness and migration evidence. The activation request returns structured diagnostics when fixture coverage, mapping identity, redaction, or migration evidence is incomplete. Activation must not make live provider calls; fixtures and committed profile data are the only allowed evidence for this gate.
+Admin activation is guarded by the fixture harness and migration evidence. A version without fixture cases of its own, such as a clone, is checked against those of the same provider and profile key. The activation request returns structured diagnostics when fixture coverage, mapping identity, redaction, or migration evidence is incomplete. Activation must not make live provider calls; fixtures and committed profile data are the only allowed evidence for this gate.
 
 Rollback means activating a prior validated profile version and deprecating the currently active version. It does not edit or delete historical profile rows. Source Observations should continue to record the profile version that produced their normalized data so replay can use the same version by default and operator-initiated reapply can explicitly choose the current active version.
 
@@ -115,10 +115,15 @@ TCGdex records some printings wrongly for whole sets. The corrections, in `card-
 
 - Early sets that never had reverse foils: a reverse mark is dropped, and unless the card is a holo it stays as its ordinary printing.
 - EX Delta Species to EX Power Keepers (`ex11` to `ex16`): the version stamped with the set logo is the reverse foil.
-- A card marked as ordinary only, whose only version TCGdex generated itself, takes the printings its TCGplayer prices name.
+- A card marked as ordinary only, whose only version TCGdex generated itself, takes the printings its TCGplayer prices name. Without such prices the finish comes from what is known of the card:
+  - Pokemon-EX, Pokemon-GX and Prism Star cards, and `Ultra Rare`, `Secret Rare` and `Shiny rare` cards, are foils.
+  - `Common` and `Uncommon` cards outside promo sets are ordinary prints.
+  - Single cards that differ, and the XY and Black & White promos, are listed by number in `card-corrections.ts`.
+  - Any other card, and any reprint whose number ends in a letter, gets the variant `Unclassified Variant - Unknown Finish`. Its merge candidate has the blocking conflict `unknown-finish`, so a set's promotion leaves it out. Look up the printed finish and add the card to the list; do not guess.
+- The Radiant Collection cards of Legendary Treasures listed there are foils, though TCGdex details an ordinary version.
 - A card marked as ordinary only, whose TCGplayer prices name only a holofoil, is a holofoil.
 
-The last two apply only when the prices name a printing and do not tell editions apart. TCGdex repeats those prices for a card's other languages, so they are corrected the same way.
+TCGplayer's prices are used only when they name a printing and do not tell editions apart. TCGdex repeats those prices for a card's other languages, so they are corrected the same way.
 
 TCGdex writes the rarity `None` both for a card printed without a rarity symbol and for a card whose rarity it does not know. The word itself is never stored as a rarity:
 

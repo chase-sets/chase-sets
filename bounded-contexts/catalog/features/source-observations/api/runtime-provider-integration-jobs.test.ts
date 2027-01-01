@@ -83,6 +83,53 @@ describe("applied merge-candidate reference refresh", () => {
     expect(calls).toEqual(["LinkExternalCatalogItemReference", "LinkExternalCatalogItemReference"]);
   });
 
+  it("writes each link at the version the finish was checked at", async () => {
+    const versions: unknown[] = [];
+    const items = {
+      commandHandler: async ({ expectedVersion }: Parameters<CatalogItemServices["commandHandler"]>[0]) => {
+        versions.push(expectedVersion);
+        return { newEvents: [{}], state: {}, version: Number(expectedVersion) + 1, storedEvents: [] } as never;
+      },
+    } as unknown as CatalogItemServices;
+    const references = ["product:1", "product:2"].map((externalKey) => ({ providerKey: "tcgplayer", externalKey }));
+
+    await linkReviewedCatalogItemReferences({
+      items,
+      refresh: { candidateId: "cand_refresh", catalogItemId: "cat_refresh", references, expectedVersion: 7 },
+      context,
+    });
+    expect(versions).toEqual([7, 8]);
+  });
+
+  it("keeps the checked version after a link that wrote nothing, and reports each link at once", async () => {
+    const versions: unknown[] = [];
+    const items = {
+      commandHandler: async ({ expectedVersion }: Parameters<CatalogItemServices["commandHandler"]>[0]) => {
+        versions.push(expectedVersion);
+        // Another import linked the first product and an operator changed the finish: the Item is at 12.
+        if (versions.length === 1) return { newEvents: [], state: {}, version: 12, storedEvents: [] } as never;
+        if (versions.length === 2) return { newEvents: [{}], state: {}, version: 11, storedEvents: [] } as never;
+        throw Object.assign(new Error("changed"), { code: "concurrency_conflict" });
+      },
+    } as unknown as CatalogItemServices;
+    const references = ["product:1", "product:2", "product:3"].map((externalKey) => ({
+      providerKey: "tcgplayer",
+      externalKey,
+    }));
+    const onLinked = vi.fn();
+
+    await expect(
+      linkReviewedCatalogItemReferences({
+        items,
+        refresh: { candidateId: "cand_refresh", catalogItemId: "cat_refresh", references, expectedVersion: 10 },
+        context,
+        onLinked,
+      }),
+    ).rejects.toThrow("changed");
+    expect(versions).toEqual([10, 10, 11]);
+    expect(onLinked).toHaveBeenCalledTimes(1);
+  });
+
   it("links no further reference once the import is interrupted", async () => {
     const run = new AbortController();
     const commandHandler = vi.fn(async () => {
@@ -588,6 +635,32 @@ describe("source observation runtime: provider integration jobs", () => {
     expect(harness.activeLookupValues[0]).toEqual(["import"]);
   });
 
+  it("reuses an active reapply job that goes by the original profiles", async () => {
+    const reapply = { action: "reapply", reapplyProfileMode: "original-source-profile" } as const;
+    const harness = createIntegrationJobDedupeHarness({
+      existingJob: integrationJobRow({
+        ...reapply,
+        jobId: "job_existing",
+        scope: { provider: "tcgdex", language: "en" },
+        eventContext: context,
+      }),
+    });
+    const services = createSourceObservationRuntime(
+      harness.deps,
+      {} as CatalogItemServices,
+      {} as ReferenceDataServices,
+      createActiveTcgplayerProfileVersions({ profileKey: "mtg-single-card-product-sku" }),
+    );
+
+    const job = await services.enqueueIntegrationJob({
+      ...reapply,
+      scope: { provider: "tcgdex", language: "en" },
+      context,
+    });
+
+    expect(job.jobId).toBe("job_existing");
+    expect(harness.insertedJobs).toEqual([]);
+  });
   it("does not reuse a stale active provider integration job for a fresh import command", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-05-28T00:20:00.000Z"));

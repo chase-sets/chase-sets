@@ -222,8 +222,10 @@ type StripeEventEnvelope = Readonly<{
       charge?: string | Readonly<{ id?: string | null }> | null;
       setup_intent?: string | null;
       amount?: number | null;
+      amount_received?: number | null;
+      amount_total?: number | null;
       amount_refunded?: number | null;
-      balance_transactions?: readonly Readonly<{ fee?: number; currency?: string }>[];
+      balance_transactions?: readonly Readonly<{ amount?: number; fee?: number; currency?: string }>[];
       currency?: string | null;
       mode?: string | null;
       customer?: string | null;
@@ -530,6 +532,16 @@ function mapPaymentIntentReconciliationResult(
   };
 }
 
+/** What the answer to a creation says of the payment it made. */
+function creationEvidence(result: ProcessorPaymentReconciliationResult | null) {
+  return {
+    internalPaymentId: result?.internalPaymentId,
+    outcome: result?.outcome ?? ("unknown" as const),
+    amount: result?.amount ?? null,
+    currencyCode: result?.currencyCode ?? null,
+  };
+}
+
 function checkoutSessionReference(session: unknown) {
   return typeof session === "object" &&
     session !== null &&
@@ -716,6 +728,13 @@ function stripeTimestampToIso(value: number | string | null | undefined) {
 
 function minorUnitsToMoney(amount: number | null | undefined) {
   return typeof amount === "number" && Number.isFinite(amount) && amount > 0 ? (amount / 100).toFixed(2) : null;
+}
+
+/** What a payment report says of the money. Absent when it names no amount, null when it cannot be read. */
+function reportedMoney(amount: number | null | undefined, currency: string | null | undefined) {
+  return typeof amount === "number"
+    ? { amount: minorUnitsToMoney(amount), currencyCode: currency?.toLowerCase() === "usd" ? ("usd" as const) : null }
+    : {};
 }
 
 function disputeLifecycleState(eventType: string, status: string | null): ProcessorPaymentDisputeLifecycleState {
@@ -1024,6 +1043,7 @@ function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEve
         failureCode: null,
         failureMessage: null,
         occurredAt,
+        ...reportedMoney(paymentObject.amount_total, paymentObject.currency),
         savedPaymentConsentId,
         savedPaymentConsentText,
       };
@@ -1058,6 +1078,7 @@ function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEve
         failureCode: null,
         failureMessage: null,
         occurredAt,
+        ...reportedMoney(paymentObject.amount_total, paymentObject.currency),
         savedPaymentConsentId,
         savedPaymentConsentText,
       };
@@ -1152,6 +1173,7 @@ function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEve
         failureCode: null,
         failureMessage: null,
         occurredAt,
+        ...reportedMoney(paymentObject.amount_received, paymentObject.currency),
         ...(savedPaymentConsentId ? { savedPaymentConsentId, savedPaymentConsentText } : {}),
       };
     case "payment_intent.canceled":
@@ -1166,6 +1188,7 @@ function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEve
         failureCode: null,
         failureMessage: "Payment intent was canceled by Stripe.",
         occurredAt,
+        ...reportedMoney(paymentObject.amount, paymentObject.currency),
       };
     case "setup_intent.succeeded":
       return {
@@ -1300,6 +1323,9 @@ function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEve
                 BigInt(paymentObject.balance_transactions.reduce((sum, t) => sum + t.fee!, 0)),
               ),
             }
+          : {}),
+        ...(Array.isArray(paymentObject.balance_transactions)
+          ? { disputeFundsWithdrawn: paymentObject.balance_transactions.some((t) => t.amount !== 0) }
           : {}),
         disputeEvidenceDueAt: stripeTimestampToIso(paymentObject.evidence_details?.due_by),
         occurredAt,
@@ -1612,7 +1638,7 @@ export function createStripePaymentProcessorGateway(
       processorClientSecret: body.client_secret?.trim() ?? null,
       processorRedirectUrl: intent ? paymentIntentAuthenticationUrl(body) : (body.url?.trim() ?? null),
       processorStatus: evidence.processorStatus,
-      ...(input.creationDispatch ? { internalPaymentId: evidence.internalPaymentId, outcome: evidence.outcome } : {}),
+      ...(input.creationDispatch ? creationEvidence(evidence) : {}),
     };
   }
 
@@ -2022,8 +2048,7 @@ export function createStripePaymentProcessorGateway(
           processorClientSecret: null,
           processorRedirectUrl: paymentIntentAuthenticationUrl(intent),
           processorStatus: evidence.processorStatus,
-          internalPaymentId: evidence.internalPaymentId,
-          outcome: evidence.outcome,
+          ...creationEvidence(evidence),
         };
       }
 
@@ -2130,12 +2155,7 @@ export function createStripePaymentProcessorGateway(
         processorClientSecret: body.client_secret?.trim() ?? null,
         processorRedirectUrl: null,
         processorStatus: body.status?.trim() ?? "requires_confirmation",
-        ...(input.creationDispatch
-          ? {
-              internalPaymentId: mapPaymentIntentReconciliationResult(body)?.internalPaymentId,
-              outcome: mapPaymentIntentReconciliationResult(body)?.outcome ?? "unknown",
-            }
-          : {}),
+        ...(input.creationDispatch ? creationEvidence(mapPaymentIntentReconciliationResult(body)) : {}),
       };
     },
     async retrieveCheckoutSessionPaymentIntentReference(reference) {

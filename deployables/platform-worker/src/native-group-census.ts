@@ -56,7 +56,9 @@ const ERRORS = new Set([
   "stalled",
   "handler",
   "transaction-budget",
+  "overrun",
   "unsettled",
+  "waiting",
   "database",
   "cursor",
   "drain",
@@ -144,6 +146,9 @@ type GroupReport = Readonly<{
   error?: string;
   steps: number;
   processed: number;
+  /** What all its steps took, and the one that took longest: not what they take on a deployed host. */
+  milliseconds: number;
+  longestStepMilliseconds: number;
   checkpoints?: readonly number[];
 }>;
 
@@ -210,7 +215,16 @@ export function parseBinaryReport(
   if (groups.length !== plan.groups.length) throw new Error("The census binary skipped a group.");
   const entries = groups.map((entry, i) => {
     const keys = Object.keys(entry).sort();
-    const allowed = ["checkpoints", "error", "group", "outcome", "processed", "steps"];
+    const allowed = [
+      "checkpoints",
+      "error",
+      "group",
+      "longestStepMilliseconds",
+      "milliseconds",
+      "outcome",
+      "processed",
+      "steps",
+    ];
     if (
       entry.group !== plan.groups[i] ||
       !OUTCOMES.has(entry.outcome as string) ||
@@ -218,6 +232,8 @@ export function parseBinaryReport(
       (entry.outcome === "failed") !== (entry.error !== undefined) ||
       !count(entry.steps) ||
       !count(entry.processed) ||
+      !count(entry.milliseconds) ||
+      !count(entry.longestStepMilliseconds) ||
       (entry.checkpoints !== undefined &&
         (!Array.isArray(entry.checkpoints) || !entry.checkpoints.every((c) => count(c)))) ||
       !keys.every((key) => allowed.includes(key))

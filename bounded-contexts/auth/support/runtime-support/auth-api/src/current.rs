@@ -89,7 +89,7 @@ mod tests {
                 withheld: vec![],
                 agent_grant_id: None,
                 signed_in_at: None,
-                agent_scopes: None,
+                agent_reach: None,
             },
             capabilities: vec![],
             withheld: vec![],

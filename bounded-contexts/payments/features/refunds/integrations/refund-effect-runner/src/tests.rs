@@ -184,7 +184,7 @@ fn a_refund_wholly_from_wallet_balance_is_recorded_as_done() {
         "20.00"
     );
     let done = Completed {
-        refund: "rfd_1",
+        refund: Some("rfd_1"),
         orders: &ids,
         cents: 2000,
         credit: 2000,
@@ -297,6 +297,116 @@ fn a_refund_waits_for_every_dispute_and_a_lost_one_ends_it() {
     }
 }
 
+/// The same of a dispute that is only a question of the bank's so far.
+fn inquired(id: &str, state: Option<&str>, message: &str, minute: u8) -> Fact {
+    let mut told = disputed(id, state, minute);
+    told.payload["disputeMessage"] = message.into();
+    told
+}
+
+#[test]
+fn while_the_bank_only_asks_a_refund_returns_all_of_it_or_waits() {
+    use Refusal::{DisputeLost, DisputeOpen};
+    const ASKS: &str = "warning_needs_response";
+    let all = ["ord_1", "ord_2"];
+    let asked = |payment: &Payment, refund: &str, ids: &[&str], cents| {
+        let asked = payment.request(refund, &orders(ids), cents, AT);
+        asked.map(|event| event.is_some())
+    };
+    let open = Some("created");
+    let asks = |id| inquired(id, open, ASKS, 1);
+    let mut payment = paid(created(), [asks("dp_1")]);
+    assert_eq!(asked(&payment, "rfd_1", &["ord_1"], 2000), Err(DisputeOpen));
+    assert_eq!(asked(&payment, "rfd_1", &all, 2999), Err(DisputeOpen));
+    let whole = payment.request("rfd_1", &orders(&all), 3000, AT).unwrap();
+    next(&mut payment, whole);
+    // The same request again is the one there is, and no other one goes beside it.
+    assert_eq!(asked(&payment, "rfd_1", &all, 3000), Ok(false));
+    assert_eq!(asked(&payment, "rfd_2", &all, 3000), Err(DisputeOpen));
+
+    let told = [
+        (vec![asks("dp_1"), asks("dp_2")], Ok(true)),
+        // It became a dispute, also when its question is told of again after that.
+        (
+            vec![asks("dp_1"), disputed("dp_1", open, 2)],
+            Err(DisputeOpen),
+        ),
+        (
+            vec![disputed("dp_1", open, 2), asks("dp_1")],
+            Err(DisputeOpen),
+        ),
+        (
+            vec![asks("dp_1"), disputed("dp_2", open, 1)],
+            Err(DisputeOpen),
+        ),
+        (
+            vec![asks("dp_1"), disputed("dp_2", Some("lost"), 1)],
+            Err(DisputeLost),
+        ),
+        (vec![inquired("dp_1", None, "warning_", 1)], Ok(true)),
+        // The word is read as it stands.
+        (
+            vec![inquired("dp_1", None, "Warning_", 1)],
+            Err(DisputeOpen),
+        ),
+        (
+            vec![inquired("dp_1", None, " warning_", 1)],
+            Err(DisputeOpen),
+        ),
+    ];
+    for (at, (reports, whole)) in told.into_iter().enumerate() {
+        let payment = paid(created(), reports);
+        assert_eq!(asked(&payment, "rfd_1", &all, 3000), whole, "{at}");
+    }
+    // All of it is what earlier refunds left.
+    let returned = json!({
+        "refundId": "rfd_0", "amount": "20.00", "refundedAmount": "20.00", "orderIds": ["ord_1"],
+        "orderRefundAmounts": [{ "orderId": "ord_1", "amount": "20.00" }],
+    });
+    let payment = paid(created(), [fact(payment::REFUNDED, returned), asks("dp_1")]);
+    assert_eq!(asked(&payment, "rfd_1", &["ord_2"], 999), Err(DisputeOpen));
+    assert_eq!(asked(&payment, "rfd_1", &["ord_2"], 1000), Ok(true));
+    // The amount is looked at before the dispute is.
+    let nothing = payment.request("rfd_2", &orders(&["ord_3"]), 0, AT);
+    assert_eq!(refused(nothing), "Refund amount must be greater than zero.");
+}
+
+#[test]
+fn a_dispute_after_a_full_refund_is_known_by_how_it_began() {
+    const ASKS: &str = "warning_needs_response";
+    let asks = |minute| inquired("dp_1", Some("created"), ASKS, minute);
+    let refunded = |amount: &str| {
+        let returned = json!({
+            "refundId": "rfd_0", "amount": amount, "refundedAmount": amount, "orderIds": ["ord_1"],
+        });
+        fact(payment::REFUNDED, returned)
+    };
+    let wanted = |amount: &str| {
+        let asked = json!({
+            "refundId": "rfd_1", "amount": amount, "orderIds": ["ord_1"], "requestedAt": AT,
+        });
+        fact(payment::REFUND_REQUESTED, asked)
+    };
+    let dispute = |minute| disputed("dp_1", Some("created"), minute);
+    let told = [
+        (vec![asks(1), refunded("30.00")], true),
+        (vec![asks(1), wanted("30.00")], true),
+        (vec![asks(1), refunded("20.00"), wanted("10.00")], true),
+        (vec![asks(1), refunded("20.00"), wanted("9.99")], false),
+        (vec![asks(1)], false),
+        (vec![refunded("30.00")], false),
+        (vec![dispute(1), refunded("30.00")], false),
+        // It stays one that began as a question, also when that is told of late.
+        (vec![asks(1), dispute(2), refunded("30.00")], true),
+        (vec![dispute(2), asks(1), refunded("30.00")], true),
+    ];
+    for (at, (history, was)) in told.into_iter().enumerate() {
+        let payment = paid(created(), history);
+        assert_eq!(payment.was_refunded_before("dp_1"), was, "{at}");
+        assert!(!payment.was_refunded_before("dp_2"));
+    }
+}
+
 #[test]
 fn what_the_bank_did_not_give_back_is_left_of_a_payment() {
     let part = |id: &str, state: &str, amount: Value| {
@@ -321,6 +431,115 @@ fn what_the_bank_did_not_give_back_is_left_of_a_payment() {
     ] {
         assert_eq!(paid(created(), reports).not_returned(), left);
     }
+    // For whoever asks what the bank gave back.
+    use payment::Coverage::{NotLost, Part, Whole};
+    let lost = |id: &str, amount: &str| part(id, "lost", json!(amount));
+    for (reports, covered) in [
+        (vec![], NotLost),
+        (vec![lost("dp_1", "30.00")], Whole),
+        (vec![lost("dp_1", "29.99")], Part),
+        (vec![lost("dp_1", "20.00"), lost("dp_2", "10.00")], Whole),
+        (vec![part("dp_1", "won", json!("30.00"))], NotLost),
+        (
+            vec![
+                lost("dp_1", "30.00"),
+                part("dp_2", "under_review", json!("1.00")),
+            ],
+            NotLost,
+        ),
+    ] {
+        let payment = paid(created(), reports);
+        assert_eq!(payment.coverage("ord_1"), Ok(covered));
+        assert_eq!(payment.coverage("ord_9"), Ok(NotLost));
+    }
+}
+
+#[test]
+fn an_order_is_refunded_in_full_once_all_it_can_be_refunded_went_back() {
+    let returned = |order: &str, amount: &str, total: &str| {
+        let payload = json!({
+            "orderIds": [order],
+            "amount": amount,
+            "refundedAmount": total,
+            "orderRefundAmounts": [{ "orderId": order, "amount": amount }],
+        });
+        fact(payment::REFUNDED, payload)
+    };
+    let first = [
+        returned("ord_1", "19.99", "19.99"),
+        returned("ord_1", "0.01", "20.00"),
+    ];
+    let mut payment = paid(created(), []);
+    assert!(!payment.is_refunded_in_full("ord_1"));
+    for (refund, whole) in first.iter().zip([false, true]) {
+        payment
+            .evolve(&refund.kind, refund.payload.as_object().unwrap())
+            .unwrap();
+        assert_eq!(payment.is_refunded_in_full("ord_1"), whole);
+    }
+    // Its other order kept its money, and one it does not know has none to give back.
+    assert!(!payment.is_refunded_in_full("ord_2"));
+    assert!(!payment.is_refunded_in_full("ord_9"));
+    // Without caps each order can be refunded the whole payment.
+    let open = with(created(), json!({ "orderRefundCaps": [] }));
+    let part = paid(open.clone(), [returned("ord_1", "20.00", "20.00")]);
+    assert!(!part.is_refunded_in_full("ord_1"));
+    let whole = paid(open, [returned("ord_1", "30.00", "30.00")]);
+    assert!(whole.is_refunded_in_full("ord_1"));
+}
+
+#[test]
+fn a_refund_nobody_asked_for_here_is_recorded_once_by_its_reference() {
+    let mut payment = paid(created(), []);
+    let ids = orders(&["ord_1", "ord_2"]);
+    let done = Completed {
+        refund: None,
+        orders: &ids,
+        cents: 2500,
+        credit: 0,
+        reference: "re_1",
+        status: "succeeded",
+        at: AT,
+    };
+    assert_eq!((payment.left(), payment.returned_by_processor()), (3000, 0));
+    let refunded = payment.refund(done).unwrap();
+    let fact = next(&mut payment, refunded);
+    assert_eq!(fact["refundId"], Value::Null);
+    assert_eq!(
+        fact["orderRefundAmounts"],
+        json!([
+            { "orderId": "ord_1", "amount": "20.00" },
+            { "orderId": "ord_2", "amount": "5.00" },
+        ])
+    );
+    assert_eq!(
+        (payment.left(), payment.returned_by_processor()),
+        (500, 2500)
+    );
+    assert!(payment.is_issued_as("re_1") && !payment.is_issued_as("re_2"));
+    assert_eq!(payment.refund(done), Ok(None));
+    // Another one that nobody asked for is not the same one.
+    let rest = Completed {
+        reference: "re_2",
+        cents: 500,
+        ..done
+    };
+    let spent = Completed {
+        orders: &ids[..1],
+        ..rest
+    };
+    assert_eq!(
+        refused(payment.refund(spent)),
+        "Refund amount cannot exceed the remaining refundable order amount."
+    );
+    // An order that has nothing left takes no part of it.
+    let refunded = payment.refund(rest).unwrap();
+    let fact = next(&mut payment, refunded);
+    assert_eq!(
+        fact["orderRefundAmounts"],
+        json!([{ "orderId": "ord_2", "amount": "5.00" }])
+    );
+    assert_eq!(payment.status, Status::Refunded);
 }
 
 #[test]
@@ -598,17 +817,17 @@ fn what_this_was_written_from_has_not_changed() {
                 (
                     "function normalizeOrderMoneyAmounts(",
                     "export const decidePayment",
-                    0xcaf2_83c5_dd3e_5420,
+                    0xc257_3110_c117_2831,
                 ),
                 (
                     "    case \"RequestPaymentRefund\": {",
                     "    case \"RecordPaymentDispute\"",
-                    0x6d57_2c86_e8b7_1d13,
+                    0x9c7a_6d48_9114_2c35,
                 ),
                 (
                     "function disputeLifecycleStateFromProviderStatus(",
                     "function normalizePaymentDisputeEvidenceSummary(",
-                    0xc541_4945_164a_11d0,
+                    0x24da_0509_95e2_0216,
                 ),
                 ("export const evolvePayment", to_end, 0xa4e2_84f9_cbe8_8cdc),
             ],
@@ -710,5 +929,64 @@ fn every<'a>(value: &'a Value, found: &mut Vec<&'a Data>) {
         }
         Value::Array(items) => items.iter().for_each(|value| every(value, found)),
         _ => {}
+    }
+}
+
+#[test]
+fn what_the_processor_holds_is_known_one_refund_at_a_time() {
+    let mut payment = paid(created(), []);
+    let ids = orders(&["ord_1", "ord_2"]);
+    // Nobody asked for the first two here. One of them has no reference on record.
+    for (refund, reference, cents) in [
+        (None, json!("re_1"), 500),
+        (Some("rfd_0"), json!(null), 300),
+    ] {
+        let done = json!({
+            "paymentId": "pay_1", "refundId": refund, "orderIds": ["ord_1"],
+            "amount": money(cents).unwrap(), "refundedAmount": money(cents).unwrap(),
+            "processorRefundReference": reference, "processorStatus": "succeeded", "refundedAt": AT,
+        });
+        payment
+            .evolve(payment::REFUNDED, done.as_object().unwrap())
+            .unwrap();
+    }
+    for (refund, cents, credit) in [("rfd_1", 200, "0.50"), ("rfd_2", 400, "0.00")] {
+        let asked = json!({
+            "paymentId": "pay_1", "refundId": refund, "orderIds": ids,
+            "amount": money(cents).unwrap(), "balanceCreditRefundAmount": credit, "requestedAt": AT,
+        });
+        payment
+            .evolve(payment::REFUND_REQUESTED, asked.as_object().unwrap())
+            .unwrap();
+    }
+    assert_eq!(payment.processor_part("rfd_1"), Some(150));
+    assert_eq!(payment.processor_part("rfd_0"), Some(300));
+    assert_eq!(payment.processor_part("rfd_9"), None);
+
+    let held = |reference: &'static str, refund: Option<&'static str>, cents| payment::Held {
+        reference,
+        refund,
+        cents,
+    };
+    let first = held("re_1", None, 500);
+    let second = held("re_2", Some("rfd_0"), 300);
+    let asked = held("re_3", Some("rfd_1"), 150);
+    for (held, is_known) in [
+        (vec![], true),
+        (vec![first, second, asked], true),
+        (vec![asked, second, first], true),
+        // A record answers for one refund, of its own amount.
+        (vec![first, first], false),
+        (vec![held("re_1", None, 501)], false),
+        (vec![second, held("re_4", Some("rfd_0"), 300)], false),
+        (vec![asked, held("re_4", Some("rfd_1"), 150)], false),
+        (vec![held("re_3", Some("rfd_1"), 200)], false),
+        // One that has a reference on record is known by that alone.
+        (vec![held("re_9", None, 500)], false),
+        // The refund that is resumed answers for nothing.
+        (vec![held("re_3", Some("rfd_2"), 400)], false),
+        (vec![held("re_9", Some("rfd_9"), 400)], false),
+    ] {
+        assert_eq!(payment.knows_all(&held, "rfd_2"), is_known, "{held:?}");
     }
 }

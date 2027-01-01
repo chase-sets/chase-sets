@@ -3,7 +3,7 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, decisions, flows, moderation, operators, participants, parties,
+    CONTEXT, alerts, decisions, flows, moderation, operators, participants, parties,
     policies::{self, Policy},
     queue, remedies, remedy_policy, remedy_rules, remedy_terms, reported, saying, steps,
 };
@@ -51,6 +51,8 @@ const REPORTS_TAKEN: &str = feature!("reported-content/api/acknowledgement.ts");
 const ACTIONS: &str = include_str!("../../operator-action.ts");
 const REPORTED_ROWS: &str = feature!("reported-content/read-model/queries.ts");
 const ALERTS: &str = feature!("risk-alerts/api/http.ts");
+const ALERT_SERVICES: &str = feature!("risk-alerts/api/runtime.ts");
+const ALERT_ACTIONS: &str = feature!("risk-alerts/api/contracts.ts");
 const ALERT_ROWS: &str = feature!("risk-alerts/read-model/queries.ts");
 const TERMS: &str = feature!("commercial-terms-attention/api/routes.ts");
 const DOC_REVIEWS: &str = feature!("public-doc-reviews/api/routes.ts");
@@ -66,6 +68,7 @@ const DEADLINES: &str = feature!("support-requests/api/deadline-policy-route.ts"
 const DEADLINE_VALUES: &str = feature!("support-requests/domain/support-deadline-policy.ts");
 const FLOWS: &str = feature!("support-requests/domain/flow-catalog.ts");
 const CASES: &str = feature!("support-requests/api/route.ts");
+const CASE_AGENTS: &str = feature!("support-requests/api/mcp.ts");
 const CASE_ROWS: &str = feature!("support-requests/read-model/queries.ts");
 const CASE_SERVICES: &str = feature!("support-requests/api/runtime.ts");
 const CASE_ANSWERS: &str = feature!("support-requests/api/support-flow-projection.ts");
@@ -119,6 +122,12 @@ const FUNCTION: &str = "\n}\n";
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CASE_AGENTS,
+            "function readRequiredString(",
+            "",
+            0xca1c_ba22_9078_1fcc,
+        ),
         (
             EXPERIENCE,
             "function requireActor(",
@@ -424,6 +433,30 @@ fn the_typescript_is_the_one_this_follows() {
             "app.get(\"/:alertId\", async (c) => {",
             ROUTE,
             0xeb1d_b6bf_e0fd_31a1,
+        ),
+        (
+            ALERTS,
+            "function normalizeActionBody(",
+            "\n/** Why the operator's",
+            0x3aaa_5c37_c411_f246,
+        ),
+        (
+            ALERTS,
+            "function rejectionAnswer(",
+            "\nexport function createRiskAlertRoutes(",
+            0x12fb_bb60_240f_06b7,
+        ),
+        (
+            ALERTS,
+            "app.post(\"/:alertId/actions\", async (c) => {",
+            ROUTE,
+            0x9473_7013_73b9_c6bb,
+        ),
+        (
+            ALERT_SERVICES,
+            "async function hasUnseenAlertAction(",
+            "",
+            0xb379_c544_ffa4_1134,
         ),
         (
             ALERT_ROWS,
@@ -1559,16 +1592,20 @@ fn an_action_is_refused_with_the_same_words() {
         let list = part(source, &format!("const {list} = ["), "] as const");
         quoted(&list).map(str::to_owned).collect::<Vec<_>>()
     };
-    let told = moderation::REFUSALS.map(|refusal| refusal.told());
+    let reports = moderation::REFUSALS.map(|refusal| refusal.told());
     let codes = names(REPORT_ACTIONS, "reportedContentActionRejectionCodes");
-    assert_eq!(codes, told.map(|(code, _)| code));
-    for (code, sentence) in told {
+    assert_eq!(codes, reports.map(|(code, _)| code));
+    let alerts = alerts::REFUSALS.map(|refusal| refusal.told());
+    let codes = names(ALERT_ACTIONS, "riskAlertActionRejectionCodes");
+    assert_eq!(codes, alerts.map(|(code, _)| code));
+    let told = reports.map(|told| ("reported.content", told)).into_iter();
+    for (about, (code, sentence)) in told.chain(alerts.map(|told| ("risk.alert", told))) {
         let words = code.split('-').enumerate().map(|(n, word)| match n {
             0 => word.to_owned(),
             _ => word[..1].to_uppercase() + &word[1..],
         });
         let key = words.collect::<String>();
-        let key = format!("\"experience.api.reported.content.action.rejected.{key}\":");
+        let key = format!("\"experience.api.{about}.action.rejected.{key}\":");
         let (_, text) = WORDS.split_once(&key).unwrap();
         assert_eq!(quoted(text).next(), Some(sentence), "{code}");
     }
@@ -1846,6 +1883,22 @@ fn the_projections_are_those_the_workers_run() {
     assert_eq!(followed, run);
 }
 
+/// An action on an alert asks how far the queue has read the actions, by the name the workers keep that under.
+#[test]
+fn the_queue_of_alerts_has_the_same_checkpoint() {
+    let name = "risk-alert-queue-projection";
+    let mut projections = CONTEXT.mount.projections.iter();
+    let queue = projections.find(|it| it.name == name).unwrap();
+    let mut read = queue.subscriptions.iter();
+    let own = read.find(|of| of.source == crate::NAME).unwrap();
+    assert_eq!(own.checkpoint, alerts::CHECKPOINT);
+    let key = format!(
+        "projectionName: \"{name}\",\n  sourceContextName: \"{}\",",
+        own.source
+    );
+    assert!(ALERT_SERVICES.replace('\r', "").contains(&key));
+}
+
 /// The first path of `context.json` that a read's own fits names what it waits for. One step below a
 /// queue is any path there, its totals too. Every other read waits for everything, and a change for nothing.
 #[test]
@@ -1957,9 +2010,10 @@ fn a_caller_reads_the_same_words() {
     }
     assert_eq!(reported::NOT_FOUND, word("reported.content.not.found"));
     assert_eq!(
-        crate::alerts::NOT_FOUND,
-        word("risk.alert.action.rejected.alertNotFound")
+        alerts::HOLD_CHANGED,
+        word("risk.alert.action.rejected.conflict")
     );
+    assert_eq!(alerts::NO_HOLDS, word("risk.alert.payoutReview.forbidden"));
     assert_eq!(
         crate::feedback::NOT_FOUND,
         word("platform.feedback.not.found")

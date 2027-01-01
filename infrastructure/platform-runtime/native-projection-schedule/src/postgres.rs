@@ -10,8 +10,8 @@ use crate::{Cause, Failure};
 use chase_sets_managed_postgres::{ConnectionError, ManagedClient, connect};
 use chase_sets_platform_runtime::{
     CheckpointReadyBinding, CheckpointReadyErrorCause as At, CheckpointReadyRow,
-    CheckpointReadyTransaction, PollCheckpoint, WorkerLease, WorkerLeaseAcquireError,
-    WorkerLeaseRequest, WorkerLeaseRow, record_poll_checkpoint_ready,
+    CheckpointReadyTransaction, PollCheckpoint, RunnerStatusBindings, WorkerLease,
+    WorkerLeaseAcquireError, WorkerLeaseRequest, WorkerLeaseRow, record_poll_checkpoint_ready,
 };
 use serde_json::{Map, Value};
 use std::time::Duration;
@@ -169,7 +169,15 @@ impl Session<'_> {
         &self,
         statement: impl Future<Output = Result<T, tokio_postgres::Error>>,
     ) -> Result<T, Failure> {
-        let begin = begin(self.limit);
+        self.after(begin(self.limit), statement).await
+    }
+
+    /// As `alone`, after a `BEGIN` of the caller's own.
+    async fn after<T>(
+        &self,
+        begin: String,
+        statement: impl Future<Output = Result<T, tokio_postgres::Error>>,
+    ) -> Result<T, Failure> {
         // In this order: each sends its message when it is first polled.
         let (begun, done, ended) = tokio::join!(
             biased;
@@ -364,6 +372,25 @@ impl<'a> Context<'a> {
             }
         });
         Ok(moved.await? == keys.len())
+    }
+
+    /// Whether a question about this context's tables finds a row: what a job that is due
+    /// every second waits for, with what it compares them with, if anything. It names no
+    /// schema: the tables are found by the transaction's own search path.
+    pub async fn finds(
+        &self,
+        question: &'static str,
+        compared: Option<&str>,
+    ) -> Result<bool, Failure> {
+        let schema = self.pooled.address.schema;
+        let compared: Vec<Param<'_>> = compared.iter().map(|one| (one as _, Type::TEXT)).collect();
+        self.pooled
+            .with(TICK_LIMIT, async |db| {
+                let begin = begin(db.limit) + &format!("; SET LOCAL search_path=\"{schema}\"");
+                let found = db.client.query_typed(question, &compared);
+                Ok(!db.after(begin, found).await?.is_empty())
+            })
+            .await
     }
 
     /// Writes back the marker a crash truncated from a checkpoint still at 0.
@@ -573,6 +600,16 @@ const LEASE_HELD: &str = "SELECT 1 FROM platform_control_leases
        WHERE lease_name = 'projection-group:' || $1 AND expires_at > now()";
 const HELD_BY_OTHER: &str = "SELECT sum(fencing_token)::bigint FROM platform_control_leases
        WHERE lease_name IN ($1, $2) AND owner_id <> $3 AND expires_at > now()";
+/// Which jobs are due and free, the latest first. One without a row has never run.
+const DUE: &str = "SELECT listed.name
+       FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS listed (name, lease_name, place)
+       LEFT JOIN platform_scheduled_runners AS scheduled ON scheduled.runner_name = listed.name
+       WHERE (scheduled.next_run_at IS NULL OR scheduled.next_run_at <= now())
+         AND NOT EXISTS (
+           SELECT 1 FROM platform_control_leases AS held
+           WHERE held.lease_name = listed.lease_name AND held.owner_id <> $3 AND held.expires_at > now()
+         )
+       ORDER BY scheduled.next_run_at NULLS FIRST, listed.place";
 const CLEAR_READINESS: &str = "DELETE FROM platform_projection_checkpoint_readiness
         WHERE checkpoint_key = ANY($1::text[])";
 
@@ -751,6 +788,53 @@ impl<'a> Control<'a> {
             .map(drop)
     }
 
+    /// The jobs, each with the lease its runner holds, that are due and that nobody else
+    /// has: their places in `jobs`, the latest one first. It shares the connection by which
+    /// the admission is renewed, so it takes no longer than the look at a context.
+    pub async fn due(&self, owner: &str, jobs: &[(&str, &str)]) -> Result<Vec<usize>, Failure> {
+        let (names, leases): (Vec<&str>, Vec<&str>) = jobs.iter().copied().unzip();
+        let rows = self
+            .pooled
+            .with(TICK_LIMIT, async |db| {
+                let params: [Param<'_>; 3] = [
+                    (&names, Type::TEXT_ARRAY),
+                    (&leases, Type::TEXT_ARRAY),
+                    (&owner, Type::TEXT),
+                ];
+                query(db, DUE, &params).await
+            })
+            .await?;
+        rows.iter()
+            .map(|row| {
+                let due: &str = cell(row, 0)?;
+                let place = names.iter().position(|name| *name == due);
+                place.ok_or_else(|| Cause::Refused.into())
+            })
+            .collect()
+    }
+
+    /// Writes a runner's status, as `WorkerRunnerStatus` gives it. The rows it wrote.
+    pub async fn record_status(
+        &self,
+        sql: &'static str,
+        status: RunnerStatusBindings<'_>,
+    ) -> Result<u64, Failure> {
+        let params: [Param<'_>; 7] = [
+            (&status.runner_name, Type::TEXT),
+            (&status.runner_kind, Type::TEXT),
+            (&status.owner_id, Type::TEXT),
+            (&status.fencing_token, Type::INT8),
+            (&status.state, Type::TEXT),
+            (&status.last_processed, Type::INT4),
+            (&status.last_error, Type::TEXT),
+        ];
+        self.pooled
+            .with(TICK_LIMIT, async |db| {
+                db.alone(db.client.execute_typed(sql, &params)).await
+            })
+            .await
+    }
+
     /// Whether the statement returned a row.
     async fn any(&self, sql: &str, params: &[Param<'_>]) -> Result<bool, Failure> {
         self.pooled
@@ -806,6 +890,77 @@ impl<'a> Control<'a> {
             WorkerLeaseAcquireError::Transport(failure) => failure,
             WorkerLeaseAcquireError::InvalidReceipt => Cause::Refused.into(),
         })
+    }
+}
+
+/// The leases of the host's own jobs, which `run_worker_lease_session` takes and renews. Many
+/// may be renewed at once beside the admission's, so a renewal has the shorter limit. The
+/// trait is not imported: its methods are named as those of `Leases`.
+impl chase_sets_platform_runtime::WorkerLeaseStore for Control<'_> {
+    type Error = Failure;
+
+    async fn acquire(
+        &self,
+        statement: &'static str,
+        [name, owner, ttl]: [&str; 3],
+        metadata: &Value,
+    ) -> Result<Option<WorkerLeaseRow>, Failure> {
+        let metadata = metadata.to_string();
+        let params: [Param<'_>; 4] = [
+            (&name, Type::TEXT),
+            (&owner, Type::TEXT),
+            (&ttl, Type::TEXT),
+            (&metadata, Type::TEXT),
+        ];
+        self.pooled
+            .with(STEP_LIMIT, async |db| {
+                let rows = query(db, statement, &params).await?;
+                let row = rows.first().map(|row| {
+                    Ok(WorkerLeaseRow {
+                        lease_name: cell(row, 0)?,
+                        owner_id: cell(row, 1)?,
+                        fencing_token: cell(row, 2)?,
+                        // Only the database decides whether it has expired.
+                        expires_at_ms: 0,
+                    })
+                });
+                row.transpose()
+            })
+            .await
+    }
+
+    async fn renew(
+        &self,
+        statement: &'static str,
+        [name, owner]: [&str; 2],
+        fence: i64,
+        ttl: &str,
+    ) -> Result<u64, Failure> {
+        let params: [Param<'_>; 4] = [
+            (&name, Type::TEXT),
+            (&owner, Type::TEXT),
+            (&fence, Type::INT8),
+            (&ttl, Type::TEXT),
+        ];
+        self.pooled
+            .with(TICK_LIMIT, async |db| {
+                db.alone(db.client.execute_typed(statement, &params)).await
+            })
+            .await
+    }
+
+    async fn release(
+        &self,
+        statement: &'static str,
+        [name, owner]: [&str; 2],
+        fence: i64,
+    ) -> Result<(), Failure> {
+        let params: [Param<'_>; 3] = [
+            (&name, Type::TEXT),
+            (&owner, Type::TEXT),
+            (&fence, Type::INT8),
+        ];
+        self.any(statement, &params).await.map(drop)
     }
 }
 
@@ -886,6 +1041,16 @@ impl Databases<'_> {
     fn of(&self, name: &str) -> Result<&Context<'_>, Failure> {
         let found = self.contexts.iter().find(|context| context.name == name);
         found.ok_or_else(|| Cause::Refused.into())
+    }
+
+    /// Whether the question finds a row in this context.
+    pub async fn finds(
+        &self,
+        context: &str,
+        question: &'static str,
+        compared: Option<&str>,
+    ) -> Result<bool, Failure> {
+        self.of(context)?.finds(question, compared).await
     }
 }
 

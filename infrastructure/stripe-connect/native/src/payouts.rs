@@ -198,7 +198,9 @@ impl Stripe {
         let connected = Some(sending.connected);
         let manual = [("payments[payouts][schedule][interval]", "manual")];
         let setting = format!("{key}:manual-payouts");
-        self.make(&["balance_settings"], &manual, &setting, connected)
+        // What Stripe says of a setting that it took is not read.
+        let _ = self
+            .taken(&["balance_settings"], &manual, &setting, connected)
             .await?;
         let form = [
             ("amount", &*sending.amount.to_string()),
@@ -299,11 +301,25 @@ impl Stripe {
     /// Sends a request and reads the whole reply. Null for a refusal that cannot be read,
     /// whose status says enough.
     async fn answer(&self, request: RequestBuilder) -> Result<(StatusCode, Value), Fault> {
+        let (status, answer) = self.replied(request).await?;
+        let answer = if status.is_success() {
+            answer?
+        } else {
+            answer.unwrap_or_default()
+        };
+        Ok((status, answer))
+    }
+
+    /// Stripe's status, and what it says if that can be read. A reply that is not whole in time is none.
+    async fn replied(
+        &self,
+        request: RequestBuilder,
+    ) -> Result<(StatusCode, Result<Value, Fault>), Fault> {
         let reply = self.sent(request).await?;
         let status = reply.status();
         match read(reply).await {
-            Err(fault) if status.is_success() || fault.class == LATE => Err(fault),
-            answer => Ok((status, answer.unwrap_or_default())),
+            Err(fault) if fault.class == LATE => Err(fault),
+            answer => Ok((status, answer)),
         }
     }
 
@@ -329,11 +345,23 @@ impl Stripe {
         key: &str,
         connected: Option<&str>,
     ) -> Result<Value, Unmade> {
+        Ok(self.taken(path, form, key, connected).await??)
+    }
+
+    /// The same, with whatever Stripe says of what it did.
+    async fn taken(
+        &self,
+        path: &[&str],
+        form: &[(&str, &str)],
+        key: &str,
+        connected: Option<&str>,
+    ) -> Result<Result<Value, Fault>, Unmade> {
         let request = self.post(path, form, key, connected)?;
-        let (status, answer) = self.answer(request).await?;
+        let (status, answer) = self.replied(request).await?;
         if status.is_success() {
             return Ok(answer);
         }
+        let answer = answer.unwrap_or_default();
         let error = &answer["error"];
         let last = match status {
             StatusCode::BAD_REQUEST => last_word(error),

@@ -1,5 +1,6 @@
 import type { CatalogPrimaryWorkbenchRouteContext } from "../api/primary-workbench-admin-contracts";
 import { catalogPrimaryWorkbenchSections } from "../api/primary-workbench-admin-contracts";
+import { namesRetiredPrimaryWorkbenchRoute } from "../api/admin/primary-workbench-shared-contracts";
 import type { CatalogIntegrationUnitKey } from "../api/integration-unit";
 import {
   parseCatalogEvidenceReference,
@@ -422,7 +423,7 @@ function sanitizeReturnPath(value: string | null): string | null {
     return null;
   }
   const trimmed = value.trim();
-  if (!trimmed || trimmed.startsWith("//") || retiredRoutePattern.test(trimmed)) {
+  if (!trimmed || trimmed.startsWith("//") || namesRetiredPrimaryWorkbenchRoute(trimmed)) {
     return null;
   }
 

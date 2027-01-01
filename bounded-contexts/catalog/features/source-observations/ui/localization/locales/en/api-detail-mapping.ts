@@ -87,6 +87,8 @@ export const catalogSourceObservationsApiDetailMappingEnglishTranslations = {
     "The provider gives {providerKey} id {externalKey} to more than one card, so it is left off this candidate.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.mergeIdentityMismatch":
     "Exact external reference matched observations with different merge identities.",
+  "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.unknownFinish":
+    "Nothing tells which finish this card was printed in.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.repeatedExternalCatalogItemReference":
     "One provider identifier appears on materially different Source Observation identities.",
   "catalog.features.sourceObservations.ui.detail.card.illustrator": "Card Illustrator",
@@ -198,6 +200,8 @@ export const catalogSourceObservationsApiDetailMappingEnglishTranslations = {
     "Bulk rejection requires selected observations or an explicit review scope.",
   "catalog.features.sourceObservations.api.route.bulk.promotion.stale.preview":
     "Preview this promotion again: it is missing its preview, or the observations changed since that preview.",
+  "catalog.features.sourceObservations.api.route.reapply.requires.selection.or.scope":
+    "Reapplying requires selected observations or a scope that names some.",
   "catalog.features.sourceObservations.api.route.rejection.requires.reason": "Rejection requires a reason.",
   "catalog.features.sourceObservations.api.route.merge.candidate.promote.requires.reason":
     "Promotion requires a reason.",

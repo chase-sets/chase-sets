@@ -578,12 +578,23 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
     // The seller metrics runner selects its group by value: each registered
     // name carries that group's own replay contract.
     use chase_sets_marketplace_seller_metrics_runner as metrics;
+    // So does the runner of Payments' dispute reports. Notifications' own is a contract
+    // beside its source facts group's.
+    use chase_sets_payment_dispute_report_runner as disputes;
     // The registry attests the replay its selected group runs, so a name bound
     // to the wrong group fails here.
     for (name, replay) in [
         ("metrics-orders", &metrics::ORDER_REPLAY),
         ("metrics-ships", &metrics::SHIPMENT_REPLAY),
         ("metrics-support", &metrics::SUPPORT_REPLAY),
+        ("metrics-disputes", &metrics::DISPUTE_REPLAY),
+        ("dispute-holds", &disputes::FULFILLMENT_REPLAY),
+        ("dispute-orders", &disputes::ORDERING_REPLAY),
+        ("dispute-support", &disputes::SUPPORT_REPLAY),
+        (
+            "notice-disputes",
+            &chase_sets_notification_source_facts_runner::REPLAY,
+        ),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
         assert_eq!(group.replay.subscription, replay.subscription, "{name}");
@@ -3136,6 +3147,9 @@ fn job_setting(s: &str) -> Option<String> {
         if job.name() == jobs::ADDRESSED && s == jobs::variable(job.name(), "RECIPIENTS") {
             return Some("usr_b,usr_a".into());
         }
+        if job.name() == jobs::SINCE && s == jobs::variable(job.name(), "FROM") {
+            return Some("2027-01-15T00:00:00.000Z".into());
+        }
     }
     if s == jobs::STRIPE_KEY {
         return Some("fixture-key".into());
@@ -3339,7 +3353,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
     use chase_sets_marketplace_unlisted_stock_runner::postgres as unlisted_stock;
     use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
-    use chase_sets_payments_payment_outcome_runner::postgres as payments;
+    use chase_sets_payments_api::reconciliation as payments;
     use chase_sets_payments_refund_effect_runner::postgres as refund_effects;
     use chase_sets_payments_wallet_funding_outcome_runner::postgres as wallet_fundings;
     use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;
@@ -3429,6 +3443,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 payment_deadlines::PaymentDeadlines::SCHEDULE.name,
                 "ordering.payment-deadline-sweep.run"
+            ),
+            (
+                payment_deadlines::LostDisputes::SCHEDULE.name,
+                "ordering.payment-dispute-lost.run"
+            ),
+            (
+                payment_deadlines::RefundedOrders::SCHEDULE.name,
+                "ordering.refunded-order-cancellation.run"
             ),
             (
                 refund_effects::RefundDecisions::SCHEDULE.name,
@@ -3871,6 +3893,32 @@ fn only_the_job_that_addresses_people_comes_with_whom() {
     let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
     assert!(job_config(&edits).is_none());
     edits.push((&recipients, None));
+    assert_eq!(job_config(&edits).unwrap().jobs.len(), jobs::JOBS.len() - 1);
+}
+
+#[test]
+fn only_the_job_that_acts_on_nothing_from_before_a_time_comes_with_that() {
+    let from = jobs::variable(jobs::SINCE, "FROM");
+    assert_eq!(from, "NATIVE_JOB_ORDERING_PAYMENT_DISPUTE_LOST_FROM");
+    for job in job_config(&[]).unwrap().jobs {
+        let own = (job.job.name() == jobs::SINCE).then_some("2027-01-15T00:00:00.000Z");
+        assert_eq!(job.from.as_deref(), own);
+    }
+    for bad in [
+        None,
+        Some(""),
+        Some("2027-01-15"),
+        Some("2027-01-15T00:00:00Z"),
+    ] {
+        assert!(job_config(&[(&from, bad)]).is_none(), "{bad:?}");
+    }
+    let other = jobs::variable(jobs::JOBS[0].name(), "FROM");
+    assert!(job_config(&[(&other, Some("2027-01-15T00:00:00.000Z"))]).is_none());
+    // It does not come without the job.
+    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::SINCE, s));
+    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    assert!(job_config(&edits).is_none());
+    edits.push((&from, None));
     assert_eq!(job_config(&edits).unwrap().jobs.len(), jobs::JOBS.len() - 1);
 }
 
@@ -4772,6 +4820,83 @@ fn job_replies_count_what_was_due_ran_and_acted() {
     );
 }
 
+/// Every hosted job's pass becomes a `Done`, and nothing else writes its reply. The worker's
+/// own check reads the same file (`native-jobs.test.ts`).
+#[test]
+fn whatever_a_job_counts_its_reply_is_one_the_worker_accepts() {
+    let pass = |due, ran, acted| JobPass::Ran { due, ran, acted };
+    let done = |pass, failed: &[(&str, Option<&str>)], amounts: &[(&'static str, &str)]| Done {
+        pass,
+        failed: failed
+            .iter()
+            .map(|(item, code)| Failed {
+                item: (*item).into(),
+                code: code.map(Into::into),
+            })
+            .collect(),
+        amounts: amounts.iter().map(|(n, a)| (*n, (*a).into())).collect(),
+    };
+    let long = "a".repeat(200);
+    let gone = [("a.b", None); 12];
+    let most = u64::MAX;
+    let words = [
+        ("a", Some("57014")),
+        ("b", Some("unrenderable")),
+        ("c", Some("record-unavailable")),
+        ("d", Some("ses-refused-429-TooManyRequestsException")),
+        ("e", Some("carrier-refused-500")),
+        ("f", Some("one-two-three-four")),
+    ];
+    let refused = [
+        ("a", Some("")),
+        ("b", Some("secret")),
+        ("c", Some("no-recipient-usr_1")),
+        ("d", Some("ses-refused-42")),
+        ("e", Some("one-two-three-four-five")),
+        ("f", Some("record-unavailable=1")),
+        ("g", Some("two words")),
+        ("h", Some("ses-refused-429-Type-more")),
+    ];
+    let items = [
+        ("connection/1:2 é", None),
+        ("", None),
+        (long.as_str(), Some("57014")),
+        ("line\nbreak", None),
+    ];
+    let sums = [
+        ("driftAmount", "-1.01"),
+        ("drift", "1.00"),
+        ("Amount", "1.00"),
+        ("aAmount", "1.005"),
+        ("bAmount", "+1.00"),
+        ("cAmount", "-999999999999.99"),
+        ("dAmount", "1.00"),
+        ("eAmount", "1.00"),
+        ("fAmount", "1.00"),
+    ];
+    let replies: String = [
+        done(JobPass::NotDue, &[("a.b", None)], &[]),
+        done(JobPass::Contended, &[], &[]),
+        // As its runner counted it.
+        done(pass(3, 2, 1), &[("a.b", None)], &[]),
+        // More acted than ran, more ran than were due, and more failed than were left.
+        done(pass(7, 7, 33), &[], &[]),
+        done(pass(1, 0, 3), &[("a.b", None)], &[]),
+        done(pass(0, 2, 0), &[], &[]),
+        done(pass(2, 1, 1), &gone, &[]),
+        done(pass(0, 0, 0), &gone[..1], &[]),
+        done(pass(most, most, most), &gone, &[]),
+        done(pass(6, 0, 0), &words, &[]),
+        done(pass(8, 0, 0), &refused, &[]),
+        done(pass(4, 0, 0), &items, &[]),
+        done(pass(1, 1, 1), &[], &sums),
+    ]
+    .into_iter()
+    .map(|done| reply(Ok(Some(done))))
+    .collect();
+    assert_eq!(replies, include_str!("job-replies.txt"));
+}
+
 #[cfg(unix)]
 const IDLE_SOCKET: &str = "/private/idle.sock";
 #[cfg(windows)]
@@ -4920,6 +5045,7 @@ fn the_schedule_comes_with_the_idle_check_and_the_control_planes_pooled_address(
         ("DISCOVERY_SCHEDULE_SOCKET", Some(SOCKET)),
         ("DISCOVERY_SCHEDULE_OWNER", Some("worker-1:7")),
         ("DISCOVERY_SCHEDULE_APART", Some("")),
+        ("DISCOVERY_SCHEDULE_DELIVERIES", Some("")),
         (
             CONTROL,
             Some("postgresql://control_role:fixture@pooler:25061/control-runtime"),
@@ -4946,7 +5072,9 @@ fn the_schedule_comes_with_the_idle_check_and_the_control_planes_pooled_address(
     );
     assert_eq!(
         schedule_fingerprint("build-1", schedule, &binding).unwrap(),
-        format!("fingerprint v1 build=build-1 check=schedule owner=worker-1:7 apart= {binding}\n")
+        format!(
+            "fingerprint v1 build=build-1 check=schedule owner=worker-1:7 apart= deliveries= {binding}\n"
+        )
     );
     let contexts = config.schedule_contexts().unwrap();
     assert_eq!(contexts.len(), 5);
@@ -4964,6 +5092,7 @@ fn the_schedule_comes_with_the_idle_check_and_the_control_planes_pooled_address(
         ("DISCOVERY_SCHEDULE_OWNER", "worker 1"),
         // Not a job this host runs.
         ("DISCOVERY_SCHEDULE_APART", "search-embeddings"),
+        ("DISCOVERY_SCHEDULE_DELIVERIES", "search-embeddings"),
         ("DISCOVERY_SCHEDULE_SOCKET", IDLE_SOCKET),
         (CONTROL, "postgresql://other:fixture@pooler:25061/control"),
     ] {

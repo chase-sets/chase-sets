@@ -7,7 +7,9 @@
 mod acceptance;
 mod aliases;
 mod attention;
+mod attention_queue;
 mod authored;
+mod authoring;
 mod batches;
 mod blueprints;
 mod bulk;
@@ -22,6 +24,7 @@ pub mod dates;
 mod dimensions;
 mod discoveries;
 mod fields;
+mod held;
 mod impact;
 mod import_changes;
 mod import_unit;
@@ -65,7 +68,7 @@ mod text;
 mod uses;
 
 pub use review_jobs::{BOUND, SEND_WINDOW};
-pub use routes::CONTEXT;
+pub use routes::{CONTEXT, PROJECTIONS};
 
 /// What a job of Catalog that writes items and reference data without a request decides with.
 pub mod decisions {
@@ -74,11 +77,40 @@ pub mod decisions {
         candidate::{joined, member},
         command::{Event, Record},
         counts,
-        item::{About, Command, Fallback, Item, Key},
+        item::{About, Command, Fallback, Item, Key, Target},
         observation::{Unread, status},
         order::{compare, sorted_unique},
         references::{record_created, type_created},
         text::{locale, localized},
+    };
+}
+
+/// What the other crates that answer routes of this context share with this one.
+pub mod requests {
+    pub use crate::{
+        Stop,
+        attention_queue::{
+            LISTED as ATTENTION_QUEUE, Observed, Window, told as attention_queue, unknown_kind,
+        },
+        authoring::told as authoring_model,
+        batches::{
+            add as add_batch, completed as completed_batch, importing_again,
+            lock as lock_importing_again,
+        },
+        command::not_stored,
+        impact::{Scope, Use},
+        imports::{
+            active as active_imports, reapplying, recent as recent_imports, run as sync_run,
+        },
+        item::is_truthy,
+        observations::{candidates, list as observations, promotion_outcome},
+        profile::{IMPORT, Selector, Unit, Version, stored_mapping},
+        profile_rules::{FLOWS, Fault, contract_faults},
+        profiles::{Named, activate, all as profile_reviews, references},
+        review_jobs::{Asked, Reapplied, named, promote, scope},
+        schedule::list as refresh_schedules,
+        scopes::{NOT_FOUND as NO_SCOPE_RECORD, one as scope_record},
+        sent::{any, id},
     };
 }
 
@@ -105,7 +137,7 @@ fn must(holds: bool, told: &str) -> Result<(), Refused> {
 
 /// Why a request was not carried out: what its caller is told, or a failure that is only logged.
 #[derive(Debug)]
-enum Stop {
+pub enum Stop {
     Told(Answer),
     Failed(Failed),
 }

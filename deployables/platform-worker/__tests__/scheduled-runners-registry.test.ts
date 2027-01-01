@@ -74,17 +74,29 @@ const sessionClosureRunner = {
   lease: "job:auth.session-closure-recovery",
   intervalMs: 60_000,
 };
+const refundedOrderRunner = {
+  name: "ordering.refunded-order-cancellation",
+  lease: "job:ordering.refunded-order-cancellation",
+  intervalMs: 60_000,
+};
 // The one-time repair of Products on legacy rejected import rows finished, so it left the registry.
 const retiredRunners = new Set([
   "inventory.import-product-resolution-maintenance.enqueue",
   "job:inventory.import-product-resolution-maintenance.lane-1",
 ]);
 type RunnerCensus = Record<
-  keyof (typeof baseline.profiles)["proof:enabled"],
+  keyof (typeof baseline.profiles)["proof:enabled"] | "outbound-jobs",
   { name: string; lease: string; intervalMs: number | null }[]
 >;
 function expectedCensus(profile: "landing" | "proof" | "public", enabled = true) {
-  const expected: RunnerCensus = structuredClone(baseline.profiles[`${profile}:${enabled ? "enabled" : "disabled"}`]);
+  const recorded = structuredClone(baseline.profiles[`${profile}:${enabled ? "enabled" : "disabled"}`]);
+  // The lanes that send listing changes left the group of the long jobs for one of their own.
+  const sends = ({ name }: { name: string }) => name.startsWith("job:channels.outbound-operations.");
+  const expected: RunnerCensus = {
+    ...recorded,
+    jobs: recorded.jobs.filter((runner) => !sends(runner)),
+    "outbound-jobs": recorded.jobs.filter(sends),
+  };
   for (const group of ["scheduled", "inventory-jobs"] as const)
     expected[group] = expected[group].filter(({ name }) => !retiredRunners.has(name));
   if (profile !== "landing")
@@ -124,6 +136,12 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
       const next = expected.scheduled.findIndex(({ name }) => name === "fulfillment.postage-operation-reconciliation");
       expected.scheduled.splice(next, 0, recoveryRunner);
     }
+    const deadlineSweep = expected.scheduled.findIndex(({ name }) => name === "ordering.payment-deadline-sweep");
+    const cohortSweep = expected.scheduled.findIndex(
+      ({ name }) => name === "platform-operations.seller-compliance-cohort-sweep",
+    );
+    // Without configured intervals there is no deadline sweep to follow.
+    expected.scheduled.splice(deadlineSweep < 0 ? cohortSweep : deadlineSweep + 1, 0, refundedOrderRunner);
     // Without configured intervals there is no scope refresh, and Catalog's sweep follows Pricing's recovery.
     const catalogPredecessor = enabled ? "catalog.provider-scope-refresh" : recoveryRunner.name;
     const catalogJobs = expected.scheduled.findIndex(({ name }) => name === catalogPredecessor) + 1;
@@ -156,6 +174,7 @@ async function census(input: ReturnType<typeof censusInput>, entries: Registry =
   expectedIntervals.add(productMeasureSweepRunner.name);
   expectedIntervals.add(checkoutHoldExpiryRunner.name);
   expectedIntervals.add(sessionClosureRunner.name);
+  expectedIntervals.add(refundedOrderRunner.name);
   for (const { name } of pricingMaintenanceRunners) expectedIntervals.add(name);
   for (const runner of groups.scheduled) if (expectedIntervals.has(runner.name)) await runner.runOnce();
   const schedules = new Map(input.claims.map((claim) => [claim.runnerName, claim.intervalMs]));
@@ -274,6 +293,27 @@ describe("static worker job registry", () => {
       expect.objectContaining({ tenantId: "tnt_identity" }),
     );
     await expect(runnerFor(from, undefined)!.runOnce()).rejects.toThrow("need Payments' answer");
+  });
+
+  it("cancels fully refunded orders with Payments' answer and refuses to run without it", async () => {
+    const input = censusInput("proof");
+    vi.mocked(input.controlPlane.claimScheduledRunner).mockResolvedValue(true);
+    const readOrderRefundedInFull = vi.fn();
+    const cancelOrdersRefundedInFull = vi.fn(async () => ({ checked: 2, cancelled: 1, kept: 1, failed: 0 }));
+    const runnerFor = (payments: unknown) =>
+      createPlatformWorkerJobComposition(
+        { ...input, services: { ...input.services, ordering: { orders: { cancelOrdersRefundedInFull } }, payments } },
+        censusRetention,
+      ).scheduled.find((runner) => runner.name === "ordering.refunded-order-cancellation")!;
+
+    await expect(runnerFor({ payments: { readOrderRefundedInFull } }).runOnce()).resolves.toMatchObject({
+      processed: 1,
+    });
+    expect(cancelOrdersRefundedInFull).toHaveBeenCalledExactlyOnceWith(
+      { readOrderRefundedInFull },
+      expect.objectContaining({ tenantId: "tnt_identity" }),
+    );
+    await expect(runnerFor(undefined).runOnce()).rejects.toThrow("need Payments' answer");
   });
 
   it("worker factory and scheduled job ownership is complete", async () => {
@@ -732,6 +772,7 @@ describe("static worker job registry", () => {
     expect(result.scheduled).toEqual([]);
     expect(result.dispatch).toEqual([]);
     expect(result["inventory-jobs"]).toEqual([]);
+    expect(result["outbound-jobs"]).toEqual([]);
   });
   it("retains generic infrastructure call sites and uses the tested composition exactly once", () => {
     const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");

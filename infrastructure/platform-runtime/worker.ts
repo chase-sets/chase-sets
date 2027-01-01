@@ -64,6 +64,7 @@ export {
   type NativeProjectionSchedule,
   type NativeScheduleRun,
 } from "./projection-schedule";
+export { createNativeJobSchedule } from "./job-schedule";
 export { createGroupProjectionDispatch, type GroupProjectionDispatch } from "./projection-group-dispatch";
 export {
   categoryHostFingerprint,
@@ -79,6 +80,7 @@ export {
   hostProjectionName,
   idleHostFingerprint,
   jobHostFingerprint,
+  ProjectionReplyRefusedError,
   ProjectionRequestNotRunError,
   scheduleHostFingerprint,
   type CategoryHostDatabase,

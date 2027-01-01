@@ -50,6 +50,7 @@ import {
   validNativeEvidence,
   validNativeGoogleShopping,
   validNativeJobInterval,
+  validNativeJobFrom,
   validNativeJobRecipients,
   validNativeStripeAccount,
   validNativeVoyageAccount,
@@ -103,6 +104,7 @@ import {
   createGroupProjectionSocket,
   createIdleSocket,
   createJobSocket,
+  createNativeJobSchedule,
   createNativeProjectionSchedule,
   createProjectionDispatch,
   createProjectionIdleCheck,
@@ -111,6 +113,7 @@ import {
   createScheduleSocket,
   idleHostFingerprint,
   jobHostFingerprint,
+  ProjectionReplyRefusedError,
   ProjectionRequestNotRunError,
   scheduleHostFingerprint,
   type CategoryHostDatabase,
@@ -121,6 +124,7 @@ import {
   type HostPool,
   type HostProjection,
   type HostSetting,
+  type JobReply,
   type NativeProjectionSchedule,
   type ProjectionBinding,
   type ProjectionDispatch,
@@ -129,7 +133,9 @@ import {
   type ProjectionReply,
   type RecoveryRequest,
   type ScheduleHold,
+  type SchedulePort,
   type WorkerRunner,
+  type WorkerRunnerLoop,
 } from "@chase-sets/platform-runtime/worker";
 import {
   createPostgresWorkerLeasePort,
@@ -495,7 +501,7 @@ function sharedGroups(names: readonly string[] | undefined): readonly NativeShar
   return groups as readonly NativeSharedGroupName[];
 }
 
-/** Registered scheduled jobs, each once and with an interval and recipients the host accepts; anything else is refused. */
+/** Registered scheduled jobs, each once and with an interval, recipients and a time the host accepts; anything else is refused. */
 function scheduledJobs(jobs: readonly NativeJobSchedule[] | undefined): readonly NativeJobSchedule[] {
   const listed = jobs ?? [];
   const names = listed.map((job) => job.name);
@@ -505,7 +511,8 @@ function scheduledJobs(jobs: readonly NativeJobSchedule[] | undefined): readonly
         isNativeJobName(job.name) &&
         names.indexOf(job.name) === i &&
         validNativeJobInterval(job.intervalMs) &&
-        validNativeJobRecipients(job),
+        validNativeJobRecipients(job) &&
+        validNativeJobFrom(job),
     )
   )
     refused();
@@ -633,17 +640,19 @@ export function categoryHostSchedule(
   const { ownerId, controlUrl } = schedule;
   const control = hostPool(controlUrl, targets.control.database.role, inherited);
   const apart = jobs.map(({ name }) => name).filter(nativeJobRunsApart);
+  const deliveries = apart.filter(nativeJobDelivers);
   const fingerprint = (build: string) =>
     scheduleHostFingerprint({
       build,
       ownerId,
       apart,
+      deliveries,
       pools: namedPools(pools),
       control: control.pool,
       databases: hostDatabases(targets),
     });
   fingerprint("0".repeat(64));
-  return { ownerId, apart, controlUrl: control.url, fingerprint };
+  return { ownerId, apart, deliveries, controlUrl: control.url, fingerprint };
 }
 
 function hostDatabases(targets: HostTargets) {
@@ -709,7 +718,13 @@ export function categoryHostEnvironment(
   prepaidBalance?: boolean,
   ebayListings?: NativeEbayListings,
   idle?: Readonly<{ socket: string; pools: HostPools }>,
-  schedule?: Readonly<{ socket: string; ownerId: string; apart: readonly string[]; controlUrl: string }>,
+  schedule?: Readonly<{
+    socket: string;
+    ownerId: string;
+    apart: readonly string[];
+    deliveries: readonly string[];
+    controlUrl: string;
+  }>,
   catalogPictures?: NativePictures,
   listingPictures?: NativePictures,
 ) {
@@ -735,11 +750,12 @@ export function categoryHostEnvironment(
     }
   }
   scheduledJobs(jobs);
-  for (const { name, intervalMs, recipients, socket: path } of jobs) {
+  for (const { name, intervalMs, recipients, from, socket: path } of jobs) {
     if (!commitWakes) refused();
     env[nativeJobVariable(name, "SOCKET")] = path;
     env[nativeJobVariable(name, "INTERVAL_MS")] = String(intervalMs);
     if (recipients) env[nativeJobVariable(name, "RECIPIENTS")] = recipients.join(",");
+    if (from) env[nativeJobVariable(name, "FROM")] = from;
     // A job may append to its further contexts too, each by that context's own decision.
     const contexts = [NATIVE_JOBS[name].targetContextName, ...nativeJobFurtherContexts(name)];
     env[nativeJobVariable(name, "WAKES")] = contexts.filter(commitWakes).join(",") || "off";
@@ -852,6 +868,7 @@ export function categoryHostEnvironment(
     env.DISCOVERY_SCHEDULE_SOCKET = schedule.socket;
     env.DISCOVERY_SCHEDULE_OWNER = schedule.ownerId;
     env.DISCOVERY_SCHEDULE_APART = schedule.apart.join(",");
+    env.DISCOVERY_SCHEDULE_DELIVERIES = schedule.deliveries.join(",");
     env.DISCOVERY_CATEGORY_CONTROL_POOLED_URL = schedule.controlUrl;
   }
   return env;
@@ -923,6 +940,8 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   idle?: DiscoveryCategoryHostUrls;
   /** Also serve the schedule of its own groups, which reads through the idle check's URLs. */
   schedule?: HostSchedule;
+  /** What the host sends its own log lines by (see nativeHostTelemetry); without it, it sends none. */
+  telemetry?: Readonly<Record<string, string>>;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
   local?: DiscoveryLocalHost;
   /** The platform a development stack's host runs on; the worker's own unless a test substitutes it. */
@@ -1127,7 +1146,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const run = () => {
     // A pipe host drains and exits once its standard input closes.
     const current = launch(binary, [], {
-      env: environment(),
+      env: { ...options.telemetry, ...environment() },
       stdio: pipes ? ["pipe", "ignore", "ignore"] : "ignore",
       windowsHide: true,
     });
@@ -1613,6 +1632,39 @@ async function findsRow(db: PgQueryable, sql: string, parameters?: readonly stri
   return (await (parameters ? db.query(sql, [...parameters]) : db.query(sql))).rows.length > 0;
 }
 
+/** The worker's lines of one pass of a native job, whoever asked for it. */
+function reportNativeJob(
+  logger: HostLogger,
+  name: NativeJobName,
+  intervalMs: number,
+  reply: Extract<JobReply, { kind: "ran" }>,
+  runMs: number,
+) {
+  for (const { item, code } of reply.failed ?? [])
+    logger.error("Native scheduled job item failed; the job runs again when it is next due.", {
+      type: name,
+      runtime: "native",
+      item,
+      errorCode: code !== null && (isLoggableFailureCode(code) || isNativeJobReason(code)) ? code : null,
+    });
+  // A job that runs every few seconds reports only the passes that found work.
+  if (reply.due > 0 || intervalMs >= QUIET_JOB_INTERVAL_MS)
+    logger[reply.acted > 0 && nativeJobAlarms(name) ? "warn" : "info"]("Native scheduled job completed.", {
+      type: name,
+      runtime: "native",
+      due: reply.due,
+      ran: reply.ran,
+      acted: reply.acted,
+      runMs,
+      // What the pass measured, such as a shortfall, which nothing else shows.
+      ...reply.amounts,
+    });
+  // What waits for a person never ends by itself, so it is logged apart for an alert to watch.
+  const warning = nativeJobWarning(name);
+  if (warning && Object.values(reply.amounts ?? {}).some((amount) => Number(amount) > 0))
+    logger.warn(warning.message, { type: warning.type, runtime: "native", ...reply.amounts });
+}
+
 /** What a hosted job's socket must attest, and the runner that polls it. */
 export type NativeJobDispatch = Readonly<{ name: NativeJobName; fingerprint: string; runner: WorkerRunner }>;
 
@@ -1682,29 +1734,7 @@ export function createNativeJobDispatch(
         const { reply, runMs } = pass.value;
         if (reply.kind === "failed") throw new Error(`Native job failed: ${name}.`);
         if (reply.kind !== "ran") return result(0);
-        for (const { item, code } of reply.failed ?? [])
-          input.logger.error("Native scheduled job item failed; the job runs again when it is next due.", {
-            type: name,
-            runtime: "native",
-            item,
-            errorCode: code !== null && (isLoggableFailureCode(code) || isNativeJobReason(code)) ? code : null,
-          });
-        // A job that runs every few seconds reports only the passes that found work.
-        if (reply.due > 0 || served.intervalMs >= QUIET_JOB_INTERVAL_MS)
-          input.logger[reply.acted > 0 && nativeJobAlarms(name) ? "warn" : "info"]("Native scheduled job completed.", {
-            type: name,
-            runtime: "native",
-            due: reply.due,
-            ran: reply.ran,
-            acted: reply.acted,
-            runMs,
-            // What the pass measured, such as a shortfall, which nothing else shows.
-            ...reply.amounts,
-          });
-        // What waits for a person never ends by itself, so it is logged apart for an alert to watch.
-        const warning = nativeJobWarning(name);
-        if (warning && Object.values(reply.amounts ?? {}).some((amount) => Number(amount) > 0))
-          input.logger.warn(warning.message, { type: warning.type, runtime: "native", ...reply.amounts });
+        reportNativeJob(input.logger, name, served.intervalMs, reply, runMs);
         return result(reply.ran);
       },
     },
@@ -1738,7 +1768,14 @@ export type DiscoveryCategoryNative =
       idleCheck?: ProjectionIdleCheck;
       /** The host's schedule of its own groups: absent when not selected, or when it refused at boot. */
       schedule?: NativeProjectionSchedule;
+      /** Lets that schedule run these jobs too, in the place of a loop over their runners. */
+      jobSchedule?: (options: NativeJobScheduleOptions) => WorkerRunnerLoop;
     }>;
+
+type NativeJobScheduleOptions = Omit<
+  Parameters<typeof createNativeJobSchedule>[0],
+  "port" | "fingerprint" | "onRan" | "onConnection"
+>;
 
 /**
  * Admits one native category pass, and with it the host's three direct database
@@ -2001,10 +2038,15 @@ export function createHostAdmission(
       try {
         value = await work();
       } catch (error) {
-        // Without a reply the host may still be running this pass, unless it never got it.
+        // Without a reply the host may still be running this pass, unless it never got it. One
+        // that this worker refuses ended the pass as any other reply does.
         await serial(async () => {
           if (busy !== "pass") return;
-          if (exitedDuringPass || error instanceof ProjectionRequestNotRunError) {
+          if (
+            exitedDuringPass ||
+            error instanceof ProjectionRequestNotRunError ||
+            error instanceof ProjectionReplyRefusedError
+          ) {
             await release();
             return;
           }
@@ -2374,6 +2416,35 @@ function scheduleReports(
   };
 }
 
+/** The host's schedule of its jobs, with this worker's lines of what they did. */
+function jobSchedule(
+  logger: HostLogger,
+  { jobs }: Pick<DiscoveryCategoryHost, "jobs">,
+  scheduler: Readonly<{ port: SchedulePort; fingerprint: string }>,
+) {
+  return (options: NativeJobScheduleOptions) =>
+    createNativeJobSchedule({
+      ...options,
+      ...scheduler,
+      onRan: (job, reply, runMs) => {
+        const name = job as NativeJobName;
+        reportNativeJob(logger, name, jobs[name]!.intervalMs, reply, runMs);
+      },
+      onConnection: (state, job) => {
+        if (state === "refused")
+          logger.error("The native host refused the schedule of its jobs; none of them runs until it takes it.", {
+            type: "native-job-schedule.refused_jobs",
+            job: job ?? null,
+          });
+        else if (state === "lost")
+          logger.warn("The native schedule of jobs ended; none of them runs until it starts again.", {
+            type: "native-job-schedule.lost",
+          });
+        else logger.info("The native schedule of jobs started.", { type: "native-job-schedule.started" });
+      },
+    });
+}
+
 /**
  * Starts the native host and its dispatcher when selected. When the host cannot
  * start or verify its bindings, or the live projection groups refuse the
@@ -2453,6 +2524,8 @@ export async function startDiscoveryCategoryNative(
      * being asked for each pass. It then admits its own passes, under this worker's owner id.
      */
     schedule?: HostSchedule & Readonly<{ pollIntervalMs: number; turns: "one" | "small" }>;
+    /** What the host sends its own log lines by (see nativeHostTelemetry); without it, it sends none. */
+    telemetry?: Readonly<Record<string, string>>;
     /** Whether this worker's own order commands accept the zero-tax quote, for a group whose runner knows only that one. */
     zeroTaxOrders?: boolean;
     /** A development stack's own host and CA; absent for every deployed worker. */
@@ -2721,6 +2794,7 @@ export async function startDiscoveryCategoryNative(
       ...(input.ebayListings ? { ebayListings: input.ebayListings } : {}),
       ...(input.listingPictures ? { listingPictures: input.listingPictures } : {}),
       ...(idle ? { idle } : {}),
+      ...(input.telemetry ? { telemetry: input.telemetry } : {}),
       ...(input.local ? { local: input.local } : {}),
     };
     const start = (selected: HostSchedule | undefined) =>
@@ -2740,6 +2814,7 @@ export async function startDiscoveryCategoryNative(
       });
     host = await start(schedule);
     let scheduling: NativeProjectionSchedule | undefined;
+    let scheduler: Readonly<{ port: SchedulePort; fingerprint: string }> | undefined;
     // What stands before each request to the host: this worker's own admission, and the time the
     // host took. A host with a schedule takes the admission and tells its times itself, but must
     // leave a group's turns to this worker for the length of a request.
@@ -2769,15 +2844,15 @@ export async function startDiscoveryCategoryNative(
       const served = host;
       const port = createScheduleSocket(() => served.schedule!.socket);
       const attested = await attestSharedGroup(port, performance.now() + attestTiming.budgetMs, attestTiming);
-      if (attested === fingerprint)
+      if (attested === fingerprint) {
+        scheduler = { port, fingerprint };
         scheduling = createNativeProjectionSchedule({
-          port,
-          fingerprint,
+          ...scheduler,
           pollIntervalMs: schedule.pollIntervalMs,
           turns: schedule.turns,
           ...scheduleReports(input.logger),
         });
-      else if (input.local) throw new Error("Native schedule attestation refused.");
+      } else if (input.local) throw new Error("Native schedule attestation refused.");
       else {
         // A host with a schedule runs nothing under this worker's admission, so another takes
         // its place before anything is asked of it.
@@ -2921,6 +2996,7 @@ export async function startDiscoveryCategoryNative(
       jobRunners: Object.freeze(jobRunners),
       ...(idleCheck ? { idleCheck } : {}),
       ...(scheduling ? { schedule: scheduling } : {}),
+      ...(scheduler ? { jobSchedule: jobSchedule(input.logger, host, scheduler) } : {}),
     };
   } catch {
     const clean = host ? await host.stop() : true;

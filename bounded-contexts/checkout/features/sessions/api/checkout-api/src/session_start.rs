@@ -40,6 +40,11 @@ pub(crate) const USED: &str =
     "This checkout was already started with different details. Nothing new was started.";
 const STARTED: &str = "checkout.session.started";
 
+/// `CHECKOUT_MAX_CART_LINES`: the most different items one checkout takes.
+pub(crate) const MOST_LINES: usize = 250;
+/// `GUEST_CHECKOUT_MAX_CART_LINES`
+pub(crate) const MOST_LINES_OF_A_GUEST: usize = 50;
+
 pub(crate) const NOTHING: &str = "Cart must contain at least one line.";
 pub(crate) const REPLACED: &str =
     "Selected listing changed. Review item availability before checkout.";
@@ -58,6 +63,7 @@ pub(crate) const NO_CURRENCY: &str =
 pub(crate) const NO_PRICE: &str =
     "Purchase intent requires one complete buyer-authored Offer price.";
 pub(crate) const REGROUPED: &str = "Cart readiness split groups must match checkout line listings.";
+pub(crate) const TWICE: &str = "Cart readiness split groups must have unique ids.";
 const SUBJECT: &str = "Checkout quantity";
 
 /// A line of a session before it is stored: `CheckoutSessionLine`.
@@ -183,7 +189,8 @@ impl New<'_> {
 }
 
 /// `normalizeSplitGroupHandoff`: the parcels a cart comes in. They were made from these very lines, so
-/// each parcel holds the Listings of its lines. It names a Listing once, also when several lines are of it.
+/// each parcel names a Listing of theirs once, also for several lines. What can be amiss is only that
+/// the short hashes two parcels are named by are the same.
 fn handoff(readiness: &Value, lines: &[Value]) -> Result<Value, Stop> {
     let groups = &readiness["fulfillmentGroups"];
     let sorted = |of: Vec<&Value>| {
@@ -192,7 +199,13 @@ fn handoff(readiness: &Value, lines: &[Value]) -> Result<Value, Stop> {
         js::sort(&mut ids);
         Ok::<_, Failed>(ids)
     };
+    let mut named = Vec::new();
     for group in groups.as_array().ok_or_else(unread)? {
+        let name = &group["groupId"];
+        if named.contains(&name) {
+            return Err(refused(TWICE));
+        }
+        named.push(name);
         let of = |name: &str| group[name].as_array().ok_or_else(unread);
         let ids = of("lineIds")?;
         let own = lines
@@ -210,6 +223,14 @@ fn handoff(readiness: &Value, lines: &[Value]) -> Result<Value, Stop> {
         "groups": groups,
         "supportReference": format!("CS-{}", id.to_uppercase()),
     }))
+}
+
+/// `assertCartFitsOneCheckout`: how many items have to wait for another checkout.
+pub(crate) fn too_many(count: usize, most: usize) -> String {
+    let over = count - most;
+    format!(
+        "One checkout takes up to {most} different items, and this cart has {count}. Remove {over} of them, check out, and then buy the rest."
+    )
 }
 
 const OFFER: &str = "offer-intent";
@@ -310,6 +331,7 @@ impl Started {
 /// Opens a session, or tells the one this request has opened before. `who` names no session yet.
 pub async fn start(
     who: &Chooser<'_>,
+    is_guest: bool,
     others: &Others,
     entry: &Entry,
     key: Option<&str>,
@@ -335,7 +357,19 @@ pub async fn start(
             decisions,
             presented,
         } => {
-            let judged = cart::to_start(who.db, who.buyer, presented.clone(), decisions).await?;
+            let most = match is_guest {
+                true => MOST_LINES_OF_A_GUEST,
+                false => MOST_LINES,
+            };
+            let presented = presented.clone();
+            let judged = match cart::to_start(who.db, who.buyer, presented, decisions, most).await?
+            {
+                cart::Brought::Nothing => return Err(Stop::refused("cart_empty", NOTHING)),
+                cart::Brought::TooMany(count) => {
+                    return Err(Stop::refused(TOO_LARGE, too_many(count, most)));
+                }
+                cart::Brought::Judged(judged) => *judged,
+            };
             start.cart(judged, [snapshot, revision]).await?
         }
         Source::BuyNow {
@@ -369,10 +403,9 @@ impl Start<'_> {
     /// `createFromCart`, and what its order would come to for the address its page is going to send.
     async fn cart(
         &self,
-        judged: Option<cart::Judged>,
+        judged: cart::Judged,
         [snapshot, revision]: [&String; 2],
     ) -> Result<Started, Stop> {
-        let judged = judged.ok_or_else(|| Stop::refused("cart_empty", NOTHING))?;
         let now = &judged.snapshot;
         if now.body["snapshotId"] != **snapshot || now.body["sourceRevision"] != **revision {
             return Err(Stop::refused(STALE, CHANGED));

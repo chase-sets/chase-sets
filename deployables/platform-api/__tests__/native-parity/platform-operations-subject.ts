@@ -4,9 +4,19 @@ import { seedPlatformOperations } from "./platform-operations-fixtures";
 export const platformOperations: Subject = {
   context: "platform-operations",
   prefix: "",
-  // What it follows: a TypeScript host asks them how far they are.
-  others: ["commercial-terms", "marketplace", "payments", "ordering", "inventory", "fulfillment"],
+  // What it follows, which a TypeScript host asks how far they are, and what holds payouts for it.
+  others: ["commercial-terms", "marketplace", "payments", "ordering", "inventory", "fulfillment", "settlement"],
   grants: {
+    identity: [
+      `SELECT ON identity_user_memberships, event_store_events, event_projection_group_generations,
+        event_projection_blocked_streams, event_projection_recovery_markers, event_subscription_checkpoints,
+        event_subscription_applications`,
+    ],
+    settlement: [
+      "SELECT, INSERT ON event_store_events",
+      "SELECT, INSERT, UPDATE ON event_store_streams",
+      "USAGE ON SEQUENCE event_store_events_global_position_seq",
+    ],
     "platform-operations": [
       `SELECT ON platform_policy_documents, platform_policy_document_history,
         platform_operations_reported_content_queue_pages,

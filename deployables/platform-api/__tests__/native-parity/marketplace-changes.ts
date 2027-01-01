@@ -1,6 +1,6 @@
 import { CHASE_SETS_READ_TARGET_CONTEXT_HEADER } from "@chase-sets/http/responses";
 import type { Bench } from "./bench";
-import { accounts, id, type CallerName } from "./callers";
+import { accounts, type CallerName } from "./callers";
 import type { Answer, Ask } from "./compare";
 import type { Side } from "./databases";
 import * as fresh from "./freshness";
@@ -406,17 +406,8 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["photos that are added", 401, at(`${single(listings.full)}/photos`, "nobody", post)],
-    ["more photos", 401, at(`${single(listings.full)}/photos`, "nobody", post)],
-    ["a photo as a JPEG", 401, at(`${single(listings.full)}/photos/${photoId(1)}/jpeg`, "nobody")],
-    ["a text put in force", 401, at("/policies/offer-payment-consent/activate", "nobody", post)],
-    [
-      "a policy of evidence that is checked",
-      401,
-      at(`${evidencePolicy}/drafts/${id("pol", 1)}/validate`, "nobody", post),
-    ],
+    ["what photos show", 401, at(`${single(listings.full)}/photos/views`, "nobody", post)],
     ["what waits at the desk", 401, at("/account/seller-attention-queue", "nobody")],
-    ["what became of an attempt", 401, at("/mutation-attempts/parity", "nobody")],
     ["a path with a slash at its end", 404, at(`${all}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
     ["an odd path", 404, at(`${all}/no%2Dlisting`, "owner")],

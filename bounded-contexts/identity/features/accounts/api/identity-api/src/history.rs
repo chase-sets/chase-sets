@@ -2,7 +2,7 @@
 //! `evolveMembership` and `evolveInvitation`, as far as a read needs them.
 
 use crate::{Row, some};
-use chase_sets_api_mounts::Failed;
+use chase_sets_api_mounts::{Caller, Failed, PLATFORM_ADMIN};
 use chase_sets_event_store::{Pool, Stored, read_stream};
 use chase_sets_identity_account_state::{Status, fold};
 use serde_json::Value;
@@ -106,6 +106,51 @@ pub struct Membership {
 
 pub async fn membership(db: &Pool, id: &str) -> Result<Membership, Failed> {
     membership_of(&events(db, &format!("identity.membership-{id}")).await?)
+}
+
+/// `createIdentityOperatorAuthority`: whether the membership's own stream says that this caller operates the
+/// platform. The role they come with is read from a projection and is not looked at.
+pub async fn operates(db: &Pool, caller: &Caller, membership_id: &str) -> Result<bool, Failed> {
+    let known = is_operator(db, caller, membership_id).await?;
+    Ok(known.unwrap_or(false))
+}
+
+/// As `operates`, or none where nothing is stored of the membership, which says neither yes nor no.
+pub async fn is_operator(
+    db: &Pool,
+    caller: &Caller,
+    membership_id: &str,
+) -> Result<Option<bool>, Failed> {
+    let denied = denies_operator(db, caller, membership_id).await?;
+    Ok((denied != Some(UNKNOWN)).then_some(denied.is_none()))
+}
+
+/// The one of `OperatorAuthorityDenialReason` that is no answer: nobody could say.
+pub const UNKNOWN: &str = "authority-unavailable";
+
+/// `OperatorAuthorityDenialReason`: why this caller does not operate the platform. None where they do.
+pub async fn denies_operator(
+    db: &Pool,
+    caller: &Caller,
+    membership_id: &str,
+) -> Result<Option<&'static str>, Failed> {
+    if membership_id.is_empty() {
+        return Ok(Some("no-membership"));
+    }
+    let told = membership(db, membership_id).await?;
+    let is_theirs = told.user_id.as_ref() == Some(&caller.user_id)
+        && told.account_id.as_ref() == Some(&caller.account_id);
+    Ok(if told.id.is_none() {
+        Some(UNKNOWN)
+    } else if !is_theirs {
+        Some("membership-mismatch")
+    } else if !told.is_active {
+        Some("inactive")
+    } else if told.role_key.as_deref() != Some(PLATFORM_ADMIN) {
+        Some("not-platform-admin")
+    } else {
+        None
+    })
 }
 
 fn membership_of(events: &[Stored]) -> Result<Membership, Failed> {

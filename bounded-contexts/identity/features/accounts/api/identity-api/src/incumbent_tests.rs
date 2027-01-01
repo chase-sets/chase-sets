@@ -3,11 +3,12 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, account_commands, accounts, addresses, api_keys,
-    attempts::Action, cohort, consents, fences, hub, invitations, memberships, owners, preferences,
-    registering, registration_consent, reports, user_commands, users,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, account_commands, accounts, activation, addresses, api_keys,
+    attempts::Action, capabilities, cohort, consents, fences, hub, invitations, memberships,
+    owners, preference_changes, preferences, registering, registration_consent, reports,
+    user_commands, users,
 };
-use chase_sets_api_mounts::{Access, Asked, PLATFORM_ADMIN, Waits};
+use chase_sets_api_mounts::{Access, PLATFORM_ADMIN, Waits};
 use http::Method;
 use serde_json::Value;
 
@@ -54,6 +55,13 @@ const TERMS: &str = include_str!(
 const PRIVACY: &str = include_str!(
     "../../../../../../../contracts/public-docs/generated/privacy-policy-publication.ts"
 );
+const ACCOUNT_AGENTS: &str = include_str!("../../mcp.ts");
+const USER_AGENTS: &str = include_str!("../../../../users/api/mcp.ts");
+const KEY_AGENTS: &str = include_str!("../../../../api-keys/api/mcp.ts");
+const INVITATION_AGENTS: &str = include_str!("../../../../invitations/api/mcp.ts");
+const MEMBERSHIP_AGENTS: &str = include_str!("../../../../memberships/api/mcp.ts");
+const HUB_AGENTS: &str = include_str!("../../../../access-hub/api/mcp.ts");
+const MCP: &str = include_str!("../../../../../../../infrastructure/platform-runtime/mcp.ts");
 const HUB_ROUTES: &str = include_str!("../../../../access-hub/api/route.ts");
 const HUB_RUNTIME: &str = include_str!("../../../../access-hub/api/runtime.ts");
 const HUB_QUERIES: &str = include_str!("../../../../access-hub/read-model/queries.ts");
@@ -103,11 +111,18 @@ const PREFERENCE_DOMAIN: &str = include_str!("../../../../preferences/domain/dom
 const PREFERENCE_QUERIES: &str = include_str!("../../../../preferences/read-model/queries.ts");
 const PREFERENCE_SCHEMA: &str = include_str!("../../../../preferences/read-model/schema.ts");
 const ADDRESS_ROUTES: &str = include_str!("../../../../shipping-addresses/api/route.ts");
+const ADDRESS_CHECK: &str =
+    include_str!("../../../../shipping-addresses/api/address-verification.ts");
+const ADDRESS_ERRORS: &str = include_str!("../../../../shipping-addresses/domain/errors.ts");
+const EASYPOST: &str =
+    include_str!("../../../../../../../infrastructure/easypost-postage/index.ts");
 const ADDRESS_QUERIES: &str = include_str!("../../../../shipping-addresses/read-model/queries.ts");
 const ADDRESS_SCHEMA: &str = include_str!("../../../../shipping-addresses/read-model/schema.ts");
 const USER_ROUTES: &str = include_str!("../../../../users/api/route.ts");
+const CONTACT_ID: &str = include_str!("../../../../users/api/contact-method-id.ts");
 const OWNERSHIP: &str = include_str!("../../../../users/api/social-login-ownership.ts");
 const HOLDER: &str = include_str!("../../../../users/api/contact-method-holder.ts");
+const CONTACT_PROOF: &str = include_str!("../../../../users/api/contact-proof.ts");
 const SWITCHED_OFF: &str = include_str!("../../../../users/api/switched-off-methods.ts");
 const USER_RUNTIME: &str = include_str!("../../../../users/api/runtime.ts");
 const USER_DOMAIN: &str = include_str!("../../../../users/domain/domain.ts");
@@ -126,6 +141,22 @@ const TYPED_IDS: &str = include_str!("../../../../../../../contracts/primitives/
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/identity.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
+const CAPABILITY_DOMAIN: &str = include_str!("../../../../account-capabilities/domain/domain.ts");
+const CAPABILITY_RUNTIME: &str = include_str!("../../../../account-capabilities/api/runtime.ts");
+const CAPABILITY_AUTHORITY: &str =
+    include_str!("../../../../account-capabilities/api/authority.ts");
+const CAPABILITY_ADMISSION: &str =
+    include_str!("../../../../account-capabilities/api/admission.ts");
+const CAPABILITY_CHANGES: &str =
+    include_str!("../../../../account-capabilities/api/administration.ts");
+const PREFERENCE_ATTEMPTS: &str = include_str!("../../../../preferences/domain/write-attempt.ts");
+const PREFERENCE_COOKIE: &str = include_str!("../../../../preferences/api/color-mode-cookie.ts");
+const TERMS_ACCEPTANCE: &str = include_str!("../../../../consents/read-model/terms-acceptance.ts");
+const HOST_CONFIG: &str =
+    include_str!("../../../../../../../deployables/platform-api/src/config.ts");
+const CONSENT_POLICIES: &str =
+    include_str!("../../../../consents/domain/terms-of-service-policy.ts");
+const CASES: &str = include_str!("../../../../../../platform-operations/context.json");
 const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
 
 /// From the one place where a source says `from` to where it next says `to`, or to its end.
@@ -153,9 +184,134 @@ fn a_key_is_made_with_the_same_label() {
     assert_eq!(SIGNING.matches(&named).count(), 1);
 }
 
+/// What an agent is told, in the words it is told now.
+#[test]
+fn an_agent_is_refused_in_the_same_words() {
+    use crate::agents;
+    for (source, words) in [
+        (MCP, agents::SIGNED_OUT),
+        (ACCOUNT_AGENTS, agents::UNSUPPORTED),
+        (ACCOUNT_AGENTS, accounts::NOT_FOUND),
+        (KEY_AGENTS, api_keys::NOT_FOUND),
+        (INVITATION_AGENTS, invitations::NOT_FOUND),
+        (MEMBERSHIP_AGENTS, memberships::NOT_FOUND),
+        (HUB_AGENTS, accounts::NOT_FOUND),
+    ] {
+        assert!(source.contains(&format!("\"{words}\"")), "{words}");
+    }
+}
+
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            ACCOUNT_AGENTS,
+            "function accountUriParts(",
+            "\nfunction requiredString(",
+            0xf327_f35f_c21e_f6e9,
+        ),
+        (
+            ACCOUNT_AGENTS,
+            "function optionalString(",
+            "\nfunction enumString<",
+            0x3f94_baff_6b16_8ec5,
+        ),
+        (
+            ACCOUNT_AGENTS,
+            "  const getAccount: McpToolHandler",
+            "\n  const updateAccountProfile: McpToolHandler",
+            0xd48b_c2e1_12ab_8720,
+        ),
+        (
+            ACCOUNT_AGENTS,
+            "  const readAccountResource: McpResourceHandler",
+            "",
+            0x34a4_e20f_620a_00bf,
+        ),
+        (
+            USER_AGENTS,
+            "function requireOperator(",
+            "\nfunction requirePlatformAdmin(",
+            0x984a_b9d6_0a1c_71fe,
+        ),
+        (
+            USER_AGENTS,
+            "function optionalString(",
+            "\nfunction enumString<",
+            0x0fc8_9a7a_4466_191c,
+        ),
+        (
+            USER_AGENTS,
+            "  const listUsers: McpToolHandler",
+            "\n  const updateUserProfile: McpToolHandler",
+            0x154b_336f_51cc_bf17,
+        ),
+        (
+            KEY_AGENTS,
+            "function requireOperator(",
+            "\n  const revokeApiKey: McpToolHandler",
+            0xc2e4_cb63_e4b2_9dd2,
+        ),
+        (
+            INVITATION_AGENTS,
+            "function requireOperator(",
+            "\nfunction requiredString(",
+            0x17f9_7e8a_9211_2712,
+        ),
+        (
+            INVITATION_AGENTS,
+            "function canManageInvitation(",
+            "\nfunction assignmentAuthority(",
+            0xc807_2a39_179d_26f2,
+        ),
+        (
+            INVITATION_AGENTS,
+            "  const loadInvitation = async (",
+            "\n  const resendInvitation: McpToolHandler",
+            0xa3ea_8002_f744_e22c,
+        ),
+        (
+            INVITATION_AGENTS,
+            "  const getInvitation: McpToolHandler",
+            "\n  const cancelInvitation: McpToolHandler",
+            0xa01c_01cf_c45b_e3f0,
+        ),
+        (
+            MEMBERSHIP_AGENTS,
+            "function requireViewer(",
+            "\nfunction requiredString(",
+            0x6cb9_0b3f_b3e9_839c,
+        ),
+        (
+            MEMBERSHIP_AGENTS,
+            "function canManageMembership(",
+            "\nfunction requireManageableMembership(",
+            0x407c_36ae_cdce_0c1a,
+        ),
+        (
+            MEMBERSHIP_AGENTS,
+            "  const loadMembershipForRead = async (",
+            "\n  const changeMembershipRole: McpToolHandler",
+            0x9990_375d_d6c9_af63,
+        ),
+        (
+            HUB_AGENTS,
+            "function requireOperator(",
+            "",
+            0xd35d_bd07_78ad_9fa1,
+        ),
+        (
+            MCP,
+            "export function ensureMcpActorAccount(",
+            "\n}\n",
+            0x07f6_7b6a_0c09_1dee,
+        ),
+        (
+            MCP,
+            "async function admitMcpCapability(",
+            "\n}\n",
+            0x424d_3363_ca12_60dc,
+        ),
         (
             CONSENT_SIGNED,
             "export const REGISTRATION_CONSENT_BUNDLE_KEY = ",
@@ -328,7 +484,7 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "  app.get(\"/internal/auth/users/:id/contact-proof\", async (c) => {",
             "\n  });\n",
-            0xf0e4_49e3_8f21_3160,
+            0xe5f3_be78_6f77_23d2,
         ),
         (
             API,
@@ -1221,6 +1377,78 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ADDRESS_ROUTES,
+            "type AddressBody =",
+            "function canAccessAccount(",
+            0xd44b_454b_6594_d4ef,
+        ),
+        (
+            ADDRESS_ROUTES,
+            "  app.post(\"/\",",
+            "\n  });\n",
+            0x5604_4aa4_685b_b1db,
+        ),
+        (
+            ADDRESS_ROUTES,
+            "  app.put(\"/:shippingAddressId\",",
+            "\n  });\n",
+            0xe872_d31b_6707_c284,
+        ),
+        (
+            ADDRESS_CHECK,
+            "export type AddressVerificationDecision =",
+            "",
+            0x90dc_1502_7545_058b,
+        ),
+        (
+            ADDRESS_ERRORS,
+            "export const SHIPPING_ADDRESS_REQUIRED_MESSAGES =",
+            "",
+            0xbdc3_505b_7073_1abe,
+        ),
+        (
+            ADDRESS_DOMAIN,
+            "function normalizeOptionalText(",
+            "function activeAddresses(",
+            0xb122_0e0a_cf99_376c,
+        ),
+        (
+            ADDRESS_DOMAIN,
+            "function requireAccount(",
+            "function newestActiveFallback(",
+            0x85e2_cad2_f254_473e,
+        ),
+        (
+            ADDRESS_DOMAIN,
+            "    case \"AddShippingAddress\": {\n",
+            "    case \"SetDefaultShippingAddress\": {\n",
+            0xcce2_360e_53f3_27f1,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "    case \"shipping-address-book\": {\n",
+            "\n    }\n",
+            0xf2d9_a7fa_71d4_6bd7,
+        ),
+        (
+            EASYPOST,
+            "function normalizeAddress(",
+            "\n}\n",
+            0x4b52_db99_4064_82b7,
+        ),
+        (
+            EASYPOST,
+            "function postageAddressFromEasyPost(",
+            "/** EasyPost's names, in lower case,",
+            0x364a_dc0c_d85c_eb7b,
+        ),
+        (
+            EASYPOST,
+            "    async verifyAddress(request) {",
+            "\n    },\n",
+            0xad92_1eab_62b5_39c6,
+        ),
+        (
+            ADDRESS_ROUTES,
             "function accountIdParam(",
             "\n}\n",
             0x691e_a137_2182_d940,
@@ -1673,13 +1901,25 @@ fn the_typescript_is_the_one_this_follows() {
             USER_ROUTES,
             "  app.post(\"/:id/contact-methods\", async (c) => {",
             "\n  app.get(",
-            0x4a0e_af69_a57e_5203,
+            0xfe6e_5018_59a0_fd34,
+        ),
+        (
+            CONTACT_ID,
+            "export function parseContactMethodId(",
+            "\n}\n",
+            0x27ff_3e4e_7a3a_50d9,
         ),
         (
             SWITCHED_OFF,
             "const MAX_ATTEMPTS = 5;\n",
             "",
-            0xa3e3_466d_0333_72d2,
+            0xe29a_612a_af79_cd21,
+        ),
+        (
+            CONTACT_PROOF,
+            "export function contactProofOf(",
+            "",
+            0x03a5_a1f2_d8e3_3a9b,
         ),
         (
             USER_RUNTIME,
@@ -1703,7 +1943,7 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "  app.get(\"/internal/auth/users/:id/contact-proof\", async (c) => {",
             "\n  });\n",
-            0xf0e4_49e3_8f21_3160,
+            0xe5f3_be78_6f77_23d2,
         ),
         (
             HOLDER,
@@ -1837,6 +2077,96 @@ fn the_typescript_is_the_one_this_follows() {
             ";",
             0xbea9_6f3a_dffb_b04c,
         ),
+        (
+            CAPABILITY_DOMAIN,
+            "const ID_SEGMENT =",
+            "",
+            0x7157_3bef_b7e2_4db2,
+        ),
+        (
+            CAPABILITY_RUNTIME,
+            "export function createAccountCapabilityRuntime(",
+            "",
+            0x6e4f_14f0_7322_0159,
+        ),
+        (
+            CAPABILITY_ROUTES,
+            "export function accountCapabilityRoutes(",
+            "",
+            0xbf21_d9dd_77e8_376c,
+        ),
+        (
+            CAPABILITY_AUTHORITY,
+            "export const DENY_ALL_CAPABILITY_ADMINISTRATION_AUTHORITY:",
+            "",
+            0x8787_707f_c8b1_633e,
+        ),
+        (
+            CAPABILITY_ADMISSION,
+            "export function mintAccountCapabilityAssignmentAdmission(",
+            "",
+            0xdae8_6b72_da3a_9692,
+        ),
+        (
+            CAPABILITY_CHANGES,
+            "export const AUTHORITY_RECEIPT_STREAM =",
+            "",
+            0x75dd_b55a_db3a_72d2,
+        ),
+        (
+            PREFERENCE_ATTEMPTS,
+            "export const preferenceWriteAttemptEventType =",
+            "",
+            0x2b53_7111_6670_aafe,
+        ),
+        (
+            PREFERENCE_COOKIE,
+            "export const USER_PREFERENCES_COLOR_MODE_COOKIE_NAME =",
+            "",
+            0xaea5_7614_7689_4380,
+        ),
+        (
+            PREFERENCE_DOMAIN,
+            "const supportedColorModes =",
+            "",
+            0xe40a_81ac_2ae0_ef92,
+        ),
+        (
+            PREFERENCE_RUNTIME,
+            "export class PreferenceWriteConflict extends",
+            "",
+            0x74e0_5680_e05e_4420,
+        ),
+        (
+            PREFERENCE_ROUTES,
+            "  app.put(\"/\", async (c) => {",
+            "",
+            0x102e_2f5c_c44e_7305,
+        ),
+        (
+            TERMS_ROUTES,
+            "export function termsOfServiceConsentRoutes(",
+            "",
+            0xa752_e2d4_ca7a_9e5a,
+        ),
+        (
+            TERMS_ACCEPTANCE,
+            "export async function resolveTermsAcceptanceStatus(",
+            "",
+            0xa68c_3511_fd45_5f79,
+        ),
+        (
+            ACTIVATION_ROUTES,
+            "export const CONSENT_ACTIVATION_RECENT_AUTH_MAX_AGE_MINUTES =",
+            "",
+            0x4639_a220_1f77_d941,
+        ),
+        (
+            HOST_CONFIG,
+            "    capabilityAdministrationAuthority: parseCapabilityAdministrationAuthority(",
+            "\n    ),\n",
+            0xe59a_3cd7_bd24_c19a,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1851,19 +2181,11 @@ fn the_typescript_is_the_one_this_follows() {
 const BASE: &str = "/api/identity";
 const PUBLIC: &str = "/api/public/identity";
 
-/// Between services, about credentials, what a provider is asked for, or proved from streams and what this release was built or deployed with.
-const LEFT: [&str; 30] = [
-    "GET /api/identity/account-capabilities/{accountId}/{capabilityKey}",
-    "GET /api/identity/consents/terms-of-service",
+/// Between services, or whose key a secret is.
+const LEFT: [&str; 20] = [
     "GET /api/identity/internal/auth/registration-consent",
     "GET /api/identity/internal/auth/users/{id}/contact-proof",
-    "POST /api/identity/account-capabilities/grant",
-    "POST /api/identity/account-capabilities/revoke",
-    "POST /api/identity/accounts/{accountId}/shipping-addresses",
-    "POST /api/identity/admin/consents/{policyKey}/activate",
-    "POST /api/identity/admin/consents/{policyKey}/deactivate",
     "POST /api/identity/api-keys/resolve",
-    "POST /api/identity/consents/terms-of-service/accept",
     "POST /api/identity/internal/auth/guest-accounts",
     "POST /api/identity/internal/auth/guest-accounts/{id}/claim",
     "POST /api/identity/internal/auth/invitations/{id}/accept",
@@ -1881,8 +2203,6 @@ const LEFT: [&str; 30] = [
     "POST /api/identity/internal/auth/users/{id}/phone-verification",
     "POST /api/identity/internal/auth/users/{id}/sms-code",
     "POST /api/identity/internal/auth/users/{id}/social-login-link",
-    "PUT /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}",
-    "PUT /api/identity/preferences",
 ];
 
 /// The function that registers the routes of each part, and the file that has it.
@@ -1972,16 +2292,8 @@ fn every_route_is_here_or_left_on_purpose() {
 /// Every change is made here, with a key or without. What came of one with a key is looked up where it was made.
 #[test]
 fn every_change_is_made_and_looked_up_in_one_place() {
-    let mut looked_up = Vec::new();
-    for relayed in CONTEXT.mount.relayed {
-        let Some(Asked::Query("action", action)) = relayed.asked else {
-            panic!("{relayed:?}");
-        };
-        let path = "/api/identity/account-management/attempts";
-        assert_eq!((&relayed.method, relayed.path), (&Method::GET, path));
-        looked_up.push(action);
-    }
-    looked_up.extend(Action::ALL.map(Action::name));
+    assert!(CONTEXT.mount.relayed.is_empty());
+    let mut looked_up = Action::ALL.map(Action::name);
     let fields = part(
         ATTEMPT_CONTRACT,
         "export const actionFields = {\n",
@@ -1997,7 +2309,7 @@ fn every_change_is_made_and_looked_up_in_one_place() {
         .collect();
     known.sort_unstable();
     looked_up.sort_unstable();
-    assert_eq!(looked_up, known);
+    assert_eq!(looked_up[..], known);
 }
 
 /// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
@@ -2235,8 +2547,24 @@ fn a_caller_reads_the_same_words() {
             "consents.api.route.consent.superseded",
             consents::SUPERSEDED,
         ),
+        (
+            "consents.api.termsRoute.authentication.required",
+            SIGNED_OUT,
+        ),
+        (
+            "consents.api.termsRoute.no.active.version",
+            activation::NOT_IN_FORCE,
+        ),
         ("preferences.api.route.authentication.required", SIGNED_OUT),
+        (
+            "preferences.api.route.validation.failed",
+            preference_changes::INVALID,
+        ),
         ("shippingAddresses.api.route.forbidden", FORBIDDEN),
+        (
+            "shippingAddresses.api.route.address.standardization.suggested",
+            addresses::SUGGESTED,
+        ),
         ("users.api.route.forbidden", FORBIDDEN),
         ("users.api.route.user.not.found", users::NOT_FOUND),
         (
@@ -2273,6 +2601,52 @@ fn a_caller_reads_the_same_words() {
     let roles = part(COMMON, "export const ROLE_KEYS =", ";\n");
     let known = format!("[\"{PLATFORM_ADMIN}\", {}]", named.join(", "));
     assert!(roles.contains(&known), "{roles}");
+}
+
+/// `activation.rs` puts no text in force and takes nobody's consent to one, because nobody can agree to those that
+/// are published. Once they can agree to one, do both as `consent-activation-route.ts` and `terms-route.ts` do.
+#[test]
+fn nobody_can_agree_to_a_text_that_is_published() {
+    let published = [
+        include_str!(
+            "../../../../../../../contracts/public-docs/generated/terms-of-service-publication.ts"
+        ),
+        include_str!(
+            "../../../../../../../contracts/public-docs/generated/privacy-policy-publication.ts"
+        ),
+        include_str!(
+            "../../../../../../../contracts/public-docs/generated/seller-agreement-publication.ts"
+        ),
+        include_str!(
+            "../../../../../../../contracts/public-docs/generated/payments-terms-publication.ts"
+        ),
+    ];
+    let known = part(
+        CONSENT_POLICIES,
+        "export const IDENTITY_CONSENT_POLICY_KEYS = [",
+        "] as const",
+    );
+    for (text, publication) in activation::TEXTS.into_iter().zip(published) {
+        assert!(publication.contains(&format!("\"{text}\"")), "{text}");
+        assert_eq!(
+            publication.matches("consentActivatable: false").count(),
+            1,
+            "{text}"
+        );
+        let corpus = format!("\"{text}\": publicPolicyPublicationRecords[\"{text}\"]");
+        assert_eq!(BUNDLES.matches(&corpus).count(), 1, "{text}");
+    }
+    assert_eq!(known.matches(",\n").count(), activation::TEXTS.len());
+}
+
+/// The one thing an account may be given beyond its role, which it does not have until then.
+#[test]
+fn what_an_account_is_given_is_declared() {
+    let declared = json(CASES);
+    let mut declared = list(&declared["accountCapabilities"]).iter();
+    let one = declared.find(|one| one["key"] == capabilities::ANY_CASE);
+    assert_eq!(one.unwrap()["kind"], "boolean");
+    assert_eq!(one.unwrap()["defaultValue"], false);
 }
 
 /// Somebody new is told why they are not registered, and has no policy to agree to yet. Once one is published for
@@ -2368,6 +2742,10 @@ fn what_is_fixed_here_is_fixed_there() {
         (
             HUB_RUNTIME,
             format!("const MAX_FOCUS_ID_LENGTH = {};", hub::LONGEST_ID),
+        ),
+        (
+            PREFERENCE_RUNTIME,
+            format!("super(\"{}\");", preference_changes::OVERTAKEN),
         ),
         (HUB_QUERIES, "const apiKeyRotationIntervalDays = 90;".into()),
         (HUB_QUERIES, "const apiKeyRotationWarningDays = 14;".into()),

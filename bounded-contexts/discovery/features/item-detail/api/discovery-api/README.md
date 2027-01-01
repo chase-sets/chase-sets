@@ -54,6 +54,7 @@ the seven other contexts that share the prefix, and these of Discovery.
    may have the key, and would find more.
 3. `/items/suggest` while `DISCOVERY_SUGGESTION_READER_ORIGIN` is set. The TypeScript API then asks
    the reader at that address.
+4. `/items/cards/sets`, always: it has no handler here yet.
 
 ## How a search is answered
 
@@ -80,6 +81,25 @@ the seven other contexts that share the prefix, and these of Discovery.
    search and a visitor's are not kept, and no search fails because its event could not be.
 5. A search is counted and timed under the names the TypeScript API uses, without its words. One whose
    caller leaves is not counted here.
+
+## What agents are told
+
+`agents.rs` makes what an agent that shops reads of the catalog, for the host's mount
+[`agent-commerce`](../../../../../../deployables/platform-api/native/README.md#what-agents-that-shop-read), which
+knows who asks. It follows `support/ucp-support/catalog.ts`.
+
+1. A search is that of `GET /items`, with the same places at Voyage and the same kept counts. It may name several
+   categories, tells 20 items at most, and keeps no event. An item without a page or a price is left out, and then
+   the total is too.
+2. Prices are whole numbers of a currency's smallest unit. Listings in one currency are told: the one that was
+   asked for if there are any, or else the one most listings are in. A price the currency cannot express is not
+   told, and a warning says that some were left out.
+3. A bound is applied only in the currency of the listings that are told, and a warning says when it was not. A
+   search is held to it by the index, and one item by its listings.
+4. `agents/currencies.json` holds the currencies the TypeScript API knows with their decimals. After an update of Node
+   run `support/ucp-support/native-currencies.test.ts` with `--update=all`. In CI a difference fails.
+5. A link or a picture is told only where it is at the origin the caller used, over HTTPS, or at one of
+   `CATALOG_ASSET_PUBLIC_BASE_URL` and `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`.
 
 ## Who may do what
 

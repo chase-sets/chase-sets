@@ -238,7 +238,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       },
       {
         name: "boots with context-owned pools and replays cross-context projections",
-        identity: "8083282efbefb7ef",
+        identity: "314ee3d936f46ca9",
       },
       {
         name: "revokes agent-owned saved instruments through the composed OAuth route with a valid audit context",
@@ -432,6 +432,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
 // runs each one. Discovery never extends this list; a new entry is added here.
 export const platformApiNonBootstrapDbCensus = Object.freeze({
   entries: {
+    "__tests__/large-cart-checkout.db.test.ts": "test:db:2",
     "__tests__/listing-channel-activation-composition.db.test.ts": "test:db:1",
     "__tests__/operator-session/operator-session-grant-mint.db.test.ts": "test:db:2",
     "__tests__/operator-session/operator-session-grant-scope.db.test.ts": "test:db:2",

@@ -1,28 +1,42 @@
-import { createServer } from "node:http";
+import { createHash } from "node:crypto";
+import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createS3ObjectStorage } from "@chase-sets/object-storage";
+import type { Side } from "./databases";
 
 /** What a bucket keeps under a key. One that has another status than 200 is refused with it. */
 export type Kept = Readonly<{ body: Buffer | string; type?: string; status?: number }>;
-export type Pictures = Readonly<{ keep: (key: string, kept: Kept) => void; close: () => Promise<void> }>;
+/** What either API put there itself: who did, and all a reader would be told of it. */
+export type Made = Readonly<{ by: Side; key: string; about: string }>;
+/** Decides on a picture before it is kept, and refuses it with `false`. */
+export type Before = (by: Side, key: string) => Promise<boolean | void>;
+export type Pictures = Readonly<{
+  keep: (key: string, kept: Kept) => void;
+  /** Everything the two APIs keep there now. */
+  made: () => readonly Made[];
+  /** Asks this before every picture from now on, or nothing. */
+  before: (step?: Before) => void;
+  close: () => Promise<void>;
+}>;
 
 const bucket = "parity-pictures";
 const region = "us-east-1";
 /** Who asks. The keys are nobody's. */
 const typescript = { accessKeyId: "TYPESCRIPT", secretAccessKey: "offline" };
 const native = { accessKeyId: "NATIVE", secretAccessKey: "offline" };
+const known = { typescript, native } as const;
 /** Where the bucket is, once it was started. */
 let endpoint = "http://127.0.0.1:9";
 
 /** The bucket as `main.ts` gives it to the TypeScript API. */
-export const pictureStorage = () =>
+export const pictureStorage = (publicBaseUrl = "private://pictures") =>
   createS3ObjectStorage({
     bucket,
     region,
     endpoint,
     ...typescript,
     forcePathStyle: true,
-    publicBaseUrl: "private://pictures",
+    publicBaseUrl,
   });
 
 /** The same bucket for the native host. */
@@ -38,27 +52,71 @@ export const pictureSettings = () => ({
 
 const refusal = (code: string) => `<?xml version="1.0" encoding="UTF-8"?><Error><Code>${code}</Code></Error>`;
 
-/** Stands in for the bucket on this machine. It is only read. */
+const bodyOf = async (request: IncomingMessage) => {
+  const parts: Buffer[] = [];
+  for await (const part of request) parts.push(part as Buffer);
+  return Buffer.concat(parts);
+};
+
+/** Stands in for the bucket on this machine. */
 export async function startPictures(): Promise<Pictures> {
   const objects = new Map<string, Kept>();
+  const made = new Map<string, Made>();
+  let before: Before | undefined;
+  /** What a request is answered, by whom it is from. */
+  const answer = async (request: IncomingMessage): Promise<Kept> => {
+    const given = await bodyOf(request);
+    const { pathname, searchParams } = new URL(request.url ?? "/", endpoint);
+    const path = decodeURIComponent(pathname);
+    const { authorization: signed = "", ...headers } = request.headers;
+    const by = (["typescript", "native"] as const).find((side) =>
+      signed.includes(`Credential=${known[side].accessKeyId}/`),
+    );
+    const key = path.startsWith(`/${bucket}/`) ? path.slice(bucket.length + 2) : "";
+    const refused = { status: 403, body: "" };
+    if (!by) return refused;
+    if (request.method === "GET") return objects.get(key) ?? { status: 404, body: "" };
+    if (request.method === "PUT" && key) {
+      if ((await before?.(by, key)) === false) return refused;
+      const type = headers["content-type"];
+      const hash = createHash("sha256").update(given).digest("hex");
+      const about = [type, headers["cache-control"], headers["x-amz-acl"], given.length, hash].join(" | ");
+      made.set(key, { by, key, about });
+      objects.set(key, { body: given, type });
+      return { body: "" };
+    }
+    if (request.method === "POST" && searchParams.has("delete")) {
+      const keys = [...given.toString("utf8").matchAll(/<Key>([^<]+)<\/Key>/gu)].map(([, one]) => one!);
+      for (const one of keys) {
+        made.delete(one);
+        objects.delete(one);
+      }
+      return { body: '<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"/>', type: "application/xml" };
+    }
+    return refused;
+  };
   const server = createServer((request, response) => {
-    const path = decodeURIComponent(new URL(request.url ?? "/", endpoint).pathname);
-    const signed = request.headers.authorization ?? "";
-    const isKnown = [typescript, native].some(({ accessKeyId }) => signed.includes(`Credential=${accessKeyId}/`));
-    const kept = path.startsWith(`/${bucket}/`) ? objects.get(path.slice(bucket.length + 2)) : undefined;
-    const status = !isKnown || request.method !== "GET" ? 403 : (kept?.status ?? (kept ? 200 : 404));
-    if (status !== 200)
-      return void response
-        .writeHead(status, { "content-type": "application/xml" })
-        .end(refusal(status === 404 ? "NoSuchKey" : "AccessDenied"));
-    const { body, type } = kept!;
-    response.writeHead(200, { "content-length": Buffer.byteLength(body), ...(type ? { "content-type": type } : {}) });
-    response.end(body);
+    void answer(request).then(
+      ({ status = 200, body, type }) => {
+        const kind = status === 200 ? type : "application/xml";
+        const said = status === 200 ? body : refusal(status === 404 ? "NoSuchKey" : "AccessDenied");
+        response.writeHead(status, {
+          "content-length": Buffer.byteLength(said),
+          ...(kind ? { "content-type": kind } : {}),
+        });
+        response.end(said);
+      },
+      () => response.destroy(),
+    );
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     keep: (key, kept) => void objects.set(key, kept),
+    made: () => [...made.values()],
+    before: (step) => {
+      before = step;
+    },
     close: async () => {
       await new Promise<void>((resolve) => {
         server.close(() => resolve());

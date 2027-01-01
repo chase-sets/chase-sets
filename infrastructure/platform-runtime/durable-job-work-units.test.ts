@@ -102,12 +102,15 @@ describe("durable job work units", () => {
 
     expect(result.claim?.unit.unitId).toBe("obs_1");
     expect(result.outcome.reason).toBe("claimed");
-    expect(calls[0].sql).toContain("FOR UPDATE OF unit SKIP LOCKED");
-    expect(calls[0].sql).toContain("FOR NO KEY UPDATE OF job");
-    expect(calls[0].sql).toContain("workflow_budget.active_claims < $4");
-    expect(calls[0].sql).toContain("coalesce(active_job.active_claims, 0) < $5");
-    expect(calls[0].values[3]).toBe(3);
-    expect(calls[0].values[4]).toBe(2);
+    // First it looks for claims that ran out, and it found none.
+    expect(calls[0].sql).toContain("unit.claimed_until <= now()");
+    expect(calls[0].values).toEqual([["promote"], null, null]);
+    expect(calls[1].sql).toContain("FOR UPDATE OF unit SKIP LOCKED");
+    expect(calls[1].sql).toContain("FOR NO KEY UPDATE OF job");
+    expect(calls[1].sql).toContain("workflow_budget.active_claims < $4");
+    expect(calls[1].sql).toContain("coalesce(active_job.active_claims, 0) < $5");
+    expect(calls[1].values[3]).toBe(3);
+    expect(calls[1].values[4]).toBe(2);
   });
 
   it("reports cap pressure when work is pending but workflow lanes are full", async () => {

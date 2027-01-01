@@ -53,12 +53,29 @@ pub struct Request {
     pub credit: i64,
 }
 
+impl Request {
+    pub fn orders(&self) -> &[String] {
+        &self.orders
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Issued {
     refund: Option<String>,
     reference: Option<String>,
     orders: Vec<String>,
     cents: i64,
+    /// The part of it that went back to the buyer's wallet balance.
+    credit: i64,
+}
+
+/// A refund that the processor holds of a payment.
+#[derive(Debug, Clone, Copy)]
+pub struct Held<'a> {
+    pub reference: &'a str,
+    /// The one it was asked for as, if it says so.
+    pub refund: Option<&'a str>,
+    pub cents: i64,
 }
 
 /// How a dispute ended. One in any other state is still open.
@@ -77,6 +94,15 @@ struct Dispute {
     cents: Option<i64>,
     /// In milliseconds, when it can be read as a time.
     at: Option<i64>,
+    /// The bank only asks about the payment, and has taken nothing.
+    is_inquiry: bool,
+    /// The bank asked under this name at some time, whatever became of it.
+    began_as_inquiry: bool,
+}
+
+/// `isDisputeInquiry`: a dispute told of in these words is a question of the bank's so far.
+pub fn is_inquiry(message: &str) -> bool {
+    message.starts_with("warning_")
 }
 
 pub const DISPUTE_OPEN: &str =
@@ -107,10 +133,21 @@ pub struct Payment {
     disputes: Vec<Dispute>,
 }
 
-/// What a refund that Stripe has no part in is recorded with.
+/// What the bank gave back of a payment that was lost in a dispute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Coverage {
+    /// All of it, or all that refunds had left.
+    Whole,
+    Part,
+    /// Nothing: no dispute of it was lost, one is still open, or it is not the order's.
+    NotLost,
+}
+
+/// What a refund that was made is recorded with.
 #[derive(Debug, Clone, Copy)]
 pub struct Completed<'a> {
-    pub refund: &'a str,
+    /// None for one that nobody asked for here.
+    pub refund: Option<&'a str>,
     pub orders: &'a [String],
     pub cents: i64,
     pub credit: i64,
@@ -265,9 +302,10 @@ impl Payment {
     /// `withReportedDispute`: the newest report of each dispute counts. One from before the
     /// outcome never opens a decided dispute again.
     fn disputed(&mut self, data: &Data) -> Result<(), Stop> {
+        let message = optional(data, "disputeMessage")?;
         let state = match optional(data, "disputeLifecycleState")? {
             Some(state) => state,
-            None => match optional(data, "disputeMessage")? {
+            None => match message {
                 Some("won" | "warning_closed") => "won",
                 Some("lost") => "lost",
                 _ => "created",
@@ -278,6 +316,7 @@ impl Payment {
             Some(Parsed::Unknown) => return Err(Stop::Time),
             None | Some(Parsed::NaN) => None,
         };
+        let is_inquiry = message.is_some_and(is_inquiry);
         let reported = Dispute {
             id: match optional(data, "providerDisputeId")? {
                 Some(id) => id.to_owned(),
@@ -290,12 +329,15 @@ impl Payment {
             },
             cents: optional(data, "amount")?.and_then(cents),
             at,
+            is_inquiry,
+            began_as_inquiry: is_inquiry,
         };
         let known = self.disputes.iter_mut().find(|of| of.id == reported.id);
         let Some(known) = known else {
             self.disputes.push(reported);
             return Ok(());
         };
+        let began_as_inquiry = known.began_as_inquiry || is_inquiry;
         let is_older = match (reported.at, known.at) {
             (Some(at), Some(known_at)) if at == known_at => {
                 known.verdict.is_some() && reported.verdict.is_none()
@@ -306,16 +348,24 @@ impl Payment {
         if !is_older {
             *known = reported;
         }
+        known.began_as_inquiry = began_as_inquiry;
         Ok(())
     }
 
-    /// `assertNoDisputeHoldsRefunds`: one that is won or withdrawn changes nothing.
-    fn undisputed(&self) -> Result<(), Refusal> {
-        let is = |verdict| self.disputes.iter().any(|of| of.verdict == verdict);
-        if is(None) {
+    /// `assertNoDisputeHoldsRefunds`: one that is won or withdrawn changes nothing. While the bank
+    /// only asks, a refund may return all of the payment, and a part of it has to wait.
+    fn undisputed(&self, refund: &str, cents: i64) -> Result<(), Refusal> {
+        let open = |is_inquiry| {
+            let mut all = self.disputes.iter();
+            all.any(|of| of.verdict.is_none() && of.is_inquiry == is_inquiry)
+        };
+        let returns_all = cents == self.amount - self.refunded
+            && self.requests.iter().all(|held| held.refund == refund);
+        if open(false) || (open(true) && !returns_all) {
             return Err(Refusal::DisputeOpen);
         }
-        match is(Some(Verdict::Lost)) {
+        let is_lost = |of: &Dispute| of.verdict == Some(Verdict::Lost);
+        match self.disputes.iter().any(is_lost) {
             true => Err(Refusal::DisputeLost),
             false => Ok(()),
         }
@@ -331,6 +381,19 @@ impl Payment {
             left -= dispute.cents.ok_or(Stop::Data)?;
         }
         Ok(left.max(0))
+    }
+
+    /// `readLostPaymentCoverage`, for one of its orders.
+    pub fn coverage(&self, order: &str) -> Result<Coverage, Stop> {
+        let is = |verdict| self.disputes.iter().any(|of| of.verdict == verdict);
+        let is_lost = !is(None) && is(Some(Verdict::Lost));
+        if !is_lost || !self.orders.iter().any(|id| id == order) {
+            return Ok(Coverage::NotLost);
+        }
+        Ok(match self.not_returned()? {
+            0 => Coverage::Whole,
+            _ => Coverage::Part,
+        })
     }
 
     fn returned(&mut self, data: &Data) -> Result<(), Stop> {
@@ -357,6 +420,7 @@ impl Payment {
             reference: optional(data, "processorRefundReference")?.map(str::to_owned),
             orders: texts(data.get("orderIds"))?,
             cents: amount(data, "amount")?,
+            credit: amount_or_none(data, "balanceCreditRefundAmount")?,
         });
         Ok(())
     }
@@ -381,6 +445,13 @@ impl Payment {
         }
     }
 
+    /// `isOrderRefundedInFull`: whether completed refunds gave back all that `order` can be
+    /// refunded.
+    pub fn is_refunded_in_full(&self, order: &str) -> bool {
+        let cap = self.cap(order);
+        cap > 0 && of(&self.refunded_orders, order) >= cap
+    }
+
     /// `remainingRefundableAmountForOrders`, in cents: less what open requests other than
     /// `refund`'s hold.
     pub fn remaining(&self, orders: &[String], refund: &str) -> i64 {
@@ -391,6 +462,77 @@ impl Payment {
             (self.cap(order) - of(&self.refunded_orders, order) - held).max(0)
         };
         orders.iter().map(left).sum()
+    }
+
+    /// Whether a refund that the processor calls `reference` is recorded.
+    pub fn is_issued_as(&self, reference: &str) -> bool {
+        let mut references = self.issued.iter().map(|issued| issued.reference.as_deref());
+        references.any(|of| of == Some(reference))
+    }
+
+    /// What the processor gives back for `refund`, in cents: all of it but what goes to a
+    /// balance. None for one the payment does not know (`requestedRefundProcessorAmount`).
+    pub fn processor_part(&self, refund: &str) -> Option<i64> {
+        let asked = self.requested(refund).map(|of| of.cents - of.credit);
+        asked.or_else(|| {
+            let mut issued = self.issued.iter();
+            let issued = issued.find(|of| of.refund.as_deref() == Some(refund));
+            issued.map(|of| of.cents - of.credit)
+        })
+    }
+
+    /// Whether every refund that the processor holds is on record: as one that was issued and is
+    /// known by its reference, or as one that was asked for under its id, but not as `but`. Each
+    /// record answers for one of the same amount (`everyProcessorRefundIsRecorded`).
+    pub fn knows_all(&self, held: &[Held<'_>], but: &str) -> bool {
+        let mut issued: Vec<&Issued> = self.issued.iter().collect();
+        let mut open: Vec<&Request> = self.requests.iter().collect();
+        open.retain(|asked| asked.refund != but);
+        // References come first, so that an id never takes the record another refund is known by.
+        let mut others = held.to_vec();
+        others.retain(|held| {
+            let known = issued.iter().position(|of| {
+                of.reference.as_deref() == Some(held.reference)
+                    && of.cents - of.credit == held.cents
+            });
+            known.map(|at| issued.remove(at)).is_none()
+        });
+        others.iter().all(|held| {
+            let Some(id) = held.refund else {
+                return false;
+            };
+            let known = issued.iter().position(|of| {
+                of.reference.is_none()
+                    && of.refund.as_deref() == Some(id)
+                    && of.cents - of.credit == held.cents
+            });
+            if let Some(at) = known {
+                issued.remove(at);
+                return true;
+            }
+            let asked = open
+                .iter()
+                .position(|of| of.refund == id && of.cents - of.credit == held.cents);
+            asked.map(|at| open.remove(at)).is_some()
+        })
+    }
+
+    /// What the processor has given back of it, in cents.
+    pub fn returned_by_processor(&self) -> i64 {
+        self.refunded - self.credit_refunded
+    }
+
+    /// `disputeTookNothingAfterFullRefund`, for a processor that says it withdrew nothing: the
+    /// dispute began as an inquiry, and all of the payment is refunded or on its way to be.
+    pub fn was_refunded_before(&self, dispute: &str) -> bool {
+        let asked = |of: &Dispute| of.id == dispute && of.began_as_inquiry;
+        let on_the_way: i64 = self.requests.iter().map(|request| request.cents).sum();
+        self.disputes.iter().any(asked) && self.refunded + on_the_way >= self.amount
+    }
+
+    /// What has not been given back of it, in cents, whatever open requests hold.
+    pub fn left(&self) -> i64 {
+        self.amount - self.refunded
     }
 
     /// The other open refunds of these orders.
@@ -425,9 +567,9 @@ impl Payment {
             ),
             "Only captured payments can be refunded.",
         )?;
-        self.undisputed()?;
-        self.owns(orders)?;
         rule(cents > 0, "Refund amount must be greater than zero.")?;
+        self.undisputed(refund, cents)?;
+        self.owns(orders)?;
         if let Some(held) = self.requested(refund) {
             rule(
                 held.orders == orders && held.cents == cents,
@@ -463,7 +605,7 @@ impl Payment {
         Ok(Some((REFUND_REQUESTED, fact)))
     }
 
-    /// `RecordPaymentRefund` of a refund this side completes. None when it is recorded.
+    /// `RecordPaymentRefund`. None when it is recorded.
     pub fn refund(&self, done: Completed<'_>) -> Result<Option<Event>, Refusal> {
         rule(
             matches!(
@@ -475,7 +617,7 @@ impl Payment {
         rule(done.cents > 0, "Refund amount must be greater than zero.")?;
         self.owns(done.orders)?;
         let issued = self.issued.iter().find(|issued| {
-            issued.refund.as_deref() == Some(done.refund)
+            (done.refund.is_some() && issued.refund.as_deref() == done.refund)
                 || issued.reference.as_deref() == Some(done.reference)
         });
         if let Some(issued) = issued {
@@ -498,7 +640,8 @@ impl Payment {
             done.credit <= self.credit - self.credit_refunded,
             "Wallet balance refund cannot exceed the wallet balance applied to the payment.",
         )?;
-        let planned = self.requested(done.refund).map_or(0, |held| held.credit);
+        let planned = done.refund.and_then(|refund| self.requested(refund));
+        let planned = planned.map_or(0, |held| held.credit);
         rule(
             done.credit == 0 || done.credit == planned,
             "Wallet balance refund does not match the refund request.",

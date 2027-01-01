@@ -5,7 +5,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { SetupTarget } from "./setup-reconciliation-connection";
 import type { ListingCheckpoint, matchEbayListings, parseMatchCommand } from "../domain/listing-matches";
 import { EbaySetupError } from "../domain/setup-material";
-import type { CensusDeferral, CensusLimits } from "../domain/legacy-listings";
+import { checksKept, type CensusDeferral, type CensusLimits } from "../domain/legacy-listings";
 import { reserveListingCensus, settleListingCensus } from "./listing-census-budget";
 
 // One mutable row per seller binding. Private SKU lookup survives a reconnect;
@@ -72,7 +72,7 @@ export async function listingCheck(
   census?: CensusLimits | null,
   // Whether a check too soon after the last one starts later instead of not at all.
   mayWait = false,
-): Promise<Status | Result | { deferred: CensusDeferral } | null> {
+): Promise<Status | Result | { deferred: CensusDeferral; deferredAt?: string; managementAvailable?: boolean } | null> {
   const keys = [bindingId, target.accountId, target.connectionId, fence];
   if (request) {
     let reservation: string | null = null;
@@ -96,7 +96,8 @@ export async function listingCheck(
         (row.state !== "checking" || row.fence !== fence) &&
         (request.action.intent === "scan" || row.state === "complete"));
     if (starts && census) {
-      const reserved = await reserveListingCensus(db, bindingId, request.action.intent, census, mayWait);
+      const { intent } = request.action;
+      const reserved = await reserveListingCensus(db, bindingId, intent, census, mayWait, checksKept(intent));
       if ("deferred" in reserved) return reserved;
       reservation = reserved.reservationId;
       waitSeconds = reserved.waitSeconds;

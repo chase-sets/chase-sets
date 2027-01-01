@@ -1,6 +1,7 @@
 //! A seller's sales channels, for the platform API's native host. README.md lists the routes, those left to the
 //! TypeScript, and the database access they need.
 
+pub mod agents;
 mod answers;
 mod attention;
 mod closing;
@@ -14,8 +15,10 @@ mod earnings;
 mod ebay;
 mod history;
 mod holds;
+mod inbound;
 #[cfg(test)]
 mod incumbent_tests;
+mod manual;
 mod operations;
 #[cfg(test)]
 mod outbound_tests;
@@ -24,6 +27,7 @@ mod routes;
 mod sale_changes;
 mod sales;
 
+pub use attention::of_account as attention_of;
 pub use routes::CONTEXT;
 
 use chase_sets_api_mounts::{Answer, Body, Caller, Failed, coerce, rows};

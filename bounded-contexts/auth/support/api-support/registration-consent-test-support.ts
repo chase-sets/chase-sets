@@ -22,7 +22,7 @@ export const SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION: RegistrationConsentS
 export const AFFIRMED_REGISTRATION_CONSENT_SUBMISSION: RegistrationConsentSubmission = {
   resolution: {
     ...SERVER_MINTED_REGISTRATION_CONSENT_RESOLUTION,
-    requirements: [{ policyKey: "terms-of-service", version: "v2", href: "/terms" }],
+    requirements: [{ policyKey: "terms-of-service", version: "v3", href: "/terms" }],
   },
   affirmed: true,
 };

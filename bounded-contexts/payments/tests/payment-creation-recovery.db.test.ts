@@ -29,6 +29,7 @@ import type { CheckoutApiEnv } from "../../checkout/api";
 import { createAccountCheckoutSessionRoutes } from "../../checkout/features/sessions/api/route";
 import type { CheckoutSessionServices } from "../../checkout/features/sessions/api/runtime";
 import type { CheckoutSessionRow } from "../../checkout/features/sessions/read-model/queries";
+import { PaymentsApiError } from "../client";
 import { module as paymentsModule } from "../index";
 import {
   claimPaymentCreations,
@@ -325,6 +326,8 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       object: "checkout.session",
       status: "open",
       payment_status: paid ? "paid" : "unpaid",
+      amount_total: Number(request.form.get("line_items[0][price_data][unit_amount]")),
+      currency: request.form.get("line_items[0][price_data][currency]"),
       metadata: { payment_id: request.form.get("metadata[payment_id]") },
     });
   }
@@ -1419,7 +1422,11 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
         reply: (request) =>
           branch === "session"
             ? session(request, true)
-            : Response.json(intent(request.form.get("metadata[payment_id]")!, "succeeded")),
+            : Response.json({
+                ...intent(request.form.get("metadata[payment_id]")!, "succeeded"),
+                amount_received: Number(request.form.get("amount")),
+                currency: request.form.get("currency"),
+              }),
       });
       const request = {
         ...(await input(branch === "balance" ? "25.00" : "10.00")),
@@ -1731,6 +1738,58 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     await expireClaim();
     await scan();
     expect(await history(id)).toEqual([created, attached, published, captured]);
+  });
+
+  it.each([
+    ["a capture of another amount", { status: "succeeded", amount_received: 1, currency: "usd" }],
+    ["a capture in another currency", { status: "succeeded", amount_received: 15_00, currency: "cad" }],
+    ["a capture without an amount", { status: "succeeded", amount_received: 0, currency: "usd" }],
+    ["a cancellation of another amount", { status: "canceled", amount: 1, currency: "usd" }],
+    ["a cancellation in another currency", { status: "canceled", amount: 15_00, currency: "cad" }],
+  ])("records nothing and sends nothing new when the answer to a creation is %s", async (_, answer) => {
+    await saveInstrument();
+    const { input, posts, services, scan } = fixture({
+      reply: (request) => Response.json({ ...intent(request.form.get("metadata[payment_id]")!), ...answer }),
+      lookup: async () => Response.json({ data: [{ ...intent(await original()), ...answer }] }),
+    });
+    const request = { ...(await input()), ...saved };
+    const refused = { code: "payment_creation_in_progress" };
+    await expect(services.createAccountPayment(request, context)).rejects.toMatchObject(refused);
+    const id = await original();
+    expect(await history(id)).toEqual([created]);
+
+    const at = Math.floor(Date.now() / 1000);
+    const rawBody = JSON.stringify({
+      id: "evt_synthetic_other_money",
+      created: at,
+      type: answer.status === "succeeded" ? "payment_intent.succeeded" : "payment_intent.canceled",
+      data: { object: { ...intent(id), object: "payment_intent", ...answer } },
+    });
+    const digest = createHmac("sha256", webhookSecret).update(`${at}.${rawBody}`).digest("hex");
+    await expect(
+      services.processWebhook({ rawBody, signatureHeader: `t=${at},v1=${digest}` }, context),
+    ).resolves.toMatchObject({ ignored: true, failure_class: "handler-failure" });
+
+    const attention = [];
+    for (let pass = 0; pass < 3; pass += 1) {
+      await expireClaim();
+      attention.push(...(await scan()).attention_items);
+    }
+    expect(attention).toEqual([
+      expect.objectContaining({
+        kind: "provider-operation",
+        payment_id: id,
+        reason: "Payment creation or wallet acknowledgement is unresolved after three reconciliation attempts.",
+      }),
+    ]);
+    expect(await history(id)).toEqual([created]);
+    await expectFundedHold(id);
+    await expect(services.createAccountPayment(request, context)).rejects.toMatchObject(refused);
+    await expect(
+      services.createAccountPayment({ ...request, sourceReferenceId: "chk_synthetic_next" }, context),
+    ).rejects.toMatchObject({ code: "active_payment_exists_for_order_set" });
+    // Every send was the first one again, which the processor answers without charging twice.
+    expect(new Set(posts.map(({ body, key }) => `${key} ${body}`)).size).toBe(1);
   });
 
   it.each(["alone", "after another payment started"] as const)("captures a declined payment %s", async (scenario) => {
@@ -2272,7 +2331,13 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       const paymentInput = await input();
       payThroughPayments.mockImplementation(async (...args: unknown[]) => {
         const inline = args[11] as typeof newCard;
-        return services.createAccountPayment({ ...paymentInput, ...inline }, context);
+        try {
+          return await services.createAccountPayment({ ...paymentInput, ...inline }, context);
+        } catch (error) {
+          // Checkout hears of it from the Payments API, whose route answers 409.
+          const { code, message } = error as Error & { code?: string };
+          throw code === "payment_start_ambiguous" ? new PaymentsApiError(409, { error: { code, message } }) : error;
+        }
       });
       const row: CheckoutSessionRow = {
         session_id: source.sourceReferenceId,

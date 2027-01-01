@@ -10,9 +10,16 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   createMemoryPlatformIdempotencyStore,
+  IDEMPOTENCY_IN_PROGRESS_MS,
+  IDEMPOTENCY_KEY_TOO_OLD,
+  IDEMPOTENCY_OUTCOME_UNKNOWN,
+  keepFinishedAnswer,
+  repeatedKeyOutcome,
   type PlatformIdempotencyRecord,
+  type PlatformIdempotencyReservation,
   type PlatformIdempotencyStore,
 } from "./idempotency";
+import { loggableFailure } from "./internal-failure";
 import {
   MCP_LEGACY_PROTOCOL_VERSIONS,
   UCP_MCP_MODERN_POLICY,
@@ -103,8 +110,6 @@ type JsonRpcRequest = Readonly<{
   method?: string;
   params?: unknown;
 }>;
-
-const IDEMPOTENCY_PENDING_TTL_MS = 2 * 60 * 1000;
 
 type UcpToolCallParams = Readonly<{
   name?: unknown;
@@ -216,6 +221,8 @@ export type CreateUcpRoutesOptions = Readonly<{
   observer?: UcpRuntimeObserver;
   preflight?: Readonly<Record<string, (input: UcpOperationHandlerInput) => Promise<UcpEnvelope | null>>>;
 }>;
+
+export { isInternalFailure } from "./internal-failure";
 
 const JSON_RPC_VERSION = "2.0";
 
@@ -852,6 +859,28 @@ function idempotencyInProgressEnvelope() {
   ]);
 }
 
+function idempotencyOutcomeUnknownEnvelope() {
+  return createUcpEnvelope("error", {}, [
+    { code: "idempotency_outcome_unknown", content: IDEMPOTENCY_OUTCOME_UNKNOWN },
+  ]);
+}
+
+/** The answer to a repeat that has no kept answer to give. */
+function refusedRepeatEnvelope(outcome: PlatformIdempotencyReservation["outcome"]) {
+  if (outcome === "pending") return idempotencyInProgressEnvelope();
+  if (outcome === "conflict") return idempotencyConflictEnvelope();
+  if (outcome === "expired") {
+    return createUcpEnvelope("error", {}, [{ code: "idempotency_key_too_old", content: IDEMPOTENCY_KEY_TOO_OLD }]);
+  }
+  return idempotencyOutcomeUnknownEnvelope();
+}
+
+/** A handler refuses with an envelope. One that throws may have taken effect, so its key stays reserved. */
+function unansweredWriteEnvelope(operation: string, error: unknown) {
+  console.error(`UCP ${operation} failed with an unknown outcome:`, loggableFailure(error));
+  return idempotencyOutcomeUnknownEnvelope();
+}
+
 function shouldStoreIdempotencyResponse(response: UcpEnvelope): boolean {
   return response.ucp.status === "success";
 }
@@ -886,10 +915,9 @@ export function createPostgresUcpIdempotencyStore<TResponse = UcpEnvelope>(
   options: Readonly<{
     retentionMs?: number;
     pendingTtlMs?: number;
-    now?: () => Date;
   }> = {},
 ): PlatformIdempotencyStore<TResponse> {
-  const pendingTtlMs = options.pendingTtlMs ?? 2 * 60 * 1000;
+  const pendingTtlMs = options.pendingTtlMs ?? IDEMPOTENCY_IN_PROGRESS_MS;
   return {
     get: async (key) => {
       const result = await db.query<{
@@ -924,16 +952,8 @@ export function createPostgresUcpIdempotencyStore<TResponse = UcpEnvelope>(
         : null;
     },
     reserve: async (input) => {
-      const pendingExpiresAt =
-        input.expiresAt ?? new Date(new Date(input.createdAt).getTime() + pendingTtlMs).toISOString();
-      const reserved = await db.query<{
-        key: string;
-        request_hash: string;
-        response: TResponse | null;
-        status: string;
-        created_at: Date | string;
-        expires_at: Date | string | null;
-      }>(
+      // No expiry: an API that still takes over expired reservations must leave this one alone.
+      const reserved = await db.query<IdempotencyRow<TResponse>>(
         `INSERT INTO platform_ucp_idempotency_records (
            key,
            request_hash,
@@ -942,76 +962,56 @@ export function createPostgresUcpIdempotencyStore<TResponse = UcpEnvelope>(
            created_at,
            expires_at,
            updated_at
-         ) VALUES ($1, $2, NULL, 'pending', $3::timestamptz, $4::timestamptz, now())
-         ON CONFLICT (key) DO UPDATE
-         SET request_hash = EXCLUDED.request_hash,
-             response = NULL,
-             status = 'pending',
-             created_at = EXCLUDED.created_at,
-             expires_at = EXCLUDED.expires_at,
-             updated_at = now()
-         WHERE platform_ucp_idempotency_records.status = 'pending'
-           AND platform_ucp_idempotency_records.expires_at IS NOT NULL
-           AND platform_ucp_idempotency_records.expires_at <= now()
+         ) VALUES ($1, $2, NULL, 'pending', $3::timestamptz, NULL, now())
+         ON CONFLICT (key) DO NOTHING
          RETURNING key, request_hash, response, status, created_at, expires_at`,
-        [input.key, input.requestHash, input.createdAt, pendingExpiresAt],
+        [input.key, input.requestHash, input.createdAt],
       );
       const reservedRow = reserved.rows[0];
       if (reservedRow) {
-        return {
-          outcome: "reserved" as const,
-          record: toIdempotencyRecord<TResponse>(reservedRow),
-        };
+        return { outcome: "reserved" as const, record: toIdempotencyRecord<TResponse>(reservedRow) };
       }
 
-      const existing = await db.query<{
-        key: string;
-        request_hash: string;
-        response: TResponse | null;
-        status: string;
-        created_at: Date | string;
-        expires_at: Date | string | null;
-      }>(
-        `SELECT key, request_hash, response, status, created_at, expires_at
+      // updated_at is when the row was reserved or, once completed, when it finished.
+      const existing = await db.query<IdempotencyRow<TResponse> & { age_ms: number | string }>(
+        `SELECT key, request_hash, response, status, created_at, expires_at,
+                extract(epoch FROM clock_timestamp() - updated_at) * 1000 AS age_ms
          FROM platform_ucp_idempotency_records
-         WHERE key = $1
-           AND (expires_at IS NULL OR expires_at > now())`,
+         WHERE key = $1`,
         [input.key],
       );
-      const record = existing.rows[0] ? toIdempotencyRecord<TResponse>(existing.rows[0]) : null;
-      if (!record) {
+      const row = existing.rows[0];
+      if (!row) {
+        // The first call was refused and freed the key between the two statements.
         return {
           outcome: "pending" as const,
-          record: {
-            key: input.key,
-            requestHash: input.requestHash,
-            response: null,
-            status: "pending" as const,
-            createdAt: input.createdAt,
-            expiresAt: pendingExpiresAt,
-          },
+          record: { ...input, response: null, status: "pending" as const },
         };
       }
-      if (record.requestHash !== input.requestHash) {
-        return { outcome: "conflict" as const, record };
-      }
-      return { outcome: record.status === "completed" ? "completed" : "pending", record } as const;
+      const record = toIdempotencyRecord<TResponse>(row);
+      const outcome = repeatedKeyOutcome(
+        {
+          requestHash: record.requestHash,
+          status: record.status,
+          hasResponse: record.response !== null,
+          ageMs: Number(row.age_ms),
+        },
+        input.requestHash,
+        { inProgressMs: pendingTtlMs, retentionMs: options.retentionMs },
+      );
+      return { outcome, record };
     },
     complete: async (record) => {
-      const createdAt = new Date(record.createdAt);
-      const expiresAt =
-        record.expiresAt ??
-        (options.retentionMs ? new Date(createdAt.getTime() + options.retentionMs).toISOString() : null);
       const result = await db.query(
         `UPDATE platform_ucp_idempotency_records
          SET response = $3::jsonb,
              status = 'completed',
-             expires_at = $4::timestamptz,
+             expires_at = now() + $4::bigint * interval '1 millisecond',
              updated_at = now()
          WHERE key = $1
            AND request_hash = $2
            AND status = 'pending'`,
-        [record.key, record.requestHash, JSON.stringify(record.response), expiresAt],
+        [record.key, record.requestHash, JSON.stringify(record.response), options.retentionMs ?? null],
       );
       if ((result.rowCount ?? 0) === 0) {
         throw new Error("Idempotency reservation was not pending when completion was recorded.");
@@ -1045,26 +1045,19 @@ export function createPostgresUcpIdempotencyStore<TResponse = UcpEnvelope>(
         [record.key, record.requestHash, JSON.stringify(record.response), record.createdAt, expiresAt],
       );
     },
-    pruneExpired: async (now = options.now?.() ?? new Date()) => {
-      const result = await db.query(
-        `DELETE FROM platform_ucp_idempotency_records
-         WHERE expires_at IS NOT NULL
-           AND expires_at <= $1::timestamptz`,
-        [now.toISOString()],
-      );
-      return result.rowCount ?? 0;
-    },
   };
 }
 
-function toIdempotencyRecord<TResponse>(row: {
+type IdempotencyRow<TResponse> = {
   key: string;
   request_hash: string;
   response: TResponse | null;
   status: string;
   created_at: Date | string;
   expires_at: Date | string | null;
-}): PlatformIdempotencyRecord<TResponse> {
+};
+
+function toIdempotencyRecord<TResponse>(row: IdempotencyRow<TResponse>): PlatformIdempotencyRecord<TResponse> {
   return {
     key: row.key,
     requestHash: row.request_hash,
@@ -1171,12 +1164,10 @@ async function invokeRestWrite(
   }
   const key = idempotencyScope(operation, meta, input.actor);
   const requestHash = await requestBodyHash(c.req.raw);
-  const createdAt = new Date();
   const reservation = await idempotencyStore.reserve({
     key,
     requestHash,
-    createdAt: createdAt.toISOString(),
-    expiresAt: new Date(createdAt.getTime() + IDEMPOTENCY_PENDING_TTL_MS).toISOString(),
+    createdAt: new Date().toISOString(),
   });
   if (reservation.outcome === "completed") {
     if (reservation.record.response) {
@@ -1189,9 +1180,6 @@ async function invokeRestWrite(
       return c.json(reservation.record.response);
     }
   }
-  if (reservation.outcome === "pending") {
-    return c.json(idempotencyInProgressEnvelope(), 409);
-  }
   if (reservation.outcome === "conflict") {
     emitObserver(options.observer?.idempotencyConflict, {
       transport: "rest",
@@ -1199,24 +1187,22 @@ async function invokeRestWrite(
       key,
       agentProfileUrl: requestProfileUrl(c.get("ucpRequestMeta")),
     });
-    return c.json(idempotencyConflictEnvelope(), 409);
+  }
+  if (reservation.outcome !== "reserved") {
+    return c.json(refusedRepeatEnvelope(reservation.outcome), 409);
   }
   const reservedRecord = reservation.record;
 
   let response: UcpEnvelope;
   try {
     response = await invokeRestHandler(options.restHandlers, operation, input);
-    if (shouldStoreIdempotencyResponse(response)) {
-      await idempotencyStore.complete({
-        ...reservedRecord,
-        response,
-      });
-    } else {
-      await idempotencyStore.abandon({ key, requestHash });
-    }
   } catch (error) {
+    return c.json(unansweredWriteEnvelope(operation, error), 500);
+  }
+  if (shouldStoreIdempotencyResponse(response)) {
+    await keepFinishedAnswer(idempotencyStore, { ...reservedRecord, response }, `UCP ${operation}`);
+  } else {
     await idempotencyStore.abandon({ key, requestHash });
-    throw error;
   }
   emitObserver(options.observer?.operationCompleted, {
     transport: "rest",
@@ -1256,12 +1242,10 @@ async function invokeMcpTool(
   }
   const key = idempotencyScope(toolName, meta, input.actor);
   const requestHash = mcpToolRequestHash(toolName, args);
-  const createdAt = new Date();
   const reservation = await idempotencyStore.reserve({
     key,
     requestHash,
-    createdAt: createdAt.toISOString(),
-    expiresAt: new Date(createdAt.getTime() + IDEMPOTENCY_PENDING_TTL_MS).toISOString(),
+    createdAt: new Date().toISOString(),
   });
   if (reservation.outcome === "completed") {
     if (reservation.record.response) {
@@ -1274,9 +1258,6 @@ async function invokeMcpTool(
       return reservation.record.response;
     }
   }
-  if (reservation.outcome === "pending") {
-    return idempotencyInProgressEnvelope();
-  }
   if (reservation.outcome === "conflict") {
     emitObserver(options.observer?.idempotencyConflict, {
       transport: "mcp",
@@ -1284,7 +1265,9 @@ async function invokeMcpTool(
       key,
       agentProfileUrl: requestProfileUrl(c.get("ucpRequestMeta")),
     });
-    return idempotencyConflictEnvelope();
+  }
+  if (reservation.outcome !== "reserved") {
+    return refusedRepeatEnvelope(reservation.outcome);
   }
   const reservedRecord = reservation.record;
 
@@ -1295,12 +1278,14 @@ async function invokeMcpTool(
   }
 
   try {
-    const response = await (options.mcpToolHandlers?.[toolName]?.(input) ?? unsupported(toolName));
+    let response: UcpEnvelope;
+    try {
+      response = await (options.mcpToolHandlers?.[toolName]?.(input) ?? unsupported(toolName));
+    } catch (error) {
+      return unansweredWriteEnvelope(toolName, error);
+    }
     if (shouldStoreIdempotencyResponse(response)) {
-      await idempotencyStore.complete({
-        ...reservedRecord,
-        response,
-      });
+      await keepFinishedAnswer(idempotencyStore, { ...reservedRecord, response }, `UCP ${toolName}`);
     } else {
       await idempotencyStore.abandon({ key, requestHash });
     }
@@ -1311,9 +1296,6 @@ async function invokeMcpTool(
       agentProfileUrl: requestProfileUrl(c.get("ucpRequestMeta")),
     });
     return response;
-  } catch (error) {
-    await idempotencyStore.abandon({ key, requestHash });
-    throw error;
   } finally {
     await Promise.resolve(limit.lease?.release()).catch(() => undefined);
   }
@@ -1712,6 +1694,11 @@ async function invokeNonIdempotentMcpTool(
   args: Readonly<Record<string, unknown>>,
   meta: UcpRequestMeta,
 ) {
+  // Counted as over REST. A checkout completed or cancelled without a signature changes nothing on either.
+  if (!tool.idempotencyKeyRequired && !tool.annotations.readOnlyHint) {
+    const rateLimit = enforceAgentGrantRateLimit(c, options, tool.name);
+    if (rateLimit) return rateLimit;
+  }
   const limit = await acquireUcpMcpToolCallLease(c, options, tool);
   if (!limit.allowed) {
     return ucpMcpToolLimitEnvelope(limit.reason);

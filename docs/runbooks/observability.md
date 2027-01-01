@@ -31,7 +31,7 @@ and OTLP URLs. Grafana uses local-only default credentials `admin` / `admin`.
 `platform-api` reads standard OpenTelemetry-style environment variables:
 
 - `OBSERVABILITY_ENABLED`: set to `false` to disable OTel startup.
-- `OTEL_SERVICE_NAME`: defaults to `platform-api`.
+- `OTEL_SERVICE_NAME`: defaults to `platform-api`. The native host in the same pod reports as `platform-api-native`, so a query for the API names both.
 - `OTEL_SERVICE_VERSION`: deployment version shown in traces and metrics.
 - `OTEL_EXPORTER_OTLP_ENDPOINT`: defaults to `http://localhost:4318`.
 - `OTEL_EXPORTER_OTLP_HEADERS`: comma-separated OTLP HTTP headers for protected collectors, for example `X-Chase-Sets-Observability-Token=<token>`.
@@ -42,6 +42,13 @@ and OTLP URLs. Grafana uses local-only default credentials `admin` / `admin`.
 - `LOG_FILE_PATH`: optional JSONL mirror for local Collector file ingestion. Local dev defaults to `../../artifacts/observability/platform-api.jsonl` from the `platform-api` workspace.
 
 The application must continue serving traffic if telemetry export is unavailable. Treat missing telemetry as an operations incident, not a customer-facing outage.
+
+When the Collector refuses requests or does not answer:
+
+- Log lines wait at most one second and go out together in one request. At most `LOG_EXPORT_QUEUE_SIZE` lines wait (default 100) and at most `LOG_EXPORT_MAX_IN_FLIGHT` requests are under way (default 4), each given one second. Lines beyond that are dropped, never retried, so memory stays bounded. An error is sent at once, with the lines before it. A process that exits without shutting down, as after a crash, can still lose its last second of lines here. Standard output still has every line.
+- `chase_sets_observability_log_export_dropped_total` counts the dropped lines by `reason`: `queue_full`, `rejected` (the Collector answered with an error) or `failed` (no answer in time). It counts from process start, so the loss shows once metrics reach the Collector again, unless the pod restarted in between.
+- Spans wait in the OpenTelemetry SDK's span queue, which has a fixed size and drops what does not fit. Metrics are totals for each series, so they do not grow while the Collector is away.
+- At shutdown the process gives telemetry five seconds to deliver what it still holds, then stops and logs `observability.shutdown_timed_out`.
 
 ## Signals
 
@@ -133,7 +140,7 @@ The platform deploy workflow defaults `OTEL_EXPORTER_OTLP_ENDPOINT` to `https://
 
 Missing telemetry is an operations incident. Do not page customer-facing route owners until you determine whether the application signal is actually degraded or the observability pipeline is missing data. First check whether the affected service still serves traffic, then inspect the collector/backend health, then verify the deployable's `OBSERVABILITY_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_SERVICE_VERSION`, `DEPLOYMENT_ENVIRONMENT`, sampler settings, and resource attributes.
 
-Metric labels must stay bounded: service, environment, route template, method, status class, context, event type, projector/subscription name, and provider. Never use account, user, listing, order, payment, shipment, or session ids as metric labels.
+Metric labels must stay bounded: service, environment, route template, method, status class, context, event type, projector/subscription name, and provider. Never use account, user, listing, order, payment, shipment, or session ids as metric labels. The `route` label of the HTTP request metrics, spans and `http.request.completed` log lines is the pattern of the route that matched, with every parameter written `:id`; a request that no route matched is counted under `unmatched`.
 
 The Kubernetes collector also drops automatic-instrumentation `db.connection_string`, `db.statement`, `db.user`, `url.full`, `url.path`, `url.query`, and `user_agent.original` attributes from traces and logs before export. Use bounded `http.route`, service, deployment, and Kubernetes metadata for correlation instead.
 
@@ -169,11 +176,21 @@ count by (deployment_environment, k8s_cluster_name) (kube_node_status_condition{
 
 Also query one application metric, log stream, and trace from each environment using `deployment_environment` / `deployment.environment`. Test the provisioned email contact path once with an `environment=staging` test alert and once with `environment=production`; retain the Grafana notification result and SMTP acceptance timestamp without recording recipient addresses or credentials.
 
+The **Prometheus Questions** workflow (`prometheus-questions.yml`, started by hand on main) asks an environment's Prometheus one of the fixed lists of questions in `scripts/prometheus-questions.mjs`. Its first list, `api-hosts`, counts the request and freshness series of the API's two hosts, `platform-api` and `platform-api-native`, in the last hour, and how the requests and freshness checks of those pods ended since each pod started. A warning there means that alerts and dashboards do not see what the native host answers. "No API series at all" points at the `deployment_environment` label or the collector instead.
+
 The scrape keeps the `deployment_environment` that each environment's collector sent (`honor_labels` in `prometheus.yml`). On the shared host, a change to that file takes effect only after `docker compose restart prometheus`, because `docker compose up -d` does not restart a container when only a mounted file changed. Samples stored before `honor_labels` was applied carry the environment as `exported_deployment_environment` and `deployment_environment="shared"`.
 
 ### Shared Host Reconciliation
 
-The retained host is Droplet `577048531` with volume `chase-sets-observability-data`. Its Terraform lifecycle ignores first-boot `user_data` so a config change cannot replace the host. Reconcile `/opt/chase-sets-observability` in place over the approved SSH path, preserve the existing `.env` and Caddy tokens, validate `docker compose config`, then run `docker compose up -d --remove-orphans`. That command does not restart a container when only a mounted file changed, and Grafana reads alert rules only when it starts. After changing files under `grafana/provisioning`, also run `docker compose restart grafana`. Confirm the diagnostics endpoint and Grafana health after every reconciliation, and that Grafana's alert rule list shows each new or changed rule.
+The retained host is Droplet `577048531` with volume `chase-sets-observability-data`. Its Terraform lifecycle ignores first-boot `user_data` so a config change cannot replace the host. Reconcile `/opt/chase-sets-observability` in place over the approved SSH path, preserve the existing `.env` and Caddy tokens, validate `docker compose config`, then run `docker compose up -d --remove-orphans`. That command does not restart a container when only a mounted file changed, and Grafana reads alert rules only when it starts. After changing a mounted file, also restart the service that reads it, such as `docker compose restart loki`, or `docker compose restart grafana` for files under `grafana/provisioning`. Confirm the diagnostics endpoint and Grafana health after every reconciliation, and that Grafana's alert rule list shows each new or changed rule.
+
+The stack's Compose file is `infrastructure/digitalocean/observability/templates/docker-compose.yml.tftpl`; on the host, write each `$${NAME}` in it as `${NAME}`. Every service has a memory limit there, and together they leave the host about 1 GB of its 8. Prometheus has the largest: it was the one that used up the host before the limits. A service that reaches its limit is killed and started again alone. To see which one, run `docker compose ps -aq | xargs -r docker inspect --format '{{.Name}} restarts={{.RestartCount}} oom={{.State.OOMKilled}}'`, and `docker stats --no-stream` for current use. Raise one limit only by lowering another, or after moving to a larger Droplet. DigitalOcean itself emails `alert_emails` when the host uses more than 90% of its memory for 10 minutes, and when Grafana's health address has not answered from any region for 2 minutes. Those three resources were created directly on 2026-12-31, before this root was applied. Import them before the next apply, so that it does not create them again:
+
+```bash
+terraform import 'digitalocean_monitor_alert.host_memory[0]' 7979fe2d-9095-4fea-a4ad-fbc4f9318381
+terraform import digitalocean_uptime_check.grafana 42ccc08f-5688-42f9-b320-f8401a9840d1
+terraform import 'digitalocean_uptime_alert.grafana_down[0]' 42ccc08f-5688-42f9-b320-f8401a9840d1,b993d276-b5e2-40c9-920d-1d64a850f761
+```
 
 No workflow updates this host. Merging or releasing a rule change leaves the running rules as they were until an operator does this.
 
@@ -204,7 +221,7 @@ sum by (route_path, target_context, projection, source_context, state, last_erro
 The matching Loki log query is:
 
 ```logql
-{service_name="platform-api"} | json | type="read-after-write.freshness"
+{service_name=~"platform-api|platform-api-native"} | json | type="read-after-write.freshness"
 ```
 
 Treat a freshness alert as customer-affecting when the route is a critical handoff and the browser cannot reach either the intended page or route-owned temporary recovery. For guest Buy Now, follow [Projection Freshness Audit](./projection-freshness-audit.md) before changing route tuning.

@@ -154,9 +154,16 @@ pub struct Sold<'a> {
 
 impl Return {
     pub fn read(history: &[Fact]) -> Result<Self, Refused> {
+        Self::of(history.iter().map(|fact| (&*fact.kind, &fact.payload)))
+    }
+
+    /// The same for events by their type and their payload.
+    pub fn of<'a>(
+        history: impl IntoIterator<Item = (&'a str, &'a Value)>,
+    ) -> Result<Self, Refused> {
         let mut state = Self::default();
-        for fact in history {
-            state.apply(&fact.kind, &fact.payload)?;
+        for (kind, payload) in history {
+            state.apply(kind, payload)?;
         }
         Ok(state)
     }

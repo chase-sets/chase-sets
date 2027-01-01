@@ -46,6 +46,7 @@ Payments records processor disputes and owns dispute evidence submission. Settle
 - A processor dispute records the provider dispute id, lifecycle state, evidence deadline, charge reference, affected orders, dispute reason, dispute amount, and seller payout exposure.
 - Settlement consumes the dispute fact to hold pending seller funds, claw back released seller exposure, or release a chargeback hold when the processor dispute is won.
 - An inquiry (processor status `warning_*`) debits no wallet, because the processor withdraws nothing for it. The debit is posted once, when the inquiry becomes a real dispute. Releases before this rule debited the inquiry itself; when such an inquiry closes, Settlement gives back the amount it took.
+- During an inquiry, a refund that returns the whole payment, or all that is left of it, is sent at once. A refund of a part waits until the inquiry closes, also when it is for one of several cancelled orders, because the buyer's bank can still take back the whole payment. If the inquiry becomes a dispute after a full refund and the processor reports that it withdrew nothing, the seller is not debited again (`fundsWithdrawn: false` on `payments.payment-disputed`). When its report does not say, the seller is debited until a later report says so.
 - Payments assembles evidence from Payments order inputs and the Payments-owned Fulfillment evidence projection.
 - Evidence submission requires tracking proof. When no tracking proof is available, Payments records dispute evidence unavailable with reason `tracking-unavailable`.
 - Evidence payloads can include buyer email, shipping name and address, product description, carrier, shipping date, tracking number, and an order/fulfillment narrative assembled from platform records.
@@ -318,6 +319,6 @@ Such an order is never shipped, and its stock stays reserved until it is cancell
    ```
 
    This is its own pull request, because it needs a cluster preview. The value is a UTC time in exactly this form. With any other value the worker does not start.
-5. After the release, the worker logs "Orders lost in a payment dispute were checked." every five minutes, with how many orders it cancelled, kept for staff and left for the next pass.
+5. After the release, the worker logs "Orders lost in a payment dispute were checked." every five minutes, with how many orders it cancelled, kept for staff and left for the next pass. Where `WORKER_NATIVE_JOBS` lists the job, the native host reports each pass instead and names up to eight of the orders that stay ([Projection Operations](./projection-operations.md)).
 
 Later changes of the setting keep the first time, or disputes in between are left to staff. To switch the job off, remove the setting. Orders it cancelled stay cancelled.

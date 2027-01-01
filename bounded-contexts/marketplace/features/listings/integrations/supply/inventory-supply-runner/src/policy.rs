@@ -169,6 +169,21 @@ pub struct Requirements {
     buyer_acknowledgment: Acknowledgment,
 }
 
+impl Requirements {
+    /// What a stored snapshot asks of a listing's photos, and nothing of its seller. An older one may say
+    /// less of the rest.
+    pub fn of_photos(stored: &Value) -> Option<Self> {
+        let mut slots: Vec<Slot> = Vec::deserialize(&stored["requiredSlots"]).ok()?;
+        slots.sort_by_cached_key(|slot| collation(&slot.slot_id));
+        Some(Self {
+            minimum_photo_count: u32::try_from(stored["minimumPhotoCount"].as_u64()?).ok()?,
+            required_slots: slots,
+            seller_trust_requirements: Vec::new(),
+            buyer_acknowledgment: Acknowledgment::None,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SellerTrust {
@@ -199,6 +214,21 @@ pub struct Facts<'a> {
 pub struct Document {
     pub id: Option<String>,
     pub version: Option<i64>,
+}
+
+/// What a policy asks of one listing.
+#[derive(Clone, Debug)]
+pub struct Asked<'a> {
+    matched: Vec<&'a Rule>,
+    pub requirements: Requirements,
+}
+
+impl<'a> Asked<'a> {
+    /// The ids of the rules that matched, in the order of the policy.
+    pub fn rules(&self) -> Vec<&'a str> {
+        let rules = self.matched.iter();
+        rules.map(|rule| rule.rule_id.as_str()).collect()
+    }
 }
 
 /// `ListingEvidenceRequirementSnapshot`, with the requirements it carries.
@@ -337,15 +367,9 @@ impl Policy {
         Some(false)
     }
 
-    /// `resolveListingEvidenceRequirements`: what the rules that match ask for
-    /// together, at `now`. `None` where the incumbent throws: a rule reads
-    /// options the listing never recorded.
-    pub fn snapshot(
-        &self,
-        document: &Document,
-        facts: &Facts<'_>,
-        now: &str,
-    ) -> Result<Option<Snapshot>, Stop> {
+    /// `evaluateListingEvidencePolicy`: the rules that match, and what they ask for together. `None` where the
+    /// incumbent throws: a rule reads options the listing never recorded.
+    pub fn asks(&self, facts: &Facts<'_>) -> Result<Option<Asked<'_>>, Stop> {
         let reads = |rule: &Rule| !rule.selector.options.is_empty() && rule.selector.names(facts);
         if facts.options.is_none() && self.rules.iter().any(reads) {
             return Ok(None);
@@ -367,12 +391,6 @@ impl Policy {
         }
         slots.sort_by_cached_key(|slot| collation(&slot.slot_id));
         let photos = matched.iter().map(|rule| rule.outcome.minimum_photo_count);
-        let mut codes: Vec<&str> = Vec::new();
-        for rule in &matched {
-            if !codes.contains(&rule.explanation_code.as_str()) {
-                codes.push(&rule.explanation_code);
-            }
-        }
         let requirements = Requirements {
             minimum_photo_count: photos
                 .max()
@@ -397,11 +415,38 @@ impl Policy {
                 .find(|posture| *posture == Acknowledgment::Required)
                 .unwrap_or(Acknowledgment::None),
         };
+        Ok(Some(Asked {
+            matched,
+            requirements,
+        }))
+    }
+
+    /// `resolveListingEvidenceRequirements`: what [`Self::asks`] tells, as a listing stores it at `now`.
+    pub fn snapshot(
+        &self,
+        document: &Document,
+        facts: &Facts<'_>,
+        now: &str,
+    ) -> Result<Option<Snapshot>, Stop> {
+        let Some(asked) = self.asks(facts)? else {
+            return Ok(None);
+        };
+        let rules = asked.rules();
+        let Asked {
+            matched,
+            requirements,
+        } = asked;
+        let mut codes: Vec<&str> = Vec::new();
+        for rule in &matched {
+            if !codes.contains(&rule.explanation_code.as_str()) {
+                codes.push(&rule.explanation_code);
+            }
+        }
         let mut stored = json!({
             "policyId": document.id,
             "policyVersion": document.version,
             "policyHash": self.hash()?,
-            "matchedRuleIds": matched.iter().map(|rule| &rule.rule_id).collect::<Vec<_>>(),
+            "matchedRuleIds": rules,
             "requirements": requirements,
             "explanationCodes": codes,
         });
@@ -501,7 +546,7 @@ impl Slot {
 }
 
 /// `contentHash`: SHA-256 of the value with each object's members in order.
-fn hash(value: &Value) -> Result<String, Stop> {
+pub fn hash(value: &Value) -> Result<String, Stop> {
     let mut text = String::new();
     canonical(value, &mut text).ok_or(Stop::Stall)?;
     let digest = Sha256::digest(text.as_bytes());

@@ -26,7 +26,7 @@ import {
   listingCheck,
   saveProgress,
 } from "../read-model/listing-checks";
-import { spendListingCensusCall } from "../read-model/listing-census-budget";
+import { refusedCensus, spendListingCensusCall } from "../read-model/listing-census-budget";
 import { endEbayListingSales, startEbayListingSales } from "../../ebay-orders/read-model/store";
 import { discoverEbayOffers } from "./listing-discovery";
 import { discoverLegacyListings, migrateEbayListings, postEbayJson, type EbayPost } from "./legacy-discovery";
@@ -110,6 +110,7 @@ export function createEbayListingMatches(deps: {
       if (action && !before.scope.writable && action.intent !== "scan") throw new EbaySetupError("read-only");
       if (action && action.intent !== "scan" && action.proof !== before.head?.payload.proof)
         throw new EbaySetupError("generation-conflict");
+      const limits = before.census ? (deps.censusLimits ?? censusLimits) : null;
       const receipt = await listingCheck(
         db,
         target,
@@ -118,7 +119,7 @@ export function createEbayListingMatches(deps: {
         command && action
           ? { action, context: { tenantId: command.context.tenantId, audit: command.context.audit } }
           : undefined,
-        before.census ? (deps.censusLimits ?? censusLimits) : null,
+        limits,
       );
       const summary = () => {
         const prior = before.head?.payload;
@@ -137,13 +138,22 @@ export function createEbayListingMatches(deps: {
             prior.assigned.some((link) => !link.managed),
         };
       };
+      // The screen offers a move only while one would be accepted, and says from when it is.
+      const offered = async (screen: Exclude<typeof receipt, null | { deferred: unknown }>) =>
+        limits && "legacy" in screen && screen.legacy.adoptable > 0
+          ? { ...screen, moveRefused: await refusedCensus(db, before.scope.bindingId, "adopt", limits) }
+          : screen;
       // Out of census calls: nothing starts and the last results stay on screen with the reason.
-      if (receipt && "deferred" in receipt)
+      if (receipt && "deferred" in receipt) {
+        const last = await listingCheck(db, target, before.scope.bindingId, before.fence);
         return {
-          ...((await listingCheck(db, target, before.scope.bindingId, before.fence)) ?? summary()),
+          ...(last && !("deferred" in last) ? await offered(last) : summary()),
           deferred: receipt.deferred,
+          deferredAt: receipt.deferredAt,
+          managementAvailable: receipt.managementAvailable === true,
         };
-      return receipt ?? summary();
+      }
+      return receipt ? offered(receipt) : summary();
     });
   }
 

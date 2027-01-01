@@ -35,6 +35,10 @@ append of its own, as the incumbent's two commands do. An entry's id is a digest
 the shipment and the provider's label id, so the wallet refuses a second posting
 even when the label's row is gone.
 
+One posting brings more: a refund debit that completes the refund of an order's sale first
+makes the pending credits of that sale available. The wallet's standing is then decided
+once, by the balance after the whole append.
+
 Money a seller added by card is kept apart from what they earned, in a lot for each
 funding. `src/wallet/prepaid.rs` has its rules for every native group and job that
 moves a wallet:
@@ -51,6 +55,8 @@ moves a wallet:
 
 `src/wallet/refund.rs` has what Payments' wallet funding job asks of a wallet for such a refund:
 to set its money aside, take it, free it or give it back, each once however often it is asked.
+`src/wallet/outside.rs` takes refunds that somebody made at Stripe off a lot, and ends the refund that was held for them
+in the same commit. An operator asks for that through the native API.
 
 `src/wallet/shown.rs` tells an account and an operator what became of that money, lot by lot, for the
 [native API](../../../../payouts/api/settlement-api/README.md). It moves none.

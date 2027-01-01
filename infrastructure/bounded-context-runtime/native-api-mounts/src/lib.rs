@@ -2,6 +2,7 @@
 //! have to wait for, and the handlers behind them. It names no web framework, so a context's routes
 //! can be tested without one. README.md says what a request has passed when a handler runs.
 
+pub mod agent_tools;
 mod applied;
 pub mod coerce;
 mod commits;
@@ -23,8 +24,10 @@ mod page;
 pub mod product_selection;
 mod query;
 mod reaction;
+pub mod reports;
 mod route_waits;
 pub mod rows;
+pub mod sites;
 
 pub use bytes::Bytes;
 pub use commits::Commits;
@@ -47,7 +50,14 @@ use chase_sets_projection_runner::{
 };
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
-use std::{collections::HashMap, fmt, future::Future, pin::Pin, sync::Arc};
+use std::{
+    any::{Any, TypeId},
+    collections::HashMap,
+    fmt,
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 /// Who may call a route. Settled before a read waits and before a body is read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -64,21 +74,21 @@ pub enum Access {
     Permission(&'static str),
     /// A signed-in caller whose current permissions include at least one of these.
     AnyOf(&'static [&'static str]),
+    /// A signed-in caller whose current permissions include every one of these.
+    AllOf(&'static [&'static str]),
 }
 
 impl Access {
     /// Whether it lets this caller through.
     pub fn is_for(&self, caller: Option<&Caller>) -> bool {
-        let needed = match self {
-            Self::Open | Self::Optional => return true,
-            Self::SignedIn => &[],
-            Self::Permission(permission) => std::slice::from_ref(permission),
-            Self::AnyOf(permissions) => *permissions,
+        let may = |caller: &Caller| match self {
+            Self::Open | Self::Optional | Self::SignedIn => true,
+            Self::Permission(permission) => caller.may(permission),
+            Self::AnyOf(permissions) => permissions.iter().any(|one| caller.may(one)),
+            Self::AllOf(permissions) => permissions.iter().all(|one| caller.may(one)),
         };
-        caller.is_some_and(|caller| {
-            let may = needed.is_empty() || needed.iter().any(|permission| caller.may(permission));
-            !caller.account_id.is_empty() && may
-        })
+        matches!(self, Self::Open | Self::Optional)
+            || caller.is_some_and(|caller| !caller.account_id.is_empty() && may(caller))
     }
 }
 
@@ -181,6 +191,7 @@ pub struct Setting {
 pub struct Hosted {
     databases: HashMap<&'static str, Pool>,
     settings: HashMap<&'static str, String>,
+    shared: Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
     pub limits: Arc<Limits>,
 }
 
@@ -193,8 +204,20 @@ impl Hosted {
         Self {
             databases,
             settings,
+            shared: Mutex::default(),
             limits,
         }
+    }
+
+    /// The one `T` of this host, for handlers of several contexts that have to count or keep something
+    /// together. The first to ask makes it, and may not ask for another meanwhile.
+    pub fn shared<T: Any + Send + Sync>(&self, make: impl FnOnce() -> T) -> Arc<T> {
+        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let one = shared
+            .entry(TypeId::of::<T>())
+            .or_insert_with(|| Arc::new(make()))
+            .clone();
+        one.downcast().expect("it is kept under its own type")
     }
 
     /// What the environment says for a [`Setting`], trimmed. None when it is unset or empty.
@@ -299,8 +322,22 @@ pub struct Acting {
     pub grant_id: Option<String>,
     /// When that session began: `authenticatedAt`. A route that wants a recent sign-in refuses who has none.
     pub signed_in_at: Option<String>,
-    /// What an agent was granted, as the grant says it. None for a person.
-    pub scopes: Option<Vec<String>>,
+    /// What an agent was granted. None for a person.
+    pub scopes: Option<Scopes>,
+}
+
+/// What an agent's grant has of what the member it acts for may do.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Scopes {
+    pub granted: Vec<&'static str>,
+    /// `rolePermissions`: what the member may, whether a scope covers it or not.
+    pub of_role: Vec<&'static str>,
+}
+
+impl Scopes {
+    pub fn has(&self, scope: &str) -> bool {
+        self.granted.contains(&scope)
+    }
 }
 
 impl Acting {
@@ -332,12 +369,20 @@ pub enum Unread {
 
 type Reading = Pin<Box<dyn Future<Output = Result<Bytes, Unread>> + Send>>;
 
+/// How much of a body a handler asks for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Wanted {
+    pub most: usize,
+    /// It is files, which the handler looks at where they are.
+    pub is_files: bool,
+}
+
 /// As much of a body as a handler reads that asks for no more: what nginx lets through where no route
 /// says otherwise.
 pub const LARGEST_BODY: usize = 1024 * 1024;
 
 /// A request's body, which is only read when a handler asks for it.
-pub struct Body(Box<dyn FnOnce(usize) -> Reading + Send>);
+pub struct Body(Box<dyn FnOnce(Wanted) -> Reading + Send>);
 
 impl Body {
     /// A body whose reader looks after its size.
@@ -345,12 +390,12 @@ impl Body {
         Self(Box::new(|_| Box::pin(read)))
     }
 
-    /// A body whose reader is told how many bytes it may have.
-    pub fn up_to<R>(read: impl FnOnce(usize) -> R + Send + 'static) -> Self
+    /// A body whose reader is told how much of it is asked for.
+    pub fn wanted<R>(read: impl FnOnce(Wanted) -> R + Send + 'static) -> Self
     where
         R: Future<Output = Result<Bytes, Unread>> + Send + 'static,
     {
-        Self(Box::new(|most| Box::pin(read(most))))
+        Self(Box::new(|wanted| Box::pin(read(wanted))))
     }
 
     pub fn empty() -> Self {
@@ -364,19 +409,38 @@ impl Body {
 
     /// The same for a route that takes more than others, such as a file.
     pub async fn read_up_to(self, most: usize) -> Result<Bytes, Answer> {
-        (self.0)(most).await.map_err(|unread| match unread {
-            Unread::TooLarge => Answer::error(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "payload_too_large",
-                "The request body is too large.",
-            ),
-            Unread::Broken => Answer::error(
-                StatusCode::BAD_REQUEST,
-                "invalid_request",
-                "The request body could not be read.",
-            ),
-            Unread::NoRoom => Answer::busy(),
-        })
+        let is_files = false;
+        (self.0)(Wanted { most, is_files }).await.map_err(told)
+    }
+
+    /// A body that is files, such as a form with photos. It has room beside what else a host holds, and
+    /// is read only where that is free now. None is one that was left as it came, and the handler, which
+    /// has done nothing yet, leaves the request to the TypeScript API: [`Answer::relayed`]. One that
+    /// does not say how long it is, or is longer than `most`, is refused, so a mount leaves those out
+    /// with [`Asked::Larger`].
+    pub async fn read_files(self, most: usize) -> Result<Option<Bytes>, Answer> {
+        let is_files = true;
+        match (self.0)(Wanted { most, is_files }).await {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(Unread::NoRoom) => Ok(None),
+            Err(unread) => Err(told(unread)),
+        }
+    }
+}
+
+fn told(unread: Unread) -> Answer {
+    match unread {
+        Unread::TooLarge => Answer::error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "payload_too_large",
+            "The request body is too large.",
+        ),
+        Unread::Broken => Answer::error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "The request body could not be read.",
+        ),
+        Unread::NoRoom => Answer::busy(),
     }
 }
 
@@ -494,8 +558,8 @@ impl Answer {
     }
 
     /// Leaves one request to the TypeScript API, for what a handler only learns from the database.
-    /// Only one that has stored nothing may, and one that is no `GET` has to have read its body and said
-    /// that it changes only databases: the host sends its caller 500 for any other.
+    /// Only one that has stored nothing may, and one that is no `GET` has to have said that it changes only
+    /// databases: the host sends its caller 500 for any other.
     pub fn relayed() -> Self {
         Self {
             instead: Instead::Relayed,
@@ -620,14 +684,28 @@ impl From<StoreError> for Failed {
 
 pub type Answering = Pin<Box<dyn Future<Output = Result<Answer, Failed>> + Send>>;
 
+/// What a context does before the host takes its first request.
+pub type Beginning = Pin<Box<dyn Future<Output = Result<(), Failed>> + Send>>;
+
 /// The handlers behind a mount's rules.
 pub trait Answers: Send + Sync {
+    /// Stores what has to be there before anybody is answered, once at each start. Several hosts may start at
+    /// once. The host does not start where this fails.
+    fn begin(self: Arc<Self>) -> Beginning {
+        Box::pin(async { Ok(()) })
+    }
+
     /// Answers a call the host has let through `rule`. A write runs to its end even when its
     /// caller has gone.
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering;
 
     /// Whether a `GET` stores something. The host runs such a one once and to its end, as it runs a write.
     fn stores(&self, _rule: &Rule) -> bool {
+        false
+    }
+
+    /// Whether an answer may take up to 60 seconds, where others have 30: one that makes pictures first.
+    fn is_slow(&self, _rule: &Rule) -> bool {
         false
     }
 
@@ -640,6 +718,11 @@ pub trait Answers: Send + Sync {
         _acting: Option<Acting>,
     ) -> Answering {
         self.answer(rule, call)
+    }
+
+    /// Headers of whatever this host answers under `rule` once its handler began, a failure too.
+    fn always(&self, _rule: &Rule) -> &'static [(&'static str, &'static str)] {
+        &[]
     }
 }
 
@@ -805,6 +888,28 @@ mod tests {
     }
 
     #[test]
+    fn a_route_may_ask_for_every_permission_it_names() {
+        let both = Rule {
+            access: Access::AllOf(&["orders.view", "accounts.view"]),
+            ..RULE
+        };
+        let status = |permissions: &[&'static str]| {
+            both.refuse(Some(&caller("acc_1", permissions)))
+                .map(|answer| answer.status)
+        };
+        assert_eq!(status(&["accounts.view", "a", "orders.view"]), None);
+        assert_eq!(status(&["orders.view"]), Some(StatusCode::FORBIDDEN));
+        assert_eq!(status(&[]), Some(StatusCode::FORBIDDEN));
+        let nobody = both.refuse(None).map(|answer| answer.status);
+        assert_eq!(nobody, Some(StatusCode::UNAUTHORIZED));
+        assert!(
+            !both
+                .access
+                .is_for(Some(&caller("", &["orders.view", "accounts.view"])))
+        );
+    }
+
+    #[test]
     fn a_route_that_refuses_for_itself_turns_nobody_away() {
         let known = Rule {
             access: Access::Optional,
@@ -837,6 +942,22 @@ mod tests {
             assert_eq!(Asked::Multipart.by(None, &headers), is_form, "{kind}");
         }
         assert!(!is(Asked::Multipart, None));
+    }
+
+    #[test]
+    fn a_host_has_one_of_each_shared_type() {
+        let limits = chase_sets_event_store::Limits {
+            connections: 1,
+            idle: std::time::Duration::ZERO,
+            wait: std::time::Duration::ZERO,
+            idle_transaction: None,
+        };
+        let db = Pool::new("postgresql://nobody@localhost:1/none", limits);
+        let limits = Arc::new(Limits::new(db));
+        let hosted = Hosted::new(HashMap::new(), HashMap::new(), limits);
+        let number = hosted.shared(|| 1_u8);
+        assert!(Arc::ptr_eq(&number, &hosted.shared(|| 2_u8)));
+        assert_eq!((*number, *hosted.shared(|| 3_u16)), (1, 3));
     }
 
     #[test]

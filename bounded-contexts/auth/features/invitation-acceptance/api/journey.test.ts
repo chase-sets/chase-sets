@@ -466,13 +466,13 @@ describe("invitation-acceptance-stage-recovery", () => {
       resolvedAt: new Date().toISOString(),
       signature: "synthetic-proof",
       requirements: [
-        { policyKey: "terms-of-service", version: "v2", href: "/terms" },
-        { policyKey: "privacy-policy", version: "v1", href: "/privacy" },
+        { policyKey: "terms-of-service", version: "v3", href: "/terms" },
+        { policyKey: "privacy-policy", version: "v2", href: "/privacy" },
       ],
     };
     vi.mocked(f.identity.resolveRegistrationConsent).mockResolvedValue(now);
     const reordered = { ...now, requirements: [...now.requirements].reverse() };
-    const older = { ...now, requirements: [{ ...now.requirements[0]!, version: "v1" }, now.requirements[1]!] };
+    const older = { ...now, requirements: [{ ...now.requirements[0]!, version: "v2" }, now.requirements[1]!] };
     for (const [registrationConsent, code] of [
       [undefined, "registration_consent_affirmation_required"],
       [{ resolution: now, affirmed: false }, "registration_consent_affirmation_required"],

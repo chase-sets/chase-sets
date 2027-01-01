@@ -4,23 +4,37 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+# The worker's job, which needs a database driver of its own.
+[features]
+native-postgres = ["chase-sets-payments-payment-outcome-runner/native-postgres"]
+
 [dependencies]
-chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
+chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts", features = ["reports"] }
 chase-sets-commercial-terms-public-fee-windows = { path = "../../../../../commercial-terms/support/runtime-support/native-public-fee-windows" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
+chase-sets-payments-payment-outcome-runner = { path = "../payment-reconciliation-runner" }
+chase-sets-payments-refund-effect-runner = { path = "../../../refunds/integrations/refund-effect-runner" }
+chase-sets-payments-wallet-funding-outcome-runner = { path = "../../../wallet-funding/api/wallet-funding-reconciliation-runner" }
 chase-sets-payments-wallet-funding-runner = { path = "../../../wallet-funding/read-model/wallet-funding-runner" }
 chase-sets-marketplace-public-gallery = { path = "../../../../../marketplace/features/listings/domain/native-public-gallery" }
 chase-sets-policy-documents = { path = "../../../../../../infrastructure/platform-policy/native-policy-documents" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 chase-sets-settlement-fulfillment-source-runner = { path = "../../../../../settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-runner" }
 chase-sets-stripe = { path = "../../../../../../infrastructure/stripe-connect/native" }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 http = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
+tokio = { version = "1", default-features = false, features = ["time"] }
 tracing = "0.1"
+url = "2"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+
+[[example]]
+name = "payments_reconciliation_runner_parity"
+required-features = ["native-postgres"]
 
 # As the native worker: a password sign-in hashes 4,096 rounds.
 [profile.dev.package.postgres-protocol]

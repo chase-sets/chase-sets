@@ -2,7 +2,6 @@
 //! see that nothing here depends on it, and then take the hash the failure names. What the documents
 //! say is not here: `documents.json` is written from the TypeScript API's own answers.
 
-const HTTP: &str = include_str!("../../http.ts");
 const UCP: &str = include_str!("../../ucp.ts");
 const CONTRACTS: &str = include_str!("../../ucp-contracts.ts");
 const MCP: &str = include_str!("../../mcp.ts");
@@ -30,14 +29,16 @@ fn the_typescript_is_the_one_this_follows() {
     let function = |source: &str, name: &str| part(source, &format!("function {name}("), "\n}\n");
     let pins = [
         (
-            function(HTTP, "resolvePublicRequestOrigin"),
-            0xf388_ec95_2d09_370f,
+            part(CONTRACTS, "export const UCP_VERSION", "\n"),
+            0x3f86_a4bd_16f3_3a60,
         ),
-        (function(HTTP, "isLocalHost"), 0x2371_a646_6c4e_8166),
-        (function(HTTP, "firstForwardedValue"), 0x413f_0458_7dc3_d2a0),
         (
-            function(HTTP, "trustForwardedHeaders"),
-            0xfa4c_06fe_5f9c_7f28,
+            part(CONTRACTS, "export function ucpErrorSeverity(", "\n}\n"),
+            0x8582_2393_e428_12af,
+        ),
+        (
+            part(CONTRACTS, "export function createUcpEnvelope<", "\n}\n"),
+            0x925e_26db_3b56_e83f,
         ),
         (
             function(UCP, "createUcpProfileRoutes"),

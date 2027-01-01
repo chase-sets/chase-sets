@@ -3,6 +3,7 @@ import {
   decidePayment,
   evolvePayment,
   initialPaymentState,
+  isOrderRefundedInFull,
   remainingRefundableAmountForOrders,
   type PaymentCommand,
   type PaymentState,
@@ -63,6 +64,41 @@ describe("payments canonical domain money", () => {
         sellerPayouts: [command.sellerPayouts![0]!],
       })[0]!.data,
     ).toMatchObject({ sellerPayoutAmount: "9999999999.99" });
+  });
+
+  it("counts an order as refunded in full only for completed refunds of its own whole share", () => {
+    const refunded = (amount: string, orderId = "ord_1") =>
+      isOrderRefundedInFull(
+        {
+          ...capturedPaymentState("30.00"),
+          orderIds: ["ord_1" as never, "ord_2" as never],
+          orderRefundCaps: [
+            { orderId: "ord_1" as never, amount: "10.00" },
+            { orderId: "ord_2" as never, amount: "20.00" },
+          ],
+          refundedOrderAmounts: [{ orderId: orderId as never, amount }],
+        },
+        "ord_1" as never,
+      );
+    expect(refunded("10.00")).toBe(true);
+    expect(refunded("9.99")).toBe(false);
+    expect(refunded("20.00", "ord_2")).toBe(false);
+
+    const { state, events } = (() => {
+      const captured = capturedPaymentState();
+      const requested = decidePayment(captured, {
+        type: "RequestPaymentRefund",
+        refundId: "rfd_1" as never,
+        orderIds: ["ord_1" as never],
+        amount: "10.00",
+        requestedAt: "2026-10-04T12:00:00.000Z",
+      } as PaymentCommand);
+      return { state: requested.reduce(evolvePayment, captured), events: requested };
+    })();
+    expect(events).toHaveLength(1);
+    expect(remainingRefundableAmountForOrders(state, ["ord_1" as never])).toBe("0.00");
+    expect(isOrderRefundedInFull(state, "ord_1" as never)).toBe(false);
+    expect(isOrderRefundedInFull(state, "ord_of_another_payment" as never)).toBe(false);
   });
 
   it("payments money consolidation applies the ruled rejection behavior per module class", () => {
@@ -974,6 +1010,7 @@ describe("payments payment domain", () => {
       disputeLifecycleState: "created" | "updated" | "won" | "lost",
       disputedAt: string,
       providerDisputeId = "dp_1",
+      disputeMessage: string | null = null,
     ) =>
       evolve(state, {
         type: "RecordPaymentDispute",
@@ -981,7 +1018,7 @@ describe("payments payment domain", () => {
         providerDisputeId,
         processorStatus: "synthetic",
         disputeStatus: null,
-        disputeMessage: null,
+        disputeMessage,
         disputeLifecycleState,
         amount: "10.00",
         disputedAt,
@@ -1026,6 +1063,100 @@ describe("payments payment domain", () => {
       ["is refused once it is lost", () => reported(open(), "lost", later), "payment_dispute_lost"],
     ])("%s", (_case, state, code) => {
       expect(() => requestRefund(state())).toThrow(refusal(code));
+    });
+
+    describe("of which the bank has only asked so far", () => {
+      const asked = (state = capturedPaymentState(), status = "warning_needs_response", at = early, id = "dp_1") =>
+        reported(state, status === "warning_closed" ? "won" : "updated", at, id, status);
+      const refund = (state: PaymentState, amount: string, refundId = "rfd_inquiry") =>
+        decidePayment(state, {
+          type: "RequestPaymentRefund",
+          refundId: refundId as never,
+          orderIds: ["ord_1" as never],
+          amount,
+          requestedAt: later,
+        });
+      const returned = (state: PaymentState, amount: string) =>
+        evolve(state, {
+          type: "RecordPaymentRefund",
+          refundId: "rfd_returned" as never,
+          orderIds: ["ord_1" as never],
+          processorStatus: "succeeded",
+          processorRefundReference: "re_returned",
+          amount,
+          refundedAt: later,
+        });
+      const onTheWay = (state: PaymentState) =>
+        evolve(state, {
+          type: "RequestPaymentRefund",
+          refundId: "rfd_on_the_way" as never,
+          orderIds: ["ord_1" as never],
+          amount: "10.00",
+          requestedAt: later,
+        });
+      const withdrawal = (state: PaymentState, fundsWithdrawn?: boolean | null) => {
+        const [event] = decidePayment(state, {
+          type: "RecordPaymentDispute",
+          providerEventId: null,
+          providerDisputeId: "dp_1",
+          processorStatus: "synthetic",
+          disputeStatus: null,
+          disputeMessage: "needs_response",
+          disputeLifecycleState: "updated",
+          amount: "10.00",
+          disputedAt: later,
+          ...(fundsWithdrawn === undefined ? {} : { fundsWithdrawn }),
+        });
+        return (event as { data: { fundsWithdrawn?: boolean } }).data.fundsWithdrawn;
+      };
+
+      it("is made when it returns the whole payment, or all that is left of it", () => {
+        expect(refund(asked(), "10.00")).toHaveLength(1);
+        expect(refund(asked(asked(), "warning_under_review", later), "10.00")).toHaveLength(1);
+        expect(refund(returned(asked(), "4.00"), "6.00")).toHaveLength(1);
+      });
+
+      it("waits when it returns a part, because the bank can still take back the whole", () => {
+        expect(() => refund(asked(), "9.99")).toThrow(refusal("payment_dispute_open"));
+        const started = evolve(capturedPaymentState(), {
+          type: "RequestPaymentRefund",
+          refundId: "rfd_started" as never,
+          orderIds: ["ord_1" as never],
+          amount: "4.00",
+          requestedAt: early,
+        });
+        expect(() => refund(asked(started), "6.00")).toThrow(refusal("payment_dispute_open"));
+      });
+
+      it("waits once the question becomes a dispute, or beside another dispute", () => {
+        expect(() => refund(reported(asked(), "updated", later), "10.00")).toThrow(refusal("payment_dispute_open"));
+        expect(() => refund(reported(asked(), "created", later, "dp_2"), "10.00")).toThrow(
+          refusal("payment_dispute_open"),
+        );
+        expect(() => refund(reported(asked(), "lost", later, "dp_2"), "10.00")).toThrow(
+          refusal("payment_dispute_lost"),
+        );
+      });
+
+      it("says of a later dispute that nothing was withdrawn, only when the whole payment was refunded", () => {
+        expect(withdrawal(returned(asked(), "10.00"), false)).toBe(false);
+        expect(withdrawal(asked(returned(capturedPaymentState(), "10.00")), false)).toBe(false);
+        expect(withdrawal(returned(asked(asked(), "warning_closed", later), "10.00"), false)).toBe(false);
+        // The refund's report can come in after that of the dispute.
+        expect(withdrawal(returned(reported(asked(), "updated", later), "10.00"), false)).toBe(false);
+        expect(withdrawal(onTheWay(asked()), false)).toBe(false);
+        expect(withdrawal(asked(), false)).toBeUndefined();
+        expect(withdrawal(returned(asked(), "9.99"), false)).toBeUndefined();
+        expect(withdrawal(returned(capturedPaymentState(), "10.00"), false)).toBeUndefined();
+      });
+
+      it.each([undefined, null, true])(
+        "does not say so of a full refund when the processor's word on a withdrawal is %s",
+        (word) => {
+          expect(withdrawal(returned(asked(), "10.00"), word)).toBeUndefined();
+          expect(withdrawal(onTheWay(asked()), word)).toBeUndefined();
+        },
+      );
     });
 
     it.each([

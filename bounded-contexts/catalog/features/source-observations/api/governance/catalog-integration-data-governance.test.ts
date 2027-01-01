@@ -496,6 +496,7 @@ describe("Catalog alias source governance (#1912)", () => {
       "provider-same-id-localized-endpoint",
       "provider-localized-name",
       "species-reference",
+      "species-card-name",
       "machine-translation",
       "romanization",
     ];
@@ -532,6 +533,7 @@ describe("Catalog alias source governance (#1912)", () => {
       "official-english-source",
       "curated-operator-mapping",
       "provider-same-id-localized-endpoint",
+      "species-card-name",
     ]);
   });
 

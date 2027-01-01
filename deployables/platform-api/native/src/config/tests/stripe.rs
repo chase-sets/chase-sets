@@ -5,7 +5,11 @@ fn what_asks_stripe_is_native_only_with_an_account_there() {
     const TEST: &str = "sk_test_fixture";
     const LIVE: &str = "sk_live_fixture";
     let told = |more: &[(&str, &str)]| {
-        let vars = [&NATIVE[..], &[(CONTEXTS, "settlement,payments")], more].concat();
+        let own = [
+            (CONTEXTS, "settlement,payments"),
+            ("CHASE_SETS_CHECKOUT_CLOSED", "false"),
+        ];
+        let vars = [&NATIVE[..], &own, more].concat();
         let var = |name: &str| {
             let mut set = vars.iter().rev();
             let found = set.find(|(key, _)| *key == name);
@@ -77,20 +81,49 @@ fn what_asks_stripe_is_native_only_with_an_account_there() {
             "{more:?}"
         );
     }
-    let secret = (CONNECT_SECRET, "whsec_fixture");
-    for (more, is_heard) in [
-        (&[secret][..], false),
-        (&[key], false),
-        (&[key, (CONNECT_SECRET, " ")], false),
-        (&[key, (CONNECT_SECRETS_BEFORE, "whsec_fixture")], false),
-        (&[key, secret], true),
-        (&[key, secret, (CONNECT_SECRETS_BEFORE, "whsec_1, ,")], true),
-    ] {
-        let more = [&[(PUBLISHABLE_KEY, "pk_test_fixture")], more].concat();
-        let config = told(&more).unwrap();
-        let webhook = chase_sets_settlement_api::WEBHOOK;
-        assert_eq!(is_native(&config, &Method::POST, webhook), is_heard);
-        assert!(!format!("{config:?}").contains("whsec"), "{more:?}");
+    let webhooks = [
+        chase_sets_settlement_api::WEBHOOK,
+        chase_sets_payments_api::WEBHOOK,
+    ];
+    let secrets = [
+        (CONNECT_SECRET, CONNECT_SECRETS_BEFORE),
+        (PAYMENTS_SECRET, PAYMENTS_SECRETS_BEFORE),
+    ];
+    for (at, (now, before)) in secrets.into_iter().enumerate() {
+        let secret = (now, "whsec_fixture");
+        for (more, is_heard) in [
+            (&[secret][..], false),
+            (&[key], false),
+            (&[key, (now, " ")], false),
+            (&[key, (before, "whsec_fixture")], false),
+            (&[key, secret], true),
+            (&[key, secret, (before, "whsec_1, ,")], true),
+        ] {
+            let more = [&[(PUBLISHABLE_KEY, "pk_test_fixture")], more].concat();
+            let config = told(&more).unwrap();
+            let heard = webhooks.map(|webhook| is_native(&config, &Method::POST, webhook));
+            // Each secret is for its own reports alone.
+            assert_eq!(heard, [0, 1].map(|of| is_heard && of == at), "{more:?}");
+            assert!(!format!("{config:?}").contains("whsec"), "{more:?}");
+        }
+    }
+    // Who does all of it says how it is set up.
+    let all = [
+        key,
+        (CONNECT_SECRET, "whsec_fixture"),
+        (PAYMENTS_SECRET, "whsec_fixture"),
+        ("DEPLOYMENT_ENVIRONMENT", "test"),
+    ];
+    let mode = chase_sets_payments_api::MODE;
+    let is_told = |vars: &[(&str, &str)]| {
+        let own = [&[(PUBLISHABLE_KEY, "pk_test_fixture")], vars].concat();
+        is_native(&told(&own).unwrap(), &Method::GET, mode)
+    };
+    assert!(is_told(&all));
+    for without in 0..all.len() {
+        let mut some = all.to_vec();
+        some.remove(without);
+        assert!(!is_told(&some), "{some:?}");
     }
     let production = ("DEPLOYMENT_ENVIRONMENT", "production");
     for (more, refused) in [

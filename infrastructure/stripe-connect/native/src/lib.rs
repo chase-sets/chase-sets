@@ -8,10 +8,15 @@ use std::{fmt, sync::OnceLock, time::Duration};
 pub mod accounts;
 pub mod creation;
 pub mod disputes;
+pub mod events;
+pub mod fundings;
 mod keys;
+pub mod methods;
+pub mod onboarding;
 pub mod payments;
 pub mod payouts;
 pub mod refunds;
+pub mod setups;
 #[cfg(test)]
 mod tests;
 pub mod webhooks;
@@ -139,6 +144,7 @@ pub struct Stripe {
     key: String,
     accounts: accounts::AccountsApi,
     connect: Option<webhooks::Secrets>,
+    payments: Option<webhooks::Secrets>,
 }
 
 impl fmt::Debug for Stripe {
@@ -168,6 +174,7 @@ impl Stripe {
             key: key.to_owned(),
             accounts: accounts::AccountsApi::default(),
             connect: None,
+            payments: None,
         })
     }
 
@@ -182,6 +189,19 @@ impl Stripe {
     /// What checks a delivery about payouts and payout accounts, if that is known here.
     pub fn connect(&self) -> Option<&webhooks::Secrets> {
         self.connect.as_ref()
+    }
+
+    /// The same account, with what its deliveries about payments are signed with.
+    pub fn hearing_payments(self, payments: webhooks::Secrets) -> Self {
+        Self {
+            payments: Some(payments),
+            ..self
+        }
+    }
+
+    /// What checks a delivery about payments, if that is known here.
+    pub fn payments(&self) -> Option<&webhooks::Secrets> {
+        self.payments.as_ref()
     }
 
     /// What the platform's own balance has available in `currency`, in its minor
@@ -232,11 +252,20 @@ async fn whole(reply: Response) -> Result<Value, Error> {
     Ok(read(reply).await?)
 }
 
+/// The field out of a reply that may be anything.
+fn take(from: &mut Value, field: &str) -> Value {
+    from.get_mut(field).map_or(Value::Null, Value::take)
+}
+
 /// `whole`, which also tells a reply that came too late from a lost connection.
-async fn read(mut reply: Response) -> Result<Value, Fault> {
+async fn read(reply: Response) -> Result<Value, Fault> {
+    read_within(LARGEST_REPLY, reply).await
+}
+
+async fn read_within(largest: usize, mut reply: Response) -> Result<Value, Fault> {
     let mut body = Vec::new();
     while let Some(part) = reply.chunk().await? {
-        if body.len() + part.len() > LARGEST_REPLY {
+        if body.len() + part.len() > largest {
             return Err(Error::Unreadable.into());
         }
         body.extend_from_slice(&part);

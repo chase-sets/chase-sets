@@ -4,7 +4,7 @@
 use crate::{
     NAME, cancel,
     changes::{self, Maker, Stop},
-    checkout,
+    checkout, cleanup,
     orders::{self, Side},
     postage, postage_changes,
 };
@@ -13,7 +13,7 @@ use chase_sets_api_mounts::{
     Projection, Reaction, Reader, Refusals, Relayed, Rule, Setting, Subscription, Waits,
     launch::{self, Checkout},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, room};
 use chase_sets_marketplace_public_gallery::{
     Base, CATALOG_BASE, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, PROFILE,
 };
@@ -21,21 +21,22 @@ use http::Method;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-const PURCHASES: &str = "/api/marketplace/account/purchases";
+pub(crate) const PURCHASES: &str = "/api/marketplace/account/purchases";
 const ACCEPTED_OFFERS: &str = "/api/marketplace/account/purchases/accepted-offers";
 const PREVIEW: &str = "/api/marketplace/account/purchases/checkout/preview";
 const CONFIRM: &str = "/api/marketplace/account/purchases/checkout";
 const CHECKOUT_ORDERS: &str = "/api/marketplace/account/purchases/checkout/orders";
-const PURCHASE: &str = "/api/marketplace/account/purchases/{id}";
+pub(crate) const PURCHASE: &str = "/api/marketplace/account/purchases/{id}";
 const CANCEL_PURCHASE: &str = "/api/marketplace/account/purchases/{id}/cancel";
-const SALES: &str = "/api/marketplace/account/sales";
+const CLEANUP: &str = "/api/marketplace/account/purchases/{id}/cleanup-authority";
+pub(crate) const SALES: &str = "/api/marketplace/account/sales";
 const ORDER_CAPACITY: &str = "/api/marketplace/account/sales/order-capacity";
-const SALE: &str = "/api/marketplace/account/sales/{id}";
+pub(crate) const SALE: &str = "/api/marketplace/account/sales/{id}";
 const CANCEL_SALE: &str = "/api/marketplace/account/sales/{id}/cancel";
-const POLICIES: &str = "/api/marketplace/admin/postage-policies";
+pub(crate) const POLICIES: &str = "/api/marketplace/admin/postage-policies";
 const ACTIVE_POLICY: &str = "/api/marketplace/admin/postage-policies/active";
-const POLICY_PREVIEW: &str = "/api/marketplace/admin/postage-policies/preview";
-const POLICY: &str = "/api/marketplace/admin/postage-policies/{id}";
+pub(crate) const POLICY_PREVIEW: &str = "/api/marketplace/admin/postage-policies/preview";
+pub(crate) const POLICY: &str = "/api/marketplace/admin/postage-policies/{id}";
 const ACTIVATE: &str = "/api/marketplace/admin/postage-policies/{id}/activate";
 const CLONE: &str = "/api/marketplace/admin/postage-policies/{id}/clone";
 const RETIRE: &str = "/api/marketplace/admin/postage-policies/{id}/retire";
@@ -126,7 +127,7 @@ const fn windowed(header: &'static str) -> Relayed {
     }
 }
 
-const fn optional(name: &'static str) -> Setting {
+pub(crate) const fn optional(name: &'static str) -> Setting {
     Setting {
         name,
         is_needed: false,
@@ -168,6 +169,8 @@ pub static CONTEXT: Context = Context {
             read(POLICIES, OPERATOR, POSTAGE),
             read(ACTIVE_POLICY, OPERATOR, POSTAGE),
             read(POLICY, OPERATOR, POSTAGE),
+            // It stores nothing, and looks only at whole histories.
+            change(Method::POST, CLEANUP, ORDERS),
             change(Method::POST, CANCEL_PURCHASE, CANCELS),
             change(Method::POST, CANCEL_SALE, CANCELS),
             change(Method::POST, PREVIEW, Access::SignedIn),
@@ -211,8 +214,18 @@ pub static CONTEXT: Context = Context {
         },
     },
     // The reaction's events are Marketplace's. A checkout's holds are Checkout's, and the fee of an
-    // authenticity check is a policy of Commercial Terms.
-    reads: &["marketplace", "checkout", "commercial-terms"],
+    // authenticity check is a policy of Commercial Terms. Inventory says what became of an order's stock.
+    // The others only for the waits, which look there for the events of a change that Ordering handles.
+    reads: &[
+        "marketplace",
+        "checkout",
+        "commercial-terms",
+        "inventory",
+        "fulfillment",
+        "catalog",
+        "payments",
+        "settlement",
+    ],
     settings: &[
         optional(PHOTO_BASE),
         optional(PHOTO_STORAGE),
@@ -232,6 +245,7 @@ pub static CONTEXT: Context = Context {
 
 struct Routes {
     ordering: Pool,
+    inventory: Pool,
     sources: checkout::Sources,
     checkout: Checkout,
     photos: Option<Base>,
@@ -241,6 +255,7 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             ordering: hosted.database(NAME),
+            inventory: hosted.database("inventory"),
             sources: sources(hosted),
             checkout: Checkout::told(hosted.setting(launch::CLOSED)),
             photos: Base::configured(|name| hosted.setting(name)),
@@ -333,15 +348,29 @@ impl Routes {
         // cancelled order has no body to read.
         let otherwise = match rule.path {
             ACTIVATE | CLONE | RETIRE => Some(json!({})),
-            PREVIEW | CONFIRM => Some(Value::Null),
+            PREVIEW | CONFIRM | CLEANUP => Some(Value::Null),
             _ => None,
         };
         let body = async { changes::read(call.body, otherwise).await };
         let made = async {
             match rule.path {
+                CLEANUP => {
+                    // It only reads.
+                    room::changes_only_databases();
+                    let asked = cleanup::Asked {
+                        order: id,
+                        buyer: &caller.account_id,
+                        tenant: &caller.tenant_id,
+                    };
+                    cleanup::observe(db, &self.inventory, &asked, body.await).await
+                }
                 CANCEL_PURCHASE => cancel::cancel(db, Side::Buyer, id, maker).await,
                 CANCEL_SALE => cancel::cancel(db, Side::Seller, id, maker).await,
-                PREVIEW => checkout::preview(&self.sources, &body.await?, maker.account()).await,
+                PREVIEW => {
+                    let body = body.await?;
+                    let preview = checkout::preview(&self.sources, &body, maker.account());
+                    preview.await.map(Answer::ok)
+                }
                 CONFIRM => {
                     let may = |permission| caller.permissions.contains(&permission);
                     let is_guest = !may("orders.manage") && may("guest-checkout.manage");
@@ -356,7 +385,11 @@ impl Routes {
                 _ => Err(unhandled().into()),
             }
         };
-        made.await.or_else(Stop::answer)
+        let told = match rule.path {
+            CANCEL_PURCHASE | CANCEL_SALE | PREVIEW | CONFIRM => Stop::answer,
+            _ => Stop::answer_as_it_is,
+        };
+        made.await.or_else(told)
     }
 }
 
@@ -394,7 +427,10 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([NAME, "checkout", "commercial-terms"].map(|name| (name, pool.clone()))),
+            HashMap::from(
+                [NAME, "checkout", "commercial-terms", "inventory"]
+                    .map(|name| (name, pool.clone())),
+            ),
             closed
                 .map(|said| (launch::CLOSED, said.to_owned()))
                 .into_iter()
@@ -436,8 +472,8 @@ mod tests {
         for rule in CONTEXT.mount.rules {
             let told = asked(rule, "offerIds=ofr_1&sourceType=buy-now", body).await;
             assert_ne!(told, Err(unhandled()), "{} {}", rule.method, rule.path);
-            // A preview is worked out from the request alone.
-            let is_told = rule.path == POLICY_PREVIEW;
+            // A preview is worked out from the request alone, and what is no time is refused.
+            let is_told = [POLICY_PREVIEW, CLEANUP].contains(&rule.path);
             assert_eq!(told.is_ok(), is_told, "{} {}", rule.method, rule.path);
         }
     }
@@ -490,6 +526,24 @@ mod tests {
                     "{method} {path} {closed:?}"
                 );
             }
+        }
+    }
+
+    /// What cannot be read is no permission to take the stock for given back.
+    #[tokio::test]
+    async fn stock_nobody_can_read_of_is_not_told_as_given_back() {
+        let mut rules = CONTEXT.mount.rules.iter();
+        let rule = rules.find(|rule| rule.path == CLEANUP).unwrap();
+        for (body, status) in [
+            ("{", StatusCode::BAD_REQUEST),
+            ("{}", StatusCode::BAD_REQUEST),
+            (
+                r#"{"windowOpenedAt":"2026-08-01T00:00:00Z"}"#,
+                StatusCode::CONFLICT,
+            ),
+        ] {
+            let told = asked(rule, "", body).await.unwrap();
+            assert_eq!(told.status, status, "{body}");
         }
     }
 

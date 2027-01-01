@@ -17,6 +17,10 @@ use tokio::{
 
 /// `DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS`
 pub(crate) const PIXELS: u32 = 25_000_000;
+/// `STORED_LISTING_PHOTO_MAX_PIXELS`
+pub(crate) const STORED_PIXELS: u32 = 24_000_000;
+/// `LISTING_PHOTO_JPEG_MAX_BYTES`
+pub const LARGEST_JPEG: usize = 15_000_000;
 /// The most that is made of one photo.
 const MOST: u64 = 32 << 20;
 /// How long the maker may take.
@@ -52,8 +56,10 @@ impl std::fmt::Debug for Studio {
 /// Why a photo that can be read was not made or not kept. Another try may do better.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Miss {
-    /// The maker did not start, did not end in time or did not say what it made.
+    /// The maker did not start, or did not say what it made.
     Unmade,
+    /// The maker did not end in time.
+    Slow,
     /// What storage said, in words that are safe to log.
     Unkept(&'static str),
 }
@@ -61,7 +67,7 @@ pub enum Miss {
 impl Miss {
     pub fn code(self) -> &'static str {
         match self {
-            Self::Unmade => "photo-not-made",
+            Self::Unmade | Self::Slow => "photo-not-made",
             Self::Unkept(code) => code,
         }
     }
@@ -69,7 +75,7 @@ impl Miss {
 
 /// The pictures of one photo: the copy that is kept, then its sizes.
 #[derive(Debug, PartialEq)]
-pub(crate) struct Drawn {
+pub struct Drawn {
     pub made: Made,
     pub bodies: Vec<Vec<u8>>,
 }
@@ -100,14 +106,24 @@ impl Studio {
 
     /// What is made of a photo, or None when it cannot be read or nothing of it is left once
     /// its ground is cut away.
-    pub(crate) async fn draw(&self, body: &[u8]) -> Result<Option<Drawn>, Miss> {
-        let drawn = timeout(DRAWING, self.process(body)).await;
-        let drawn = drawn.ok().flatten().ok_or(Miss::Unmade)?;
+    pub async fn draw(&self, body: &[u8]) -> Result<Option<Drawn>, Miss> {
+        let drawn = self.made(json!({ "listing": PIXELS }), body).await?;
         read(&drawn, body).ok_or(Miss::Unmade)
     }
 
+    /// The copy that is kept of a photo, as a JPEG.
+    pub async fn jpeg(&self, kept: &[u8]) -> Result<Vec<u8>, Miss> {
+        let made = self.made(json!({ "jpeg": STORED_PIXELS }), kept).await?;
+        read_jpeg(&made).ok_or(Miss::Unmade)
+    }
+
+    async fn made(&self, asked: Value, body: &[u8]) -> Result<Vec<u8>, Miss> {
+        let made = timeout(DRAWING, self.process(&asked, body)).await;
+        made.map_err(|_| Miss::Slow)?.ok_or(Miss::Unmade)
+    }
+
     /// The maker is given nothing but the photo, and ends with this future.
-    async fn process(&self, body: &[u8]) -> Option<Vec<u8>> {
+    async fn process(&self, asked: &Value, body: &[u8]) -> Option<Vec<u8>> {
         let mut child = Command::new(&self.maker)
             .arg(&self.library)
             .env_clear()
@@ -119,7 +135,7 @@ impl Studio {
             .spawn()
             .ok()?;
         let (mut input, output) = child.stdin.take().zip(child.stdout.take())?;
-        let asked = format!("{}\n", json!({ "listing": PIXELS }));
+        let asked = format!("{asked}\n");
         let give = async move {
             // It may refuse the photo before it has all of it.
             let _ = input.write_all(asked.as_bytes()).await;
@@ -138,9 +154,9 @@ impl Studio {
     }
 
     /// Keeps each picture under its key and says where it is read. Every upload has ended once
-    /// this has, and after a failure those that were kept are removed again: no listing names
-    /// them, so nothing would later.
-    pub(crate) async fn keep(
+    /// this has, and after a failure all of them are removed again, those too of which nobody
+    /// knows whether they were kept: no listing names them, so nothing would later.
+    pub async fn keep(
         &self,
         keys: Vec<String>,
         bodies: &[Vec<u8>],
@@ -155,9 +171,7 @@ impl Studio {
         });
         let ended = join_all(puts).await;
         if let Some(fault) = ended.iter().find_map(|put| put.as_ref().err()) {
-            let kept = keys.iter().zip(&ended).filter(|(_, put)| put.is_ok());
-            let kept: Vec<_> = kept.map(|(key, _)| key.clone()).collect();
-            self.remove(&kept).await;
+            self.remove(&keys).await;
             return Err(Miss::Unkept(fault.code()));
         }
         let placed = keys.into_iter().map(|key| {
@@ -167,12 +181,27 @@ impl Studio {
         Ok(placed.collect())
     }
 
+    /// What is kept under a key, or None where there is nothing. More than `most` bytes are a miss.
+    pub async fn kept(&self, key: &str, most: usize) -> Result<Option<Vec<u8>>, Miss> {
+        let kept = self.bucket.get(key, most).await;
+        kept.map_err(|fault| Miss::Unkept(fault.code()))
+    }
+
     /// Removes pictures that no listing names. What storage does not do now stays.
-    pub(crate) async fn remove(&self, keys: &[String]) {
+    pub async fn remove(&self, keys: &[String]) {
         if !keys.is_empty() {
             let _ = self.bucket.delete(keys).await;
         }
     }
+}
+
+/// The JPEG the maker answers with.
+pub(crate) fn read_jpeg(said: &[u8]) -> Option<Vec<u8>> {
+    let at = said.iter().position(|byte| *byte == b'\n')?;
+    let (line, jpeg) = (&said[..at], &said[at + 1..]);
+    let line: Value = serde_json::from_slice(line).ok()?;
+    let length = usize::try_from(line["jpeg"][2].as_u64()?).ok()?;
+    (length > 0 && length == jpeg.len()).then(|| jpeg.to_vec())
 }
 
 /// What the maker said of the photo `body`. The outer None is for what it does not say.

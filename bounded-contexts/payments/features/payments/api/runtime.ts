@@ -39,6 +39,7 @@ import {
   assert,
   compareMoney,
   isCapturedInFull,
+  isForAnotherAmount,
   normalizeCurrencyCode,
   normalizeMoneyAmount,
   normalizeOrderIds,
@@ -152,6 +153,7 @@ import {
 } from "../read-model/queries";
 import {
   amountNotReturnedByLostDisputes,
+  isOrderRefundedInFull,
   decidePayment,
   evolvePayment,
   initialPaymentState,
@@ -426,14 +428,18 @@ function providerResultMismatch(
   return null;
 }
 
-/** Why a capture the processor reports cannot be recorded as this payment, if anything. */
-function captureMismatch(payment: PaymentDetailRow, result: ProcessorPaymentReconciliationResult): string | null {
+/** Why a capture or a cancellation the processor reports cannot be recorded as this payment, if anything. */
+function amountMismatch(payment: PaymentDetailRow, result: ProcessorPaymentReconciliationResult): string | null {
+  const asked = { amount: payment.processor_amount, currencyCode: payment.currency_code };
+  if (result.outcome === "cancelled" && isForAnotherAmount(result, asked)) {
+    return "Provider reports a different amount or currency for the cancelled payment.";
+  }
   if (result.outcome !== "captured") return null;
   // Once a capture is recorded, a refund or dispute follows its own events.
   if (!payment.captured_at && result.returnedMoney) {
     return "Provider returned some or all of the captured money before the capture was recorded.";
   }
-  return isCapturedInFull(result, { amount: payment.processor_amount, currencyCode: payment.currency_code })
+  return isCapturedInFull(result, asked)
     ? null
     : "Provider reports a different captured amount or currency for the payment.";
 }
@@ -1455,6 +1461,8 @@ export type PaymentServices = Readonly<{
   readLostPaymentCoverage: (
     order: Readonly<{ orderId: string; paymentId: string }>,
   ) => Promise<"whole" | "part" | "not-lost">;
+  /** Whether completed refunds have returned all that this order can be refunded, its share of the checkout fee included. */
+  readOrderRefundedInFull: (order: Readonly<{ orderId: string; paymentId: string }>) => Promise<boolean>;
   getCheckoutPaymentStart: (
     sessionId: string,
     accountId: AccountId,
@@ -1879,7 +1887,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           const payment = state.paymentId ? paymentStateToDetailRow(state) : projected;
           if (!payment) throw new Error("Payment reconciliation target was not found.");
           if (hasNothingLeftToRecord(payment, result)) return { repaired: false, attention: null };
-          const mismatch = providerResultMismatch(payment, result) ?? captureMismatch(payment, result);
+          const mismatch = providerResultMismatch(payment, result) ?? amountMismatch(payment, result);
           if (mismatch) {
             return {
               repaired: false,
@@ -3747,6 +3755,23 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           ) {
             throw new PaymentWebhookInvariant("RecordPaymentCapture:validation_failed");
           }
+          // Reconciliation also reports a payment that was made for other money than was asked for.
+          const asked = { amount: payment.processor_amount, currencyCode: payment.currency_code };
+          if (
+            webhookEvent.kind === "payment-captured" &&
+            !payment.captured_at &&
+            webhookEvent.amount !== undefined &&
+            !isCapturedInFull(webhookEvent, asked)
+          ) {
+            throw new PaymentWebhookInvariant("RecordPaymentCapture:validation_failed");
+          }
+          if (
+            webhookEvent.kind === "payment-cancelled" &&
+            payment.status !== "cancelled" &&
+            isForAnotherAmount(webhookEvent, asked)
+          ) {
+            throw new PaymentWebhookInvariant("CancelPayment:validation_failed");
+          }
           if (state.creation && state.status === "provider-pending") {
             // Money moved on a payment whose creation is not settled yet, so the report has to come again.
             if (namedByIntent) {
@@ -4116,6 +4141,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                   disputeLifecycleState: webhookEvent.disputeLifecycleState,
                   disputeReason: webhookEvent.disputeReason,
                   disputeEvidenceDueAt: webhookEvent.disputeEvidenceDueAt,
+                  fundsWithdrawn: webhookEvent.disputeFundsWithdrawn ?? null,
                   amount: webhookEvent.amount ?? null,
                   disputedAt: webhookEvent.occurredAt,
                 },
@@ -4287,6 +4313,10 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       if (!state.orderIds.includes(orderId as OrderId)) return "not-lost";
       if (paymentDisputeAnswer(state.disputes).dispute_state !== "lost") return "not-lost";
       return compareMoney(amountNotReturnedByLostDisputes(state), "0.00") === 0 ? "whole" : "part";
+    },
+    async readOrderRefundedInFull({ orderId, paymentId }) {
+      const { state } = await readPaymentState(paymentId);
+      return isOrderRefundedInFull(state, orderId as OrderId);
     },
     submitDisputeEvidence: (dispute, context) =>
       submitPaymentDisputeEvidence(
