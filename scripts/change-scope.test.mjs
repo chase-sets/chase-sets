@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { parse as parseYaml } from "yaml";
 import {
   classifyChanges,
@@ -1136,6 +1136,85 @@ describe("change-scope", () => {
     expect(dbTestsOfHelper("a/tests/rows.ts", importers)).toEqual(["a/one.db.test.ts", "b/two.db.test.ts"]);
     expect(dbTestsOfHelper("a/tests/shared.ts", importers)).toEqual([]);
     expect(dbTestsOfHelper("a/tests/unused.ts", importers)).toEqual([]);
+  });
+
+  describe("with the test helpers of another checkout", () => {
+    const helper = "bounded-contexts/alpha/tests/rows.ts";
+    const directories = [];
+    afterAll(() => {
+      for (const directory of directories) rmSync(directory, { recursive: true, force: true });
+    });
+
+    function checkout(files, { repository = true } = {}) {
+      const baseDir = mkdtempSync(path.join(tmpdir(), "cs-db-helper-"));
+      directories.push(baseDir);
+      for (const [file, content] of Object.entries(files)) {
+        mkdirSync(path.dirname(path.join(baseDir, file)), { recursive: true });
+        writeFileSync(path.join(baseDir, file), content);
+      }
+      if (repository) {
+        execFileSync("git", ["init", "--quiet"], { cwd: baseDir });
+        execFileSync("git", ["-c", "core.safecrlf=false", "add", "-A"], { cwd: baseDir });
+      }
+      const dbWorkspace = (name) => {
+        const entry = workspace(baseDir, "bounded-contexts", name, `@test/${name}`);
+        const scripts = { "test:unit": "vitest run", "test:db": "vitest run .db.test." };
+        return { ...entry, packageJson: { ...entry.packageJson, scripts } };
+      };
+      const workspaces = [
+        dbWorkspace("alpha"),
+        dbWorkspace("beta"),
+        workspace(baseDir, "contracts", "gamma", "@test/gamma"),
+      ];
+      return () => classifyChanges({ baseDir, changedFiles: [helper], workspaces });
+    }
+
+    it("reads a file that holds a NUL byte", () => {
+      const scope = checkout({
+        [helper]: "export const rows = [];\n",
+        "bounded-contexts/alpha/rows.db.test.ts": 'const separator = "\0";\nimport { rows } from "./tests/rows";\n',
+      })();
+      expect(scope.dbTestsRequired).toBe(true);
+      expect(scope.affectedWorkspaces).toEqual(["@test/alpha"]);
+    });
+
+    it("runs the DB tests that still use a deleted helper", () => {
+      const scope = checkout({
+        "bounded-contexts/alpha/rows.db.test.ts": 'import { rows } from "./tests/rows";\n',
+      })();
+      expect(scope.dbTestsRequired).toBe(true);
+      expect(scope.affectedWorkspaces).toEqual(["@test/alpha"]);
+    });
+
+    it("selects no DB tests when no file quotes a path", () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const scope = checkout({ [helper]: "export const rows = [];\n" })();
+      expect(error).not.toHaveBeenCalled();
+      error.mockRestore();
+      expect(scope.dbTestsRequired).toBe(false);
+      expect(scope.affectedWorkspaces).toEqual(["@test/alpha"]);
+    });
+
+    it("runs the DB tests of every workspace when the search fails", () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const scope = checkout({ [helper]: "export const rows = [];\n" }, { repository: false })();
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("every DB test runs"));
+      error.mockRestore();
+      expect(scope.dbTestsRequired).toBe(true);
+      expect(scope.affectedWorkspaces).toEqual(["@test/alpha", "@test/beta"]);
+      expect(scope.runtimeAffectedWorkspaces).toEqual([]);
+    });
+
+    it("searches a checkout once per process", () => {
+      const classify = checkout({
+        [helper]: "export const rows = [];\n",
+        "bounded-contexts/alpha/rows.db.test.ts": 'import { rows } from "./tests/rows";\n',
+      });
+      const first = classify();
+      rmSync(path.join(directories.at(-1), "bounded-contexts/alpha/rows.db.test.ts"));
+      expect(classify()).toEqual(first);
+      expect(first.dbTestsRequired).toBe(true);
+    });
   });
 
   it.each([

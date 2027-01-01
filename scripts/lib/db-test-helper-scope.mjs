@@ -4,6 +4,39 @@ import { normalizePath } from "./repo.mjs";
 
 const withoutExtension = (file) => file.replace(/\.[cm]?[jt]sx?$/, "");
 
+// Reading the whole checkout takes about a second, and the repository read guard classifies many files in one process.
+const quotedPathsByCheckout = new Map();
+
+/** Lists each TypeScript file with the relative paths and package names it quotes. Throws when the search fails. */
+function readQuotedPaths(baseDir) {
+  const known = quotedPathsByCheckout.get(baseDir);
+  if (known) return known;
+  const pattern = '"(\\.\\.?|@chase-sets)/[^"]+"';
+  let output;
+  try {
+    // Without -a, a file with a NUL byte prints one line that names no path.
+    output = execFileSync("git", ["grep", "-azoE", "--full-name", pattern, "--", "*.ts", "*.tsx"], {
+      cwd: baseDir,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (error) {
+    // Git exits with 1 when nothing matches.
+    if (error.status !== 1 || error.stdout || error.stderr) throw error;
+    output = "";
+  }
+  const quotedPaths = output
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const [file, quoted] = line.split("\0");
+      return [file, quoted.slice(1, -1)];
+    });
+  quotedPathsByCheckout.set(baseDir, quotedPaths);
+  return quotedPaths;
+}
+
 /** Maps each file, without its code extension, to the files that name it in a relative path or a package export. */
 export function readTestImporters(baseDir, workspaces) {
   const exported = new Map();
@@ -16,16 +49,8 @@ export function readTestImporters(baseDir, workspaces) {
       );
     }
   }
-  const pattern = '"(\\.\\.?|@chase-sets)/[^"]+"';
-  const output = execFileSync("git", ["grep", "-zoE", "--full-name", pattern, "--", "*.ts", "*.tsx"], {
-    cwd: baseDir,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
   const importers = new Map();
-  for (const line of output.split("\n").filter(Boolean)) {
-    const [file, quoted] = line.split("\0");
-    const name = quoted.slice(1, -1);
+  for (const [file, name] of readQuotedPaths(baseDir)) {
     const target = withoutExtension(
       name.startsWith(".") ? path.posix.join(path.posix.dirname(file), name) : (exported.get(name) ?? name),
     );

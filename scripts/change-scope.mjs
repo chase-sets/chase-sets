@@ -675,11 +675,21 @@ export function classifyChanges({
       filePath.startsWith("scripts/") || rootRuntimeChanged || rootTestTypecheckChanged || rootTestConfigChanged;
   }
 
+  let helperSearchFailed = false;
   if (changedTestHelpers.length > 0) {
-    const importers = readTestImporters(baseDir, workspaces);
-    for (const test of changedTestHelpers.flatMap((helper) => dbTestsOfHelper(helper, importers))) {
-      const { name } = workspaceForFile(test, workspaces, baseDir) ?? {};
-      addTestOnlyWorkspace(name, test, directlyTestOnlyAffectedWorkspaces, testOnlyFilesByWorkspace);
+    try {
+      const importers = readTestImporters(baseDir, workspaces);
+      // More than half of a helper's tests must be DB tests. An exact half selects none: its other tests run anyway.
+      for (const test of changedTestHelpers.flatMap((helper) => dbTestsOfHelper(helper, importers))) {
+        const { name } = workspaceForFile(test, workspaces, baseDir) ?? {};
+        addTestOnlyWorkspace(name, test, directlyTestOnlyAffectedWorkspaces, testOnlyFilesByWorkspace);
+      }
+    } catch (error) {
+      console.error(`Could not read which tests use the changed helpers, so every DB test runs: ${error.message}`);
+      helperSearchFailed = true;
+      for (const workspace of workspaces) {
+        if (dbTestScripts(workspace).length > 0) directlyTestOnlyAffectedWorkspaces.add(workspace.name);
+      }
     }
   }
 
@@ -795,7 +805,8 @@ export function classifyChanges({
       return dbTestScripts(workspace).length > 0;
     }) ||
     [...directlyTestOnlyAffectedWorkspaces].some(workspaceRequiresDbForTestOnlyChange) ||
-    schedulerOwnedChangeRequiresDbTests;
+    schedulerOwnedChangeRequiresDbTests ||
+    helperSearchFailed;
   // Public Presence source-authority tests read cited line spans and partition
   // tracked source across the whole repository, so no path vocabulary can name
   // every file they read: any nonempty diff enrolls them test-only. Enrolling
