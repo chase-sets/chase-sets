@@ -60,8 +60,9 @@ other native jobs that wait on another service, and no projection.
 
 Once the schedule is due (`DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS`, one second by default),
 the worker asks Discovery whether a text waits before it takes the host. While none does
-the schedule stays due, so it asks again at each poll (`WORKER_POLL_INTERVAL_MS`). That
-reads the active items as the incumbent's select does: no index narrows either.
+the schedule stays due, so it asks again at each poll (`WORKER_POLL_INTERVAL_MS`). The
+question (`../waiting-embeddings.ts`) reads the ends of two partial indexes. Only a pass
+that finds something reads the active items.
 
 ## Evidence and cutover
 

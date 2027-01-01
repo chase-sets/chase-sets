@@ -18,6 +18,7 @@ const accepting = () => import("./native-parity/auth-accepting");
 const codes = () => import("./native-parity/auth-codes");
 const links = () => import("./native-parity/auth-links");
 const companies = () => import("./native-parity/auth-companies");
+const consents = () => import("./native-parity/auth-consents");
 const switchedOff = () => import("./native-parity/auth-switched-off");
 const guards = () => import("./native-parity/auth-guards");
 
@@ -103,6 +104,9 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "somebody who registers with a passkey": async () => (await newPasskeys()).registering,
   "new passkeys that are lost": async () => (await newPasskeys()).lostMakings,
   "what somebody agrees to who registers": async () => (await registering()).agreeing,
+  "what somebody agrees to who registers otherwise": async () => (await consents()).elsewhereAgreeing,
+  "what somebody agrees to who is invited": async () => (await consents()).invitedAgreeing,
+  "what somebody agrees to who comes back": async () => (await consents()).returningAgreed,
   "somebody who registers by a page": async () => (await registering()).registering,
   "somebody who is not registered": async () => (await registering()).refusedRegistering,
   "registrations that are lost": async () => (await registering()).lostRegistering,
