@@ -332,7 +332,7 @@ async function keeps({ db }: Side, since: string) {
 }
 
 // The row count of every table: a job that wrote anywhere else would show.
-async function counts(db: PgQueryable) {
+async function rowCounts(db: PgQueryable) {
   const tables = await all(
     db,
     "SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind='r' ORDER BY 1",
@@ -609,7 +609,7 @@ it.skipIf(!config)(
           for (const row of mine[table]!) expect(row, `${tag}: ${table}`).toMatchObject({ in_order: true });
         for (const event of mine.events!) expect(event, tag).toMatchObject({ minted: true, one_time: true });
         for (const head of mine.heads!) expect(head, tag).toMatchObject({ moved_with_event: true });
-        expect(await counts(native), tag).toEqual(await counts(inc));
+        expect(await rowCounts(native), tag).toEqual(await rowCounts(inc));
         expect(await schedules(control), tag).toEqual(await schedules(otherControl));
       };
 
