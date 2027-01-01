@@ -192,12 +192,6 @@ function sortedSkuIds(skuIds: Iterable<string>): string[] {
 }
 
 /**
- * How much earlier a SKU in stock is due than it would be otherwise. It is longer than any SKU waits,
- * so the claims, which take the earliest due SKU, read every SKU in stock before a sold-out one.
- */
-const stockLead = "interval '100 years'";
-
-/**
  * Opens matching work for SKUs that are new or whose row evidence changed. An unchanged SKU keeps
  * its link, answers and attempt history, so each SKU is enriched once per distinct evidence.
  * A changed SKU drops the seller's earlier answers (they answered a different listing) and every
@@ -206,9 +200,11 @@ const stockLead = "interval '100 years'";
  * never land, even if the evidence later changes back. Creation and reopening hold the SKUs'
  * fences, so they wait for a stock commit that has gated on the same SKUs, and it for them.
  *
- * SKUs in stock are due first (`stockLead`). One that waits unread from an earlier export moves
- * ahead once, with its evidence, revision and claim as they were. One whose retry or lease has not
- * run out is left alone, as is one that was answered or ignored.
+ * A SKU in stock is due 100 years earlier than it would be otherwise. That is longer than any SKU
+ * waits, so the claims, which take the earliest due SKU, read every SKU in stock before a sold-out
+ * one. One that waits unread from an earlier export moves ahead once, with its evidence, revision and
+ * claim as they were. One whose retry or lease has not run out is left alone, as is one that was
+ * answered or ignored.
  */
 export async function openChannelSkuLinks(
   pool: PgTransactionalPool,
@@ -250,7 +246,7 @@ export async function openChannelSkuLinks(
       `INSERT INTO inventory_channel_sku_links AS link
          (account_id, provider_key, sku_id, connection_id, evidence_digest, listing, state, next_attempt_at, updated_at)
        SELECT $1, 'tcgplayer', entry.sku_id, $2, entry.evidence_digest, entry.listing, 'matching',
-         $4::timestamptz - CASE WHEN entry.in_stock THEN ${stockLead} ELSE interval '0' END, $4
+         $4::timestamptz - CASE WHEN entry.in_stock THEN interval '100 years' ELSE interval '0' END, $4
        FROM jsonb_to_recordset($3::jsonb) AS entry(sku_id text, evidence_digest text, listing jsonb, in_stock boolean)
        ON CONFLICT (account_id, provider_key, sku_id) DO UPDATE SET
          connection_id = EXCLUDED.connection_id,
@@ -281,10 +277,10 @@ export async function openChannelSkuLinks(
     const inStock = skus.filter((sku) => sku.inStock).map((sku) => sku.skuId);
     if (inStock.length > 0)
       await db.query(
-        `UPDATE inventory_channel_sku_links SET next_attempt_at = next_attempt_at - ${stockLead}
+        `UPDATE inventory_channel_sku_links SET next_attempt_at = next_attempt_at - interval '100 years'
          WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
            AND state = 'matching' AND facts IS NULL AND NOT ignored
-           AND next_attempt_at <= $3 AND next_attempt_at > $3::timestamptz - ${stockLead}`,
+           AND next_attempt_at <= $3 AND next_attempt_at > $3::timestamptz - interval '100 years'`,
         [input.accountId, inStock, input.now],
       );
     return result.rows.length;
