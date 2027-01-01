@@ -12,7 +12,7 @@ served here.", and one that names no set fails its job where the profile lists t
 Before each job it claims, it sees to the scope sync batches and the requests for the operator's browser
 extension (`scope-sync-batches/api/batch-runner`), as the incumbent does. That crate builds on this one,
 so the worker's host joins the two and hands the lane what it is to do first (`run_imports`). With
-`CATALOG_INTEGRATION_WORKER_MODE=disabled` that is all a pass does.
+`CATALOG_INTEGRATION_WORKER_MODE=disabled` a pass sees to the batches alone: requests and jobs wait.
 
 The worker's host has the lane, off by default. It takes the incumbent's lease,
 `job:job:catalog.source-observation-integration-jobs.lane-1`, so the two never work at once. The worker

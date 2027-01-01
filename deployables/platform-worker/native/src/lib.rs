@@ -36,10 +36,13 @@ pub mod durable_jobs;
 #[path = "projections/dispatchers.rs"]
 pub mod dispatchers;
 
-/// Inventory's import lane, with Marketplace's side of it.
+/// Catalog's import lane, with the batches and requests it sees to before each job.
 #[cfg(feature = "discovery-projections")]
 #[path = "projections/catalog_imports.rs"]
 pub mod catalog_imports;
+
+/// Inventory's import lane, with Marketplace's side of it.
+#[cfg(feature = "discovery-projections")]
 #[path = "projections/import_batches.rs"]
 pub mod import_batches;
 
