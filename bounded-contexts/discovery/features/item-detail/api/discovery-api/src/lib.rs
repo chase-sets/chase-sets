@@ -4,6 +4,7 @@
 //! access they need.
 
 mod account;
+pub mod agents;
 mod alerts;
 mod budget;
 mod categories;
@@ -30,7 +31,7 @@ mod similar;
 pub use routes::CONTEXT;
 
 /// Whether these settings let this process search as the TypeScript API may. Without them
-/// `GET /items` is that API's.
+/// `GET /items` is that API's, and an agent's search of the catalog.
 pub fn can_search(setting: impl Fn(&str) -> Option<String>) -> bool {
     meaning::told(setting).is_some()
 }

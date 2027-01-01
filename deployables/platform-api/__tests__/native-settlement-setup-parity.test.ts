@@ -12,7 +12,6 @@ describeParity("the native host sets payout accounts up", async () => (await set
   "an account that was made before": async () => (await found()).found,
   "a new seller": async () => (await found()).young,
   "where an account is changed": async () => (await races()).managed,
-  "while a proof is under way": async () => (await races()).proofs,
   "what is cut short": async () => (await races()).interruptions,
   "somebody else is first": async () => (await races()).overtaken,
   "many at once": async () => (await races()).races,

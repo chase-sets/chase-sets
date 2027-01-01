@@ -37,17 +37,17 @@ use http::{Method, StatusCode};
 use serde_json::json;
 use std::sync::Arc;
 
-const CART: &str = "/api/marketplace/account/cart";
+pub(crate) const CART: &str = "/api/marketplace/account/cart";
 const CART_READINESS: &str = "/api/marketplace/account/cart/readiness";
 /// The cart, with what it costs delivered.
 const QUOTE: &str = "/api/marketplace/account/cart/delivered-quote";
 const GUEST_CART: &str = "/api/marketplace/guest/cart";
 const GUEST_CART_READINESS: &str = "/api/marketplace/guest/cart/readiness";
 const CART_BULK: &str = "/api/marketplace/account/cart/bulk";
-const CART_COMMANDS: &str = "/api/marketplace/account/cart/commands";
+pub(crate) const CART_COMMANDS: &str = "/api/marketplace/account/cart/commands";
 const CART_QUANTITY: &str = "/api/marketplace/account/cart/{lineId}/quantity";
 const CART_FULFILLMENT: &str = "/api/marketplace/account/cart/{lineId}/fulfillment";
-const CART_REMOVE: &str = "/api/marketplace/account/cart/{lineId}/remove";
+pub(crate) const CART_REMOVE: &str = "/api/marketplace/account/cart/{lineId}/remove";
 const GUEST_CART_BULK: &str = "/api/marketplace/guest/cart/bulk";
 const GUEST_CART_COMMANDS: &str = "/api/marketplace/guest/cart/commands";
 const GUEST_CART_QUANTITY: &str = "/api/marketplace/guest/cart/{lineId}/quantity";

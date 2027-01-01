@@ -23,7 +23,6 @@ const EXPIRES: &str = "2024-02-29T00:10:00.123Z";
 const PERIOD_START: &str = "2024-02-01T00:00:00.000009Z";
 const PERIOD_END: &str = "2024-03-01T00:00:00Z";
 const RUN: &str = "bound-period";
-const CAPTURE: &str = "00000000-0000-4000-8000-000000000005";
 const REFUSAL: CountLedgerWriteError<&str> =
     CountLedgerWriteError::Operation(CountLedgerOperationError::Refused);
 
@@ -538,7 +537,6 @@ struct Admission {
     usage_summary: Option<(&'static str, &'static str)>,
     /// Retained usage rows at positions 1.., with their recording times.
     usage_history: Vec<(Box<RawValue>, &'static str)>,
-    period_run: &'static str,
     recent: Vec<AllocationRow>,
     latest: VecDeque<Option<CountClaimLatestDebit>>,
     spend: CountClaimSpend,
@@ -554,7 +552,6 @@ impl Default for Admission {
         Self {
             usage_summary: Some((EMPTY_AUTHORITY, "0")),
             usage_history: vec![(usage(2), AT)],
-            period_run: RUN,
             recent: vec![],
             latest: Default::default(),
             spend: CountClaimSpend {
@@ -677,11 +674,7 @@ fn usage_writer_appends_every_read_then_folds_the_summary_under_lock() {
             dberror: matches!(case, "insert" | "write" | "commit").then_some(case),
             ..Tx::new(&slot, &trace)
         };
-        let result = run(retain_count_capture_usage_observation(
-            tx,
-            &slot,
-            &observation,
-        ));
+        let result = run(retain_usage_observation(tx, &slot, &observation));
         let trace = trace.borrow();
         let written = [
             "lock",
@@ -771,101 +764,6 @@ fn usage_writer_appends_every_read_then_folds_the_summary_under_lock() {
             "{case}"
         );
         assert_eq!(through, position, "{case}");
-    }
-}
-
-#[test]
-fn bootstrap_period_requires_the_producer_match_and_excludes_only_the_owned_capture_run() {
-    let slot = slot();
-    let exact = to_raw_value(&json!({
-        "startsAt": PERIOD_START, "endsAt": PERIOD_END, "overageCreditsConsumed": 0
-    }))
-    .unwrap();
-    let other = to_raw_value(&json!({
-        "startsAt": PERIOD_START, "endsAt": "2024-03-02T00:00:00Z", "overageCreditsConsumed": 0
-    }))
-    .unwrap();
-    for case in [
-        "match",
-        "one-too-many",
-        "wrong-period",
-        "wrong-balance",
-        "wrong-time",
-        "outage",
-        "commit",
-    ] {
-        let trace = RefCell::default();
-        let mut observation = count_observation(if case == "wrong-period" {
-            &other
-        } else {
-            &exact
-        });
-        if case == "outage" {
-            observation.attempt = CountUsageObservationAttempt::Unavailable;
-        } else if case == "wrong-balance" {
-            observation.remaining_credits = Some(3);
-        } else if case == "wrong-time" {
-            observation.observed_at = Some("2024-02-28T23:55:00.124Z");
-        }
-        let tx = Tx {
-            admission: Some(Admission {
-                period_run: CAPTURE,
-                period_credits: 49_981,
-                uncertain: 1,
-                ..Admission::default()
-            }),
-            dberror: (case == "commit").then_some("commit"),
-            ..Tx::new(&slot, &trace)
-        };
-        let result = run(check_count_capture_bootstrap_period(
-            tx,
-            &slot,
-            CountCaptureBootstrapPeriod {
-                capture_run_id: CAPTURE,
-                gate: gate(&reserve()),
-                observation: &observation,
-                preflight_sent: case == "one-too-many",
-            },
-        ));
-        let trace = trace.borrow();
-        assert_eq!(
-            trace.calls,
-            [
-                "lock",
-                "usage",
-                "usage-history",
-                "totals",
-                "recent",
-                "period-credits",
-                "commit"
-            ]
-        );
-        assert!(trace.row.is_none());
-        if case == "commit" {
-            assert_eq!(result, Err(CountLedgerWriteError::Commit("commit")));
-        } else {
-            let decision = result.unwrap();
-            assert_eq!(decision.admitted, case == "match", "{case}");
-            let row = serde_json::to_value(decision).unwrap();
-            assert_eq!(row["runId"], RUN, "{case}");
-            assert_eq!(
-                row["plannedCredits"],
-                if case == "one-too-many" { 11 } else { 10 },
-                "{case}"
-            );
-            if matches!(case, "match" | "one-too-many") {
-                assert_eq!(row["unreflectedCredits"], 49_982, "{case}");
-            } else {
-                for redacted in [
-                    "observedAt",
-                    "period",
-                    "consumedCredits",
-                    "unreflectedCredits",
-                ] {
-                    assert!(row[redacted].is_null(), "{case} retained {redacted}");
-                }
-            }
-        }
     }
 }
 
@@ -1056,7 +954,7 @@ impl CountLedgerAdmissionTransaction<&'static str> for Tx<'_> {
         assert_eq!(
             key.bindings(),
             (
-                admission.period_run,
+                RUN,
                 Some(AT_MS - 1_800_000),
                 self.slot.binding(),
                 Some(PERIOD_START)

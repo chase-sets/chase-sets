@@ -2527,6 +2527,53 @@ describe("refund reservations survive a processor that fails or does not answer 
     },
   );
 
+  it("refunds a cancelled order in full while the bank only asks about it, and only once when a dispute follows", async () => {
+    const orderId = "ord_synthetic_inquiry_full";
+    await recordOrder(orderId, "10.00");
+    await reportDispute(orderId, "created", { providerStatus: "warning_needs_response" });
+    const { services, settle } = mount();
+    await recordCancellation(orderId);
+    await settle();
+    expect(sends).toEqual(refundedOnce(refundIdForCancelledOrder(orderId)));
+
+    await reportDispute(orderId, "updated", { reportedAt: "2026-10-06T12:00:00.000Z" });
+    await scan(services);
+    await settle();
+    await reportDispute(orderId, "won", { reportedAt: "2026-10-07T12:00:00.000Z" });
+    await scan(services);
+    await settle();
+    expect(sends).toEqual(refundedOnce(refundIdForCancelledOrder(orderId)));
+    expect(await errors(cancellationKey)).toEqual(noneHeld);
+  });
+
+  it("waits with one of two orders while the bank asks about their payment, and refunds it once that is closed", async () => {
+    const [cancelled, kept] = ["ord_synthetic_inquiry_part", "ord_synthetic_inquiry_kept"];
+    const amounts = { [cancelled]: "10.00", [kept]: "15.00" };
+    const orderRefundCaps = Object.entries(amounts).map(([orderId, amount]) => ({ orderId, amount }));
+    const shared = { orderIds: [cancelled, kept], orderRefundCaps };
+    for (const [orderId, total] of Object.entries(amounts))
+      await append("ordering", orderStream(orderId), [
+        { eventType: "ordering.order.created", payload: orderCreated(orderId, total) },
+      ]);
+    await append("payments", `payments.payment-${paymentIdFor(cancelled)}`, [
+      { eventType: "payments.payment-created", payload: { ...paymentCreated(cancelled, "25.00"), ...shared } },
+      { eventType: "payments.payment-captured", payload: { ...paymentCaptured(cancelled, "25.00"), ...shared } },
+    ]);
+    await reportDispute(cancelled, "created", { amount: "25.00", providerStatus: "warning_needs_response" });
+    const { services, settle } = mount();
+    await recordCancellation(cancelled);
+    await settle();
+    expect(sends).toEqual([]);
+
+    await reportDispute(cancelled, "won", { amount: "25.00", providerStatus: "warning_closed" });
+    await scan(services);
+    await scan(services);
+    await settle();
+    expect(sends.map(({ refundId, amount }) => [refundId, amount])).toEqual([
+      [refundIdForCancelledOrder(cancelled), "10.00"],
+    ]);
+  });
+
   it("waits for a dispute that the payment page does not show yet, and for a page that is empty", async () => {
     const [behind, empty] = ["ord_synthetic_dispute_behind", "ord_synthetic_dispute_empty"];
     await recordOrder(behind, "10.00");

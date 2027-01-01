@@ -47,7 +47,7 @@ const DECIDING_MS: i64 = 10 * MINUTE_MS;
 /// How long ago an operator may have signed in who lets an agent operate the platform.
 const RECENT_MINUTES: f64 = 10.0;
 /// `OPERATOR_GRANT_TTL_MS`
-const OPERATING_MS: i64 = 7 * 24 * 60 * MINUTE_MS;
+pub const OPERATING_MS: i64 = 7 * 24 * 60 * MINUTE_MS;
 /// `AGENT_OAUTH_OPERATOR_SCOPES`, which a client need not have registered.
 pub const OPERATING: [&str; 2] = ["operations:read", "operations:write"];
 
@@ -100,7 +100,7 @@ pub fn is_challenge(text: &str) -> bool {
     (43..=128).contains(&text.len()) && text.bytes().all(is_plain)
 }
 
-fn operates(scopes: &[impl AsRef<str>]) -> bool {
+pub fn operates(scopes: &[impl AsRef<str>]) -> bool {
     scopes.iter().any(|it| OPERATING.contains(&it.as_ref()))
 }
 

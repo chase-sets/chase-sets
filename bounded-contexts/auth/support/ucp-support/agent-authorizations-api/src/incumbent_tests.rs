@@ -2,8 +2,8 @@
 //! see that nothing here depends on it, and then take the hash the failure names.
 
 use crate::{
-    CONTEXT, activity, clients, consents, grants, leading_number, limits, revocation, tokens,
-    webhooks,
+    CONTEXT, activity, clients, codes, consents, ending, grants, leading_number, limits,
+    revocation, tokens, webhooks,
 };
 use chase_sets_auth_request_actor::oauth;
 use serde_json::{Map, Value, json};
@@ -18,6 +18,9 @@ const GRANTS: &str =
     include_str!("../../../../../identity/support/ucp-support/linked-platform-authorizations.ts");
 const REVOCATION: &str =
     include_str!("../../../../../identity/features/agent-grants/api/revocation.ts");
+const RELEASE: &str =
+    include_str!("../../../../../identity/features/agent-grants/api/revocation-release.ts");
+const STEPS: &str = include_str!("../../../../features/agent-grants/api/revocation.ts");
 const GUARDRAILS: &str =
     include_str!("../../../../../../infrastructure/platform-runtime/agent-guardrails.ts");
 const AUDIT: &str =
@@ -46,11 +49,39 @@ const SCHEMA: &str =
     include_str!("../../../../../../infrastructure/platform-runtime/config-schema.ts");
 const APP: &str = include_str!("../../../../../../deployables/platform-api/src/app.ts");
 
-/// What ends an agent's access, which the TypeScript API still answers.
-const LEFT: [&str; 2] = ["post /revoke", "post /authorizations/{id}/revoke"];
-
 type Pin = (&'static str, &'static str, &'static str, u64);
-const PINS: [Pin; 85] = [
+const PINS: [Pin; 103] = [
+    (
+        OAUTH,
+        "async function consumeAuthorizationCode(",
+        "\n}\n",
+        0xdde3_3dc4_1fa6_a9c4,
+    ),
+    (
+        OAUTH,
+        "function scopesContainOperatorScope(",
+        "\n}\n",
+        0x70eb_b12a_42d8_ade7,
+    ),
+    (OAUTH, "function pkceS256(", "\n}\n", 0xd680_7835_55ac_4d21),
+    (
+        STORE,
+        "export async function readSignInClock(",
+        "\n}\n",
+        0x2ebe_06da_aad4_7113,
+    ),
+    (
+        STORE,
+        "export function evidenceOf(",
+        "\n}\n",
+        0x1425_7e91_2e1c_a867,
+    ),
+    (
+        GRANTS,
+        "    grant: (params) =>",
+        "\n      }),\n",
+        0x3b25_2b52_7a47_3f0b,
+    ),
     (
         OAUTH,
         "function isInteractiveSessionActor(",
@@ -561,6 +592,78 @@ const PINS: [Pin; 85] = [
         "\n}\n",
         0xe77e_2cd0_ce0f_2883,
     ),
+    (
+        OAUTH,
+        "  app.post(\"/revoke\", async",
+        "\n  });\n",
+        0x7713_2665_0815_c3a8,
+    ),
+    (
+        OAUTH,
+        "  app.post(\"/authorizations/:id/revoke\", async",
+        "\n  });\n",
+        0xf54a_c9fe_f004_bb0c,
+    ),
+    (
+        OAUTH,
+        "function legacyRevocationAttempt(",
+        "function sessionRevocationBinding(",
+        0x3f18_8779_d445_7ccd,
+    ),
+    (
+        OAUTH,
+        "async function revokeActivatedGrant(",
+        "\n}\n",
+        0x4c71_c489_c3e0_e2e5,
+    ),
+    (
+        OAUTH,
+        "function createAgentGrantRevocationContext(",
+        "\n}\n",
+        0x8bbb_423b_ac96_12a7,
+    ),
+    (
+        REVOCATION,
+        "    admit: (binding, context) =>",
+        "    read: (binding) =>",
+        0x484c_1508_6b8b_182f,
+    ),
+    (
+        REVOCATION,
+        "export function adoptedRevocationReason(",
+        "\n}\n",
+        0xf35d_3694_e2b6_0f97,
+    ),
+    (
+        REVOCATION,
+        "function adoptionContext(",
+        "\n}\n",
+        0x0d6a_d5d7_3769_4452,
+    ),
+    (
+        RELEASE,
+        "    requireActivated: async",
+        "    activationProof:",
+        0x2316_103e_fb32_c59f,
+    ),
+    (
+        RELEASE,
+        "    withMode: async",
+        "    activate:",
+        0x70b6_154d_6adc_f044,
+    ),
+    (
+        STEPS,
+        "export async function resumeAgentGrantRevocation(",
+        "\n}\n",
+        0x0266_9e41_e972_25f7,
+    ),
+    (
+        GRANTS,
+        "    resolveRevocationToken: async",
+        "\n    },\n",
+        0xf876_b341_29a5_7b2a,
+    ),
 ];
 
 /// From the one place where a source says `from` to where it next says `to`.
@@ -591,7 +694,7 @@ fn the_typescript_is_the_one_this_follows() {
 }
 
 #[test]
-fn each_route_is_here_or_left() {
+fn each_route_is_here() {
     let oauth = OAUTH.replace('\r', "");
     let theirs: Vec<String> = oauth
         .split("\n  app.")
@@ -616,7 +719,7 @@ fn each_route_is_here_or_left() {
         let path = rule.path.strip_prefix("/ucp/oauth").unwrap();
         format!("{} {path}", rule.method.as_str().to_lowercase())
     });
-    let mut known: Vec<String> = ours.chain(LEFT.map(str::to_owned)).collect();
+    let mut known: Vec<String> = ours.collect();
     let mut theirs = theirs;
     known.sort();
     theirs.sort();
@@ -634,11 +737,14 @@ fn the_statements_are_the_same() {
         (webhooks::CLIENT, OAUTH),
         (crate::HOLD, REVOCATION),
         (revocation::LOCK, REVOCATION),
+        (ending::ADD_WORK, REVOCATION),
+        (ending::ATTEMPTS, REVOCATION),
         (clients::REGISTERED, OAUTH),
         (consents::HELD, OAUTH),
         (consents::USE, OAUTH),
         (consents::MEMBERSHIPS, OAUTH),
         (consents::KEEP_CODE, OAUTH),
+        (codes::USE, OAUTH),
         (oauth::ENDED, STORE),
         (tokens::FOUND, GRANTS),
         (limits::DELETE_ENDED, COUNTS),

@@ -14,7 +14,7 @@ use crate::{
     templates::{self, Template},
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Asked, Body, Call, Caller, Context, Failed, Mount, Params,
+    Access, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Mount, Params,
     Projection, Refusals, Relayed, Rule, Subscription, Waits,
 };
 use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
@@ -79,15 +79,6 @@ const fn relayed(path: &'static str) -> Relayed {
         method: Method::GET,
         path,
         asked: None,
-    }
-}
-
-/// A request that belongs to a recorded count.
-const fn counting(method: Method, path: &'static str) -> Relayed {
-    Relayed {
-        method,
-        path,
-        asked: Some(Asked::Header(batches::MARKER)),
     }
 }
 
@@ -355,10 +346,6 @@ pub static CONTEXT: Context = Context {
         relayed: &[
             relayed(observations::OPTIONS),
             relayed(observations::SURFACE),
-            counting(Method::GET, batches::ONE),
-            counting(Method::POST, batches::CANCEL),
-            counting(Method::POST, batches::RESUME),
-            counting(Method::POST, batches::RETRY),
         ],
         projections: PROJECTIONS,
     },

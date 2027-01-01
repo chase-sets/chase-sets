@@ -39,6 +39,8 @@ impl World {
         ];
         let guard = Guard {
             admission: self.turns.admission(&self.stop),
+            long: self.turns.admission(&self.stop),
+            deliveries: self.turns.admission(&self.stop),
             reach: Reach::new(databases),
             told: Told::default(),
         };
@@ -53,7 +55,6 @@ fn guarded<'g, 'a>(guard: &'g Guard<'a, Turns, Fake>) -> Guarded<'g, 'a, Turns, 
         group: Some("cart"),
         asker: "cart".into(),
         uses: vec!["catalog", "ordering"],
-        apart: false,
     }
 }
 
@@ -94,15 +95,13 @@ async fn another_workers_turn_is_no_failure_and_an_unread_admission_is_one() {
     assert_eq!(cart.pass(never()).await, Ok(None));
     world.turns.unread.set(true);
     assert_eq!(cart.pass(never()).await, Err(Error::Session));
-    // What runs apart is admitted by the worker.
-    let apart = Guarded {
-        apart: true,
-        ..guarded(&guard)
-    };
-    assert_eq!(
-        apart.pass(async { Ok(Some(Pass(0))) }).await,
-        Ok(Some(Pass(0)))
-    );
+    // A job the worker asks for has been admitted by it.
+    let ran = async { Ok(Some(Pass(0))) };
+    assert_eq!(cart.job(Admits::Worker, ran).await, Ok(Some(Pass(0))));
+    // One the host's own schedule asks for needs its admission like the others.
+    for admits in [Admits::Long, Admits::Deliveries] {
+        assert_eq!(cart.job(admits, never()).await, Err(Error::Session));
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -154,7 +153,6 @@ async fn a_pass_past_its_limit_stays_uncertain() {
         group: None,
         asker: String::new(),
         uses: Vec::new(),
-        apart: false,
     };
     let late = none.pass::<Pass>(std::future::pending()).await;
     assert_eq!(late, Err(Error::Drain));

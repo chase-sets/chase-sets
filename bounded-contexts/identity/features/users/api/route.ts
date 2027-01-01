@@ -5,6 +5,7 @@ import { submitAccountManagement } from "../../account-management/api/route-supp
 import type { AccountManagementServices } from "../../account-management/api/runtime";
 import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import type { IdentityApiEnv } from "../../../api";
+import { parseContactMethodId } from "./contact-method-id";
 import { contactMethodInUseMessage, isHeldByAnotherUser } from "./contact-method-holder";
 import type { UserServices } from "./runtime";
 import { UserProfileFieldError } from "../domain/errors";
@@ -142,7 +143,7 @@ export function userRoutes(services: UserServices, accountManagement?: AccountMa
 
   app.post("/:id/contact-methods/:contactMethodId/verify", async (c) => {
     const userId = parseTypedIdBoundary(c.req.param("id"), "usr", "userId");
-    const contactMethodId = parseTypedIdBoundary(c.req.param("contactMethodId"), "ctm", "contactMethodId");
+    const contactMethodId = parseContactMethodId(c.req.param("contactMethodId"), userId);
     if (!isPlatformAdmin(c.var.actor)) {
       return c.json(forbidden(), 403);
     }

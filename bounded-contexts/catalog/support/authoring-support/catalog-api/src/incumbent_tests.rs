@@ -1550,12 +1550,6 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             BATCH_ROUTES,
-            "  app.use(\"*\", async (c, next) => {",
-            "  // Every capture outcome",
-            0x4b1f_ed41_bfbe_6cf8,
-        ),
-        (
-            BATCH_ROUTES,
             "  app.get(\"/:batchId\", async (c) => {",
             "\n  return app;\n",
             0x8110_c83d_6f09_3c53,
@@ -2777,15 +2771,7 @@ const LEFT: [(&str, &str); 4] = [
 ];
 
 /// What is left of the batches of sets: whatever plans one or counts what it would cost.
-const BATCHES_LEFT: [(&str, &str); 14] = [
-    ("POST", "/count-capture/baseline"),
-    ("POST", "/count-capture/initial-notice"),
-    ("POST", "/count-capture/usage"),
-    ("POST", "/count-capture/quote-readback"),
-    ("POST", "/count-capture/final-notice"),
-    ("POST", "/count-capture/freeze"),
-    ("POST", "/count-capture/complete"),
-    ("POST", "/count-capture/pre-confirm"),
+const BATCHES_LEFT: [(&str, &str); 6] = [
     ("POST", "/counts/quote"),
     ("POST", "/counts/acquire"),
     ("GET", "/counts/quote/{quoteId}"),
