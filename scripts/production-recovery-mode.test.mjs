@@ -607,6 +607,30 @@ describe("production-recovery-mode and the tables events can rebuild", () => {
     }
   });
 
+  it("requires a fork for code in any file that deletes or rewrites events, and none for moving a stream's head", () => {
+    const store = "infrastructure/event-core-postgres/event-store.ts";
+    const reset = "bounded-contexts/catalog/features/source-observations/api/promotion/reset.ts";
+    for (const [filePath, line, table] of [
+      [store, "await db.query(`DELETE FROM event_store_events WHERE stream_id = $1`, [id]);", "event_store_events"],
+      [store, 'const FIX: &str = "update only public.event_store_events set payload = $2";', "event_store_events"],
+      [
+        reset,
+        'await deleteRows(client, "DELETE FROM event_store_streams WHERE stream_id LIKE $1");',
+        "event_store_streams",
+      ],
+    ]) {
+      expect(classify({ [filePath]: [line] }, { tree }).record).toMatchObject(fork([table]));
+    }
+    expect(
+      classify({
+        [store]: [
+          "UPDATE event_store_streams SET current_version = $2 WHERE stream_id = $1",
+          "INSERT INTO event_store_events (stream_id) VALUES ($1)",
+          "DELETE FROM event_store_events_outbox WHERE id = $1",
+        ],
+      }).record,
+    ).toMatchObject({ mode: "pitr", matchedRules: [] });
+  });
   it("requires a fork for a destructive change to every table of this repository that events cannot rebuild", () => {
     const files = execFileSync("git", ["ls-files", "-z", "--", "bounded-contexts", "infrastructure"], {
       cwd: repoRoot,

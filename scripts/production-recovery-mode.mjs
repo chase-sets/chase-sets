@@ -55,6 +55,10 @@ const ROW_REWRITES = [
   /\bUPDATE\s+(?:ONLY\s+)?(?!(?:SET|ON|OF|OR|SKIP|NOWAIT)\b)(?<table>[\w."$][^\s;]*)/,
   /\bupdate\s+(?:only\s+)?(?<table>[\w."$]+)\s+set\b/i,
 ];
+// Events are what everything else is rebuilt from, and ordinary code only appends them. Deleting or rewriting them,
+// or deleting a stream's head, counts in any file.
+const EVENT_ROW_REWRITE =
+  /\b(?:DELETE\s+FROM|UPDATE)\s+(?:ONLY\s+)?(?:public\.)?"?(?<events>event_store_events)\b|\bDELETE\s+FROM\s+(?:ONLY\s+)?(?:public\.)?"?(?<streams>event_store_streams)\b/i;
 const DEPLOYED_ROOTS = ["bounded-contexts", "contracts", "deployables", "infrastructure"];
 const STATEMENT_FILES = DEPLOYED_ROOTS.flatMap((root) =>
   ["js", "mjs", "rs", "sql", "ts"].map((extension) => `:(glob)${root}/**/*.${extension}`),
@@ -87,6 +91,11 @@ function changedTables(statement, { schemaWork, alteredTableBefore }) {
     found = true;
     const altered = ALTERED_TABLE.exec(statement)?.groups.table;
     tables.push(altered === undefined ? alteredTableBefore() : tableName(altered));
+  }
+  const events = EVENT_ROW_REWRITE.exec(statement)?.groups;
+  if (events) {
+    found = true;
+    tables.push((events.events ?? events.streams).toLowerCase());
   }
   if (schemaWork) {
     for (const rewrite of ROW_REWRITES) {
