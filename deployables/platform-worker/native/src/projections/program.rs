@@ -195,6 +195,7 @@ impl Program {
         let turns = match self.settings.turns {
             Turns::One => "one",
             Turns::Small => "small",
+            Turns::Any => "any",
         };
         let names = scheduler.names();
         let lines = known::schedule(&names, whole(pace.poll), turns);

@@ -2529,7 +2529,7 @@ export async function startDiscoveryCategoryNative(
      * being asked for each pass. It then admits its own passes, under this worker's owner id.
      */
     schedule?: HostSchedule &
-      Readonly<{ pollIntervalMs: number; turns: "one" | "small"; wakes?: ScheduleOptions["wakes"] }>;
+      Readonly<{ pollIntervalMs: number; turns: "one" | "small" | "any"; wakes?: ScheduleOptions["wakes"] }>;
     /** Called once the host has taken the schedule; what it returns is told how long a group has waited. */
     trackWait?: () => (waitedMs: number) => void;
     /** Takes how long an event took to its group's turn on that schedule. */

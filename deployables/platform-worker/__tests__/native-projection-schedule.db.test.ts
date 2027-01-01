@@ -88,7 +88,7 @@ function configuration() {
     !binary ||
     !isAbsolute(binary) ||
     !["16", "18"].includes(major) ||
-    !["one", "small"].includes(turns) ||
+    !["one", "small", "any"].includes(turns) ||
     !["off", "on"].includes(program) ||
     (program === "on" && addresses.some((address) => !address.internal)) ||
     // The spec finds each worker's host, and what became of it, under /proc.
@@ -817,9 +817,27 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     note("applied beside a pass of some five seconds after ms " + Math.round(performance.now() - began));
     // Each pass has a lease number of its own, and this one ends with a page.
     const during = (await lease("waitlist"))?.fencing_token === held.fencing_token;
-    expect(during).toBe(turns === "small");
+    expect(during).toBe(turns !== "one");
     await level("waitlist", last);
     await pace("waitlist", 0);
+    for (const group of groupNames) await proven(group);
+  });
+
+  step("a group with more than a page to apply waits for a long pass unless any may pass beside it", async () => {
+    await level("user-preferences", await append("user-preferences"));
+    const { last, held } = await midPass("waitlist");
+    const before = await checkpoint("user-preferences");
+    const position = await append("user-preferences", 240);
+    const began = performance.now();
+    await until("a page of the second group", 60_000, async () => {
+      return (await checkpoint("user-preferences")).position >= before.position + 100;
+    });
+    note("a page applied beside a pass of some five seconds after ms " + Math.round(performance.now() - began));
+    const during = (await lease("waitlist"))?.fencing_token === held.fencing_token;
+    expect(during).toBe(turns === "any");
+    await pace("waitlist", 0);
+    await level("waitlist", last);
+    await level("user-preferences", position);
     for (const group of groupNames) await proven(group);
   });
 
@@ -1763,12 +1781,17 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       await jobsDone(mixed, 30_000);
       expect((await worker.lines("native-job-schedule.started")).length).toBe(schedule === "native" ? 1 : 0);
       expect(await worker.lines("platform-worker.runner.failed")).toEqual([]);
+      const failed = (await worker.lines()).filter((line) =>
+        String(line.message).startsWith("Native scheduled job item failed"),
+      );
+      expect(failed).toEqual([]);
       expect(await worker.signal("SIGTERM")).toBe(0);
       expect(await jobLeases()).toEqual([]);
       left.push({
         said,
         times: times.map((row) => [row.name, row.interval, row.next]),
-        told: told.map((row) => [row.runner_name, row.runner_kind, row.state, row.last_processed, row.last_error]),
+        // Without state and count: a later pass that finds nothing changes both, and when it comes differs.
+        told: told.map((row) => [row.runner_name, row.runner_kind, row.last_error]),
       });
     }
     expect(left[1]).toEqual(left[0]);

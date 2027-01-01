@@ -7,7 +7,6 @@ import { bootstrapPlatformAdminIdentity } from "@chase-sets/identity/server";
 import { bootstrapPlatformAdminPassword } from "@chase-sets/auth/server";
 import { closePlatformApiPools, createSeedCommandPools } from "../src/database-pools";
 import { recordWorkerStartRows } from "../src/worker-start-rows";
-import { runAdminQaActorFixtures } from "../src/admin-qa-actor-fixtures";
 import { bootstrap, syncBootstrapProjectionGroups } from "../src/bootstrap";
 import { loadBootstrapConfig, type PlatformApiConfig } from "../src/config";
 import { apiContextRegistry } from "../src/context-registry";
@@ -42,8 +41,6 @@ vi.mock("@chase-sets/bounded-context-runtime", async (original) => ({
   ),
 }));
 vi.mock("@chase-sets/identity/server", () => ({
-  ADMIN_QA_ACTOR_FIXTURES: [],
-  provisionAdminQaActorFixtures: vi.fn(async () => []),
   bootstrapPlatformAdminIdentity: vi.fn(async () => ({
     userId: "synthetic-user",
     credentialId: "synthetic-credential",
@@ -277,7 +274,7 @@ describe("inline seed caller inventory (deployable callers)", () => {
   ])("keeps the direct drain in %s test-only, outside production seed composition", (path, importName) => {
     const source = readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
     expect(source).toMatch(/drainContextRuntime|drainLocalProjectionHandlerSets|syncProjectionGroup|runOnce/);
-    for (const caller of ["bootstrap.ts", "representative-commerce-state.ts", "admin-qa-actor-fixtures.ts"]) {
+    for (const caller of ["bootstrap.ts", "representative-commerce-state.ts"]) {
       expect(readFileSync(new URL(`../src/${caller}`, import.meta.url), "utf8")).not.toContain(importName);
     }
   });
@@ -356,27 +353,5 @@ describe("inline seed caller inventory (deployable callers)", () => {
     ];
     expect(order.every((value) => value !== undefined)).toBe(true);
     expect(order).toEqual([...order].sort((left, right) => left! - right!));
-  });
-
-  it("admin-qa-actor-fixtures seeds with the seed budget and the port built from its control pool", async () => {
-    const pools = seedCommandPools();
-    vi.stubEnv("ADMIN_QA_ACTOR_FIXTURES_CONFIRM", "provision admin qa fixtures");
-    vi.stubEnv("ADMIN_QA_ACTOR_FIXTURES_EVIDENCE_OUT", "");
-    const storage = { kind: "filesystem", rootDir: "unused" };
-
-    await runAdminQaActorFixtures({
-      config: {
-        deploymentEnvironment: "staging",
-        runtimeProfile: "public",
-        catalogAssetStorage: storage,
-        listingPhotoStorage: storage,
-      } as unknown as PlatformApiConfig,
-    });
-
-    expect(closePlatformApiPools).toHaveBeenCalledTimes(1);
-    expectSeedWithRealControlPlanePort(pools.control, {
-      schemaBootstrapLockPool: pools.schemaBootstrapLockPool,
-      substepTimeoutMs: 600_000,
-    });
   });
 });

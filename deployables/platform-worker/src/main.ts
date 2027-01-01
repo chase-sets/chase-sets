@@ -1412,6 +1412,7 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
       ? {
           mode: "native",
           turns: config.nativeTurns,
+          turning: nativeSchedule.turning(),
           jobs: nativeJobSchedule !== undefined,
           wakes: config.nativeWake === "native" ? "told" : "stored",
         }

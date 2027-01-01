@@ -21,7 +21,7 @@ use chase_sets_projection_schedule::{
     decide::{Group, Member, Reset},
     places::{Places, Share},
     postgres::Databases,
-    schedule::{Event, Gate, Host, Looks, RunReply, Scheduled, StepReply, schedule},
+    schedule::{Beside, Event, Gate, Host, Looks, RunReply, Scheduled, StepReply, schedule},
     wire::{self, Asked},
 };
 use std::{
@@ -202,7 +202,7 @@ pub struct Scheduler<'a> {
 }
 
 /// The groups by index, as they are scheduled, and how often to look at them.
-type Named = (Vec<usize>, Vec<Scheduled>, Duration);
+type Named = (Vec<usize>, Vec<Scheduled>, Duration, Beside);
 
 type Connection<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 
@@ -412,7 +412,7 @@ impl<'a> Scheduler<'a> {
         stopping: watch::Receiver<bool>,
     ) {
         let named = timeout(NAMING_LIMIT, self.named(&mut read)).await;
-        let (selected, scheduled, poll) = match named {
+        let (selected, scheduled, poll, beside) = match named {
             Ok(Ok(named)) => named,
             Ok(Err(Some(group))) => {
                 tell(write, &format!("refused {group}\n")).await;
@@ -458,7 +458,7 @@ impl<'a> Scheduler<'a> {
                 biased;
                 () = self.tell_refused() => {}
                 () = schedule(
-                    &scheduled, &gates, &self.databases, &turns, poll, &self.looks, stop,
+                    &scheduled, &gates, &self.databases, &turns, poll, beside, &self.looks, stop,
                 ) => {}
             }
             self.told.close();
@@ -511,9 +511,10 @@ impl<'a> Scheduler<'a> {
                 Asked::Start { poll, beside } => {
                     for (i, scheduled) in selected.iter().zip(&mut scheduled) {
                         let share = || self.hosted[*i].share(self.hosted);
-                        scheduled.share = beside.then(share).flatten();
+                        let shares = beside != Beside::None;
+                        scheduled.share = shares.then(share).flatten();
                     }
-                    return Ok((selected, scheduled, poll));
+                    return Ok((selected, scheduled, poll, beside));
                 }
                 Asked::Group {
                     name,

@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { module as identityModule } from "@chase-sets/identity";
 import {
@@ -186,7 +187,7 @@ describe("Capability Administration Authority actual platform-api host port", ()
     });
     await expect(services.accountCapabilities.initializeAdministrationAuthority()).resolves.toBeNull();
   });
-  it.each(["bootstrap.ts", "representative-commerce-state.ts", "admin-qa-actor-fixtures.ts"])(
+  it.each(["bootstrap.ts", "representative-commerce-state.ts"])(
     "%s explicitly denies administration instead of inheriting deployment activation",
     (file) => {
       const source = readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
@@ -195,4 +196,20 @@ describe("Capability Administration Authority actual platform-api host port", ()
       );
     },
   );
+  it("no platform-api source grants or revokes an Account Capability", () => {
+    const callers = listSources(join(import.meta.dirname, "..", "src")).filter((file) =>
+      /\b(grant|revoke)AccountCapability\b|accountCapabilities\.(?!initializeAdministrationAuthority\b)/.test(
+        readFileSync(file, "utf8"),
+      ),
+    );
+    expect(callers).toEqual([]);
+  });
 });
+
+function listSources(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const entryPath = join(directory, entry.name);
+    if (entry.isDirectory()) return listSources(entryPath);
+    return /\.(ts|tsx)$/.test(entry.name) ? [entryPath] : [];
+  });
+}
