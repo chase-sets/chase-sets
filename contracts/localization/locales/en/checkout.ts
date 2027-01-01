@@ -296,7 +296,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.lines": "Lines",
   "checkout.features.sessions.ui.checkoutPage.marketplace.checkout.fee": "Checkout service fee",
   "checkout.features.sessions.ui.checkoutPage.marketplace.checkout.fee.description":
-    "The Marketplace Checkout Fee depends on how you pay. The percentage applies to the full amount charged, including the fee itself, and we round the fee up to the next cent.",
+    "The Marketplace Checkout Fee depends on how you pay. It is worked out on the full amount charged, including the fee itself, and rounded up to the next cent.",
   "checkout.features.sessions.ui.checkoutPage.none": "none",
   "checkout.features.sessions.ui.checkoutPage.not.required": "not required",
   "checkout.features.sessions.ui.checkoutPage.order.totals.created": "Order totals created",

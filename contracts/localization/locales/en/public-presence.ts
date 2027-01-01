@@ -93,7 +93,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.compare.chaseSets.payouts":
     "Sale proceeds stay pending until delivery, risk, support, and aging rules clear, then you can ask for a payout.",
   "publicPresence.compare.chaseSets.processing":
-    "Buyers pay the Marketplace Checkout Fee, not sellers. The percentage applies to the full amount charged, including the fee itself, and we round the fee up to the next cent.",
+    "Buyers pay the Marketplace Checkout Fee, not sellers. It is worked out on the full amount charged, including the fee itself, and rounded up to the next cent.",
   "publicPresence.compare.chaseSets.protection":
     "Order Protection is included on every order. It's never itemized as a separate buyer fee.",
   "publicPresence.compare.chaseSets.sellerFees.fallback":
