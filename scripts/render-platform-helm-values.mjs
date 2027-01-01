@@ -112,9 +112,10 @@ const secretEnvFallbacks = new Set([
 const databasePoolMaxByComponent = {
   "platform-api": "6",
   // Must cover every worker runner group summed by the worker's startup
-  // capacity assertion: 1 projection + 1 operations + 1 job
-  // + 1 inventory-import + 1 dispatch + 1 scheduled + 2 wake = 8.
-  "platform-worker": "8",
+  // capacity assertion: 1 projection + 1 operations + 1 job + 1 inventory-import
+  // + 1 outbound + 1 dispatch + 1 scheduled + 2 wake = 9. One more is spare, so
+  // that the job group can take a second slot.
+  "platform-worker": "10",
   "platform-bootstrap": "4",
 };
 
@@ -126,14 +127,12 @@ export const doksStagingWorkerEnvOverrides = {
   // pass-after-pass and 26 small groups (auth, identity, checkout, ordering,
   // settlement, ...) made zero progress. Groups are independent (own lease +
   // checkpoint), so concurrent runners are safe by design. Runner budget:
-  // 4 projection + 1 operations + 1 job + 1 inventory-import + 1 dispatch +
-  // 1 scheduled + 3 wake = 12. Each projection runner holds ~1 connection
-  // during its transaction, so DATABASE_POOL_MAX rises from 9 to 12 one-for-one
-  // with the +3 projection slots. DOKS staging query traffic uses managed
-  // transaction pools, so this client-side increase does not add cluster
-  // backends; direct relay, waiter, and bootstrap connections remain separately
+  // 4 projection + 1 operations + 1 job + 1 inventory-import + 1 outbound +
+  // 1 dispatch + 1 scheduled + 3 wake = 13, and one spare as in the baseline.
+  // DOKS staging query traffic uses managed transaction pools, so these
+  // client-side connections do not add cluster backends; direct relay, waiter, and bootstrap connections remain separately
   // budgeted (see docs/architecture/push-wake-connection-budget.md).
-  DATABASE_POOL_MAX: "12",
+  DATABASE_POOL_MAX: "14",
   WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS: "4",
   WORKER_WAKE_MAX_CONCURRENT_RUNNERS: "3",
   WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT: "2",

@@ -6,10 +6,7 @@ use crate::changes::{Fields, Stop};
 use chase_sets_api_mounts::{coerce, rows};
 use chase_sets_event_store::{DbError, Param, Pool, Session, Type, column, now};
 use chase_sets_ordering_offer_acceptance_runner::{
-    address::{self, Missing},
-    money::Cents,
-    plan::optional,
-    postgres::USAGE_SQL,
+    address, money::Cents, plan::optional, postgres::USAGE_SQL,
 };
 use chase_sets_projection_runner::{
     package_plan::{Measure, Unplanned},
@@ -148,8 +145,8 @@ pub struct Listing {
     pub options: Value,
     pub graded: Value,
     pub measure: Result<Option<Measure>, Unplanned>,
-    /// Which of [`Supply::places`] it is sent from. An address that is none fails only what needs it.
-    pub place: Result<usize, Missing>,
+    /// Which of [`Supply::places`] it is sent from.
+    pub place: usize,
     pub price: Cents,
     pub locks: Vec<Lock>,
     /// Units its stock and its cap leave, with what this checkout holds of them.
@@ -288,28 +285,30 @@ impl Supply {
                 .listings
                 .iter()
                 .position(|known| known.id == row.listing_id);
-            found.push(match known {
-                Some(known) => known,
-                None => {
-                    let used = read.used(session, &row).await?;
-                    self.add(row, used)?
-                }
-            });
+            if let Some(known) = known {
+                found.push(known);
+                continue;
+            }
+            // `hasShippingOrigin`: what is sent from nowhere is as good as not there, so that another
+            // listing serves the line.
+            let Ok(origin) = address::normalize(&row.ship_from_address) else {
+                continue;
+            };
+            let used = read.used(session, &row).await?;
+            found.push(self.add(row, used, origin)?);
         }
         Ok(found)
     }
 
-    fn add(&mut self, row: Row, used: Used) -> Result<usize, Stop> {
-        let place = address::normalize(&row.ship_from_address).map(|origin| {
-            let place = Place {
-                seller: row.seller_account_id.clone(),
-                origin,
-            };
-            let known = self.places.iter().position(|known| *known == place);
-            known.unwrap_or_else(|| {
-                self.places.push(place);
-                self.places.len() - 1
-            })
+    fn add(&mut self, row: Row, used: Used, origin: Value) -> Result<usize, Stop> {
+        let place = Place {
+            seller: row.seller_account_id.clone(),
+            origin,
+        };
+        let known = self.places.iter().position(|known| *known == place);
+        let place = known.unwrap_or_else(|| {
+            self.places.push(place);
+            self.places.len() - 1
         });
         let measure = Some(&row.product_measure_snapshot);
         let measure = measure.filter(|measure| measure.is_object() || measure.is_array());
@@ -542,13 +541,17 @@ pub mod tests {
 
     use super::*;
 
-    /// A supply of these listings, each a row with what differs from the usual one.
+    /// A supply of these listings, each a row with what differs from the usual one. As in `read`, one that is
+    /// sent from nowhere is not among them.
     pub fn supply(listings: &[Value]) -> Supply {
         let mut supply = Supply::default();
         for (at, differs) in listings.iter().enumerate() {
             let row = row(at, differs);
             let (id, product) = (row.listing_id.clone(), row.product_id.clone());
-            let at = supply.add(row, Used::default()).unwrap();
+            let Ok(origin) = address::normalize(&row.ship_from_address) else {
+                continue;
+            };
+            let at = supply.add(row, Used::default(), origin).unwrap();
             supply.of_listing.insert(id, Ok(Some(at)));
             let listed = supply
                 .of_product
@@ -695,11 +698,11 @@ pub mod tests {
             .iter()
             .map(|listing| listing.place)
             .collect();
-        assert_eq!(places[..3], [Ok(0), Ok(0), Ok(1)]);
-        let says = places[3].unwrap_err().says("Shipping origin");
-        assert_eq!(says, "Shipping origin name is required.");
+        assert_eq!(places, [0, 0, 1]);
         assert_eq!(supply.listing("lst_1"), Ok(Some(1)));
+        // Neither is one that nobody has nor one that is sent from nowhere.
         assert_eq!(supply.listing("lst_9"), Ok(None));
-        assert_eq!(supply.product("p"), Ok(&[0, 1, 2, 3][..]));
+        assert_eq!(supply.listing("lst_3"), Ok(None));
+        assert_eq!(supply.product("p"), Ok(&[0, 1, 2][..]));
     }
 }

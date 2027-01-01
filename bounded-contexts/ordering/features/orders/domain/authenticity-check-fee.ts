@@ -1,4 +1,10 @@
-import { addMoneyAmounts, applyBasisPointsToMoneyAmount, compareMoneyAmounts } from "@chase-sets/primitives/money";
+import {
+  addMoneyAmounts,
+  applyBasisPointsToMoneyAmount,
+  centsToMoneyAmount,
+  compareMoneyAmounts,
+  moneyToCents,
+} from "@chase-sets/primitives/money";
 import { normalizeMoneyAmount } from "./common";
 
 /**
@@ -85,10 +91,8 @@ export function quoteAuthenticityCheckFee(
     fieldName: "Order value",
     allowZero: true,
   });
-  const thresholdAmount = normalizeMoneyAmount(policy.optInThresholdAmount, {
-    fieldName: "Authenticity fee opt-in threshold",
-    allowZero: true,
-  });
+  // A policy that can't be read is a fault of ours, so it is no refusal of the order.
+  const thresholdAmount = centsToMoneyAmount(moneyToCents(policy.optInThresholdAmount));
   const quotedAt = params.quotedAt ?? new Date().toISOString();
   const meetsThreshold = compareMoneyAmounts(orderValueAmount, thresholdAmount) >= 0;
   const band = meetsThreshold ? resolveBand(policy, orderValueAmount) : null;
