@@ -449,9 +449,9 @@ For its changes it also needs:
     again, and what this API cannot do is 500. The TypeScript answers 400 `validation_failed` to both. A
     field that has no text is 400 "Request failed." here.
 22. Where a checkout asks for more time or lets stock go, and a database does not answer or an event cannot be
-    read, it is 500 here. The TypeScript answers 409, and also where it asks for stock and what is recorded of
-    the item or a hold cannot be read. A checkout of more than 10,000 events is 500 as well. What
-    a checkout says of the cart it clears is not looked at here.
+    read, it is 500 here. The TypeScript answers 409. It also does so where a checkout asks for stock and the
+    stored history of the item or of a hold cannot be read. A checkout of more than 10,000 events is 500 as
+    well. What a checkout says of the cart it clears is not looked at here.
 23. A hold nobody came back to whose events do not hold together is left as it is here, and the others are
     ended. The TypeScript ends it where it can, and refuses the checkout where it cannot. Which of
     a line's holds is asked for may be the 9,007,199,254,740,966th at most here.
