@@ -1459,6 +1459,7 @@ describe("shared CI gate plan", () => {
       "deployables/corten-pilot/scripts/export.mjs",
       "pnpm-lock.yaml",
       ".github/actions/corten-pilot-check/action.yml",
+      ".github/actions/setup-pnpm-workspace/action.yml",
       "bounded-contexts/discovery/context.json",
       "bounded-contexts/new-context/context.json",
     ];
@@ -1472,7 +1473,6 @@ describe("shared CI gate plan", () => {
       "deployables/corten-pilot/scripts/other.mjs",
       "deployables/corten-pilot/e2e/critical-flows.spec.ts",
       "scripts/dev-system.mjs",
-      ".github/actions/setup-pnpm-workspace/action.yml",
     ];
     for (const [changedFiles, required] of [
       ...triggers.map((file) => [[file], true]),
