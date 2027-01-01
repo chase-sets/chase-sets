@@ -337,6 +337,7 @@ You can delete or block cookies in your browser. If you block the sign-in cookie
           "bounded-contexts/public-presence/features/waitlist/domain/common.ts:42-50",
         ],
         openQuestions: [
+          "Not disclosed in the text (registration agreement): before activation, name the agreement kept in chase_sets_registration_consent for up to 30 minutes while a person finishes signing up through Google, Facebook or an emailed link.",
           "Cookie and tracking-technology classification (strictly necessary versus functional or analytics, and whether any consent banner or cookie-preference control is required in a launch jurisdiction) is a counsel judgment. Nothing in the derived inventory decides it.",
           "The provider-controlled storage that Stripe.js and Stripe Connect.js may set — its names, contents, durations, purposes, and cookie classification — is not entailed by Chase Sets source. It is a Stripe-documentation and counsel question, and the text states only that those scripts load and may use Stripe's own storage.",
           "Whether the marketplace service-worker cache is material to a privacy notice at all, and whether the paths it leaves to the network need describing, are counsel judgments. The text says which kinds of file it keeps and that visited pages are not saved.",

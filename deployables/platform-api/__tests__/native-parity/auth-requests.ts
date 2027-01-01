@@ -308,13 +308,13 @@ export async function lostRequests(bench: Bench) {
 
 const links = `SELECT (to_jsonb(row) - 'token_hash' - 'delivery_token')::text || ' ' ||
     (encode(sha256(delivery_token::bytea), 'hex') = token_hash) || ' ' || (delivery_token ~ '^magic_[0-9a-f]{36}$') AS row
-  FROM identity_magic_link_tokens row ORDER BY created_at`;
+  FROM identity_magic_link_tokens row ORDER BY created_at, token_id`;
 /** One that was used is told no more. */
 const unused = "delivery_code IS NOT NULL AND created_at > now() - interval '1 hour' AND phone NOT LIKE '+1555020%'";
 const codes = `SELECT (to_jsonb(row) - 'code_hash' - 'delivery_code')::text || ' ' ||
     (encode(sha256((phone || ':' || delivery_code)::bytea), 'hex') = code_hash) || ' ' ||
     (delivery_code ~ '^[1-9][0-9]{5}$') AS row
-  FROM identity_phone_code_tokens row WHERE ${unused} ORDER BY created_at`;
+  FROM identity_phone_code_tokens row WHERE ${unused} ORDER BY created_at, token_id`;
 /** Of a message everything but the code, which is the one that was kept, and the trace, which is the row's own. */
 const messages = `SELECT regexp_replace(
       replace((to_jsonb(row) - 'outbox_id' - 'delivery_id')::text, tokens.delivery_code, 'the code'),
@@ -323,7 +323,7 @@ const messages = `SELECT regexp_replace(
     (delivery_id = 'notification-delivery:v1:auth%3Aphone-code%3A' || source_event_id || ':sms:1') AS row
   FROM notification_outbox row
   JOIN (SELECT * FROM identity_phone_code_tokens WHERE ${unused}) tokens ON tokens.token_id = source_event_id
-  ORDER BY tokens.created_at`;
+  ORDER BY tokens.created_at, tokens.token_id`;
 
 /** What both kept of all that, and that none of it is in what the native host tells others. */
 export async function storedRequests({ compare, databases, hosts }: Bench) {
