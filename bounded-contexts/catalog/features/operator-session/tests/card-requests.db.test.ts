@@ -238,6 +238,8 @@ describeDb("a set's TCGplayer card request", () => {
       ["itm_mew", "Mew", "7", "holofoil"],
       ["itm_ralts", "Ralts", "60", "standard"],
       ["itm_gulpin", "Gulpin", "46", "reverse-holo"],
+      ["itm_natu", "Natu", "22", "standard"],
+      ["itm_xatu", "Xatu", "23", "standard"],
     ] as const) {
       await services.items.commandHandler({
         streamId: `catalog.item-${itemId}`,
@@ -270,6 +272,18 @@ describeDb("a set's TCGplayer card request", () => {
       command: { type: "LinkExternalCatalogItemReference", providerKey: "tcgplayer", externalKey: "product:9" },
       context: testContext,
     });
+    // So are these two, on an Item of no set here. One of them was taken back.
+    for (const command of [
+      {
+        type: "CreateCatalogItem" as const,
+        itemId: "itm_outside" as never,
+        title: { defaultLocale: "en", values: { en: "Natu" } } as never,
+      },
+      { type: "LinkExternalCatalogItemReference" as const, providerKey: "tcgplayer", externalKey: "product:5" },
+      { type: "LinkExternalCatalogItemReference" as const, providerKey: "tcgplayer", externalKey: "product:6" },
+      { type: "UnlinkExternalCatalogItemReference" as const, providerKey: "tcgplayer", externalKey: "product:6" },
+    ])
+      await services.items.commandHandler({ streamId: "catalog.item-itm_outside", command, context: testContext });
     // The ordinary finish of this card still waits for its review.
     await pool.query(
       `INSERT INTO catalog_merge_candidates (candidate_id, scope_record_id, identity_fingerprint, status,
@@ -298,6 +312,8 @@ describeDb("a set's TCGplayer card request", () => {
           { productId: 2, productName: "Mew", number: "007/101" },
           { productId: 3, productName: "Ralts", number: "060/101" },
           { productId: 4, productName: "Gulpin", number: "046/101" },
+          { productId: 5, productName: "Natu", number: "022/101" },
+          { productId: 6, productName: "Xatu", number: "023/101" },
         ],
       },
       unitKey: "tcgplayer:pokemon:single-card:source-observation-import",
@@ -307,11 +323,12 @@ describeDb("a set's TCGplayer card request", () => {
       eventStore: store,
     });
     expect(answer).toMatchObject({
-      recorded: 3,
+      recorded: 4,
       unchanged: 0,
       exclusions: [
         { productId: 2, code: "marketplace-product-on-another-item" },
         { productId: 3, code: "catalog-item-refused" },
+        { productId: 5, code: "marketplace-product-on-another-item" },
       ],
     });
     const { rows } = await pool.query(
@@ -320,9 +337,12 @@ describeDb("a set's TCGplayer card request", () => {
     );
     expect(rows).toEqual([
       { stream_id: "catalog.item-itm_ralts", key: "product:9" },
+      { stream_id: "catalog.item-itm_outside", key: "product:5" },
+      { stream_id: "catalog.item-itm_outside", key: "product:6" },
       { stream_id: "catalog.item-itm_fearow", key: "product:1" },
       { stream_id: "catalog.item-itm_fearow_reverse", key: "product:1:reverse-holofoil" },
       { stream_id: "catalog.item-itm_gulpin", key: "product:4:reverse-holofoil" },
+      { stream_id: "catalog.item-itm_xatu", key: "product:6" },
     ]);
   });
 });

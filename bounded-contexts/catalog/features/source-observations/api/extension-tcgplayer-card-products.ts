@@ -17,6 +17,12 @@ import {
 import type { TcgplayerSealedProductObservationResult } from "../../operator-session/api/sealed-product-observations";
 import type { TcgplayerCardProductObservationPost } from "../../operator-session/domain/extension/card-products/contract";
 import {
+  promotionReferenceExpressions,
+  promotionReferenceItemEventTypes,
+  promotionReferencePredicates,
+} from "./promotion/promotion-target-indexes";
+import {
+  groupBy,
   matchCardProducts,
   type CardProductMatches,
   type CatalogCardPrinting,
@@ -32,6 +38,23 @@ const productIdOf = (externalKey: string) => Number(/^product:([1-9]\d*)$/.exec(
 function hasAnotherProduct(state: typeof initialCatalogItemState, externalKey: string): boolean {
   return state.externalCatalogItemReferences.some(
     (held) => held.providerKey === providerKey && held.externalKey.split(":")[1] !== externalKey.split(":")[1],
+  );
+}
+
+/** The Item streams each key is linked on now. The read model moves a key to whichever Item is linked last. */
+async function linkedStreams(db: PgQueryable, externalKeys: readonly string[]) {
+  const { providerKey: provider, externalKey: key } = promotionReferenceExpressions;
+  const { rows } = await db.query<{ external_key: string; stream_id: string; event_type: string }>(
+    `SELECT DISTINCT ON (${key}, stream_id) ${key} AS external_key, stream_id, event_type
+       FROM event_store_events
+      WHERE ${promotionReferencePredicates.item} AND ${provider} = $1 AND ${key} = ANY($2::text[])
+      ORDER BY ${key}, stream_id, stream_version DESC`,
+    [providerKey, externalKeys],
+  );
+  const [linked] = promotionReferenceItemEventTypes.item;
+  return groupBy(
+    rows.filter((row) => row.event_type === linked),
+    (row) => row.external_key,
   );
 }
 
@@ -117,12 +140,21 @@ export async function linkTcgplayerCardProducts(
       return decideCatalogItem(state, command);
     },
   });
+  const holders = await linkedStreams(
+    input.db,
+    matches.map(({ externalKey }) => externalKey),
+  );
   let recorded = 0;
   const refused: CardProductMatches["exclusions"][number][] = [];
   for (const { product, catalogItemId, externalKey } of matches) {
+    const streamId = `catalog.item-${catalogItemId}`;
+    if (holders.get(externalKey)?.some((held) => held.stream_id !== streamId)) {
+      refused.push({ product, code: "marketplace-product-on-another-item" });
+      continue;
+    }
     try {
       const { newEvents } = await commandHandler({
-        streamId: `catalog.item-${catalogItemId}`,
+        streamId,
         command: {
           type: "LinkExternalCatalogItemReference",
           providerKey,
