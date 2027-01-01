@@ -89,6 +89,9 @@ const confirms = (bench: Bench, scrydex: Scrydex) => {
   return { ...it, askingTo: asking, toldOf: told, confirm, looked, gone };
 };
 
+/** The imports of a sync, one for each of its two units. */
+const links = (cards: string, more: string) =>
+  Object.entries({ cards, more }).map(([unit, name]) => link(unit, named(name), "attached-to-child-payload"));
 const ready = ({ status, blockers }: Told) => (status === "ready" ? null : `is ${status}: ${JSON.stringify(blockers)}`);
 const blocked = ({ status }: Told) => (status === "blocked" ? null : `is ${status}`);
 
@@ -141,8 +144,8 @@ export const batchConfirms = withScrydex(async (bench, scrydex) => {
   await add(jobs, [
     job("k_done", 1, { ...done, result: whole }),
     job("k_open", 2, {}),
-    sync("k_sync", 3, [link("cards", named("k_done"), "attached-to-child-payload")]),
-    sync("k_sync_open", 4, [link("cards", named("k_open"), "attached-to-child-payload")]),
+    sync("k_sync", 3, links("k_done", "k_done")),
+    sync("k_sync_open", 4, links("k_done", "k_open")),
   ]);
   const ended = async (run: string | null) => {
     await both(
