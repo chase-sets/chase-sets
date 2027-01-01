@@ -423,7 +423,7 @@ impl Confirming<'_> {
             ..Question::default()
         };
         let uncertain = |attempt: &str, why: &str| self.uncertain("placement", attempt, why);
-        let why = match self.others.hold_all.ask(&self.asker, question).await {
+        let why = match self.asked.hold_all.ask(&self.asker, question).await {
             Ok(mut told) if told.status.is_success() => {
                 let answers = match told.body["results"].take() {
                     Value::Array(answers) => answers,
