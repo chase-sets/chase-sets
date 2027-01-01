@@ -80,6 +80,9 @@ It follows `ebay-connection/api/route.ts` and what that calls, which `src/incumb
    location counts once eBay lists it.
    The choice, its event, the connection's event and the end of what the seller was asked to put right are one
    transaction, and so is a new check of the seller's listings where they had asked for one before.
+   Saving may ask eBay for 52 seconds in all: 20 for what there is, 20 to make locations and 12 to list everything
+   once more. It and the end of a sign-in have 60 seconds to answer where the other routes have 30, so at least 8 are left
+   for the databases. A choice that is cut off is not kept, and the next one finds the locations that were made for it.
 10. **Credentials.** The setup, the labels, the matches, the new listings, the cards that become stock and asking for
    photos need the seller's credential to open and to be current. Nothing of it is told or logged.
 11. Refusals are 409 with a code. A failure is 409 `unavailable`, and its cause is logged.
@@ -95,6 +98,8 @@ While a choice is saved, eBay lists what there is before the transaction that ke
 transaction goes by, which is the connection, its credential and the choice before, is read in it once more.
 
 A text of eBay's with half a character in it makes its list `incomplete`.
+
+A place's name is cut to 1,000 UTF-16 units for eBay. A character that would be cut in half is left out.
 
 A listing whose stored facts contradict each other, such as an option key that its options do not come to, makes the
 answer about new listings `unavailable`. Nothing stores one.

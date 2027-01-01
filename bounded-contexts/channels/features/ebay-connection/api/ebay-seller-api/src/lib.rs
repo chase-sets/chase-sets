@@ -442,7 +442,17 @@ fn now() -> DateTime<Utc> {
     DateTime::from_timestamp_millis(now.timestamp_millis()).unwrap_or(now)
 }
 
+/// Whether a request may ask eBay for longer than an answer usually takes. One that is cut off then would leave a
+/// sign-in's code used up, or locations at eBay without the choice they were made for.
+fn asks_long(rule: &Rule) -> bool {
+    rule.method == Method::POST && matches!(rule.path, SETUP | CALLBACK)
+}
+
 impl Answers for Sellers {
+    fn is_slow(&self, rule: &Rule) -> bool {
+        asks_long(rule)
+    }
+
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         Box::pin(async move {
             changes_only_databases();
@@ -472,6 +482,20 @@ impl Answers for Sellers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_asks_ebay_for_long_has_the_time_for_it() {
+        let slow: Vec<_> = Sellers::mount()
+            .rules
+            .iter()
+            .filter(|rule| asks_long(rule))
+            .collect();
+        let slow: Vec<_> = slow.iter().map(|rule| (&rule.method, rule.path)).collect();
+        assert_eq!(slow, [(&Method::POST, CALLBACK), (&Method::POST, SETUP)]);
+        // A slow answer may take 60 seconds, and the databases need some of them too.
+        let saving = setup::LISTING + setup::MAKING + setup::SAVING;
+        assert!(saving.as_secs() + 8 <= 60);
+    }
 
     #[test]
     fn a_body_has_exactly_its_members() {

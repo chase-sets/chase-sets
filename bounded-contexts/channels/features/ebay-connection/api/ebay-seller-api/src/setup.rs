@@ -53,10 +53,10 @@ const NO_ADDRESS: &str = "location-address";
 const UNCONFIRMED: &str = "location-unconfirmed";
 
 /// How long eBay may take to list what there is, and how long where a save waits for it.
-const LISTING: Duration = Duration::from_secs(20);
-const SAVING: Duration = Duration::from_secs(12);
+pub const LISTING: Duration = Duration::from_secs(20);
+pub const SAVING: Duration = Duration::from_secs(12);
 /// `locationCreationBudgetMs`: how long one save may make eBay locations. The next one makes those left.
-const MAKING: Duration = Duration::from_secs(20);
+pub const MAKING: Duration = Duration::from_secs(20);
 /// What a seller lets us do at eBay when we may make a location there.
 const PUBLISHING: &str = "inventoryPublication";
 const LOCATION: &str = "/sell/inventory/v1/location/";
