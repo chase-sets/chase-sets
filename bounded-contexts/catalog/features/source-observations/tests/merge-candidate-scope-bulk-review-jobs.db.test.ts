@@ -1374,7 +1374,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       beforeItem?: () => Promise<unknown>;
       afterItem?: () => Promise<unknown>;
       /** Runs once the set a source record described is published, before the record says it was promoted. */
-      afterSet?: () => Promise<unknown>;
+      afterSet?: (streamId: string) => Promise<unknown>;
     }>,
   ): Runtime {
     const has = (append: { events: readonly { eventType: string }[] }, eventType: string) =>
@@ -1445,7 +1445,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
         ...services.referenceData,
         async referenceRecordCommandHandler(request) {
           const written = await services.referenceData.referenceRecordCommandHandler(request);
-          if (request.command.type === "PublishReferenceRecord") await input.afterSet?.();
+          if (request.command.type === "PublishReferenceRecord") await input.afterSet?.(request.streamId);
           return written;
         },
       },
@@ -2083,54 +2083,46 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     async function setOf(itemId: string): Promise<string> {
       const { fieldValues } = (await readItem(itemId)).state;
       const value = fieldValues.find((entry) => entry.fieldId === catalogSeedIds.fields.expansion)?.value;
-      return (value as { referenceRecordId: string }).referenceRecordId;
+      return (value as { referenceId: string }).referenceId;
     }
 
-    /** Gives the key and attributes of the set to a new record, once, as soon as a worker chose the Item. */
-    function moving(setId: string) {
-      const move = { ran: false };
-      const write = (id: string, command: ReferenceRecordCommand) =>
-        services.referenceData.referenceRecordCommandHandler({
-          streamId: `catalog.reference-record-${id}`,
-          command,
-          context,
-        });
-      const runtime = runtimeWith({
-        chosen: async () => {
-          if (move.ran) return;
-          move.ran = true;
-          const history = await readCompleteStream(store, { streamId: `catalog.reference-record-${setId}` });
-          const events = history.map(createPassthroughDomainEventCodec<ReferenceRecordEvent>().decode);
-          const set = events.reduce(evolveReferenceRecord, initialReferenceRecordState);
-          const facts = { typeKey: set.typeKey!, name: set.name!, relationships: set.relationships };
-          await write(setId, { type: "ReviseReferenceRecord", ...facts, key: "former-set", attributes: {} });
-          await write(nextSet, {
-            type: "CreateReferenceRecord",
-            referenceRecordId: nextSet,
-            ...facts,
-            key: set.key!,
-            attributes: set.attributes,
-          });
-          await write(nextSet, { type: "PublishReferenceRecord" });
-          await drainLocalProjectionHandlerSets("catalog", pool, services.referenceData.projectors);
-        },
+    /** Gives the key and attributes of the set to a new record. */
+    async function move(streamId: string): Promise<boolean> {
+      const write = (stream: string, command: ReferenceRecordCommand) =>
+        services.referenceData.referenceRecordCommandHandler({ streamId: stream, command, context });
+      const set = (await readCompleteStream(store, { streamId }))
+        .map(createPassthroughDomainEventCodec<ReferenceRecordEvent>().decode)
+        .reduce(evolveReferenceRecord, initialReferenceRecordState);
+      if (set.typeKey !== "expansion") return false;
+      const facts = { typeKey: set.typeKey, name: set.name!, relationships: set.relationships };
+      const next = `catalog.reference-record-${nextSet}`;
+      await write(streamId, { type: "ReviseReferenceRecord", ...facts, key: "former-set", attributes: {} });
+      await write(next, {
+        type: "CreateReferenceRecord",
+        referenceRecordId: nextSet,
+        ...facts,
+        key: set.key!,
+        attributes: set.attributes,
       });
-      return { runtime, move };
-    }
-
-    async function knownSet(): Promise<string> {
-      await record("obs_set_known", "231");
-      await services.sourceObservations.promoteObservation({ observationId: "obs_set_known", context });
-      return setOf(sourceObservationTargetId("obs_set_known"));
+      await write(next, { type: "PublishReferenceRecord" });
+      await drainLocalProjectionHandlerSets("catalog", pool, services.referenceData.projectors);
+      return true;
     }
 
     it("plans a candidate again with the record the set has now", async () => {
-      const setId = await knownSet();
+      await record("obs_set_known", "231");
+      await services.sourceObservations.promoteObservation({ observationId: "obs_set_known", context });
+      const setId = await setOf(sourceObservationTargetId("obs_set_known"));
       const { candidateId, expectedTarget } = await arrange("create", "obs_set_moved", "232");
       const job = await submit();
-      const { runtime, move } = moving(setId);
+      let moved = false;
+      const runtime = runtimeWith({
+        chosen: async () => {
+          moved ||= await move(`catalog.reference-record-${setId}`);
+        },
+      });
       await expect(processOne(runtime)).resolves.toBe(0);
-      expect(move.ran).toBe(true);
+      expect(moved).toBe(true);
       expect(await candidateEvents(candidateId)).toMatchObject({ approved: 0, planned: 0, applied: 0 });
       expect((await readItem(expectedTarget)).history).toEqual([]);
 
@@ -2141,13 +2133,19 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     });
 
     it("refuses a record until it is promoted again", async () => {
-      const setId = await knownSet();
       await record("obs_set_moved", "232");
-      const { runtime } = moving(setId);
+      let moved = false;
+      // A record's own promotion holds the Item before it looks the set up, and creates the set when there is none.
+      const runtime = runtimeWith({
+        afterSet: async (streamId) => {
+          moved ||= await move(streamId);
+        },
+      });
       const itemId = sourceObservationTargetId("obs_set_moved");
       await expect(runtime.promoteObservation({ observationId: "obs_set_moved", context })).rejects.toMatchObject({
         code: "concurrency_conflict",
       });
+      expect(moved).toBe(true);
       expect((await readItem(itemId)).history).toEqual([]);
       await services.sourceObservations.promoteObservation({ observationId: "obs_set_moved", context });
       expect(await setOf(itemId)).toBe(nextSet);
