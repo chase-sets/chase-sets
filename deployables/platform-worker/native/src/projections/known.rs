@@ -11,6 +11,18 @@ pub fn consumed() -> &'static Value {
     &FILE["consumedEventTypes"]
 }
 
+/// What the schedule is told of a group.
+pub fn group(name: &str) -> Option<&'static Value> {
+    let groups = FILE["groups"].as_array()?;
+    groups.iter().find(|line| line["group"] == name)
+}
+
+/// Whether the sources of a group do not wait for one another.
+pub fn is_independent(group: &str) -> bool {
+    let independent = FILE["independentSources"].as_array();
+    independent.is_some_and(|groups| groups.iter().any(|name| name == group))
+}
+
 /// The lines that name these groups to the schedule, in the order of their first turns, and the one
 /// that starts it. Else the first group that is not among the known ones.
 pub fn schedule<'n>(groups: &[&'n str], poll_ms: u64, turns: &str) -> Result<Vec<String>, &'n str> {

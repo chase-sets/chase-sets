@@ -95,11 +95,13 @@ const bindings = [
     (isMultiSourceGroup(name) ? sharedGroupMultiBinding : sharedGroupBinding)(runtime.projectionGroups, name),
   ]),
 ];
-const groups = bindings.map(([name, binding]) => {
-  const group = runtime.projectionGroups.find(
+const groupOf = (binding) =>
+  runtime.projectionGroups.find(
     ({ targetContextName, projectionName }) =>
       targetContextName === binding.targetContextName && projectionName === binding.projectionName,
   );
+const groups = bindings.map(([name, binding]) => {
+  const group = groupOf(binding);
   const { status, ...line } = JSON.parse(scheduledGroupLine(name, { group, binding }));
   const { subscriptions, ...fields } = status;
   return { ...line, status: { ...lasting(fields), subscriptions: subscriptions.map(lasting) } };
@@ -117,6 +119,8 @@ const file = {
       }),
     ),
   },
+  /** Whose sources do not wait for one another, which a reader of their passes has to know. */
+  independentSources: bindings.flatMap(([name, binding]) => (groupOf(binding).independentSources ? [name] : [])),
   groups,
 };
 const text = `${JSON.stringify(file, null, 2)}\n`;

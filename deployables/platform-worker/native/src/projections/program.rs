@@ -11,6 +11,7 @@ use crate::{
     leased::{Leased, Pace},
     operator::Requests,
     operator_runs::Runners,
+    passes::Passes,
     schedule::Scheduler,
     telemetry, wait_stop,
     worker::{Start, Worker},
@@ -31,19 +32,25 @@ use chase_sets_worker_front::{
 use chase_sets_worker_settings::{Profile, Settings, Turns};
 use serde_json::{Map, Value, json};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::{net::TcpListener, sync::watch, time::sleep};
+use tokio::{
+    net::TcpListener,
+    sync::watch,
+    time::{Instant, sleep, sleep_until},
+};
 
 const KIND: &str = "platform-worker";
 /// How long requests that are still open may take once the work has ended.
 const GRACE: Duration = Duration::from_secs(30);
 /// Between two tries to write the first heartbeat.
 const AGAIN: Duration = Duration::from_secs(1);
+/// A schedule says at least every 30 seconds that it looks. One that says nothing for this long hangs.
+const SILENT_LIMIT: Duration = Duration::from_secs(120);
 
 pub struct Program {
     settings: Settings,
@@ -53,6 +60,7 @@ pub struct Program {
     given: BTreeMap<String, String>,
     left_out: Vec<&'static str>,
     heard: RefCell<Heard>,
+    passes: Passes,
 }
 
 impl Program {
@@ -90,6 +98,7 @@ impl Program {
             given: start.given,
             left_out: start.left_out,
             heard: RefCell::default(),
+            passes: Passes::new(&settings.groups, settings.deployment.name()),
             settings,
         }
     }
@@ -206,8 +215,15 @@ impl Program {
         };
         let care = leased();
 
-        let driven = async |verb: &str, lines: &str, told: &dyn Fn(&str)| {
+        let spoke = [(); 2].map(|()| Cell::new(Some(Instant::now())));
+        let [groups_spoke, jobs_spoke] = &spoke;
+        let driven = async |verb: &str, lines: &str, spoke: &Cell<_>, told: &dyn Fn(&str)| {
+            let told = |line: &str| {
+                spoke.set(Some(Instant::now()));
+                told(line);
+            };
             scheduler.driven(verb, lines, stop.subscribe(), told).await;
+            spoke.set(None);
             match stop.send_replace(true) {
                 true => Ok(()),
                 false => Err(()),
@@ -243,19 +259,31 @@ impl Program {
                 care::refunds(&payments, environment, stop.subscribe(), unread).await;
             }
         };
+        self.passes.export(since_epoch);
         let count = self.settings.operations.runners;
-        let (groups_ended, jobs_ended, (), (), ()) = tokio::join!(
-            driven("schedule.run", &lines, &hear_groups),
-            driven("jobs.run", &jobs, &hear_jobs),
-            runners.serve(
-                usize::try_from(whole(count)).unwrap_or(1),
-                stop.subscribe(),
-                &telemetry::worked
-            ),
-            care::upkeep(&care, stop.subscribe(), compact, forget),
-            refunds,
-        );
-        groups_ended.and(jobs_ended)
+        let working = async {
+            let (groups_ended, jobs_ended, (), (), ()) = tokio::join!(
+                driven("schedule.run", &lines, groups_spoke, &hear_groups),
+                driven("jobs.run", &jobs, jobs_spoke, &hear_jobs),
+                runners.serve(
+                    usize::try_from(whole(count)).unwrap_or(1),
+                    stop.subscribe(),
+                    &telemetry::worked
+                ),
+                care::upkeep(&care, stop.subscribe(), compact, forget),
+                refunds,
+            );
+            groups_ended.and(jobs_ended)
+        };
+        tokio::select! {
+            ended = working => ended,
+            () = silence(&spoke) => {
+                // Its passes end here as in a worker that died: what they had not committed is undone.
+                telemetry::silent();
+                stop.send_replace(true);
+                Err(())
+            }
+        }
     }
 
     fn limits(&self) -> Limits {
@@ -292,6 +320,7 @@ impl Program {
             "started" => Some(Said::Started(Of::Groups)),
             line => {
                 let now = || append::now().unwrap_or_default();
+                self.passes.hear(line, since_epoch());
                 match self.heard.borrow_mut().group(line, now) {
                     Some(said) => said,
                     None => return telemetry::refused_group(line),
@@ -299,6 +328,18 @@ impl Program {
             }
         };
         said.iter().for_each(telemetry::said);
+    }
+}
+
+/// Ends once one of the schedules under way has said nothing for too long.
+async fn silence(spoke: &[Cell<Option<Instant>>]) {
+    loop {
+        let last = spoke.iter().filter_map(Cell::get).min();
+        let limit = last.unwrap_or_else(Instant::now) + SILENT_LIMIT;
+        if last.is_some() && Instant::now() >= limit {
+            return;
+        }
+        sleep_until(limit).await;
     }
 }
 
@@ -382,12 +423,17 @@ fn whole(number: f64) -> u64 {
 
 /// As the TypeScript worker names itself: no two that live at once have one name.
 fn named() -> String {
-    format!("{KIND}-{}-{}", std::process::id(), base36(since_epoch()))
+    format!(
+        "{KIND}-{}-{}",
+        std::process::id(),
+        base36(since_epoch().as_millis())
+    )
 }
 
-fn since_epoch() -> u128 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.map_or(0, |since| since.as_millis())
+fn since_epoch() -> Duration {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
 }
 
 fn base36(mut number: u128) -> String {
@@ -414,7 +460,7 @@ impl Sockets {
         let name = format!(
             "chase-sets-{}-{}",
             std::process::id(),
-            base36(since_epoch())
+            base36(since_epoch().as_millis())
         );
         let path = std::env::temp_dir().join(name);
         let mut builder = fs::DirBuilder::new();

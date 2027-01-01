@@ -600,6 +600,7 @@
       }
     }
   },
+  "independentSources": ["desired-state"],
   "groups": [
     {
       "group": "category",

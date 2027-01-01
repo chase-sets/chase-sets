@@ -238,6 +238,14 @@ pub fn refused_job(job: &str) {
     );
 }
 
+/// One of the two schedules hangs, so the worker ends to be started anew.
+pub fn silent() {
+    tracing::error!(
+        r#type = "native-schedule.silent",
+        "A schedule said nothing for too long; the worker ends to begin anew."
+    );
+}
+
 /// What came of an operation that an operator asked for.
 pub fn worked(runner: &str, worked: &Worked) {
     match worked {

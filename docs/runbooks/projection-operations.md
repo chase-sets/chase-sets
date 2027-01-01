@@ -878,10 +878,10 @@ Any other reason names what a listed group or job lacks, such as `stripe` or `bi
 
 1. It runs the host in its own process and starts both schedules, that of the groups and that of the jobs, whatever `WORKER_NATIVE_JOB_SCHEDULE` says.
 2. It works off what operators ask for (rebuild, context rebuild, blocked-stream retry).
-3. It runs `projection-ledger-compaction` and `projection-generation-retention`, and exports `chase_sets_payments_refund_waiting_seconds`.
+3. It runs `projection-ledger-compaction` and `projection-generation-retention`, and exports `chase_sets_payments_refund_waiting_seconds` and the gauges of each projection group that the alerts below read, by the same names and labels.
 4. It serves `/health/live`, `/health/ready` and the two status routes on `PORT`, and writes the worker's heartbeat.
 
-Its leases, runner rows and operations have the names that the TypeScript worker uses, and its own name has the same form, so the two can run side by side, and either takes over from the other. A lease that a killed worker leaves behind is free once it has expired (`WORKER_LEASE_TTL_MS`, 30 s by default; 90 s for the admission of the native passes, 120 s for a claimed operation). Where a schedule ends although nobody asked it to, the process ends too, and the kubelet starts it again.
+Its leases, runner rows and operations have the names that the TypeScript worker uses, and its own name has the same form, so the two can run side by side, and either takes over from the other. A lease that a killed worker leaves behind is free once it has expired (`WORKER_LEASE_TTL_MS`, 30 s by default; 90 s for the admission of the native passes, 120 s for a claimed operation). Where a schedule ends although nobody asked it to, the process ends too, and the kubelet starts it again. The same happens where a schedule has told nothing for two minutes, which it otherwise does every 30 seconds (`native-schedule.silent` in the log).
 
 ## Ledger Maintenance
 

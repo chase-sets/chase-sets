@@ -498,9 +498,9 @@ pub fn counter(cell: &'static OnceLock<Counter<u64>>, name: &'static str) -> &'s
 
 /// A value that is read at each export, for each set of labels, in the TypeScript hosts' scope. Call it
 /// once, after [`init`].
-pub fn gauge<const N: usize>(
+pub fn gauge<I: IntoIterator<Item = (f64, Vec<KeyValue>)>>(
     name: &'static str,
-    read: impl Fn() -> [(f64, Vec<KeyValue>); N] + Send + Sync + 'static,
+    read: impl Fn() -> I + Send + Sync + 'static,
 ) {
     let meter = global::meter(SCOPE);
     // The provider keeps the callback; what is returned only names it.

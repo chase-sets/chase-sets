@@ -78,6 +78,30 @@ fn its_jobs_are_named_before_the_line_that_starts_them() {
     assert_eq!(lines, [&jobs[..], &[start]].concat());
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_schedule_that_says_nothing_ends_it() {
+    let began = Instant::now();
+    let spoke = [(); 2].map(|()| Cell::new(Some(began)));
+    let speaks = async {
+        for _ in 0..10 {
+            sleep(Duration::from_secs(30)).await;
+            spoke[0].set(Some(Instant::now()));
+            // The other one goes silent after a while.
+            if began.elapsed() <= Duration::from_secs(90) {
+                spoke[1].set(Some(Instant::now()));
+            }
+        }
+    };
+    tokio::join!(speaks, async {
+        silence(&spoke).await;
+        assert_eq!(began.elapsed().as_secs(), 90 + 120);
+    });
+    // Nor does one that has ended keep it from going on.
+    spoke.iter().for_each(|spoke| spoke.set(None));
+    let hour = Duration::from_secs(3_600);
+    assert!(tokio::time::timeout(hour, silence(&spoke)).await.is_err());
+}
+
 #[test]
 fn an_operation_is_claimed_for_four_leases() {
     let limits = program().limits();

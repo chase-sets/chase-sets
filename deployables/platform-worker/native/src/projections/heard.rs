@@ -349,7 +349,7 @@ fn ran(reply: &str) -> Option<Ran<'_>> {
     })
 }
 
-fn object(line: &str) -> Option<Map<String, Value>> {
+pub fn object(line: &str) -> Option<Map<String, Value>> {
     match serde_json::from_str(line) {
         Ok(Value::Object(event)) => Some(event),
         _ => None,
