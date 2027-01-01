@@ -159,7 +159,9 @@ export function matchPokemonCardProducts(
       group.filter((card) => !known.includes(card) && !named.includes(card)),
       "card-name-differs",
     );
-    const without = items.flatMap((same) => same.slice(0, 1)).filter((item) => held.get(item.catalogItemId)!.length === 0);
+    const without = items
+      .flatMap((same) => same.slice(0, 1))
+      .filter((item) => held.get(item.catalogItemId)!.length === 0);
     if (known.length + open.length !== 1) {
       exclude(open, "marketplace-product-ambiguous");
       continue;
@@ -178,11 +180,17 @@ export function matchPokemonCardProducts(
     const plainKey = `product:${productId}`;
     let plainIsTaken = (holdersOfProduct.get(productId) ?? []).some(({ externalKey }) => externalKey === plainKey);
     // An Item with another product means the finishes here are not all this one's.
-    if (!isNew && present.some((item) => held.get(item.catalogItemId)!.some(({ externalKey }) => externalKey.split(":")[1] !== productId)))
+    if (
+      !isNew &&
+      present.some((item) =>
+        held.get(item.catalogItemId)!.some(({ externalKey }) => externalKey.split(":")[1] !== productId),
+      )
+    )
       continue;
     for (const item of without) {
       const printing = sharedFinishes.find(([variantKey]) => variantKey === item.variantKey)?.[1];
-      if (!plainIsTaken) matches.push({ product: chosen.product, catalogItemId: item.catalogItemId, externalKey: plainKey });
+      if (!plainIsTaken)
+        matches.push({ product: chosen.product, catalogItemId: item.catalogItemId, externalKey: plainKey });
       else if (printing)
         matches.push({
           product: chosen.product,

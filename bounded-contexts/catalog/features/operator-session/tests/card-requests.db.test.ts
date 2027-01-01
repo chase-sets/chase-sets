@@ -262,6 +262,9 @@ describeDb("a set's TCGplayer card request", () => {
         ],
       );
     }
+    await pool.query(
+      "INSERT INTO catalog_items (catalog_item_id, title, status) VALUES ('itm_elsewhere', 'Mew', 'active')",
+    );
     // Another printing's shared key already names this product, on an Item outside the scope.
     await pool.query(
       `INSERT INTO catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)

@@ -96,7 +96,9 @@ describe("matching a set's TCGplayer cards to Pokemon Items", () => {
   });
 
   it("gives a ball pattern its own product", () => {
-    const printings = ["standard", "reverse-holo", "poke-ball", "master-ball"].map((key) => item("Amoonguss", "11", key));
+    const printings = ["standard", "reverse-holo", "poke-ball", "master-ball"].map((key) =>
+      item("Amoonguss", "11", key),
+    );
     expect(
       match(
         [
