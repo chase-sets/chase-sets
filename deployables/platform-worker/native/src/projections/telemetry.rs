@@ -118,6 +118,21 @@ pub fn unfinished(asker: &str, error: &Error, took: Duration) {
     );
 }
 
+/// A job's pass whose reply the worker would have refused as its runner counted it, so it
+/// was changed: what the runner counted, how many failed items got another name or code,
+/// and how many amounts were left out.
+pub fn reworded((due, ran, acted): (u64, u64, u64), renamed: usize, left_out: usize) {
+    tracing::warn!(
+        r#type = "native-host.reworded",
+        due,
+        ran,
+        acted,
+        renamed,
+        leftOut = left_out,
+        "A native job's reply was changed to one the worker accepts."
+    );
+}
+
 /// A database that this one uses let it open no session, so it waits until that answers again.
 pub fn refused(asker: &str, error: &Error) {
     tracing::warn!(
