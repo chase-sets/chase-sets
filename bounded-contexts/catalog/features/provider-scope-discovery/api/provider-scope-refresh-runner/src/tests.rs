@@ -1,6 +1,6 @@
 use crate::{
     Event,
-    mapping::{Candidate, Mapping, Standing},
+    mapping::{ACTOR, Candidate, Mapping, Standing},
     matching::{Matcher, ScopeRecord},
     observation::{Listed, Observation, ProviderScope, Target},
     options::{self, Key},
@@ -80,7 +80,7 @@ fn proposal(name: &str, code: Option<&str>, review: Review, accepted: Option<&st
 
 /// The payload of the event a candidate is proposed with on an empty stream.
 fn proposed(candidate: &Candidate) -> Value {
-    let (kind, payload): Event = Mapping::default().propose(candidate).unwrap();
+    let (kind, payload): Event = Mapping::default().propose(candidate, ACTOR).unwrap();
     assert_eq!(kind, "catalog.provider-scope-mapping.proposed");
     payload
 }
@@ -656,9 +656,9 @@ fn a_mapping_is_proposed_until_it_is_reviewed_and_only_in_new_words() {
     assert_eq!(payload["scopeRecordId"], "ref_lea");
     let kind = "catalog.provider-scope-mapping.proposed";
     let stands = Mapping::after(kind, payload.clone()).unwrap();
-    assert_eq!(stands.propose(&first), None);
+    assert_eq!(stands.propose(&first, ACTOR), None);
     let changed = candidate(Standing::Candidate, json!({ "a": 1, "b": 3 }));
-    assert!(stands.propose(&changed).is_some());
+    assert!(stands.propose(&changed, ACTOR).is_some());
     // Another observation alone is no news, and is named with what is.
     let observed = |hash: &str, label: &str| {
         let observation = Observation {
@@ -677,23 +677,23 @@ fn a_mapping_is_proposed_until_it_is_reviewed_and_only_in_new_words() {
         )
     };
     let seen = Mapping::after(kind, proposed(&observed("one", "Alpha"))).unwrap();
-    assert_eq!(seen.propose(&observed("two", "Alpha")), None);
-    let (_, renamed) = seen.propose(&observed("two", "Beta")).unwrap();
+    assert_eq!(seen.propose(&observed("two", "Alpha"), ACTOR), None);
+    let (_, renamed) = seen.propose(&observed("two", "Beta"), ACTOR).unwrap();
     assert_eq!(renamed["provenance"]["sourceId"], "two");
     assert_eq!(renamed["evidence"]["observationHash"], "two");
     let exact = candidate(Standing::AutoAccepted, json!({ "a": 1, "b": 2 }));
-    assert!(stands.propose(&exact).is_some());
+    assert!(stands.propose(&exact, ACTOR).is_some());
     // Someone found that there is no equivalent, and has yet to say so for good.
     let mut none = payload;
     none["disposition"] = json!("no-equivalent");
     let none = Mapping::after(kind, none).unwrap();
-    assert!(none.propose(&first).is_some());
+    assert!(none.propose(&first, ACTOR).is_some());
     let settled = Mapping::after(kind, proposed(&exact)).unwrap();
-    assert_eq!(settled.propose(&changed), None);
+    assert_eq!(settled.propose(&changed, ACTOR), None);
     for review in ["accepted", "rejected", "revoked"] {
         let kind = format!("catalog.provider-scope-mapping.{review}");
         let reviewed = Mapping::after(&kind, json!({ "reviewStatus": review })).unwrap();
-        assert_eq!(reviewed.propose(&changed), None, "{review}");
+        assert_eq!(reviewed.propose(&changed, ACTOR), None, "{review}");
     }
     assert!(Mapping::after("catalog.provider-scope-mapping.renamed", json!({})).is_err());
 }

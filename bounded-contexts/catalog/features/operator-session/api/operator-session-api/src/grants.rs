@@ -25,7 +25,7 @@ pub const END_ONE: &str = "UPDATE catalog_operator_session_grants SET revoked_at
 const LENGTH: usize = 43;
 
 /// The SHA-256 of a grant.
-pub struct Hash([u8; 32]);
+pub struct Hash(pub [u8; 32]);
 
 impl Hash {
     fn of(grant: &str) -> Self {
@@ -44,7 +44,7 @@ pub fn sent(call: &Call) -> Option<Hash> {
     is_grant.then(|| Hash::of(grant))
 }
 
-async fn first(
+pub async fn first(
     turn: &mut Session,
     sql: &str,
     params: &[Param<'_>],

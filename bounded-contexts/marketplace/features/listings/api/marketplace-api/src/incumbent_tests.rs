@@ -5,9 +5,9 @@
 use crate::{
     CONTEXT, agents, authored_text::Rejection, authoring, batch_changes, batch_prepare, batches,
     batches::sha256, commands, consent, drafts, evidence_policy, evidence_steps, gate, listing,
-    listing_changes, listing_photo_files, listing_reports, listings, offer_acceptance,
-    offer_changes, offers, policy_changes, previews, public, reports, reviews, routes,
-    seller_settings, time_away, unlisted, unlisted_changes,
+    listing_changes, listing_photo_changes, listing_photo_files, listing_reports, listings,
+    offer_acceptance, offer_changes, offers, policy_changes, previews, public, reports, reviews,
+    routes, seller_settings, time_away, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -16,6 +16,7 @@ use serde_json::Value;
 
 const API: &str = include_str!("../../../../../api.ts");
 const AGENTS: &str = include_str!("../../mcp.ts");
+const CONSUMER: &str = include_str!("../../listing-consumer.ts");
 const OFFER_AGENTS: &str = include_str!("../../../../offers/api/mcp.ts");
 const OFFER_SHAPE: &str = include_str!("../../../../offers/api/response-shape.ts");
 const REVIEW_AGENTS: &str = include_str!("../../../../reviews/api/mcp.ts");
@@ -42,6 +43,7 @@ const VALUES: &str = include_str!("../../../domain/public-values.ts");
 const GALLERY: &str = include_str!("../../../domain/evidence-gallery.ts");
 const DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const SOLD: &str = include_str!("../../../domain/evidence-snapshot.ts");
+const PHOTO_VIEWS: &str = include_str!("../../../domain/photo-views.ts");
 const SHOWN: &str = include_str!("../../../domain/active-listing-photos.ts");
 const AWAY: &str = include_str!("../../../domain/seller-listing-availability.ts");
 const CAPACITY: &str = include_str!("../../../domain/seller-order-capacity.ts");
@@ -199,6 +201,12 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CONSUMER,
+            "  async function initialize(",
+            "\n  }\n",
+            0x20a8_af10_0fc7_ed2a,
+        ),
         (
             CALLED,
             "export function readMcpStringArgument(",
@@ -2825,6 +2833,25 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ROUTES,
+            "app.post(\"/listings/:id/photos/views\", async (c) => {",
+            "\n  });\n",
+            0x61fd_3f83_f13a_fb8a,
+        ),
+        (
+            ROUTES,
+            "function photoViews(",
+            "\n}\n",
+            0x13a7_8597_cd3b_7b06,
+        ),
+        (PHOTO_VIEWS, "", "", 0x7256_7053_ca48_53e5),
+        (
+            RUNTIME,
+            "    classifyListingPhotos: (",
+            "\n      }),\n",
+            0x1b16_6572_93a5_3bc1,
+        ),
+        (
+            ROUTES,
             "function orderedPhotoIds(",
             "\n}\n",
             0x497d_4a77_23ed_64bc,
@@ -3478,10 +3505,9 @@ const BASE: &str = "/api/marketplace";
 const LEFT: [&str; 1] = ["GET /account/seller-attention-queue"];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 3] = [
+const LEFT_CHANGES: [&str; 2] = [
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
-    "POST /account/listings/{id}/photos/views",
 ];
 
 /// Each mount of the context, the function that builds it, and the file that has it.
@@ -3895,7 +3921,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 55);
+    assert_eq!(count, 56);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.
@@ -4042,6 +4068,7 @@ fn a_setting_is_refused_in_the_same_words() {
     let refusals = settings
         .chain(commands::told())
         .chain(listing_changes::told())
+        .chain(listing_photo_changes::refusals())
         .chain(listing_photo_files::refusals());
     for (refused, answer) in refusals {
         let text = |name: &str| answer.body["error"][name].as_str().unwrap();

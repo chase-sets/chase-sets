@@ -1,6 +1,6 @@
-//! What the native workers do to an S3 bucket. They delete private objects and check that
-//! they are gone, as `private-object-store.ts` does, and they keep public objects and read
-//! them again, as `index.ts` does. A fault never carries a key, a credential or what the
+//! What the native hosts do to an S3 bucket. They keep private objects, read them again, delete
+//! them and check that they are gone, as `private-object-store.ts` does, and they keep public
+//! objects and read them again, as `index.ts` does. A fault never carries a key, a credential or what the
 //! provider said.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
@@ -22,6 +22,11 @@ const DELETE: &str = "delete=";
 const REQUEST: Duration = Duration::from_secs(5);
 /// The longest any call may take, every attempt included.
 pub const LIMIT: Duration = Duration::from_secs(10);
+/// The same two for a `patient` bucket, which takes as long as the incumbent lets a private object take.
+const PATIENT_REQUEST: Duration = Duration::from_secs(14);
+pub const PATIENT_LIMIT: Duration = Duration::from_secs(30);
+/// `PRIVATE_OBJECT_CACHE_CONTROL`
+const UNCACHED: &str = "private, no-store";
 const ATTEMPTS: u32 = 3;
 /// Before the second attempt, and twice as long before the third.
 const PAUSE: Duration = Duration::from_millis(250);
@@ -87,6 +92,7 @@ pub struct Bucket {
     region: String,
     key_id: String,
     secret: String,
+    request: Duration,
     limit: Duration,
     pause: Duration,
 }
@@ -98,6 +104,14 @@ pub struct Public<'a> {
     pub bytes: &'a [u8],
     pub content_type: &'a str,
     pub cache_control: &'a str,
+}
+
+/// An object that only whoever holds the bucket's credentials may read.
+#[derive(Debug, Clone, Copy)]
+pub struct Private<'a> {
+    pub key: &'a str,
+    pub bytes: &'a [u8],
+    pub content_type: &'a str,
 }
 
 /// What a bucket keeps under a key.
@@ -260,7 +274,6 @@ impl Bucket {
         let client = Client::builder()
             .no_proxy()
             .redirect(Policy::none())
-            .timeout(REQUEST)
             .pool_max_idle_per_host(0)
             .build()
             .ok()?;
@@ -272,9 +285,19 @@ impl Bucket {
             region: region.to_owned(),
             key_id: access_key_id.to_owned(),
             secret: secret_access_key.to_owned(),
+            request: REQUEST,
             limit: LIMIT,
             pause: PAUSE,
         })
+    }
+
+    /// The same bucket for a caller who cannot ask again: every call may take longer.
+    pub fn patient(self) -> Self {
+        Self {
+            request: PATIENT_REQUEST,
+            limit: PATIENT_LIMIT,
+            ..self
+        }
     }
 
     /// Asks the bucket to delete every key. Ok once it reports each of them
@@ -341,17 +364,32 @@ impl Bucket {
 
     /// Keeps the object in place of any other of its key. Safe to repeat.
     pub async fn put(&self, object: Public<'_>) -> Result<(), Fault> {
-        sendable(&[object.key.to_owned()])?;
+        let headers = [
+            ("cache-control", object.cache_control),
+            ("content-type", object.content_type),
+            ("x-amz-acl", "public-read"),
+        ];
+        self.kept(object.key, object.bytes, &headers).await
+    }
+
+    /// The same with a private object. After `Fault::Deadline`, `Fault::Transport` and `Fault::Invalid`
+    /// it may be there all the same.
+    pub async fn put_private(&self, object: Private<'_>) -> Result<(), Fault> {
+        let headers = [
+            ("cache-control", UNCACHED),
+            ("content-type", object.content_type),
+        ];
+        self.kept(object.key, object.bytes, &headers).await
+    }
+
+    async fn kept(&self, key: &str, body: &[u8], headers: &[(&str, &str)]) -> Result<(), Fault> {
+        sendable(&[key.to_owned()])?;
         let ask = || async {
             let asked = Asked {
                 method: Method::PUT,
-                key: object.key,
-                headers: &[
-                    ("cache-control", object.cache_control),
-                    ("content-type", object.content_type),
-                    ("x-amz-acl", "public-read"),
-                ],
-                body: object.bytes,
+                key,
+                headers,
+                body,
                 ..Asked::default()
             };
             let answer = read(self.send(&asked).await?).await?;
@@ -372,6 +410,22 @@ impl Bucket {
     /// The same with the type it was kept with. Of an object of more than `most` bytes the rest is not
     /// read.
     pub async fn object(&self, key: &str, most: usize) -> Result<Option<Object>, Fault> {
+        self.found(key, most, |_| true).await
+    }
+
+    /// The same of a private object, which is not there only where the bucket says that there is no such
+    /// key. Any other 404 may be about the bucket, or not from it.
+    pub async fn private_object(&self, key: &str, most: usize) -> Result<Option<Object>, Fault> {
+        let is_missing = |answer: &Answer| answer.code() == Some("NoSuchKey");
+        self.found(key, most, is_missing).await
+    }
+
+    async fn found(
+        &self,
+        key: &str,
+        most: usize,
+        is_missing: impl Fn(&Answer) -> bool,
+    ) -> Result<Option<Object>, Fault> {
         sendable(&[key.to_owned()])?;
         let ask = || async {
             let mut reply = self
@@ -383,7 +437,7 @@ impl Bucket {
             if !reply.status().is_success() {
                 let answer = document(reply).await?;
                 return match answer.status {
-                    404 => Ok(None),
+                    404 if is_missing(&answer) => Ok(None),
                     _ => Err(answer.miss()),
                 };
             }
@@ -456,6 +510,7 @@ impl Bucket {
         };
         let authorization = signed.authorization(at, &self.region, &self.key_id, &self.secret);
         let mut request = self.client.request(asked.method.clone(), url);
+        request = request.timeout(self.request);
         for (name, value) in headers {
             // The client writes the host itself.
             if name != "host" {

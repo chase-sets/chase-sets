@@ -56,7 +56,7 @@ mod listed;
 mod patience;
 mod reads;
 mod reapply;
-pub use listed::listed;
+pub use listed::{held, listed};
 use patience::Patience;
 pub use reads::Reads;
 

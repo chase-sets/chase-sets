@@ -1161,6 +1161,8 @@ it.skipIf(!config)(
         await change("r_b", "tags-set", { tags: ["two"] });
         await change("r_a", "tags-set", { tags: ["three"] });
         await setField("r_a", "fld_num", 8);
+        // An identity has the time of its fact, to the millisecond, and the two are compared below.
+        await new Promise((resolve) => setTimeout(resolve, 5));
         await change("r_a", "metadata-revised", { title: "Umbenannt", languageCode: "de" });
         await change("r_a", "tags-set", { tags: ["four"] });
         expect(await refreshes("r-language")).toEqual({ incumbents: 6, natives: 4 });
