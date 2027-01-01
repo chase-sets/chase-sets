@@ -55,11 +55,12 @@ names it for its reads. Both read and write the same tables, so requests may be 
 | `POST /api/auth/password/confirm` | `password_change.rs` |
 | `POST /api/auth/passkeys/{id}/remove` | `passkey_removal.rs`, `others.rs` |
 | `GET /api/auth/social/providers` | `providers.rs` |
+| `POST /api/auth/staging-persona-sign-in` | `persona.rs`, in staging alone |
 
 The host relays the rest:
 
-1. Every other write: `POST /api/auth/staging-persona-sign-in`.
-2. The steps of a sign-in with a company whose id this host has and whose secret it does not. See "Settings".
+1. The steps of a sign-in with a company whose id this host has and whose secret it does not. See "Settings".
+2. `POST /api/auth/staging-persona-sign-in` where the host is not told of the drill's secret.
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as left.
 Another fails when a sign-in gains a column, until somebody says whether it is told.
@@ -597,6 +598,32 @@ The host differs from the TypeScript in three things:
 4. One that is off does not count as another way to sign in where a passkey is removed. Identity records the end of the
    way "passkey" itself where the last one is removed, which switches nothing off: a new passkey turns it on again.
 
+## The sign-in of the connector's drill
+
+`POST /api/auth/staging-persona-sign-in` gives the drill of the seller's extension a link for one of two people that
+staging's seed makes. There is no such route in any other environment.
+
+1. The setting `CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256` turns it on. A host that has it does not start
+   where `DEPLOYMENT_ENVIRONMENT` is anything but `staging`, whichever contexts it answers. In staging a host that
+   answers the route does not start with a text that is no SHA-256 digest in lower case. Without the setting the host
+   starts, and leaves the route to the TypeScript API.
+2. `persona.rs` looks at both again, and is 404 where one of them is not as it has to be.
+3. What is asked comes in this order. Nothing is read or counted before the last two:
+
+   | Asked | Otherwise |
+   | --- | --- |
+   | `Origin` and `Host` are the marketplace's in staging. What a proxy says of them is not believed | 403 `origin-refused` |
+   | The bearer is the drill's secret. Its digest is compared in the same time whatever is sent | 401 `secret-refused` |
+   | `alias` is `card-vault` or `sealed-stockroom` | 403 `alias-refused` |
+   | `destination` is `marketplace`, `admin` or left out | 403 `destination-refused` |
+   | They are active, may sign in with a link and act for their account | 409 `not-ready` |
+   | 3 links for each of them and 10 for a place in ten minutes | 429 `rate_limited` |
+
+   A page of another site is refused by the host itself, 403 `forbidden`.
+4. The link lasts ten minutes, or as long as other links where that is less, and lets in once. Only its hash is kept,
+   and nobody is sent it. No answer may be kept, and neither the secret, its digest nor the link is in a failure or a log.
+5. A body over 64 KiB is 413 here.
+
 ## Database access
 
 The host reads `DATABASE_URL_AUTH`, which every context needs, and its login has `SELECT` on
@@ -734,7 +761,8 @@ by a page, and
 `AUTH_INVITATION_ACCEPTANCE_LINK_IDENTIFIER` and `AUTH_INVITATION_ACCEPTANCE_LINK_IP` for links to an invitation, and
 `AUTH_INVITATION_ACCEPT_IDENTIFIER` and `AUTH_INVITATION_ACCEPT_IP` for accepting one, and
 `AUTH_GUEST_CHECKOUT_START_IP`, `AUTH_GUEST_CHECKOUT_CLAIM_IP`, `AUTH_GUEST_CHECKOUT_CLAIM_ACCOUNT`,
-`AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION` and `AUTH_GUEST_CHECKOUT_CONTACT_READ_IP` for a guest.
+`AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION` and `AUTH_GUEST_CHECKOUT_CONTACT_READ_IP` for a guest, and
+`AUTH_STAGING_PERSONA_SIGN_IN_ALIAS` and `AUTH_STAGING_PERSONA_SIGN_IN_IP` for the drill.
 
 The process needs 32 MiB more memory than without these routes, for the password it compares. So
 `scripts/render-platform-helm-values.mjs` raises the host's limit from 128 to 160 MiB where the context is named. A test of the rendered values asks for that.

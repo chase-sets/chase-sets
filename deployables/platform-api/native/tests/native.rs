@@ -249,7 +249,9 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "STRIPE_CONNECT_WEBHOOK_SECRET" => Some("whsec_fixture".into()),
         "STRIPE_WEBHOOK_SECRET" => Some("whsec_fixture".into()),
         "PLATFORM_INTERNAL_AUTH_SECRET" => Some("something".into()),
-        "DEPLOYMENT_ENVIRONMENT" => Some("test".into()),
+        // The connector's drill signs in in staging alone.
+        "DEPLOYMENT_ENVIRONMENT" => Some("staging".into()),
+        chase_sets_auth_api::persona::VERIFIER => Some("0".repeat(64)),
         "VOYAGE_API_KEY" => Some("fixture-voyage-key".into()),
         "CHASE_SETS_TRUST_FORWARDED_HEADERS" => Some("true".into()),
         "CHASE_SETS_CHECKOUT_CLOSED" => Some("false".into()),

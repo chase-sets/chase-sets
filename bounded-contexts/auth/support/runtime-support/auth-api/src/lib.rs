@@ -33,6 +33,7 @@ mod passkey_sign_in;
 mod passkeys;
 mod password_change;
 mod passwords;
+pub mod persona;
 mod phone_codes;
 pub mod platform_admin;
 mod providers;

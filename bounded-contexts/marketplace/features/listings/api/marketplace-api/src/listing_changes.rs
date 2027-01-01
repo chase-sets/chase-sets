@@ -29,7 +29,9 @@ use chase_sets_marketplace_listing_command_runner::{
     fits,
     price::{self, CAPPED},
 };
-use chase_sets_owner_writes::{Failure, Finished, OwnerWrite, Write, predicate};
+use chase_sets_owner_writes::{
+    self as owner_writes, Failure, Finished, OwnerWrite, Write, predicate,
+};
 use chase_sets_projection_runner::{Fact, js};
 use http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
@@ -173,13 +175,19 @@ pub enum Stop {
     Overtaken,
     /// A request rests on the listing whose end nobody can say yet. Nothing was stored.
     Awaited(&'static str),
+    /// The COMMIT got no answer in time. All of it may be stored, and the listing tells once it is read again.
+    Unanswered(Failed),
     Failed(Failed),
 }
 
 impl Stop {
-    /// Another writer was first, or the request that rests on the listing may have ended by now.
+    /// Another writer was first, the request that rests on the listing may have ended by now, or this change may
+    /// be stored.
     pub const fn is_passing(&self) -> bool {
-        matches!(self, Self::Overtaken | Self::Awaited(_))
+        matches!(
+            self,
+            Self::Overtaken | Self::Awaited(_) | Self::Unanswered(_)
+        )
     }
 }
 
@@ -223,6 +231,9 @@ impl From<Failure> for Stop {
     fn from(failure: Failure) -> Self {
         match failure {
             Failure::Conflict(why) => Self::Awaited(why),
+            Failure::TimedOut(owner_writes::Step::Commit) => {
+                Self::Unanswered(Failed(failure.to_string()))
+            }
             failure => Self::Failed(Failed(failure.to_string())),
         }
     }
@@ -264,7 +275,7 @@ pub fn answered(made: Result<Answer, Stop>) -> Result<Answer, Failed> {
         Err(Stop::Refused(refused) | Stop::Because(refused, _)) => Ok(refused.told()),
         Err(Stop::Overtaken) => Err(StoreError::Conflict.into()),
         Err(Stop::Awaited(why)) => Err(Failed(why.into())),
-        Err(Stop::Failed(failed)) => Err(failed),
+        Err(Stop::Unanswered(failed) | Stop::Failed(failed)) => Err(failed),
     }
 }
 
@@ -779,6 +790,17 @@ pub mod tests {
     fn decided(asked: &Asked, facts: &[Fact], formats: &[Digits]) -> Result<Option<Event>, Stop> {
         let listing = listing::folded(facts, ID).unwrap().unwrap();
         asked.decide(facts, &listing, formats)
+    }
+
+    #[test]
+    fn only_a_commit_without_an_answer_is_decided_again_of_what_took_too_long() {
+        use owner_writes::Step;
+        let commit = Stop::from(Failure::TimedOut(Step::Commit));
+        assert!(commit.is_passing());
+        assert!(changed(Err(commit)).is_err());
+        for step in [Step::Connection, Step::Query] {
+            assert!(!Stop::from(Failure::TimedOut(step)).is_passing());
+        }
     }
 
     fn rejected<T>() -> Result<T, Stop> {

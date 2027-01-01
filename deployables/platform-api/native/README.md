@@ -306,12 +306,18 @@ a context taken out takes its exceptions with it.
    API, those it shows and those it takes. Without the program it leaves those it takes. Giving it the bucket turns on
    `GET /api/marketplace/support-requests/{id}/attachments/{attachmentId}` wherever `platform-operations` is answered,
    in production too, and `GET /api/marketplace/operations/return-intake/evidence/{attachmentId}` wherever
-   `fulfillment` is, unless they are handed back.
+   `fulfillment` is, unless they are handed back. With the bucket and the program a new listing that comes with its
+   photos is answered here wherever `marketplace`'s writes are, also where the photo routes are left to the TypeScript
+   API by name.
 19. The settings of the mounts `ebay-account-deletion`
    ([README](../../../bounded-contexts/channels/features/ebay-account-deletion/api/ebay-deletion-api/README.md#settings))
    and `ebay-sellers`
    ([README](../../../bounded-contexts/channels/features/ebay-connection/api/ebay-seller-api/README.md#settings)).
-20. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+20. `CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256`, a secret: with it the host does not start where
+   `DEPLOYMENT_ENVIRONMENT` is not `staging`, whichever contexts it answers, nor in staging where it answers the sign-in
+   of the connector's drill and the setting is no digest. Without it that sign-in stays with the TypeScript API
+   ([README](../../../bounded-contexts/auth/support/runtime-support/auth-api/README.md#the-sign-in-of-the-connectors-drill)).
+21. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the

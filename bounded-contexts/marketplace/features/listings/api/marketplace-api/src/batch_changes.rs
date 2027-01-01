@@ -88,7 +88,7 @@ impl Decided {
                 Outcome::Unknown
             }
             Stop::Refused(_) | Stop::Because(..) | Stop::Told(_) => Outcome::Error,
-            Stop::Failed(Failed(why)) => {
+            Stop::Unanswered(Failed(why)) | Stop::Failed(Failed(why)) => {
                 tracing::warn!(
                     r#type = "marketplace.listing-batch.unsettled",
                     listing = %id,

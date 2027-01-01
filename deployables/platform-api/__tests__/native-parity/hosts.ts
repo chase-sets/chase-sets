@@ -177,6 +177,8 @@ export function composeTypeScriptApi(
   ebay?: EbayPorts,
   /** Whose pictures of support cases it keeps. */
   evidence: Side = "typescript",
+  /** What it is told of the secret of the connector's drill, which only staging's is. */
+  drill?: string,
 ) {
   const runtimePools = createPlatformApiRuntimePools({
     runtimeProfile: "public",
@@ -250,6 +252,7 @@ export function composeTypeScriptApi(
       ],
       ...(logins.workspaces ? { adminGoogleWorkspaceSso: { allowedHostedDomains: logins.workspaces } } : {}),
       registrationAdmission,
+      stagingPersonaMagicLinkVerifierSha256: drill,
       pendingRegistrationLocks: pendingRegistrationLocks ?? undefined,
       emailWebhookGateway: emailWebhooks,
       mobileMessageWebhookGateway: createTwilioMessagingWebhookGateway({ authToken: twilioToken }),
@@ -300,6 +303,7 @@ export async function startTypeScriptApi(
   /** What it has of eBay, whose notices it then takes. */
   ebay?: EbayPorts,
   evidence?: Side,
+  drill?: string,
 ) {
   const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
@@ -312,6 +316,7 @@ export async function startTypeScriptApi(
     carrier,
     ebay,
     evidence,
+    drill,
   );
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();

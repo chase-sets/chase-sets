@@ -1,55 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { addedCardVariation } from "../../ebay-orders/read-model/added-cards";
 import { ebayOrderCheckReasonSql } from "../../ebay-orders/read-model/check-reason";
 import type { OriginReading } from "../domain/card-origin";
-
-/** Chase Sets manages its eBay listing, so a sale there is counted here. A disconnect ends this. */
-const managedSql = `EXISTS (SELECT 1 FROM channels_ebay_sale_links managed
-  WHERE managed.account_id=origin.account_id AND managed.inventory_item_id=origin.item_id
-    AND managed.variation<>'${addedCardVariation}')`;
-
-// Cards that were added from an eBay listing. Anything added before this was kept, or by a process of an earlier
-// release, is taken from the rows of the confirmed listings.
-const addedSql = `INSERT INTO channels_ebay_card_origins(account_id,item_id,binding_id,external_listing_id,added_at,managed_at)
-  SELECT stock.account_id,stock.item_id,binding.binding_id,stock.listing_id,stock.updated_at,CASE WHEN ${managedSql} THEN now() END
-  FROM channels_ebay_listing_stock stock CROSS JOIN LATERAL (SELECT stock.account_id,stock.item_id) origin
-  JOIN channels_ebay_seller_bindings binding ON binding.current_connection_id=stock.connection_id
-    AND binding.account_id=stock.account_id AND binding.subject_fingerprint IS NOT NULL
-  WHERE stock.status='added'`;
-
-/** Every card whose listings here may have to be paused or put back. */
-const watchedSql = `(missing_at IS NOT NULL OR (managed_at IS NULL AND confirmed_at IS NULL) OR hold_ids<>'{}')`;
-
-/**
- * One row per inventory item that was added from an eBay listing, for as long as the account exists. `missing_at` is
- * when that listing was first seen sold or ended, and `confirmed_at` when the seller said that the card is still there.
- * `managed_at` is when it was first seen managed, which a disconnect keeps, and `sold_at` the latest sale eBay reported
- * while it was not. `hold_ids` name the pauses of its listings
- * here, each from before it is asked for until all are let go, and `held_at` is when the last one was made.
- */
-export const ebayCardOriginMigrations: readonly BcSchemaMigration[] = [
-  {
-    migrationId: "20270101_channels_ebay_card_origins",
-    description: "Remember which eBay listing a card was added from, so it is not sold here after it sold there.",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS channels_ebay_card_origins (
-  account_id text NOT NULL, item_id text NOT NULL, binding_id text NOT NULL, external_listing_id text,
-  added_at timestamptz NOT NULL, seen_at timestamptz, missing_at timestamptz, managed_at timestamptz,
-  sold_at timestamptz, confirmed_at timestamptz, hold_ids uuid[] NOT NULL DEFAULT '{}', held_at timestamptz, retry_at timestamptz NOT NULL DEFAULT now(), attempts integer NOT NULL DEFAULT 0,
-  PRIMARY KEY (account_id, item_id),
-  CHECK (held_at IS NULL OR cardinality(hold_ids)>0)
-)`,
-      `CREATE INDEX IF NOT EXISTS channels_ebay_card_origins_binding_idx ON channels_ebay_card_origins(binding_id)`,
-      `CREATE INDEX IF NOT EXISTS channels_ebay_card_origins_hold_idx ON channels_ebay_card_origins(retry_at)
-  WHERE ${watchedSql}`,
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS channels_ebay_sale_links_item_idx
-  ON channels_ebay_sale_links(account_id,inventory_item_id)`,
-      `${addedSql} ON CONFLICT DO NOTHING`,
-    ],
-  },
-];
+import { addedSql, managedSql, watchedSql } from "./schema";
 
 /** An order of the card is still being recorded or asked about, which comes first: it may change the card's stock. */
 const orderAskedSql = `EXISTS (SELECT 1 FROM channels_ebay_sale_links link
