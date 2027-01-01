@@ -3,6 +3,7 @@ import { describeParity } from "./native-parity/spec";
 const seller = () => import("./native-parity/connector-seller");
 const access = () => import("./native-parity/connector-access");
 const limits = () => import("./native-parity/connector-limits");
+const claims = () => import("./native-parity/connector-claims");
 const policy = () => import("./native-parity/connector-policy");
 
 describeParity(
@@ -22,6 +23,12 @@ describeParity(
     "how what was taken stands": async () => (await policy()).bases,
     "who is told no pace": async () => (await policy()).refusals,
     "a pace nobody can read": async () => (await policy()).unanswered,
+    "an extension that is there": async () => (await claims()).beats,
+    "how often it is to come": async () => (await claims()).choices,
+    "whose turn it is": async () => (await claims()).turns,
+    "who is not let in": async () => (await claims()).refusals,
+    "claims nobody can answer": async () => (await claims()).unanswered,
+    "claims for work": async () => (await claims()).relayed,
     "every caller": async () => (await limits()).callers,
     "requests nobody understands": async () => (await limits()).refusals,
     "databases that do not answer": async () => (await limits()).unanswered,

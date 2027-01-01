@@ -8,7 +8,12 @@ use super::{
     policy::bearer,
     said::{self, plain},
 };
-use crate::{Row, configuration::Which, manual::compose::POLICIES, read_on, safe, text, told};
+use crate::{
+    Row,
+    configuration::Which,
+    manual::{bind::Said, compose::POLICIES},
+    read_on, safe, text, told,
+};
 use chase_sets_api_mounts::{
     Answer, Call, Failed,
     rows::{self, Bind},
@@ -341,11 +346,13 @@ async fn takes(
         return Err(Refusal::NotAllowed);
     }
     let (db, at) = (&mut held.db, now());
+    // It is kept as a UUID, and the statement tells which of its places take one.
+    let nonce = Said::from(&*turn.nonce);
     let params: [Param<'_>; 6] = [
         (&connection, Type::TEXT),
         (&pairing, Type::TEXT),
         (&turn.reservation, Type::TEXT),
-        (&turn.nonce, Type::TEXT),
+        (&nonce, Type::UNKNOWN),
         (&at, Type::TEXT),
         (&turn.cooldown_ms, Type::INT4),
     ];

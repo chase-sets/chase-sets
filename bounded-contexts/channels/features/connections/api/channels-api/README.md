@@ -66,8 +66,8 @@ The channels there are to connect are handed on too, until this host is told whe
 `NATIVE_EBAY_ENVIRONMENT` is `sandbox` or `production` where the TypeScript API offers that sign-in, and `off` where
 it does not. Whoever may not connect a channel is told of none either way.
 
-A read the TypeScript gains fails that test until it is added here or there. What the seller's extension asks for work,
-reports and sends, and what channels send, have prefixes of their own and stay with the TypeScript API.
+A read the TypeScript gains fails that test until it is added here or there. What the seller's extension takes, reports
+and sends, and what channels send, have prefixes of their own and stay with the TypeScript API.
 
 ## Who may read and change what
 
@@ -222,6 +222,7 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
 | `POST /channel-connector/oauth/token` | `connector/grants.rs` and `connector/pairings.rs` |
 | `POST /channel-connector/oauth/revoke` | `connector/pairings.rs` |
 | `GET /channel-connector/oauth/tcgplayer-staged-import-dispatch-policy` | `connector/policy.rs` and `connector/basis.rs` |
+| `POST /channel-connector/oauth/connections/{id}/claim`, without work | `connector/claims.rs` |
 
 What the extension relies on, and so what a change here must keep:
 
@@ -247,6 +248,19 @@ What the extension relies on, and so what a change here must keep:
    last Live export. An export older than seven hours, one that a move of ours came after, and a row longer than the
    12,288 bytes the extension reads are `stale`. With `staged-leftovers` it is told what our last eight uploads may
    have left there. It knows only the fields of what it asks for, so none gets more.
+8. A claim that can take no work is answered here: `{}`, with which it says that it is there, and a whole
+   `providerWindow`, with which it begins or ends its turn to send something to TCGplayer. Everything else goes on as
+   it came, before any of it is looked up: a claim with `X-Channel-Dispatch-Protocol` or `X-Channel-Seller-Sign-In`,
+   and any other body. Only access that is no good is 401 `{"code":"invalid-credential"}`. A claim without any is that
+   too, whatever else it says.
+9. A turn is given for something the same pairing has taken and may still send, to one at a time. It ends when the
+   extension says so, and the next one may begin ten seconds after that, or later if either end of it asked for more.
+   One that is never ended keeps the next from beginning for at least a minute longer than what it was for may be
+   sent. An answer without `X-Channel-Provider-Window` means that there is no turn.
+10. With `{}` it learns in `X-Channel-Connection-State` whether its connection works, and in
+    `X-Channel-Required-Lease-Ms` how long work lasts, if its access ends before that. `pollWindowSeconds` tells when
+    to come again. All of that follows the policy `channels.connector-transport`; while that cannot be read the answer
+    is 503.
 
 A pairing goes through both runtimes as it likes, since neither keeps anything of it in memory:
 
@@ -260,8 +274,8 @@ A pairing goes through both runtimes as it likes, since neither keeps anything o
 4. The `GET` of a pairing closes one that is over. Each revision of a pairing is an event of
    `channels.connector-pairing-{pairingId}`.
 5. Each request is one row of `channel_connector_audit`, with the connection and the pairing it turned out to be
-   about. Where that row cannot be stored the answer is 500, whatever came of the request, and 503 for the pace of
-   uploads. A request that is handed on is noted by the TypeScript API alone.
+   about. Where that row cannot be stored the answer is 500, whatever came of the request, and 503 for a claim and the
+   pace of uploads. A request that is handed on is noted by the TypeScript API alone.
 
 Where it differs from the TypeScript:
 
@@ -269,7 +283,9 @@ Where it differs from the TypeScript:
    answer and no row in the audit.
 2. `HEAD` on `authorize` is handed on.
 3. Whether the person who paired is still a member is not asked in an exchange, because nothing depends on it there.
-4. A body that holds half a surrogate pair is 400 `invalid-request`.
+4. A body that holds half a surrogate pair is 400 `invalid-request`, and a claim with one is handed on.
+5. A claim reads the policy each time.
+6. A connection whose history cannot be read is 503 for a claim.
 
 It needs `DATABASE_URL_CHANNELS` and `DATABASE_URL_AUTH`, and the TypeScript API's settings
 `UCP_OAUTH_ACCESS_TOKEN_TTL_MS`, `UCP_OAUTH_REFRESH_TOKEN_TTL_MS` and `UCP_OAUTH_AUTHORIZATION_CODE_TTL_MS`. While
@@ -283,7 +299,9 @@ one of them is out of its bounds no tokens and no code of a grant are given, and
    `SELECT` and `UPDATE` on `platform_policy_documents`, which it locks against changes, and `SELECT` on
    `platform_policy_document_history`, `channel_tcgplayer_seller_bindings`, `channels_channel_listing_links`,
    `channel_inventory_snapshots`, `channel_inventory_snapshot_rows`, `channel_sync_runs` and
-   `channel_sync_run_rows`.
+   `channel_sync_run_rows`. For claims it needs `SELECT`, `INSERT` and `UPDATE` on
+   `channel_connector_dispatch_windows`, and `SELECT` on `channel_order_pull_operations`,
+   `channel_live_export_operations` and `channel_tracking_writeback_operations`.
 2. In Auth, `SELECT` and `INSERT` on `auth_connector_clients`, `SELECT`, `INSERT` and `UPDATE` on
    `auth_connector_grants`, and `SELECT` on `auth_first_contact_proofs`. While Channels' locks are held these statements have no limit
    of their own. The transaction in Channels is ended when it has been idle for

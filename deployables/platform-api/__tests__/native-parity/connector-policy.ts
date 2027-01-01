@@ -60,7 +60,7 @@ type Member = Readonly<{ n: number; external?: string | null; operation?: Row; l
 let listings = 8_000;
 let reservations = 0;
 /** The extension has taken these. Who it is differs from side to side. */
-async function takes(
+export async function takes(
   { databases }: Bench,
   connection: number,
   pairing: Both,
@@ -98,7 +98,7 @@ async function takes(
   }
   return reservation;
 }
-const one = () => [{ n: (listings += 1) }];
+export const one = () => [{ n: (listings += 1) }];
 
 /** Without a pace that somebody has said there is no upload. */
 export async function policies(bench: Bench) {

@@ -396,10 +396,10 @@ export async function races(bench: Bench) {
 export async function relayed(bench: Bench) {
   const { compare, at } = bench;
   const relayed = { relayed: true };
-  for (const operation of ["claim", "report", "ingest"])
+  for (const operation of ["report", "ingest"])
     await compare.same(
       operation,
-      operation === "claim" ? 401 : 403,
+      403,
       { method: "POST", path: `${oauth}/connections/none/${operation}`, body: {} },
       relayed,
     );

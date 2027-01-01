@@ -2,7 +2,7 @@
 //! `runtime.ts`. A file is what the seller sends. Nothing here asks TCGplayer for anything.
 
 mod attempt;
-mod bind;
+pub mod bind;
 pub mod compose;
 mod composition;
 mod download;
