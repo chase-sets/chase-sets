@@ -273,10 +273,10 @@ impl Ownership {
             });
         }
         // What a context relays of `HEAD` alone it answers when it is a `GET`.
-        let is_head_relayed = |one: &&Relayed| {
+        let head = self.relayed.iter().find(|one| {
             one.method == *method && *method == Method::HEAD && matches(one.path, path)
-        };
-        if let Some(one) = self.relayed.iter().find(is_head_relayed) {
+        });
+        if let Some(one) = head {
             return Err(Left {
                 route: Some(one.path),
                 why: Why::Asked,
