@@ -744,6 +744,10 @@ export const nativeApiStagingExcept = [
 export const nativeApiProductionContexts = {
   checkout: nativeApiContexts.checkout,
   collections: nativeApiContexts.collections,
+  "commercial-terms": nativeApiContexts["commercial-terms"],
+  "customer-feedback": nativeApiContexts["customer-feedback"],
+  identity: nativeApiContexts.identity,
+  inventory: nativeApiContexts.inventory,
   notifications: nativeApiContexts.notifications,
   ordering: nativeApiContexts.ordering,
   payments: nativeApiContexts.payments,
@@ -753,6 +757,10 @@ export const nativeApiProductionContexts = {
 export const nativeApiProductionExcept = [
   "checkout:writes",
   "collections:writes",
+  "commercial-terms:writes",
+  "customer-feedback:writes",
+  "identity:writes",
+  "inventory:writes",
   "notifications:writes",
   "ordering:writes",
   "payments:writes",
