@@ -21,7 +21,7 @@ import {
   buildPlatformHelmProductionValues,
   buildPlatformHelmStagingValues,
   buildPlatformHelmValues,
-} from "./render-platform-helm-values.mjs";
+} from "../../../scripts/render-platform-helm-values.mjs";
 
 const casesPath = path.join(repoRoot, "infrastructure/platform-runtime/native-worker-settings/tests/cases.json");
 
