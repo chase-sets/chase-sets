@@ -203,14 +203,18 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     return { pools, names: of, database };
   }
 
-  async function typescript(side: Side, asLocked: <T>(action: () => Promise<T>) => Promise<T> = (action) => action()) {
+  async function typescript(
+    side: Side,
+    asLocked: <T>(action: () => Promise<T>) => Promise<T> = (action) => action(),
+    retryMs = 5_000,
+  ) {
     const work = async () => {
       for (const { contextName, module } of apiContextRegistry) {
         const pool = side.pools[contextName];
         if (pool)
           await bootstrapContextDatabase(module as Parameters<typeof bootstrapContextDatabase>[0], pool, {
             advisoryLockMode: "held-by-caller",
-            lockTimeoutRetryBudgetMs: 5_000,
+            lockTimeoutRetryBudgetMs: retryMs,
           });
       }
     };
@@ -321,6 +325,18 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     await db.query("DROP EVENT TRIGGER stop_here");
     await db.query("DROP FUNCTION public.stop_here()");
   };
+
+  /** The indexes that a migration builds while others go on, each with its migration. */
+  const building = schema.contexts.flatMap(({ name, migrations }) =>
+    // One that does more would also bring back what later ones changed.
+    migrations
+      .filter(({ statements }) => statements.every(({ sql, builds }) => builds || sql.startsWith("SET ")))
+      .flatMap(({ id, statements }) =>
+        statements.flatMap(({ builds }) =>
+          builds && id !== "20260628_event_store_events_concurrent_indexes" ? [{ name, id, index: builds }] : [],
+        ),
+      ),
+  );
 
   let first: Side;
   let incumbent: Side;
@@ -651,16 +667,6 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
   });
 
   it("builds an index again that an interrupted build left invalid", async () => {
-    const building = schema.contexts.flatMap(({ name, migrations }) =>
-      // One that does more would also bring back what later ones changed.
-      migrations
-        .filter(({ statements }) => statements.every(({ sql, builds }) => builds || sql.startsWith("SET ")))
-        .flatMap(({ id, statements }) =>
-          statements.flatMap(({ builds }) =>
-            builds && id !== "20260628_event_store_events_concurrent_indexes" ? [{ name, id, index: builds }] : [],
-          ),
-        ),
-    );
     let rebuilt = 0;
     for (const { name, id, index } of building) {
       const db = first.pools[name]!;
@@ -674,6 +680,125 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     expect(rebuilt).toBeGreaterThan(10);
     succeeded(await native(first));
     await same(incumbent, first);
+  });
+
+  describe("when the one before was killed, and the server is still at its statement", () => {
+    /** One context of `first`, for a native bootstrap and for a TypeScript one. */
+    const only = (name: string) => ({
+      native: { ...first, names: [CONTROL_DATABASE, name] },
+      typescript: { ...first, names: [name], pools: { [name]: first.pools[name]! } },
+      db: first.pools[name]!,
+      database: first.database(name),
+    });
+
+    /** Waits until the server says so, or until `unless` is over, whose failure the test then sees. */
+    async function until(what: string, sql: string, database: string, unless: Promise<unknown>) {
+      let isOver = false;
+      const over = () => {
+        isOver = true;
+      };
+      unless.then(over, over);
+      for (let tries = 0; !isOver; tries += 1) {
+        const { rows } = await admin.query(sql, [database]);
+        if (rows.length > 0) return;
+        if (tries === 300) throw new Error(`${what} did not happen`);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    const waits = "SELECT FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'";
+    const bothWait = `${waits} HAVING count(*) = 2`;
+    /** What each bootstrap applies locks this table, which no look at a database reads. */
+    const held = "LOCK TABLE event_projection_poison_events IN ACCESS EXCLUSIVE MODE";
+    const builds =
+      "SELECT FROM pg_stat_progress_create_index WHERE datname = $1 AND phase = 'waiting for old snapshots'";
+    /** The schema lets a server end such a statement within seconds. Not every server can, and seconds are enough. */
+    const abandoned = "ALTER ROLE CURRENT_USER IN DATABASE";
+
+    /** Has a transaction open that did `sql`, for as long as `during` takes or until it asks for the end. */
+    async function beside<T>(db: PgTransactionalPool, sql: string, during: (end: () => Promise<void>) => Promise<T>) {
+      const client = await db.connect();
+      let isOpen = true;
+      const end = async () => {
+        if (isOpen) await client.query("ROLLBACK");
+        isOpen = false;
+      };
+      try {
+        await client.query("BEGIN");
+        await client.query(sql);
+        return await during(end);
+      } finally {
+        await end();
+        client.release();
+      }
+    }
+
+    /** Starts the native one, kills it once the server is at `at`, and lets TypeScript begin meanwhile. */
+    async function handedOver(name: string, sql: string, at: string) {
+      const of = only(name);
+      await of.db.query(`${abandoned} ${of.database} RESET client_connection_check_interval`);
+      await beside(of.db, sql, async (end) => {
+        let kill = () => {};
+        const killed = native(of.native, {
+          tableLockMs: 120_000,
+          retryMs: 120_000,
+          heard: (_, stop) => {
+            kill = stop;
+          },
+        });
+        await until("the statement", at, of.database, killed);
+        kill();
+        expect((await killed).code).toBeNull();
+        expect((await admin.query(at, [of.database])).rows).toHaveLength(1);
+
+        const after = typescript(of.typescript, undefined, 60_000);
+        await until("the wait", bothWait, of.database, after);
+        await end();
+        await after;
+      });
+      await of.db.query(`${abandoned} ${of.database} SET client_connection_check_interval = '5s'`);
+      await same(incumbent, first, [name]);
+    }
+
+    it("waits for what each bootstrap applies", async () => {
+      await handedOver("collections", held, waits);
+    });
+
+    it("waits for a table that is being made", async () => {
+      // IF NOT EXISTS does not see a table whose statement is not done, so to send the same meanwhile is an error.
+      const { db } = only("channels");
+      await db.query("DROP TABLE channels_ebay_listing_looks");
+      await forget(first, "channels", ["20261228_channels_ebay_listing_looks"]);
+      // Its reference to the other table comes last, and waits for this.
+      await handedOver("channels", "LOCK TABLE channels_ebay_sale_links IN ROW EXCLUSIVE MODE", waits);
+    });
+
+    it("waits for an index that is being built", async () => {
+      for (const { name, id, index } of building) {
+        const { db } = only(name);
+        const { rows } = await db.query<{ made: string | null }>("SELECT to_regclass($1)::text AS made", [index]);
+        if (!rows[0]!.made) continue; // A later migration dropped it.
+        await db.query(`DROP INDEX ${rows[0]!.made}`);
+        await forget(first, name, [id]);
+        // Whoever may still see older rows keeps the build from its end. Until then no query may use the index.
+        await handedOver(name, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; SELECT 1", builds);
+        return;
+      }
+      throw new Error("no index to build");
+    });
+
+    it("waits for TypeScript too", async () => {
+      const of = only("collections");
+      await beside(of.db, held, async (end) => {
+        const before = typescript(of.typescript, undefined, 60_000);
+        await until("the statement", waits, of.database, before);
+        const after = native(of.native, { tableLockMs: 120_000, retryMs: 120_000 });
+        await until("the wait", bothWait, of.database, after);
+        await end();
+        await before;
+        succeeded(await after);
+      });
+      await same(incumbent, first, ["collections"]);
+    });
   });
 
   describe.skipIf(!older)("in databases that an older release made and filled", () => {

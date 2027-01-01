@@ -363,6 +363,14 @@ pub struct Acting {
     pub scopes: Option<Scopes>,
 }
 
+/// Something a caller's account was given beside what their role lets them do.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Granted {
+    pub key: String,
+    pub assignment_id: String,
+    pub version: i32,
+}
+
 /// What an agent's grant has of what the member it acts for may do.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Scopes {
@@ -755,6 +763,23 @@ pub trait Answers: Send + Sync {
         _acting: Option<Acting>,
     ) -> Answering {
         self.answer(rule, call)
+    }
+
+    /// Whether the host looks up what the caller's account was given beside their role, and calls
+    /// `answer_granted`. Few routes ask, and it takes a statement more.
+    fn asks_grants(&self, _rule: &Rule) -> bool {
+        false
+    }
+
+    /// The same with what was given. It is empty where nothing was, nobody asks, or the rule did not ask.
+    fn answer_granted(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+        _granted: Vec<Granted>,
+    ) -> Answering {
+        self.answer_acting(rule, call, acting)
     }
 
     /// Headers of whatever this host answers under `rule` once its handler began, a failure too.

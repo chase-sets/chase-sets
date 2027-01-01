@@ -67,6 +67,7 @@ mod holds;
 mod incumbent_tests;
 mod jobs;
 mod kept;
+pub mod label_postage;
 mod notice;
 mod onboarding;
 mod operations;

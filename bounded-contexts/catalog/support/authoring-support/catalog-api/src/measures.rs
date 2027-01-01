@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value, json};
 use std::collections::HashSet;
 
+pub mod first;
+
 pub const ALL: &str = "/api/catalog/product-measure-profiles";
 pub const PREVIEW: &str = "/api/catalog/product-measure-profiles/preview";
 pub const ONE: &str = "/api/catalog/product-measure-profiles/{id}";
