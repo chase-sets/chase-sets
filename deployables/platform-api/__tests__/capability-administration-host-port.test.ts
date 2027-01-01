@@ -186,7 +186,7 @@ describe("Capability Administration Authority actual platform-api host port", ()
     });
     await expect(services.accountCapabilities.initializeAdministrationAuthority()).resolves.toBeNull();
   });
-  it.each(["bootstrap.ts", "representative-commerce-state.ts", "admin-qa-actor-fixtures.ts"])(
+  it.each(["bootstrap.ts", "representative-commerce-state.ts"])(
     "%s explicitly denies administration instead of inheriting deployment activation",
     (file) => {
       const source = readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");

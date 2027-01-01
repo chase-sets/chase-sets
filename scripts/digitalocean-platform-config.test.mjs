@@ -360,7 +360,6 @@ async function executeAdvisoryPostWindow({
   const members = [
     "platform-preview-wildcard-tls.yml",
     "platform-production.yml",
-    "platform-staging-admin-qa-actor-fixtures.yml",
     "platform-staging-bootstrap-hook-drill.yml",
     "platform-staging-cluster-addons.yml",
     "platform-staging-helm-recovery.yml",

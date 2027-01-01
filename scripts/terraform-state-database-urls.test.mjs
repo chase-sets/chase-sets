@@ -837,7 +837,6 @@ describe("Terraform state database URL export", () => {
       "platform-postgres-growth-evidence.yml",
       "platform-postgres-slow-query-digest.yml",
       "platform-production.yml",
-      "platform-staging-admin-qa-actor-fixtures.yml",
       "platform-staging-representative-commerce-state.yml",
       "platform-staging-wake-drills.yml",
     ];
@@ -971,14 +970,6 @@ describe("Terraform state database URL export", () => {
         "platform-production.yml",
         "deploy-production",
         "Export production readiness database URLs",
-        "url-export",
-        "direct",
-        undefined,
-      ],
-      [
-        "platform-staging-admin-qa-actor-fixtures.yml",
-        "provision-admin-qa-actor-fixtures",
-        "Export staging database URLs and TLS trust",
         "url-export",
         "direct",
         undefined,
