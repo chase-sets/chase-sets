@@ -95,6 +95,10 @@ The host relays every other request under `/api/settlement`: the other changes, 
    streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
 3. `/wallet/staging-proof-credits/{accountId}` is for staging only.
 
+The [seller desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README.md) of
+Marketplace asks `payouts.rs` for the payouts that are held up, which are the `blocked_payouts` of the
+summary. With more than 250 open payouts neither tells any.
+
 ## Who may read what
 
 1. The first ten and the lots of added funds need `payouts.view` and read only what belongs to the
