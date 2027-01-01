@@ -396,7 +396,7 @@ fn of_tcgdex(rows: &[Row], finishes: &Finishes) -> (Vec<Proposed>, HashMap<Strin
 #[test]
 fn a_reviewed_card_keeps_its_finish_when_tcgdex_learns_another() {
     let before = standard("a");
-    let (first, _) = of_tcgdex(&[before.clone()], &Finishes::new());
+    let (first, _) = of_tcgdex(std::slice::from_ref(&before), &Finishes::new());
     let id = first[0].id.clone();
     let scopes = HashSet::from(["scope".to_owned()]);
     // The old print is recorded anew, and so waits for the reviewed card to have its new finish.

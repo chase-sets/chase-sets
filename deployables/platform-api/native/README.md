@@ -439,6 +439,12 @@ three `POST` routes of the catalog only read, but `agent-commerce:writes` leaves
 `native-agent-orders-parity.test.ts` compare both hosts. Nothing outside the machine is asked for a profile there: the
 rules for fetching one are held by `src/agent_commerce/profiles/tests.rs`, with stand-ins on the machine.
 
+## Looking at the schema
+
+`chase-sets-platform-api schema-look before|after <file>` is no host: it names the migrations that each database lacks,
+changes nothing and ends, with 1 when there is a problem. The bootstrap Job runs it. See
+[the native schema bootstrap](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only).
+
 ## How agents that shop change a checkout
 
 `src/agent_commerce/writes.rs`, after `invokeRestWrite` of `infrastructure/platform-runtime/ucp.ts`, under the same mount.

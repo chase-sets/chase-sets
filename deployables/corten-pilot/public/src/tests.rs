@@ -851,6 +851,7 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     }
     // The live terms reach the FAQ and its structured data; the counter and the titled promos are drawn.
     assert!(page.contains("3.25% + $0.30 by card, 0% by bank account"), "{page}");
+    assert!(page.contains("The percentage applies to the full amount charged, including the fee itself"), "{page}");
     assert!(
         page.contains(r#""@type":"FAQPage""#) && page.contains(r#""target":"https://chasesets.com/#waitlist-form""#),
         "{page}"
@@ -1403,6 +1404,7 @@ async fn the_fees_page_shows_the_schedule_and_its_coming_change_with_a_private_t
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(cache(&headers), "private, no-cache");
     assert!(page.contains("<title>Marketplace sales, payout, and checkout fees | Chase Sets</title>"), "{page}");
+    assert!(page.contains("we round the fee up to the next cent"), "{page}");
     assert!(page.contains("the same standard schedule: 8% of the item price plus $0.30, capped at $50.00 per item."), "{page}");
     assert!(page.contains("Changing on November 15, 2026"), "{page}");
     assert!(!page.contains("data-policy-value-state"), "{page}");

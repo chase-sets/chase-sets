@@ -12,20 +12,19 @@ use super::{
         unkeyed,
     },
 };
-use crate::{
-    agent_tools::{
-        calls::page,
-        catalog::{CARDS, built},
-        echoed,
-        grants::TOO_OFTEN,
-        kept::stable,
-        places::{Door, Principal},
-        protocol::INVALID_PARAMS,
-    },
-    realtime::address,
+use crate::agent_tools::{
+    calls::page,
+    catalog::{CARDS, built},
+    echoed,
+    grants::TOO_OFTEN,
+    kept::stable,
+    places::{Door, Principal},
+    protocol::INVALID_PARAMS,
 };
 use chase_sets_agent_documents_api::envelope::{Message, error};
-use chase_sets_api_mounts::{Acting, Answer, Call, Failed, coerce, origin, text_of};
+use chase_sets_api_mounts::{
+    Acting, Answer, Call, Failed, coerce, nearest_address, origin, text_of,
+};
 use chase_sets_checkout_api::agents::said_of;
 use chase_sets_discovery_api::agents::{Addresses, PICTURES};
 use chase_sets_event_store::room;
@@ -319,7 +318,7 @@ impl AgentCommerce {
         room::changes_only_databases();
         let own = origin::of(|name| call.header(name), self.trusts_forwarded);
         // By the first, calls of tools are counted, and by the other, new profiles.
-        let client = address::of(&call, self.trusts_forwarded);
+        let client = nearest_address(&call, self.trusts_forwarded);
         let nearest = call.address();
         let Call {
             caller,

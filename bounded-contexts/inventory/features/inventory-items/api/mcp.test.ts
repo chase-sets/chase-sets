@@ -287,6 +287,7 @@ describe("inventory item MCP handlers", () => {
         reasonCode: "found",
         note: "  Behind display case  ",
         idempotencyKey: "bfe62e5f-2c1b-47f2-8279-9a0d138c9d21",
+        confirmed: true,
       }),
     );
     await handlers.toolHandlers["inventory.adjust-item"]?.(
