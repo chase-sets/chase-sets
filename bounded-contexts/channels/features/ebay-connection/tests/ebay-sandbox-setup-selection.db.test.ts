@@ -197,13 +197,11 @@ describe("ebay-sandbox-setup-selection", () => {
 
     const saved = await save(s.runtime());
     expect([saved.status, await saved.json()]).toMatchObject([200, { status: "active" }]);
-    const { rows } = await f
-      .db()
-      .query(
-        `SELECT event_id::text AS id, global_position::text AS position FROM event_store_events
+    const { rows } = await f.db().query(
+      `SELECT event_id::text AS id, global_position::text AS position FROM event_store_events
          WHERE stream_id=$1 AND event_type='channels.connection.activated'`,
-        [`channels.connection-${s.target.connectionId}`],
-      );
+      [`channels.connection-${s.target.connectionId}`],
+    );
     expect(rows).toHaveLength(1);
     expect(decodeCommitReceipt(saved.headers.get(CHASE_SETS_COMMIT_RECEIPT_HEADER))).toEqual([
       { sourceContextName: "channels", maxGlobalPosition: rows[0]!.position, eventIds: [rows[0]!.id] },
