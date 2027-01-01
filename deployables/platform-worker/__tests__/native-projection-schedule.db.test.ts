@@ -1902,9 +1902,9 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
         return operation?.state === "running" && at.position > 0 && at.position < position && operation;
       });
       const told = async () =>
-        rowsOf<{ name: string; attempt: string; error: string | null }>(
+        rowsOf<{ state: string; attempt: string; error: string | null }>(
           pools.control!,
-          "SELECT event_name AS name, snapshot ->> 'attemptCount' AS attempt, snapshot ->> 'lastError' AS error FROM platform_projection_operation_events WHERE operation_id = $1 ORDER BY sequence",
+          "SELECT snapshot ->> 'state' AS state, snapshot ->> 'attemptCount' AS attempt, snapshot ->> 'error' AS error FROM platform_projection_operation_events WHERE operation_id = $1 ORDER BY sequence",
           [operationId],
         );
       // One that waits long for the group's turn beside all the others is given back and tried again.
