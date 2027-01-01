@@ -48,9 +48,9 @@ const MAINTENANCE: &str = "/api/marketplace/google-shopping/maintenance/preview"
 const DIAGNOSTICS: &str = "/api/marketplace/google-shopping/diagnostics/snapshot";
 pub const SYNC_JOB: &str = "/api/marketplace/google-shopping/sync-jobs/{jobId}";
 const SYNC_JOB_EVENTS: &str = "/api/marketplace/google-shopping/sync-jobs/{jobId}/events";
-const SYNC: &str = "/api/marketplace/google-shopping/sync-jobs";
-const MAINTAIN: &str = "/api/marketplace/google-shopping/maintenance/sync-jobs";
-const REFRESH: &str = "/api/marketplace/google-shopping/diagnostics/refresh-jobs";
+pub const SYNC: &str = "/api/marketplace/google-shopping/sync-jobs";
+pub const MAINTAIN: &str = "/api/marketplace/google-shopping/maintenance/sync-jobs";
+pub const REFRESH: &str = "/api/marketplace/google-shopping/diagnostics/refresh-jobs";
 
 const ITEM_PAGES: Waits = Waits::On(&[
     "discovery-item-detail-projection",

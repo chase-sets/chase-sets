@@ -2877,6 +2877,40 @@ export async function deployPlatformToKubernetes(options = {}) {
   });
 }
 
+const nativeSchemaLookMark = "[native-schema-look] ";
+const nativeSchemaLookMaxLines = 100;
+const nativeSchemaLookMaxLineLength = 500;
+
+/**
+ * Says what the native schema bootstrap found beside the one that applied this release (native-schema-look.ts in
+ * platform-api). The Job's log is all there is of it, and the log is public, so only its own lines are repeated.
+ * Nothing that goes wrong here is a reason to fail a release that is already serving.
+ */
+export async function tellNativeSchemaLook(options = {}) {
+  const say = options.say ?? ((line) => console.error(line));
+  const warn = (text) => say(`::warning title=Native schema look::${text.replaceAll("%", "%25")}`);
+  const job = kubernetesComponentName(options.release ?? defaultRelease, "platform-bootstrap");
+  const read = await runProcess({
+    command: options.kubectlPath ?? "kubectl",
+    args: ["logs", `job/${job}`, "--namespace", options.namespace ?? defaultNamespace, "--request-timeout=30s"],
+    spawn: options.spawn,
+    captureOutput: true,
+    allowFailure: true,
+  });
+  const lines = (read.stdout ?? "")
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith(nativeSchemaLookMark))
+    .map((line) => line.slice(0, nativeSchemaLookMaxLineLength));
+  for (const line of lines.slice(0, nativeSchemaLookMaxLines)) say(line);
+  if (lines.includes(`${nativeSchemaLookMark}off.`)) return;
+  const problems = lines.filter((line) => / problem: /.test(line));
+  const unfinished = ["before", "after"].filter(
+    (moment) => !lines.some((line) => line.startsWith(`${nativeSchemaLookMark}${moment} done: `)),
+  );
+  if (problems.length > 0) warn(`${problems.length} problems. The first: ${problems[0]}`);
+  if (unfinished.length > 0) warn(`the log of ${job} has no finished look ${unfinished.join(" and ")} the bootstrap.`);
+}
+
 // The DOKS control plane can briefly lose its konnectivity bridge to an admission
 // webhook mid-upgrade. Production then restores the captured source with the exact
 // workflow rollback, waits for two consecutive server dry-run admissions inside one
@@ -4641,6 +4675,8 @@ async function main(argv, env = process.env, overrides = {}) {
     recordDeployedCortenMarketplaceImage(options);
     recordDeployedCortenPublicImage(options);
     console.log(JSON.stringify(evidence, null, 2));
+    if (["staging", "production"].includes(options.envOverrides?.DEPLOYMENT_ENVIRONMENT))
+      await tellNativeSchemaLook(options);
     return 0;
   }
 

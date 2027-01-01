@@ -2,6 +2,7 @@
 //! native host. README.md lists them, those left to the TypeScript, and the database access they need.
 
 mod activity;
+pub mod agents;
 mod attention;
 mod authored;
 mod authoring;

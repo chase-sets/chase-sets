@@ -604,7 +604,7 @@ it.skipIf(!config)(
             "SELECT 'stock:'||binding_id AS id FROM channels_ebay_seller_bindings WHERE account_id=$1",
             ["acc_" + seller],
           );
-          await spent(String(binding!.id), count, 1);
+          await spent(String(binding!.id), count, 10);
           await pass(seller, seller);
         }
         await selling("c-app-daily", { card: {} });
@@ -918,8 +918,8 @@ const RECEIPTS: readonly string[] = [
   "c-read-only=ran 1 1 1 | interval completed | c-read-only searched 1 | processed 1 | ready | can add 1 card (PSA Mint 9) | calls 1 of 1",
   "c-damaged=ran 1 1 0 | interval completed | processed 1 | failed access",
   "c-changed=ran 1 1 1 | interval completed | c-changed searched 1 | processed 1 | ready | can add 1 card (PSA Mint 9) | calls 1 of 1",
-  "c-one-left=ran 1 1 1 | interval completed | c-one-left searched 1 | processed 1 | ready | can add 1 card (PSA Mint 9) | calls 1 of 1+1 of 1+1 of 1+1 of 1+1 of 1+1 of 1",
-  "c-seller-daily=ran 1 1 0 | interval completed | processed 1 | failed seller-daily | calls 1 of 1+1 of 1+1 of 1+1 of 1+1 of 1+1 of 1",
+  "c-one-left=ran 1 1 1 | interval completed | c-one-left searched 1 | processed 1 | ready | can add 1 card (PSA Mint 9) | calls 10 of 10+10 of 10+10 of 10+10 of 10+10 of 10+1 of 1",
+  "c-seller-daily=ran 1 1 0 | interval completed | processed 1 | failed seller-daily | calls 10 of 10+10 of 10+10 of 10+10 of 10+10 of 10+10 of 10",
   "c-app-daily=ran 1 1 0 | interval completed | processed 1 | failed app-daily",
   "c-paused=ran 0 0 0 | interval completed | processed 0 | reading tried 0, due",
   "c-production=ran 0 0 0 | interval completed | processed 0 | reading tried 0, due",

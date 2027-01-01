@@ -23,6 +23,7 @@ to. A confirmation has Payments' code start the payment, which asks Stripe.
 | `GET /account/sell-list` | `sell_list.rs` |
 | `GET /account/sell-list/composite-review` | `list_review.rs`, `list_screen.rs` |
 | `POST /account/sell-list/readiness` | `list_checkout.rs`, `list_readiness.rs`, `list_plan.rs` |
+| `POST /account/sell-list/confirm` | `list_confirm.rs`, `list_handoff.rs` |
 | `GET /account/sell-list/payout-readiness` | `sell_list.rs` |
 | `GET /account/sell-list/ship-from-addresses` | `sell_list.rs` |
 | `GET /account/sell-list/offer-matches/{offerId}` | `offer_match.rs` |
@@ -49,9 +50,9 @@ to. A confirmation has Payments' code start the payment, which asks Stripe.
 | `GET /guest/command-attempts/{attemptId}` | `attempts.rs` |
 | `GET /support/checkout-references/{supportReference}` | `support.rs` |
 
-The two `POST` of `/cart/readiness` ask with a body and change nothing. The host relays the rest: the
-confirmation of a Sell List. It relays where a checkout is sent and its confirmation too if it has no
-`EASYPOST_API_KEY`, and the confirmation if it has no Stripe account.
+The two `POST` of `/cart/readiness` ask with a body and change nothing. The host relays the rest. It relays where a
+checkout is sent and its confirmation too if it has no `EASYPOST_API_KEY`, and the confirmation if it has no Stripe
+account.
 
 ## Who may read what
 
@@ -192,6 +193,19 @@ after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they 
     `address_standardization_suggested`, with both. One that nothing can be delivered to is 400. Where EasyPost
     fails, says nothing or cannot be understood, the address is taken as it is and is stored as unchecked. Nothing
     is sent out of the states or to a post office box.
+21. To confirm a Sell List, Marketplace first takes the steps its seller reviewed, line by line: it accepts each
+    offer, and creates and publishes a listing for what no offer takes. Each step is a change of Marketplace's own,
+    asked for the seller, with their permissions and counted against their limits, under a name made of the
+    confirmation and the line. Then one event, `checkout.sell-list.checkout-confirmed`, says what came of them, at the
+    version of the list that was read.
+22. The steps and that event are not one transaction. Where a step is not taken the answer is 409
+    `checkout_handoff_interrupted` and says how each line stands, and nothing is stored of the list. It says why in
+    Marketplace's words where Marketplace refused the step with any, in Checkout's where the seller has to review the
+    sale again, and otherwise in one sentence that is always the same. Whoever confirms the same again, at either host,
+    meets the steps that were taken under their names, and goes on with the next. The same is so where the host ends
+    in between.
+23. A confirmation asks for no payment, payout or label. The order of a sold offer and what follows it are made by
+    the workers.
 
 ## What a confirmation does
 
@@ -255,6 +269,11 @@ What is left are the settings of the routes a confirmation asks, which `routes.r
 Payments' for Prepaid Balance, and the rate limits of Auth, Marketplace and Payments. None has to be there. Each counts
 as if the buyer had asked that route.
 
+`CHASE_SETS_RATE_LIMITS_DISABLED`, `CHASE_SETS_TRUST_FORWARDED_HEADERS` and what
+[Marketplace](../../../../../marketplace/features/listings/api/marketplace-api/README.md#settings) reads to accept an
+offer: how many offers an account and an address may accept, and which address a request comes from. None has to be
+there. A confirmed Sell List and Marketplace's own route count together.
+
 ## Database access
 
 The host needs `DATABASE_URL_CHECKOUT`, `DATABASE_URL_ORDERING`, `DATABASE_URL_COMMERCIAL_TERMS`,
@@ -292,7 +311,8 @@ READMEs list, even where the environment does not name them:
    Inventory and settles in Marketplace.
 4. What a sale to an offer comes to, by
    [Marketplace](../../../../../marketplace/features/listings/api/marketplace-api/README.md#what-checkout-asks),
-   from Commercial Terms and Identity.
+   from Commercial Terms and Identity. For a confirmed Sell List it also accepts offers and creates and publishes
+   listings, with the access to Marketplace, Pricing, Inventory and Ordering that those routes need.
 5. A confirmation, by the routes of Inventory, Ordering, Marketplace and Payments that hold stock, make and find
    orders, make an Offer, and find and start a payment. They are asked in this process as the buyer, with the same permissions,
    limits and refusals as over HTTP, and are not relayed.
@@ -372,13 +392,18 @@ READMEs list, even where the environment does not name them:
 21. An address that is too long for an event is 400 `payload_too_large` here, and a card bought at once or an Offer
     that is started with too much text is 400 `cart_too_large`. The TypeScript routes say 500.
 22. This host waits 15 seconds for EasyPost to say something of an address, and then takes it as unchecked.
-23. A confirmation has the 30 seconds of every answer. After that its buyer is told 503, while the confirmation goes
+23. A Sell List that is changed while Marketplace takes its steps is 409 `conflict`, in words of its own here. The
+    TypeScript route says 400 where the change took a line out that was sold. What Marketplace did stays done on
+    both.
+24. Who confirms a Sell List is looked up once, as for any request here. The TypeScript asks Marketplace over HTTP,
+    where they are looked up for each step, so a session that ends meanwhile stops the steps that are left there.
+25. A confirmation has the 30 seconds of every answer. After that its buyer is told 503, while the confirmation goes
     on to its end. Sent again it is told what became of it, or that the payment is in progress.
-24. What the payment has to be read after is taken from the header `Chase-Sets-Read-After-Write`. The TypeScript
+26. What the payment has to be read after is taken from the header `Chase-Sets-Read-After-Write`. The TypeScript
     route also reads it from the query of the request.
-25. Who confirms is looked up once, with what they may do. The TypeScript route looks it up again for each of the
+27. Who confirms is looked up once, with what they may do. The TypeScript route looks it up again for each of the
     routes it asks, so there a session that ends meanwhile ends the confirmation too.
-26. A confirmation is left to the TypeScript API, as rule 16 has it, only until something is stored or Ordering or
+28. A confirmation is left to the TypeScript API, as rule 16 has it, only until something is stored or Ordering or
     Stripe is asked to change something: a choice it was sent with, a hold that is let go, its preview, its
     orders, or the end of an earlier declined payment. After that this host alone answers it. Where it finds no
     room it is 500, or 409 once its payment was begun, and it can be sent again. EasyPost may have been asked
@@ -392,7 +417,8 @@ READMEs list, even where the environment does not name them:
 `native-checkout-entry-parity.test.ts`, and for what a Sell List
 comes to and how a guest's is taken over `native-checkout-review-parity.test.ts` and
 `native-checkout-list-merge-parity.test.ts`, and for whether it can be confirmed
-`native-checkout-list-readiness-parity.test.ts`, in
+`native-checkout-list-readiness-parity.test.ts`, and for what is sold then
+`native-checkout-list-confirm-parity.test.ts`, in
 `deployables/platform-api/__tests__` send the same requests to the TypeScript API and to this host in
 front of a second one, on two copies of the same databases. They compare the status, headers and body of
 each answer, and what is stored. They are run like the one for

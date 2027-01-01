@@ -6,7 +6,7 @@ use chase_sets_api_mounts::{Answer, AskedRoute, Context, Failed, Hosted};
 use chase_sets_auth_api::for_checkout::Contacts;
 use chase_sets_fulfillment_api::for_checkout::Setups;
 use chase_sets_inventory_api::for_checkout::Holds;
-use chase_sets_marketplace_api::for_checkout::Quotes;
+use chase_sets_marketplace_api::for_checkout::{Quotes, Sales};
 use chase_sets_ordering_api::for_checkout::Previews;
 use chase_sets_payments_api::for_checkout::Fees;
 use chase_sets_projection_runner::js;
@@ -43,6 +43,7 @@ pub struct Others {
     pub quotes: Quotes,
     pub setups: Setups,
     pub risks: Risks,
+    pub sales: Sales,
     pub contacts: Contacts,
     /// Where stock is held, and what became of a try at it.
     pub hold: AskedRoute,
@@ -73,6 +74,7 @@ impl Others {
             quotes: Quotes::new(hosted),
             setups: Setups::new(hosted),
             risks: Risks::new(hosted),
+            sales: Sales::new(hosted),
             contacts: Contacts::new(hosted),
             hold: change(inventory, "/api/inventory/checkout-reservations"),
             hold_attempt: read(inventory, "/api/inventory/mutation-attempts/{id}"),

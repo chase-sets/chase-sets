@@ -2,6 +2,7 @@
 //! have to wait for, and the handlers behind them. It names no web framework, so a context's routes
 //! can be tested without one. README.md says what a request has passed when a handler runs.
 
+mod address;
 pub mod agent_tools;
 mod applied;
 mod asking;
@@ -30,6 +31,7 @@ mod route_waits;
 pub mod rows;
 pub mod sites;
 
+pub use address::{TRUSTED, nearest_address};
 pub use asking::{AskedRoute, Asker, Question, Told};
 pub use bytes::Bytes;
 pub use commits::Commits;
@@ -262,6 +264,13 @@ impl Params {
             .iter()
             .find(|(key, _)| *key == name)
             .map_or("", |(_, value)| value)
+    }
+}
+
+/// For a handler that is asked in another way than by its path.
+impl FromIterator<(&'static str, String)> for Params {
+    fn from_iter<I: IntoIterator<Item = (&'static str, String)>>(named: I) -> Self {
+        Self(named.into_iter().collect())
     }
 }
 
