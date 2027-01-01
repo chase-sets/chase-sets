@@ -1271,6 +1271,7 @@ it.skipIf(!config)(
         for (const id of ["bank_waits", "bank_broke", "bank_gone", "bank_other", "bank_open"]) await debits(id, 1);
         for (const id of ["bank_retried", "bank_cut", "bank_won", "bank_less"]) await debits(id, 1);
         await debits("bank_again", 1, [...sent, "refused_by_bank"]);
+        // Nobody asks about one that was given up: its room is free, and only Stripe's report can tell that it was paid.
         await debits("bank_back", 1, ["claimed", "never_created", "created"]);
         await debits("bank_ended", 1, [...sent, "refused_by_bank", "cancelled"]);
         await debits("bank_lost", 1, ["claimed"]);
@@ -1308,7 +1309,6 @@ it.skipIf(!config)(
           "GET pi_bank_less": [stands("bank_less", unpaid, broke)],
           "POST pi_bank_less/cancel": [stands("bank_less", "canceled", { amount: 2602 })],
           "GET pi_bank_again": [stands("bank_again", "processing")],
-          "GET pi_bank_back": [stands("bank_back", "processing")],
           "FIND wfp_bank_lost": [found(intent("bank_lost", unpaid, broke))],
           "POST pi_bank_lost/cancel": [stands("bank_lost", "canceled")],
           "FIND wfp_bank_never": [found()],
@@ -1330,7 +1330,6 @@ it.skipIf(!config)(
           "POST pi_bank_cut/cancel": [stands("bank_cut", "canceled")],
           "GET pi_bank_less": [stands("bank_less", "canceled")],
           "GET pi_bank_again": [stands("bank_again", "succeeded")],
-          "GET pi_bank_back": [stands("bank_back", "succeeded")],
         });
         await again("p-later");
         await forget();
@@ -1606,6 +1605,8 @@ const RECEIPTS: string[] = [
   "g-next=ran 1 1 1 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 |  | taken+refund:committed wallet+prepaid-refund-committed.v1:taken",
   "i-mismatched=ran 7 3 3 euros=funding-provider-amount-mismatch short=funding-provider-amount-mismatch late_short=funding-provider-amount-mismatch ended_euros=funding-provider-amount-mismatch operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 7 4 euros:funding-provider-amount-mismatch short:funding-provider-amount-mismatch late_short:funding-provider-amount-mismatch ended_euros:funding-provider-amount-mismatch | GET pi_other, GET ch_other, GET pi_euros, GET ch_euros, GET pi_short, GET ch_short, GET pi_late_short, POST pi_late_short/cancel, GET pi_late_blank, POST pi_late_blank/cancel, GET pi_ended_euros, FIND wfp_anonymous, GET ch_anonymous | other+captured late_blank+failed anonymous+created anonymous+captured",
   "i-matched=ran 4 4 4 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 4 0 | GET pi_euros, GET ch_euros, GET pi_short, GET ch_short, GET pi_late_short, GET pi_ended_euros | euros+captured short+captured late_short+cancelled ended_euros+cancelled",
+  "p-debits=ran 20 15 14 bank_short=funding-provider-amount-mismatch bank_idle_euros=funding-provider-amount-mismatch bank_other=stripe-refused-400 bank_cut=stripe-unreachable bank_less=funding-provider-amount-mismatch operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 20 5 bank_short:funding-provider-amount-mismatch bank_idle_euros:funding-provider-amount-mismatch bank_other:funding-reconciliation-required bank_cut:funding-reconciliation-required bank_less:funding-provider-amount-mismatch | GET pi_bank_way, GET pi_bank_paid, GET ch_bank_paid, GET pi_bank_short, GET ch_bank_short, GET pi_bank_idle, POST pi_bank_idle/cancel, GET pi_bank_idle_paid, POST pi_bank_idle_paid/cancel, GET pi_bank_idle_euros, POST pi_bank_idle_euros/cancel, GET pi_bank_waits, GET pi_bank_broke, POST pi_bank_broke/cancel, GET pi_bank_gone, POST pi_bank_gone/cancel, GET pi_bank_other, POST pi_bank_other/cancel, GET pi_bank_open, POST pi_bank_open/cancel, GET pi_bank_retried, POST pi_bank_retried/cancel, GET pi_bank_cut, POST pi_bank_cut/cancel, GET pi_bank_won, POST pi_bank_won/cancel, GET pi_bank_less, POST pi_bank_less/cancel, GET pi_bank_again, FIND wfp_bank_lost, POST pi_bank_lost/cancel, FIND wfp_bank_never | bank_way+authorized bank_paid+captured bank_idle+cancelled bank_idle_paid+authorized bank_broke+failed bank_broke+cancelled bank_gone+failed bank_gone+cancelled bank_other+failed bank_open+failed bank_retried+failed bank_retried+authorized bank_cut+failed bank_won+failed bank_won+captured bank_less+failed bank_again+authorized bank_lost+created bank_lost+failed bank_lost+cancelled bank_never+failed bank_unsent+failed",
+  "p-later=ran 11 11 11 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 11 0 | GET pi_bank_way, GET ch_bank_way, GET pi_bank_short, GET ch_bank_short, GET pi_bank_idle_paid, POST pi_bank_idle_paid/cancel, GET pi_bank_idle_euros, GET pi_bank_waits, GET pi_bank_other, GET pi_bank_open, GET pi_bank_retried, POST pi_bank_retried/cancel, GET pi_bank_cut, POST pi_bank_cut/cancel, GET pi_bank_less, GET pi_bank_again, GET ch_bank_again | bank_way+captured bank_short+captured bank_idle_paid+failed bank_idle_paid+cancelled bank_idle_euros+cancelled bank_waits+authorized bank_other+cancelled bank_open+authorized bank_retried+failed bank_retried+cancelled bank_cut+cancelled bank_less+cancelled bank_again+captured",
   "j-strange=ran 2 1 0 strange=record-refused operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 2 1 strange:funding-reconciliation-required | GET pi_after | ",
   "j-no-reservations=database refused | failed | 0",
   "j-locked=ran 2 1 0 locked=record-unavailable operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | GET pi_unlocked | ",
