@@ -167,7 +167,9 @@ async function shop() {
           })),
         };
       }
-      const { status = "ACTIVE", quantity } = ebay.offers[listingId]!;
+      const offer = ebay.offers[listingId];
+      if (!offer) return { total: 0 };
+      const { status = "ACTIVE", quantity } = offer;
       return {
         total: 1,
         size: 1,
@@ -483,8 +485,10 @@ describe("a card that was added from an eBay listing", () => {
     await s.confirm(card);
     await sell(ago(1));
     expect(await s.onSale()).toEqual([card, managed]);
+    // eBay sold it after the seller's word, which ends that word.
     await sell(new Date(Date.now() + 1000));
     expect(await s.mayGoOnSale(card)).toBe(false);
+    expect(await s.onSale()).toEqual([managed]);
   });
 
   it("waits for the seller's word alone once eBay is disconnected, and is forgotten with the account", async () => {

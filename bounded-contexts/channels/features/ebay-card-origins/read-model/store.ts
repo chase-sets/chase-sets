@@ -135,8 +135,8 @@ export async function recordOriginSales(
     `UPDATE channels_ebay_card_origins origin SET missing_at=now(),confirmed_at=NULL,retry_at=now(),attempts=0
      FROM (SELECT listing_id,max(sold_at) AS sold_at FROM unnest($2::text[],$3::timestamptz[]) line(listing_id,sold_at)
        GROUP BY listing_id) sale
-     WHERE origin.binding_id=$1 AND origin.external_listing_id=sale.listing_id AND origin.missing_at IS NULL
-       AND NOT ${managedSql} AND (origin.confirmed_at IS NULL OR origin.confirmed_at<sale.sold_at)
+     WHERE origin.binding_id=$1 AND origin.external_listing_id=sale.listing_id AND NOT ${managedSql}
+       AND CASE WHEN origin.confirmed_at IS NULL THEN origin.missing_at IS NULL ELSE origin.confirmed_at<sale.sold_at END
        AND (origin.seen_at IS NULL OR origin.seen_at-make_interval(secs => $4)<sale.sold_at)`,
     [bindingId, sales.map((sale) => sale.listingId), sales.map((sale) => sale.soldAt), searchLagSeconds],
   );
