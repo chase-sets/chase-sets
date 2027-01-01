@@ -511,6 +511,7 @@ describe("staging aggregate direct backend envelope", () => {
         "magic-link-email",
         "cancel-refund,support-refund,payment-source,coverage-reserve,coverage-recover",
         "desired-state,order-reserve,channel-sold,label-postage,case-delivery,notice-facts",
+        "dispute-holds,dispute-orders,dispute-support,metrics-disputes,notice-disputes,offer-accept,offer-batch-end",
       ].join(","),
     );
     // Staging alone lists the one group that is wider, with eight sources.
@@ -588,15 +589,15 @@ describe("staging aggregate direct backend envelope", () => {
 
   it("counts the pass of a job that runs apart beside the host's own", () => {
     const input = inputs();
-    // Staging hands the host twenty-two long jobs and the ten dispatchers, which alone wait on another service, and
+    // Staging hands the host twenty-six long jobs and the ten dispatchers, which alone wait on another service, and
     // production sixteen of the long ones.
     expect(input.productionNativeJobs).not.toMatch(
-      /notification-dispatcher|bulk-reprice-jobs|tcgplayer-orders|checkout-hold|measure-sweep|session-closure|carrier-event/u,
+      /notification-dispatcher|bulk-reprice-jobs|tcgplayer-orders|checkout-hold|measure-sweep|session-closure|carrier-event|refunded-order|google-shopping/u,
     );
     expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(
-      /return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|payment-deadline|payments\.reconciliation|wallet-funding|payout-/u,
+      /return-|postage-|embedding|provider-scope|webhook-dispatcher|evidence-operation|payment-deadline|payments\.reconciliation|wallet-funding|payout-/u,
     );
-    expect(input.nativeJobs.split(",").filter((name) => nativeDispatchPassSessions(name, true) > 0)).toHaveLength(32);
+    expect(input.nativeJobs.split(",").filter((name) => nativeDispatchPassSessions(name, true) > 0)).toHaveLength(36);
     // The long ones pass one at a time, the widest being the job that prices and lists unlisted stock, and a
     // dispatcher beside them.
     expect(nativeDispatchPassSessions(input.nativeJobs, true)).toBe(10);
@@ -673,6 +674,7 @@ describe("staging aggregate direct backend envelope", () => {
     ).toBe(0);
     // Ordering, control and Payments.
     expect(nativeDispatchPassSessions("ordering.payment-deadline-sweep", true)).toBe(3);
+    expect(nativeDispatchPassSessions("ordering.refunded-order-cancellation", true)).toBe(3);
     // Payments, control and Settlement.
     expect(nativeDispatchPassSessions("payments.reconciliation", true)).toBe(3);
     expect(nativeDispatchPassSessions("payments.wallet-funding-reconciliation", true)).toBe(3);
