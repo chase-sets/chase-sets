@@ -1224,13 +1224,18 @@ it.skipIf(!config)(
         // Money added by card waits before a label can use it. What a hold set aside is spent as it was;
         // the rest, or all of it once the hold is gone, comes from earnings before it comes from what waits.
         const today = new Date().toISOString();
-        const unheld = { minutes: 90, held: false } as const;
         await purchase("waiting", bought, {
           ...labelled("waiting"),
-          ...unheld,
+          minutes: 91,
+          held: false,
           more: [added("waiting", "50.00", today)],
         });
-        await purchase("waited", bought, { ...labelled("waited"), ...unheld, more: [added("waited", "3.00")] });
+        await purchase("waited", bought, {
+          ...labelled("waited"),
+          minutes: 90,
+          held: false,
+          more: [added("waited", "3.00")],
+        });
         await purchase("dearer", bought, {
           ...labelled("dearer", { postageAmountCents: 600 }),
           minutes: 89,
@@ -1311,4 +1316,5 @@ const RECEIPTS = [
   "t-native-waits=not due",
   "t-native=ran 2 2 1",
   "t-incumbent-waits=not due",
+  "u-waits=ran 4 4 3 waiting:charged-after-hold-ended waited:charged-after-hold-ended | 4 3 1 0 waited:charged-after-hold-ended waiting:charged-after-hold-ended |  | pop_dearer+effect-applied pop_waited+effect-applied pop_waiting+effect-applied acc_waiting+ledger-entry-posted acc_waited+ledger-entry-posted acc_dearer+spend-hold-released acc_dearer+ledger-entry-posted",
 ];
