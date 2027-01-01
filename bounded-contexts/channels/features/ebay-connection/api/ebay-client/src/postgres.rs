@@ -46,14 +46,13 @@ pub struct Owner {
 /// `lockEbayConnectionBinding`: it stays locked until the transaction ends.
 pub async fn owner(handler: &Handler<'_>, connection: &str) -> Result<Option<Owner>, Error> {
     let rows = handler.rows(BINDING, &[&connection]).await?;
-    let owner = rows.first().map(|binding| {
-        Ok(Owner {
-            account: binding.try_get(1)?,
-            environment: binding.try_get(2)?,
-        })
-    });
-    let owner: Result<_, tokio_postgres::Error> = owner.transpose();
-    owner.map_err(|_| Error::State)
+    let Some(binding) = rows.first() else {
+        return Ok(None);
+    };
+    Ok(Some(Owner {
+        account: binding.try_get(1).map_err(|_| Error::State)?,
+        environment: binding.try_get(2).map_err(|_| Error::State)?,
+    }))
 }
 
 /// The credential of `connection`, whose binding stays locked. None where the

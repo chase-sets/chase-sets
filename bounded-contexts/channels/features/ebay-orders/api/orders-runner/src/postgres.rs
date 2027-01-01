@@ -17,8 +17,8 @@ use chase_sets_projection_runner::postgres::{
     steps::{Completion, Fault, Steps, Tally, run_steps_fenced},
 };
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
-pub use reads::SOON;
 use chrono::{DateTime, Utc};
+pub use reads::SOON;
 use std::{
     cell::{Cell, RefCell},
     num::NonZeroU32,
