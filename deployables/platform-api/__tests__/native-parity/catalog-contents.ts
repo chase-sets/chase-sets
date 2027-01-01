@@ -115,12 +115,12 @@ export async function reads(bench: Bench) {
         200,
         `/containers/${item[which]}/authoring${query}`,
       );
-  // Together the events of this one are larger than what a request may hold.
-  const filler: JsonObject = { note: "x".repeat(60_000) };
+  // Kept together, the events of this one are more than a request may hold. A page of them is not.
+  const filler: JsonObject = { note: "x".repeat(6_000) };
   await told(
     bench,
     "catalog.product-contents-cat_long",
-    Array.from({ length: 110 }, () => ["catalog.product-contents.replaced", filler] as const),
+    Array.from({ length: 600 }, () => ["catalog.product-contents.replaced", filler] as const),
   );
   await read("a container with a long history", 200, "/containers/cat_long/authoring");
   await read("with blanks around the id", 200, `/containers/%20${item.held}%20/authoring`);
