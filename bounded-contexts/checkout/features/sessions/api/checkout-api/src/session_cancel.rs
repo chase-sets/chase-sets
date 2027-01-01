@@ -9,7 +9,7 @@ use crate::{
     session_state::{NOT_FOUND, State, Stop, says},
 };
 use chase_sets_api_mounts::{Answer, Caller, Failed, coerce};
-use chase_sets_event_store::{NewEvent, Stored, now};
+use chase_sets_event_store::{NewEvent, Stored, Trace, now};
 use chase_sets_inventory_api::for_checkout::Holds;
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -26,12 +26,13 @@ pub(crate) const UNCERTAIN: &str = "We couldn't hold the stock for this checkout
 pub(crate) struct Ended {
     pub session: Row,
     is_new: bool,
-    released: Vec<String>,
-    stored: Vec<Stored>,
+    pub released: Vec<String>,
+    pub stored: Vec<Stored>,
 }
 
 pub async fn cancel(who: &Chooser<'_>, caller: &Caller, others: &Others) -> Result<Answer, Failed> {
-    match cancelled(who, caller, &others.holds).await {
+    let trace = who.context.trace.clone();
+    match cancelled(who, caller, &others.holds, trace).await {
         Ok(ended) => Ok(Answer::ok(ended.told(who.session))),
         Err(Stop::Failed(failed)) => Err(failed),
         Err(Stop::Refused { code, message }) => Ok(if code == NOT_CANCELLABLE {
@@ -44,11 +45,12 @@ pub async fn cancel(who: &Chooser<'_>, caller: &Caller, others: &Others) -> Resu
     }
 }
 
-/// `cancelCheckout`
+/// `cancelCheckout`. `trace` is the request's, under which the holds are let go.
 pub(crate) async fn cancelled(
     who: &Chooser<'_>,
     caller: &Caller,
     holds: &Holds,
+    trace: Option<Trace>,
 ) -> Result<Ended, Stop> {
     let state = {
         let mut db = who.db.session().await.map_err(Failed::from)?;
@@ -69,8 +71,8 @@ pub(crate) async fn cancelled(
     let mut released = Vec::new();
     for hold in active(&state)? {
         let hold = hold.as_str().ok_or_else(unread)?;
-        let trace = who.context.trace.clone();
-        let answer = holds.release(caller, trace, who.session, hold).await;
+        let answer = holds.release(caller, trace.clone(), who.session, hold);
+        let answer = answer.await;
         let answer = answer.map_err(|failed| {
             // The buyer asks again, and finds what became of it.
             tracing::warn!(
@@ -97,15 +99,18 @@ pub(crate) async fn cancelled(
 }
 
 impl Ended {
-    fn told(self, session: &str) -> Value {
-        let status = if self.is_new {
+    pub(crate) fn status(&self) -> &'static str {
+        if self.is_new {
             "cancelled"
         } else {
             "already-cancelled"
-        };
+        }
+    }
+
+    fn told(self, session: &str) -> Value {
         let told = json!({
             "session_id": session,
-            "status": status,
+            "status": self.status(),
             "cancelled_at": self.session.get("cancelled_at"),
             "released_reservation_ids": self.released,
         });

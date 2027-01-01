@@ -217,7 +217,7 @@ fn found(row: Option<impl Into<Value>>, missing: &str) -> Result<Value, Stopped>
 }
 
 /// A refusal has the words of its route.
-fn refusal(stop: Stop) -> Stopped {
+pub fn refusal(stop: Stop) -> Stopped {
     match stop {
         Stop::Failed(failed) => failed.into(),
         Stop::Told(answer) if answer.is_unconfirmed() => {
@@ -306,7 +306,7 @@ fn blank(name: &str) -> String {
 }
 
 /// The message of a `ZodError`.
-fn listed(issues: &[Value]) -> String {
+pub fn listed(issues: &[Value]) -> String {
     serde_json::to_string_pretty(issues).unwrap_or_default()
 }
 
@@ -329,6 +329,7 @@ mod tests {
             is_operators: true,
             is_repeat: false,
             origin: String::new(),
+            address: None,
             trace: None,
         }
     }

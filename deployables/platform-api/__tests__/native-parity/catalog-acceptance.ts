@@ -20,8 +20,8 @@ const record = (n: number) => id("ref", 1_200 + n);
 const isPartOf = (referenceId: string) => ({ relationshipType: "part-of", referenceId });
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 /** The record a proposal becomes. */
-const recordOf = (proposalId: string) => `ref_${sha256(proposalId).slice(0, 26)}`;
-const historyOf = (recordId: string) => `catalog.reference-record-${recordId}`;
+export const recordOf = (proposalId: string) => `ref_${sha256(proposalId).slice(0, 26)}`;
+export const historyOf = (recordId: string) => `catalog.reference-record-${recordId}`;
 const line = { lorcana: record(1), magic: record(2) } as const;
 
 /** The product line of Magic: a game has one, and another part of the spec may have made it. */
@@ -35,7 +35,7 @@ async function lineOfMagic({ databases }: Bench) {
 
 /** Sets that were proposed, on both sides alike. Each has a name and a code that no other has. */
 let count = 0;
-async function propose({ databases }: Bench, name: string, more: Row = {}) {
+export async function propose({ databases }: Bench, name: string, more: Row = {}) {
   const n = (count += 1);
   const proposalId = `accept-${name}`;
   const row = {
@@ -340,7 +340,7 @@ export async function created(bench: Bench) {
   await bench.compare.same("sets after some were created", 200, bench.at("/scope-records?limit=100", admin));
 }
 
-const mappingId = (scopeRecordId: string, providerKey: string, unitKey: string) =>
+export const mappingId = (scopeRecordId: string, providerKey: string, unitKey: string) =>
   sha256(JSON.stringify({ scopeRecordId, providerKey, unitKey }));
 
 /** What providers call a proposed set goes to the one it was accepted onto. */
@@ -432,7 +432,7 @@ export async function repointed(bench: Bench) {
   await compare.same("what providers call sets, after it all", 200, at("/provider-scope-mappings/inbox", admin));
 }
 
-const observed = (scopeRecordId: string, unitKey: string, more: JsonObject): JsonObject => ({
+export const observed = (scopeRecordId: string, unitKey: string, more: JsonObject): JsonObject => ({
   mappingId: mappingId(scopeRecordId, "zz", unitKey),
   scopeRecordId,
   providerKey: "zz",

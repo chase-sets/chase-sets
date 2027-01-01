@@ -56,6 +56,9 @@ pub struct ToolCall {
     pub is_repeat: bool,
     /// The origin the caller used.
     pub origin: String,
+    /// Where the caller is, if the proxy in front says so, for a limit that counts by it. It is not to be logged or
+    /// told.
+    pub address: Option<String>,
     pub trace: Option<Trace>,
 }
 
@@ -244,6 +247,7 @@ mod tests {
             is_operators: false,
             is_repeat: false,
             origin: String::new(),
+            address: None,
             trace: None,
         }
     }

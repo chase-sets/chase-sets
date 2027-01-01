@@ -10,13 +10,21 @@ type Key = Readonly<{ level: "item" | "product"; providerKey: string; externalKe
 type Told = readonly [kind: string, payload: JsonObject];
 type Binding = Readonly<{ to?: string; version?: 1 | 2; execution?: JsonObject; since?: readonly Told[] }>;
 
-const detach = (itemId: string) => `/items/${itemId}/detach-promotion-target-references`;
-const made = (n: number) => id("cat", 960 + n);
-const card = (externalKey: string, providerKey = "tcgplayer"): Key => ({ level: "item", providerKey, externalKey });
-const sku = (externalKey: string, providerKey = "tcgplayer"): Key => ({ level: "product", providerKey, externalKey });
+export const detach = (itemId: string) => `/items/${itemId}/detach-promotion-target-references`;
+export const made = (n: number) => id("cat", 960 + n);
+export const card = (externalKey: string, providerKey = "tcgplayer"): Key => ({
+  level: "item",
+  providerKey,
+  externalKey,
+});
+export const sku = (externalKey: string, providerKey = "tcgplayer"): Key => ({
+  level: "product",
+  providerKey,
+  externalKey,
+});
 
 /** An item that has these keys, as its events say. */
-const holding = (bench: Bench, itemId: string, keys: readonly Key[], since: readonly Told[] = []) =>
+export const holding = (bench: Bench, itemId: string, keys: readonly Key[], since: readonly Told[] = []) =>
   told(bench, `catalog.item-${itemId}`, [
     [
       "catalog.catalog-item.created",
@@ -38,7 +46,12 @@ const holding = (bench: Bench, itemId: string, keys: readonly Key[], since: read
   ]);
 
 /** Imports count the key as the item's: `promotionTargetBindingStream`, which a key of version 1 has as it was written. */
-function counted(bench: Bench, key: Key, itemId: string, { to, version = 2, execution, since = [] }: Binding = {}) {
+export function counted(
+  bench: Bench,
+  key: Key,
+  itemId: string,
+  { to, version = 2, execution, since = [] }: Binding = {},
+) {
   const identity = JSON.stringify([key.level, key.providerKey, key.externalKey]);
   const stream = `catalog.promotion-target-${createHash("sha256").update(identity).digest("hex")}`;
   const bound = { version, key, targetId: to ?? itemId, operationId: "parity", generation: 1 };

@@ -147,6 +147,40 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 
 A sign-in is looked up for each request, so what one host ended lets nobody in at the other.
 
+## What agents read and change
+
+At `/mcp`, `agents.rs` answers these tools with what the routes do. The
+[host](../../../../../deployables/platform-api/native/README.md#what-agents-find) lets in operators of the platform and
+nobody else, answers a tool only while its route is native, and keeps the keys of the two changes.
+
+| Tool                          | Route under `/api/auth`              |
+| ----------------------------- | ------------------------------------ |
+| `auth.list-sessions`          | `/sessions`                          |
+| `auth.get-session`            | `/sessions/{id}`                     |
+| `auth.revoke-session`         | `POST /sessions/{id}/revoke`         |
+| `auth.switch-session-account` | `POST /sessions/{id}/switch-account` |
+
+1. Everybody's sign-ins are told and changed, also by an agent of an operator. At the routes an agent has only those
+   of the user it acts for.
+2. The account of a move is looked at before the sign-in is, and has to begin with `acc_`.
+3. What cannot be done is refused in words of the tools' own. A change that came second is refused too. The
+   refusal is the answer to its key, so asking again takes a new one.
+4. Ending a sign-in waits for nobody, as at its route. Ending one that was ended is answered the same.
+
+`agents/inviting.rs` answers two more, where the routes of Identity are native too: `identity.create-and-send-invitation`
+and `identity.resend-and-send-invitation`. Identity stores the invitation, and then the link is sent as
+`POST /invitations/acceptance-link/request` sends it, to the page of the invitation at the site the agent asked.
+
+1. The limits of that route count here as well, for the invitation and for the address the agent asks from.
+2. Where the link is not sent, for whatever reason, the invitation stays and the caller is told "The invitation was
+   saved, but its acceptance email could not be sent." That is the answer to its key. To have the link sent,
+   somebody finds the invitation and sends it again under another key.
+3. Auth waits up to two and a half seconds until it has read of the invitation. One it has not read of by then is
+   stored, and its link is not sent.
+4. A host that ends between the two leaves an invitation without a link. What came of its key is unknown, and the key
+   invites nobody a second time.
+5. The log says that a link was not sent, and not to whom.
+
 ## Signing in
 
 1. An address nobody has, somebody without a password and a wrong password get the same answer, 401, and a

@@ -132,6 +132,18 @@ after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they 
    is stored and the caller is told why (rule 1 below). The events carry no trace, as in the TypeScript.
 4. `dryRun` is refused, as in the TypeScript.
 
+Two more tools there change a checkout, in `agents/session_tools.rs`: `checkout.select-saved-address` and
+`checkout.cancel-session`. Both take `orders.manage`. The host keeps their keys and runs a call once under its key.
+
+1. An address is one the account saved, by its `adr_` id. The carrier is asked about it and it is stored as at the route.
+   An address the carrier would write another way is refused in words: a tool does not choose between the two.
+2. Where the host has no account at the carrier, the TypeScript API answers that tool. While
+   `CHASE_SETS_CHECKOUT_CLOSED` closes, it is refused with `checkout_closed`.
+3. A cancel lets go of the holds and then ends the checkout, as its buyer's own does, also while checkouts are closed. Of a
+   checkout that is cancelled already it tells that. A hold that Inventory does not know, or that may not be gone, is
+   refused in the words a buyer is told at the route.
+4. Both name the checkout as `chase-sets://checkout/{account}/sessions/{session}`, and the events they stored.
+
 ## What a change stores
 
 1. A cart is a stream, `checkout.cart-{owner}`, and each command on a line is one event. A request

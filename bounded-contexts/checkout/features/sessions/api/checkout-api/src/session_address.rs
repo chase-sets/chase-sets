@@ -14,7 +14,7 @@ use chase_sets_easypost::{
     Address, EasyPost,
     choice::{self, Decision, Judged, Verdict},
 };
-use chase_sets_event_store::{NewEvent, now};
+use chase_sets_event_store::{NewEvent, Stored, now};
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
@@ -54,28 +54,40 @@ async fn sent(who: &Chooser<'_>, easypost: &EasyPost, body: &Value) -> Result<Op
     let said = session_preview::address(said)?;
     let decision = body.get("addressVerificationDecision");
     let decision = decision.and_then(Value::as_str).and_then(Decision::named);
-    let address = address(&said);
+    match placed(who, easypost, &said, decision).await {
+        Ok(Ok(_)) => Ok(None),
+        Ok(Err(suggested)) => Ok(Some(asked_back(&said["shippingAddressId"], &suggested))),
+        // It is not the cart that is too large here.
+        Err(Stop::Refused { code, .. }) if code == TOO_LARGE => {
+            Err(Stop::refused(TOO_LONG, NOT_KEPT))
+        }
+        Err(stop) => Err(stop),
+    }
+}
+
+/// `setShippingAddress`: what was stored once the address is the session's, or the address that EasyPost suggests
+/// instead, which its buyer has to choose first.
+pub(crate) async fn placed(
+    who: &Chooser<'_>,
+    easypost: &EasyPost,
+    said: &Value,
+    decision: Option<Decision>,
+) -> Result<Result<Vec<Stored>, Box<Judged>>, Stop> {
+    let address = address(said);
     // Whatever EasyPost fails with, the address is taken as it is.
     let checked = easypost.check(&address).await.ok();
-    let id = &said["shippingAddressId"];
     let judged = match choice::judged(address, checked, decision, &now()) {
         Verdict::Undeliverable => return Err(Stop::refused(UNDELIVERABLE, NOT_DELIVERED)),
-        Verdict::Choice(suggested) => return Ok(Some(asked_back(id, &suggested))),
+        Verdict::Choice(suggested) => return Ok(Err(suggested.into())),
         Verdict::Accepted(judged) => judged,
     };
     if let Some((code, message)) = unserved(&judged.json()) {
         return Err(Stop::refused(code, message));
     }
     let kept = judged.kept().map_err(|part| Failed(part.into()))?;
-    let kept = with_id(id, kept);
+    let kept = with_id(&said["shippingAddressId"], kept);
     let changed = who.change(|state| decided(state, &kept, &now()).map(Some));
-    match changed.await {
-        // It is not the cart that is too large here.
-        Err(Stop::Refused { code, .. }) if code == TOO_LARGE => {
-            Err(Stop::refused(TOO_LONG, NOT_KEPT))
-        }
-        changed => changed.map(|_| None),
-    }
+    changed.await.map(|(_, stored)| Ok(stored))
 }
 
 /// The parts of an address that was read already.

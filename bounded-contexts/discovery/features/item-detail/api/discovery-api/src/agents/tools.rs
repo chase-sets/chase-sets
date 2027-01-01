@@ -262,6 +262,7 @@ mod tests {
             is_operators: false,
             is_repeat: false,
             origin: "https://shop.example".into(),
+            address: None,
             trace: None,
         }
     }

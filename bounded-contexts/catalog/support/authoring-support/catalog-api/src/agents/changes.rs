@@ -115,7 +115,7 @@ pub static TOOLS: Tools = Tools {
     },
 };
 
-pub(super) const SIGNED_OUT: &str = "Missing required operator permission: catalog.manage.";
+pub const SIGNED_OUT: &str = "Missing required operator permission: catalog.manage.";
 
 /// `z.int32()`
 const PLACES: [i64; 2] = [i32::MIN as i64, i32::MAX as i64];
@@ -347,7 +347,7 @@ fn no_place(sent: &Map<String, Value>) -> Option<Value> {
 }
 
 /// `z.literal(true)`
-pub(super) fn unconfirmed(sent: &Map<String, Value>) -> Option<Value> {
+pub fn unconfirmed(sent: &Map<String, Value>) -> Option<Value> {
     const NAME: &str = "confirmed";
     let is_confirmed = sent.get(NAME).is_some_and(|given| *given == true);
     (!is_confirmed).then(|| {
@@ -407,6 +407,7 @@ mod tests {
             is_operators: true,
             is_repeat: false,
             origin: String::new(),
+            address: None,
             trace: None,
         }
     }
