@@ -144,7 +144,7 @@ pub async fn resolved(
         "profiles": versions.collect::<Vec<_>>(),
     });
     let raw = |value: &Value| to_raw_value(value).map_err(|_| rows::unread());
-    let fingerprint = count_fingerprint(&*raw(&membership)?).map_err(|_| rows::unread())?;
+    let fingerprint = count_fingerprint(&raw(&membership)?).map_err(|_| rows::unread())?;
     let targets = targets.iter().map(|target| raw(&target.told));
     Ok(CountSelectionResolution {
         membership_fingerprint: fingerprint,

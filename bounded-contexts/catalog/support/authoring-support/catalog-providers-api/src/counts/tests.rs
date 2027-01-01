@@ -2,7 +2,7 @@ use super::{selected::wanted, *};
 use chase_sets_api_mounts::{Body, Commits, Hosted, Limits, Params, sites::TRUSTS_PROXY};
 use chase_sets_catalog_sync_scope_planner::{profile::Profile, scrydex::Kind};
 use chase_sets_event_store::{self as store, Pool};
-use http::{HeaderMap, HeaderName};
+use http::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::Map;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
