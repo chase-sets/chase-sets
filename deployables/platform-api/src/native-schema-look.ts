@@ -18,7 +18,7 @@ export interface NativeSchemaLook {
 }
 
 /** Where the image has the native API host and the schema that was exported with it. */
-const inTheImage: NativeSchemaLook = {
+export const inTheImage: NativeSchemaLook = {
   program: "/usr/local/bin/chase-sets-platform-api",
   file: "/usr/local/share/chase-sets/schema.json",
 };
@@ -61,7 +61,7 @@ async function assertOfThisRelease(file: string): Promise<void> {
     throw new Error("the schema file is not of this release");
 }
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : "unknown");
+export const messageOf = (error: unknown) => (error instanceof Error ? error.message : "unknown");
 
 /** So that the deployment script can tell a look that is switched off from one that failed. */
 export function skipNativeSchemaLook(): void {
@@ -69,7 +69,7 @@ export function skipNativeSchemaLook(): void {
 }
 
 /** The program reads the plain names, which this bootstrap may have replaced with direct addresses. */
-function environment({
+export function environment({
   contextDatabaseUrls,
   controlDatabaseUrl,
 }: Pick<PlatformApiBaseConfig, "contextDatabaseUrls" | "controlDatabaseUrl">): NodeJS.ProcessEnv {
@@ -85,7 +85,7 @@ function environment({
 }
 
 /** Its own lines tell why it ends with 1. */
-function run(program: string, args: readonly string[], env: NodeJS.ProcessEnv, timeout: number): Promise<void> {
+export function run(program: string, args: readonly string[], env: NodeJS.ProcessEnv, timeout: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(program, args, {
       env,

@@ -2306,6 +2306,15 @@ describe("platform Kubernetes deployment", () => {
     expect(await told({ code: 1, stderr: "not found" })).toEqual([`${missing} before and after the bootstrap.`]);
     expect(await told({ stdout: `one\n${mark} off.\ntwo\n` })).toEqual([`${mark} off.`]);
 
+    const [seeded, looks] = ["[native-seed] done: nothing was missing.", [done("before"), done("after")]];
+    expect(await told({ stdout: [...looks, seeded].join("\n") })).toEqual([...looks, seeded]);
+    const differs = "[native-seed] done: 2 missing, there now.";
+    expect(await told({ stdout: [...looks, differs].join("\n") })).toEqual([
+      ...looks,
+      differs,
+      `${warning}the two seeds disagree. ${differs}`,
+    ]);
+
     const applied = "[native-schema-apply] done after 900 ms. New migrations: cards (a, b).";
     expect(await told({ stdout: [done("before"), applied, "Schema bootstrap x", done("after")].join("\n") })).toEqual([
       done("before"),

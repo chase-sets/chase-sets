@@ -1,6 +1,7 @@
 //! `chase-sets-platform-api seed`: makes sure of the policies that three contexts begin with, of how this release's
 //! Catalog reads its providers, of the sizes its products begin with, of what a worker has to find when it starts and
-//! of the platform's own administrator, as the TypeScript bootstrap does. Nothing runs it yet.
+//! of the platform's own administrator, as the TypeScript bootstrap does. That one runs it after itself where a
+//! setting asks for it, and then nothing should be missing (deployables/platform-api/src/native-seed.ts).
 //!
 //! Whoever runs it holds the bootstrap's lock. The log can be public, so a line never holds what a setting says.
 
@@ -22,7 +23,8 @@ use std::time::Duration;
 
 /// The argument that asks for this in place of the host.
 pub const COMMAND: &str = "seed";
-const MARK: &str = "[seed]";
+/// `native-seed.ts` has the same, and the deployment script finds the lines by it.
+const MARK: &str = "[native-seed]";
 
 const EMAIL: &str = "PLATFORM_ADMIN_EMAIL";
 const PASSWORD: &str = "PLATFORM_ADMIN_PASSWORD";
@@ -81,18 +83,26 @@ fn has_workers(profile: Option<&str>) -> Result<bool, String> {
 /// Whether all of it is done.
 pub async fn run(setting: impl Fn(&str) -> Option<String>, say: impl Fn(String)) -> bool {
     match ensure(setting, |line| say(format!("{MARK} {line}"))).await {
-        Ok(()) => true,
+        Ok(0) => {
+            say(format!("{MARK} done: nothing was missing."));
+            true
+        }
+        Ok(missing) => {
+            say(format!("{MARK} done: {missing} missing, there now."));
+            true
+        }
         Err(why) => {
-            say(format!("{MARK} failed: {why}."));
+            say(format!("{MARK} problem: {why}."));
             false
         }
     }
 }
 
+/// How much of it was not there. What every run stores again, such as the password, does not count.
 async fn ensure(
     setting: impl Fn(&str) -> Option<String>,
     say: impl Fn(&str),
-) -> Result<(), String> {
+) -> Result<usize, String> {
     let admin = Admin::of(&setting)?;
     let has_workers = has_workers(setting(PROFILE).as_deref())?;
     let pool = |context: &str| {
@@ -114,10 +124,14 @@ async fn ensure(
         ("Settlement", payouts::make_sure(&settlement).await),
         ("Public Presence", waves::make_sure(&public_presence).await),
     ];
+    let mut missing = 0;
     let mut is_failed = false;
     for (context, made) in policies {
         match made {
-            Ok(made) => say(&format!("{made} first policies of {context} made")),
+            Ok(made) => {
+                missing += made;
+                say(&format!("{made} first policies of {context} made"));
+            }
             Err(Failed(why)) => {
                 is_failed = true;
                 say(&format!("the first policies of {context}: {why}"));
@@ -140,6 +154,7 @@ async fn ensure(
     ));
     let changed = records::make_sure(&catalog).await;
     let changed = changed.map_err(|Failed(why)| format!("the Catalog's first records: {why}"))?;
+    missing += changed;
     say(&format!(
         "{changed} of the Catalog's first records made or changed"
     ));
@@ -150,6 +165,7 @@ async fn ensure(
     ));
     let made = measures::make_sure(&catalog).await;
     let made = made.map_err(|Failed(why)| format!("the first product measures: {why}"))?;
+    missing += made;
     say(&format!("{made} first product measures made"));
 
     if has_workers {
@@ -162,7 +178,7 @@ async fn ensure(
 
     let Some(admin) = admin else {
         say("the settings name no administrator");
-        return Ok(());
+        return Ok(missing);
     };
     let named = Named {
         email: &admin.email,
@@ -182,6 +198,7 @@ async fn ensure(
         .filter(|(is_new, _)| *is_new)
         .map(|(_, part)| *part)
         .collect();
+    missing += parts.len();
     let (user, credential) = (platform_admin::USER, platform_admin::CREDENTIAL);
     let password = set_password(&auth, user, credential, &admin.password).await;
     password.map_err(|Failed(why)| format!("their password: {why}"))?;
@@ -192,7 +209,7 @@ async fn ensure(
             parts.join(", ")
         )),
     }
-    Ok(())
+    Ok(missing)
 }
 
 #[cfg(test)]
@@ -251,7 +268,7 @@ mod tests {
         assert!(!run(setting, |line| lines.borrow_mut().push(line)).await);
         assert_eq!(
             lines.take(),
-            ["[seed] failed: DATABASE_URL_AUTH is not set."]
+            ["[native-seed] problem: DATABASE_URL_AUTH is not set."]
         );
     }
 }

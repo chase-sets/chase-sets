@@ -250,8 +250,10 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
   async function runs(made: readonly [number, number, number]) {
     const { isFine, output } = await command({});
     expect(output.split("\n").filter((line) => line.includes("first policies"))).toEqual(
-      told(made).map((line) => `[seed] ${line}`),
+      told(made).map((line) => `[native-seed] ${line}`),
     );
+    const missing = made.reduce((sum, count) => sum + count, 0);
+    if (missing > 0) expect(output).not.toContain("nothing was missing");
     expect(isFine).toBe(true);
   }
 
@@ -517,7 +519,7 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     await typescriptMeasures("typescript");
     const { isFine, output } = await command({});
     expect(isFine).toBe(true);
-    expect(output).toContain(`[seed] ${made} first product measures made`);
+    expect(output).toContain(`[native-seed] ${made} first product measures made`);
     const all = await measuresOf("native");
     expect(all).toEqual(await measuresOf("typescript"));
     return all;
@@ -604,7 +606,7 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
   async function makeRecords(changed: number) {
     await typescriptRecords("typescript");
     const { isFine, output } = await command({});
-    expect(output).toContain(`[seed] ${changed} of the Catalog's first records made or changed`);
+    expect(output).toContain(`[native-seed] ${changed} of the Catalog's first records made or changed`);
     expect(isFine).toBe(true);
     const all = await recordsOf("native");
     expect(all).toEqual(await recordsOf("typescript"));
@@ -676,7 +678,7 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     expect(isFine).toBe(true);
     const after = await recordsOf("native");
     expect(after).toEqual(await recordsOf("typescript"));
-    const count = Number(/\[seed\] (\d+) of the Catalog's first records/u.exec(output)?.[1]);
+    const count = Number(/\[native-seed\] (\d+) of the Catalog's first records/u.exec(output)?.[1]);
     expect(count).toBeGreaterThan(15);
     expect(count).toBeLessThan(153);
     expect(await makeRecords(0)).toEqual(after);
@@ -923,6 +925,30 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     expect(refused.output).toContain("Only active memberships can change roles.");
     expect(await history("native")).toEqual(before);
     await same();
+  });
+
+  it("finds nothing missing where the TypeScript bootstrap has made all of it", async () => {
+    await forget("native");
+    await forgetPolicies("native");
+    await databases
+      .on("native", "catalog")
+      .query("TRUNCATE event_store_streams, catalog_product_measure_profiles CASCADE");
+    await typescriptPolicies("native");
+    await typescriptProfiles("native");
+    await typescriptRecords("native");
+    await typescriptMeasures("native");
+    await typescriptRows("native");
+    expect(await typescript("native")).toBe(true);
+    const nothing = await native();
+    expect(nothing.output).toContain("[native-seed] done: nothing was missing.");
+    expect(nothing.isFine).toBe(true);
+
+    await databases
+      .on("native", "identity")
+      .query("DELETE FROM event_store_streams WHERE stream_id = $1", [membership]);
+    const one = await native();
+    expect(one.output).toContain("[native-seed] done: 1 missing, there now.");
+    expect(one.isFine).toBe(true);
   });
 
   it("tells no setting", () => {

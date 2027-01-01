@@ -2878,13 +2878,15 @@ export async function deployPlatformToKubernetes(options = {}) {
 }
 
 const nativeSchemaLookMark = "[native-schema-look] ";
-const nativeSchemaMarks = [nativeSchemaLookMark, "[native-schema-apply] "];
+const nativeSeedMark = "[native-seed] ";
+const nativeSchemaMarks = [nativeSchemaLookMark, "[native-schema-apply] ", nativeSeedMark];
 const nativeSchemaLookMaxLines = 100;
 const nativeSchemaLookMaxLineLength = 500;
 
 /**
  * Says what the native schema bootstrap found beside the TypeScript one, and what it applied before it where a setting
- * asks for that (native-schema-look.ts in platform-api). The Job's log is all there is of it, and the log is public, so only its own lines are repeated.
+ * asks for that (native-schema-look.ts in platform-api), and what the native seed still missed after it
+ * (native-seed.ts). The Job's log is all there is of it, and the log is public, so only its own lines are repeated.
  * Nothing that goes wrong here is a reason to fail a release that is already serving.
  */
 export async function tellNativeSchemaLook(options = {}) {
@@ -2908,6 +2910,8 @@ export async function tellNativeSchemaLook(options = {}) {
     (moment) => !lines.some((line) => line.startsWith(`${nativeSchemaLookMark}${moment} done: `)),
   );
   if (problems.length > 0) warn(`${problems.length} problems. The first: ${problems[0]}`);
+  const seeded = lines.find((line) => line.startsWith(`${nativeSeedMark}done: `));
+  if (seeded && seeded !== `${nativeSeedMark}done: nothing was missing.`) warn(`the two seeds disagree. ${seeded}`);
   if (lines.includes(`${nativeSchemaLookMark}off.`)) return;
   if (unfinished.length > 0) warn(`the log of ${job} has no finished look ${unfinished.join(" and ")} the bootstrap.`);
 }
