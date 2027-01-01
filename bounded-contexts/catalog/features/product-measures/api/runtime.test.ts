@@ -1,5 +1,6 @@
 import {
   assertMeasurePublicationConsumer,
+  syntheticPublication,
   withMeasurePublicationStaging,
 } from "@chase-sets/event-core-postgres/measure-publication-test-support";
 import { describe, expect, it, vi } from "vitest";
@@ -10,13 +11,7 @@ import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { isTransientProjectionError, type ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import {
-  assembleProductMeasurePublication,
-  parseProductMeasurePublicationPart,
-  productMeasurePublicationCompleted,
-  productMeasurePublicationPartRecorded,
-  type ProductMeasureSnapshot,
-} from "@chase-sets/product-measures";
+import { productMeasurePublicationCompleted, type ProductMeasureSnapshot } from "@chase-sets/product-measures";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { saveTestProfile } from "../read-model/profile-rows.test-support";
 import { createProductMeasureRuntime } from "./runtime";
@@ -311,75 +306,62 @@ async function createSyntheticMeasureFixture(
   return { item, optionIds, db, resolved, services, ...store };
 }
 
-async function completePublicationProducts(events: readonly StoredEvent[]) {
-  const completion = events.at(-1)!;
-  return assembleProductMeasurePublication(
-    { ...completion, data: completion.payload },
-    events.slice(0, -1).map((event) => ({ ...event, data: event.payload })),
-  );
+/** The fixture's publication as an earlier release stored it: in parts, then a completion. */
+async function storePublicationInParts(fixture: Awaited<ReturnType<typeof createSyntheticMeasureFixture>>) {
+  await fixture.services.resolveCatalogItemMeasures(fixture.item.catalog_item_id, eventStoreContext);
+  const [whole] = fixture.events.splice(0);
+  const { parts, completion } = await syntheticPublication(productsOf(whole!), 1, fixture.item.catalog_item_id);
+  for (const { type, data, streamVersion } of [...parts, completion])
+    fixture.events.push({ ...whole!, eventType: type, payload: data as StoredEvent["payload"], streamVersion });
+  fixture.appended.length = 0;
 }
 
-describe("Catalog multipart publication", () => {
-  it("publishes all 255 synthetic Products once in enumeration order within every event byte budget", async () => {
+const productsOf = (event: StoredEvent) => event.payload.products as unknown as ProductMeasureSnapshot[];
+
+describe("Catalog measure publication", () => {
+  it("publishes all 255 synthetic Products once, in enumeration order, in one event", async () => {
     const fixture = await createSyntheticMeasureFixture();
     await fixture.services.resolveCatalogItemMeasures(fixture.item.catalog_item_id, eventStoreContext);
     expect(fixture.appended).toHaveLength(1);
     expect(fixture.appended[0]!.expectedVersion).toBe(0);
-    expect(fixture.events.length).toBeGreaterThanOrEqual(3);
-    expect(fixture.events.at(-1)!.eventType).toBe(productMeasurePublicationCompleted);
-    expect(
-      fixture.events.slice(0, -1).every((event) => event.eventType === productMeasurePublicationPartRecorded),
-    ).toBe(true);
-    const ledger = fixture.events.map((event) => ({
-      version: event.streamVersion,
-      bytes: Buffer.byteLength(JSON.stringify(event.payload), "utf8"),
-      productIds:
-        event.eventType === productMeasurePublicationPartRecorded
-          ? parseProductMeasurePublicationPart(event.payload).products.map(({ productId }) => productId)
-          : [],
-    }));
-    expect(
-      ledger.every(({ bytes }) => bytes <= 64_512),
-      JSON.stringify(ledger),
-    ).toBe(true);
-    const products = await completePublicationProducts(fixture.events);
+    expect(fixture.events.map(({ eventType }) => eventType)).toEqual([
+      "catalog.catalog-item.product-measures-resolved",
+    ]);
+    const products = productsOf(fixture.events[0]!);
+    expect(Buffer.byteLength(JSON.stringify(fixture.events[0]!.payload), "utf8")).toBeGreaterThan(64 * 1024);
     expect(products.map(({ productId }) => productId)).toEqual(
       fixture.optionIds.map((option) => `${fixture.item.catalog_item_id}::form:${option}`),
     );
-    expect(new Set(products.map(({ productId }) => productId)).size).toBe(255);
     await fixture.services.resolveCatalogItemMeasures(fixture.item.catalog_item_id, eventStoreContext);
     expect(fixture.appended).toHaveLength(1);
     await fixture.services.resolveCatalogItemMeasures(fixture.item.catalog_item_id);
     expect([...fixture.resolved.values()].map(({ measure_snapshot }) => measure_snapshot)).toEqual(products);
   });
 
-  it("appends fresh legacy A after multipart B, then no-ops only against current A", async () => {
+  it("takes a publication stored in parts as current until the measures change", async () => {
     const fixture = await createSyntheticMeasureFixture();
+    await storePublicationInParts(fixture);
+    await fixture.services.resolveCatalogItemMeasures(fixture.item.catalog_item_id, eventStoreContext);
+    expect(fixture.appended).toHaveLength(0);
+    const inParts = fixture.events.length;
+    expect(fixture.events.at(-1)!.eventType).toBe(productMeasurePublicationCompleted);
+
     const largeRules = fixture.item.dimension_rules;
     Object.assign(fixture.item, {
       dimension_rules: [{ dimensionId: "form", required: true, allowedOptionIds: ["synthetic-0"] }],
     });
     await fixture.services.resolveCatalogItemMeasures(fixture.item.catalog_item_id, eventStoreContext);
-    const a = fixture.events[0]!.payload;
+    await fixture.services.resolveCatalogItemMeasures(fixture.item.catalog_item_id, eventStoreContext);
     Object.assign(fixture.item, { dimension_rules: largeRules });
     await fixture.services.resolveCatalogItemMeasures(fixture.item.catalog_item_id, eventStoreContext);
-    expect(fixture.events.at(-1)!.eventType).toBe(productMeasurePublicationCompleted);
-    const bVersion = fixture.events.at(-1)!.streamVersion;
-    Object.assign(fixture.item, {
-      dimension_rules: [{ dimensionId: "form", required: true, allowedOptionIds: ["synthetic-0"] }],
-    });
-    await fixture.services.resolveCatalogItemMeasures(fixture.item.catalog_item_id, eventStoreContext);
-    expect(fixture.appended).toHaveLength(3);
-    expect(fixture.appended[2]!.expectedVersion).toBe(bVersion);
-    expect(fixture.events.at(-1)!.payload).toEqual(a);
-    await fixture.services.resolveCatalogItemMeasures(fixture.item.catalog_item_id, eventStoreContext);
-    expect(fixture.appended).toHaveLength(3);
+    expect(fixture.appended.map(({ expectedVersion }) => expectedVersion)).toEqual([inParts, inParts + 1]);
+    expect(fixture.events.slice(inParts).map((event) => productsOf(event).length)).toEqual([1, 255]);
   });
 
   it("never accepts a partial tail or poisoned completion as current publication", async () => {
     for (const poison of ["partial-tail", "digest", "identity", "part-type", "count"] as const) {
       const fixture = await createSyntheticMeasureFixture();
-      await fixture.services.resolveCatalogItemMeasures(fixture.item.catalog_item_id, eventStoreContext);
+      await storePublicationInParts(fixture);
       if (poison === "partial-tail") {
         fixture.events.push({ ...fixture.events[0]!, streamVersion: fixture.events.at(-1)!.streamVersion + 1 });
       } else if (poison === "part-type") {
@@ -400,20 +382,19 @@ describe("Catalog multipart publication", () => {
       }
       const before = fixture.events.length;
       await fixture.services.resolveCatalogItemMeasures(fixture.item.catalog_item_id, eventStoreContext);
-      expect(fixture.appended, poison).toHaveLength(2);
-      expect(fixture.appended[1]!.expectedVersion, poison).toBe(before);
-      expect((await completePublicationProducts(fixture.events.slice(before))).length, poison).toBe(255);
+      expect(fixture.appended, poison).toHaveLength(1);
+      expect(fixture.appended[0]!.expectedVersion, poison).toBe(before);
+      expect(productsOf(fixture.events.at(-1)!).length, poison).toBe(255);
     }
   });
 
-  it("refuses one oversized synthetic Product before any append rather than truncating it", async () => {
-    const fixture = await createSyntheticMeasureFixture(["synthetic-" + "\u00e9".repeat(40_000)]);
+  it("refuses measures no event can hold before any append rather than truncating them", async () => {
+    const fixture = await createSyntheticMeasureFixture(["synthetic-" + "\u00e9".repeat(300_000)]);
     await expect(
       fixture.services.resolveCatalogItemMeasures(fixture.item.catalog_item_id, eventStoreContext),
     ).rejects.toMatchObject({
       code: "product_measure_publication_too_large",
       catalogItemId: fixture.item.catalog_item_id,
-      productId: `${fixture.item.catalog_item_id}::form:${fixture.optionIds[0]}`,
     });
     expect(fixture.appended).toHaveLength(0);
     expect(fixture.events).toHaveLength(0);

@@ -214,10 +214,10 @@ impl Studio {
                 ..
             } => {
                 let body = self.fetched(*way, provider, address).await?;
-                let looks = *way == Way::Bounded;
-                let known = held.iter().filter(|_| looks);
-                let known: Vec<_> = known.filter_map(|set| text(set, "sourceHash")).collect();
+                // One of TCGdex is kept as it came, and nothing is looked for.
                 let is_encoded = *way == Way::Tcgdex;
+                let known = held.iter().filter(|_| !is_encoded);
+                let known: Vec<_> = known.filter_map(|set| text(set, "sourceHash")).collect();
                 let (hash, mut prepared, source, sizes) =
                     match self.process(&body, is_encoded, *corner, &known).await? {
                         Reply::Held(hash) => {

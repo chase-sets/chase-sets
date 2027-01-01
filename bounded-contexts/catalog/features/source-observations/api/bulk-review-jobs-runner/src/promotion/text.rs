@@ -152,7 +152,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "seeding/",
             "product-asset-normalization.ts",
-            0x3fad_73e4_dffe_af40
+            0x44c5_6533_401a_3ec2
         ),
         whole!(
             "../../../support/runtime-support/",
@@ -223,7 +223,7 @@ fn the_rules_are_the_incumbent_text() {
             EXECUTION,
             "function createCatalogDraftFromObservation(",
             "export function requireSourceObservationMappingContract(",
-            0x176f_4d6e_3dab_d611,
+            0x6a9e_e45b_eb93_63cf,
         ),
         (
             DOMAIN,

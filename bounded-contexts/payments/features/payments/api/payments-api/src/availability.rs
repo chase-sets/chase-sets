@@ -13,7 +13,6 @@ use chase_sets_api_mounts::{
 use chase_sets_event_store::{Pool, Session, Type, column};
 use chase_sets_policy_documents::{
     Definition, consent,
-    governed::{Governed, decoded},
     reads::{self, Policy, Wrong},
 };
 use chase_sets_projection_runner::js;
@@ -116,13 +115,6 @@ impl Policy for Limits {
         }
     }
 }
-
-/// As an operator sets them at the policy console.
-pub static GOVERNED: &[Governed] = &[Governed {
-    key: "payments.wallet-funding-limits",
-    source: chase_sets_policy_documents::SOURCE,
-    decode: |value| decoded(Limits, value),
-}];
 
 /// The limits in cents.
 #[derive(Debug, PartialEq)]

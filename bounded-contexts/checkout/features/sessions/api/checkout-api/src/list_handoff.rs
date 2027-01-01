@@ -13,7 +13,7 @@ use crate::{
 };
 use chase_sets_api_mounts::{Failed, rows::unread};
 use chase_sets_event_store::room::step;
-use chase_sets_marketplace_api::for_checkout::{Asking, Missed, Sales};
+use chase_sets_marketplace_api::for_checkout::{Asking, Missed, Sales, Unproven};
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
 
@@ -46,6 +46,30 @@ pub(crate) const BEFORE: [&str; 4] = [
     "offer_order_admission_unavailable",
     "listing_item_details_loading",
 ];
+
+/// With those above, what Marketplace says before it writes anything. What else it says proves nothing about what was
+/// sold: `validation_failed` is also said around a commit, and `listing_quantity_sold` of a Listing that was on sale.
+pub(crate) const UNWRITTEN: [&str; 14] = [
+    "offer_already_accepted",
+    "inventory_item_not_found",
+    "listing_certification_number_invalid",
+    "listing_certification_number_required",
+    "listing_evidence_invalid",
+    "listing_inventory_snapshot_invalid",
+    "listing_not_found",
+    "listing_price_below_fee",
+    "listing_price_currency_invalid",
+    "listing_quantity_exceeds_stock",
+    "listing_request_id_invalid",
+    "listing_request_unknown_field",
+    "listing_ship_from_address_missing",
+    "listing_shipping_measure_missing",
+];
+
+pub(crate) const ELSEWHERE: &str =
+    "You already accepted this offer. Remove it from your Sell List, then start a new sale.";
+pub(crate) const UNCONFIRMED: &str =
+    "We couldn't confirm whether this offer was accepted. Confirm this sale again to finish it.";
 
 /// What is said of a line whose step says nothing for its seller.
 pub(crate) const INTERRUPTED: &str =
@@ -166,6 +190,8 @@ pub(crate) struct Interrupted {
     pub message: String,
     /// Whether the seller has to review the sale again.
     pub is_stale: bool,
+    /// Whether it is certain that this request sold and listed nothing.
+    pub sold_nothing: bool,
     pub lines: Vec<Value>,
 }
 
@@ -176,6 +202,8 @@ struct Stopped {
     status: &'static str,
     message: String,
     is_stale: bool,
+    /// Whether it is certain that nothing of this line was sold or listed.
+    sold_nothing: bool,
 }
 
 /// What became of one line.
@@ -229,6 +257,7 @@ pub(crate) async fn handoff(
                 return Ok(Err(Interrupted {
                     message: stopped.message,
                     is_stale: stopped.is_stale,
+                    sold_nothing: stopped.sold_nothing && offers + listings == 0,
                     lines: lines_told,
                 }));
             }
@@ -435,7 +464,9 @@ fn listing_id(confirmation: &str, line: &str) -> String {
 /// Why an Offer was not accepted, told by the line it was for.
 fn stopped(missed: &Missed, title: &str, has_sold: bool) -> Stopped {
     let code = &*missed.code;
-    let words = if STALE.contains(&code) {
+    let words = if missed.unproven.is_some() {
+        return interrupted(missed, has_sold);
+    } else if STALE.contains(&code) {
         REFRESH
     } else if STALE_MANAGED.contains(&code) {
         MANAGED
@@ -447,12 +478,30 @@ fn stopped(missed: &Missed, title: &str, has_sold: bool) -> Stopped {
         status: "ambiguous",
         message: format!("{title}: {words}"),
         is_stale: true,
+        sold_nothing: !has_sold && is_unwritten(missed),
     }
+}
+
+/// `refusedBeforeWriting`
+fn is_unwritten(missed: &Missed) -> bool {
+    let code = &*missed.code;
+    let is_answer = missed.is_refused || code == BEFORE[2];
+    let mut known = STALE
+        .iter()
+        .chain(&STALE_MANAGED)
+        .chain(&BEFORE)
+        .chain(&UNWRITTEN);
+    missed.unproven.is_none() && is_answer && known.any(|known| *known == code)
 }
 
 /// `refusalWords`: what a seller may read of why a line stopped. These are words written for them, and never the
 /// text of a failure.
 fn words(missed: &Missed) -> Option<&str> {
+    match missed.unproven {
+        Some(Unproven::Elsewhere) => return Some(ELSEWHERE),
+        Some(Unproven::Unread) => return Some(UNCONFIRMED),
+        None => {}
+    }
     let is_told = missed.is_refused || missed.code == BEFORE[2];
     Some(&*missed.words).filter(|words| is_told && !words.is_empty())
 }
@@ -461,6 +510,7 @@ fn words(missed: &Missed) -> Option<&str> {
 fn interrupted(missed: &Missed, has_sold: bool) -> Stopped {
     let status = match &*missed.code {
         "offer_already_accepted" => "conflict",
+        _ if missed.unproven == Some(Unproven::Elsewhere) => "conflict",
         code if BEFORE.contains(&code) && has_sold => "partial",
         code if BEFORE.contains(&code) => "not-attempted",
         _ => "ambiguous",
@@ -476,6 +526,7 @@ fn interrupted(missed: &Missed, has_sold: bool) -> Stopped {
         status,
         message: told.unwrap_or(INTERRUPTED).to_owned(),
         is_stale: false,
+        sold_nothing: !has_sold && is_unwritten(missed),
     }
 }
 
