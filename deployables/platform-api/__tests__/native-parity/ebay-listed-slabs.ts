@@ -397,6 +397,9 @@ export async function listingPhotos(bench: Bench) {
     door: "back",
   });
 
+  // Before requests that run at once or fail, which use up positions differently.
+  await draftsReplaced(bench);
+
   const raced = asks(confirm(sidesOf(drafts.twice)));
   const answers = await atOnce(bench, "one word at once", [200], [raced, raced, raced, raced]);
   const left = answers.filter(({ text }) => !text.includes('"unsaved":[]')).length;
@@ -425,7 +428,6 @@ export async function listingPhotos(bench: Bench) {
     await compare.alone(`${name}, TypeScript`, "typescript", one, "front", 200);
   }
   await compare.same("all of them after that", 200, asks());
-  await draftsReplaced(bench);
 }
 
 /** A removed draft makes room for a new one of the same slab. */
