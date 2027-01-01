@@ -3039,6 +3039,27 @@ describe("durable union cleanup", () => {
     },
   );
 
+  it("takes the ordered copies out once when the cart moves between the cleanup's reads of the two carts", async () => {
+    // The account's cart has never been used, so it has no version that could show the move.
+    const { h, second, linesOf } = await interruptedCleanup(3, 2);
+    const original = h.eventStore.readStream.bind(h.eventStore);
+    let moved = false;
+    const spy = vi.spyOn(h.eventStore, "readStream").mockImplementation(async (input) => {
+      const events = await original(input);
+      if (!moved && input.streamId.startsWith("checkout.cart-")) {
+        moved = true;
+        await h.cart.mergeCartIntoAccount({ sourceOwnerId: h.anonymous, targetAccountId: h.buyer }, context);
+      }
+      return events;
+    });
+    await h.runtime().resumeOrderCartCleanup(h.params, context);
+    spy.mockRestore();
+    expect(moved).toBe(true);
+    expect(await linesOf(h.anonymous)).toEqual([]);
+    expect(await linesOf(h.buyer)).toEqual([[second, 1]]);
+    expect((await h.state()).orderCartCleanup?.status).toBe("complete");
+  });
+
   it("finishes on a later try after the cart kept changing under an earlier one", async () => {
     const { h, second, linesOf } = await interruptedCleanup(3, 2);
     const original = h.eventStore.appendToStreams!.bind(h.eventStore);

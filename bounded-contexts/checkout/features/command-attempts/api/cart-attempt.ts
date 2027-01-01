@@ -223,8 +223,19 @@ export function createCheckoutCartAttemptExecutor(deps: CheckoutCartAttemptDeps)
       }
       return events.length;
     };
-    const own = await load(request.ownerKey);
     let claimedOwnerKeys: readonly string[] | null = null;
+    const sourceOwnerKeys = request.commands.flatMap((command) =>
+      command.type === "remove" ? (command.sourceOwnerKeys ?? []) : [],
+    );
+    if (sourceOwnerKeys.length > 0) {
+      // A line only moves from these carts into the owner's, so they are read first. The owner's cart can have no events
+      // yet, and then no version guards what was read of it: a line that moves after this read conflicts on its source.
+      claimedOwnerKeys = await listClaimedCartOwnerKeys(deps.db, request.ownerKey);
+      for (const ownerKey of new Set([...claimedOwnerKeys, ...sourceOwnerKeys])) {
+        if (ownerKey !== request.ownerKey) await load(ownerKey);
+      }
+    }
+    const own = await load(request.ownerKey);
     const outcomes: Array<Omit<CheckoutCartLineOutcome, "version"> & { streams: LoadedCartStream[] }> = [];
     const refusals = new Map<number, CheckoutDomainError>();
 
