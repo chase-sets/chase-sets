@@ -800,7 +800,9 @@ more than 90 days ago. So the same job looks for such listings once a day by its
 who has a card in stock that was added more than a day ago, whose listing is not managed and of which nothing has
 changed as far as is known. Any finished listing check counts as the day's look. The look reads the listing search
 alone, changes nothing that the seller sees of their own checks, and is tried again after three hours when it did not
-finish. `cards_check_due_at` in `channels_ebay_seller_bindings` is when the next one may start. A warning named
+finish. A listing that eBay was asked to move in the last day is left for the next look.
+`cards_check_due_at` in `channels_ebay_seller_bindings` is when the next one may start, and `cards_read_at` when the
+last finished reading began. A warning named
 `the daily look at cards from eBay did not finish` gives the connection and the reason. `census-deferred` means that
 the calls for the day are used up, which needs nothing. With any other reason that returns for days, ask the seller to
 check their eBay listings, because the page then says what is wrong.

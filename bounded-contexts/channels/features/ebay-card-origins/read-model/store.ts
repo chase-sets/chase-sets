@@ -102,12 +102,22 @@ export async function claimDailyLook(db: PgQueryable, environment: ChannelEnviro
   return rows[0] ?? null;
 }
 
+/** Whether the scan that names the listings eBay was asked to move is from the last day. After that they are found again. */
+export async function scannedToday(db: PgQueryable, streamId: string, version: string) {
+  const { rows } = await db.query(
+    "SELECT 1 FROM event_store_events WHERE stream_id=$1 AND stream_version=$2 AND recorded_at>now()-interval '1 day'",
+    [streamId, version],
+  );
+  return rows.length > 0;
+}
+
 /** How long eBay's listing search may still show a listing that sold. */
 const searchLagSeconds = 60 * 60;
 
 /**
  * Records what a finished listing check or daily look read, in the transaction that finishes it. `startedAt` is before
- * its first read, so it says nothing about a card added since, or one that the seller or a later reading looked at since.
+ * its first read, so it says nothing about a card added since, or one that the seller looked at since, and nothing at all
+ * once a reading that began later is recorded. A check that moves listings reads twice under one `startedAt`, in order.
  * A managed listing is never missing: its sales were counted here until it ended. The next daily look is a day away.
  *
  * eBay's search can still show a listing for a while after it sold, so one found soon after a sale is not taken for live.
@@ -121,10 +131,12 @@ export async function recordOriginReading(
   startedAt: Date,
 ) {
   if (!reading) return;
-  await db.query(
-    "UPDATE channels_ebay_seller_bindings SET cards_check_due_at=now()+interval '1 day' WHERE binding_id=$1",
-    [bindingId],
+  const latest = await db.query(
+    `UPDATE channels_ebay_seller_bindings SET cards_read_at=$2,cards_check_due_at=now()+interval '1 day'
+     WHERE binding_id=$1 AND (cards_read_at IS NULL OR cards_read_at<=$2) RETURNING binding_id`,
+    [bindingId, startedAt],
   );
+  if (!latest.rows.length) return;
   await db.query(
     `UPDATE channels_ebay_card_origins origin SET
        seen_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN $4 ELSE seen_at END,
@@ -134,7 +146,7 @@ export async function recordOriginReading(
        confirmed_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN NULL ELSE confirmed_at END,
        retry_at=now(),attempts=0
      WHERE binding_id=$1 AND external_listing_id<>ALL($3::text[]) AND added_at<$4
-       AND (confirmed_at IS NULL OR confirmed_at<$4) AND (seen_at IS NULL OR seen_at<$4)
+       AND (confirmed_at IS NULL OR confirmed_at<$4)
        AND (external_listing_id<>ALL($2::text[]) OR sold_at IS NULL OR sold_at<$4-make_interval(secs => $5) OR ${managedSql})`,
     [bindingId, reading.live, reading.unclear, startedAt, searchLagSeconds],
   );

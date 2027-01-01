@@ -551,7 +551,7 @@ describe("a card that was added from an eBay listing", () => {
     await sell(ago(0), "another binding");
     expect(await s.onSale()).toEqual([card, managed]);
 
-    const before = ago(1);
+    const before = new Date();
     await sell(ago(1));
     expect(await s.onSale()).toEqual([managed]);
     expect((await s.origins.missingCards(owner)).cards).toMatchObject([{ itemId: card, state: "ended" }]);
@@ -683,7 +683,7 @@ describe("the daily look at the eBay listings that cards were added from", () =>
     return s;
   }
   const missing = async (s: Awaited<ReturnType<typeof shop>>) =>
-    (await s.origins.missingCards(owner)).cards.map(({ itemId }) => itemId);
+    (await s.origins.missingCards(owner)).cards.map(({ itemId }) => itemId).sort();
   const spent = async (s: Awaited<ReturnType<typeof shop>>) =>
     (
       await s.db.query<{ checks: number; calls: number }>(
@@ -782,7 +782,7 @@ describe("the daily look at the eBay listings that cards were added from", () =>
     warn.mockRestore();
   });
 
-  it("leaves a listing alone that eBay was asked to move and does not show yet", async () => {
+  it("leaves a listing alone that eBay was asked to move and does not show yet, for a day", async () => {
     const s = await quietShop();
     await s.check();
     const { rows } = await s.db.query<{ stream_id: string; payload: object; version: string }>(
@@ -804,15 +804,34 @@ describe("the daily look at the eBay listings that cards were added from", () =>
     await s.later("25 hours");
     expect(await s.look()).toBe(1);
     expect(await missing(s)).toEqual([card]);
+    // The seller never checked again, so the scan still names the listing. It has ended since.
+    await s.db.query("UPDATE event_store_events SET recorded_at=recorded_at-interval '2 days' WHERE stream_id=$1", [
+      rows[0]!.stream_id,
+    ]);
+    await s.later("25 hours");
+    expect(await s.look()).toBe(1);
+    expect(await missing(s)).toEqual([card, managed]);
   });
 
-  it("does not undo what a later check saw when it ends after that check", async () => {
+  it("goes by the reading that began last, whichever ends last", async () => {
     const s = await quietShop();
-    const { rows } = await s.db.query<{ binding: string; before: Date }>(
-      "SELECT binding_id AS binding,now() AS before FROM channels_ebay_seller_bindings",
+    const { rows } = await s.db.query<{ binding: string }>(
+      "SELECT binding_id AS binding FROM channels_ebay_seller_bindings",
     );
-    await s.check();
-    await recordOriginReading(s.db, rows[0]!.binding, { live: [], unclear: [] }, rows[0]!.before);
+    const start = Date.now();
+    const read = (seconds: number, ...live: string[]) =>
+      recordOriginReading(s.db, rows[0]!.binding, { live, unclear: [] }, new Date(start + seconds * 1000));
+    const both = [onEbay.card, onEbay.managed];
+    await read(20, ...both);
+    await read(10);
     expect(await missing(s)).toEqual([]);
+    // Missing already when the later one still doesn't find it.
+    await read(30, onEbay.managed);
+    await read(50, onEbay.managed);
+    await read(40, ...both);
+    expect(await missing(s)).toEqual([card]);
+    // A check that moves listings reads once more at its end.
+    await read(50);
+    expect(await missing(s)).toEqual([card, managed]);
   });
 });

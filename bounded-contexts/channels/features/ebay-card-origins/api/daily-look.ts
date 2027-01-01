@@ -11,7 +11,7 @@ import {
   spendListingCensusCall,
 } from "../../ebay-connection/read-model/listing-census-budget";
 import { readOriginListings } from "../domain/card-origin";
-import { claimDailyLook, recordOriginReading } from "../read-model/store";
+import { claimDailyLook, recordOriginReading, scannedToday } from "../read-model/store";
 
 const readMs = 60_000;
 /** One look a day, and a second try for a seller whose listings take many calls. */
@@ -60,9 +60,11 @@ export function createDailyCardLook(deps: {
         { save: async () => {}, spend: () => spendListingCensusCall(deps.db, before.reservationId) },
       );
       await deps.ebayConnection.withSellerSetupCredential(look, async (db, envelope) => {
-        const { scope, head } = await readEbayMatchState(look, db, envelope.rowId);
-        // A listing that eBay was asked to move may not be found anywhere for a moment.
-        const open = head?.payload.adopted ?? [];
+        const { scope, head, streamId } = await readEbayMatchState(look, db, envelope.rowId);
+        // A listing that eBay was asked to move may not be found anywhere for a moment. The scan goes on naming it
+        // until the seller checks again, also when it has ended since.
+        const moved = head?.payload.adopted ?? [];
+        const open = head && moved.length && (await scannedToday(db, streamId, head.stream_version)) ? moved : [];
         const reading = readOriginListings([], { status: "complete", listings }, open);
         await recordOriginReading(db, scope.bindingId, reading, look.startedAt);
       });
