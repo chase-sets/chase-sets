@@ -148,7 +148,13 @@ describe("the schedule", () => {
       now: () => Date.now(),
       ...input,
     });
-    const reports = () => ({ onFailure: vi.fn(), onRecovery: vi.fn(), onPass: vi.fn(), onStatus: vi.fn() });
+    const reports = () => ({
+      onFailure: vi.fn(),
+      onRecovery: vi.fn(),
+      onPass: vi.fn(),
+      onServed: vi.fn(),
+      onStatus: vi.fn(),
+    });
     return { schedule, connections, reports, ...input };
   }
 
@@ -228,6 +234,69 @@ describe("the schedule", () => {
     expect(blocked).toBeInstanceOf(ProjectionRebuildBlockedError);
     expect((blocked as ProjectionRebuildBlockedError).status).toEqual(told);
     expect((failed as Error).message).toBe("It stopped.");
+  });
+
+  it("tells of a group that its own host has served, and not of what another worker did", async () => {
+    const { one, two, say } = await started();
+    say({ event: "completed", group: "one" });
+    for (const outcome of ["contended", "failed"]) say({ event: "ran", group: "one", outcome, runMs: 1, processed: 0 });
+    for (const outcome of ["contended", "recovered", "failed"])
+      say({ event: "recovery", group: "one", outcome, reason: null });
+    expect(one.onServed).not.toHaveBeenCalled();
+    say({ event: "ran", group: "one", outcome: "applied", runMs: 1, processed: 0 });
+    expect(one.onServed).toHaveBeenCalledTimes(1);
+    // A rebuild that goes on, and one that a blocked stream holds open.
+    say({ event: "recovering", group: "two" });
+    expect(two.onServed).toHaveBeenCalledTimes(1);
+    say({ event: "recovery", group: "two", outcome: "blocked", reason: null });
+    expect(two.onServed).toHaveBeenCalledTimes(2);
+    expect(one.onServed).toHaveBeenCalledTimes(1);
+  });
+
+  const late = async (attest: () => Promise<boolean | undefined>) => {
+    const all = scheduling();
+    const [one, two] = [all.reports(), all.reports()];
+    all.schedule.pump("one", { dispatch: dispatch("p"), ...one });
+    all.schedule.pump("two", { dispatch: dispatch("q"), ...two, attest });
+    all.schedule.start();
+    all.connections[0]!.say("started");
+    const named = (i: number) => all.connections[i]!.lines.map((line) => JSON.parse(line).group).filter(Boolean);
+    return { ...all, one, two, named };
+  };
+
+  it("takes a group the host has not attested once it has, and keeps the others running until then", async () => {
+    const attest = vi.fn<() => Promise<boolean | undefined>>();
+    attest.mockRejectedValueOnce(new Error("no answer")).mockResolvedValueOnce(undefined).mockResolvedValue(true);
+    const { connections, one, two, named, onConnection, schedule } = await late(attest);
+    expect(named(0)).toEqual(["one"]);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(attest).toHaveBeenCalledTimes(2);
+    expect(two.onFailure.mock.calls).toEqual(Array(2).fill([{ stage: "attest", cause: "host" }]));
+    expect(connections[0]!.told).toEqual([]);
+    await vi.advanceTimersByTimeAsync(4_000);
+    // The turn under way ends before the schedule begins again, which is no loss to report.
+    expect(connections[0]!.told).toEqual(["stop"]);
+    connections[0]!.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(named(1)).toEqual(["one", "two"]);
+    connections[1]!.say("started");
+    expect(onConnection.mock.calls).toEqual([["started"], ["started"]]);
+    expect(one.onFailure).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(attest).toHaveBeenCalledTimes(3);
+    void schedule.stop();
+  });
+
+  it("leaves a group of another contract standing, and counts it as failed from then on", async () => {
+    const attest = vi.fn(async () => false);
+    const { connections, two, named } = await late(attest);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(attest).toHaveBeenCalledTimes(1);
+    expect(two.onFailure.mock.calls).toEqual([[{ stage: "attest", cause: "refused" }]]);
+    expect(two.onPass.mock.calls.length).toBeGreaterThan(4);
+    expect(new Set(two.onPass.mock.calls.map(([step]) => step))).toEqual(new Set(["failed"]));
+    // Its silence, not the group, ended this connection.
+    for (const i of connections.keys()) expect(named(i)).toEqual(["one"]);
   });
 
   it("repeats a status while the host still looks at the group, and no longer", async () => {

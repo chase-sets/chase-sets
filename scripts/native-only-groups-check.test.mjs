@@ -23,7 +23,7 @@ describe("the release's check of groups only the native host runs", () => {
     expect(nativeOnlyGroups).toEqual(["category", "search", ...standaloneGroups()]);
   });
 
-  it("takes a group as served once a new pod has completed a pass of it", () => {
+  it("takes a group as served once the host of a new pod has", () => {
     expect(assessNativeOnlyGroups([status(served, served)], groups)).toEqual({ waiting: [], standing: [] });
     expect(assessNativeOnlyGroups([status(served, silent), status(silent, served)], groups).waiting).toEqual([]);
     expect(assessNativeOnlyGroups([status(served, silent)], groups)).toEqual({ waiting: ["cases"], standing: [] });
@@ -79,7 +79,7 @@ describe("the release's check of groups only the native host runs", () => {
       "The native host refused cases at start.",
     );
     await expect(run([status(served, silent)])).rejects.toThrow(
-      "Within 60 s the new worker reported: no completed pass of cases.",
+      "Within 60 s the new worker reported: no pass of cases yet.",
     );
     const unread = Object.assign(new Error("secret body"), { status: 1 });
     await expect(run([unread])).rejects.toThrow(/^(?!.*secret).*kubectl exited 1/u);

@@ -1172,6 +1172,10 @@ describe("render platform Helm values", () => {
     expect(() => listedNativeGroups(["notes"], ["cases", "notes"])).toThrow(
       "Only the native host runs cases: list them for it.",
     );
+    // A worker started with the example's settings would refuse a list without them.
+    const example = readFileSync(path.join(repoRoot, "deployables/platform-worker/.env.example"), "utf8");
+    const listed = /^WORKER_NATIVE_PROJECTION_GROUPS=(.*)$/mu.exec(example)[1];
+    expect(() => listedNativeGroups(listed.split(","))).not.toThrow();
   });
 
   it.each([

@@ -130,6 +130,7 @@ import {
   type HostProjection,
   type HostSetting,
   type JobReply,
+  type LateAttestation,
   type NativeProjectionSchedule,
   type ProjectionBinding,
   type ProjectionDispatch,
@@ -1774,6 +1775,8 @@ export type DiscoveryCategoryNative =
        * in which case its TypeScript runner keeps that group.
        */
       sharedDispatches: Readonly<Partial<Record<NativeSharedGroupName, ProjectionDispatch>>>;
+      /** How to ask again for the contract of a dispatched group that only the host can run and that it did not answer for. */
+      unattested: Readonly<Partial<Record<NativeSharedGroupName, LateAttestation>>>;
       /**
        * Each selected scheduled job's runner, by job: absent when it refused at boot, in which
        * case its TypeScript runner, where it has one, keeps the job.
@@ -2930,6 +2933,7 @@ export async function startDiscoveryCategoryNative(
     }
     // Each shared group likewise keeps its TypeScript runner when its dispatcher refuses, if it has one.
     const sharedDispatches: Partial<Record<NativeSharedGroupName, ProjectionDispatch>> = {};
+    const unattested: Partial<Record<NativeSharedGroupName, LateAttestation>> = {};
     const attestDeadline = performance.now() + attestTiming.budgetMs;
     for (const name of shared) {
       stage = name;
@@ -2956,9 +2960,12 @@ export async function startDiscoveryCategoryNative(
         const attested = await attestSharedGroup(socket, attestDeadline, attestTiming);
         if (attested !== dispatch.fingerprint) {
           reason = attested === undefined ? "unanswered" : "contract";
-          // Every pass attests the contract first and a failed one is tried again with growing waits,
-          // so a group with no other runner begins once its host answers.
-          if (reason === "unanswered" && standsAlone(name)) sharedDispatches[name] = dispatch;
+          // A group with no other runner begins once its host answers: a dispatch pump attests the contract
+          // with every pass, and the host's schedule takes the group only after `unattested` has.
+          if (reason === "unanswered" && standsAlone(name)) {
+            sharedDispatches[name] = dispatch;
+            unattested[name] = async (signal) => (await socket.attest(signal)) === dispatch.fingerprint;
+          }
           throw new Error("Native group attestation refused.");
         }
         sharedDispatches[name] = dispatch;
@@ -3023,6 +3030,7 @@ export async function startDiscoveryCategoryNative(
       ...(searchDispatch ? { searchDispatch } : {}),
       ...(pickerDispatch ? { pickerDispatch } : {}),
       sharedDispatches: Object.freeze(sharedDispatches),
+      unattested: Object.freeze(unattested),
       jobRunners: Object.freeze(jobRunners),
       ...(idleCheck ? { idleCheck } : {}),
       ...(scheduling ? { schedule: scheduling } : {}),

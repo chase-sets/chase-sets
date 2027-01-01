@@ -4478,6 +4478,8 @@ describe("Discovery category host supervisor", () => {
       if (native)
         expect(started.sharedDispatches.allocation?.group.projectionName).toBe(ALLOCATION_BINDING.projectionName);
       else expect(started.sharedDispatches).toEqual({});
+      // Only one that nothing else runs is asked for again, and the schedule takes it only then.
+      expect(Object.keys(started.unattested)).toEqual(silent === Infinity && standsAlone ? ["allocation"] : []);
       if (reason === undefined) expect(errors).toEqual([]);
       else {
         // Another contract keeps the group on its TypeScript runner, if it has one; category stays native.
@@ -5005,10 +5007,13 @@ describe("platform-worker category host wiring", () => {
     expect(mainSource.replace(/\s+/gu, "")).toContain(
       "constsharedGroupPumps=sharedGroupDispatches.map(({name,dispatch,host})=>({name,host,pump:startNativePump(name,{dispatch,",
     );
+    // A group the host has not attested is not in its schedule before it has.
+    expect(mainSource.replace(/\s+/gu, "")).toContain("discoveryCategory.unattested[name]:undefined,),}));");
+
     // The host schedules every one of them, or this worker polls every one.
     expect(calls.get("startProjectionDispatchPump")).toHaveLength(1);
     expect(flat).toContain(
-      "nativeSchedule ? nativeSchedule.pump(name, options) : startProjectionDispatchPump(options);",
+      "nativeSchedule ? nativeSchedule.pump(name, { ...options, ...(attest ? { attest } : {}) }) : startProjectionDispatchPump(options);",
     );
     expect(pumps.map((call) => call.arguments[0]!.getText(source)).sort()).toEqual([
       '"category"',
@@ -5032,9 +5037,8 @@ describe("platform-worker category host wiring", () => {
     expect(source).toContain("constobserver=observeProjectionPasses(createWorkerObserver(");
     // Both kinds of loop take it: the worker's own and the host's schedule of its jobs.
     expect(source.match(/observer,onError,/gu)).toHaveLength(2);
-    expect(source).toContain(
-      'if(step==="completed")confirmedNativeGroups.add(runnerName);recordProjectionPass(runnerName,step,positions);',
-    );
+    expect(source).toContain("=>recordProjectionPass(runnerName,step,positions)");
+    expect(source).toContain("onServed=()=>voidconfirmedNativeGroups.add(runnerName);");
     expect(source).toContain("onStatus:recordProjectionStatus,");
     // Each of the four pumps takes onPass and onStatus from here.
     expect(source.match(/\.\.\.dispatchRecovery\(/gu)).toHaveLength(4);

@@ -1581,6 +1581,9 @@ export function buildPlatformHelmPreviewValues(options = {}) {
       "platform-worker"
     ].env,
   };
+  // A preview's worker would refuse to start without them too.
+  const previewGroups = previewWorker.env.find(({ name }) => name === "WORKER_NATIVE_PROJECTION_GROUPS")?.value ?? "";
+  listedNativeGroups(previewGroups.split(",").filter(Boolean));
   return {
     global: {
       previewStackColocation: true,

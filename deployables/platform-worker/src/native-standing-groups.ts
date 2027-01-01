@@ -13,8 +13,9 @@ export function standingGroups<T extends Group>(
 }
 
 /**
- * What the worker's status says of a group listed for the host. `confirmed` once a pass of it, or a recovery, has
- * completed since this worker started. A release waits for that (scripts/native-only-groups-check.mjs).
+ * What the worker's status says of a group listed for the host. `confirmed` once this worker's own host has applied
+ * a pass of it, or was at its recovery, since the worker started: a rebuild can take longer than a release waits, and
+ * one that a blocked stream holds open does not end. A release waits for it (scripts/native-only-groups-check.mjs).
  */
 export function nativeGroupStatus(
   group: Readonly<{ dispatched: boolean; confirmed: boolean; standing: boolean }>,

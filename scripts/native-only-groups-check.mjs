@@ -11,8 +11,8 @@ const DISCOVERY_HOSTS = { category: "discoveryCategoryHost", search: "discoveryS
 export const nativeOnlyGroups = [...Object.keys(DISCOVERY_HOSTS), ...doksStandaloneNativeProjectionGroups];
 
 /**
- * Judges the /internal/workers/status of the release's new worker pods. A group is served once one of them has
- * completed a pass of it. Returns the groups that are not served yet, and of those the ones that no pod will serve.
+ * Judges the /internal/workers/status of the release's new worker pods. A group is served once the host of one of
+ * them has applied a pass of it or is at its rebuild, however long that takes. Returns the groups that are not served yet, and of those the ones that no pod will serve.
  */
 export function assessNativeOnlyGroups(statuses, groups = nativeOnlyGroups) {
   const told = (status, group) =>
@@ -55,7 +55,7 @@ export async function checkNativeOnlyGroups({ readPods, readStatus, digest, budg
         if (waiting.length === 0) return pods;
         if (standing.length > 0)
           throw Object.assign(new Error(`The native host refused ${standing.join(", ")} at start.`), { verdict: true });
-        last = `no completed pass of ${waiting.join(", ")}`;
+        last = `no pass of ${waiting.join(", ")} yet`;
       }
     } catch (error) {
       if (error.verdict) throw error;

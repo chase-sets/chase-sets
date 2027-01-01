@@ -96,6 +96,7 @@ import {
   type WorkerHostRuntime,
   type WorkerRunner,
   type WorkerRunnerLoop,
+  type LateAttestation,
 } from "@chase-sets/platform-runtime/worker";
 import { createWorkerObserver, observeProjectionPasses } from "@chase-sets/platform-runtime/worker-observer";
 import {
@@ -692,7 +693,10 @@ const nativeDispatches = [
   ...sharedGroupDispatches.map((shared) => shared.dispatch),
 ].filter((dispatch): dispatch is NonNullable<typeof dispatch> => dispatch !== undefined);
 // A group only the host can run stands still here where the host refused it at boot.
-const standingProjectionGroups = standingGroups(runtime.projectionGroups, nativeDispatches);
+// A landing worker, which has no host, runs none of them.
+const standingProjectionGroups = platformWorkerGroupsEnabled
+  ? standingGroups(runtime.projectionGroups, nativeDispatches)
+  : [];
 const standingProjectionKeys = standingProjectionGroups.map(
   (group) => `${group.targetContextName}:${group.projectionName}`,
 );
@@ -808,9 +812,10 @@ function nativeHostName(dispatch: ProjectionDispatch) {
 // The host's own recovery of its group. While a blocked stream holds its rebuild open no
 // pass publishes the group's status, so the recovery does, under the group's lease.
 const publishProjectionReceipt = createProjectionReceiptPublisher(pools.control);
-function nativeDispatchRecovery(dispatch: ProjectionDispatch) {
+function nativeDispatchRecovery(dispatch: ProjectionDispatch, onStep?: () => void) {
   return createNativeProjectionDispatchRecovery(dispatch, {
     workSignalStore,
+    ...(onStep ? { onStep } : {}),
     publishBlocked: async (status, signal) => {
       await tryRunWithRenewedLease(
         controlPlane,
@@ -857,19 +862,19 @@ const reportStandingGroups = () => {
 reportStandingGroups();
 const standingGroupsTimer = setInterval(reportStandingGroups, STANDING_GROUP_REPORT_INTERVAL_MS);
 standingGroupsTimer.unref();
-// The groups whose passes the host has completed since this worker started, by runner name.
+// The groups this worker's own host has served since the worker started, by runner name.
 const confirmedNativeGroups = new Set<string>();
 const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch>, host: string) => {
   const reason = recoveryFailureReason;
   const runnerName = createProjectionGroupRunnerName(dispatch.group);
+  const onServed = () => void confirmedNativeGroups.add(runnerName);
   return {
-    onPass: (step: "completed" | "failed", positions?: Parameters<typeof recordProjectionPass>[2]) => {
-      if (step === "completed") confirmedNativeGroups.add(runnerName);
-      recordProjectionPass(runnerName, step, positions);
-    },
+    onPass: (step: "completed" | "failed", positions?: Parameters<typeof recordProjectionPass>[2]) =>
+      recordProjectionPass(runnerName, step, positions),
+    onServed,
     onStatus: recordProjectionStatus,
     idle: nativeIdleCheck,
-    recover: nativeDispatchRecovery(dispatch),
+    recover: nativeDispatchRecovery(dispatch, onServed),
     onRecovery: (outcome: NativeRecoveryOutcome, cause?: unknown) => {
       nativeRecoveryHealth.recordRecovery(host, outcome);
       const fields = { type: `${host}.recovery_${outcome}` };
@@ -890,8 +895,14 @@ const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch
 };
 // Replaces the polling runner for the dispatched group; the host owns its lease. With the host's
 // own schedule nothing polls here, and what the schedule tells of the group is reported alike.
-const startNativePump = (name: HostProjection, options: Parameters<typeof startProjectionDispatchPump>[0]) =>
-  nativeSchedule ? nativeSchedule.pump(name, options) : startProjectionDispatchPump(options);
+const startNativePump = (
+  name: HostProjection,
+  options: Parameters<typeof startProjectionDispatchPump>[0],
+  attest?: LateAttestation,
+) =>
+  nativeSchedule
+    ? nativeSchedule.pump(name, { ...options, ...(attest ? { attest } : {}) })
+    : startProjectionDispatchPump(options);
 const discoveryCategoryPump = discoveryCategoryDispatch
   ? startNativePump("category", {
       dispatch: discoveryCategoryDispatch,
@@ -940,16 +951,20 @@ const discoveryPickerPump = discoveryPickerDispatch
 const sharedGroupPumps = sharedGroupDispatches.map(({ name, dispatch, host }) => ({
   name,
   host,
-  pump: startNativePump(name, {
-    dispatch,
-    pollIntervalMs: config.pollIntervalMs,
-    workSignalStore,
-    onFailure: (failure) => {
-      nativeRecoveryHealth.recordPassFailure(host);
-      logger.warn("Native group host pass was not confirmed.", { type: `${host}.pass_unconfirmed`, ...failure });
+  pump: startNativePump(
+    name,
+    {
+      dispatch,
+      pollIntervalMs: config.pollIntervalMs,
+      workSignalStore,
+      onFailure: (failure) => {
+        nativeRecoveryHealth.recordPassFailure(host);
+        logger.warn("Native group host pass was not confirmed.", { type: `${host}.pass_unconfirmed`, ...failure });
+      },
+      ...dispatchRecovery(dispatch, host),
     },
-    ...dispatchRecovery(dispatch, host),
-  }),
+    discoveryCategory.state === "native" ? discoveryCategory.unattested[name] : undefined,
+  ),
 }));
 nativeSchedule?.start();
 // Those that take turns with the projections. A host with a schedule gives them their turns, so
