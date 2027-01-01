@@ -583,7 +583,7 @@ fn the_rules_are_the_incumbent_text() {
             "\nfunction requireTcgdexConnector(",
             0xbef7_6152_2928_6641,
         ),
-        (PATIENT, "", "patient-provider-read", 0xd8d7_df76_5bdc_ae88),
+        (PATIENT, "", "patient-provider-read", 0x5898_a54f_2cbe_b9b2),
         (
             TCGDEX_CLIENT,
             "/** An id+name pair",
