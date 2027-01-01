@@ -87,6 +87,8 @@ pub struct Ownership {
     others: Vec<&'static Context>,
     routes: Vec<Route>,
     relayed: Vec<&'static Relayed>,
+    /// Those of them that only a missing setting leaves there.
+    unset: Vec<&'static Relayed>,
     /// What the answers of this host may hold.
     sizes: Sizes,
 }
@@ -204,6 +206,11 @@ impl Ownership {
         self.relayed.retain(|one| *one != taken);
     }
 
+    /// Tells what a context relays only for want of a setting as that, and not as what the request asked.
+    pub fn lacks_setting(&mut self, relayed: &'static Relayed) {
+        self.unset.push(relayed);
+    }
+
     /// Takes as large bodies as there is room for.
     pub fn has_room(&mut self, sizes: Sizes) {
         self.sizes = sizes;
@@ -294,12 +301,13 @@ impl Ownership {
                     .asked
                     .is_none_or(|asked| asked.by(query, headers, self.sizes))
         });
-        let mut is_asked = false;
+        let mut left_for = None;
         for one in relayed {
             if one.asked.is_none() {
                 return Err(self.elsewhere(method, path));
             }
-            is_asked = true;
+            let is_unset = self.unset.contains(&one);
+            left_for = Some(if is_unset { Why::Setting } else { Why::Asked });
         }
         let serves = |route: &&Route| {
             let rule = route.owned.rule;
@@ -311,7 +319,7 @@ impl Ownership {
         let Some(Route { owned, handed_back }) = route else {
             return Err(self.elsewhere(method, path));
         };
-        match handed_back.or(is_asked.then_some(Why::Asked)) {
+        match handed_back.or(left_for) {
             None => Ok(*owned),
             Some(why) => Err(Left {
                 route: Some(owned.rule.path),
@@ -725,6 +733,17 @@ mod tests {
             let left = ownership.decide(&method, path, query, &HeaderMap::new());
             assert_eq!(left.unwrap_err(), Left { route, why }, "{method} {asked}");
         }
+        // A setting would have it answered here.
+        let mut ownership = Ownership::new(&[&LISTS], "lists", "").unwrap();
+        ownership.lacks_setting(&LISTS.mount.relayed[1]);
+        let left = ownership.decide(
+            &Method::GET,
+            "/api/lists/svl_1",
+            Some("live=1"),
+            &HeaderMap::new(),
+        );
+        let (route, why) = (Some(one), Why::Setting);
+        assert_eq!(left.unwrap_err(), Left { route, why });
         // Nothing is enabled, so everything this build has is known to be left.
         let relay = Ownership::new(&[&LISTS, &OTHER], "", "").unwrap();
         let left = relay.decide(&Method::GET, "/api/lists/svl_1", None, &HeaderMap::new());

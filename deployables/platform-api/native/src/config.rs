@@ -492,6 +492,9 @@ impl Config {
             for (method, path) in ASKING_STRIPE.iter().copied().flatten() {
                 ownership.hand_back(method, path);
             }
+            for asked in ASKED_OF_STRIPE {
+                ownership.lacks_setting(asked);
+            }
         } else {
             for asked in ASKED_OF_STRIPE {
                 ownership.take_over(asked);

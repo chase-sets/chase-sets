@@ -217,6 +217,15 @@ route once for each method and reason (`platform-api.native.relayed`).
 `route` is the template this build lists, with `:id` for each parameter, and never the path that was asked for. Where the
 build lists none it is `none`. The TypeScript API's own count then has the route.
 
+The two counts differ from what callers saw in three ways:
+
+1. A request too large to answer here that waits in vain for its turn to be relayed is answered 503, and counts as
+   answered here. With `PLATFORM_API_RELAYS=refused` it waits for that turn too, so it may get 503 and not 501.
+2. A relayed request counts when it begins, one answered here when it ends, so a caller who leaves early is counted only
+   in the first case.
+3. A build from before this count tells its answers and not what it relays. For an hour after the release that brings it,
+   the share answered here reads too high.
+
 With `PLATFORM_API_RELAYS=refused` the host asks the TypeScript API nothing. What it would relay is answered 501
 `not_native`, with nothing done, and the log names each of them (`platform-api.native.relay-refused`). That is for a stack
 that is to show what is still missing. No environment sets it.
