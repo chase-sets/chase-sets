@@ -1,5 +1,5 @@
 import { requireCatalogProviderSourceObservation } from "../../promotion/provider-source-observation-normalizer";
-import { requireCatalogProviderSourceObservationMappingContract } from "../provider-integration-profiles";
+import { requireCatalogProviderSourceObservationMappingContract } from "../../provider-integration-profiles";
 import { fetchTcgdexSetObservationPayloads } from "../tcgdex-client";
 import { tcgdexPokemonTcgProviderProfile as profile } from "./profiles";
 
