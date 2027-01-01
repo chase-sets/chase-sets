@@ -22503,7 +22503,7 @@ async fn an_offer_change_without_a_known_result_says_so_and_can_be_sent_again() 
     for page in ["/account/offers/submitted", "/account/offers/submitted/off_paused"] {
         let (status, _, html) = pilot.send(post(page, "trader", "row=pause%3Aoff_paused", false)).await;
         assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
-        let words = text(&html);
+        let words = text(&html).replace("&#39;", "'");
         assert!(words.contains("We couldn't confirm that change.") && words.contains("Charizard"), "{words}");
         assert!(!words.contains("Nothing was changed") && !words.contains("Private words"), "{words}");
     }
@@ -22512,7 +22512,7 @@ async fn an_offer_change_without_a_known_result_says_so_and_can_be_sent_again() 
         .send(post("/account/offers/matches/off_short", "trader", &format!("intent=decline-offer&attemptId={key}"), false))
         .await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
-    let words = text(&html);
+    let words = text(&html).replace("&#39;", "'");
     assert!(words.contains("We couldn't confirm that this offer was declined.") && !words.contains("Private"), "{words}");
     // The page asked once more, as the same attempt.
     let sent = format!(r#"POST /api/marketplace/account/offers/matches/off_short/decline {{"attemptId":"{key}"}}"#);

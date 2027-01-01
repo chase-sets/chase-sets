@@ -451,8 +451,7 @@ pub(crate) async fn change(
             _ => {
                 tracing::warn!("a change to {} offers has no known result: {error}", ids.len());
                 let said = Some(p.submitted_offers_not_confirmed());
-                return render(&req, &viewer, &config, &headers, place, None, None, said, None, StatusCode::BAD_GATEWAY)
-                    .await;
+                return render(&req, &viewer, &config, &headers, place, None, None, said, None, StatusCode::BAD_GATEWAY).await;
             }
         },
     };
