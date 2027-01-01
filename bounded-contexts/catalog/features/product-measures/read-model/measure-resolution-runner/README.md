@@ -50,6 +50,11 @@ wait quarantines nothing, and it holds every later fact of the group, as the inc
 does. An item that was removed, is not active or has no Blueprint needs no
 publication and does not wait for the last two.
 
+A fact takes one round trip to learn whether it has to wait and what its item is, and an
+active item one more for its stream, its rows again and the profiles, in that order. In each
+transaction the first of either has one more in front of it, which prepares its statements,
+and a publication has one for those of the append.
+
 Catalog's `catalog.product-measure-sweep` job publishes on the same streams. So the rows to resolve are read after the item's
 stream: a publication the job makes from newer rows in between fails the append, and
 the next pass decides the fact again.

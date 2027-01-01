@@ -809,6 +809,27 @@ describe("seller capture credit real event store", () => {
           context,
         );
       },
+      /** What a later release posts for a partial refund: a debit that is pending with its sale. */
+      async refundPending(sale: Sale, amount: string, name = "part") {
+        const { orderId, seller } = sale.orders[0]!;
+        await services.wallets.postEntry(
+          {
+            accountId: seller as never,
+            ledgerEntryId: `led_refund_${sale.paymentId}_${orderId}_${name}` as never,
+            kind: "refund",
+            direction: "debit",
+            amount,
+            currencyCode: "usd",
+            fundsStatus: "pending",
+            orderId: orderId as never,
+            paymentId: sale.paymentId as never,
+            description: "Refund debit",
+            postedAt: refundedAt,
+          },
+          context,
+        );
+        await project();
+      },
       async disputeEntries(sale: Sale) {
         const { entries } = await services.wallets.loadWalletState(sale.orders[0]!.seller as never);
         return entries
@@ -960,6 +981,39 @@ describe("seller capture credit real event store", () => {
     await funds.refund(saleA, "ord_a", "0.01", "55.00");
     await funds.release(soon);
     expect(await funds.cleared()).toEqual(creditsOf("pay_a", "ord_a"));
+    expect(await funds.balances()).toEqual({ pending: "0.00", available: "0.00" });
+  });
+
+  it("clears a pending partial refund with its sale, on the page as in the wallet", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.sell(saleB);
+    await funds.warnOfFraud(saleA);
+    await funds.refundPending(saleA, "18.00");
+    expect(await funds.balances()).toEqual({ pending: "112.00", available: "0.00" });
+
+    // Neither the refund nor delivery frees money that a case still withholds.
+    await funds.deliverOrder("ord_a");
+    expect(await funds.due(muchLater)).toEqual([]);
+    await pools.settlement.query("DELETE FROM settlement_support_holds");
+    expect(await funds.due(muchLater)).toEqual(creditsOf("pay_a", "ord_a"));
+    // Two credits are due. The first one clears the order, and the second finds nothing left to do.
+    await funds.release(muchLater, "worker-a");
+    expect(await funds.cleared()).toEqual([...creditsOf("pay_a", "ord_a"), "led_refund_pay_a_ord_a_part"].sort());
+    expect(await funds.balances()).toEqual({ pending: "80.00", available: "32.00" });
+    expect((await walletHistory()).filter((event) => event.eventType.includes("negative-balance"))).toEqual([]);
+
+    const before = await walletHistory();
+    expect(await funds.release(muchLater, "worker-a")).toEqual({ released: 0, skipped: 0 });
+    expect(await walletHistory()).toEqual(before);
+  });
+
+  it("completes a refund whose first part is still pending", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.refundPending(saleA, "20.00");
+    await funds.refund(saleA, "ord_a", "33.00");
+    expect(await funds.cleared()).toEqual([...creditsOf("pay_a", "ord_a"), "led_refund_pay_a_ord_a_part"].sort());
     expect(await funds.balances()).toEqual({ pending: "0.00", available: "0.00" });
   });
 

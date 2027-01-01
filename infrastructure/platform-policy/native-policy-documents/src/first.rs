@@ -1,4 +1,4 @@
-//! The document a policy begins with, which each bootstrap makes sure of: `createPolicyDocumentUnlessStored` of
+//! The document a policy begins with, which each bootstrap makes sure of: `createFirstPolicyDocument` of
 //! `replacement.ts`, for a policy of which nothing was ever stored.
 
 use crate::{

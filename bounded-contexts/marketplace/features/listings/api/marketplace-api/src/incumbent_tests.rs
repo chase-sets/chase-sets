@@ -16,6 +16,7 @@ use serde_json::Value;
 
 const API: &str = include_str!("../../../../../api.ts");
 const AGENTS: &str = include_str!("../../mcp.ts");
+const CONSUMER: &str = include_str!("../../listing-consumer.ts");
 const OFFER_AGENTS: &str = include_str!("../../../../offers/api/mcp.ts");
 const OFFER_SHAPE: &str = include_str!("../../../../offers/api/response-shape.ts");
 const REVIEW_AGENTS: &str = include_str!("../../../../reviews/api/mcp.ts");
@@ -200,6 +201,12 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CONSUMER,
+            "  async function initialize(",
+            "\n  }\n",
+            0x20a8_af10_0fc7_ed2a,
+        ),
         (
             CALLED,
             "export function readMcpStringArgument(",
