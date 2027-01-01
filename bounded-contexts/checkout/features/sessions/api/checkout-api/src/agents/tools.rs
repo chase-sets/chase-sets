@@ -334,6 +334,7 @@ mod tests {
         match told.unwrap_err() {
             Stopped::Told(words) => words,
             Stopped::Failed(failed) | Stopped::Provider(_, failed) => failed.0,
+            Stopped::Relayed => "relayed".into(),
         }
     }
 

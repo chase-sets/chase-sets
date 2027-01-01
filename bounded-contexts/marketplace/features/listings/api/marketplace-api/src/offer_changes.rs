@@ -71,7 +71,8 @@ pub async fn submit(db: &Pool, maker: &Maker, body: Body) -> Result<Answer, Fail
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
-    told(submitted(db, maker, body).await, |done| {
+    let made = async { submitted(db, maker, Asked::read(&body)?).await };
+    told(made.await, |done| {
         Answer::new(StatusCode::CREATED, answered(done, "submitted"))
     })
 }
@@ -173,12 +174,12 @@ pub fn known(id: &str) -> Result<(), Stop> {
 }
 
 /// An offer as its buyer asked for it.
-struct Asked {
-    name: String,
-    hash: Option<String>,
-    id: Option<String>,
+pub struct Asked {
+    pub name: String,
+    pub hash: Option<String>,
+    pub id: Option<String>,
     /// `marketplaceOfferCanonicalRequest`
-    request: Value,
+    pub request: Value,
 }
 
 impl Asked {
@@ -262,7 +263,7 @@ fn options(body: &Value) -> Result<Value, Stop> {
 }
 
 /// `parseShippingDestination`
-fn destination(sent: Option<&Value>) -> Result<Value, Stop> {
+pub fn destination(sent: Option<&Value>) -> Result<Value, Stop> {
     let sent = sent.unwrap_or(&Value::Null);
     let country = match optional(sent, "country")? {
         Value::Null => "US".into(),
@@ -368,8 +369,7 @@ fn invalid(words: &str) -> Stop {
 }
 
 /// `submitOffer`
-async fn submitted(db: &Pool, maker: &Maker, body: Value) -> Result<Done, Stop> {
-    let asked = Asked::read(&body)?;
+pub async fn submitted(db: &Pool, maker: &Maker, asked: Asked) -> Result<Done, Stop> {
     asked.known()?;
     let buyer = maker.account();
     let (about, name) = (asked.said("productId"), &asked.name);
@@ -564,7 +564,7 @@ fn has_nul(value: &Value) -> bool {
 }
 
 /// `updateOfferPrice`
-async fn priced(db: &Pool, maker: &Maker, id: &str, body: Value) -> Result<Done, Stop> {
+pub async fn priced(db: &Pool, maker: &Maker, id: &str, body: Value) -> Result<Done, Stop> {
     let name = text(&body, "attemptId")?;
     let hash = hash(&body)?;
     let id = offer_id(id)?;
@@ -737,7 +737,7 @@ pub fn suits(selected: &Value, offer: &managed::Offer, price: &str) -> Result<()
 }
 
 /// `declineOfferMatch`
-async fn declined(db: &Pool, maker: &Maker, id: &str, body: Value) -> Result<Done, Stop> {
+pub async fn declined(db: &Pool, maker: &Maker, id: &str, body: Value) -> Result<Done, Stop> {
     let name = text(&body, "attemptId")?;
     let hash = hash(&body)?;
     let id = offer_id(id)?;

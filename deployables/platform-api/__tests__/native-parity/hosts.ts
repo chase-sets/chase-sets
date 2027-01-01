@@ -47,12 +47,14 @@ import { createStripeConnectMoneyMovementGateway, type StripeConnectAccountsApi 
 import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments";
 import { buildPlatformApiApp, createOfferLifecycleAdmission, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
+import { openPlatformSupportEvidenceCanonicalizer } from "../../src/bootstrap-storage";
 import { closePlatformApiPools, createPlatformApiRuntimePools } from "../../src/database-pools";
 import type { CallsKept } from "./agent-call-logs";
 import { askACompany, companies, isOfACompany, startCompanies } from "./companies";
 import type { ParityConfig } from "./config";
-import type { ContextUrls, Databases } from "./databases";
-import { pictureSettings, pictureStorage } from "./pictures";
+import type { ContextUrls, Databases, Side } from "./databases";
+import type { EbayPorts } from "./ebay-notices";
+import { evidenceStorage, pictureSettings, pictureStorage } from "./pictures";
 import { keys } from "./stripe";
 import { embeddingWaitMs, voyageKey, type Voyage } from "./voyage";
 import { emailWebhooks, startSns, twilioToken } from "./webhook-providers";
@@ -148,6 +150,13 @@ type CarrierPorts = Readonly<{
 /** Whose logins are taken besides Google's, and the workspaces whose people the admin site is for. */
 export type Logins = Readonly<{ facebook?: true; workspaces?: readonly string[] }>;
 
+let drawing: ReturnType<typeof openPlatformSupportEvidenceCanonicalizer> | undefined;
+/** Draws evidence as in production. It is opened once somebody sends a picture, which takes a while. */
+const canonicalizer = {
+  canonicalize: async (input: Parameters<Awaited<NonNullable<typeof drawing>>["canonicalize"]>[0]) =>
+    (await (drawing ??= openPlatformSupportEvidenceCanonicalizer(true))).canonicalize(input),
+};
+
 /**
  * The TypeScript API as `main.ts` composes it, on these databases, without its background work. `control`
  * is the context in whose database the control tables are, for a test that has them. `stripe` is where a
@@ -163,6 +172,9 @@ export function composeTypeScriptApi(
   registrationAdmission?: Admission,
   logins: Logins = {},
   carrier?: CarrierPorts,
+  ebay?: EbayPorts,
+  /** Whose pictures of support cases it keeps. */
+  evidence: Side = "typescript",
 ) {
   const runtimePools = createPlatformApiRuntimePools({
     runtimeProfile: "public",
@@ -226,6 +238,9 @@ export function composeTypeScriptApi(
       listingPhotoDelivery: delivery,
       listingPhotoStorage: { ...pictureStorage(photos), publicDelivery: delivery },
       returnIntakeEvidenceStorage: pictureStorage(),
+      returnIntakeEvidenceCanonicalizer: canonicalizer,
+      supportEvidenceAttachmentStorage: evidenceStorage(evidence),
+      supportEvidenceCanonicalizer: canonicalizer,
       ...createDiscoverySearchHostPorts({ apiKey: embeddingKey, queryTimeoutMs: embeddingWaitMs }),
       socialLoginProviders: [
         createGoogleSocialLoginProvider(companies.google),
@@ -241,6 +256,7 @@ export function composeTypeScriptApi(
         ...(urls.control ? { db: pools.control } : {}),
       }),
       ...(carrier ? { ...carrier, addressVerificationProvider: carrier.postageLabelProvider } : {}),
+      ...ebay,
     },
   });
   // As the worker does, a tail without an event for the group is saved at once. What only the native
@@ -279,6 +295,9 @@ export async function startTypeScriptApi(
   /** Where it keeps what agents called. */
   callsKept?: CallsKept,
   carrier?: CarrierPorts,
+  /** What it has of eBay, whose notices it then takes. */
+  ebay?: EbayPorts,
+  evidence?: Side,
 ) {
   const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
@@ -289,6 +308,8 @@ export async function startTypeScriptApi(
     registrationAdmission,
     logins,
     carrier,
+    ebay,
+    evidence,
   );
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();

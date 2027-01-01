@@ -86,10 +86,29 @@ pub(crate) fn encoded(text: &str) -> String {
     out
 }
 
-/// A foil finish: the end of its keys, and what its variant is called.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Finish(&'static str, &'static str);
-const FOILS: [Finish; 2] = [Finish("foil", "Foil"), Finish("etched", "Etched Foil")];
+/// A foil finish of a Magic card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Finish {
+    /// The end of its keys.
+    pub key: &'static str,
+    /// What its variant is called.
+    pub variant: &'static str,
+}
+
+/// The finishes a card of Scryfall or MTGJSON is printed in, the nonfoil first, which is none.
+/// `magicCardFinishes`.
+pub fn finishes(listed: Option<&Value>) -> Vec<Option<Finish>> {
+    let listed = listed.and_then(Value::as_array);
+    let is_listed = |finish: &str| listed.is_some_and(|listed| listed.contains(&finish.into()));
+    let foils = [("foil", "Foil"), ("etched", "Etched Foil")].into_iter();
+    let foils = foils.filter(|(key, _)| is_listed(key));
+    let foils: Vec<_> = foils
+        .map(|(key, variant)| Some(Finish { key, variant }))
+        .collect();
+    let has_plain = foils.is_empty() || is_listed("nonfoil");
+    let plain = has_plain.then_some(None);
+    plain.into_iter().chain(foils).collect()
+}
 
 /// The languages Magic sells sets in, by Scryfall's codes.
 const READABLE: [&str; 11] = [
@@ -159,14 +178,15 @@ pub fn payloads(unit: &str, card: &RawValue) -> Result<Vec<Value>, String> {
         Value::from(payload)
     };
 
-    let listed = card.get("finishes").and_then(Value::as_array);
-    let is_listed = |finish: &str| listed.is_some_and(|listed| listed.contains(&finish.into()));
-    let foils: Vec<Finish> = FOILS.into_iter().filter(|foil| is_listed(foil.0)).collect();
-    let has_plain = foils.is_empty() || is_listed("nonfoil");
-    let count = foils.len() + usize::from(has_plain);
+    let finishes = finishes(card.get("finishes"));
+    let count = finishes.len();
     let mut payloads = Vec::with_capacity(count);
-    for (at, Finish(key, variant)) in foils.into_iter().enumerate() {
+    for (at, finish) in finishes.into_iter().enumerate() {
         let mut print = card.clone();
+        let Some(Finish { key, variant }) = finish else {
+            payloads.push(made(print, None));
+            continue;
+        };
         let product = print.shift_remove("tcgplayer_id");
         let etched = print.shift_remove("tcgplayer_etched_id");
         let own = match key {
@@ -182,13 +202,10 @@ pub fn payloads(unit: &str, card: &RawValue) -> Result<Vec<Value>, String> {
             ("variant".to_owned(), variant.into()),
         ]);
         // It shares the product of the nonfoil before it.
-        if key == "foil" && (at > 0 || has_plain) {
+        if key == "foil" && at > 0 {
             finish.insert("tcgplayerPrinting".into(), "foil".into());
         }
         payloads.push(made(print, Some(finish.into())));
-    }
-    if has_plain {
-        payloads.insert(0, made(card, None));
     }
     Ok(payloads)
 }
