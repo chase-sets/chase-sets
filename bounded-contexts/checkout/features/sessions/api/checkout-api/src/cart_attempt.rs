@@ -58,23 +58,22 @@ impl Buyer<'_> {
         }
     }
 
-    /// `executeCartAttempt`
     async fn attempt(&self, way: Way, body: &Value, line: &str) -> Result<Value, Stop> {
         let write = way.write(body, line)?;
         let id = body.get("attemptId").and_then(Value::as_str);
-        let id = id.filter(|id| is_attempt(id) && is_target(&write.target));
-        let Some(id) = id else {
+        self.execute(&write, id.unwrap_or_default(), &hash(body))
+            .await
+    }
+
+    /// `executeCartAttempt`: `hash` is that of all that was asked.
+    pub(crate) async fn execute(&self, write: &Write, id: &str, hash: &str) -> Result<Value, Stop> {
+        if !(is_attempt(id) && is_target(&write.target)) {
             let code = "checkout_attempt_required";
             return Err(Stop::Refused(code, NO_ATTEMPT.into()));
-        };
+        }
         if !(1..=MOST_COMMANDS).contains(&write.commands.len()) {
             return Err(Stop::Refused("cart_attempt_too_large", TOO_MANY.into()));
         }
-        self.done(&write, &hash(body), id).await
-    }
-
-    /// The same for commands that are known already, under an id that is.
-    pub(crate) async fn done(&self, write: &Write, hash: &str, id: &str) -> Result<Value, Stop> {
         let asked = Asked::named(self.owner, write.kind, &write.target, hash, id);
         if let Some(told) = asked.known(self.db).await? {
             return Ok(told);

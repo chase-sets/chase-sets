@@ -101,7 +101,8 @@ address the caller asked, and none where the host is no host's name, and `Limite
 policy-backed rate limiter. It keeps the SHA-256 of a key, so a key takes as much room however long it is, and
 it holds 10,000 at the most. For a surface that no policy changes, `Limit::configured` reads its rule from the
 context's settings and `Limiter::limited_as_made` counts under it. `Limiter::full_as_made` looks without counting,
-for a surface that counts only what went wrong.
+for a surface that counts only what went wrong. `Hosted::shared` gives handlers of several contexts the one value of a
+type that a host has, for what they have to count or keep together.
 
 About the wait:
 

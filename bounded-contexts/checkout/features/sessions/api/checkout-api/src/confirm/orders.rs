@@ -224,7 +224,7 @@ impl Confirming<'_> {
         let hash = cart_attempt::hash(&json!({ "commands": [said] }));
         let id = attempt(who.session, cart, target);
         let told = buyer
-            .done(&write, &hash, &id)
+            .execute(&write, &id, &hash)
             .await
             .map_err(|stop| match stop {
                 cart_commands::Stop::Failed(failed) => Halt::Failed(failed),

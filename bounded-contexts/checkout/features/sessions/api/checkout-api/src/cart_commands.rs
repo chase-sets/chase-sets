@@ -197,7 +197,7 @@ fn wanted(body: &Value) -> Result<Wanted, Failed> {
     })
 }
 
-fn seen(said: &Value) -> Result<Option<Seen>, Failed> {
+pub(crate) fn seen(said: &Value) -> Result<Option<Seen>, Failed> {
     let Some(listing) = trimmed(said.get("listingId"))? else {
         return Ok(None);
     };

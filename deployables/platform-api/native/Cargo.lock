@@ -207,6 +207,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tokio",
+ "tracing",
  "url",
 ]
 
@@ -778,6 +779,7 @@ dependencies = [
 name = "chase-sets-checkout-api"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-agent-documents-api",
  "chase-sets-api-mounts",
  "chase-sets-auth-api",
  "chase-sets-easypost",
@@ -798,6 +800,7 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]
@@ -883,6 +886,7 @@ dependencies = [
 name = "chase-sets-discovery-api"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-agent-documents-api",
  "chase-sets-api-mounts",
  "chase-sets-discovery-account-detail",
  "chase-sets-discovery-category-list",
@@ -910,6 +914,7 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]
@@ -1613,6 +1618,7 @@ dependencies = [
 name = "chase-sets-ordering-api"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-agent-documents-api",
  "chase-sets-api-mounts",
  "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
@@ -1629,6 +1635,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]
@@ -1777,6 +1784,7 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-auth-api",
  "chase-sets-auth-request-actor",
+ "chase-sets-auth-webhook-dispatch-runner",
  "chase-sets-catalog-api",
  "chase-sets-catalog-promotions-api",
  "chase-sets-catalog-providers-api",
@@ -1812,11 +1820,13 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "socket2",
  "tokio",
  "tower",
  "tracing",
  "tracing-subscriber",
+ "url",
 ]
 
 [[package]]

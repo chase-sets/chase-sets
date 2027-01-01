@@ -85,6 +85,12 @@ pub async fn read(db: &Pool, buyer: &str, session: &str) -> Result<Option<Row>, 
     Ok(Some(row))
 }
 
+/// `getLastRecordedQuote`. It is null where there is none.
+pub(crate) async fn last_quote(db: &Pool, buyer: &str, session: &str) -> Result<Value, Stop> {
+    let state = state(db, buyer, session).await?;
+    Ok(state.as_ref().map(State::quote).unwrap_or_default())
+}
+
 /// `loadSessionStateForBuyerOrNull`
 async fn state(db: &Pool, buyer: &str, session: &str) -> Result<Option<State>, Stop> {
     let history = {
