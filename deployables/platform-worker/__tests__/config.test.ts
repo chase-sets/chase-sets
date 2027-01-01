@@ -243,9 +243,6 @@ describe("platform worker config", () => {
       else process.env.CHANNELS_CREDENTIAL_KEYRING_JSON = previous;
     }
   });
-  it("defaults the repricing dry-run lane to one and reads its configured count", () => {
-    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
-  });
   it("reads whether production requires provider-backed tax quotes, off by default", () => {
     process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
     expect(loadConfig().taxProviderBackedQuotesRequired).toBe(false);

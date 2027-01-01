@@ -69,7 +69,7 @@ impl OutboundOperations {
     };
 }
 
-/// One leased pass of the first lane. The host names the eBay application and keyring
+/// One leased pass of the lane. The host names the eBay application and keyring
 /// (`chase_sets_channels_ebay::keep`) before the first, and Inventory's database. Without
 /// an application the lane still runs, and ends eBay's operations as the incumbent does.
 ///
