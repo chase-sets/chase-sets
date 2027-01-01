@@ -360,7 +360,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "    async planPayoutDebits(",
             "\n    },\n",
-            0x0000_0000_0000_0001,
+            0xe702_18ef_0055_f6a0,
         ),
         (
             DOMAIN,
