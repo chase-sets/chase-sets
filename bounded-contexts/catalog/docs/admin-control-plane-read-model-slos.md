@@ -80,8 +80,8 @@ Existing indexes and query-plan inputs used by the SLOs:
 - `catalog_source_observation_integration_work_units_job_state_idx`
 - `catalog_source_observation_bulk_review_jobs_status_created_idx`
 - `catalog_source_observation_bulk_review_work_units_job_state_idx`
-- `event_store_events_context_category_type_global_idx`
-- `event_store_events_context_category_global_idx`
+- `event_store_events_type_global_idx`
+- `event_store_events_stream_prefix_global_idx`
 
 Planned indexes required as the corresponding read models are materialized:
 
@@ -100,7 +100,7 @@ Source Observation review, replay/reapply impact, promotion preview, rollback/re
 
 ## Rebuild And Backfill Expectations
 
-- Projection rebuilds must page by event projection context/category indexes and record lag until the projection catches up.
+- Projection rebuilds must page by the event type or stream prefix index and record lag until the projection catches up.
 - Large backfills should capture `EXPLAIN (ANALYZE, BUFFERS)` for the representative query shape before launch.
 - Durable job views must preserve active job progress during deploy transitions through resumable streams and bounded replay.
 - Read-model rebuilds may show `lagging` or `partial`; they should not silently collapse to empty success states.

@@ -40,7 +40,7 @@ const describeDb = databaseBaseUrl ? describe : describe.skip;
 describeDb("promotion target exclusion through real Catalog services", () => {
   let pool: PgTransactionalPool;
   let services: CatalogServices;
-  const { persistedMappingContract, record, retainedPlan, itemCreations, boundary, acquire } =
+  const { persistedMappingContract, record, retainedPlan, itemCreations, boundary, acquire, reserve } =
     usePromotionTargetExclusionFixture(
       (prepare) => createTestDatabaseSnapshot(databaseBaseUrl!, "catalog", "promotion_target_exclusion", prepare),
       (fresh) => {
@@ -78,8 +78,8 @@ describeDb("promotion target exclusion through real Catalog services", () => {
     const first = await acquire("cat_candidate_restart", [key]);
     const restarted = await acquire("cat_candidate_restart", [key]);
     const entry = { streamId: "catalog.item-cat_candidate_restart", expectedVersion: 0, events: [], context } as const;
-    await expect(first.append(entry)).rejects.toThrow();
     await expect(restarted.append(entry)).resolves.toEqual([]);
+    await expect(first.append(entry)).rejects.toThrow();
     await expect(acquire("cat_candidate_fork", [key])).rejects.toThrow("promotion-target-bound-elsewhere");
     await expect(acquire("cat_candidate_product", [{ ...key, level: "product" }])).resolves.toMatchObject({
       targetId: "cat_candidate_product",
@@ -115,17 +115,17 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       const first = await acquire("cat_candidate_retained", [raw]);
       const second = await acquire("cat_candidate_retained", [raw]);
       await expect(
-        first.append({ streamId: "catalog.item-cat_candidate_retained", expectedVersion: 0, context, events: [] }),
-      ).rejects.toThrow();
-      await expect(
         second.append({ streamId: "catalog.item-cat_candidate_retained", expectedVersion: 0, context, events: [] }),
       ).resolves.toEqual([]);
+      await expect(
+        first.append({ streamId: "catalog.item-cat_candidate_retained", expectedVersion: 0, context, events: [] }),
+      ).rejects.toThrow();
       expect(await readCompleteStream(store, { streamId })).toEqual(retained);
       expect(
         (await readCompleteStream(store, { streamId: promotionTargetBindingStream(canonical) })).map(
           (event) => event.payload.generation,
         ),
-      ).toEqual([1, 2]);
+      ).toEqual([1]);
       expect(await itemCreations()).toHaveLength(0);
     },
   );
@@ -133,7 +133,7 @@ describeDb("promotion target exclusion through real Catalog services", () => {
   it("guards negative and material evidence atomically, including a key added by closure", async () => {
     await record("closure-A");
     const key = { level: "item", providerKey: "tcgplayer", externalKey: "product:synthetic-493958" } as const;
-    const session = await acquire("cat_candidate_closure", [key]);
+    const session = await reserve("cat_candidate_closure", [key]);
     expect(session.evidence.sources.has("closure-A")).toBe(true);
     const store = createPostgresEventStore({ pool });
     const member = { level: "member", observationId: "closure-A" } as const;
@@ -182,7 +182,7 @@ describeDb("promotion target exclusion through real Catalog services", () => {
     };
     const results = await Promise.all(
       ["left", "right"].map((id) =>
-        acquire(`cat_candidate_${id}`, [{ level: "item", providerKey: "synthetic", externalKey: id }], validate),
+        reserve(`cat_candidate_${id}`, [{ level: "item", providerKey: "synthetic", externalKey: id }], validate),
       ),
     );
     expect(results.map((result) => result.targetId)).toEqual(["cat_candidate_left", "cat_candidate_right"]);
@@ -201,10 +201,9 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       selectTarget: async () => targetId,
     });
     const targetStream = `catalog.item-${targetId}`;
-    // Acquisition commits an empty target guard row, not an item event. The
-    // failed append must preserve that row and roll back newly inserted guards.
+    // Acquisition writes nothing, and the failed append must roll back the rows of its guards.
     const before = await pool.query("SELECT * FROM event_store_streams WHERE stream_id=$1", [targetStream]);
-    expect(before.rows).toEqual([expect.objectContaining({ stream_id: targetStream, current_version: "0" })]);
+    expect(before.rows).toEqual([]);
     const newGuard = "catalog.item-cat_rollback_new_guard";
     expect((await pool.query("SELECT stream_id FROM event_store_streams WHERE stream_id=$1", [newGuard])).rows).toEqual(
       [],
@@ -258,8 +257,8 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       externalKey,
     }));
     const results = await Promise.allSettled([
-      acquire("cat_candidate_one", keys),
-      acquire("cat_candidate_two", [...keys].reverse()),
+      reserve("cat_candidate_one", keys),
+      reserve("cat_candidate_two", [...keys].reverse()),
     ]);
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);

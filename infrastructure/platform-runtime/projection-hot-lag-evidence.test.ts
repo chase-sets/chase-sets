@@ -26,6 +26,18 @@ describe("attributeProjectionHotLag", () => {
     expect(evidence.signals.hotLane.oldestHotQueuedAgeMs).toBe(30_000);
   });
 
+  it("tells the age of the oldest queued hot wake from the worker's own dates", () => {
+    const queued = (at: string) => hotBreakdown({ state: "queued", intentCount: 1, oldestCreatedAt: new Date(at) });
+    const evidence = attributeProjectionHotLag({
+      checkedAt: "2026-06-24T12:00:00.000Z",
+      workerStatus: workerStatus({
+        projectionWakeIntentBreakdown: [queued("2026-06-24T11:59:48.000Z"), queued("2026-06-24T11:59:53.000Z")],
+      }),
+    });
+
+    expect(evidence.signals.hotLane.oldestHotQueuedAgeMs).toBe(12_000);
+  });
+
   it("attributes retrying hot wakes to projection-group lease contention when outcome evidence is supplied", () => {
     const evidence = attributeProjectionHotLag({
       checkedAt: "2026-06-24T12:00:00.000Z",

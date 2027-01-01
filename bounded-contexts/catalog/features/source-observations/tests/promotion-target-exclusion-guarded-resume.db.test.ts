@@ -17,7 +17,11 @@ import {
 } from "../../catalog-items/domain/domain";
 import { loadCatalogItemPromotionProfile } from "../api/source-observation-promotion-execution";
 import { guardPromotionMaterial } from "../api/promotion/promotion-material-guards";
-import { sourceObservationTargetId } from "../api/promotion/promotion-target-identity";
+import {
+  promotionTargetBindingStream,
+  sourceObservationTargetId,
+  type PromotionTargetKey,
+} from "../api/promotion/promotion-target-identity";
 import { usePromotionPictures } from "./promotion-picture-fixture";
 import { usePromotionTargetExclusionFixture } from "./promotion-target-exclusion-fixture";
 import { earlierSourceObservations } from "./stepwise-promotion-session";
@@ -31,7 +35,7 @@ const describeDb = databaseBaseUrl ? describe : describe.skip;
 describeDb("promotion target exclusion through real Catalog services", () => {
   let pool: PgTransactionalPool;
   let services: CatalogServices;
-  const { record, retainedPlan, itemCreations, acquire } = usePromotionTargetExclusionFixture(
+  const { record, retainedPlan, itemCreations, acquire, reserve } = usePromotionTargetExclusionFixture(
     (prepare) => createTestDatabaseSnapshot(databaseBaseUrl!, "catalog", "promotion_target_exclusion", prepare),
     (fresh) => {
       ({ pool, services } = fresh);
@@ -123,11 +127,11 @@ describeDb("promotion target exclusion through real Catalog services", () => {
     }
   }
 
-  // The target is bound, then the plan and every Item event commit at once. Earlier releases bound the plan first.
+  // The keys and every Item event commit at once. Earlier releases bound the keys first, and the plan next.
   it.each([
-    { release: "this", commit: 1, crash: "after", applied: false },
-    { release: "this", commit: 2, crash: "before", applied: false },
-    { release: "this", commit: 2, crash: "after", applied: true },
+    { release: "this", commit: 1, crash: "before", applied: false },
+    { release: "this", commit: 1, crash: "after", applied: true },
+    { release: "an earlier", commit: 1, crash: "after", applied: false },
     { release: "an earlier", commit: 2, crash: "after", applied: false },
     { release: "an earlier", commit: 3, crash: "before", applied: false },
     { release: "an earlier", commit: 3, crash: "after", applied: true },
@@ -242,6 +246,51 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       contentOf(decidedBatches(retained.plan.commands).flat()),
     );
     expect(await itemCreations()).toHaveLength(1);
+  });
+
+  it("stores nothing of a card that loses a key to another one, and refreshes the winner's Item on a retry", async () => {
+    const retained = await retainedPlan("race-loser");
+    await record("race-winner");
+    const product = { level: "item", providerKey: "tcgplayer", externalKey: "product:synthetic-493958" } as const;
+    const bindings = async (key: PromotionTargetKey) =>
+      (
+        await readCompleteStream(createPostgresEventStore({ pool }), { streamId: promotionTargetBindingStream(key) })
+      ).map(({ payload }) => payload.targetId);
+    const loser = await boundSession("race-loser", retained);
+    expect(await bindings(product)).toEqual([]);
+
+    const { catalogItemId } = await promote("race-winner");
+    await expect(loser.applyPlan(retained.plan, context)).rejects.toMatchObject({ code: "concurrency_conflict" });
+    expect(await itemHistory(retained.targetId)).toEqual([]);
+
+    await expect(promote("race-loser")).resolves.toMatchObject({ catalogItemId });
+    expect(await itemCreations()).toHaveLength(1);
+    for (const key of [
+      product,
+      { level: "member", observationId: "race-winner" },
+      { level: "member", observationId: "race-loser" },
+    ] as const)
+      expect(await bindings(key)).toEqual([catalogItemId]);
+  });
+
+  it("binds a key a repair is the first to bring in the append that changes the Item", async () => {
+    const retained = await retainedPlan("repair-A");
+    await promote("repair-A");
+    const baseline = await itemHistory(retained.targetId);
+    const key = { level: "product", providerKey: "synthetic", externalKey: "first-seen-by-a-repair" } as const;
+    const binding = () =>
+      readCompleteStream(createPostgresEventStore({ pool }), { streamId: promotionTargetBindingStream(key) });
+    const session = await acquire(retained.targetId, [{ level: "member", observationId: "repair-A" }, key]);
+    expect(await binding()).toEqual([]);
+
+    await session.append({
+      streamId: `catalog.item-${retained.targetId}`,
+      expectedVersion: baseline.length,
+      context,
+      events: [{ eventType: "catalog.catalog-item.tags-set", payload: { tags: ["repaired"] } }],
+    });
+    expect(await binding()).toMatchObject([{ payload: { targetId: retained.targetId, generation: 1 } }]);
+    expect(await itemHistory(retained.targetId)).toHaveLength(baseline.length + 1);
   });
 
   describe("a retry after a release that names a picture's sizes otherwise", () => {
@@ -691,7 +740,7 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       { level: "member", observationId: "legacy-A" },
       { level: "member", observationId: "legacy-B" },
     ] as const;
-    const session = await acquire("cat_candidate_legacy", keys);
+    const session = await reserve("cat_candidate_legacy", keys);
     expect(session.evidence.keys.has(JSON.stringify(["item", "tcgplayer", "product:synthetic-493958"]))).toBe(true);
     await expect(acquire("cat_candidate_other", [...keys].reverse())).rejects.toThrow(
       "promotion-target-bound-elsewhere",
