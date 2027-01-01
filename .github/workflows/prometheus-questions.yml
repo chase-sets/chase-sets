@@ -21,6 +21,7 @@ on:
         type: choice
         options:
           - api-hosts
+          - worker-hosts
 
 permissions: {}
 

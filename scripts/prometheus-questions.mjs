@@ -11,8 +11,11 @@ const addresses = {
 
 export const typescriptApi = "platform-api";
 export const nativeApi = "platform-api-native";
+export const typescriptWorker = "platform-worker";
+export const nativeWorker = "platform-worker-native";
 const requests = "chase_sets_http_server_requests_total";
 const waits = "chase_sets_projection_freshness_evaluations_total";
+const holds = "chase_sets_event_store_append_advisory_lock_hold_duration_ms_milliseconds";
 
 const ofApi = (environment) =>
   `{service_name=~"${typescriptApi}|${nativeApi}",deployment_environment="${environment}"}[1h]`;
@@ -22,6 +25,9 @@ const seriesOf = (metric) => (environment) =>
 // release that is often the only one.
 const eventsOf = (metric, label) => (environment) =>
   `sum by (service_name, ${label}) (max_over_time(${metric}${ofApi(environment)}))`;
+
+const ofReactions = (environment) =>
+  `{service_name=~"${typescriptWorker}|${nativeWorker}",deployment_environment="${environment}",holder_kind="reaction"}[1h]`;
 
 /** What the two hosts of the API sent. `answers` has the rows of each question, or nothing where it got no answer. */
 function judgeApiHosts(answers) {
@@ -40,6 +46,14 @@ function judgeApiHosts(answers) {
         ]
       : [],
   );
+}
+
+/** Whether the worker's native host sent any hold. An hour without one is no fault by itself. */
+function judgeWorkerHosts([series]) {
+  if (!series || series.some(({ labels, count }) => labels[0] === nativeWorker && count > 0)) return [];
+  return [
+    `::warning::${nativeWorker} has none: no native reaction appended, or the host sends no telemetry there (WORKER_NATIVE_TELEMETRY).`,
+  ];
 }
 
 /** Every question there is. `labels` are the only ones whose values are printed. */
@@ -63,6 +77,32 @@ export const lists = {
       },
     ],
     judge: judgeApiHosts,
+  },
+  "worker-hosts": {
+    title: "How long reactions held the append lock at the worker's two hosts, pods of the last hour",
+    questions: [
+      {
+        title: "Series of holds",
+        metric: `${holds}_count`,
+        labels: ["service_name"],
+        query: (environment) => `count by (service_name) (count_over_time(${holds}_count${ofReactions(environment)}))`,
+      },
+      {
+        title: "Holds by outcome since each pod started",
+        metric: `${holds}_count`,
+        labels: ["service_name", "outcome"],
+        query: (environment) =>
+          `sum by (service_name, outcome) (max_over_time(${holds}_count${ofReactions(environment)}))`,
+      },
+      {
+        title: "Milliseconds that 95 percent of holds stayed under",
+        metric: `${holds}_bucket`,
+        labels: ["service_name"],
+        query: (environment) =>
+          `histogram_quantile(0.95, sum by (service_name, le) (rate(${holds}_bucket${ofReactions(environment)}))) > 0`,
+      },
+    ],
+    judge: judgeWorkerHosts,
   },
 };
 
