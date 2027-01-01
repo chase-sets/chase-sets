@@ -536,7 +536,8 @@ function alike(
       const other = b[n]!.times[m]!;
       if (at === other) continue;
       const placed = mine.some((pass, k) =>
-        distances.some((distance) => within(at, pass, distance) && within(other, others[k]!, distance)),
+        // A seller's added cards need no look for a day after a check.
+        [...distances, day].some((distance) => within(at, pass, distance) && within(other, others[k]!, distance)),
       );
       if (!placed)
         throw new Error(
