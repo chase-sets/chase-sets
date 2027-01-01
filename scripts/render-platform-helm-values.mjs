@@ -680,6 +680,7 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // it back to the TypeScript API; its `<context>:writes`, where the exceptions name it, has to go with it, or the
 // host does not start.
 export const nativeApiContexts = {
+  auth: ["identity", "marketplace", "public-presence"],
   catalog: ["marketplace"],
   // What a promotion from a provider's record decides, and putting a profile version in force.
   "catalog-promotions": ["catalog"],
@@ -752,11 +753,8 @@ export function nativeApiReads(contexts, except = []) {
   return new Set(["auth", "identity", "platform-operations", ...reads]);
 }
 
-// Those a preview's host answers. Signing in and registering are tried there before staging names them.
-export const nativeApiPreviewContexts = {
-  auth: ["identity", "marketplace", "public-presence"],
-  ...nativeApiContexts,
-};
+// Those a preview's host answers: staging's, and one that is to be tried there first.
+export const nativeApiPreviewContexts = { ...nativeApiContexts };
 
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
@@ -775,6 +773,15 @@ export const manualSyncRoutes = [
   "POST /runs/{runId}/validation-cancelled",
   "POST /runs/{runId}/verify",
 ].map((route) => route.replace(" ", " /api/channels/connections/{connectionId}/manual-sync"));
+
+// Signing in with a company begins and ends with a GET that stores something, so `auth:writes` leaves these out.
+export const socialSignInRoutes = [
+  "GET /api/auth/admin/pilot/social/google/start",
+  "GET /api/auth/admin/social/google/start",
+  "GET /api/auth/social/{provider}/callback",
+  "GET /api/auth/social/{provider}/start",
+];
+
 export const nativeApiStagingExcept = [
   "GET /api/marketplace/items",
   // The photos of a listing. Making one takes more memory than this host has, so they wait for a larger limit.
@@ -791,6 +798,8 @@ export const nativeApiStagingExcept = [
   // Asking for a payout, and what it would pay. They stay with the TypeScript API, also where the host has Stripe's key.
   "POST /api/settlement/payouts",
   "POST /api/settlement/payouts/preview",
+  ...socialSignInRoutes,
+  "auth:writes",
   "checkout:writes",
 ];
 

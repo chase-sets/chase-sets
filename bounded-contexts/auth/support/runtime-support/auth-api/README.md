@@ -8,8 +8,8 @@ registers with or removes a passkey. How somebody signs in with the login of ano
 invitation to an account is told as before it is accepted, how its link is sent, and how it is accepted. And how a sign-in ends or
 goes over to another account. The routes are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
-stay, and answer wherever `PLATFORM_API_NATIVE_CONTEXTS` does not name `auth`. Only previews name it. Both read and
-write the same tables, so requests may be split between them.
+stay, and answer wherever `PLATFORM_API_NATIVE_CONTEXTS` does not name `auth`. Previews name it, and staging
+names it for its reads. Both read and write the same tables, so requests may be split between them.
 
 | Route | Handler |
 | --- | --- |

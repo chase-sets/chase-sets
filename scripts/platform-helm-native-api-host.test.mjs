@@ -21,6 +21,7 @@ import {
   manualSyncRoutes,
   nativeApiStagingExcept,
   nativeApiStagingHost,
+  socialSignInRoutes,
 } from "./render-platform-helm-values.mjs";
 
 const chart = "infrastructure/helm/platform";
@@ -270,15 +271,14 @@ describe("the platform API's native host in its pod", () => {
     );
     const stock = "POST /api/inventory/checkout-reservations";
     const payouts = ["POST /api/settlement/payouts", "POST /api/settlement/payouts/preview"];
-    const kept = [...manualSyncRoutes, ...connections, stock, ...payouts, ...writes];
+    const kept = [...manualSyncRoutes, ...connections, stock, ...payouts, ...socialSignInRoutes, ...writes];
     expect(nativeApiStagingExcept).toEqual(["GET /api/marketplace/items", ...photos, ...kept]);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
 
-  it("signs people in and registers them in previews only", () => {
-    const { auth, ...others } = nativeApiPreviewContexts;
-    expect(auth).toBeDefined();
-    expect(others).toEqual(nativeApiContexts);
+  it("signs people in and registers them in previews only, and tells staging's who they are", () => {
+    for (const left of ["auth:writes", ...socialSignInRoutes]) expect(nativeApiStagingExcept).toContain(left);
+    expect(nativeApiPreviewContexts).toEqual(nativeApiContexts);
     expect(nativeApiProductionContexts).not.toHaveProperty("auth");
   });
 
