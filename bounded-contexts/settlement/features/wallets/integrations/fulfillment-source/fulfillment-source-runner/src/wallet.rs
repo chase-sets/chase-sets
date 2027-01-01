@@ -6,7 +6,7 @@
 //! branches of `decideWallet`. `refund` has the ones of a refund to the card, `outside`
 //! the one of refunds made elsewhere, and `funding` the ones of money the account adds
 //! by card, which `shown` tells. `placed` has `PlaceSpendHold` as a purchase with no
-//! other funding asks for it.
+//! other funding asks for it, and `payout` what a payout takes.
 //! Every command also takes back the lost card disputes that nothing waits on.
 use crate::{PURCHASE, Stop};
 use chase_sets_projection_runner::{
@@ -21,6 +21,7 @@ pub use prepaid::Prepaid;
 
 pub mod funding;
 pub mod outside;
+pub mod payout;
 pub mod placed;
 pub mod prepaid;
 pub mod refund;

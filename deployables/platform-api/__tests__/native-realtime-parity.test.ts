@@ -24,6 +24,7 @@ describeParity(
     "a page that missed what is gone": async () => (await missed()).missedForGood,
     "a context that does not answer": async () => (await hosts()).unanswered,
     "how many streams there are": async () => (await hosts()).counted,
+    "what is told of them": async () => (await hosts()).toldOf,
     "a release": async () => (await hosts()).released,
     "who may no longer listen": async () => (await hosts()).signedOut,
     "streams that stay with the TypeScript API": async () => (await hosts()).relayed,

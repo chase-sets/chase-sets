@@ -680,7 +680,7 @@ async fn screen(
     let mut errors = errors;
     let preview = match draft.preview {
         false => None,
-        true => match caller.preview_terms(&draft.price_amount).await {
+        true => match caller.preview_terms(&draft.price_amount, None).await {
             Ok(preview) => Some(preview),
             Err(error) => {
                 match error.refusal() {
