@@ -4,6 +4,7 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
+import type { PrepaidSpendWaitPort } from "./prepaid-spend-wait";
 import { createWalletRuntime, type WalletServices } from "./runtime";
 import {
   createSettlementBalanceCreditResolver,
@@ -15,12 +16,13 @@ import {
 export function createSettlementCheckoutBalanceCreditResolver(
   pool: PgTransactionalPool,
   termsAcceptanceResolver: TermsAcceptanceResolver | undefined,
+  prepaidSpendWait: PrepaidSpendWaitPort | undefined,
 ): SettlementBalanceCreditResolver {
-  const wallets = createSettlementWalletWriter(pool);
+  const wallets = createSettlementWalletWriter(pool, prepaidSpendWait);
   return createSettlementBalanceCreditResolver(pool, {
     termsAcceptanceResolver,
     walletSpendHolds: spendHoldPortOf(wallets),
-    loadWalletState: wallets.loadWalletState,
+    getSpendableBalance: wallets.getSpendableBalance,
   });
 }
 
@@ -28,15 +30,18 @@ export function createSettlementCheckoutBalanceCreditResolver(
  * A wallet runtime over Settlement's own wallet event store, for a cross-context port that must
  * decide money against the wallet stream. The event store is wired with Settlement's
  * wake-notification config so its events wake Settlement's projections like any other wallet write.
- * No projectors are run from this instance.
+ * No projectors are run from this instance. Without `prepaidSpendWait` it can spend no added money.
  */
-export function createSettlementWalletWriter(pool: PgTransactionalPool): WalletServices {
+export function createSettlementWalletWriter(
+  pool: PgTransactionalPool,
+  prepaidSpendWait?: PrepaidSpendWaitPort,
+): WalletServices {
   const eventStore = createPostgresEventStore({
     pool,
     wakeNotifications: createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName: "settlement" }),
   });
   const checkpointStore = createPostgresProjectionStore({ db: pool });
-  return createWalletRuntime({ eventStore, checkpointStore, db: pool });
+  return createWalletRuntime({ eventStore, checkpointStore, db: pool, prepaidSpendWait });
 }
 
 function spendHoldPortOf(wallets: WalletServices): WalletSpendHoldPort {

@@ -2,18 +2,18 @@
 //! `runtime.ts`. A file is what the seller sends. Nothing here asks TCGplayer for anything.
 
 mod attempt;
-mod bind;
-mod compose;
+pub mod bind;
+pub mod compose;
 mod composition;
 mod download;
 mod end;
 mod ingest;
 mod listings;
 mod panel;
-mod run;
+pub mod run;
 mod sheet;
-mod snapshot;
-mod step;
+pub mod snapshot;
+pub mod step;
 mod verify;
 
 pub use attempt::attempted;
@@ -63,7 +63,7 @@ const UNPROVEN: Stop = Stop::Refused(StatusCode::CONFLICT, "staged-basis-unavail
 
 /// Why a request does not come to what it asked for.
 #[derive(Debug, PartialEq)]
-enum Stop {
+pub enum Stop {
     Refused(StatusCode, &'static str),
     /// Somebody else changed the run first.
     Overtaken,

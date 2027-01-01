@@ -658,6 +658,41 @@ describe("checkout cart MCP handlers", () => {
     }
   });
 
+  it.each([
+    [
+      "a hold Inventory does not know",
+      { code: "checkout_reservation_not_found" },
+      "Check your checkout, then try again.",
+    ],
+    ["a refusal that brings its own words", { code: "x", message: "This hold is in use." }, "This hold is in use."],
+  ])("tells an agent in words why a cancel was refused: %s", async (_case, error, message) => {
+    const fakeServices = services();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ error }, { status: 404 })),
+    );
+    const handlers = createCheckoutCartMcpHandlers(fakeServices);
+    try {
+      await expect(
+        handlers.toolHandlers["checkout.cancel-session"]!({
+          actor,
+          tool: null as never,
+          arguments: {
+            accountId: "acc_1",
+            sessionId: "chk_1",
+            idempotencyKey: KEYS.cancel,
+            confirmationText: "Cancel Checkout Session.",
+          },
+          request: new Request("https://api.test/mcp", { headers: { cookie: "session=1" } }),
+          protocol: legacyMcpProtocol,
+        }),
+      ).rejects.toThrow(message);
+      expect(fakeServices.sessions.cancelSession).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("reads cart resources by URI", async () => {
     const handlers = createCheckoutCartMcpHandlers(services());
     const result = await handlers.resourceHandlers["chase-sets://checkout/{accountId}/cart"]?.({
