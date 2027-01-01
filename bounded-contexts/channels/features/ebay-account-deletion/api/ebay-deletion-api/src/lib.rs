@@ -7,6 +7,7 @@
 mod authority;
 #[cfg(test)]
 mod incumbent_tests;
+mod names;
 mod notice;
 mod receipts;
 mod reported;
@@ -28,6 +29,7 @@ use chase_sets_event_store::{
 };
 use chase_sets_projection_runner::js;
 use http::{Method, StatusCode};
+use names::Names;
 use notice::{Notice, Text};
 use receipts::Kept;
 use reported::Report;
@@ -149,10 +151,18 @@ impl Deletions {
     fn new(hosted: &Hosted) -> Self {
         let settings = Settings::read(|name| hosted.setting(name));
         let settings = settings.unwrap_or_else(|(name, why)| panic!("{name} {why}"));
+        let db = hosted.database(CHANNELS);
+        let keys = settings.application.map(|application| {
+            let names = Names {
+                db: db.clone(),
+                environment: application.environment,
+            };
+            Arc::new(Keys::new(application, Some(names)))
+        });
         Self {
-            db: hosted.database(CHANNELS),
+            db,
             told: settings.told,
-            keys: settings.application.map(|it| Arc::new(Keys::new(it))),
+            keys,
             keyring: settings.keyring,
         }
     }
@@ -220,7 +230,10 @@ impl Deletions {
         let notice = Notice::read(&payload)
             .ok_or(Stop::refused(400, "ebay_account_deletion_payload_invalid"))?;
         match receipts::keep(&self.db, self.keyring.as_ref(), &notice).await {
-            Ok(Kept::Recorded | Kept::Before) => Ok(()),
+            Ok(Kept::Recorded | Kept::Before) => {
+                keys.keep_name(&signature.kid).await;
+                Ok(())
+            }
             Ok(Kept::Otherwise) => {
                 Err(Stop::refused(409, "ebay_account_deletion_receipt_conflict"))
             }
