@@ -1,25 +1,38 @@
 import { createPostgresMcpAuditLog } from "@chase-sets/platform-runtime/mcp-audit-log";
-import type { McpAuditSink } from "@chase-sets/platform-runtime/mcp";
+import type { McpAuditSink, McpIdempotencyStore } from "@chase-sets/platform-runtime/mcp";
+import { createPostgresUcpIdempotencyStore } from "@chase-sets/platform-runtime/ucp";
 import type { Bench } from "./bench";
 import { role, sides, type Databases, type Side } from "./databases";
 import { until } from "./streams";
 
 const log = "platform_mcp_audit_log";
-/** The platform's own database is one for both sides, so the TypeScript side has a log of its own beside it. */
-const logOf = (side: Side) => (side === "native" ? log : `typescript.${log}`);
+const keys = "platform_ucp_idempotency_records";
+/** The platform's own database is one for both sides, so the TypeScript side has tables of its own beside them. */
+const its = (table: string) => (side: Side) => (side === "native" ? table : `typescript.${table}`);
+const logOf = its(log);
+export const keysOf = its(keys);
 
-/** A log of what agents called for each side. What is behind the native host writes where that one does. */
-export async function openCallLogs(databases: Databases): Promise<(side: Side) => McpAuditSink> {
+/** What the TypeScript API keeps of what agents call. */
+export type CallsKept = Readonly<{ audit: McpAuditSink; idempotencyStore: McpIdempotencyStore }>;
+
+/** Where each side keeps what agents called. What is behind the native host writes where that one does. */
+export async function openCallLogs(databases: Databases): Promise<(side: Side) => CallsKept> {
   const control = databases.control();
   await control.query("CREATE SCHEMA typescript");
-  await control.query(`CREATE TABLE typescript.${log} (LIKE public.${log} INCLUDING ALL)`);
+  for (const table of [log, keys])
+    await control.query(`CREATE TABLE typescript.${table} (LIKE public.${table} INCLUDING ALL)`);
   await control.query(`GRANT INSERT ON public.${log} TO ${role}`);
+  await control.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON public.${keys} TO ${role}`);
   return (side) => {
-    const its = createPostgresMcpAuditLog({
-      query: (text: string, values?: unknown[]) => control.query(text.replaceAll(log, logOf(side)), values),
-    } as Parameters<typeof createPostgresMcpAuditLog>[0]);
-    // As `main.ts` does: who called is not told when it could not be kept.
-    return (record) => its.record(record).catch(() => undefined);
+    const query = (text: string, values?: unknown[]) =>
+      control.query(text.replaceAll(log, logOf(side)).replaceAll(keys, keysOf(side)), values);
+    const db = { query } as Parameters<typeof createPostgresMcpAuditLog>[0];
+    const kept = createPostgresMcpAuditLog(db);
+    return {
+      // As `main.ts` does: who called is not told when it could not be kept.
+      audit: (record) => kept.record(record).catch(() => undefined),
+      idempotencyStore: createPostgresUcpIdempotencyStore<unknown>(db, { retentionMs: 7 * 24 * 60 * 60 * 1000 }),
+    };
   };
 }
 

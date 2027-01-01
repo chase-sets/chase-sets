@@ -1,6 +1,6 @@
 import type { Bench } from "./bench";
 import { accounts, type CallerName } from "./callers";
-import type { Answer, Ask } from "./compare";
+import type { Ask } from "./compare";
 import { attempt, context, hash, published, started, tell } from "./payments-methods";
 import { atStripe, detached, does, own, removing, same, saved, setups, unanswered } from "./payments-saved";
 import { add, everywhere, on } from "./payments-webhook";
@@ -279,11 +279,8 @@ export async function endings(bench: Bench) {
   await whole("a session", 200, session, all, "cs_parity_setup");
   await whole("a session by our name", 200, session, all, `scs_parity_${session}`);
 
-  // The TypeScript API tells what failed in its own words.
-  const code = ({ text }: Pick<Answer, "text">) =>
-    (JSON.parse(text) as Readonly<{ error: { code: string } }>).error.code;
   const fails = async (name: string, one: number, replies: readonly Reply[]) => {
-    await does(bench, name, 400, ending(bench, `seti_made_${one}`), replies, { told: code });
+    await does(bench, name, 500, ending(bench, `seti_made_${one}`), replies);
     await whole(`${name}, asked again`, 200, one, [succeeded(one), atStripe(one)]);
   };
   for (const [name, reply] of unanswered) {

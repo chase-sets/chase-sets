@@ -50,6 +50,7 @@ impl Written {
             kind: self.kind.into_owned(),
             payload: self.payload,
             corrects: None,
+            at: None,
         }
     }
 }
@@ -358,6 +359,7 @@ pub mod tests {
             kind: "catalog.catalog-item.draft-removed".into(),
             payload: json!({}),
             corrects: None,
+            at: None,
         });
         let removed = Item::target("cat_1", &ended).unwrap();
         assert!(!removed.is_open());

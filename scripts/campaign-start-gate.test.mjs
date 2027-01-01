@@ -326,7 +326,7 @@ describe("campaign start gate checklist", () => {
       return [
         "export const privacyPolicyArtifact = {",
         "  sections: [",
-        '    { id: "privacy-notice-scope", draftText: "Scope copy with no campaign tokens." },',
+        '    { id: "privacy-notice-scope", draftText: "Scope copy with no campaign details." },',
         `    { id: "${subjectId}", draftText: ${JSON.stringify(draftText)} },`,
         "  ],",
         "};",
@@ -335,8 +335,8 @@ describe("campaign start gate checklist", () => {
     }
 
     const completeDisclosure =
-      "Analytics events carry the campaign parameters utm_source, utm_medium, utm_campaign, utm_content, " +
-      "and utm_term, and the referrer of the page you arrived from.";
+      "For visits, those records contain the page, the campaign tags and the page you came from. " +
+      "If you join the waitlist, we keep the campaign and referral details with your signup.";
 
     it("passes only when the canonical subject carries every required disclosure token", () => {
       const row = writeFixture(privacyArtifactSource(completeDisclosure));

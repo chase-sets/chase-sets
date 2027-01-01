@@ -54,6 +54,41 @@ const UNAVAILABLE: Refused = "assignment_unavailable";
 const NO_AUTHORITY: Refused = "authority_unavailable";
 const OVERTAKEN: Refused = "assignment_concurrency_conflict";
 
+/// Why a host cannot say that the one it was told of is the one that is recorded.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Unsure {
+    /// A later one is.
+    Stale,
+    /// Others are recorded at the same revision.
+    Others,
+    /// What is recorded is nothing a host writes.
+    Unread,
+    /// The database did not answer, or others recorded each time that this host tried.
+    Unanswered,
+}
+
+impl Unsure {
+    /// What a caller is told.
+    fn code(self) -> Refused {
+        match self {
+            Self::Stale => "authority_receipt_stale",
+            Self::Others | Self::Unread | Self::Unanswered => NO_AUTHORITY,
+        }
+    }
+
+    /// What the log says of a host that does not start.
+    fn why(self) -> &'static str {
+        match self {
+            Self::Stale => "a later revision is recorded",
+            Self::Others => {
+                "others are recorded at this revision, so what changed needs a higher one"
+            }
+            Self::Unread => "what is recorded cannot be read",
+            Self::Unanswered => "the database did not answer, or others recorded meanwhile",
+        }
+    }
+}
+
 /// Who may give and take it: `CapabilityAdministrationAuthority`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Authority {
@@ -122,6 +157,50 @@ impl Authority {
 
     fn names(&self, user: &str) -> bool {
         self.users.iter().any(|named| named == user)
+    }
+
+    /// Records it before anybody is answered, unless it or a later one is there. A host that was told less than
+    /// what is recorded starts all the same, and gives nothing.
+    pub async fn record(&self, db: &Pool) -> Result<(), &'static str> {
+        let session = db.session().await;
+        let mut session = session.map_err(|_| Unsure::Unanswered.why())?;
+        match self.stored(&mut session).await {
+            Ok(_) | Err(Unsure::Stale) => Ok(()),
+            Err(unsure) => Err(unsure.why()),
+        }
+    }
+
+    /// The version of the authorities' stream at which this one is the last. It is recorded where that one is older.
+    async fn stored(&self, session: &mut Session) -> Result<i64, Unsure> {
+        let wanted = &self.recorded;
+        for _ in 0..3 {
+            let events = read_stream(session, AUTHORITIES, MOST_EVENTS).await;
+            let events = events.map_err(|error| match error {
+                StoreError::History | StoreError::TooLong => Unsure::Unread,
+                _ => Unsure::Unanswered,
+            })?;
+            let version = events.len() as i64;
+            let last = last_recorded(&events).ok_or(Unsure::Unread)?;
+            if let Some(last) = last.filter(|last| last.revision >= wanted.revision) {
+                return match last.revision == wanted.revision {
+                    _ if last == *wanted => Ok(version),
+                    true => Err(Unsure::Others),
+                    false => Err(Unsure::Stale),
+                };
+            }
+            let write = Append {
+                stream: AUTHORITIES,
+                expected: Expected::Version(version),
+                context: &nobody(),
+                events: &[self.event()],
+            };
+            match append(session, write).await {
+                Ok(_) => return Ok(version + 1),
+                Err(StoreError::Conflict) => {}
+                Err(_) => return Err(Unsure::Unanswered),
+            }
+        }
+        Err(Unsure::Unanswered)
     }
 
     fn event(&self) -> NewEvent {
@@ -355,32 +434,7 @@ impl Administration<'_> {
         if !is_here.map_err(|_| UNAVAILABLE)? {
             return Err("target_account_outside_tenant");
         }
-        let wanted = &authority.recorded;
-        for _ in 0..3 {
-            let events = read_stream(session, AUTHORITIES, MOST_EVENTS).await;
-            let events = events.map_err(|_| NO_AUTHORITY)?;
-            let version = events.len() as i64;
-            let last = last_recorded(&events).ok_or(NO_AUTHORITY)?;
-            if let Some(last) = last.filter(|last| last.revision >= wanted.revision) {
-                return match last.revision == wanted.revision {
-                    _ if last == *wanted => Ok(version),
-                    true => Err(NO_AUTHORITY),
-                    false => Err("authority_receipt_stale"),
-                };
-            }
-            let write = Append {
-                stream: AUTHORITIES,
-                expected: Expected::Version(version),
-                context: &nobody(),
-                events: &[authority.event()],
-            };
-            match append(session, write).await {
-                Ok(_) => return Ok(version + 1),
-                Err(StoreError::Conflict) => {}
-                Err(_) => return Err(NO_AUTHORITY),
-            }
-        }
-        Err(NO_AUTHORITY)
+        authority.stored(session).await.map_err(Unsure::code)
     }
 }
 

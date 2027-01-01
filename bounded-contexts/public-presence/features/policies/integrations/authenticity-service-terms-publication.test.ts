@@ -41,7 +41,7 @@ function withEditedArtifact(policyKey: string): readonly PublicPolicyRegistryEnt
             description: `${entry.artifact.description} Content edit for the isolation control.`,
             sections: entry.artifact.sections.map((section) => ({
               ...section,
-              draftText: `${section.draftText} Operative content edit for the isolation control.`,
+              draftText: `${section.draftText}\n\nOperative content edit for the isolation control.`,
               reviewManifest: {
                 ...section.reviewManifest,
                 scopeNote: `${section.reviewManifest.scopeNote} Edited for the isolation control.`,
