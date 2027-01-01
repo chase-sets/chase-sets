@@ -177,10 +177,10 @@ describe("staging aggregate direct backend envelope", () => {
       locks: { poolMax: 2, apiReplicas: 2, steady: 4, rolling: 8 },
       // One admitted holder, the widest host pass's sessions or one starting worker's, the long job's and the
       // dispatcher's.
-      nonLockPhases: { steady: 87, rolling: 114, representative: 113, advisory: 109, bootstrap: 109 },
-      phases: { steady: 91, rolling: 122, representative: 117, advisory: 113, bootstrap: 113 },
-      headroom: { steady: 303, rolling: 272, representative: 277, advisory: 281, bootstrap: 281 },
-      rollingTriggerHeadroom: 193,
+      nonLockPhases: { steady: 88, rolling: 115, representative: 114, advisory: 110, bootstrap: 110 },
+      phases: { steady: 92, rolling: 123, representative: 118, advisory: 114, bootstrap: 114 },
+      headroom: { steady: 302, rolling: 271, representative: 276, advisory: 280, bootstrap: 280 },
+      rollingTriggerHeadroom: 192,
       productionLocks: { poolMax: 2, apiReplicas: 1, steady: 2, rolling: 4 },
       // Production relays only public-presence, and its one worker holds one dispatcher.
       productionRelays: 1,
@@ -193,12 +193,12 @@ describe("staging aggregate direct backend envelope", () => {
         steady: 2,
         rolling: 4,
       },
-      // Production's admitted holder replaces its two starting workers' sessions, and its long job holds six beside it.
-      nonLockProductionPhases: { steady: 59, rolling: 69, bootstrap: 81 },
-      productionPhases: { steady: 61, rolling: 73, bootstrap: 83 },
-      productionHeadroom: { steady: 33, rolling: 21, bootstrap: 11 },
-      productionRollingTriggerHeadroom: 2,
-      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 79, fitsTrigger: false, fitsLimit: true },
+      // Production's admitted holder replaces its two starting workers' sessions, and its long job holds seven beside it.
+      nonLockProductionPhases: { steady: 60, rolling: 70, bootstrap: 82 },
+      productionPhases: { steady: 62, rolling: 74, bootstrap: 84 },
+      productionHeadroom: { steady: 32, rolling: 20, bootstrap: 10 },
+      productionRollingTriggerHeadroom: 1,
+      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 80, fitsTrigger: false, fitsLimit: true },
     });
     // The capacity evidence leaves the host out of its totals but counts these passes before
     // it calls any listener expansion a fit.
