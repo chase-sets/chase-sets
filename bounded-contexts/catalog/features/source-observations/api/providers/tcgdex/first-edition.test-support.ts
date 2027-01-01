@@ -1,4 +1,6 @@
-import { fetchTcgdexSetObservationPayloads, normalizeTcgdexObservationPayloads } from "../tcgdex-client";
+import { requireCatalogProviderSourceObservation } from "../../promotion/provider-source-observation-normalizer";
+import { requireCatalogProviderSourceObservationMappingContract } from "../provider-integration-profiles";
+import { fetchTcgdexSetObservationPayloads } from "../tcgdex-client";
 import { tcgdexPokemonTcgProviderProfile as profile } from "./profiles";
 
 const marks = { firstEdition: false, holo: false, normal: true, reverse: false, wPromo: false };
@@ -68,15 +70,17 @@ export async function importJapaneseCard(id: keyof typeof japaneseCards) {
     },
     [`https://api.tcgdex.net/v2/ja/cards/${id}`]: card,
   };
-  return normalizeTcgdexObservationPayloads(
-    await fetchTcgdexSetObservationPayloads({
-      profile,
-      languageCode: "ja",
-      setId: source.set.id,
-      fetch: async (url) => {
-        const answer = answers[String(url)];
-        return answer ? new Response(JSON.stringify(answer)) : new Response(null, { status: 404 });
-      },
-    }),
+  const payloads = await fetchTcgdexSetObservationPayloads({
+    profile,
+    languageCode: "ja",
+    setId: source.set.id,
+    fetch: async (url) => {
+      const answer = answers[String(url)];
+      return answer ? new Response(JSON.stringify(answer)) : new Response(null, { status: 404 });
+    },
+  });
+  const contract = requireCatalogProviderSourceObservationMappingContract("tcgdex");
+  return payloads.map(({ observedAt, payload }) =>
+    requireCatalogProviderSourceObservation({ contract, payload, observedAt }),
   );
 }
