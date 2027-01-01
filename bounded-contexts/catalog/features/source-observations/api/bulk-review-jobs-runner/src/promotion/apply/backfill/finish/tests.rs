@@ -130,7 +130,7 @@ fn an_item_gets_the_finish_its_card_was_printed_in_once() {
     assert_eq!(finish, &json!({ "fieldId": FIELD, "value": FOIL }));
     // The one that is sold in either finish stays, and the next import links the other.
     assert_eq!(unlinked["externalKey"], "product:1");
-    assert!({ written.iter() }.all(|entry| entry.corrects == Some(Correction::of("c1"))));
+    assert!({ written.iter() }.all(|entry| entry.corrects() == Some(&Correction::of("c1"))));
     assert_eq!(products(&world), ["product:9"]);
     let before = world.streams.clone();
     assert_eq!(run(&mut world, "job_3").status, SKIPPED);

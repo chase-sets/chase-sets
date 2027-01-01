@@ -257,22 +257,33 @@ impl Hosted {
 
 /// The parts of a request's path a rule's `{names}` stand for.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Params(Vec<(&'static str, String)>);
+pub struct Params {
+    path: String,
+    named: Vec<(&'static str, String)>,
+}
 
 impl Params {
+    /// The whole path as it was sent, for whoever signed it.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
     /// Empty for a name the rule's path does not have.
     pub fn get(&self, name: &str) -> &str {
-        self.0
+        self.named
             .iter()
             .find(|(key, _)| *key == name)
             .map_or("", |(_, value)| value)
     }
 }
 
-/// For a handler that is asked in another way than by its path.
+/// For a handler that is asked in another way than by its path, which is empty then.
 impl FromIterator<(&'static str, String)> for Params {
     fn from_iter<I: IntoIterator<Item = (&'static str, String)>>(named: I) -> Self {
-        Self(named.into_iter().collect())
+        Self {
+            path: String::new(),
+            named: named.into_iter().collect(),
+        }
     }
 }
 
@@ -290,7 +301,10 @@ impl Rule {
             };
             Some((name, text(given)))
         });
-        Params(named.collect())
+        Params {
+            named: named.collect(),
+            path: path.to_owned(),
+        }
     }
 
     /// Whether this caller may go on, and what is said if not.
