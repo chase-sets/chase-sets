@@ -6,6 +6,8 @@ use std::{borrow::Cow, fmt};
 pub enum Step {
     Connection,
     Query,
+    /// The COMMIT. All of the transaction may be stored, also a moment later.
+    Commit,
 }
 
 /// Why a step was not done. Shown, all but the last are the message of the TypeScript.
@@ -55,7 +57,7 @@ impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let step = match self {
             Self::TimedOut(Step::Connection) => "connection",
-            Self::TimedOut(Step::Query) => "query",
+            Self::TimedOut(Step::Query | Step::Commit) => "query",
             Self::NotClosing => return f.write_str("Configuration epoch: not CLOSING"),
             Self::Epoch(message) => return write!(f, "Configuration epoch: {message}"),
             Self::Unsettled => {
@@ -92,6 +94,10 @@ mod tests {
             ),
             (
                 Failure::TimedOut(Step::Query),
+                "Configuration epoch: participation query timed out; closure remains pending",
+            ),
+            (
+                Failure::TimedOut(Step::Commit),
                 "Configuration epoch: participation query timed out; closure remains pending",
             ),
             (Failure::NotClosing, "Configuration epoch: not CLOSING"),

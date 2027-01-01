@@ -249,7 +249,7 @@ pub async fn set(dbs: [&Pool; 2], call: Call, item: &str) -> Result<Answer, Fail
     };
     let done = match done.await {
         // Whatever was in the way, its caller is told what stands.
-        Err(Stop::Overtaken(_) | Stop::Reserved(_)) => {
+        Err(Stop::Overtaken(_) | Stop::Unconfirmed(_) | Stop::Reserved(_)) => {
             let mut session = dbs[0].session().await?;
             let stands = standing(&mut session, &caller.account_id, item).await?;
             Ok(Err(stands.map_or_else(
