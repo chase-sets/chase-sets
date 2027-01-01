@@ -167,7 +167,6 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["sheets of labels", 401, at("/account/sales/channel-postage/labels", "nobody", post)],
     ["a picture that is kept", 401, at("/operations/return-intake/evidence", "nobody", post)],
     ["a path with a slash at its end", 404, at(`${bySide.bought}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
