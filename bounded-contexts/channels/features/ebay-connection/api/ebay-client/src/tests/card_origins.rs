@@ -16,18 +16,28 @@ fn what_became_of_added_cards_is_kept_with_the_incumbent_statements() {
     let store = store
         .replace("${addedSql}", &added)
         .replace("${managedSql}", &managed);
-    for sql in [ADDED, ADDED_THERE, MANAGED_THERE, FOUND, TO_ADD, SOLD] {
+    for sql in [ADDED, ADDED_THERE, MANAGED_THERE, TO_ADD] {
         assert!(store.contains(&format!("`{}`", flat(sql))), "{sql}");
     }
     assert!(store.contains("const searchLagSeconds = 60 * 60;") && LAG == 3600.0);
-    for text in [
-        "if (!reading) return;",
-        "[bindingId, reading.live, reading.unclear, startedAt, searchLagSeconds],",
-        "[target.accountId, target.connectionId, card.itemId, card.listingId],",
-        "if (!sales.length) return;",
-        "[bindingId, sales.map((sale) => sale.listingId), sales.map((sale) => sale.soldAt), searchLagSeconds],",
+    assert!(
+        store.contains("[target.accountId, target.connectionId, card.itemId, card.listingId],")
+    );
+    // All that each of these two does.
+    for (unless, sql, values) in [
+        (
+            "if (!reading) return;",
+            FOUND,
+            "[bindingId, reading.live, reading.unclear, startedAt, searchLagSeconds]",
+        ),
+        (
+            "if (!sales.length) return;",
+            SOLD,
+            "[bindingId, sales.map((sale) => sale.listingId), sales.map((sale) => sale.soldAt), searchLagSeconds]",
+        ),
     ] {
-        assert!(store.contains(text), "{text}");
+        let whole = format!("{unless} await db.query( `{}`, {values}, ); }}", flat(sql));
+        assert!(store.contains(&whole), "{whole}");
     }
     let orders = flat(include_str!(
         "../../../../../ebay-orders/read-model/added-cards.ts"
