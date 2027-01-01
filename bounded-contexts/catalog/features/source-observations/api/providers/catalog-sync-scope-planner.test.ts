@@ -323,6 +323,7 @@ describe("Pokemon mapping language coordinates", () => {
     expect(preview.units[0]?.childExecutionScope).toMatchObject({ language: "ja" });
     expect(planImport).toHaveBeenCalledWith(
       expect.objectContaining({ values: expect.objectContaining({ language: "ja" }) }),
+      expect.any(Object),
     );
   });
 });
@@ -1000,6 +1001,7 @@ describe("Catalog sync scope planner", () => {
         unitKey: tcgdexUnitKey,
         values: expect.objectContaining({ setId: "base1", language: "en" }),
       }),
+      expect.any(Object),
     );
     expect(tcgplayerPlanImport).not.toHaveBeenCalled();
 
@@ -1411,6 +1413,7 @@ describe("Catalog sync scope planner", () => {
           setName: "The First Chapter",
         }),
       }),
+      expect.any(Object),
     );
   });
 });

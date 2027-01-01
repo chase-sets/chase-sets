@@ -550,7 +550,8 @@ describe("accepted set-name coordinates", () => {
     );
     expect(plans.map((plan) => plan.planKey)).toEqual(scenario.planKeys);
     expect(calls.slice(planningStart).every((url) => new URL(url).pathname === "/account/v1/usage")).toBe(true);
-    expect(calls.slice(planningStart)).toHaveLength(scenario.unitKeys.length * 2);
+    // One read for the whole plan above, and one for each unit planned on its own.
+    expect(calls.slice(planningStart)).toHaveLength(1 + scenario.unitKeys.length);
   });
 
   it.each(["one-piece", "lorcana"] as const)(
