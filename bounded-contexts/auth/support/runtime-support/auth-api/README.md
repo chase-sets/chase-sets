@@ -8,7 +8,7 @@ registers with or removes a passkey. How somebody signs in with the login of ano
 invitation to an account is told as before it is accepted, how its link is sent, and how it is accepted. And how a sign-in ends or
 goes over to another account. The routes are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
-stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `auth`. Both read and
+stay, and answer wherever `PLATFORM_API_NATIVE_CONTEXTS` does not name `auth`. Only previews name it. Both read and
 write the same tables, so requests may be split between them.
 
 | Route | Handler |
@@ -619,10 +619,10 @@ that it needs nothing in their databases.
 `GOOGLE_SOCIAL_LOGIN_CLIENT_ID` and `FACEBOOK_SOCIAL_LOGIN_CLIENT_ID`, the TypeScript API's of the same
 names. A company's logins are taken where its id is set. The ids are public. `GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET` and
 `FACEBOOK_SOCIAL_LOGIN_CLIENT_SECRET` are the secrets beside them, which the TypeScript API needs too: it does not start
-in production with one of the two. Elsewhere an id without its secret counts here and not there. Nothing renders the
-secrets for this host yet. While it has an id alone, it leaves the steps of that company's sign-in to that API. Without its id here, a company is missing from the
-answer and from `otherWays`, and a passkey is called the only way in, and stays, although a login of that company is linked. So before
-the context is named, both ids go to `nativeApiContextSettings` in `scripts/render-platform-helm-values.mjs`.
+in production with one of the two. Elsewhere an id without its secret counts here and not there.
+While this host has an id alone, it leaves the steps of that company's sign-in to that API. Without its id here, a company is missing from the
+answer and from `otherWays`, and a passkey is called the only way in, and stays, although a login of that company is linked. So
+`nativeApiContextSettings` in `scripts/render-platform-helm-values.mjs` gives it both ids and both secrets.
 Also see that the environment has both the id and the secret of a company, or neither.
 
 `ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS` names the workspaces at Google whose people the admin site is for, with a comma
@@ -658,7 +658,7 @@ other. The secret in `.env.example` makes one only where `DEPLOYMENT_ENVIRONMENT
 
 `PLATFORM_INTERNAL_AUTH_SECRET` is what our own servers send for a guest, the TypeScript API's too. The host does not
 start with the context and without it. It is compared in the same time whatever is sent, and is in no failure and no log.
-Nothing renders it for this host yet, so before the context is named both hosts get the same one.
+`nativeApiContextSettings` gives both hosts the same one.
 
 `CHASE_SETS_RUNTIME_PROFILE` and `ADMIN_REGISTRATION_ENABLED` say whether a site before the launch registers anybody,
 as there.
@@ -677,8 +677,8 @@ by a page, and
 `AUTH_GUEST_CHECKOUT_START_IP`, `AUTH_GUEST_CHECKOUT_CLAIM_IP`, `AUTH_GUEST_CHECKOUT_CLAIM_ACCOUNT`,
 `AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION` and `AUTH_GUEST_CHECKOUT_CONTACT_READ_IP` for a guest.
 
-The process needs 32 MiB more memory than without these routes, for the password it compares. So whoever names the
-context raises the host's limit from 128 to 160 MiB in the same change. A test of the rendered values asks for that.
+The process needs 32 MiB more memory than without these routes, for the password it compares. So
+`scripts/render-platform-helm-values.mjs` raises the host's limit from 128 to 160 MiB where the context is named. A test of the rendered values asks for that.
 
 ## What it keeps
 

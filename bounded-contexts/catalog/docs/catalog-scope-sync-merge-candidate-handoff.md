@@ -245,24 +245,29 @@ planner and the shared executor:
    shared one (`promotion-target-shared-reference`); promote such a card through its
    candidate. Two providers disagreeing about an id still block. Only when no owner
    exists is `cat_candidate_<sha256(candidateId)>` allocated.
-3. Approve at the checked version (ready candidates), then append
-   `catalog.merge-candidate.promotion-planned` at the checked version before any
-   item command. It binds the approval version, initiating job/unit, target,
+3. Plan. The plan binds the approval version, initiating job/unit, target,
    actual mode, target baseline version/state, pinned profile versions, mapping,
    Reference Record and asset inputs, exact commands and fingerprint. One plan
-   binds per approval.
-4. Execute through the session, which folds the complete target stream and runs
-   only the commands its exact suffix has not committed, in every mode. Their
-   events commit in one append with one check of every guarded stream, so a moved
-   guard or a crash leaves all of them or none. Draft targets count as existing;
-   read models never authorize replay writes.
-5. Prove the complete event sequence from the target stream, then append
-   `catalog.merge-candidate.promotion-applied` once, attributed to the plan's
-   initiator.
+   binds per approval. The set is looked up again once the target is held, and
+   the versions of that lookup are guarded; if it finds another Reference Record
+   than the plan uses, the unit plans again.
+4. Write through the session, which folds the complete target stream. One append
+   holds the approval (ready candidates), `promotion-planned`, the plan on every
+   target key, the item events and `promotion-applied`, with one check of every
+   guarded stream. A moved guard or a crash leaves all of them or none, and the
+   next attempt plans against what the target is then. Draft targets count as
+   existing; read models never authorize writes.
+
+Key reservations, Reference Records and stored images are written before that
+append and can remain after an attempt that failed.
 
 Recovery: a unit that finds its own application returns the same promoted
 result without writes; any later job skips applied candidates (0 promoted, 0
-created). A retained plan resumes exactly: the pinned profile stays eligible when
+created). An attempt that stored no plan is simply planned again. A plan without
+a completion comes from an earlier release, which stored the approval, the plan,
+the item events and the completion one after the other. It resumes exactly, by
+running only the commands the target's exact suffix has not committed and then
+appending the completion: the pinned profile stays eligible when
 a newer version was merely activated, but revocation, missing reference evidence,
 a changed baseline or unrelated target history refuses
 (`promotion-application-*`) and keeps the checkpoint for explicit recovery. A

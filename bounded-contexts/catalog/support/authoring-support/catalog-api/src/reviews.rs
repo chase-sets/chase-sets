@@ -493,6 +493,24 @@ fn proposal(sent: &Value) -> Result<(String, Value), Stop> {
     Ok((id, proposal))
 }
 
+/// What of a mapping's proposal only names the observation it was made from.
+const OF_THE_OBSERVATION: [(&str, &str); 3] = [
+    ("provenance", "sourceId"),
+    ("provenance", "mappingFingerprint"),
+    ("evidence", "observationHash"),
+];
+
+/// What a field of a proposal says, whichever observation it was made from.
+fn words(field: &str, proposal: &Value) -> String {
+    let mut value = proposal[field].clone();
+    for (_, name) in OF_THE_OBSERVATION.iter().filter(|(of, _)| *of == field) {
+        if let Some(members) = value.as_object_mut() {
+            members.remove(*name);
+        }
+    }
+    js::identity(&value)
+}
+
 /// Whether a proposal says anything new. One that was decided about stays as it is.
 fn says_more(now: Option<&Review>, proposal: &Value) -> bool {
     let Some(now) = now else { return true };
@@ -511,7 +529,7 @@ fn says_more(now: Option<&Review>, proposal: &Value) -> bool {
         "reviewStatus",
     ];
     let mut compared = compared.iter();
-    compared.any(|name| js::identity(&now.proposal[name]) != js::identity(&proposal[name]))
+    compared.any(|name| words(name, &now.proposal) != words(name, proposal))
 }
 
 async fn propose(commands: &Commands<'_>, sent: &Value) -> Result<Answer, Stop> {
@@ -745,6 +763,20 @@ mod tests {
         assert!(!says_more(Some(&now), &same));
         let (_, surer) = proposal(&given(json!({ "confidence": "exact" }))).unwrap();
         assert!(says_more(Some(&now), &surer));
+        // One made from an observation says more than an operator's, and the same after a new one.
+        let observed = |hash: &str, label: &str| {
+            let mut observed = same.clone();
+            observed["provenance"]["source"] = json!("provider-scope-observation");
+            observed["provenance"]["sourceId"] = json!(hash);
+            observed["provenance"]["mappingFingerprint"] = json!(hash);
+            observed["evidence"] = json!({ "observationHash": hash, "label": label });
+            observed
+        };
+        assert!(says_more(Some(&now), &observed("a", "Alpha")));
+        now = Review::after(None, MAPPING_PROPOSED, &observed("a", "Alpha")).unwrap();
+        assert!(!says_more(Some(&now), &observed("b", "Alpha")));
+        assert!(says_more(Some(&now), &observed("b", "Beta")));
+        assert!(says_more(Some(&now), &same));
         now.status = "rejected".into();
         assert!(!says_more(Some(&now), &surer));
     }

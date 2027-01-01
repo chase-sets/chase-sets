@@ -124,6 +124,7 @@ import {
 } from "./order-capacity";
 import { createLostDisputeCancellation } from "./lost-dispute-cancellation";
 import { createRefundedOrderCancellation } from "./refunded-order-cancellation";
+import { createInterruptedOrderRelease } from "./interrupted-order-release";
 import {
   claimCheckoutListingQuantities,
   moveOfferListingQuantitiesToOrders,
@@ -147,6 +148,7 @@ import {
   interruptedOrderCreationAfterSeconds,
   lockPendingOrderSourceClaim,
   orderCreationInProgressMessage,
+  renewOrderSourceClaim,
   type OrderSourceClaim,
 } from "./order-source-claims";
 
@@ -631,6 +633,8 @@ export type OrderingOrderServices = Readonly<{
   cancelOrdersLostInDispute: ReturnType<typeof createLostDisputeCancellation>;
   /** Cancels orders that nobody has packed yet and whose whole payment was refunded. */
   cancelOrdersRefundedInFull: ReturnType<typeof createRefundedOrderCancellation>;
+  /** Releases what checkouts reserved whose order creation stopped and was never tried again. */
+  releaseInterruptedOrderCreations: ReturnType<typeof createInterruptedOrderRelease>;
   listPurchases: (params: Parameters<typeof listPurchases>[1]) => ReturnType<typeof listPurchases>;
   getPurchase: (orderId: string, buyerAccountId: string) => ReturnType<typeof getPurchaseWithDeliverySummary>;
   getPurchaseListSummary: (buyerAccountId: string) => ReturnType<typeof getPurchaseListSummary>;
@@ -1839,7 +1843,11 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         }),
       ),
       (sellerAccountId) => reconcileAndSignalSellerCapacity(sellerAccountId, context),
-      sourceClaim && ((client) => lockPendingOrderSourceClaim(client, sourceClaim)),
+      sourceClaim &&
+        (async (client) => {
+          await lockPendingOrderSourceClaim(client, sourceClaim);
+          await renewOrderSourceClaim(client, sourceClaim);
+        }),
     );
     const rejectedSellerAccountIds = capacityClaimResult.rejectedSellerAccountIds;
     const leftOutOrderIds = generatedOrderIds.filter((_, index) =>
@@ -2732,6 +2740,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           taxAdjustedPlan,
           (client) => lockPendingOrderSourceClaim(client, sourceClaim),
           ownHoldIds,
+          (client) => renewOrderSourceClaim(client, sourceClaim),
         );
         result = await createOrdersFromPlan(
           params.buyerAccountId,
@@ -3066,6 +3075,11 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         cancellation,
         context,
       ),
+    ),
+    releaseInterruptedOrderCreations: createInterruptedOrderRelease(
+      deps.db,
+      async (claim, client) => (await claimedOrderStreamStatus(claim, client)).existingCount > 0,
+      reconcileAndSignalSellerCapacity,
     ),
     listPurchases: (params) => listPurchases(deps.db, params),
     getPurchase: (orderId, buyerAccountId) =>
