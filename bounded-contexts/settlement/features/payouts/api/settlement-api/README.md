@@ -296,8 +296,9 @@ Of a payout:
 10. Once the payout is stored it is answered 201, as far as it is known, whatever fails. The log then says that it was
    left to reconciliation, which is the workers' check. Before that, a database that fails is 503
    `payout_request_unconfirmed`, because nobody may take it for a refusal and ask under another key. So is a body
-   that is `null`, and so are rows that nobody can read, where the TypeScript answers 400. The record of a request to Stripe that failed says which kind of
-   failure it was, and has Stripe's own words only when those are its last. No answer and no log has them.
+   that is `null`, and so are rows that nobody can read, where the TypeScript answers 400. The record of a request
+   to Stripe that failed says which kind of failure it was, and has Stripe's own words only when those are its last.
+   No answer and no log has them.
 
 Of a seller's payout account:
 
