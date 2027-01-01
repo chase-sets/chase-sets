@@ -946,9 +946,12 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     await databases
       .on("native", "identity")
       .query("DELETE FROM event_store_streams WHERE stream_id = $1", [membership]);
-    const one = await native();
-    expect(one.output).toContain("[native-seed] done: 1 missing, there now.");
-    expect(one.isFine).toBe(true);
+    await databases.on("native", "marketplace").query("DELETE FROM event_configuration_store_identity");
+    await databases.on("native", "settlement").query("DELETE FROM settlement_marketplace_label_postage_activation");
+    const three = await native();
+    expect(three.output).toContain("2 of the two rows a worker starts with made");
+    expect(three.output).toContain("[native-seed] done: 3 missing, there now.");
+    expect(three.isFine).toBe(true);
   });
 
   it("tells no setting", () => {

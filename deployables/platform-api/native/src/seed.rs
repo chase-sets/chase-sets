@@ -170,10 +170,14 @@ async fn ensure(
 
     if has_workers {
         let known = consumer::make_sure(&marketplace).await;
-        known.map_err(|Failed(why)| format!("who Marketplace is as a consumer: {why}"))?;
+        let known =
+            known.map_err(|Failed(why)| format!("who Marketplace is as a consumer: {why}"))?;
         let counts = label_postage::make_sure(&settlement).await;
-        counts.map_err(|Failed(why)| format!("when label postage counts from: {why}"))?;
-        say("a worker that starts finds its two rows");
+        let counts =
+            counts.map_err(|Failed(why)| format!("when label postage counts from: {why}"))?;
+        let made = usize::from(known) + usize::from(counts);
+        missing += made;
+        say(&format!("{made} of the two rows a worker starts with made"));
     }
 
     let Some(admin) = admin else {

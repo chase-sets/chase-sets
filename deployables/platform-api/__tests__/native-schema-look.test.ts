@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getPlatformApiContextsForRuntimeProfile } from "../src/config";
 import { apiContextRegistry } from "../src/context-registry";
 import { applySchemaNatively, lookAtSchemaNatively, skipNativeSchemaLook } from "../src/native-schema-look";
-import { seedNatively } from "../src/native-seed";
+import { seedNatively, skipNativeSeed } from "../src/native-seed";
 import { exportSchema } from "../src/schema-export";
 
 // The native program is a script here, which Node has to start on every system.
@@ -49,10 +49,11 @@ async function program(source: string): Promise<string> {
 }
 
 describe("the native look at the schema", () => {
-  it("says that it is off, in the words the deployment script looks for", () => {
+  it("says that it is off, in the words the deployment script looks for, and so does the seed", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     skipNativeSchemaLook();
-    expect(log.mock.calls).toEqual([["[native-schema-look] off."]]);
+    skipNativeSeed();
+    expect(log.mock.calls).toEqual([["[native-schema-look] off."], ["[native-seed] off."]]);
   });
 
   it("gets the moment, the file and the addresses this bootstrap uses", async () => {
