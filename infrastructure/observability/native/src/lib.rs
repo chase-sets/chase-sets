@@ -491,7 +491,8 @@ pub fn duration(
     labels: &[(&'static str, &'static str)],
 ) {
     let histogram = cell.get_or_init(|| {
-        let histogram = global::meter(SCOPE).f64_histogram(name);
+        let meter = global::meter(SCOPE);
+        let histogram = meter.f64_histogram(name);
         histogram.with_unit("ms").build()
     });
     let labels: Vec<_> = labels
