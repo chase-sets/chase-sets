@@ -177,8 +177,8 @@ export async function overtaken(bench: Bench) {
   await holding(bench, made(30), [key]);
   await counted(bench, key, made(30));
   const before = await events(bench, "native", "catalog");
-  // Both sides ask at once for the same operator, who has places for two agents.
-  const somebody = bench.at(route(made(30)), "owner", { method: "POST", body: { references: [key] } });
+  // Both sides ask at once, and an operator has places for two calls.
+  const somebody = bench.at(route(made(30)), "platform admin", { method: "POST", body: { references: [key] } });
   await inTurn(bench, "two at once", heldStream(`catalog.item-${made(30)}`), [
     ["back", 200, somebody],
     ["front", 200, asks(detach, from(30, key), operator(bench))("native")],
