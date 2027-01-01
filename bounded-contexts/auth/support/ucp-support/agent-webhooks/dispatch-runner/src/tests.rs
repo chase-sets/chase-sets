@@ -461,7 +461,7 @@ fn the_names_are_the_incumbent_s() {
 #[cfg(feature = "native-postgres")]
 mod sending {
     use super::*;
-    use crate::send::{Found, LIMIT, LookUp, Sender, Webhook, authorities};
+    use crate::send::{Found, LIMIT, LookUp, Sender, Unread, Webhook, authorities};
     use std::{
         io,
         net::{Ipv4Addr, SocketAddr},
@@ -882,6 +882,51 @@ mod sending {
         let url = format!("http://127.0.0.1:{port}/");
         assert_eq!(here().read(&url, LIMIT, 99).await, None);
         assert!(here().read(&url, LIMIT, 100).await.is_some());
+    }
+
+    /// What became of an address, with and without the reason.
+    async fn unread(sender: &Sender, url: &str, limit: Duration) -> Unread {
+        assert_eq!(sender.read(url, limit, 2).await, None);
+        match sender.find(url, limit).await {
+            Ok(found) => found.read(2).await.unwrap_err(),
+            Err(why) => why,
+        }
+    }
+
+    #[tokio::test]
+    async fn it_is_said_why_a_document_was_not_read() {
+        let whole = "HTTP/1.1 200 Told\r\ncontent-length: 3\r\n\r\n{ }";
+        let cut = "HTTP/1.1 200 Told\r\ncontent-length: 2\r\n\r\n{";
+        let moved = "HTTP/1.1 302 Told\r\nlocation: /other\r\ncontent-length: 3\r\n\r\n{ }";
+        for (told, expected) in [
+            (whole, Unread::TooLong),
+            (cut, Unread::Unreachable),
+            (moved, Unread::Unreachable),
+        ] {
+            let (port, _asked) = receiver(Some(told.into())).await;
+            let url = format!("http://127.0.0.1:{port}/");
+            assert_eq!(unread(&here(), &url, LIMIT).await, expected, "{told}");
+        }
+        let (port, _asked) = receiver(None).await;
+        let url = format!("http://127.0.0.1:{port}/");
+        let soon = Duration::from_millis(50);
+        assert_eq!(unread(&here(), &url, soon).await, Unread::Unreachable);
+
+        // A name without an address, with one that is not public, and one nobody answers for in time.
+        for (answers, expected) in [
+            (vec![], Unread::Refused),
+            (ips(&["8.8.8.8", "10.0.0.1"]), Unread::Refused),
+        ] {
+            let (look_up, asked) = look_ups(vec![answers.clone(), answers]);
+            let public = sender(Reach::Public, LIMIT, &look_up);
+            let url = "https://agent.example.test/";
+            assert_eq!(unread(&public, url, LIMIT).await, expected);
+            assert_eq!(asked.load(Ordering::SeqCst), 2);
+        }
+        let never: LookUp = Arc::new(|_| Box::pin(std::future::pending()));
+        let public = sender(Reach::Public, LIMIT, &never);
+        let url = "https://agent.example.test/";
+        assert_eq!(unread(&public, url, soon).await, Unread::Unreachable);
     }
 
     #[tokio::test]

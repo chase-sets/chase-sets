@@ -5,15 +5,15 @@
 //! so both are counted together and a host that dies gives its places back in time.
 
 use crate::{errors, realtime};
-use chase_sets_api_mounts::{Acting, Caller, Feed, Next, Readers, Rule, Steps};
+use chase_sets_api_mounts::{Acting, Caller, Feed, Next, Readers, Rule, Scopes, Steps};
 use chase_sets_auth_request_actor::{Actor, Actors, Credentials, Provenance};
 use chase_sets_event_store::{self as store, DbError, Param, Pool, Session, Type, create_id};
 use chase_sets_realtime_lease::{
     realtime_stream_lease::{
         Command, CounterRow, LeaseSession, Limits, Reply,
-        lifecycle::{Admission, ControlPool, LeaseRequest, RenewalTimer, Report},
+        lifecycle::{Admission, BodyGrant, ControlPool, LeaseRequest, RenewalTimer, Report},
     },
-    stream_tasks::StreamTasks,
+    stream_tasks::{Receipt, StreamTasks},
 };
 use corten::http::{Body, Bytes, HeaderValue, Response, header};
 use futures_util::{Stream, stream};
@@ -86,6 +86,8 @@ const ROOM: u32 = 512;
 #[derive(Clone)]
 pub struct Streams {
     tasks: StreamTasks,
+    /// What requests that are no streams hold and store.
+    requests: StreamTasks,
     places: Places,
     limits: Limits,
     renew_ms: NonZeroU32,
@@ -117,6 +119,7 @@ impl Streams {
         };
         Self {
             tasks: StreamTasks::default(),
+            requests: StreamTasks::default(),
             places: Places(Pool::new(control.url.clone(), places)),
             limits: control.limits,
             renew_ms: control.renew_ms,
@@ -135,26 +138,70 @@ impl Streams {
         self.tasks.drain().await;
     }
 
-    /// Takes a place for the stream and begins it, or answers why there is none.
-    pub async fn open(&self, context: &str, feed: Feed, reader: Reader) -> Response {
+    /// For after the last request has ended: gives back the places those took, and waits for what they
+    /// store. What would come later is refused.
+    pub async fn finish(&self) {
+        if timeout(LONGEST_COUNT, self.requests.drain()).await.is_err() {
+            tracing::warn!("The host stops before everything was stored or given back.");
+        }
+    }
+
+    /// A place under this key, or none where there are as many as there may be.
+    async fn admit(
+        &self,
+        tasks: &StreamTasks,
+        key: String,
+        limits: Limits,
+    ) -> Result<Option<Held>, Uncounted> {
         let request = LeaseRequest {
             lease_id: create_id("lse"),
-            connection_key: feed.key,
-            limits: self.limits,
+            connection_key: key,
+            limits,
             renew_ms: self.renew_ms,
         };
-        let admitted = self.tasks.admit_lease(
+        let admitted = tasks.admit_lease(
             self.places.clone(),
             request,
             Clock,
-            |why| tracing::warn!(reason = %why, "A stream's place was not renewed. It is tried again."),
+            |why| tracing::warn!(reason = %why, "A place was not renewed. It is tried again."),
             report,
         );
-        let grant = match admitted.await {
-            Ok((Admission::Granted(grant), _)) => grant,
-            Ok((Admission::Limited, _)) => return errors::response(feed.full),
+        match admitted.await {
+            Ok((Admission::Granted(grant), receipt)) => Ok(Some(Held { grant, receipt })),
+            Ok((Admission::Limited, _)) => Ok(None),
             // The host may also be stopping.
-            Ok((Admission::Unavailable, _)) | Err(_) => return errors::response(feed.uncounted),
+            Ok((Admission::Unavailable, _)) | Err(_) => Err(Uncounted),
+        }
+    }
+
+    /// A place for something that is no stream. However many streams there are, only what has the same key
+    /// is counted, up to `most`.
+    pub async fn place(&self, key: String, most: NonZeroU32) -> Result<Option<Held>, Uncounted> {
+        let limits = Limits {
+            global: NonZeroU32::MAX,
+            per_connection: most,
+            ttl_ms: self.limits.ttl_ms,
+        };
+        self.admit(&self.requests, key, limits).await
+    }
+
+    /// Stores something in the platform's own database after its caller has been answered. The host waits
+    /// for it before it stops.
+    pub fn store<F>(&self, store: impl FnOnce(Pool) -> F + Send + 'static) -> Result<(), Uncounted>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let pool = self.places.0.clone();
+        let stored = self.requests.spawn_keeper(move |_| store(pool));
+        stored.map(drop).map_err(|_| Uncounted)
+    }
+
+    /// Takes a place for the stream and begins it, or answers why there is none.
+    pub async fn open(&self, context: &str, feed: Feed, reader: Reader) -> Response {
+        let grant = match self.admit(&self.tasks, feed.key, self.limits).await {
+            Ok(Some(held)) => held.grant,
+            Ok(None) => return errors::response(feed.full),
+            Err(Uncounted) => return errors::response(feed.uncounted),
         };
         let reading = Reading {
             steps: Some(feed.steps),
@@ -182,6 +229,24 @@ impl Streams {
         let cache_control = HeaderValue::from_static(feed.cache_control);
         headers.insert(header::CACHE_CONTROL, cache_control);
         response
+    }
+}
+
+/// Nothing could be counted, or stored.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Uncounted;
+
+/// A place that is taken. Dropped, it is given back in time.
+pub struct Held {
+    grant: BodyGrant,
+    receipt: Receipt<Report<DbError>>,
+}
+
+impl Held {
+    /// Gives the place back before anything else is asked for. Whatever goes wrong with that is logged.
+    pub async fn give_back(self) {
+        drop(self.grant);
+        let _ = self.receipt.wait().await;
     }
 }
 
@@ -367,7 +432,10 @@ pub fn known(actor: Actor) -> (Caller, Acting) {
         withheld: actor.withheld,
         grant_id: actor.agent_grant_id,
         signed_in_at: actor.signed_in_at,
-        scopes: actor.agent_scopes,
+        scopes: actor.agent_reach.map(|reach| Scopes {
+            granted: reach.scopes,
+            of_role: reach.role_permissions,
+        }),
     };
     (caller, acting)
 }
@@ -503,10 +571,10 @@ fn report(report: &Report<DbError>) {
             release: Ok(()), ..
         } => {}
         Report::InvalidRenewalInterval | Report::CheckoutFailed(_) | Report::AcquireFailed(_) => {
-            tracing::error!(reason = ?report, "A stream found no place to be counted in.");
+            tracing::error!(reason = ?report, "No place could be counted.");
         }
         Report::Released { .. } => {
-            tracing::warn!(reason = ?report, "A stream could not give its place back. It ends by itself.");
+            tracing::warn!(reason = ?report, "A place could not be given back. It ends by itself.");
         }
     }
 }
@@ -573,6 +641,40 @@ mod tests {
         assert_eq!(began.elapsed(), QUIET);
         told(open).await;
         assert_eq!(began.elapsed(), QUIET * 2);
+    }
+
+    /// A request that was under way when the host was told to stop still ends as any other.
+    #[tokio::test]
+    async fn requests_store_until_the_last_of_them_has_ended() {
+        let control = Control {
+            url: "postgresql://nowhere.invalid/none".into(),
+            limits: Limits {
+                global: NonZeroU32::MIN,
+                per_connection: NonZeroU32::MIN,
+                ttl_ms: NonZeroU32::MIN,
+            },
+            renew_ms: NonZeroU32::MIN,
+        };
+        let pool = store::Limits {
+            connections: 1,
+            idle: Duration::ZERO,
+            wait: Duration::from_millis(50),
+            idle_transaction: None,
+        };
+        let streams = Streams::new(&control, pool, std::iter::empty());
+        streams.stop().await;
+        let stored = Arc::new(AtomicUsize::new(0));
+        let store = || {
+            let stored = Arc::clone(&stored);
+            streams.store(move |_| async move {
+                sleep(Duration::from_millis(20)).await;
+                stored.fetch_add(1, Ordering::Relaxed);
+            })
+        };
+        assert_eq!(store(), Ok(()));
+        streams.finish().await;
+        assert_eq!(stored.load(Ordering::Relaxed), 1);
+        assert_eq!(store(), Err(Uncounted));
     }
 
     /// How a stream goes on whose caller is looked up with these results, the last one over and over.
