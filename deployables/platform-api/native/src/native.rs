@@ -404,27 +404,26 @@ impl Native {
 }
 
 /// Each context's database, by the context's name. Those that share a database share its
-/// connections, and each announces its own commits.
+/// connections, and each announces its own commits. Those left out have a pool without an address, which opens nothing.
 fn pools(config: &Config) -> HashMap<&'static str, Pool> {
     let databases = &config.databases;
     let mut by_url: HashMap<&str, Pool> = HashMap::new();
-    databases
-        .urls
-        .iter()
-        .map(|(context, url)| {
-            let pool = by_url
-                .entry(url)
-                .or_insert_with(|| Pool::new(url.clone(), databases.limits))
-                .clone();
-            let is_announced = config.wakes.on(context);
-            let pool = if is_announced {
-                pool.waking(context)
-            } else {
-                pool
-            };
-            (*context, pool)
-        })
-        .collect()
+    let left_out = databases.left_out.iter();
+    let left_out = left_out.map(|name| (*name, Pool::new("", databases.limits)));
+    let opened = databases.urls.iter().map(|(context, url)| {
+        let pool = by_url
+            .entry(url)
+            .or_insert_with(|| Pool::new(url.clone(), databases.limits))
+            .clone();
+        let is_announced = config.wakes.on(context);
+        let pool = if is_announced {
+            pool.waking(context)
+        } else {
+            pool
+        };
+        (*context, pool)
+    });
+    opened.chain(left_out).collect()
 }
 
 /// Says nothing but [`HandedOver`].
@@ -676,9 +675,31 @@ pub mod agent_shop {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{CONTEXTS, UPSTREAM};
-    use chase_sets_event_store::Session;
+    use crate::config::{CONTEXTS, EXCEPT, UPSTREAM};
+    use chase_sets_event_store::{DbError, Session};
     use std::{collections::BTreeMap, time::Duration};
+
+    /// Checkout's handlers are made before the first request, those of its changes too.
+    #[tokio::test]
+    async fn a_context_whose_changes_are_made_elsewhere_has_handlers_without_their_database() {
+        let var = |name: &str| {
+            let value = match name {
+                UPSTREAM => "http://platform-api:8080",
+                CONTEXTS => "checkout",
+                EXCEPT => "checkout:writes",
+                "HOSTS" => "chasesets.test",
+                "STRIPE_PUBLISHABLE_KEY" | "CHASE_SETS_CHECKOUT_CLOSED" => "something",
+                "DATABASE_URL_PRICING" => return None,
+                _ if name.starts_with("DATABASE_URL_") => "postgresql://api@own:5432/one",
+                _ => return None,
+            };
+            Some(value.to_owned())
+        };
+        let config = Config::from(var, crate::CONTEXTS).unwrap();
+        assert!(Native::new(&config).0.contexts.contains_key("checkout"));
+        let opened = pools(&config)["pricing"].session().await;
+        assert!(matches!(opened, Err(DbError::Unavailable)));
+    }
 
     #[test]
     fn a_context_announces_its_own_commits_whoever_shares_its_database() {

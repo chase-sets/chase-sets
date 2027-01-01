@@ -43,14 +43,14 @@ mod sessions;
 mod signals;
 mod support;
 
-pub use routes::CONTEXT;
+pub use routes::{CONTEXT, READ_BY_CHANGES};
 
 use chase_sets_api_mounts::{Answer, Failed, rows};
 use http::StatusCode;
 use serde_json::{Map, Value};
 
 /// The context, as events, databases and counters name it.
-const NAME: &str = "checkout";
+pub const NAME: &str = "checkout";
 
 type Row = Map<String, Value>;
 

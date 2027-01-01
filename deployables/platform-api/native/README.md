@@ -194,7 +194,9 @@ a context taken out takes its exceptions with it.
 2. `PLATFORM_API_NATIVE_CONTEXTS` and `PLATFORM_API_NATIVE_EXCEPT`: comma-separated. Empty by default.
 3. `HOSTS`: every name the API is called by, the internal service name too. Required with a context.
 4. `DATABASE_URL_<CONTEXT>`, or `DATABASE_URL`: for each enabled context, the contexts it reads,
-   and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). The mounts
+   and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). What only the changes
+   of a context read (`READ_BY_CHANGES`) is needed once one of them is native, so not where
+   `<context>:writes` leaves them all to the TypeScript API. The mounts
    `platform-control` and `platform-health`, which are no contexts, have `PLATFORM_CONTROL_DATABASE_URL`
    in its place, and so has a context that reads the platform's own database, `control`. The mounts
    `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's,
