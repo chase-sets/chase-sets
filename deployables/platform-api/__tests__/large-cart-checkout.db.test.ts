@@ -272,12 +272,22 @@ describeDb("a cart of as many cards as an order takes", () => {
             paymentMethodCategory: "card",
             marketplaceCheckoutFeeQuoteFingerprint: "x",
           };
+          // Until Payments has read the orders, Pay now answers that it may be pressed again.
+          const payNow = async (body: unknown): Promise<Told> => {
+            const until = Date.now() + 60_000;
+            for (;;) {
+              const told = await post(confirmation, body);
+              const isPending = (told.body.error as Row | undefined)?.code === "payment_start_pending";
+              if (!isPending || Date.now() > until) return told;
+              await new Promise((resolve) => setTimeout(resolve, 250));
+            }
+          };
           // The first names a fee nobody told the buyer. Its answer has the right one.
-          const priced = await post(confirmation, confirmed);
+          const priced = await payNow(confirmed);
           expect(priced.status, priced.text.slice(0, 2_000)).toBe(409);
           const fee = priced.body.marketplace_checkout_fee as Row | undefined;
           expect(fee, priced.text.slice(0, 2_000)).toBeDefined();
-          const paid = await post(confirmation, {
+          const paid = await payNow({
             ...confirmed,
             marketplaceCheckoutFeeQuoteFingerprint: fee!.quote_fingerprint,
           });

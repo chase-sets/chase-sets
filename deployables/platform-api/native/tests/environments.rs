@@ -146,6 +146,39 @@ const PRODUCTION_READS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "ordering",
+        &[
+            "/api/marketplace/account/purchases",
+            "/api/marketplace/account/purchases/accepted-offers",
+            "/api/marketplace/account/purchases/checkout/orders",
+            "/api/marketplace/account/purchases/{id}",
+            "/api/marketplace/account/sales",
+            "/api/marketplace/account/sales/order-capacity",
+            "/api/marketplace/account/sales/{id}",
+            "/api/marketplace/admin/postage-policies",
+            "/api/marketplace/admin/postage-policies/active",
+            "/api/marketplace/admin/postage-policies/{id}",
+        ],
+    ),
+    (
+        "payments",
+        &[
+            "/api/marketplace/account/checkout/payment-start/{sessionId}",
+            "/api/marketplace/account/checkout/preview-status",
+            "/api/marketplace/account/checkout/recovery",
+            "/api/marketplace/account/checkout/saved-instruments",
+            "/api/marketplace/account/checkout/status",
+            "/api/marketplace/account/marketplace-checkout-fee-policy",
+            "/api/marketplace/account/order-inputs",
+            "/api/marketplace/account/payment-methods",
+            "/api/marketplace/account/payments/{id}",
+            "/api/marketplace/account/payments/{id}/timeline",
+            "/api/marketplace/account/wallet-fundings",
+            "/api/marketplace/account/wallet-fundings/availability",
+            "/api/marketplace/account/wallet-fundings/{fundingId}",
+        ],
+    ),
+    (
         "settlement",
         &[
             "/api/settlement/account-status",
@@ -193,8 +226,8 @@ fn setting(values: &str, name: &str) -> Option<String> {
     value
 }
 
-/// The rules that a host with these values answers, by context.
-fn owned(values: &str) -> Vec<(&'static str, Vec<&'static Rule>)> {
+/// How a host with these values starts. Every database has one address here, whether or not the chart gives it one.
+fn configured(values: &str) -> Config {
     let var = |name: &str| match name {
         "PLATFORM_API_NATIVE_CONTEXTS" | "PLATFORM_API_NATIVE_EXCEPT" => setting(values, name),
         "PLATFORM_API_UPSTREAM" => Some("http://localhost:8081".into()),
@@ -204,13 +237,18 @@ fn owned(values: &str) -> Vec<(&'static str, Vec<&'static Rule>)> {
         "DATABASE_URL" => Some("postgresql://nobody@localhost:1/none".into()),
         _ => None,
     };
-    let named = setting(values, "PLATFORM_API_NATIVE_CONTEXTS").unwrap();
     let settings = |name: &str| {
         let mut known = CONTEXTS.iter().flat_map(|context| context.settings);
         let is_one = known.any(|setting| setting.name == name);
         is_one.then(|| "something".to_owned())
     };
-    let config = Config::from(|name| var(name).or_else(|| settings(name)), CONTEXTS).unwrap();
+    Config::from(|name| var(name).or_else(|| settings(name)), CONTEXTS).unwrap()
+}
+
+/// The rules that a host with these values answers, by context.
+fn owned(values: &str) -> Vec<(&'static str, Vec<&'static Rule>)> {
+    let named = setting(values, "PLATFORM_API_NATIVE_CONTEXTS").unwrap();
+    let config = configured(values);
     let contexts = config.ownership.contexts();
     assert_eq!(contexts.len(), named.split(',').count());
     let rules = contexts.iter().map(|context| {
@@ -287,6 +325,27 @@ fn a_read_is_native_in_production_only_where_that_was_decided() {
         .map(|&(name, paths)| (name, paths.to_vec()))
         .collect();
     assert_eq!(reads(PRODUCTION), decided);
+}
+
+/// A read that follows a change waits for the events of it that a projection handles, and only the database of the
+/// context that made the change tells which those are. Without it the read waits for a checkpoint, and may be 503
+/// where the TypeScript API answers. `reads` of a crate names what is missing here.
+#[test]
+fn a_host_opens_the_database_of_every_context_its_reads_wait_for() {
+    for values in [STAGING, PREVIEW, PRODUCTION] {
+        let config = configured(values);
+        let opened = &config.databases.urls;
+        let mut missing = Vec::new();
+        for context in config.ownership.contexts() {
+            let subscriptions = context.mount.projections.iter();
+            for one in subscriptions.flat_map(|projection| projection.subscriptions) {
+                if !opened.contains_key(one.source) {
+                    missing.push((context.mount.name, one.source));
+                }
+            }
+        }
+        assert_eq!(missing, [], "a context and a source it waits for");
+    }
 }
 
 #[test]

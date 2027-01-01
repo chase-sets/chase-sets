@@ -28,7 +28,7 @@ describeParity(
   },
   // `most` of `payments-start.ts`, which is not loaded unless it was asked for.
   {
-    CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_MAX: "1000",
+    CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_MAX: "1500",
     CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_IP_DISABLED: "true",
   },
 );

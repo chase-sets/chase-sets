@@ -40,6 +40,8 @@ use tracing::Instrument;
 /// them whole.
 const TURNS: usize = 4;
 const TURN_WAIT: Duration = Duration::from_secs(5);
+/// How long a context may take at the start. A container that does not listen for a minute is ended without a word.
+const TO_BEGIN: Duration = Duration::from_secs(20);
 
 struct Shared {
     /// Each context's handlers, by the name of its mount.
@@ -130,6 +132,16 @@ impl Native {
         }))
     }
 
+    /// What the contexts do before the first request. The host does not start where one of them fails or takes long.
+    pub async fn begin(&self) -> Result<(), String> {
+        for (name, answers) in &self.0.contexts {
+            let begun = tokio::time::timeout(TO_BEGIN, answers.clone().begin()).await;
+            let begun = begun.map_err(|_| format!("{name} could not begin within {TO_BEGIN:?}"))?;
+            begun.map_err(|failed| format!("{name} could not begin: {failed}"))?;
+        }
+        Ok(())
+    }
+
     pub fn streams(&self) -> Option<Streams> {
         self.0.streams.clone()
     }
@@ -199,7 +211,11 @@ impl Native {
 
         let actor = match rule.access {
             Access::Open => None,
-            Access::Optional | Access::SignedIn | Access::Permission(_) | Access::AnyOf(_) => {
+            Access::Optional
+            | Access::SignedIn
+            | Access::Permission(_)
+            | Access::AnyOf(_)
+            | Access::AllOf(_) => {
                 let credentials = Credentials::of(&parts.headers);
                 match room::looks(actors.resolve(&credentials)).await {
                     (Ok(actor), _) => actor,
@@ -687,6 +703,7 @@ mod tests {
             ("collections", None),
             ("identity", Some("identity")),
             ("platform-operations", Some("platform-operations")),
+            ("pricing", None),
         ];
         assert_eq!(announced, BTreeMap::from(expected));
     }

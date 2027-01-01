@@ -126,7 +126,7 @@ impl Starter<'_> {
         if payment.nothing_left(seen) {
             return Ok(true);
         }
-        if payment.mismatch(seen).is_some() || payment.capture_mismatch(seen).is_some() {
+        if payment.mismatch(seen).is_some() || payment.amount_mismatch(seen).is_some() {
             return Ok(false);
         }
         if seen.outcome != Outcome::Pending {

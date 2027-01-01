@@ -232,8 +232,9 @@ function fixture(checkoutServices?: ReturnType<typeof checkoutModule.createServi
   const createAccountPayment = vi.spyOn(payments.payments, "createAccountPayment");
   const recoverCheckoutPayment = vi.spyOn(payments.payments, "recoverCheckoutPayment");
   if (!paymentRuntime) {
-    createAccountPayment.mockRejectedValue(new Error("Synthetic rejected start"));
-    recoverCheckoutPayment.mockRejectedValue(new Error("Synthetic rejected recovery"));
+    const refused = (message: string) => Object.assign(new Error(message), { name: "PaymentsDomainError" });
+    createAccountPayment.mockRejectedValue(refused("Synthetic rejected start"));
+    recoverCheckoutPayment.mockRejectedValue(refused("Synthetic rejected recovery"));
   }
   const mountedModules = [
     { module: paymentsModule, services: payments },
