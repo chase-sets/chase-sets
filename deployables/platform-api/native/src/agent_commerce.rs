@@ -263,6 +263,7 @@ pub static CONTEXT: Context = Context {
         "commercial-terms",
         "inventory",
         "marketplace",
+        "pricing",
         "fulfillment",
         "settlement",
         IDENTITY,

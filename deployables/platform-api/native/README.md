@@ -265,8 +265,8 @@ a context taken out takes its exceptions with it.
    It uses the database of `notifications`. Its log and error texts hold only the names of settings.
 16. `agent-commerce` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself ("What agents that shop read"
    below). It needs the databases of `discovery`, `ordering`, `checkout`, `commercial-terms`, `inventory`,
-   `marketplace`, `fulfillment` and `settlement` and `PLATFORM_CONTROL_DATABASE_URL`, asks the last two contexts
-   nothing so far, and reads the settings of points 9 and 10, those of Discovery's search,
+   `marketplace`, `pricing`, `fulfillment` and `settlement` and `PLATFORM_CONTROL_DATABASE_URL`, asks the last three
+   contexts nothing so far, and reads the settings of points 9 and 10, those of Discovery's search,
    `CATALOG_ASSET_PUBLIC_BASE_URL`, `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`, `CHASE_SETS_CHECKOUT_CLOSED`, which is
    required, `DEPLOYMENT_ENVIRONMENT`, `TAX_PROVIDER_BACKED_QUOTES_REQUIRED`, `AGENT_GRANT_WRITE_RATE_LIMIT_*`,
    `MCP_MAX_CONCURRENT_*` and `UCP_SIGNATURE_CREATED_FRESHNESS_WINDOW_MS`. A window or a number of calls that is not positive stops the start. All are the TypeScript API's settings
@@ -430,8 +430,8 @@ next section, and `/ucp/mcp` in the one after it. No environment names it, so th
    is not valid.
 
 Before an environment names it, this host needs `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`, the two addresses of
-pictures, `CHASE_SETS_CHECKOUT_CLOSED`, the databases of Discovery, Checkout, Ordering, Commercial Terms, Inventory, Marketplace
-and Identity, and the grants below. If `CHASE_SETS_RATE_LIMIT_UCP_PROFILE_FETCH_IP_*`,
+pictures, `CHASE_SETS_CHECKOUT_CLOSED`, the databases of Discovery, Checkout, Ordering, Commercial Terms, Inventory, Marketplace,
+Pricing, Fulfillment, Settlement and Identity, and the grants below. If `CHASE_SETS_RATE_LIMIT_UCP_PROFILE_FETCH_IP_*`,
 `AGENT_GRANT_WRITE_RATE_LIMIT_*`, `MCP_MAX_CONCURRENT_*` or `UCP_SIGNATURE_CREATED_FRESHNESS_WINDOW_MS` are set, both hosts need the same. The
 three `POST` routes of the catalog only read, but `agent-commerce:writes` leaves them to the TypeScript API, as it does every route that is no `GET`.
 

@@ -135,6 +135,7 @@ const addresses = {
   "commercial-terms": [],
   inventory: [],
   marketplace: [],
+  pricing: [],
   fulfillment: [],
   settlement: [],
 };
@@ -143,7 +144,7 @@ const addresses = {
 export const agentCommerce: Subject = {
   ...discovery,
   mount: "agent-commerce",
-  others: [...discovery.others, "commercial-terms", "fulfillment", "settlement"],
+  others: [...discovery.others, "commercial-terms", "pricing", "fulfillment", "settlement"],
   grants: { ...addresses, ...discovery.grants, control: profileGrants },
   hasStreams: false,
   seed: async (urls) => {
@@ -169,7 +170,7 @@ const orderGrant = `SELECT ON ordering_order_pages, ordering_order_line_pages, o
 export const agentOrders: Subject = {
   ...ordering,
   mount: "agent-commerce",
-  others: [...ordering.others, "discovery"],
+  others: [...ordering.others, "discovery", "pricing"],
   grants: {
     ...addresses,
     ordering: [orderGrant],
@@ -201,7 +202,7 @@ export const bought = {
 export const agentCheckouts: Subject = {
   ...ordering,
   mount: "agent-commerce",
-  others: [...ordering.others, "discovery"],
+  others: [...ordering.others, "discovery", "pricing"],
   grants: {
     ...addresses,
     ordering: [
