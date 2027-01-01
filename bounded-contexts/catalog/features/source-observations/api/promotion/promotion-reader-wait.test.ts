@@ -394,6 +394,44 @@ describe("bulk promotion waiting for its readers", () => {
     expect(logger.info.mock.calls.at(-1)![1]).toMatchObject({ type: "catalog.promotion.reader_wait_continues" });
   });
 
+  it("goes on waiting, and keeps no lane, when the lookup of the promotions left does not answer", async () => {
+    vi.useFakeTimers();
+    let at = 0;
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    const wait = createPromotionReaderWait({
+      readLag: async () => [
+        {
+          targetContextName: "discovery",
+          projectionName: "search",
+          eventsBehind: 5_000n,
+          checkpoint: String(at),
+          rebuilding: false,
+        },
+      ],
+      logger,
+      now: () => at,
+    });
+    const promotionLeft = vi.fn(() => new Promise<boolean>(() => undefined));
+    wait.claimed();
+    expect(await wait.holds(promotionLeft)).toBe(true);
+    expect(promotionLeft).not.toHaveBeenCalled();
+
+    // Both lanes ask at once and share the check. They get their answer after the limit and can claim other work.
+    at += 5 * 60_000;
+    const lanes = Promise.all([wait.holds(promotionLeft), wait.holds(promotionLeft)]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await lanes).toEqual([true, true]);
+    expect(logger.info.mock.calls.at(-1)![1]).toMatchObject({ type: "catalog.promotion.reader_wait_continues" });
+
+    // The lookup still runs five minutes later: no second one starts, and no lane waits for it at all.
+    at += 5 * 60_000;
+    expect(await Promise.all([wait.holds(promotionLeft), wait.holds(promotionLeft)])).toEqual([true, true]);
+    expect(promotionLeft).toHaveBeenCalledTimes(1);
+    expect(logger.info.mock.calls.filter(([, fields]) => fields.type.endsWith("reader_wait_continues"))).toHaveLength(
+      2,
+    );
+  });
+
   it("does not wait for a reader that is being rebuilt, and waits for it again afterwards", async () => {
     const { wait, holdsAt, logger, logged } = setup();
     const rebuilt = { behind: 250_000n, rebuilding: true } as const;

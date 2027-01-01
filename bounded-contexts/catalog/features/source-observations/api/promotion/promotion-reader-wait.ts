@@ -74,8 +74,8 @@ export function createPromotionReaderWait(input: {
   let checkedAt: number | null = null;
   let check: Promise<void> | null = null;
   let unreadLoggedAt: number | null = null;
-  // The one read that runs. It stays here until it has ended, however long after its limit.
-  let reading: Promise<unknown> | null = null;
+  // The reads that run, one of a kind. Each stays here until it has ended, however long after its limit.
+  const running = new Set<"reader lag" | "promotions left">();
   // Readers seen over the limit at every check since `since`, with the checkpoint they had then.
   const overLimit = new Map<string, Readonly<{ checkpoint: string | null; since: number }>>();
   const passedOver = new Map<string, PassedOver>();
@@ -84,18 +84,22 @@ export function createPromotionReaderWait(input: {
     resumeAtEvents: String(PROMOTION_RESUME_AT_EVENTS),
   };
 
-  async function readWithinLimit(): Promise<readonly PromotionReaderLag[]> {
+  /** The answer of a read if it comes within the limit, with one read of a kind running at a time. */
+  async function readWithinLimit<Answer>(kind: "reader lag" | "promotions left", start: () => Promise<Answer>) {
     // A read that outlived its limit still holds its connection, so none is started beside it.
-    if (reading) throw new Error("The earlier read of the reader lag has not ended.");
-    const read = (async () => input.readLag())();
-    reading = read;
+    if (running.has(kind)) throw new Error(`The earlier read of the ${kind} has not ended.`);
+    const read = (async () => start())();
+    running.add(kind);
     const ended = () => {
-      reading = null;
+      running.delete(kind);
     };
     read.then(ended, ended);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const limit = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`Reader lag was not read within ${READ_LIMIT_MS} ms.`)), READ_LIMIT_MS);
+      timer = setTimeout(
+        () => reject(new Error(`The ${kind} was not read within ${READ_LIMIT_MS} ms.`)),
+        READ_LIMIT_MS,
+      );
       timer.unref?.();
     });
     try {
@@ -164,7 +168,7 @@ export function createPromotionReaderWait(input: {
   async function checkReaders(promotionLeft: (() => Promise<boolean>) | undefined): Promise<void> {
     let lag: readonly PromotionReaderLag[];
     try {
-      lag = await readWithinLimit();
+      lag = await readWithinLimit("reader lag", input.readLag);
     } catch (error) {
       const at = now();
       // Nothing waits on a guess, and a wait that cannot be judged must not keep the reads going.
@@ -199,7 +203,8 @@ export function createPromotionReaderWait(input: {
       if (at - waitLoggedAt < STILL_WAITING_LOG_INTERVAL_MS) return;
       waitLoggedAt = at;
       // Cancelled or failed meanwhile: nothing waits, so nothing is said and nothing more is read.
-      if (promotionLeft && !(await promotionLeft().catch(() => true))) {
+      // Without an answer within the limit a promotion counts as left, and the wait goes on.
+      if (promotionLeft && !(await readWithinLimit("promotions left", promotionLeft).catch(() => true))) {
         state = "open";
         input.logger.info("Catalog bulk promotion no longer waits for its readers: no set's promotion is left.", {
           type: "catalog.promotion.reader_wait_ended",
