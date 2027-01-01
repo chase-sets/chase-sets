@@ -681,6 +681,8 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // host does not start.
 export const nativeApiContexts = {
   catalog: ["marketplace"],
+  // What a promotion from a provider's record decides, and putting a profile version in force.
+  "catalog-promotions": ["catalog"],
   channels: ["auth", "fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: [
     "ordering",
@@ -704,6 +706,8 @@ export const nativeApiContexts = {
     ...["pricing", "ordering", "fulfillment", "inventory"],
     ...["settlement", "marketplace", "customer-feedback", "payments"],
   ],
+  // The grant an operator pairs the browser extension with.
+  "operator-session": ["catalog"],
   ordering: [
     ...["marketplace", "checkout", "commercial-terms", "inventory"],
     ...["fulfillment", "catalog", "payments", "settlement"],
@@ -716,9 +720,27 @@ export const nativeApiContexts = {
     ...["ordering", "payments", "platform-operations", "pricing", "public-presence", "settlement"],
   ],
   "platform-operations": ["identity", "settlement"],
+  // The policies of every context that has some, as operators read and set them.
+  "policy-console": [
+    ...["platform-operations", "payments", "identity", "settlement", "commercial-terms"],
+    ...["marketplace", "pricing", "public-presence", "discovery", "ordering"],
+  ],
   pricing: ["catalog", "marketplace", "commercial-terms", "authenticity"],
   "public-presence": ["commercial-terms", "settlement", "platform-operations"],
+  // What a seller has to look at next, from every context that knows some of it.
+  "seller-desk": [
+    ...["marketplace", "catalog", "channels", "fulfillment"],
+    ...["inventory", "ordering", "pricing", "settlement"],
+  ],
   settlement: ["identity", "payments", "marketplace", "inventory"],
+};
+// Of these, the mounts of the host that are no contexts, with the database they have besides those above.
+export const nativeApiMounts = {
+  "catalog-promotions": [],
+  "operator-session": [],
+  "platform-control": ["control"],
+  "policy-console": [],
+  "seller-desk": [],
 };
 
 // Of these, the databases that only the changes of a context read (`READ_BY_CHANGES` in its crate).
@@ -730,8 +752,7 @@ export const nativeApiReadByChanges = {
 export function nativeApiReads(contexts, except = []) {
   const reads = Object.entries(contexts).flatMap(([context, all]) => {
     const unread = except.includes(`${context}:writes`) ? (nativeApiReadByChanges[context] ?? []) : [];
-    // `platform-control` is no context and has the platform's own database.
-    return [context === "platform-control" ? "control" : context, ...all.filter((name) => !unread.includes(name))];
+    return [...(nativeApiMounts[context] ?? [context]), ...all.filter((name) => !unread.includes(name))];
   });
   // Sessions, permissions and rate limits, whichever context answers.
   return new Set(["auth", "identity", "platform-operations", ...reads]);
@@ -818,6 +839,23 @@ const nativeApiContextSettings = {
     "PLATFORM_INTERNAL_AUTH_SECRET",
   ],
   catalog: ["CATALOG_PROVIDER_SEND_WINDOW_ENABLED"],
+  // What may run. The host tells one that it is not given as one that nobody set.
+  "catalog-promotions": [
+    "CATALOG_INTEGRATION_ACTIVATION_MODE",
+    "CATALOG_INTEGRATION_CONTROL_PLANE_MODE",
+    "CATALOG_INTEGRATION_IMPORTS_DISABLED",
+    "CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED",
+    "CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE",
+    "CATALOG_INTEGRATION_MAGIC_PRODUCTION_SIGNOFF_REFERENCE",
+    "CATALOG_INTEGRATION_ONE_PIECE_PRODUCTION_SIGNOFF_REFERENCE",
+    "CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE",
+    "CATALOG_INTEGRATION_PROMOTION_DISABLED",
+    "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED",
+    "CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP",
+    "CATALOG_INTEGRATION_PROVIDER_OPTION_QUERIES",
+    "CATALOG_INTEGRATION_REAPPLY_DISABLED",
+    "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
+  ],
   // What an order would cost is worked out by Ordering's code, and Marketplace counts by address the offers a
   // confirmed Sell List accepts.
   checkout: [
@@ -843,6 +881,8 @@ const nativeApiContextSettings = {
   // Only its mount `notification-webhooks`, which nothing names yet, reads it.
   notifications: ["SES_EVENT_TOPIC_ARN"],
   marketplace: ["CHASE_SETS_OFFER_LIFECYCLE_OPEN", ...listingPhotoSettings],
+  // Which site a grant is asked from.
+  "operator-session": ["CHASE_SETS_TRUST_FORWARDED_HEADERS"],
   ordering: ["CHASE_SETS_CHECKOUT_CLOSED", "TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
   payments: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };

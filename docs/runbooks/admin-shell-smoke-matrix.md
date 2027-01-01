@@ -148,6 +148,8 @@ After the probes, `pnpm run smoke:platform` makes these reads with the same admi
 | SMOKE-READ-AUTH-PASSKEYS | `/api/auth/passkeys` | 200 |
 | SMOKE-READ-INVENTORY-RECOVERED-ITEMS | `/api/inventory/recovered-items?limit=1` | 200 |
 | SMOKE-READ-PLATFORM-CONTROL-ATTENTION | `/api/platform/operations-attention` | 200 |
+| SMOKE-READ-POLICY-CONSOLE-POLICIES | `/api/platform/policy-console` | 200 |
+| SMOKE-READ-CATALOG-PROMOTIONS-CONTROLS | `/api/catalog/source-observations/integration-control-plane/rollout-evidence` | 200 |
 
 ## Topology Modes
 
