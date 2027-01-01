@@ -44,6 +44,24 @@ export type PublicPolicyPublicationStatus = (typeof publicPolicyPublicationStatu
 export type PublicPolicyVersion = `v${number}`;
 
 /**
+ * The canonical Public Policy Artifact instant validator. Consumers use this
+ * same predicate for readiness, visible posture, and machine metadata so an
+ * invalid timestamp cannot appear published at one seam and pending at
+ * another.
+ */
+export function isPublicPolicyEffectiveAt(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) {
+    return false;
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.valueOf())) {
+    return false;
+  }
+  const normalized = value.includes(".") ? value : value.replace(/Z$/, ".000Z");
+  return parsed.toISOString() === normalized;
+}
+
+/**
  * Generated per-document publication record. Distributes over the policy
  * keys so each member carries its literal key and canonical href — a
  * discriminated union, never a stringly-typed record. `contentFingerprint`

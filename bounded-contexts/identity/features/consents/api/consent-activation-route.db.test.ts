@@ -256,8 +256,8 @@ describeDb("consent-activation-route: actual Identity mount and PostgreSQL", () 
     expect(runbook).toContain(`${basePath}/activate`);
     expect(runbook).toContain(`${basePath}/deactivate`);
   });
-  it("production default refuses pending publication; each publication gate is distinguishable", async () => {
-    await refused(await post(app({ production: true })), "publication_not_activatable");
+  it("production default refuses early activation; each publication gate is distinguishable", async () => {
+    await refused(await post(app({ production: true })), "publication_not_yet_effective");
     await refused(await post(app(), { ...input(), version: "v1000" }), "publication_version_mismatch");
     await refused(
       await post(app(), { ...input(), contentFingerprint: `sha256:${"b".repeat(64)}` }),
