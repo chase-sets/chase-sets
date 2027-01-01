@@ -163,7 +163,7 @@ export async function paidOf({ inc, turned, gone, placed, batch, scopeOf }: Tool
   await inc.query(`UPDATE ${UNITS} SET state='queued',sync_run_id=NULL,claimed_until=NULL`);
   await turned("$-tried-again");
 
-  // A run that goes on with what another worker left asks for no set that it asked for already.
+  // A run that another worker left open stands for its start: no other one is stored, and no set is asked for again.
   await anew();
   await used(1_000);
   await batch("went", [scope("scope_op", 2)], may(5));
@@ -174,7 +174,7 @@ export async function paidOf({ inc, turned, gone, placed, batch, scopeOf }: Tool
       progress='{"phase":"processing","completed":0,"total":1,"currentName":null,"status":null}' WHERE job_kind='catalog-sync-scope'`);
   await inc.query(`DELETE FROM ${STATE}`);
   await inc.query(`UPDATE ${UNITS} SET sync_run_id=NULL,claim_owner_id='dead',claimed_until=now()-interval '1 second'`);
-  await turned("$-asked-before");
+  await turned("$-left-open");
 
   // A provider that was not asked did not fail: the batch goes on until one does.
   await anew();
