@@ -1,5 +1,5 @@
-//! `chase-sets-platform-api seed`: makes sure of the policies that three contexts begin with and of the platform's own
-//! administrator, as the TypeScript bootstrap does. Nothing runs it yet.
+//! `chase-sets-platform-api seed`: makes sure of the policies that three contexts begin with, of what a worker has to
+//! find when it starts and of the platform's own administrator, as the TypeScript bootstrap does. Nothing runs it yet.
 //!
 //! Whoever runs it holds the bootstrap's lock. The log can be public, so a line never holds what a setting says.
 
@@ -9,9 +9,10 @@ use chase_sets_auth_api::platform_admin::set_password;
 use chase_sets_commercial_terms_api::first_policies as terms;
 use chase_sets_event_store::{Limits, Pool};
 use chase_sets_identity_api::platform_admin::{self, Named};
+use chase_sets_marketplace_api::consumer;
 use chase_sets_projection_runner::js;
 use chase_sets_public_presence_api::first_policies as waves;
-use chase_sets_settlement_api::first_policies as payouts;
+use chase_sets_settlement_api::{first_policies as payouts, label_postage};
 use std::time::Duration;
 
 /// The argument that asks for this in place of the host.
@@ -22,6 +23,7 @@ const EMAIL: &str = "PLATFORM_ADMIN_EMAIL";
 const PASSWORD: &str = "PLATFORM_ADMIN_PASSWORD";
 const NAME: &str = "PLATFORM_ADMIN_DISPLAY_NAME";
 const ACCOUNT: &str = "PLATFORM_ADMIN_ACCOUNT_NAME";
+const PROFILE: &str = "CHASE_SETS_RUNTIME_PROFILE";
 
 const LIMITS: Limits = Limits {
     connections: 1,
@@ -109,6 +111,15 @@ async fn ensure(
     }
     if is_failed {
         return Err("not every first policy is there".into());
+    }
+
+    // With this profile no worker looks for them.
+    if setting(PROFILE).as_deref().map(js::trim) != Some("landing") {
+        let known = consumer::make_sure(&marketplace).await;
+        known.map_err(|Failed(why)| format!("who Marketplace is as a consumer: {why}"))?;
+        let counts = label_postage::make_sure(&settlement).await;
+        counts.map_err(|Failed(why)| format!("when label postage counts from: {why}"))?;
+        say("a worker that starts finds its two rows");
     }
 
     let Some(admin) = admin else {

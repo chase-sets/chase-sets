@@ -9,6 +9,7 @@ import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgr
 import { bootstrapPlatformAdminIdentity, type IdentityServices } from "@chase-sets/identity/server";
 import { apiContextRegistry } from "../src/context-registry";
 import { parityConfig } from "./native-parity/config";
+import { recordWorkerStartRows } from "../src/worker-start-rows";
 import { createDatabases, sides, type Databases, type Side } from "./native-parity/databases";
 import { composeTypeScriptApi } from "./native-parity/hosts";
 
@@ -48,7 +49,11 @@ const grants = {
   ...Object.fromEntries(
     policyContexts.map((context) => [
       context,
-      [...appending, "SELECT ON platform_policy_documents, platform_policy_document_history"],
+      [
+        ...appending,
+        "SELECT ON platform_policy_documents, platform_policy_document_history",
+        ...(context === "settlement" ? ["SELECT, INSERT ON settlement_marketplace_label_postage_activation"] : []),
+      ],
     ]),
   ),
 };
@@ -291,6 +296,66 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     const all = await Promise.all([command({}), typescriptPolicies("native"), command({})]);
     expect([all[0].isFine, all[2].isFine]).toEqual([true, true]);
     expect(await policiesOf("native")).toEqual(await policiesOf("typescript"));
+  });
+
+  /** What a worker has to find when it starts. */
+  const startRows = async (side: Side) => {
+    const rows = [
+      databases.on(side, "marketplace").query("SELECT * FROM event_configuration_store_identity"),
+      databases.on(side, "settlement").query("SELECT * FROM settlement_marketplace_label_postage_activation"),
+    ];
+    return (await Promise.all(rows)).map(({ rows: found }) => found);
+  };
+  /** The same without what each side makes for itself: a random incarnation and the moment. */
+  const kindsOf = (rows: Awaited<ReturnType<typeof startRows>>) =>
+    rows.map((found) =>
+      found.map((row) =>
+        Object.fromEntries(
+          Object.entries(row).map(([name, value]) => [
+            name,
+            ["incarnation", "activated_at"].includes(name) ? Boolean(value) : value,
+          ]),
+        ),
+      ),
+    );
+  const typescriptRows = (side: Side) =>
+    recordWorkerStartRows(
+      { marketplace: databases.on(side, "marketplace"), settlement: databases.on(side, "settlement") } as never,
+      "public",
+    );
+
+  it("writes the two rows a worker needs once, and leaves those of the other alone", async () => {
+    for (const side of sides) {
+      await databases.on(side, "marketplace").query("DELETE FROM event_configuration_store_identity");
+      await databases.on(side, "settlement").query("DELETE FROM settlement_marketplace_label_postage_activation");
+    }
+    expect(await command({ CHASE_SETS_RUNTIME_PROFILE: "landing" })).toMatchObject({ isFine: true });
+    expect(await startRows("native")).toEqual([[], []]);
+
+    const begun = Date.now();
+    await typescriptRows("typescript");
+    expect(await command({})).toMatchObject({ isFine: true });
+    const made = await startRows("native");
+    expect(kindsOf(made)).toEqual(kindsOf(await startRows("typescript")));
+    expect(made.map((rows) => rows.length)).toEqual([1, 1]);
+    const [{ activated_at: counts }] = made[1] as [{ activated_at: Date }];
+    expect(Math.abs(counts.getTime() - begun)).toBeLessThan(120_000);
+
+    await typescriptRows("native");
+    expect(await command({ CHASE_SETS_RUNTIME_PROFILE: "public" })).toMatchObject({ isFine: true });
+    expect(await startRows("native")).toEqual(made);
+  });
+
+  it("fails where label postage counts from another policy's moment, as TypeScript does", async () => {
+    const settlement = databases.on("native", "settlement");
+    await settlement.query("UPDATE settlement_marketplace_label_postage_activation SET policy_version = 'another'");
+    const before = await startRows("native");
+    await expect(typescriptRows("native")).rejects.toThrow("policy version is invalid");
+    const refused = await command({});
+    expect(refused.isFine).toBe(false);
+    expect(refused.output).toContain("when label postage counts from:");
+    expect(await startRows("native")).toEqual(before);
+    await settlement.query("DELETE FROM settlement_marketplace_label_postage_activation");
   });
 
   it("is made once, with the same events and a password both can check", async () => {

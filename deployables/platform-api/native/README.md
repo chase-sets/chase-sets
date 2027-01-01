@@ -472,10 +472,13 @@ ends, with 1 when a step fails. Nothing runs it yet.
    or was only drafted, stays out. It does not ask `PLATFORM_DATA_PROFILES`, by which the TypeScript bootstrap leaves the policies out of
    some environments. Commercial Terms' three schedules of an earlier release stay as they are: the TypeScript
    bootstrap takes them out of force.
-2. It makes the account, the user and the membership that `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_DISPLAY_NAME` and
+2. It writes the two rows a worker has to find when it starts, where they are missing: who Marketplace is as a consumer of
+   sessions and connections, and the moment label postage counts from. With `CHASE_SETS_RUNTIME_PROFILE` at `landing`, where
+   no worker needs them, it writes neither.
+3. It makes the account, the user and the membership that `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_DISPLAY_NAME` and
    `PLATFORM_ADMIN_ACCOUNT_NAME` describe, where they are missing. Without an address and a password there is nothing to
    make; one without the other is a problem.
-3. It stores `PLATFORM_ADMIN_PASSWORD` for them, with each run.
+4. It stores `PLATFORM_ADMIN_PASSWORD` for them, with each run.
 
 It needs the `DATABASE_URL_` of Identity, Auth, Marketplace, Commercial Terms, Settlement and Public Presence, and changes
 nothing when one is missing. A run that is cut off is finished by the next one. Its lines never tell what a setting says.

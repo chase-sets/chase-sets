@@ -17,6 +17,7 @@ mod changes;
 pub mod collation;
 mod commands;
 mod consent;
+pub mod consumer;
 mod documents;
 mod drafts;
 mod evidence;
