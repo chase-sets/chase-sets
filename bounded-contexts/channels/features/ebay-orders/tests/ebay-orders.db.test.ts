@@ -17,6 +17,7 @@ import {
 import { createSaleEarnings } from "../../sale-earnings/api/runtime";
 import { buildTrackingWriteBackProjectionHandlers } from "../../outbound-sync/read-model/tracking-writeback-projection";
 import { createEbayOrderRuntime } from "../api/runtime";
+import { openEbayListingChangesSql } from "../../ebay-publication/read-model/outside-changes";
 import { ebayOrderSaleKey } from "../domain/orders";
 import { endEbayListingSales, readEbaySalesStatus, startEbayListingSales } from "../read-model/store";
 import { ebayOrder } from "./ebay-order-fixtures";
@@ -608,6 +609,13 @@ describe("eBay sales", () => {
         [owner],
       );
     }
+    /** As if the seller's orders are read up to now, and today's re-read of the last month is over. */
+    const readUpToNow = (shop: Awaited<ReturnType<typeof seller>>) =>
+      shop.db.query(
+        `UPDATE channels_ebay_order_reads SET read_through=now()-interval '10 minutes',recheck_started_at=now()-interval '1 hour'
+         WHERE connection_id=$1`,
+        [shop.target.connectionId],
+      );
     const card = (orderId: string, minutes: number, changes: Parameters<typeof ebayOrder>[1] = {}) =>
       sold(orderId, minutes, { ...changes, line: { legacyItemId: "456", sku: undefined, ...changes.line } });
     const answer = (orderId: string, outcome: string) => ({ orderId, lineItemId: `${orderId}-line`, outcome });
@@ -700,16 +708,96 @@ describe("eBay sales", () => {
       expect(shop.recorder).toHaveBeenCalledOnce();
     });
 
+    it("counts an order once that one re-read finds by both its dates", async () => {
+      const shop = await seller([card("card", 2.5 * 24 * 60)]);
+      await addCard(shop, daysAgo(4), 2);
+      await readUpToNow(shop);
+      await shop.service.readDueOrders();
+      // Two copies are here and one was sold, so the seller is asked.
+      expect(shop.recorder).not.toHaveBeenCalled();
+      expect(await shop.attention()).toEqual([["card", "ebay-order-in-check-interval"]]);
+    });
+
+    it.each([
+      ["long before", 5.5, ["card"]],
+      ["shortly before", 4.5, ["card", "earlier"]],
+    ])("does not count a sale from %s the card was added as one of its copies", async (_, earlier, asked) => {
+      const changed = { lastModifiedDate: daysAgo(2.5).toISOString() };
+      const shop = await seller([card("earlier", earlier * 24 * 60, changed), card("card", 2.5 * 24 * 60)]);
+      await addCard(shop, daysAgo(4), 2);
+      await readUpToNow(shop);
+      await shop.service.readDueOrders();
+      expect(shop.recorder).not.toHaveBeenCalled();
+      expect((await shop.attention()).map(([orderId]) => orderId).sort()).toEqual(asked);
+    });
+
+    it("decides about a later sale by the stock there is then", async () => {
+      const orders = [card("first", 50)];
+      const shop = await seller(orders);
+      await addCard(shop, minutesAgo(60));
+      const stock = (quantity: number) =>
+        shop.db.query("UPDATE channels_inventory_item_facts SET total_quantity=$1 WHERE item_id='item-b'", [quantity]);
+      const sell = async (order: Order, left: number) => {
+        orders.push(order);
+        await stock(left);
+        await shop.later();
+        await shop.service.readDueOrders();
+      };
+      await shop.service.readDueOrders();
+      expect(shop.recorder).toHaveBeenCalledTimes(1);
+      // None left, then more than the two open sales take. The seller answers both, and one copy is left for the last.
+      await sell(card("second", 40), 0);
+      await sell(card("third", 30), 3);
+      expect(shop.recorder).toHaveBeenCalledTimes(1);
+      await shop.service.answerOrder(shop.target, answer("second", "handled"));
+      await shop.service.answerOrder(shop.target, answer("third", "handled"));
+      await sell(card("fourth", 20), 1);
+      expect(shop.recorder).toHaveBeenCalledTimes(2);
+      expect(await shop.lines()).toMatchObject([
+        { order_id: "first", state: "recorded" },
+        { order_id: "second", state: "in-check" },
+        { order_id: "third", state: "in-check" },
+        { order_id: "fourth", state: "recorded" },
+      ]);
+    });
+
+    it("drops an open sale once the seller manages the listing with a count that includes it", async () => {
+      const shop = await seller([card("card", 10)]);
+      await addCard(shop, minutesAgo(20), 0);
+      await shop.service.readDueOrders();
+      expect(await shop.attention()).toHaveLength(1);
+      const from = minutesAgo(5);
+      const link = { externalListingId: "456", variation, listingId: "listing-b", inventoryItemId: "item-b" };
+      await startEbayListingSales(
+        shop.db,
+        { ...shop.target, ...link, countedFrom: from, salesFrom: from, soldBefore: 1 },
+        new Date().toISOString(),
+      );
+      expect(await shop.lines()).toEqual([]);
+      expect(await shop.attention()).toEqual([]);
+      // The order still has no SKU when it is read again.
+      await shop.later();
+      await shop.service.readDueOrders();
+      expect(await shop.lines()).toEqual([]);
+      expect(shop.recorder).not.toHaveBeenCalled();
+    });
+
+    it("never says that its eBay listing ended", async () => {
+      const shop = await seller([card("card", 10)]);
+      await addCard(shop, minutesAgo(20));
+      await shop.db.query(
+        "UPDATE channels_listing_publication_facts SET listing_status='active' WHERE listing_id='listing-b'",
+      );
+      await shop.service.readDueOrders();
+      expect(shop.recorder).toHaveBeenCalledOnce();
+      expect((await shop.db.query(openEbayListingChangesSql("$1"), [owner])).rows).toEqual([]);
+    });
+
     it("finds an order from before this was known at once, and only once more", async () => {
-      const transport = ebay([card("card", 3 * 24 * 60)]);
+      const transport = ebay([card("card", 2.5 * 24 * 60)]);
       const shop = await seller([], transport);
       await addCard(shop, daysAgo(4));
-      // The seller's orders are read up to now, and today's re-read of the last month is over.
-      await shop.db.query(
-        `UPDATE channels_ebay_order_reads SET read_through=now()-interval '10 minutes',recheck_started_at=now()-interval '1 hour'
-         WHERE connection_id=$1`,
-        [shop.target.connectionId],
-      );
+      await readUpToNow(shop);
       await shop.service.readDueOrders();
       expect(shop.recorder).toHaveBeenCalledOnce();
       expect(await shop.service.readDueOrders()).toBe(0);

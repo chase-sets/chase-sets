@@ -739,13 +739,14 @@ and the page offers **Finish adding** for the rest. Sending the same confirmatio
 nothing twice. Finding listings again drops the ones that were not added yet.
 
 When such a listing sells on eBay before Chase Sets manages it, its order is the sale of that card. It
-does not need a custom label. The sale is recorded and the order can be packed here if it takes all the
-stock the card has. If there is less or more, or the card sold less than a day before it was added, the
-seller is asked first, on the eBay orders to check. This works for 90 days after the card was added, and
-only for a seller with at least one listing that Chase Sets manages or managed until 30 days ago, because
-orders are not read for others. The card's row in `channels_ebay_sale_links` has the variation `added`
-and is stored as ended: the eBay listing itself is never changed. The first order read after this was
-released reads the last 30 days once more, which `added_cards_read_at` in `channels_ebay_order_reads` marks.
+does not need a custom label. The sale is recorded and the order can be packed here if the card's open
+sales take all the stock it has when the order is read. If there is less or more, or the card sold less
+than a day before it was added, the seller is asked first, on the eBay orders to check. This works for 90
+days after the seller confirmed the listing, and only once Chase Sets has managed a listing of that
+connection, because orders are not read before that. The card's row in `channels_ebay_sale_links` has the
+variation `added` and ended in 1970, which means that it never was managed: the eBay listing itself is
+never changed, and nobody is told that it ended. The first order read after this was released reads the
+last 30 days once more, which `added_cards_read_at` in `channels_ebay_order_reads` marks.
 
 #### The trial on one graded card
 

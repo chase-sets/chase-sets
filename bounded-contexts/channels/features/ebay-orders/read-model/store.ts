@@ -17,7 +17,7 @@ import {
   type StoredEbayOrderLine,
 } from "../domain/orders";
 import type { EbayReadOrder } from "../domain/totals";
-import { addedCardsCountFromSql, nameSoldCards } from "./added-cards";
+import { addedCardsCountFromSql, addedCardVariation, findCountedCards, nameSoldCards } from "./added-cards";
 import { ebayOrderCheckReasonSql, type EbayOrderCheckReason } from "./check-reason";
 
 type Connection = Readonly<{ accountId: string; connectionId: string }>;
@@ -79,7 +79,7 @@ export async function startEbayListingSales(
   // The seller just confirmed a count that already includes older sales nobody recorded.
   const settled = await db.query<{ order_id: string }>(
     `DELETE FROM channels_ebay_order_lines WHERE connection_id=$1 AND external_listing_id=$2
-     AND (variation=$3 OR variation IS NULL) AND sold_at<$4 AND state NOT IN ('recording','recorded') RETURNING order_id`,
+     AND (variation IN ($3,'added') OR variation IS NULL) AND sold_at<$4 AND state NOT IN ('recording','recorded') RETURNING order_id`,
     [...identity, link.countedFrom],
   );
   await reconcileOrders(
@@ -240,11 +240,10 @@ const lineKey = (line: Readonly<{ orderId: string; lineItemId: string }>) =>
  */
 export async function saveEbayOrders(db: PgQueryable, job: EbayOrderReadJob, orders: readonly EbayReadOrder[]) {
   await holdEbayOrderRead(db, job);
-  const observed = await nameSoldCards(
-    db,
-    job,
-    orders.flatMap((order) => order.lines),
-  );
+  // The daily re-read can find one order by both its dates. The later answer counts, and each line counts once.
+  const found = new Map(orders.flatMap((order) => order.lines).map((line) => [lineKey(line), line]));
+  const observed = await nameSoldCards(db, job, [...found.values()]);
+  const counted = await findCountedCards(db, job, observed);
   const links = (
     await db.query<{ listing_id: string; variation: string; counted_from: Date; sales_from: Date }>(
       `SELECT external_listing_id AS listing_id,variation,counted_from,sales_from FROM channels_ebay_sale_links
@@ -256,11 +255,18 @@ export async function saveEbayOrders(db: PgQueryable, job: EbayOrderReadJob, ord
       listingId: row.listing_id,
       variation: row.variation,
       countedFrom: row.counted_from.toISOString(),
-      salesFrom: row.sales_from.toISOString(),
+      salesFrom: (
+        (row.variation === addedCardVariation && counted.get(row.listing_id)) ||
+        row.sales_from
+      ).toISOString(),
     }),
   );
   const managed = new Map<string, EbaySaleLink[]>();
-  for (const link of links) managed.set(link.listingId, [...(managed.get(link.listingId) ?? []), link]);
+  for (const link of links) {
+    const others = managed.get(link.listingId) ?? [];
+    // Once the listing is managed, a line without a SKU goes by what the seller confirmed then.
+    managed.set(link.listingId, link.variation === addedCardVariation ? [...others, link] : [link, ...others]);
+  }
   const lines = new Map(observed.filter((line) => managed.has(line.listingId)).map((line) => [lineKey(line), line]));
   if (!lines.size) return;
   const stored = new Map(
@@ -491,7 +497,7 @@ export async function readEbaySalesStatus(db: PgQueryable, target: Connection): 
        (SELECT count(*)::int FROM channels_ebay_sale_links link
          WHERE link.connection_id=$1 AND link.ended_at IS NULL) AS listings,
        reads.read_through,CASE WHEN EXISTS (SELECT 1 FROM channels_ebay_sale_links link WHERE link.connection_id=$1
-         AND ${readLinkSql}) THEN reads.problem END AS problem,(SELECT count(*)::int FROM open WHERE reason IS NOT NULL) AS to_check,
+         AND ${readLinkSql}) OR ${addedCardsCountFromSql("$1")} IS NOT NULL THEN reads.problem END AS problem,(SELECT count(*)::int FROM open WHERE reason IS NOT NULL) AS to_check,
        (SELECT jsonb_agg(jsonb_build_object('orderId',order_id,'lineItemId',line_item_id,'title',item_title,
          'inventoryItemId',inventory_item_id,'quantity',quantity,'soldAt',sold_at,'reason',reason,'detail',detail)
          ORDER BY sold_at DESC,order_id,line_item_id) FROM shown) AS orders
