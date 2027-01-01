@@ -1,8 +1,12 @@
 //! The TypeScript this module follows. When one of these parts changes, carry the change over, or see that nothing
 //! here depends on it, and then take the hash the failure names.
 
-use super::{AUDIT, AUTH, CONTEXT, basis, claims, grants, ingest, pairings, policy, skus};
-use crate::incumbent_tests::{hash, part};
+use super::{AUDIT, AUTH, CONTEXT, basis, claims, grants, history, ingest, pairings, policy, skus};
+use crate::{
+    history::upload,
+    incumbent_tests::{hash, part},
+    sale_changes,
+};
 use chase_sets_api_mounts::Access;
 
 const API_ROUTES: &str = include_str!("../../../../../connector-feed/api/routes.ts");
@@ -34,6 +38,14 @@ const SERVED: &str = include_str!("../../../../../connector-feed/domain/served-p
 const SERVING: &str = include_str!("../../../../../connector-feed/domain/policy.ts");
 const SKUS: &str = include_str!("../../../../../connector-feed/domain/sku-reads.ts");
 const ASKED: &str = include_str!("../../../../../connector-feed/read-model/sku-read-claims.ts");
+const HISTORY: &str = include_str!("../../../../../tcgplayer-orders/domain/history.ts");
+const HISTORIES: &str = include_str!("../../../../../tcgplayer-orders/read-model/history.ts");
+const ABSORPTIONS: &str = include_str!("../../../../../tcgplayer-orders/read-model/absorption.ts");
+const ABSORPTION: &str = include_str!("../../../../../tcgplayer-orders/domain/absorption.ts");
+const HANDOVER: &str = include_str!("../../../../../tcgplayer-orders/read-model/handover.ts");
+const PACKED: &str =
+    include_str!("../../../../../order-fulfillment-observations/domain/contracts.ts");
+const ORDERS: &str = include_str!("../../../../../tcgplayer-orders/domain/contracts.ts");
 const CANARIES: &str = include_str!("../../../../../outbound-sync/domain/ready-to-ship-canary.ts");
 const CANONICAL: &str = include_str!("../../../../../outbound-sync/domain/validation.ts");
 const INDEX: &str = include_str!("../../../../../../index.ts");
@@ -454,6 +466,148 @@ fn the_typescript_is_the_one_this_follows() {
             0x0144_f1c4_fc11_fbff,
         ),
         (SKUS, "const ID = ", "", 0x5e1e_9600_8068_39f3),
+        (HISTORY, "const states = [", "\n", 0x6422_57cb_c1d1_182c),
+        (
+            HISTORY,
+            "export type HistoricalOrder = ",
+            "\n}>;\n",
+            0xb4a3_f753_3ffc_deb0,
+        ),
+        (
+            HISTORY,
+            "export function historyReadAnswered(",
+            whole,
+            0x0919_d719_395e_4699,
+        ),
+        (
+            HISTORY,
+            "export function historyReference(",
+            whole,
+            0xf431_84e8_14b0_ea92,
+        ),
+        (
+            HISTORY,
+            "export function assertHistoricalOrder(",
+            whole,
+            0x9fa0_1957_955d_a4a2,
+        ),
+        (
+            HISTORY,
+            "export function assertHistoryResult(",
+            whole,
+            0xdfc3_88d4_a217_0952,
+        ),
+        (HISTORY, "function words(", whole, 0x9688_947e_0792_baf7),
+        (
+            HISTORIES,
+            "const followedAgainMs = ",
+            "/** The roster row",
+            0xe363_05aa_153d_78ef,
+        ),
+        (HISTORIES, "function idle(", whole, 0x9b8e_42f8_e09e_9489),
+        (
+            HISTORIES,
+            "function nextOffset(",
+            whole,
+            0xe202_7a3d_0176_e789,
+        ),
+        (
+            HISTORIES,
+            "export async function recordHistory(",
+            whole,
+            0xf390_9c04_6170_43c0,
+        ),
+        (
+            HISTORIES,
+            "export async function settleHistory(",
+            whole,
+            0x6643_fcd1_e5c2_3618,
+        ),
+        (
+            SELLERS,
+            "export async function lockTcgplayerSellerAccount(",
+            whole,
+            0xca04_fa97_dcd1_84f4,
+        ),
+        (
+            SELLERS,
+            "export async function bindTcgplayerSeller(",
+            whole,
+            0x3fed_874b_0fca_a51d,
+        ),
+        (
+            ABSORPTIONS,
+            "export async function lockSaleAbsorption(",
+            whole,
+            0x889d_dacf_f8cb_ccd8,
+        ),
+        (
+            ABSORPTIONS,
+            "export async function readSaleAbsorption(",
+            whole,
+            0x7d9a_a28f_97d0_7fb5,
+        ),
+        (
+            ABSORPTIONS,
+            "export async function absorbHistoricalOrder(",
+            whole,
+            0x02eb_ebb3_0db6_26bf,
+        ),
+        (
+            ABSORPTION,
+            "export function classifySaleAbsorption(",
+            whole,
+            0x9c6d_6918_efed_67b8,
+        ),
+        (
+            ABSORPTION,
+            "export function mergeRepeatedSaleLines(",
+            whole,
+            0x8092_1c59_2f9c_3bad,
+        ),
+        (
+            ABSORPTION,
+            "export function composeAbsorbedOrder(",
+            whole,
+            0x46ef_de77_ac2c_e9f4,
+        ),
+        (
+            ABSORPTION,
+            "export function absorbedSaleFacts(",
+            whole,
+            0x4f95_53a8_aca1_3e51,
+        ),
+        (
+            ABSORPTION,
+            "export function absorbedLineFacts(",
+            whole,
+            0x10c6_e7b9_b594_56ea,
+        ),
+        (HANDOVER, "const statusValues", "", 0x6ae2_d348_2270_a0ee),
+        (
+            PACKED,
+            "export function assertShipTo(",
+            whole,
+            0x7a26_6023_ee2a_cad1,
+        ),
+        (
+            PACKED,
+            "export async function composeChannelOrderFulfillmentInbound(",
+            whole,
+            0x7dba_0dd5_a7e0_812c,
+        ),
+        (
+            ORDERS,
+            "export function tcgplayerOrderLineIdentity(",
+            whole,
+            0xd79b_4d75_1cc6_ff55,
+        ),
+        (
+            ORDERS,
+            "export const historyAbsorptionPullId",
+            "\n",
+            0x3f0d_ce7f_4069_9ca8,
+        ),
     ];
     for (source, from, to, pin) in pins {
         let found = hash(&part(source, from, to));
@@ -497,6 +651,23 @@ fn a_statement_is_the_typescript_ones() {
         (skus::ACTIVE, CLAIMS),
         (skus::TAKE, ASKED),
         (skus::REST, WINDOWS),
+        (sale_changes::LOCK, ABSORPTIONS),
+        (upload::SELLER, SELLERS),
+        (upload::CLOSED, SELLERS),
+        (history::SELLER, SELLERS),
+        (history::LIST_NEW, HISTORIES),
+        (history::LIST, HISTORIES),
+        (history::RECORD, HISTORIES),
+        (history::ASKED_BEFORE, HISTORIES),
+        (history::ANSWERED, HISTORIES),
+        (history::FAILED, HISTORIES),
+        (history::COUNTS, HISTORIES),
+        (history::SETTLE, HISTORIES),
+        (history::ABSORBS, ABSORPTIONS),
+        (history::LAST, ABSORPTIONS),
+        (history::COUNT, ABSORPTIONS),
+        (history::KEEP, ABSORPTIONS),
+        (history::SOLD, HANDOVER),
     ];
     for (statement, source) in statements {
         let bare = |text: &str| text.replace('\r', "").replace("::timestamptz", "");
@@ -504,6 +675,20 @@ fn a_statement_is_the_typescript_ones() {
         let is_there = ['`', '"'].map(|quote| source.contains(&format!("{quote}{told}{quote}")));
         assert!(is_there.contains(&true), "{told}");
     }
+    let histories = HISTORIES.replace('\r', "");
+    let followed = part(HISTORIES, "const followed = `", "`;");
+    let (_, followed) = followed.split_once('`').unwrap();
+    for statement in [history::FOLLOW, history::FORGET] {
+        let told = statement.replace(followed, "${followed}");
+        assert!(histories.contains(&format!("`{told}`")), "{told}");
+    }
+    // No client here reads a UUID, or a column that is not asked for.
+    let (columns, rest) = history::SCAN.split_once(" FROM ").unwrap();
+    assert!(columns.starts_with("SELECT scan_id::text,"));
+    assert!(
+        histories.contains(&format!("`SELECT * FROM {rest}`")),
+        "{rest}"
+    );
     let inbox = INBOX.replace('\r', "");
     for statement in [ingest::KEPT, ingest::KEEP] {
         let told = statement
@@ -586,6 +771,8 @@ fn a_bound_is_the_typescript_ones() {
             "stagedLeftoverMaxUploads",
             basis::UPLOADS.to_string(),
         ),
+        (HISTORY, "historyPageSize", history::PAGE.to_string()),
+        (HISTORIES, "rescanMs", history::PASS_MS.to_string()),
         (SKUS, "skuReadsPerClaim", skus::MOST.to_string()),
         (SKUS, "skuReadCooldownMs", skus::COOLDOWN_MS.to_string()),
         (

@@ -1,15 +1,16 @@
 //! What an extension brings in: orders and exports of TCGplayer, as it has read them. `POST /connections/{id}/ingest`
 //! of `transport-routes.ts`. Each is kept once and as it came, and a worker reads it afterwards. What a SKU
-//! is answers a question of ours ([`skus`]). The history of orders and prices of the market do so too, and go to the
-//! TypeScript API.
+//! is answers a question of ours ([`skus`]), and so does what was read of the seller's orders ([`history`]). Prices of
+//! the market do so too, and go to the TypeScript API.
 
 use super::{
     ACCEPTED, Connector, Identity, Refusal, claims, finish, grants,
+    history::{self, Read},
     policy::bearer,
     skus::{self, Answers},
 };
 use crate::{configuration::Which, manual::snapshot::LOCK};
-use chase_sets_api_mounts::{Answer, Call, LARGEST_BODY};
+use chase_sets_api_mounts::{Answer, Call, Failed, LARGEST_BODY};
 use chase_sets_channels_live_export_snapshot_runner::snapshot::{Limits, Snapshot};
 use chase_sets_event_store::{Param, Session, Type, now, room::changes_only_databases};
 use chase_sets_projection_runner::js;
@@ -21,11 +22,11 @@ const INGEST: &str = "ingest";
 const EXPORT: &str = "export";
 const ORDER: &str = "order";
 /// How an order is sent, as it is seen at the channel.
-const SHIPPING: &str = "channel-order-fulfillment-observation/v1";
+pub const SHIPPING: &str = "channel-order-fulfillment-observation/v1";
 /// `ConnectorInboundKind`
 const KINDS: [&str; 3] = [ORDER, EXPORT, SHIPPING];
 /// What answers a question of ours, for the TypeScript API.
-const ELSEWHERE: [&str; 2] = ["order-history/v1", "seller-market-evidence/v1"];
+const ELSEWHERE: &str = "seller-market-evidence/v1";
 /// `canarySalePullId`: no canary can be asked for any more, so nothing is taken of one.
 const CANARY_PULL: &str = "ready-to-ship-canary:";
 const CANARY_LENGTH: usize = 47;
@@ -68,6 +69,7 @@ enum Sent {
     Refused,
     Brought(Brought),
     Answered(Answers),
+    Read(Read),
 }
 
 impl Sent {
@@ -78,7 +80,11 @@ impl Sent {
         };
         let kind = value.get("inboundKind").and_then(Value::as_str);
         match kind {
-            Some(kind) if ELSEWHERE.contains(&kind) => Self::Left,
+            Some(ELSEWHERE) => Self::Left,
+            Some(history::KIND) if history::is_far(&value) => Self::Left,
+            Some(history::KIND) => {
+                Read::of(&value, limits.records).map_or(Self::Refused, Self::Read)
+            }
             Some(skus::KIND) => Answers::of(&value).map_or(Self::Refused, Self::Answered),
             _ => Brought::of(&value, limits).map_or(Self::Refused, Self::Brought),
         }
@@ -188,38 +194,49 @@ fn has_no_nul(value: &Value) -> bool {
     }
 }
 
-/// `admitConnectorInbound`. What was brought before is not kept again, whatever it says now.
-async fn keep(db: &mut Session, connection: &str, brought: &Brought) -> Result<(), Refusal> {
-    let Brought {
+/// What is kept for a worker.
+pub struct Inbound<'a> {
+    pub kind: &'a str,
+    pub reference: &'a str,
+    pub payload: &'a str,
+}
+
+/// `admitConnectorInbound`. What was brought before is not kept again, whatever it says now. Whether it is new is told.
+pub async fn keep(
+    db: &mut Session,
+    connection: &str,
+    inbound: Inbound<'_>,
+    at: &str,
+) -> Result<bool, Failed> {
+    let Inbound {
         kind,
         reference,
         payload,
-        ..
-    } = brought;
+    } = inbound;
     // Each has a number, and who reads them goes by it. So none gets one while an earlier one may still come.
     let lock = js::stringify(&json!(["channels.connector-inbound", connection, kind]));
     db.query(LOCK, &[(&lock, Type::TEXT)]).await?;
     let id = js::stringify(&json!([connection, kind, reference]));
-    let (at, by) = (now(), "channel-connector");
+    let by = "channel-connector";
     let params: [Param<'_>; 5] = [
         (&id, Type::TEXT),
         (&by, Type::TEXT),
-        (kind, Type::TEXT),
-        (reference, Type::TEXT),
+        (&kind, Type::TEXT),
+        (&reference, Type::TEXT),
         (&at, Type::TEXT),
     ];
     if !db.query(KEPT, &params[..1]).await?.is_empty() || db.query(KEEP, &params).await?.is_empty()
     {
-        return Ok(());
+        return Ok(false);
     }
     let params: [Param<'_>; 4] = [
         (&id, Type::TEXT),
-        (kind, Type::TEXT),
+        (&kind, Type::TEXT),
         (&at, Type::TEXT),
-        (payload, Type::TEXT),
+        (&payload, Type::TEXT),
     ];
     db.query(PAYLOAD, &params).await?;
-    Ok(())
+    Ok(true)
 }
 
 impl Connector {
@@ -266,6 +283,10 @@ impl Connector {
                     .await?;
                 return Ok(true);
             }
+            Sent::Read(read) => {
+                self.read(which, (token, &grant), read, identity).await?;
+                return Ok(true);
+            }
             Sent::Brought(brought) => brought,
         };
         let mut held = self.hold(which).await?;
@@ -276,7 +297,13 @@ impl Connector {
             if brought.is_canary {
                 return Err(Refusal::NotAllowed);
             }
-            keep(&mut held.db, which.id, &brought).await
+            let inbound = Inbound {
+                kind: brought.kind,
+                reference: &brought.reference,
+                payload: &brought.payload,
+            };
+            keep(&mut held.db, which.id, inbound, &now()).await?;
+            Ok(())
         };
         let done = done.await;
         finish(held.db, done).await?;
@@ -314,7 +341,9 @@ mod tests {
         match sent(value) {
             Sent::Brought(brought) => Some(brought),
             Sent::Refused => None,
-            Sent::Left | Sent::Answered(_) => panic!("no order and no export: {value}"),
+            Sent::Left | Sent::Answered(_) | Sent::Read(_) => {
+                panic!("no order and no export: {value}")
+            }
         }
     }
 
@@ -325,9 +354,14 @@ mod tests {
         }] });
         assert!(matches!(sent(&answer), Sent::Answered(_)));
         assert_eq!(sent(&json!({ "inboundKind": skus::KIND })), Sent::Refused);
-        for kind in ELSEWHERE {
-            assert_eq!(sent(&json!({ "inboundKind": kind })), Sent::Left, "{kind}");
-        }
+        assert_eq!(sent(&json!({ "inboundKind": ELSEWHERE })), Sent::Left);
+        assert_eq!(
+            sent(&json!({ "inboundKind": history::KIND })),
+            Sent::Refused
+        );
+        let far = json!({ "order": { "soldAt": "9999-12-31T23:00:00-05:00" } });
+        let far = json!({ "inboundKind": history::KIND, "result": far });
+        assert_eq!(sent(&far), Sent::Left);
         for body in [
             &b""[..],
             b"{",

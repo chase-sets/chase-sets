@@ -124,16 +124,7 @@ impl Answers {
         }
         let rests = i32::try_from(self.rests()).map_err(|_| Refusal::Unavailable)?;
         for lease in leases {
-            let (reservation, nonce) = (format!("sku-reads:{lease}"), Text::from(&*lease));
-            let params: [Param<'_>; 6] = [
-                (&of.connection, Type::TEXT),
-                (&of.pairing, Type::TEXT),
-                (&reservation, Type::TEXT),
-                (&nonce, Type::UNKNOWN),
-                (&at, Type::TEXT),
-                (&rests, Type::INT4),
-            ];
-            db.query(REST, &params).await?;
+            rest(db, of, (&format!("sku-reads:{lease}"), &lease), rests, &at).await?;
         }
         let is_asked = |read: &Read| match (products.get(&read.sku), &read.said) {
             (Some(product), Said::Facts(facts)) => facts.product == *product,
@@ -175,6 +166,27 @@ impl Connector {
     }
 }
 
+/// `completeReadWindow`: ends the turn a read was given. One that is over, or that somebody else has by now, is not
+/// ended, which is told.
+pub async fn rest(
+    db: &mut Session,
+    of: Scope<'_>,
+    (reservation, nonce): (&str, &str),
+    rests: i32,
+    at: &str,
+) -> Result<bool, Failed> {
+    let nonce = Text::from(nonce);
+    let params: [Param<'_>; 6] = [
+        (&of.connection, Type::TEXT),
+        (&of.pairing, Type::TEXT),
+        (&reservation, Type::TEXT),
+        (&nonce, Type::UNKNOWN),
+        (&at, Type::TEXT),
+        (&rests, Type::INT4),
+    ];
+    Ok(!db.query(REST, &params).await?.is_empty())
+}
+
 /// `pairingGrantsSkuReads` and `activeTcgplayerConnection`
 async fn may_read(db: &mut Session, of: Scope<'_>) -> Result<bool, Failed> {
     let params: [Param<'_>; 2] = [(&of.connection, Type::TEXT), (&of.pairing, Type::TEXT)];
@@ -187,7 +199,8 @@ async fn may_read(db: &mut Session, of: Scope<'_>) -> Result<bool, Failed> {
     Ok(!db.query(ACTIVE, &params).await?.is_empty())
 }
 
-fn whole(value: &Value) -> Option<i64> {
+/// A number that is whole.
+pub fn whole(value: &Value) -> Option<i64> {
     value.as_f64().and_then(safe)
 }
 
@@ -199,7 +212,7 @@ fn is_sku(text: &str) -> bool {
 }
 
 /// `/^[0-9a-f]{64}$/`
-fn is_digest(text: &str) -> bool {
+pub fn is_digest(text: &str) -> bool {
     text.len() == 64
         && text
             .bytes()

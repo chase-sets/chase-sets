@@ -8,6 +8,7 @@
 mod basis;
 mod claims;
 mod grants;
+mod history;
 #[cfg(test)]
 mod incumbent_tests;
 mod ingest;

@@ -20,6 +20,9 @@ chase-sets-channels-ebay = { path = "../../../ebay-connection/api/ebay-client", 
 chase-sets-channels-live-export-snapshot-runner = { path = "../../../live-export-snapshot/api/live-export-snapshot-runner" }
 # Takes changes for a run, and ends one, as the worker's lane does. Without its default it holds the client that asks eBay no more.
 chase-sets-channels-outbound-operations-runner = { path = "../../../outbound-sync/api/outbound-operations-runner", default-features = false, features = ["runs"] }
+# How an order is read that is to be packed, and what of it is a sale.
+chase-sets-channels-observation-retry-runner = { path = "../../../order-fulfillment-observations/integrations/observation-retry-runner" }
+chase-sets-channels-tcgplayer-order-runner = { path = "../../../tcgplayer-orders/api/tcgplayer-order-runner" }
 chase-sets-channels-sync-run-runner = { path = "../../../tcgplayer-csv/read-model/sync-run-runner" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
 # Keeps what an extension read of a SKU.
