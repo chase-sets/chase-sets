@@ -59,11 +59,12 @@ export async function requestPhotos(
   context: EventStoreContext,
 ): Promise<boolean> {
   const { rows } = await db.query<{ known: number }>(
-    `WITH card AS (SELECT listing_id FROM channels_ebay_listing_stock
-       WHERE connection_id=$1 AND account_id=$2 AND status='added' AND listing_id=ANY($3::text[])),
-     wanted AS (SELECT listing_id,NULL::text AS draft_id FROM card
-       UNION ALL SELECT "listingId","draftId" FROM jsonb_to_recordset($5::jsonb) AS matched("listingId" text,"draftId" text)
-         WHERE "listingId"=ANY($3::text[]) AND "listingId" NOT IN (SELECT listing_id FROM card)),
+    `WITH matched AS (SELECT "listingId" AS listing_id,"draftId" AS draft_id
+       FROM jsonb_to_recordset($5::jsonb) AS slab("listingId" text,"draftId" text) WHERE "listingId"=ANY($3::text[])),
+     wanted AS (SELECT listing_id,draft_id FROM matched
+       UNION ALL SELECT listing_id,NULL FROM channels_ebay_listing_stock
+         WHERE connection_id=$1 AND account_id=$2 AND status='added' AND listing_id=ANY($3::text[])
+           AND listing_id NOT IN (SELECT listing_id FROM matched)),
      asked AS (INSERT INTO channels_ebay_listing_photos AS photos(connection_id,listing_id,account_id,authority,status,due_at,draft_id)
        SELECT $1,listing_id,$2,$4,'waiting',now(),draft_id FROM wanted
        ON CONFLICT(connection_id,listing_id) DO UPDATE SET ${waiting},draft_id=EXCLUDED.draft_id
@@ -105,6 +106,8 @@ export async function requestPhotosWithCards(
 
 export type PhotoRow = Readonly<{
   listingId: string;
+  /** The draft that was found by the slab. Null for the one the list gave its card. */
+  draftId: string | null;
   status: "waiting" | "done" | "failed";
   reason: PhotoFailure | null;
   brought: readonly BroughtPhoto[];
@@ -118,7 +121,7 @@ export async function readPhotoRows(
   listingIds: readonly string[],
 ): Promise<ReadonlyMap<string, PhotoRow>> {
   const { rows } = await db.query<PhotoRow>(
-    `SELECT listing_id AS "listingId",status,reason,brought,missed,left_out AS "leftOut"
+    `SELECT listing_id AS "listingId",draft_id AS "draftId",status,reason,brought,missed,left_out AS "leftOut"
      FROM channels_ebay_listing_photos WHERE connection_id=$1 AND account_id=$2 AND listing_id=ANY($3::text[])`,
     [target.connectionId, target.accountId, listingIds],
   );
@@ -152,8 +155,8 @@ export async function claimPhotos(
        JOIN channels_connection_facts connection ON connection.connection_id=photos.connection_id
          AND connection.environment=$2 AND connection.status='active'
        WHERE photos.due_at<=now() AND ${known} ORDER BY photos.due_at,photos.connection_id LIMIT 1),
-     next AS (SELECT photos.connection_id,photos.listing_id,coalesce(${stockDraftSql},photos.draft_id) AS draft_id,
-         stock.draft_id IS NULL AS matched FROM ${due}
+     next AS (SELECT photos.connection_id,photos.listing_id,coalesce(photos.draft_id,${stockDraftSql}) AS draft_id,
+         photos.draft_id IS NOT NULL AS matched FROM ${due}
        JOIN seller ON seller.connection_id=photos.connection_id
        WHERE photos.due_at<=now() AND ${known} ORDER BY photos.due_at,photos.listing_id LIMIT $4 FOR UPDATE OF photos SKIP LOCKED)
      UPDATE channels_ebay_listing_photos photos

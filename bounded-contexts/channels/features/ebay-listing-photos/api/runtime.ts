@@ -38,7 +38,7 @@ import {
   saveBroughtPhotos,
   type PhotoClaim,
 } from "../read-model/store";
-import { readSlabDrafts, type SlabDraft } from "../read-model/slab-drafts";
+import { readSlabDrafts } from "../read-model/slab-drafts";
 import { fetchPicture, readListingPhotos, type PictureAnswer } from "./pictures";
 
 type Target = Readonly<{ connectionId: string; accountId: string }>;
@@ -139,8 +139,9 @@ export function createEbayListingPhotos(deps: {
         await deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
           const { census } = await readEbayMatchState(target, db, envelope.rowId);
           if (!census) throw new EbaySetupError("read-only");
-          const { cards, old } = await matchedCards(db, target);
-          if (!(await requestPhotos(db, target, wanted.listingIds, old ? [] : cards, context)))
+          const { cards } = await matchedCards(db, target);
+          const fresh = cards.filter(({ listOld }) => !listOld);
+          if (!(await requestPhotos(db, target, wanted.listingIds, fresh, context)))
             throw new EbaySetupError("invalid-selection");
         });
       else {
@@ -170,8 +171,10 @@ export function createEbayListingPhotos(deps: {
     });
     return {
       enabled: true,
-      cards: shown.map(({ listingId, title, certificate, draftId, listOld }) => {
-        const row = rows.get(listingId);
+      cards: shown.map(({ listingId, title, certificate, draftId, listOld, matched }) => {
+        const known = rows.get(listingId);
+        // What was asked for another draft of the same card says nothing about this one.
+        const row = known?.draftId === (matched ? draftId : null) ? known : undefined;
         return {
           listingId,
           title,
@@ -193,13 +196,14 @@ export function createEbayListingPhotos(deps: {
   }
 
   /** Cards added one at a time first, then those from the list. */
-  async function addedCards(target: Target): Promise<readonly (SlabDraft & Readonly<{ listOld: boolean }>)[]> {
-    const { cards, old, rows } = await matchedCards(deps.db, target);
+  async function addedCards(target: Target) {
+    const { cards, rows } = await matchedCards(deps.db, target);
+    const shown = new Set(cards.map(({ listingId }) => listingId));
     return [
-      ...cards.map((card) => ({ ...card, listOld: old })),
-      ...rows.flatMap(({ listingId, listing, status, draftId }) =>
-        status === "added" && draftId
-          ? [{ listingId, title: listing.title, certificate: listing.certificate, draftId, listOld: false }]
+      ...cards.map((card) => ({ ...card, matched: true })),
+      ...rows.flatMap(({ listingId, listing: { title, certificate }, status, draftId }) =>
+        status === "added" && draftId && !shown.has(listingId)
+          ? [{ listingId, title, certificate, draftId, listOld: false, matched: false }]
           : [],
       ),
     ];
@@ -208,8 +212,9 @@ export function createEbayListingPhotos(deps: {
   async function matchedCards(db: PgQueryable, target: Target) {
     const run = await readStockRun(db, target);
     const rows = await readStockRows(db, target);
+    const old = (run?.readFor ?? 0) > stockListSeconds;
     const cards = await readSlabDrafts(db, target.accountId, run?.list?.choices ?? [], rows);
-    return { cards, old: (run?.readFor ?? 0) > stockListSeconds, rows };
+    return { cards: cards.map((card) => ({ ...card, listOld: old && !card.again })), rows };
   }
 
   /** Brings in photos for the seller who waits longest. Returns how much was done, so the job asks again until it is none. */
