@@ -19,7 +19,7 @@ pub use chase_sets_settlement_fulfillment_source_runner::postgres::{
 };
 use chase_sets_settlement_fulfillment_source_runner::{
     Statement,
-    postgres::{Loaded, first, load, run, stopped},
+    postgres::{Asking, IDENTITY, Loaded, first, load, run, spend_rule, stopped},
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -64,6 +64,8 @@ impl Projection for PaymentSources {
     // wallets and the reserve, not a reaction, so its ledger records no output
     // position.
     const SIGNALS: bool = true;
+    // A payment whose hold does not cover it asks when added money can be spent.
+    const READS: &'static [&'static str] = &[IDENTITY];
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         match plan(row).map_err(stopped)? {
             None => Ok(()),
@@ -293,8 +295,13 @@ impl Wallets {
             match step {
                 Move::Post(posting) => {
                     let loaded = self.of(handler, &posting.account).await?;
+                    let asking = Asking {
+                        handler,
+                        is_from_payments: true,
+                    };
+                    let rule = spend_rule(asking, &loaded.wallet, &posting).await?;
                     loaded.open(handler, &posting.account, posting.at).await?;
-                    let events = loaded.wallet.post(&posting).map_err(stopped)?;
+                    let events = loaded.wallet.post_by(&posting, &rule).map_err(stopped)?;
                     loaded.append(handler, events).await?;
                 }
                 Move::Capture { account, capture } => {

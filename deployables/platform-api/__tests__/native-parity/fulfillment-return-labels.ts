@@ -711,7 +711,7 @@ export async function crowd(bench: Bench) {
   }
 }
 
-const { posted, held: spent } = walletOf(seller);
+const { funded, posted, held: spent } = walletOf(seller);
 type Priced = Readonly<{ canBuy: boolean; blocker?: Readonly<{ code: string }>; funding: Readonly<{ kind: string }> }>;
 /** The price of a return label is held before it is bought, charged once, and returned where nothing was bought. */
 export async function paid(bench: Bench) {
@@ -734,7 +734,8 @@ export async function paid(bench: Bench) {
   await priced("a return with an empty wallet", insufficient);
   await does(bench, short, poor, notBought);
   await again(bench, short, poor, short, notBought);
-  await pays(bench, [posted("led_returns_1", "credit", "4.62")]);
+  // Money that was added just now does not pay for it.
+  await pays(bench, [posted("led_returns_1", "credit", "4.62"), funded("wfp_waits", "300.00", ago(hour))]);
   await priced("a return with a cent too little", insufficient);
   await pays(bench, [posted("led_returns_2", "credit", "200.00")]);
   await priced("a return somebody can pay", null);

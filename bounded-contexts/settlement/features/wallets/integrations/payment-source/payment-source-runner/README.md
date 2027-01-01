@@ -19,7 +19,10 @@ countable reviews. Some facts move money:
   proceeds and their shipping, credits the authenticity fee to the platform, and
   records each order's contribution to the protection reserve. Of the money the buyer
   added by card it spends what the hold set aside, and what it needs past the hold
-  comes from added funds nothing set aside and then from available balance. The
+  comes from added funds nothing set aside, then from available balance and then from
+  added funds that [have to wait](../../fulfillment-source/fulfillment-source-runner/README.md).
+  Payments is asked about them on the pass's own session there, so a table locked for
+  longer than that read may take also holds up the capture, which the next pass posts. The
   payment is captured, so its debit is recorded whatever is left: what a hold that
   ended no longer covers is a negative balance of the buyer.
 - A failure or a cancellation releases the buyer's held credit, each lot of added
@@ -64,7 +67,9 @@ and not a reaction. The commit wakes are sent only when the host names Settlemen
 
 ## Grants
 
-- Payments source: SELECT on the event store and its position sequence.
+- Payments source: SELECT on the event store and its position sequence, on
+  `platform_policy_documents` and on `payments_wallet_funding_creation_reservations`.
+- Identity: SELECT on `event_store_events`.
 - Settlement target: SELECT, INSERT and UPDATE on `settlement_payment_sources`,
   `settlement_refund_sources`, `settlement_protection_reserve_facts`,
   `settlement_refund_liability_allocations`, `settlement_order_trust_signal_sources`

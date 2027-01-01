@@ -338,6 +338,11 @@
       "purpose": "Say whether Settlement holds added funds now; absent or off refuses every wallet funding quote and charge."
     },
     {
+      "portName": "prepaidHoldings",
+      "providedBy": "settlement",
+      "purpose": "Read what is left unspent of each funding from the Wallet stream before more money is taken; unbound, no funding is quoted or charged."
+    },
+    {
       "portName": "prepaidRefundAuthority",
       "providedBy": "settlement",
       "purpose": "Reserve, commit and release exact prepaid refunds; absent authority refuses all reservations."
