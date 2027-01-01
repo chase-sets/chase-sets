@@ -113,6 +113,11 @@ describe("which eBay listings can become inventory", () => {
     const list = judge([titled("1", "AGS 9"), titled("2", "FCG 9"), titled("3", "FCG 9 again")]);
     expect(list.choices.map(({ listingId }) => listingId)).toEqual(["1"]);
     expect(list.skipped).toMatchObject([{ reason: "duplicate", count: 2 }]);
+    // One whose title names no company could be any of them.
+    expect(judge([titled("1", "AGS 9"), titled("2", "Dragonite 9")])).toMatchObject({
+      choices: [],
+      skipped: [{ reason: "duplicate" }, { reason: "grading" }],
+    });
   });
 
   it.each([

@@ -31,9 +31,9 @@ One company's words for a grade say something else on another company's slab, so
 
 BCCG is Beckett's collector line. Beckett calls it completely separate from BGS: each of its levels covers a range of conditions, such as "Mint or better". Which number has which words, and the lowest number awarded, could not be confirmed from Beckett's own pages, so its Options say only the number.
 
-eBay names RCG and BCCG as graders. It knows AGS and FCG only as "Other", so a listing becomes one of them here only when its title names that company.
+eBay names RCG and BCCG as graders. It knows AGS and FCG only as "Other", so a listing becomes one of them here, or is matched to stock, only when its title names that company.
 
-A price is kept per product, and the company and the grade are part of the product. A slab is therefore never priced from another company's sales, and one without sales of its own has no suggested price.
+A price is kept per product, and the company and the grade are part of the product. A slab is therefore never priced from another company's sales. Without a current estimate of its own it has no market price to open at. Offers and asking prices for the very same product, and the seller's own rules, still count.
 
 To add a company, add its Option with an `appliesWhen` on each grade it awards, and allow the new Options in every card Blueprint. Until `ids.ts` knows the Option, the eBay import and eBay listings leave its slabs out.
 

@@ -5,6 +5,8 @@ import {
   ebayCondition,
   ebayConditionKey,
   identifyingCertificate,
+  titleNamesGrader,
+  unnamedGrader,
 } from "../../ebay-connection/domain/condition";
 import type { EbayLegacyListing } from "../../ebay-connection/domain/legacy-listings";
 import { EbaySetupError } from "../../ebay-connection/domain/setup-material";
@@ -69,13 +71,6 @@ const grades: readonly (readonly [optionId: string, label: string])[] = [
   [grade.optionIds.number15, "1.5"],
   [grade.optionIds.number1, "1"],
 ];
-// eBay calls these only "Other", which can be any company, so the listing's title has to name them. A title often
-// has the grade right behind the name, as in "AGS10".
-const named = (names: string) => new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${names})(?!\p{L})`, "iu");
-const titleNames: ReadonlyMap<string, RegExp> = new Map([
-  [gradingCompany.optionIds.ags, named("AGS|Automated Grading Systems")],
-  [gradingCompany.optionIds.fcg, named("FCG|Forensic Card Grading")],
-]);
 
 export type SlabOption = Readonly<{ dimensionId: string; optionId: string }>;
 export type SlabGrade = Readonly<{ optionId: string; label: string }>;
@@ -104,7 +99,8 @@ for (const [companyId, company] of companies)
 /** The one company a listing's slab can be from, or nothing when eBay and the title leave it open. */
 function slabOf(title: string | null, condition: string | null): Slab | undefined {
   const fits = (slabs.get(condition ?? "") ?? []).filter(
-    ({ companyId }) => titleNames.get(companyId)?.test(title ?? "") ?? true,
+    ({ companyId, grades: [first] }) =>
+      !unnamedGrader(slabOptions(companyId, first!.optionId)) || titleNamesGrader(title, companyId),
   );
   return fits.length === 1 ? fits[0] : undefined;
 }
@@ -167,20 +163,31 @@ export function judgeStockListings(
   listings: readonly EbayLegacyListing[],
   single: ReadonlySet<string>,
 ): StockList {
-  const copies = new Map<string, number>();
   const slab = (listing: EbayLegacyListing) => {
     const [item] = listing.items;
     const certificate = identifyingCertificate(item?.certificate ?? null);
     return certificate && item!.graded === "complete" ? { certificate, item: item! } : null;
   };
-  const identity = (title: string | null, { certificate, item }: NonNullable<ReturnType<typeof slab>>) =>
-    JSON.stringify([slabOf(title, item.condition)?.company, certificate]);
+  const byCertificate = new Map<string, { listing: EbayLegacyListing; company?: string; condition: string | null }[]>();
   for (const listing of listings) {
     const found = slab(listing);
     if (!found) continue;
-    const key = identity(listing.title, found);
-    copies.set(key, (copies.get(key) ?? 0) + 1);
+    const { condition } = found.item;
+    const same = byCertificate.get(found.certificate) ?? [];
+    byCertificate.set(found.certificate, [
+      ...same,
+      { listing, company: slabOf(listing.title, condition)?.company, condition },
+    ]);
   }
+  // Another listing of the same slab, or one that eBay and its title leave open and that could be it.
+  const listedTwice = (listing: EbayLegacyListing, certificate: string, company: string, condition: string | null) =>
+    byCertificate
+      .get(certificate)!
+      .some(
+        (other) =>
+          other.listing !== listing &&
+          (other.company === company || (other.company === undefined && other.condition === condition)),
+      );
   const choices: StockChoice[] = [];
   const skipped: { reason: StockSkip; title: string | null }[] = [];
   for (const listing of listings) {
@@ -206,7 +213,7 @@ export function judgeStockListings(
                       ? "quantity"
                       : !sellable(found.item.priceUsd)
                         ? "price"
-                        : copies.get(identity(title, found)) !== 1
+                        : listedTwice(listing, found.certificate, known.company, found.item.condition)
                           ? "duplicate"
                           : null;
     if (reason) skipped.push({ reason, title });

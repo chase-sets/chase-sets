@@ -117,10 +117,13 @@ export function interpretSearchText(
         option.dimensionId === vocabulary.gradeDimensionId && option.numericValue === value && awarded(option.optionId),
     );
     if (grades.length === 0) return false;
-    const decision = decideDimension(
-      vocabulary.gradeDimensionId,
-      grades.map((option) => option.optionId),
-    );
+    const gradeIds = grades.map((option) => option.optionId);
+    // Several grades can share a number. Filters that name only some of them already say which one is meant.
+    const selected = [...(explicitOptions.get(vocabulary.gradeDimensionId) ?? [])];
+    const decision =
+      selected.length > 0 && selected.every((optionId) => gradeIds.includes(optionId))
+        ? "consume"
+        : decideDimension(vocabulary.gradeDimensionId, gradeIds);
     if (decision === "literal") return false;
     if (decision === "apply") apply(grades.map(dimensionTarget));
     consumed.add(index);

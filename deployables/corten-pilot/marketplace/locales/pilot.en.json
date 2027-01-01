@@ -629,7 +629,7 @@
     "skip_quantity": "Its quantity on eBay isn’t 1.",
     "skip_price": "It has no price in US dollars.",
     "skip_not_a_slab": "Its grader, grade and certificate number aren’t all filled in on eBay.",
-    "skip_grading": "We don’t have its grader or grade yet. If eBay lists the grader as “Other”, put the company’s name in the listing’s title.",
+    "skip_grading": "We don’t have its grader or grade yet. If the grader is AGS or FCG, put that name in the listing’s title on eBay.",
     "skip_duplicate": "Its certificate number is on more than one of your listings. Fix that on eBay first.",
     "skip_in_inventory": "Its certificate number is already in your inventory.",
     "skip_unchecked": "Your last eBay check didn’t see it for sale. Check your eBay listings again first.",

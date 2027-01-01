@@ -272,6 +272,13 @@ describe("search interpretation", () => {
       q: "charizard",
       applied: [],
     });
+    // Two companies' scales have a 9.5, and the filter already says which.
+    const mint95 = { dimensionId: grade.dimensionId, optionId: grade.optionIds.mint95 };
+    expect(summary(await interpret("charizard grade 9.5", { dimensionFilters: [mint95] }))).toEqual({
+      q: "charizard",
+      applied: [],
+    });
+    expect(summary(await interpret("charizard grade 9.5", { dimensionFilters: [mint95, gemMint10] }))).toBeNull();
     expect(summary(await interpret("charizard japanese", { language: "en" }))).toBeNull();
     expect(summary(await interpret("charizard english", { language: "en" }))).toEqual({ q: "charizard", applied: [] });
     expect(summary(await interpret("charizard psa 10", { dimensionFilters: [bgs] }))).toBeNull();

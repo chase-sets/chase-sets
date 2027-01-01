@@ -100,6 +100,26 @@ export function ebayCondition(
   return value ? { condition: ungradedCondition, descriptors: [[ungraded, value]] } : null;
 }
 
+// eBay calls these only "Other", which can be any company, so a listing's title has to name them. A title often has
+// the grade right behind the name, as in "AGS10".
+const named = (names: string) => new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${names})(?!\p{L})`, "iu");
+const titleNames: ReadonlyMap<string, RegExp> = new Map([
+  [gradingCompany.optionIds.ags, named("AGS|Automated Grading Systems")],
+  [gradingCompany.optionIds.fcg, named("FCG|Forensic Card Grading")],
+]);
+
+/** The grading company of these options, when eBay has no name for it. */
+export function unnamedGrader(options: readonly Readonly<{ dimensionId: string; optionId: string }>[]) {
+  const company = options.find(({ dimensionId }) => dimensionId === gradingCompany.dimensionId)?.optionId;
+  return company !== undefined && titleNames.has(company) ? company : null;
+}
+
+/** Whether a listing's title names this company, and no other that eBay has no name for. */
+export function titleNamesGrader(title: string | null, company: string) {
+  const found = [...titleNames].filter(([, name]) => name.test(title ?? ""));
+  return found.length === 1 && found[0]![0] === company;
+}
+
 // One comparable value for a condition and its descriptors, whichever side states it.
 export function ebayConditionKey({ condition, descriptors }: EbayCondition) {
   return descriptors.length ? JSON.stringify([condition, ...descriptors.map((entry) => [...entry]).sort()]) : condition;
