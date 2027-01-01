@@ -325,7 +325,8 @@ const operations = (db: PgQueryable) =>
   all(
     db,
     `SELECT to_jsonb(o)-ARRAY['operation_id','provider_result_json','created_at','updated_at','completed_at','claim_token','claim_expires_at'] AS kept,
-        ${named} AS id,provider_result_json-'purchasedAt' AS result,provider_result_json->>'purchasedAt' ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$' AS timed,
+        ${named} AS id,provider_result_json-ARRAY['purchasedAt','voidedAt'] AS result,provider_result_json->>'purchasedAt' ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$' AS timed,
+        provider_result_json->>'voidedAt' ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$' AND (provider_result_json->>'voidedAt')::timestamptz>now()-interval '10 minutes' AS voided,
         created_at>now()-interval '10 minutes' AS made,
         claim_token IS NULL AS free,claim_expires_at IS NULL AS unclaimed,completed_at IS NULL AS open,
         completed_at>now()-interval '10 minutes' AS completed,updated_at>now()-interval '10 minutes' AS moved
