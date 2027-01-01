@@ -551,7 +551,7 @@ mod tests {
 
     use super::*;
     use chase_sets_api_mounts::{Access, Mount, Refusals, Rule, Setting, Waits};
-    use corten::http::HeaderMap;
+    use corten::http::{HeaderMap, HeaderValue, header::CONTENT_LENGTH};
 
     static LISTS: Context = Context {
         mount: &Mount {
@@ -1076,9 +1076,10 @@ mod tests {
         ];
         let native = |more: &[(&str, &str)]| {
             let owned = built("fulfillment,platform-operations", more).ownership;
-            let none = HeaderMap::new();
+            // One of unknown length is relayed for that alone.
+            let sent = HeaderMap::from_iter([(CONTENT_LENGTH, HeaderValue::from_static("0"))]);
             let is_native =
-                |method: &Method, path: &str| owned.route(method, path, None, &none).is_some();
+                |method: &Method, path: &str| owned.route(method, path, None, &sent).is_some();
             // What a case is does not depend on any of it.
             let case = "/api/marketplace/support-requests/case";
             assert!(is_native(&Method::GET, case));

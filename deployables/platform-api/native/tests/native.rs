@@ -234,6 +234,15 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "PLATFORM_CONTROL_DATABASE_URL" => Some("postgresql://nobody@localhost:1/control".into()),
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS" => Some("200".into()),
         "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL" => Some("https://photos.example.test".into()),
+        "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND" => Some("s3".into()),
+        "MARKETPLACE_LISTING_PHOTO_S3_BUCKET"
+        | "MARKETPLACE_LISTING_PHOTO_S3_REGION"
+        | "MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID"
+        | "MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY" => Some("fixture".into()),
+        // Any place that is there will do, since nothing is drawn here.
+        "NATIVE_LISTING_PICTURE_MAKER" | "NATIVE_LISTING_PICTURE_LIBRARY" => {
+            Some(std::env::temp_dir().to_str().unwrap().to_owned())
+        }
         "STRIPE_PUBLISHABLE_KEY" => Some("pk_test_fixture".into()),
         "NATIVE_STRIPE_SECRET_KEY" => Some("sk_test_fixture".into()),
         "STRIPE_CONNECT_WEBHOOK_SECRET" => Some("whsec_fixture".into()),
