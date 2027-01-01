@@ -184,12 +184,12 @@ describe.skipIf(!config)("all that a release does in the databases, without Type
     expect(await ledgers()).toEqual(wanted);
     const at = (start: string) => first.lines.findIndex((line) => line.startsWith(start));
     const steps = ["[preview-databases]", "[bootstrap] Schema", "[release-start]", "[native-seed]", "[bootstrap] done"];
-    expect(steps.map(at)).toEqual(steps.map(at).toSorted((one, other) => one - other));
+    expect(steps.map(at)).toEqual(steps.map(at).sort((one, other) => one - other));
     expect(steps.map(at)).not.toContain(-1);
     expect(first.lines.find((line) => line.startsWith("[native-seed] done:"))).toMatch(/\d+ missing, there now\.$/u);
     const { rows } = await on(CONTROL_DATABASE).query("SELECT worker_kind FROM platform_worker_quiesces");
     expect(rows).toHaveLength(1);
-    expect(Object.keys(await events()).toSorted()).toEqual([
+    expect(Object.keys(await events()).sort()).toEqual([
       "catalog",
       "commercial-terms",
       "identity",
