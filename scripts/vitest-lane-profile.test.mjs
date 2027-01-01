@@ -9,6 +9,7 @@ import {
   boundedContextTestInclude,
   defineBoundedContextTestConfig,
   defineWorkspaceTestConfig,
+  repositoryReadGuardPath,
   resolveVitestLaneProfile,
   samePoolReentryGuardTestEnv,
   samePoolReentrySetupPath,
@@ -18,6 +19,7 @@ import { heavySlotVitestGlobalSetupPath } from "./lib/heavy-slot.mjs";
 import { heavySlotScriptBatteryGlobalSetupPath } from "./lib/heavy-slot-script-battery.mjs";
 import { scriptBatteryTempCensusGlobalSetupPath } from "./lib/script-battery-temp-census.mjs";
 import { repoRoot } from "./lib/repo.mjs";
+import { repositoryWideTests } from "./repository-wide-tests.mjs";
 
 const originalLaneMode = process.env.CHASE_SETS_LANE_MODE;
 
@@ -41,7 +43,7 @@ test("keeps the default and hosted workspace profile byte-semantically strict", 
       hookTimeout: 120_000,
       testTimeout: 120_000,
       globalSetup: [heavySlotVitestGlobalSetupPath],
-      setupFiles: [samePoolReentrySetupPath],
+      setupFiles: [samePoolReentrySetupPath, repositoryReadGuardPath],
       env: samePoolReentryGuardTestEnv,
       exclude: [...configDefaults.exclude, "**/dist/**"],
     });
@@ -62,7 +64,7 @@ test("keeps the default and hosted scripts profile byte-semantically strict", ()
       testTimeout: 120_000,
       globalSetup: [heavySlotScriptBatteryGlobalSetupPath, scriptBatteryTempCensusGlobalSetupPath],
       setupFiles: ["./scripts/lib/tracked-checkout-write-guard.mjs"],
-      include: ["scripts/**/*.test.mjs"],
+      include: ["scripts/**/*.test.mjs", ...repositoryWideTests],
     });
   }
 });
@@ -70,7 +72,7 @@ test("keeps the default and hosted scripts profile byte-semantically strict", ()
 test("runs every tracked script test in one command, split over the hosted shards", () => {
   const packageJson = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
   assert.equal(packageJson.scripts["test:scripts"], "vitest run --config ./vitest.scripts.config.mjs");
-  assert.deepEqual(defineScriptsTestConfig().test.include, ["scripts/**/*.test.mjs"]);
+  assert.deepEqual(defineScriptsTestConfig().test.include, ["scripts/**/*.test.mjs", ...repositoryWideTests]);
   assert.equal(defineScriptsTestConfig().test.exclude, undefined);
 
   const workflow = readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8");
@@ -93,7 +95,7 @@ test("applies the lane profile once to every shared-config consumer and the scri
     include: ["**/*.test.ts", "**/*.test.tsx"],
     ...laneProfile,
     globalSetup: [heavySlotVitestGlobalSetupPath],
-    setupFiles: [samePoolReentrySetupPath],
+    setupFiles: [samePoolReentrySetupPath, repositoryReadGuardPath],
     env: samePoolReentryGuardTestEnv,
     exclude: [...configDefaults.exclude, "**/dist/**"],
   });
@@ -102,7 +104,7 @@ test("applies the lane profile once to every shared-config consumer and the scri
     ...laneProfile,
     globalSetup: [heavySlotScriptBatteryGlobalSetupPath, scriptBatteryTempCensusGlobalSetupPath],
     setupFiles: ["./scripts/lib/tracked-checkout-write-guard.mjs"],
-    include: ["scripts/**/*.test.mjs"],
+    include: ["scripts/**/*.test.mjs", ...repositoryWideTests],
   });
 });
 
@@ -160,5 +162,5 @@ test("keeps the exact 67+1 tracked Vitest config topology on the shared lane res
   assert.match(scriptsSource, /resolveVitestLaneProfile/);
   assert.match(scriptsSource, /export default defineScriptsTestConfig\(\)/);
   assert.match(scriptsSource, /heavySlotScriptBatteryGlobalSetupPath/);
-  assert.match(scriptsSource, /include: \["scripts\/\*\*\/\*\.test\.mjs"\]/);
+  assert.match(scriptsSource, /include: \["scripts\/\*\*\/\*\.test\.mjs", \.\.\.repositoryWideTests\]/);
 });

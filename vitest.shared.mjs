@@ -5,6 +5,9 @@ import { heavySlotVitestGlobalSetupPath } from "./scripts/lib/heavy-slot.mjs";
 export const samePoolReentrySetupPath = fileURLToPath(
   new URL("./scripts/lib/same-pool-reentry-vitest-setup.mjs", import.meta.url),
 );
+export const repositoryReadGuardPath = fileURLToPath(
+  new URL("./scripts/lib/repository-read-guard.mjs", import.meta.url),
+);
 export const samePoolReentryGuardTestEnv = { CHASE_SETS_PG_SAME_POOL_REENTRY_GUARD: "1" };
 
 // Canonical vitest shape for every workspace (issue #1420). Workspace configs
@@ -15,7 +18,8 @@ export const samePoolReentryGuardTestEnv = { CHASE_SETS_PG_SAME_POOL_REENTRY_GUA
 // base values (no array concatenation surprises), except `exclude`,
 // `globalSetup`, `setupFiles` and `env`, which compose with the safe
 // defaults. The canonical heavy-slot guard always runs before consumer setup,
-// and every suite fails a same-pool checkout inside an open transaction.
+// every suite fails a same-pool checkout inside an open transaction, and every test file that reads repository files
+// Change Scope does not run it for fails unless scripts/repository-wide-tests.mjs lists it.
 // Top-level vite options (plugins, resolve) pass straight through.
 
 export const boundedContextTestInclude = [
@@ -52,7 +56,7 @@ export function defineWorkspaceTestConfig(overrides = {}) {
       ...resolveVitestLaneProfile(),
       ...testOverrides,
       globalSetup: [heavySlotVitestGlobalSetupPath, ...[testOverrides.globalSetup ?? []].flat()],
-      setupFiles: [samePoolReentrySetupPath, ...[testOverrides.setupFiles ?? []].flat()],
+      setupFiles: [samePoolReentrySetupPath, repositoryReadGuardPath, ...[testOverrides.setupFiles ?? []].flat()],
       env: { ...testOverrides.env, ...samePoolReentryGuardTestEnv },
       exclude: [...configDefaults.exclude, "**/dist/**", ...(testOverrides.exclude ?? [])],
     },

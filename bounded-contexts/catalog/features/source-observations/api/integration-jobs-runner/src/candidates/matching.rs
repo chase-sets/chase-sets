@@ -1,11 +1,14 @@
 //! Which observations are one card: `promotion/catalog-merge-candidate-matcher.ts`.
 use super::{Proposed, Row};
 use chase_sets_catalog_api::decisions::compare;
-use chase_sets_catalog_bulk_review_jobs_runner::promotion::{list, text};
+pub use chase_sets_catalog_bulk_review_jobs_runner::promotion::facts::{fingerprint, id_for};
+use chase_sets_catalog_bulk_review_jobs_runner::promotion::{facts::UNKNOWN_FINISH, list, text};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 /// An accepted row of `catalog_provider_scope_mappings`.
 #[derive(Debug, Clone, PartialEq)]
@@ -165,7 +168,22 @@ pub enum Unplaced {
     Unmapped,
     Ambiguous,
     Nameless,
+    /// A reviewed candidate has its finish.
+    Held,
 }
+
+/// `HeldFinish`: the finish a reviewed candidate was decided under, for a member whose provider
+/// states another one now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Finish {
+    pub candidate: String,
+    pub variant: Value,
+    /// Every member of that candidate, so its own are told from another print of this finish.
+    pub members: Arc<HashSet<String>>,
+}
+
+/// Those finishes, by the observation.
+pub type Finishes = HashMap<String, Finish>;
 
 /// A key a provider has for a card.
 type Key = (String, String);
@@ -187,18 +205,20 @@ pub fn candidates(
     rows: &[&Row],
     units: &Units,
     mappings: &[Mapping],
+    held: &Finishes,
     added_at: &str,
 ) -> (Vec<Proposed>, HashMap<String, Unplaced>) {
     let placed: Vec<Placed<'_>> = mappings.iter().map(Placed::new).collect();
     let (mut matched, mut unplaced) = (Vec::with_capacity(rows.len()), HashMap::new());
     for row in rows {
-        match Matched::new(row, units, &placed) {
+        match Matched::new(row, units, &placed, held.get(&row.id)) {
             Ok(one) => matched.push(one),
             Err(why) => {
                 unplaced.insert(row.id.clone(), why);
             }
         }
     }
+    set_held_aside(&mut matched, held, &mut unplaced);
     matched.sort_by(|left, right| compare(&left.row.id, &right.row.id));
     set_shared_aside(&mut matched);
     let groups = groups(&matched).into_iter();
@@ -209,7 +229,12 @@ pub fn candidates(
 
 impl<'a> Matched<'a> {
     /// `toMatchableObservation`
-    fn new(row: &'a Row, units: &Units, placed: &[Placed<'_>]) -> Result<Self, Unplaced> {
+    fn new(
+        row: &'a Row,
+        units: &Units,
+        placed: &[Placed<'_>],
+        held: Option<&Finish>,
+    ) -> Result<Self, Unplaced> {
         let unit = canonical(units.of(row));
         if unit.is_none() {
             return Err(Unplaced::Unmapped);
@@ -227,7 +252,10 @@ impl<'a> Matched<'a> {
             _ => return Err(Unplaced::Ambiguous),
         };
         let facts = &*row.normalized;
-        let identity = identity(facts, scope).ok_or(Unplaced::Nameless)?;
+        let mut identity = identity(facts, scope).ok_or(Unplaced::Nameless)?;
+        if let Some(held) = held {
+            identity["variantKey"] = held.variant.clone();
+        }
         let name = sealed_name(facts, &identity);
         let mut products = list(facts, "externalProductReferences").to_vec();
         if text(facts, "kind") == Some("provider-product") {
@@ -312,29 +340,33 @@ fn sealed_name<'a>(facts: &'a Value, identity: &Value) -> Option<&'a str> {
     fact(printed).or_else(|| fact(facts.get("name")))
 }
 
-/// `catalogMergeCandidateFingerprint`
-pub fn fingerprint(identity: &Value, name: Option<&str>) -> String {
-    let of = |member: &str| canonical(text(identity, member));
-    let mut whole = json!({
-        "scopeRecordId": identity["scopeRecordId"],
-        "collectorNumber": of("collectorNumber"),
-        "languageCode": of("languageCode"),
-        "productForm": of("productForm"),
-        "variantKey": of("variantKey"),
-        "barcode": of("barcode"),
+/// `withoutHeldFinishes`: a provider can move a card's own record to another finish and record the old
+/// one anew. The reviewed candidate keeps the old finish with the record it was decided on, so the
+/// new record waits.
+fn set_held_aside(
+    matched: &mut Vec<Matched<'_>>,
+    held: &Finishes,
+    unplaced: &mut HashMap<String, Unplaced>,
+) {
+    let holders = matched.iter().filter_map(|of| {
+        let held = held.get(&of.row.id)?;
+        let provider = of.row.provider.clone();
+        Some((of.fingerprint.clone(), provider, held.members.clone()))
     });
-    if let Some(name) = name.filter(|name| !name.is_empty()) {
-        whole["productName"] = canonical(Some(name)).into();
-    }
-    let digest = Sha256::digest(js::stringify(&whole));
-    let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("sha256:{digest}")
-}
-
-/// `catalogMergeCandidateIdForFingerprint`
-pub fn id_for(fingerprint: &str) -> String {
-    let digest = fingerprint.strip_prefix("sha256:").unwrap_or(fingerprint);
-    format!("cand_{}", digest.chars().take(24).collect::<String>())
+    let holders: Vec<_> = holders.collect();
+    matched.retain(
+        |Matched {
+             row, fingerprint, ..
+         }| {
+            let waits = holders.iter().any(|(card, provider, members)| {
+                card == fingerprint && *provider == row.provider && !members.contains(&row.id)
+            });
+            if waits {
+                unplaced.insert(row.id.clone(), Unplaced::Held);
+            }
+            !waits
+        },
+    );
 }
 
 /// `describesDifferentCards`
@@ -434,6 +466,21 @@ fn candidate(group: &[&Matched<'_>], added_at: &str) -> Proposed {
             group,
             cards.into(),
             first.fingerprint.as_str().into(),
+        ));
+    }
+    // `unknownFinishes`: a buyer pays for a finish, so a card whose finish nobody knows waits for one.
+    let is_unknown = |of: &&&Matched<'_>| {
+        of.row.normalized.get("cardVariantKey") == Some(&UNKNOWN_FINISH.into())
+    };
+    let unknown: Vec<&Matched<'_>> = group.iter().filter(is_unknown).copied().collect();
+    if !unknown.is_empty() {
+        conflicts.push(blocking(
+            "unknown-finish",
+            "Nothing tells which finish this card was printed in.",
+            "catalogItem.cardVariant",
+            &unknown,
+            Value::Null,
+            Value::Null,
         ));
     }
     conflicts.append(&mut fields.conflicts);

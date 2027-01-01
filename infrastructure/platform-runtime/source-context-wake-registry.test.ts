@@ -1,9 +1,9 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import {
   createEventStoreWakeNotificationConfigForSourceContext,
@@ -501,6 +501,7 @@ function shardModuleNames(directory: string): readonly string[] {
 
 function writeShardFixture(moduleNames: readonly string[]): string {
   const directory = mkdtempSync(join(tmpdir(), "wake-registry-shards-"));
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
   for (const moduleName of moduleNames) {
     writeFileSync(join(directory, `${moduleName}.ts`), "", "utf8");
   }
