@@ -10,7 +10,9 @@ import { ago, day } from "./times";
 
 const path = "/waitlist/emails";
 const choices = "public_presence_waitlist_email_choices";
-const key = (digit: string) => digit.repeat(64);
+/** The emails' projection gives every other address a key of its own, which differs on each side. */
+const mine = "email LIKE 'mail-%'";
+const key = (digit: string) => `${digit}0f3`.repeat(16);
 const link = (digit: string) => `https://chasesets.com/unsubscribe?key=${key(digit)}`;
 const say = ({ at }: Bench, body: unknown) => elsewhere(at(path, "nobody", { method: "POST", body }));
 
@@ -77,11 +79,16 @@ export async function emails(bench: Bench) {
 
   const held = async (when: string) => {
     const on = (side: (typeof sides)[number]) => databases.on(side, own);
-    await compare.rows(`choices ${when}`, on, `SELECT to_jsonb(row)::text AS row FROM ${choices} row ORDER BY email`);
+    await compare.rows(
+      `choices ${when}`,
+      on,
+      `SELECT to_jsonb(row)::text AS row FROM ${choices} row WHERE ${mine} ORDER BY email`,
+    );
     await compare.rows(
       `deliveries ${when}`,
       on,
-      `SELECT (to_jsonb(row) - 'outbox_id')::text AS row FROM notification_outbox row ORDER BY delivery_id`,
+      `SELECT (to_jsonb(row) - 'outbox_id')::text AS row FROM notification_outbox row
+        WHERE delivery_id LIKE 'waitlist-email:%' ORDER BY delivery_id`,
     );
     const { rows } = await on("native").query<{ status: string }>(
       `SELECT status FROM notification_outbox WHERE delivery_id LIKE 'waitlist-email:%' ORDER BY delivery_id`,
@@ -123,5 +130,5 @@ export async function emails(bench: Bench) {
   compare.note("the logs", bench.hosts.logs().includes(key("a")) ? "hold a key" : null);
 
   await everywhere(bench, "DELETE FROM notification_outbox WHERE delivery_id LIKE 'waitlist-email:%'");
-  await everywhere(bench, `DELETE FROM ${choices}`);
+  await everywhere(bench, `DELETE FROM ${choices} WHERE ${mine}`);
 }
