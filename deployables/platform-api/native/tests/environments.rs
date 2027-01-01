@@ -785,6 +785,28 @@ fn a_read_is_native_in_production_only_where_that_was_decided() {
     assert_eq!(reads(PRODUCTION), decided);
 }
 
+/// Staging signs nobody in here. Signing in with another company begins and ends with a `GET`, so what leaves the
+/// changes to the TypeScript API does not cover it.
+#[test]
+fn staging_reads_who_somebody_is_and_signs_nobody_in() {
+    let all = reads(STAGING);
+    let (_, auth) = all.iter().find(|(name, _)| *name == "auth").unwrap();
+    assert_eq!(
+        auth,
+        &[
+            "/api/auth/admin/session",
+            "/api/auth/guest-checkout/contact",
+            "/api/auth/passkeys",
+            "/api/auth/password",
+            "/api/auth/registration-consent",
+            "/api/auth/session",
+            "/api/auth/sessions",
+            "/api/auth/sessions/{id}",
+            "/api/auth/social/providers",
+        ],
+    );
+}
+
 /// A read that follows a change waits for the events of it that a projection handles, and only the database of the
 /// context that made the change tells which those are. Without it the read waits for a checkpoint, and may be 503
 /// where the TypeScript API answers. `reads` of a crate names what is missing here.
