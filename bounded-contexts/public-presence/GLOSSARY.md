@@ -69,6 +69,17 @@ Notes:
 
 A **Waitlist Address** is the event-language noun for the normalized email address of a Waitlist Signup. Its first event reserves the address, by its SHA-256 digest, for one signup and records the digest of the key that saves the signup's optional answers.
 
+## Waitlist Emails
+
+**Waitlist Emails** are the news, reminders and invitations Chase Sets sends to a Waitlist Address. They are commercial email: each carries an unsubscribe link and our postal address. The choice to stop or resume them is the event-language noun's only fact.
+
+Notes:
+
+- The link names a random key, never the address, and does not expire. Opening it changes nothing; only its button, or a mail program's one-click POST, does.
+- Stopping them ends every one that is waiting and keeps later ones from being queued. It keeps the signup and its place, and does not stop emails about an account, an order or a payment.
+- Signing up again does not resume them. Only the same link does, and emails that were ended or withheld do not come back.
+- The postal address is the platform policy `public-presence.waitlist-emails`. Without one none of these emails is queued or sent, and no wave is admitted. An email shows the address as it is when it is sent.
+
 ## Synthetic Waitlist Signup
 
 A **Synthetic Waitlist Signup** is a Waitlist Signup a Chase Sets release check made to prove that joining works, recognized by its tagged address of the `ops` mailbox.

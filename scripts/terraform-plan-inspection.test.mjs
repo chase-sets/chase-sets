@@ -609,11 +609,12 @@ describe("Platform Deploy PostgreSQL major unchanged guard", () => {
     expect(lines.indexOf(guard)).toBeGreaterThan(lines.indexOf(show));
     expect(plan["continue-on-error"]).toBeUndefined();
     expect(applyIndex).toBeGreaterThan(planIndex);
-    const deployCondition = "env.SHOULD_DEPLOY != 'false'";
+    // Only a staging deploy can be turned off, when its release has left main. Production's steps have no condition.
+    const deployCondition = environment === "staging" ? "env.SHOULD_DEPLOY != 'false'" : undefined;
     expect(plan.if).toBe(deployCondition);
     // Staging recovery still runs the no-op plan branch, but never applies a saved plan.
     expect(apply.if).toBe(
-      environment === "staging" ? `inputs.staging_recovery_only != true && ${deployCondition}` : deployCondition,
+      environment === "staging" ? `inputs.staging_recovery_only != true && ${deployCondition}` : undefined,
     );
     expect(apply["working-directory"]).toBe(plan["working-directory"]);
     expect(/^terraform apply -auto-approve tfplan(?: |$)/m.test(apply.run)).toBe(true);
