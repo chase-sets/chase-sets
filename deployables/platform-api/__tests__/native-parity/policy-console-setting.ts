@@ -52,13 +52,13 @@ const others: Readonly<Record<string, (launch: Row) => Row>> = {
   "payments.wallet-funding-limits": (launch) => ({ ...launch, minimumAmount: "6.00" }),
   "payments.card-authentication": (launch) => ({ ...launch, highPaymentAmount: "99999999.99" }),
   "identity.terms-of-service-active-version": () => ({ version: " v12\n" }),
-  "public-presence.beta-waves": ({ waves: [first, second, third], operationsGates }) => ({
+  "public-presence.beta-waves": ({ waves, operationsGates }) => ({
     operationsGates: { ...(operationsGates as Row), maxCheckoutFailureRatePercent: " 2.5 ", ...more },
     publicLaunchAt: "2026-09-01",
     waves: [
-      { ...first, waveNumber: [1], inviteCount: "0x10", ...more },
-      { ...second, opensAt: "2026-08-07 02:00+02:00" },
-      { ...third, rolloutExposurePercent: "50" },
+      { ...(waves as Row[])[0], waveNumber: [1], inviteCount: "0x10", ...more },
+      { ...(waves as Row[])[1], opensAt: "2026-08-07 02:00+02:00" },
+      { ...(waves as Row[])[2], rolloutExposurePercent: "50" },
     ],
     ...more,
   }),
@@ -219,7 +219,7 @@ function wavesTried(launch: Row) {
   const gates = (part: Row) => ({ ...launch, operationsGates: { ...(launch.operationsGates as Row), ...part } });
   return [
     ...bent(launch, 3),
-    { ...launch, waves: waves.toReversed() },
+    { ...launch, waves: [...waves].reverse() },
     { ...launch, waves: [...waves, waves[0]] },
     on(1, { opensAt: waves[0]!.opensAt }),
     on(1, { opensAt: waves[2]!.opensAt }),
