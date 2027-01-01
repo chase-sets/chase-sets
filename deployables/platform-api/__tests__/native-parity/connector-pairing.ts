@@ -41,8 +41,16 @@ export const told = ({ text }: Answer) =>
 export const place = (to: string) => to.replace(secret, "cc_$1");
 
 /** Both sides refuse it with this word. */
-export async function refuses(bench: Bench, name: string, status: number, word: string, ask: AskOf, door?: Door) {
-  const { native } = await bench.compare.same(`${name}, ${door ?? "front"}`, status, ask, { door });
+export async function refuses(
+  bench: Bench,
+  name: string,
+  status: number,
+  word: string,
+  ask: AskOf,
+  door?: Door,
+  relayed?: true,
+) {
+  const { native } = await bench.compare.same(`${name}, ${door ?? "front"}`, status, ask, { door, relayed });
   bench.compare.note(name, native.text === JSON.stringify({ error: word }) ? null : `says ${native.text}, not ${word}`);
 }
 
