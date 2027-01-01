@@ -670,7 +670,8 @@ const discoveryCategory = await startDiscoveryCategoryNative({
     : {}),
   // Default off. When native, the same host also schedules its groups itself on what that check
   // reads: this worker polls none of them, and asks the host only for wakes, operator requests
-  // and jobs. A schedule that refuses at boot leaves the polling here.
+  // and jobs. A schedule that refuses at boot leaves the polling here. With `told`, default off,
+  // the wake relay below tells the schedule of events and stores no wakes for its groups.
   ...(config.nativeScheduler === "native"
     ? {
         schedule: {
@@ -678,8 +679,6 @@ const discoveryCategory = await startDiscoveryCategoryNative({
           controlUrl: config.discoveryLocalHost ? config.discoveryCategoryHostUrls.control : config.controlDatabaseUrl,
           pollIntervalMs: config.pollIntervalMs,
           turns: config.nativeTurns,
-          // Default off. When native, the wake relay below tells the schedule of events and stores no
-          // wakes for its groups.
           wakes: config.nativeWake === "native" ? "told" : "stored",
         },
       }
