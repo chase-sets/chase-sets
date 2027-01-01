@@ -356,6 +356,8 @@ describe("the platform API's native host in its pod", () => {
       // A route names a context by its text or by a constant of its crate.
       const constants = source.matchAll(/^(?:pub(?:\(crate\))? )?const ([A-Z_]+): &str = "([a-z-]+)";$/gmu);
       const named = new Map([...constants].map(([, name, value]) => [name, value]));
+      // The policy console calls the context of its crate by another name than its own.
+      named.set("PLATFORM_OPERATIONS", "platform-operations");
       const namesIn = (list) =>
         [...list.matchAll(/"([^"]+)"|([A-Z_]+)/gu)].map(([, text, name]) => text ?? named.get(name));
       expect(namesIn(listed)).toEqual(reads);

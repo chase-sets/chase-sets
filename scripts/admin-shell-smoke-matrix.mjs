@@ -778,6 +778,22 @@ export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
     status: 200,
     answerKey: "policyGeneratedAt",
   },
+  {
+    id: "SMOKE-READ-OPERATOR-SESSION",
+    context: "operator-session",
+    path: "/api/catalog/operator-session",
+    needs: "catalog.view",
+    status: 200,
+    answerKey: "grant",
+  },
+  {
+    id: "SMOKE-READ-SELLER-DESK-QUEUE-REFUSED",
+    context: "seller-desk",
+    path: "/api/marketplace/account/seller-attention-queue",
+    needs: "fulfillment.view",
+    status: 403,
+    answerKey: "error",
+  },
 ];
 
 function requiresFulfillmentPostage(row) {
