@@ -41,8 +41,8 @@ use serde::Serialize;
 
 use crate::{
     api::{
-        ApiError, FundingCalls as _, MoneyCalls as _, Payout, PayoutAmount, PayoutPreview, PayoutSummary, QuickAmounts, Wallet, WalletAdjustment,
-        WalletEntry,
+        ApiError, FundingCalls as _, MoneyCalls as _, Payout, PayoutAmount, PayoutPreview, PayoutSummary, QuickAmounts, Wallet,
+        WalletAdjustment, WalletEntry,
     },
     app::{LISTINGS_VIEW, ORDERS_VIEW, PAYOUTS_RECONCILE, PAYOUTS_REQUEST, PAYOUTS_SETUP, Shared, read_failed, sign_in, url},
     auth::{PayoutViewer, Viewer},
@@ -229,8 +229,17 @@ async fn render(
             tracing::warn!("could not read bank payments in progress: {error}");
             Vec::new()
         });
-        payments.retain(|f| f.payment_method_category.as_deref() == Some("bank-account")
-            && f.captured_at.is_none() && f.status.as_deref() == Some("authorized"));
+        let now = std::time::SystemTime::now();
+        payments.retain(|f| {
+            let recent_failure = f.bank_failure.is_some()
+                && f.bank_failed_at
+                    .as_deref()
+                    .and_then(corten::i18n::parse_timestamp)
+                    .is_some_and(|at| now.duration_since(at).unwrap_or_default().as_secs() < 14 * 86_400);
+            f.payment_method_category.as_deref() == Some("bank-account")
+                && f.captured_at.is_none()
+                && (f.status.as_deref() == Some("authorized") || recent_failure)
+        });
         payments
     };
     let (wallet, entries, summary, quick_amounts, adjustment, funding, bank_payments) = tokio::join!(

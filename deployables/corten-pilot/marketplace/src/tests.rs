@@ -29097,8 +29097,16 @@ fn funding_api(stand: &Stand, session: &str, method: &Method, path: &str, body: 
     Some(match (method.as_str(), rest) {
         ("GET", "") => {
             let payments = if bank {
-                json!([{"fundingId":"wfp_processing","status":"authorized","paymentMethodCategory":"bank-account","grossAmount":"50.26"}])
-            } else { json!([]) };
+                json!([
+                    {"fundingId":"wfp_processing","status":"authorized","paymentMethodCategory":"bank-account","grossAmount":"50.26"},
+                    {"fundingId":"wfp_closed","status":"cancelled","paymentMethodCategory":"bank-account","grossAmount":"13.26",
+                        "bankFailure":"insufficient-funds","bankFailedAt":jiff::Timestamp::now().to_string()},
+                    {"fundingId":"wfp_old","status":"cancelled","paymentMethodCategory":"bank-account","grossAmount":"21.26",
+                        "bankFailure":"account-unavailable","bankFailedAt":"2020-01-01T00:00:00Z"}
+                ])
+            } else {
+                json!([])
+            };
             Json(json!({"items": payments})).into_response()
         }
         ("GET", "/availability") => {
@@ -29185,7 +29193,9 @@ fn funding_api(stand: &Stand, session: &str, method: &Method, path: &str, body: 
                 funding["paymentMethodCategory"] = json!("bank-account");
                 funding["grossAmount"] = json!("50.26");
                 funding["feeAmount"] = json!("0.26");
-                if state == "closed" { funding["bankFailure"] = json!("insufficient-funds"); }
+                if matches!(state, "closed" | "unknown") {
+                    funding["bankFailure"] = json!("insufficient-funds");
+                }
             }
             if !matches!(
                 state,
@@ -29289,6 +29299,9 @@ impl Prepaid {
                 (1..=4).map(|n| lot(&n.to_string(), 1000, "pending")).collect()
             }
             "funder_empty" => vec![],
+            "funder_deadlines" => {
+                vec![lot("expired", 1100, "committed"), lot("recent", 700, "committed"), lot("card", 500, "committed")]
+            }
             _ if session == "funder_many" || session.starts_with("funder_pages_") => (0..130)
                 .map(|n| match n {
                     5 => lot("005", 1000, "pending"),
@@ -29319,7 +29332,12 @@ impl Prepaid {
             .filter(|refund| refund.payment == id)
             .map(|r| json!({ "refundId": r.id, "amount": crate::add_funds::text(r.cents), "status": r.payments, "exception": null }))
             .collect();
-        json!({ "fundingId": id, "status": "captured", "paymentStarted": true, "refundedAmount": "0.00", "refunds": refunds })
+        let mut payment = json!({ "fundingId": id, "status": "captured", "paymentStarted": true, "refundedAmount": "0.00", "refunds": refunds });
+        if matches!(id, "wfp_expired" | "wfp_recent") {
+            payment["paymentMethodCategory"] = json!("bank-account");
+            payment["refundBefore"] = json!(if id == "wfp_expired" { "2020-01-01T00:00:00Z" } else { "2099-06-22T10:00:00Z" });
+        }
+        payment
     }
 }
 
@@ -30107,7 +30125,10 @@ async fn bank_funding_requires_an_offer_and_a_separate_confirmation_and_waits_fo
     assert!(!html.contains("bank-account") && !html.contains("Continue to bank payment"), "{html}");
     let (_, _, html) = pilot.send(get(&review, Some("funder_bank"))).await;
     let shown = text(main_of(&html));
-    assert!(shown.contains("Card fee $1.00 Card total $51.00") && shown.contains("Bank payment fee $0.26 Bank payment total $50.26"), "{shown}");
+    assert!(
+        shown.contains("Card fee $1.00 Card total $51.00") && shown.contains("Bank payment fee $0.26 Bank payment total $50.26"),
+        "{shown}"
+    );
     assert!(shown.contains("4 business days") && shown.contains("72 hours"), "{shown}");
     let form = html.split("<form").find(|form| form.contains("Continue to bank payment")).unwrap();
     assert_eq!(hidden(form, "method"), "bank-account");
@@ -30115,12 +30136,22 @@ async fn bank_funding_requires_an_offer_and_a_separate_confirmation_and_waits_fo
     let body = "funding=wfp_new&amount=50.00&method=bank-account&quote=bank_50.00";
     let (status, _, _) = pilot.send(post(ADD_FUNDS, "funder_bank", body, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    for (id, says) in [("ready", "authorize Chase Sets to debit $50.26"), ("processing", "Allow up to 4 business days"), ("closed", "There wasn’t enough money")] {
+    for (id, says) in [
+        ("ready", "authorize Chase Sets to debit $50.26"),
+        ("processing", "Allow up to 4 business days"),
+        ("closed", "There wasn’t enough money"),
+    ] {
         let (_, _, html) = pilot.send(get(&format!("{ADD_FUNDS}/wfp_{id}"), Some("funder_bank"))).await;
         assert!(text(main_of(&html)).contains(says), "{html}");
         assert_eq!(html.contains("data-payment-confirm"), id == "ready", "{html}");
     }
     let (_, _, html) = pilot.send(get(MONEY, Some("funder_bank"))).await;
+    let shown = text(main_of(&html));
+    assert!(shown.contains("There wasn’t enough money") && shown.contains("Try adding money again"), "{shown}");
+    assert!(!shown.contains("This bank account can’t be used"), "{shown}");
+    let (_, _, closing) = pilot.send(get(&format!("{ADD_FUNDS}/wfp_unknown?confirming=1"), Some("funder_bank"))).await;
+    let closing = text(main_of(&closing));
+    assert!(closing.contains("We’re closing this payment") && !closing.contains("on its way"), "{closing}");
     assert!(text(main_of(&html)).contains("Check bank payment of $50.26") && html.contains("wfp_processing"), "{html}");
     let (_, _, html) = pilot.send(get(&review, Some("funder_bank_only"))).await;
     assert!(html.contains("Continue to bank payment") && !html.contains("Continue to card payment"), "{html}");
@@ -30249,6 +30280,23 @@ fn asked_refunds(pilot: &Pilot) -> Vec<(String, String, String)> {
             (id.to_owned(), field("refundId"), field("amount"))
         })
         .collect()
+}
+
+#[tokio::test]
+async fn withdrawing_leaves_an_expired_bank_payment_out_of_the_offer_and_the_refunds() {
+    let pilot = Pilot::new().await;
+    let session = "funder_deadlines";
+    let (_, _, html) = pilot.send(get(WITHDRAW, Some(session))).await;
+    let shown = text(main_of(&html));
+    assert!(shown.contains("You can withdraw $12.00") && shown.contains("You can still spend this money here"), "{shown}");
+    assert!(shown.contains("Request a bank refund before") && shown.contains("2099"), "{shown}");
+    let (status, _, _) = pilot.send(post(WITHDRAW, session, &format!("amount=23.00&attempt={KEPT_REVIEW}"), false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(asked_refunds(&pilot).is_empty());
+    let (status, _, _) = pilot.send(post(WITHDRAW, session, &format!("amount=12.00&attempt={KEPT_REVIEW}"), false)).await;
+    assert_eq!(status, StatusCode::OK);
+    let asked = asked_refunds(&pilot);
+    assert_eq!(asked.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["wfp_recent", "wfp_card"]);
 }
 
 #[tokio::test]

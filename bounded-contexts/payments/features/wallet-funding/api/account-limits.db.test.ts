@@ -19,6 +19,7 @@ import type { WalletFundingId } from "../domain/domain";
 import type { PrepaidHolding } from "./prepaid-holdings";
 import { createWalletFundingRuntime } from "./runtime";
 import { defaultWalletFundingLimits } from "./limits-policy";
+import { walletFundingStartTimes } from "../read-model/queries";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error("TEST_DATABASE_URL is required for wallet-funding account limits DB proof.");
@@ -92,6 +93,18 @@ describe("wallet-funding limits when several payments start at the same moment",
       refusals: results.flatMap((result) => (result.status === "rejected" ? [result.reason.code] : [])),
     };
   }
+
+  it("reads a reservation inserted by a card-only image as a card", async () => {
+    await pools.payments.query(
+      `INSERT INTO payments_wallet_funding_creation_reservations (funding_id, account_id, requested_amount, created_at)
+       VALUES ('wfp_old_card', 'acc_synthetic', 5.00, $1)`,
+      [ESTABLISHED],
+    );
+    expect((await walletFundingStartTimes(pools.payments, ["wfp_old_card"])).get("wfp_old_card")).toEqual({
+      startedAt: ESTABLISHED,
+      method: "card",
+    });
+  });
 
   it("serializes a bank debit and a card against the same remaining room", async () => {
     const funding = runtime({

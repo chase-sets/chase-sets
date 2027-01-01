@@ -329,18 +329,17 @@ pub fn FundingContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Fun
             Some(p.add_funds_bank_pay(pilot::AddFundsBankPay { total: &total, amount: &amount }).to_string()),
         ),
         Stage::Processing if bank => (p.add_funds_bank_pending().to_owned(), Some(p.add_funds_bank_processing().to_owned())),
-        Stage::Closed if bank => {
-            let why = match funding.and_then(|f| f.bank_failure.as_deref()) {
-                Some("insufficient-funds") => p.add_funds_bank_short(),
-                Some("account-unavailable") => p.add_funds_bank_unavailable(),
-                Some(_) => p.add_funds_bank_refused(),
-                None => p.add_funds_bank_closed(),
-            };
-            (p.add_funds_closed_title().to_owned(), Some(why.to_owned()))
+        Stage::Unknown if funding.is_some_and(|f| f.bank_failure.is_some()) => {
+            (p.add_funds_bank_failed().to_owned(), Some(p.add_funds_bank_closing().to_owned()))
         }
+        Stage::Closed if bank => (
+            p.add_funds_closed_title().to_owned(),
+            Some(bank_reason(p, funding.and_then(|f| f.bank_failure.as_deref())).to_owned()),
+        ),
         Stage::Stopped if bank => (p.add_funds_stopped_title().to_owned(), Some(p.add_funds_no_charge().to_owned())),
-        Stage::Added if bank && funding.is_some_and(|f| f.status.as_deref() == Some("disputed")) =>
-            (p.add_funds_bank_returned().to_owned(), Some(p.add_funds_bank_returned_note().to_owned())),
+        Stage::Added if bank && funding.is_some_and(|f| f.status.as_deref() == Some("disputed")) => {
+            (p.add_funds_bank_returned().to_owned(), Some(p.add_funds_bank_returned_note().to_owned()))
+        }
         Stage::Pay | Stage::Declined => (
             p.add_funds_pay_title().to_owned(),
             Some(p.add_funds_pay_note(pilot::AddFundsPayNote { total: &total, amount: &amount }).to_string()),
@@ -438,6 +437,15 @@ pub fn FundingContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Fun
 /// The amount page again, for the page the seller came from.
 fn again(back: &Return) -> Place {
     Place { labels: back.labels.clone(), checkout: back.checkout.clone(), ..Place::default() }
+}
+
+pub(super) fn bank_reason(p: Pilot, reason: Option<&str>) -> &'static str {
+    match reason {
+        Some("insufficient-funds") => p.add_funds_bank_short(),
+        Some("account-unavailable") => p.add_funds_bank_unavailable(),
+        Some(_) => p.add_funds_bank_refused(),
+        None => p.add_funds_bank_closed(),
+    }
 }
 
 fn stage_name(stage: Stage) -> &'static str {

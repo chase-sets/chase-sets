@@ -66,6 +66,10 @@ export type WalletFundingQuote = WalletFundingAmounts &
     quotedAt: string;
     savedInstrumentId: string | null;
   }>;
+/** A new bank refund must start before this instant. Cards have no local cutoff. */
+export function fundingRefundBefore(quote: WalletFundingQuote): number | null {
+  return quote.paymentMethodCategory === "bank-account" ? Date.parse(quote.quotedAt) + 180 * 86_400_000 : null;
+}
 export type WalletFundingFact = WalletFundingAmounts &
   Readonly<{
     processorPaymentReference: string | null;
@@ -97,6 +101,7 @@ export type WalletFundingDisputeFact = WalletFundingFact &
   }>;
 export type WalletFundingState = Readonly<{
   bankFailure?: "insufficient-funds" | "account-unavailable" | "debit-refused";
+  bankFailedAt?: string;
   quote: WalletFundingQuote | null;
   status: WalletFundingStatus | null;
   processorPaymentReference: string | null;
@@ -153,6 +158,8 @@ export type WalletFundingCommand =
       processorPaymentReference: string;
       at: string;
       reason?: "stale_pending" | WalletFundingState["bankFailure"];
+      /** A fresh processor read, not a webhook that could have arrived out of order. */
+      processingNow?: boolean;
     }>
   | Readonly<{
       type: "RecordDispute";
@@ -268,6 +275,10 @@ export function evolveWalletFunding(state: WalletFundingState, event: WalletFund
     case "payments.wallet-funding-created":
       return { ...state, ...event.data, status: state.status === "quoted" ? "pending-confirmation" : state.status };
     case "payments.wallet-funding-authorized":
+      if (state.bankFailure) {
+        const { bankFailure: _reason, bankFailedAt: _at, ...retry } = state;
+        return { ...retry, status: "authorized" };
+      }
       return { ...state, status: "authorized" };
     case "payments.wallet-funding-captured":
       return {
@@ -282,7 +293,7 @@ export function evolveWalletFunding(state: WalletFundingState, event: WalletFund
           event.data.reason === "account-unavailable" ||
           event.data.reason === "debit-refused")
       )
-        return { ...state, status: "failed", bankFailure: event.data.reason };
+        return { ...state, status: "failed", bankFailure: event.data.reason, bankFailedAt: event.data.occurredAt };
       return { ...state, status: "failed" };
     case "payments.wallet-funding-cancelled":
       return { ...state, status: "cancelled" };
@@ -434,14 +445,11 @@ export function decideWalletFunding(
     );
     if (command.outcome === "captured")
       return state.capturedAt ? [] : [{ type: "payments.wallet-funding-captured", data: fact(state, command.at) }];
-    if (
-      state.capturedAt ||
-      state.status === command.outcome ||
-      (state.status === "failed" &&
-        !(state.quote.paymentMethodCategory === "bank-account" && command.outcome === "cancelled")) ||
-      state.status === "cancelled"
-    )
-      return [];
+    if (state.capturedAt || state.status === command.outcome || state.status === "cancelled") return [];
+    if (state.status === "failed") {
+      if (state.quote.paymentMethodCategory !== "bank-account") return [];
+      if (command.outcome !== "cancelled" && !(command.outcome === "authorized" && command.processingNow)) return [];
+    }
     if (command.outcome === "authorized")
       return [{ type: "payments.wallet-funding-authorized", data: fact(state, command.at) }];
     if (command.outcome === "failed")
@@ -497,11 +505,8 @@ export function decideWalletFunding(
     fundingRule(state.status === "captured" || state.status === "partially-refunded", "funding_not_refundable");
     // A late reconciliation can record capture days after the debit. Start at the confirmed quote,
     // never at that later observation. Prior refund ids above still follow their original outcome.
-    if (state.quote.paymentMethodCategory === "bank-account")
-      fundingRule(
-        Date.parse(command.at) < Date.parse(state.quote.quotedAt) + 180 * 86_400_000,
-        "funding_bank_refund_expired",
-      );
+    const before = fundingRefundBefore(state.quote);
+    if (before !== null) fundingRule(Date.parse(command.at) < before, "funding_bank_refund_expired");
     const amount = normalizeMoneyAmount(command.identity.amount, { fieldName: "Refund amount" });
     fundingRule(amount === command.identity.amount, "refund_amount_invalid");
     // This is only a processor/principal cap. Settlement must separately reserve unspent money.

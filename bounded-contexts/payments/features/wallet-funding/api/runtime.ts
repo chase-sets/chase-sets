@@ -391,8 +391,6 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
     let held = result;
     let cancelled = outcome === "cancelled";
     const bank = state.quote.paymentMethodCategory === "bank-account";
-    // Mirror payment_intent.processing even when Stripe's webhook hasn't arrived.
-    if (bank && outcome === "pending" && result.processorStatus === "processing") outcome = "authorized";
     // A returned debit leaves an intent Stripe can still confirm. First record the refusal,
     // then close the intent before releasing its reservation. Processing is not an idle form.
     if (bank && outcome === "failed")
@@ -419,6 +417,9 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       outcome = cancelled && !bank ? "failed" : cancellation.outcome;
       held = cancellation;
     }
+    // The person can retry in Stripe's form between the failed read and cancellation.
+    const processingNow = bank && held.processorStatus === "processing";
+    if (processingNow && outcome === "pending") outcome = "authorized";
     if (outcome === "captured" && held.returnedMoney) return { result, capture: "funding-provider-money-returned" };
     if (outcome === "captured" ? !isCapturedInFull(held, asked) : cancelled && isForAnotherAmount(held, asked))
       return { result, capture: "funding-provider-amount-mismatch" };
@@ -429,6 +430,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
           type: "ObserveFunding",
           outcome,
           processorPaymentReference: result.processorPaymentReference,
+          processingNow,
           at: now(),
           ...(cancelled && outcome === "failed" ? { reason: "stale_pending" as const } : {}),
         },

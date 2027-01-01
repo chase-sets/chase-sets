@@ -85,7 +85,7 @@ export async function walletFundingStartTimes(
   const started = await db.query<{
     funding_id: string;
     created_at: string | Date;
-    payment_method_category: WalletFundingMethod;
+    payment_method_category?: WalletFundingMethod;
   }>(
     "SELECT funding_id, created_at, payment_method_category FROM payments_wallet_funding_creation_reservations WHERE funding_id = ANY($1::text[])",
     [fundingIds],
@@ -93,7 +93,7 @@ export async function walletFundingStartTimes(
   return new Map(
     started.rows.map((row) => [
       row.funding_id,
-      { startedAt: new Date(row.created_at).toISOString(), method: row.payment_method_category },
+      { startedAt: new Date(row.created_at).toISOString(), method: row.payment_method_category ?? "card" },
     ]),
   );
 }

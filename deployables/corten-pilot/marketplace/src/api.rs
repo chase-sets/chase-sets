@@ -9673,6 +9673,8 @@ pub struct Funding {
     pub funding_id: String,
     pub payment_method_category: Option<String>,
     pub bank_failure: Option<String>,
+    pub bank_failed_at: Option<String>,
+    pub refund_before: Option<String>,
     pub requested_amount: String,
     pub fee_amount: String,
     pub gross_amount: String,

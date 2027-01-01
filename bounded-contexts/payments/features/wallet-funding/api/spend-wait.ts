@@ -31,13 +31,20 @@ export function createFundingSpendWait(
       const longest = longestSpendWaitMs(limits);
       const mayWait = fundings.filter(({ capturedAt }) => Date.parse(capturedAt) + longest > Date.parse(at));
       // Money older than the longest wait can be spent whatever the account's age, so nobody is asked.
-      const [createdAt, startedAt] =
-        mayWait.length > 0
-          ? await Promise.all([
-              deps.accountCreatedAt(accountId),
-              deps.fundingsStartedAt(mayWait.map(({ fundingId }) => fundingId)),
-            ])
-          : [null, new Map<string, FundingStart>()];
+      const startedAt = mayWait.length
+        ? await deps.fundingsStartedAt(mayWait.map(({ fundingId }) => fundingId))
+        : new Map<string, FundingStart>();
+      // A bank wait must not make a card with no wait depend on Identity, or vice versa.
+      const needsAge = mayWait.some(({ fundingId, capturedAt }) => {
+        const start = startedAt.get(fundingId);
+        if (!start) return false;
+        const wait = limits.spendWaitHours[start.method];
+        return (
+          wait.newAccount !== wait.established &&
+          Date.parse(capturedAt) + Math.max(wait.newAccount, wait.established) * 3_600_000 > Date.parse(at)
+        );
+      });
+      const createdAt = needsAge ? await deps.accountCreatedAt(accountId) : null;
       // Without a start neither the account age nor the method is known.
       const longestNew =
         limits.spendWaitHours["bank-account"].newAccount > limits.spendWaitHours.card.newAccount

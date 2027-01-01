@@ -320,6 +320,46 @@ describe("adding money by US bank account", () => {
     expect(await h.events("dispute-recorded")).toHaveLength(1);
     expect((await h.runtime.stateFor(fundingId)).disputes).toEqual({ dp_return: "lost" });
   });
+  it.each(["check", "reconcile"])("records processing found by %s before any webhook", async (read) => {
+    const h = await start();
+    h.days(2);
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("pending", "processing", { amount: "10.06" }));
+    if (read === "check") await h.runtime.check(identity.accountId, fundingId, context);
+    else await h.runtime.reconcile(context);
+    expect((await h.runtime.stateFor(fundingId)).status).toBe("authorized");
+    expect(await h.runtime.create(h.confirmed, context)).toMatchObject({ processorClientSecret: null });
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+  });
+
+  it.each(["on lookup", "during cancellation"])(
+    "keeps room and clears a failed reason when a retry starts processing %s",
+    async (when) => {
+      const h = await start();
+      const processing = providerResult("pending", "processing", { amount: "10.06" });
+      const failed = providerResult("failed", "requires_payment_method", { amount: "10.06" });
+      h.gateway.retrievePaymentResult = vi.fn(async () => (when === "on lookup" ? processing : failed));
+      h.gateway.cancelPayment = vi.fn(async () => processing);
+      await h.send("payment-failed", { failureCode: "insufficient_funds" });
+      const state = await h.runtime.stateFor(fundingId);
+      expect(state.status).toBe("authorized");
+      expect(state.bankFailure).toBeUndefined();
+      expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+      expect(await h.runtime.create(h.confirmed, context)).toMatchObject({ processorClientSecret: null });
+      h.days(3);
+      h.gateway.retrievePaymentResult = vi.fn(async () => failed);
+      h.gateway.cancelPayment = vi.fn().mockRejectedValue(new Error("not closed"));
+      await h.send("payment-failed", { failureCode: "account_closed" });
+      await h.send("payment-failed", { failureCode: "account_closed" });
+      expect(h.gateway.cancelPayment).toHaveBeenCalledOnce();
+      expect(await h.runtime.stateFor(fundingId)).toMatchObject({
+        status: "failed",
+        bankFailure: "account-unavailable",
+        bankFailedAt: new Date(Date.parse(at) + 3 * day).toISOString(),
+      });
+      expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+    },
+  );
+
   it("ends a failed debit only when its reusable intent is cancelled, then releases room for a retry", async () => {
     const h = await start();
     h.days(3);
@@ -2539,6 +2579,23 @@ describe("wallet-funding-card-cohort", () => {
       expect(h.sql.some((text) => text.includes("payments_wallet_funding_creation_reservations"))).toBe(false);
     },
   );
+
+  it.each([
+    ["card", savedRow()],
+    ["another payer", savedRow({ payment_method_category: "bank-account", account_id: "acc_other" })],
+    ["removed", savedRow({ payment_method_category: "bank-account", removed_at: at })],
+  ])("refuses an ineligible saved instrument for a bank debit: %s", async (_name, row) => {
+    const h = savedHarness([row], {
+      resolveLimits: async () => ({ ...defaultWalletFundingLimits, allowedMethods: ["card", "bank-account"] }),
+    });
+    const input = { ...savedInput, paymentMethodCategory: "bank-account" };
+    const quote = await h.runtime.create(input, context);
+    if (quote.outcome !== "quoted") throw new Error("Expected a bank quote");
+    await expect(
+      h.runtime.create({ ...input, quoteFingerprint: quote.quote.quote_fingerprint }, context),
+    ).rejects.toThrow("funding_instrument_unavailable");
+    expect(h.gateway.createPaymentSession).not.toHaveBeenCalled();
+  });
 
   it("uses a ready bank account only on session and only for the same account and method", async () => {
     const h = savedHarness([savedRow({ payment_method_category: "bank-account", provider_reference: "pm_bank" })], {

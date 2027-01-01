@@ -13,6 +13,7 @@ import { decodeWalletFundingAccountLimits, defaultWalletFundingAccountLimits } f
 import type { PrepaidHolding } from "./prepaid-holdings";
 import { createWalletFundingRuntime, type WalletFundingRuntimeDeps } from "./runtime";
 import { createFundingSpendWait } from "./spend-wait";
+import { walletFundingStartTimes } from "../read-model/queries";
 
 const accountId = "acc_synthetic" as const;
 const context: EventStoreContext = {
@@ -537,6 +538,36 @@ describe("what an account is told it can add", () => {
 });
 
 describe("how long added money waits", () => {
+  it("treats a start row without a method as a card", async () => {
+    const query: PgQueryFunction = async <Row>() => ({ rows: [{ funding_id: "wfp_old", created_at: at }] as Row[] });
+    expect((await walletFundingStartTimes({ query }, ["wfp_old"])).get("wfp_old")).toEqual({
+      startedAt: at,
+      method: "card",
+    });
+  });
+
+  it("does not ask Identity about a card with no wait or a bank debit whose longest wait ended", async () => {
+    const accountCreatedAt = vi.fn().mockRejectedValue(new Error("Identity unavailable"));
+    const spend = createFundingSpendWait({
+      resolveAccountLimits: async () =>
+        decodeWalletFundingAccountLimits({
+          spendWaitHours: { card: { newAccount: 0, established: 0 } },
+        }),
+      accountCreatedAt,
+      fundingsStartedAt: async () =>
+        new Map([
+          ["wfp_card", { startedAt: before(hour), method: "card" as const }],
+          ["wfp_bank", { startedAt: before(4 * day), method: "bank-account" as const }],
+        ]),
+    });
+    const fundings = [
+      { fundingId: "wfp_card", capturedAt: at },
+      { fundingId: "wfp_bank", capturedAt: before(3 * day) },
+    ];
+    expect((await spend.spendableAt({ accountId, at, fundings })).get("wfp_card")).toBe(at);
+    expect(accountCreatedAt).not.toHaveBeenCalled();
+  });
+
   it("uses the method at start, the age at start, and the time of capture", async () => {
     const policy = decodeWalletFundingAccountLimits({
       spendWaitHours: { card: { newAccount: 1 }, "bank-account": { newAccount: 72, established: 5 } },

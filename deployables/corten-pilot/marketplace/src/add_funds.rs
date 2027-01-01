@@ -189,7 +189,10 @@ pub enum Step {
         typed: String,
         error: Option<String>,
     },
-    Review { choices: Vec<Review>, changed: bool },
+    Review {
+        choices: Vec<Review>,
+        changed: bool,
+    },
     /// The account cannot add funds now, and whether trying again may help or support must.
     Closed {
         why: String,
@@ -519,9 +522,10 @@ fn stage(funding: &Funding, added: bool, confirmed: bool) -> Stage {
     }
     match funding.payment_state.as_deref() {
         Some("captured") => Stage::Adding,
+        Some("closed") => Stage::Closed,
+        _ if funding.bank_failure.is_some() => Stage::Unknown,
         Some("declined") if funding.confirmation.is_some() => Stage::Declined,
         Some("processing") => Stage::Processing,
-        Some("closed") => Stage::Closed,
         Some("unavailable") => Stage::Stopped,
         _ if confirmed => Stage::Processing,
         Some("ready") if funding.confirmation.is_some() => Stage::Pay,
@@ -698,6 +702,8 @@ mod tests {
         // Right after the seller confirmed, a provider that lags does not ask for the card again.
         assert_eq!(stage(&funding("ready"), false, true), Stage::Processing);
         assert_eq!(stage(&funding("unknown"), false, true), Stage::Processing);
+        let failed = Funding { bank_failure: Some("insufficient-funds".to_owned()), ..funding("unknown") };
+        assert_eq!(stage(&failed, false, true), Stage::Unknown);
         assert_eq!(stage(&funding("declined"), false, true), Stage::Declined);
         let paid = Funding { captured_at: Some("2026-12-24T10:00:00.000Z".into()), ..funding("unknown") };
         assert_eq!(stage(&paid, false, false), Stage::Adding);
