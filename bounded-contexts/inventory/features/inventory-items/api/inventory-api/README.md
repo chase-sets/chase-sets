@@ -21,6 +21,7 @@ a change the other made.
 | `POST /items/{id}/holds` | `holds.rs` |
 | `POST /holds/{id}/release` | `holds.rs` |
 | `POST /checkout-reservations` | `checkouts.rs`, `checkout_sessions.rs`, `holds.rs` |
+| `POST /checkout-reservations/batch` | `checkouts.rs`, `checkout_sessions.rs`, `holds.rs` |
 | `POST /checkout-reservations/{id}/extend` | `checkouts.rs`, `checkout_sessions.rs` |
 | `POST /checkout-reservations/{id}/release` | `checkouts.rs`, `checkout_sessions.rs`, `holds.rs` |
 | `GET /items/{itemId}/channel-stock-allocation` | `items.rs` |
@@ -61,15 +62,10 @@ a change the other made.
 | `POST /channel-skus/tcgplayer/{skuId}/ignore` | `channel_sku_changes.rs` |
 | `GET /turnaround` | `turnaround.rs` |
 
-The host relays the rest:
-
-1. `POST /checkout-reservations/batch`, which keeps up to 50 lines of a checkout in one request. Each line has
-   its own attempt and receipt, so either host goes on with what the other kept.
-2. The stream `GET /import-batches/jobs/{jobId}/events`, while the host is not told where
-   [streams](../../../../../../deployables/platform-api/native/README.md#streams) are counted
-   (`PLATFORM_CONTROL_DATABASE_URL`).
-
-Every other route is here, and a test fails when one is neither here nor left.
+Every route is here, and a test fails when one is not. The host relays the stream
+`GET /import-batches/jobs/{jobId}/events` while it is not told where
+[streams](../../../../../../deployables/platform-api/native/README.md#streams) are counted
+(`PLATFORM_CONTROL_DATABASE_URL`).
 
 `selection.rs` reads a card's product schema: which options were chosen, which are graded and which are
 still to choose. The source profiles that `GET /import-batches/sources` tells are those the
@@ -334,21 +330,28 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    checkout, the line, the item, the seller and how many. It has to be what the checkout showed its buyer:
    one item of a seller's once, for all its copies, under the key of its first line
    (`checkout_sessions.rs`). What it showed before counts as well, so that an earlier hold can be let go.
-2. The id of the hold is made of the checkout, the line, the item and which of the line's holds it is. So the
+2. `POST /checkout-reservations/batch` asks for 1 to 50 such lines at once. Each names its own attempt, and is
+   the same change as the line asked for alone, so one request finds what the other kept. They go one after
+   the other, each in a transaction of its own, and the checkout is read once for all. The answer says of each
+   line that it is held, refused, unconfirmed or not tried. Where too few are free the next is tried. Any other
+   refusal, and a line that may be held or not, is the last. None is begun after 10 seconds, but the first is
+   always tried. So the same request again gets further.
+3. The id of the hold is made of the checkout, the line, the item and which of the line's holds it is. So the
    same line asked for again is told the hold it has. Where that is over, the next of 25 names is tried.
-3. What this seller keeps for checkouts nobody came back to is free first, up to 100 of them. The list says
+4. What this seller keeps for checkouts nobody came back to is free first, up to 100 of them. The list says
    which, and the events of each decide. The TypeScript worker ends the others.
-4. `POST /checkout-reservations/{id}/extend` gives 5 minutes from now, three times at most.
+5. `POST /checkout-reservations/{id}/extend` gives 5 minutes from now, three times at most.
    `POST /checkout-reservations/{id}/release` lets the hold go, and tells one that is over as it is. A
    checkout that was cancelled or has its orders keeps nothing more, and can still let go.
-5. The events and the receipts are for the seller's account, by the buyer who asked. The receipt names the
+6. The events and the receipts are for the seller's account, by the buyer who asked. The receipt names the
    buyer's account too, and only the buyer is told it. More time has no receipt: the same request again
    gives more.
-6. What cannot be kept is 409. Its code is `checkout_reservation_unavailable` where too few are free, and
+7. What cannot be kept is 409. Its code is `checkout_reservation_unavailable` where too few are free, and
    `validation_failed` for anything else that Inventory refuses. Many buyers may want one item at once: each
    waits for the one before, for 5 seconds at most. Where that is too short, or anything else fails, it is
-   500, because the stock may be kept all the same. The checkout then looks its attempt up.
-7. The TypeScript API cancels a checkout and asks for the release over HTTP. Checkout's native route calls
+   500, because the stock may be kept all the same. The checkout then looks its attempt up. A line of a
+   batch is `unconfirmed` then.
+8. The TypeScript API cancels a checkout and asks for the release over HTTP. Checkout's native route calls
    `for_checkout.rs` instead, which is the same work, for the same callers, with the same attempt and
    answers, over Inventory's own database access. It does so even where the environment does not name
    `inventory`, or hands that route back to TypeScript.
@@ -411,11 +414,8 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
 
 ## Before the TypeScript routes go
 
-Two things are left to them that this host has to do itself first:
-
-1. A file above the limits of "How a file is sent". The largest request the TypeScript API takes is 18 MiB,
-   which is a file of 8 MiB as text in JSON.
-2. `POST /checkout-reservations/batch`.
+One thing is left to them that this host has to do itself first: a file above the limits of "How a file is sent". The
+largest request the TypeScript API takes is 18 MiB, which is a file of 8 MiB as text in JSON.
 
 ## Database access
 

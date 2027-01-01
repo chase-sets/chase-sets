@@ -259,7 +259,7 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
 }
 
 async fn host() -> SocketAddr {
-    host_before(nobody().await).await
+    host_before(nobody()).await
 }
 
 async fn host_before(upstream: SocketAddr) -> SocketAddr {
@@ -298,7 +298,7 @@ async fn ask(host: SocketAddr, request: String, named: &[&str]) -> (u16, Vec<Str
 /// What Kubernetes asks by a pod's address is answered by this process, and the same by the names of the API.
 #[tokio::test]
 async fn a_host_that_answers_for_the_whole_api_tells_of_its_own_health() {
-    let config = owning(nobody().await, CONTEXTS, "platform-health", "");
+    let config = owning(nobody(), CONTEXTS, "platform-health", "");
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = listener.local_addr().unwrap();
     tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));
@@ -379,7 +379,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "settlement"
         ]
     );
-    let upstream = nobody().await;
+    let upstream = nobody();
     for name in &names {
         // Ends here when a handler asks for a database that only another context says it reads.
         drop(app(owning(upstream, CONTEXTS, name, "")));
@@ -467,7 +467,7 @@ fn a_context_that_sells_is_told_whether_checkout_is_open() {
 /// They are the only routes outside `/api`, and need nothing of a database that does not answer.
 #[tokio::test]
 async fn agent_documents_are_answered_under_the_name_they_were_asked_at() {
-    let config = owning(nobody().await, CONTEXTS, "agent-documents", "");
+    let config = owning(nobody(), CONTEXTS, "agent-documents", "");
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = listener.local_addr().unwrap();
     tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));

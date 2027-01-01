@@ -270,8 +270,10 @@ describe("the platform API's native host in its pod", () => {
       "GET {id}/photos/{photoId}/jpeg",
       "POST {id}/photos/views",
     ].map((route) => route.replace(" ", " /api/marketplace/account/listings/"));
-    const stock = "POST /api/inventory/checkout-reservations";
-    const except = ["GET /api/marketplace/items", ...photos, ...manualSyncRoutes, ...connections, stock, ...writes];
+    const confirm = "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm";
+    const stock = ["", "/batch"].map((path) => `POST /api/inventory/checkout-reservations${path}`);
+    const kept = [confirm, ...stock];
+    const except = ["GET /api/marketplace/items", ...photos, ...manualSyncRoutes, ...connections, ...kept, ...writes];
     expect(nativeApiStagingExcept).toEqual(except);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
@@ -371,17 +373,23 @@ describe("the platform API's native host in its pod", () => {
 
   it("is given what only the changes of a context read once one of them is made here", () => {
     const { checkout } = nativeApiContexts;
-    const byChanges = nativeApiReadByChanges.checkout.map((name) => `DATABASE_URL_${name.toUpperCase()}`);
+    // The platform's own database has a setting of its own.
+    const urlOf = (name) =>
+      name === "control" ? "PLATFORM_CONTROL_DATABASE_URL" : `DATABASE_URL_${name.toUpperCase()}`;
+    const byChanges = nativeApiReadByChanges.checkout.map(urlOf).sort();
     expect(byChanges).not.toEqual([]);
     const given = (except, contexts = { checkout }) =>
-      nativeApiHostOf(contexts, { except }).nativeHost.componentEnv.filter((name) => byChanges.includes(name));
+      nativeApiHostOf(contexts, { except })
+        .nativeHost.componentEnv.filter((name) => byChanges.includes(name))
+        .sort();
     expect(given(["checkout:writes"])).toEqual([]);
     // All of them, and all but one.
     expect(given([])).toEqual(byChanges);
     expect(given(["POST /api/marketplace/account/checkout-sessions"])).toEqual(byChanges);
-    // Another context reads the same whether or not it makes changes.
+    // Another context reads one of them whether or not it makes changes.
     const both = { checkout, collections: nativeApiContexts.collections };
-    expect(given(["checkout:writes", "collections:writes"], both)).toEqual(byChanges);
+    expect(both.collections).toContain("pricing");
+    expect(given(["checkout:writes", "collections:writes"], both)).toEqual([urlOf("pricing")]);
   });
 
   // Without the database of a source, a read that follows a change there waits for a checkpoint, and may be 503
