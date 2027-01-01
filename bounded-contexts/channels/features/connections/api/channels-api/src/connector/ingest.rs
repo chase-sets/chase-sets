@@ -1,11 +1,16 @@
 //! What an extension brings in: orders and exports of TCGplayer, as it has read them. `POST /connections/{id}/ingest`
-//! of `transport-routes.ts`. Each is kept once and as it came, and a worker reads it afterwards. What answers a
-//! question of ours (the history of orders, what a SKU is, prices of the market) goes to the TypeScript API.
+//! of `transport-routes.ts`. Each is kept once and as it came, and a worker reads it afterwards. What a SKU
+//! is answers a question of ours ([`skus`]). The history of orders and prices of the market do so too, and go to the
+//! TypeScript API.
 
-use super::{ACCEPTED, Connector, Identity, Refusal, claims, finish, grants, policy::bearer};
+use super::{
+    ACCEPTED, Connector, Identity, Refusal, claims, finish, grants,
+    policy::bearer,
+    skus::{self, Answers},
+};
 use crate::{configuration::Which, manual::snapshot::LOCK};
 use chase_sets_api_mounts::{Answer, Call, LARGEST_BODY};
-use chase_sets_channels_live_export_snapshot_runner::{policy::Limits, snapshot::Snapshot};
+use chase_sets_channels_live_export_snapshot_runner::snapshot::{Limits, Snapshot};
 use chase_sets_event_store::{Param, Session, Type, now, room::changes_only_databases};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
@@ -19,12 +24,8 @@ const ORDER: &str = "order";
 const SHIPPING: &str = "channel-order-fulfillment-observation/v1";
 /// `ConnectorInboundKind`
 const KINDS: [&str; 3] = [ORDER, EXPORT, SHIPPING];
-/// What answers a question of ours.
-const ANSWERS: [&str; 3] = [
-    "order-history/v1",
-    "sku-facts/v1",
-    "seller-market-evidence/v1",
-];
+/// What answers a question of ours, for the TypeScript API.
+const ELSEWHERE: [&str; 2] = ["order-history/v1", "seller-market-evidence/v1"];
 /// `canarySalePullId`: no canary can be asked for any more, so nothing is taken of one.
 const CANARY_PULL: &str = "ready-to-ship-canary:";
 const CANARY_LENGTH: usize = 47;
@@ -66,6 +67,7 @@ enum Sent {
     Left,
     Refused,
     Brought(Brought),
+    Answered(Answers),
 }
 
 impl Sent {
@@ -75,10 +77,11 @@ impl Sent {
             return Self::Left;
         };
         let kind = value.get("inboundKind").and_then(Value::as_str);
-        if kind.is_some_and(|kind| ANSWERS.contains(&kind)) {
-            return Self::Left;
+        match kind {
+            Some(kind) if ELSEWHERE.contains(&kind) => Self::Left,
+            Some(skus::KIND) => Answers::of(&value).map_or(Self::Refused, Self::Answered),
+            _ => Brought::of(&value, limits).map_or(Self::Refused, Self::Brought),
         }
-        Brought::of(&value, limits).map_or(Self::Refused, Self::Brought)
     }
 }
 
@@ -130,7 +133,7 @@ impl Brought {
     }
 }
 
-fn closed<'v>(value: &'v Value, known: &[&str]) -> Option<&'v Map<String, Value>> {
+pub fn closed<'v>(value: &'v Value, known: &[&str]) -> Option<&'v Map<String, Value>> {
     let fields = value.as_object()?;
     fields
         .keys()
@@ -250,14 +253,20 @@ impl Connector {
         }
         let limits = self.policy().await?.limits;
         let body = call.body.read_up_to(LARGEST_BODY).await;
-        let brought = match Sent::of(&body.map_err(|_| Refusal::Unavailable)?, limits) {
-            Sent::Left => return Ok(false),
-            Sent::Refused => return Err(Refusal::InvalidRequest),
-            Sent::Brought(brought) => brought,
-        };
+        let sent = Sent::of(&body.map_err(|_| Refusal::Unavailable)?, limits);
         let which = Which {
             account: of.account,
             id: of.connection,
+        };
+        let brought = match sent {
+            Sent::Left => return Ok(false),
+            Sent::Refused => return Err(Refusal::InvalidRequest),
+            Sent::Answered(answers) => {
+                self.answered(which, (token, &grant), answers, identity)
+                    .await?;
+                return Ok(true);
+            }
+            Sent::Brought(brought) => brought,
         };
         let mut held = self.hold(which).await?;
         let done = async {
@@ -305,13 +314,18 @@ mod tests {
         match sent(value) {
             Sent::Brought(brought) => Some(brought),
             Sent::Refused => None,
-            Sent::Left => panic!("left: {value}"),
+            Sent::Left | Sent::Answered(_) => panic!("no order and no export: {value}"),
         }
     }
 
     #[test]
-    fn what_answers_a_question_is_left() {
-        for kind in ANSWERS {
+    fn what_answers_a_question_is_told_apart() {
+        let answer = json!({ "inboundKind": skus::KIND, "results": [{
+            "skuId": "1", "evidenceDigest": "a".repeat(64), "claim": 1, "outcome": { "kind": "sku-absent" },
+        }] });
+        assert!(matches!(sent(&answer), Sent::Answered(_)));
+        assert_eq!(sent(&json!({ "inboundKind": skus::KIND })), Sent::Refused);
+        for kind in ELSEWHERE {
             assert_eq!(sent(&json!({ "inboundKind": kind })), Sent::Left, "{kind}");
         }
         for body in [

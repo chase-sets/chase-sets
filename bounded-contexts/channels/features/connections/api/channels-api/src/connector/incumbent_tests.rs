@@ -1,7 +1,7 @@
 //! The TypeScript this module follows. When one of these parts changes, carry the change over, or see that nothing
 //! here depends on it, and then take the hash the failure names.
 
-use super::{AUDIT, AUTH, CONTEXT, basis, claims, grants, ingest, pairings, policy};
+use super::{AUDIT, AUTH, CONTEXT, basis, claims, grants, ingest, pairings, policy, skus};
 use crate::incumbent_tests::{hash, part};
 use chase_sets_api_mounts::Access;
 
@@ -32,6 +32,8 @@ const DERIVED: &str = include_str!("../../../../../tcgplayer-csv/domain/derived-
 const WINDOWS: &str = include_str!("../../../../../connector-feed/read-model/dispatch-window.ts");
 const SERVED: &str = include_str!("../../../../../connector-feed/domain/served-policy-identity.ts");
 const SERVING: &str = include_str!("../../../../../connector-feed/domain/policy.ts");
+const SKUS: &str = include_str!("../../../../../connector-feed/domain/sku-reads.ts");
+const ASKED: &str = include_str!("../../../../../connector-feed/read-model/sku-read-claims.ts");
 const CANARIES: &str = include_str!("../../../../../outbound-sync/domain/ready-to-ship-canary.ts");
 const CANONICAL: &str = include_str!("../../../../../outbound-sync/domain/validation.ts");
 const INDEX: &str = include_str!("../../../../../../index.ts");
@@ -415,6 +417,43 @@ fn the_typescript_is_the_one_this_follows() {
             whole,
             0xdfca_6635_026f_053d,
         ),
+        (
+            CLAIMS,
+            "  function skuReadAuthority(",
+            inner,
+            0xef18_43c8_40bb_dc38,
+        ),
+        (
+            CLAIMS,
+            "  async function pairingGrantsSkuReads(",
+            inner,
+            0x0ce5_a9c3_7a9f_c344,
+        ),
+        (
+            CLAIMS,
+            "  async function activeTcgplayerConnection(",
+            inner,
+            0xd5b4_451b_0506_0c31,
+        ),
+        (
+            WINDOWS,
+            "export async function completeReadWindow(",
+            whole,
+            0xd77b_9299_0c0c_7677,
+        ),
+        (
+            ASKED,
+            "export async function consumeSkuReadClaims(",
+            whole,
+            0x4b72_41bc_5de8_d122,
+        ),
+        (
+            SKUS,
+            "export function skuReadsAnswered(",
+            whole,
+            0x0144_f1c4_fc11_fbff,
+        ),
+        (SKUS, "const ID = ", "", 0x5e1e_9600_8068_39f3),
     ];
     for (source, from, to, pin) in pins {
         let found = hash(&part(source, from, to));
@@ -454,6 +493,10 @@ fn a_statement_is_the_typescript_ones() {
         (claims::SEEN, LIVENESS),
         (claims::ALIVE, LIVENESS),
         (ingest::PAYLOAD, INBOUND),
+        (skus::GRANTED, CLAIMS),
+        (skus::ACTIVE, CLAIMS),
+        (skus::TAKE, ASKED),
+        (skus::REST, WINDOWS),
     ];
     for (statement, source) in statements {
         let bare = |text: &str| text.replace('\r', "").replace("::timestamptz", "");
@@ -542,6 +585,13 @@ fn a_bound_is_the_typescript_ones() {
             BASIS,
             "stagedLeftoverMaxUploads",
             basis::UPLOADS.to_string(),
+        ),
+        (SKUS, "skuReadsPerClaim", skus::MOST.to_string()),
+        (SKUS, "skuReadCooldownMs", skus::COOLDOWN_MS.to_string()),
+        (
+            SKUS,
+            "skuReadMaxRetryAfterSeconds",
+            skus::LONGEST_RETRY_SECONDS.to_string(),
         ),
     ] {
         let said = part(source, &format!("const {name} = "), ";\n");

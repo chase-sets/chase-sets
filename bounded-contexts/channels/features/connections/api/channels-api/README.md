@@ -227,7 +227,7 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
 | `POST /channel-connector/oauth/revoke` | `connector/pairings.rs` |
 | `GET /channel-connector/oauth/tcgplayer-staged-import-dispatch-policy` | `connector/policy.rs` and `connector/basis.rs` |
 | `POST /channel-connector/oauth/connections/{id}/claim`, without work | `connector/claims.rs` |
-| `POST /channel-connector/oauth/connections/{id}/ingest`, of orders and exports up to 1 MiB | `connector/ingest.rs` |
+| `POST /channel-connector/oauth/connections/{id}/ingest`, of orders, exports and SKUs up to 1 MiB | `connector/ingest.rs` and `connector/skus.rs` |
 
 What the extension relies on, and so what a change here must keep:
 
@@ -271,9 +271,17 @@ What the extension relies on, and so what a change here must keep:
     the order of `admitted_sequence`, so each of a kind waits for the one before it to be committed. They are taken in
     a pause too, and after the person who paired has left the account. What is not whole is 400
     `{"code":"invalid-input"}`, and no good access is 403 `{"code":"authorization-refused"}`, for which nothing is read.
-12. What answers a question of ours goes on as it came, before the connection is held: the history of orders
-    (`order-history/v1`), what a SKU is (`sku-facts/v1`) and prices of the market (`seller-market-evidence/v1`). So does
-    a body of more than 1 MiB or of a length that is not said, and one that only JavaScript reads as JSON.
+12. What a SKU is (`sku-facts/v1`) it says only when asked, in work a claim gave it. Each question is answered once,
+    by the pairing and the grant it was given to, before its lease is over, and while the connection is active and the
+    person who paired is of the account. Answers of which none was asked for are 409 `{"code":"conflict"}`. After an
+    answer about any SKU the next turn may begin at once, after none in ten seconds, and after TCGplayer asked for a
+    wait when that is over, within an hour.
+13. Channels takes the answers first, in one transaction, and Inventory then keeps each in its own. Where that fails
+    the answer is 503, those before it are kept, and the others are asked for again once their lease is over. The
+    same answers sent again are 409.
+14. Two answers to other questions go on as they came, before the connection is held: the history of orders
+    (`order-history/v1`) and prices of the market (`seller-market-evidence/v1`). So does a body of more than 1 MiB or
+    of a length that is not said, and one that only JavaScript reads as JSON.
 
 A pairing goes through both runtimes as it likes, since neither keeps anything of it in memory:
 
@@ -300,7 +308,7 @@ Where it differs from the TypeScript:
 5. A claim and what is brought read the policy each time, and are 503 while they cannot.
 6. A connection whose history cannot be read is 503 for a claim and for what is brought.
 
-It needs `DATABASE_URL_CHANNELS` and `DATABASE_URL_AUTH`, and the TypeScript API's settings
+It needs `DATABASE_URL_CHANNELS`, `DATABASE_URL_AUTH` and `DATABASE_URL_INVENTORY`, and the TypeScript API's settings
 `UCP_OAUTH_ACCESS_TOKEN_TTL_MS`, `UCP_OAUTH_REFRESH_TOKEN_TTL_MS` and `UCP_OAUTH_AUTHORIZATION_CODE_TTL_MS`. While
 one of them is out of its bounds no tokens and no code of a grant are given, and the answer is 503. Its login needs:
 
@@ -315,11 +323,18 @@ one of them is out of its bounds no tokens and no code of a grant are given, and
    `channel_sync_run_rows`. For claims it needs `SELECT`, `INSERT` and `UPDATE` on
    `channel_connector_dispatch_windows`, and `SELECT` on `channel_order_pull_operations`,
    `channel_live_export_operations` and `channel_tracking_writeback_operations`. For what is brought it needs `INSERT`
-   on `channel_connector_inbound_events` and `channel_connector_inbound_payloads`, and `SELECT` on the first.
+   on `channel_connector_inbound_events` and `channel_connector_inbound_payloads`, `SELECT` on the first, and `SELECT` and
+   `DELETE` on `channel_connector_sku_read_claims`.
 2. In Auth, `SELECT` and `INSERT` on `auth_connector_clients`, `SELECT`, `INSERT` and `UPDATE` on
    `auth_connector_grants`, and `SELECT` on `auth_first_contact_proofs`. While Channels' locks are held these
    statements have no limit of their own. The transaction in Channels is ended when it has been idle for
    `DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS`.
+3. In Inventory, what the worker's
+   [rematch](../../../../../inventory/features/channel-sku-links/api/channel-sku-rematch-runner/README.md) needs for
+   the same rules: `SELECT` and `UPDATE` on `inventory_channel_sku_links` and `inventory_catalog_items`, `SELECT`,
+   `INSERT` and `UPDATE` on `inventory_channel_sku_form_assertions`, and `SELECT` on
+   `inventory_catalog_external_product_references`, `inventory_catalog_external_catalog_item_references` and
+   `inventory_items`.
 
 Unlike the reads above, this mount does need the hashes in `channel_connector_pairings` and
 `auth_connector_grants`. No answer tells one.

@@ -19,7 +19,7 @@ const launched = {
 };
 const canary = `cor_canary_${"0".repeat(36)}`;
 
-const brings =
+export const brings =
   (access: Both, connection: number | string, body: unknown, isUnsaid = false): AskOf =>
   (side) => ({
     method: "POST",
@@ -107,12 +107,12 @@ async function keeps(bench: Bench, name: string, connection: number, right: numb
   }
 }
 
-async function takes(bench: Bench, name: string, ask: AskOf, door: Door) {
+export async function takes(bench: Bench, name: string, ask: AskOf, door: Door) {
   const whole = `${name}, ${door}`;
   const { native } = await bench.compare.same(whole, 202, ask, { door });
   bench.compare.note(whole, native.text === "{}" ? null : `says ${native.text}`);
 }
-async function says(bench: Bench, name: string, status: number, code: string, ask: AskOf, door: Door) {
+export async function says(bench: Bench, name: string, status: number, code: string, ask: AskOf, door: Door) {
   const whole = `${name}, ${door}`;
   const { native } = await bench.compare.same(whole, status, ask, { door });
   bench.compare.note(whole, native.text === JSON.stringify({ code }) ? null : `says ${native.text}, not ${code}`);
@@ -350,7 +350,6 @@ export async function relayed(bench: Bench) {
   const cases: readonly (readonly [name: string, status: number, body: unknown, isUnsaid?: boolean])[] = [
     ["a history without a lease", 400, { inboundKind: "order-history/v1", lease: "a", result: {} }],
     ["a history nobody asked for", 400, { inboundKind: "order-history/v1" }],
-    ["what a SKU is, without any", 400, { inboundKind: "sku-facts/v1", results: [] }],
     ["prices without a seller", 400, { inboundKind: "seller-market-evidence/v1" }],
     ["half of JSON", 400, "{"],
     ["nothing", 400, ""],

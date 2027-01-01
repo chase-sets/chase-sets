@@ -5,6 +5,7 @@ const access = () => import("./native-parity/connector-access");
 const limits = () => import("./native-parity/connector-limits");
 const claims = () => import("./native-parity/connector-claims");
 const ingests = () => import("./native-parity/connector-ingests");
+const skus = () => import("./native-parity/connector-skus");
 const policy = () => import("./native-parity/connector-policy");
 
 describeParity(
@@ -36,6 +37,11 @@ describeParity(
     "what nobody can keep": async () => (await ingests()).unanswered,
     "one order many times": async () => (await ingests()).races,
     "answers to what was asked": async () => (await ingests()).relayed,
+    "what the SKUs are": async () => (await skus()).answered,
+    "how long it waits after that": async () => (await skus()).rested,
+    "who may not say what a SKU is": async () => (await skus()).refusals,
+    "what a SKU is, which nobody can keep": async () => (await skus()).unanswered,
+    "what a SKU is, many times": async () => (await skus()).races,
     "every caller": async () => (await limits()).callers,
     "requests nobody understands": async () => (await limits()).refusals,
     "databases that do not answer": async () => (await limits()).unanswered,

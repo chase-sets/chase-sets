@@ -14,6 +14,7 @@ mod ingest;
 mod pairings;
 mod policy;
 mod said;
+mod skus;
 
 use crate::{
     NAME as CHANNELS,
@@ -34,9 +35,10 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use url::Url;
 
-/// The mount. Its rows are Channels' and Auth's.
+/// The mount. Its rows are Channels' and Auth's, and what a SKU is goes to Inventory.
 pub const NAME: &str = "channel-connector";
 const AUTH: &str = "auth";
+const INVENTORY: &str = "inventory";
 
 const PAIRING: &str = "/api/channels/connections/{id}/connector-pairing";
 const CODE: &str = "/api/channels/connections/{id}/connector-pairing/code";
@@ -110,7 +112,7 @@ pub static CONTEXT: Context = Context {
         ],
         projections: PROJECTIONS,
     },
-    reads: &[CHANNELS, AUTH],
+    reads: &[CHANNELS, AUTH, INVENTORY],
     settings: &[
         setting(ACCESS_LASTS),
         setting(REFRESH_LASTS),
@@ -254,6 +256,7 @@ impl Seller {
 struct Connector {
     db: Pool,
     auth: Pool,
+    inventory: Pool,
     lifetimes: Option<Lifetimes>,
 }
 
@@ -270,6 +273,7 @@ impl Connector {
         Self {
             db: hosted.database(CHANNELS),
             auth: hosted.database(AUTH),
+            inventory: hosted.database(INVENTORY),
             lifetimes: Lifetimes::of(|name| hosted.setting(name)),
         }
     }

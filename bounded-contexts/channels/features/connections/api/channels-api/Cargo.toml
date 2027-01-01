@@ -22,6 +22,8 @@ chase-sets-channels-live-export-snapshot-runner = { path = "../../../live-export
 chase-sets-channels-outbound-operations-runner = { path = "../../../outbound-sync/api/outbound-operations-runner", default-features = false, features = ["runs"] }
 chase-sets-channels-sync-run-runner = { path = "../../../tcgplayer-csv/read-model/sync-run-runner" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
+# Keeps what an extension read of a SKU.
+chase-sets-inventory-channel-sku-rematch-runner = { path = "../../../../../inventory/features/channel-sku-links/api/channel-sku-rematch-runner", features = ["native-postgres"] }
 # Puts back on sale what an ended run held.
 chase-sets-marketplace-inbound-clamp-releaser = { path = "../../../../../marketplace/features/channel-inbound-clamp/api/inbound-clamp-releaser", features = ["native-postgres"] }
 chase-sets-owner-writes = { path = "../../../../../../infrastructure/event-core-postgres/native-owner-writes" }

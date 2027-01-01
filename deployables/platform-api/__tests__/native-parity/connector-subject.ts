@@ -2,12 +2,15 @@ import type { Subject } from "./bench";
 import { seedCallers } from "./callers";
 import { composeTypeScriptApi } from "./hosts";
 
-/** How a seller's extension is paired. The host answers it by a name of its own, and its rows are Channels' and Auth's. */
+/**
+ * How a seller's extension is paired. The host answers it by a name of its own, and its rows are Channels' and Auth's.
+ * What it says of a SKU is kept in Inventory.
+ */
 export const connector: Subject = {
   context: "channels",
   mount: "channel-connector",
   prefix: "channels",
-  others: [],
+  others: ["inventory"],
   grants: {
     channels: [
       "SELECT, INSERT, UPDATE ON channel_connector_pairings, channel_connector_liveness_authority",
@@ -24,6 +27,8 @@ export const connector: Subject = {
       "SELECT, INSERT, UPDATE ON channel_connector_dispatch_windows",
       `SELECT ON channel_order_pull_operations, channel_live_export_operations,
         channel_tracking_writeback_operations`,
+      // What an extension was asked about SKUs, which its answer takes away.
+      "SELECT, DELETE ON channel_connector_sku_read_claims",
       "SELECT, INSERT ON event_store_events",
       "SELECT, INSERT, UPDATE ON event_store_streams",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
@@ -35,6 +40,14 @@ export const connector: Subject = {
       "SELECT, INSERT ON auth_connector_clients",
       "SELECT, INSERT, UPDATE ON auth_connector_grants",
       "SELECT ON auth_first_contact_proofs",
+    ],
+    inventory: [
+      "SELECT, UPDATE ON inventory_channel_sku_links",
+      "SELECT, INSERT, UPDATE ON inventory_channel_sku_form_assertions",
+      // The item is only locked.
+      "SELECT, UPDATE ON inventory_catalog_items",
+      `SELECT ON inventory_catalog_external_product_references, inventory_catalog_external_catalog_item_references,
+        inventory_items`,
     ],
   },
   seed: async (urls) => {

@@ -206,7 +206,7 @@ export async function alike({ compare, databases }: Bench, when: string) {
 /** While a table is not there. */
 export async function away(
   { databases }: Bench,
-  name: typeof context | "auth",
+  name: typeof context | "auth" | "inventory",
   table: string,
   during: () => Promise<void>,
 ) {
