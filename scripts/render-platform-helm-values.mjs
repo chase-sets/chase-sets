@@ -736,6 +736,8 @@ export const nativeApiStagingExcept = [
   "POST /api/marketplace/account/listings/{id}/photos",
   "POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace",
   "GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg",
+  // What several photos of a listing show, said at once. Tried in previews first.
+  "POST /api/marketplace/account/listings/{id}/photos/views",
   ...manualSyncRoutes,
   // From which places a new connection sells. Tried in previews first.
   "POST /api/channels/connections/{id}/activate",

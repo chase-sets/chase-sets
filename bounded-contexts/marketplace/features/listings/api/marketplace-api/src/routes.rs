@@ -52,6 +52,7 @@ const PHOTO_REPLACED: &str = "/api/marketplace/account/listings/{id}/photos/{pho
 const PHOTO_JPEG: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}/jpeg";
 const PHOTO_ORDER: &str = "/api/marketplace/account/listings/{id}/photos/reorder";
 const PHOTO_SAID: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}/classify";
+const PHOTO_VIEWS: &str = "/api/marketplace/account/listings/{id}/photos/views";
 const PHOTO: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}";
 const PRICES: &str = "/api/marketplace/account/listings/prices/bulk";
 const BATCHED: &str = "/api/marketplace/account/listings/batch";
@@ -414,6 +415,7 @@ pub static CONTEXT: Context = Context {
             seller_change(Method::POST, PHOTOS),
             seller_change(Method::POST, PHOTO_ORDER),
             seller_change(Method::POST, PHOTO_SAID),
+            seller_change(Method::POST, PHOTO_VIEWS),
             seller_change(Method::POST, PHOTO_REPLACED),
             seller_change(Method::DELETE, PHOTO),
             read(PHOTO_JPEG, Waits::All),
@@ -1059,6 +1061,7 @@ fn photo_step(rule: &Rule) -> Option<listing_photo_changes::Step> {
     Some(match rule.path {
         PHOTO_ORDER => listing_photo_changes::Step::Reorder,
         PHOTO_SAID => listing_photo_changes::Step::Classify,
+        PHOTO_VIEWS => listing_photo_changes::Step::View,
         PHOTO => listing_photo_changes::Step::Remove,
         _ => return None,
     })

@@ -30,6 +30,7 @@ offer becomes takes its place in that of Ordering.
 | `GET /account/listings/{id}/photos/{photoId}/jpeg` | `listing_photo_files.rs`, `listing_photo_lines.rs` |
 | `POST /account/listings/{id}/photos/reorder` | `listing_photo_changes.rs`, `photos.rs` |
 | `POST /account/listings/{id}/photos/{photoId}/classify` | `listing_photo_changes.rs`, `photos.rs` |
+| `POST /account/listings/{id}/photos/views` | `listing_photo_changes.rs`, `photos.rs` |
 | `DELETE /account/listings/{id}/photos/{photoId}` | `listing_photo_changes.rs`, `photos.rs` |
 | `POST /account/listings/{id}/publish` | `listing_stock.rs`, `evidence.rs` |
 | `POST /account/listings/{id}/pause` | `listing_changes.rs` |
@@ -113,9 +114,8 @@ name the context's changes and reads among them:
 1. What waits at the seller's desk, which asks other contexts and has
    [a crate and a mount of its own](../../../seller-desk/api/seller-desk-api/README.md).
 2. A new listing that comes as a form, as one with photos does.
-3. What several photos show, named at once.
-4. Photos in a form of more than 64 MiB, or of a length it does not say.
-5. A listing's target price, and that it goes on sale on a channel.
+3. Photos in a form of more than 64 MiB, or of a length it does not say.
+4. A listing's target price, and that it goes on sale on a channel.
 
 A route the TypeScript gains fails that test until it is added here or there.
 
@@ -610,7 +610,12 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     the listing does not show, an order that does not name each shown photo once, a place or a view that is no
     short name in lower case, a time of capture that is not written as `2026-12-01T10:00:00Z` is, with or without
     parts of a second, and a withdrawn listing are 400 `listing_command_rejected`. A description of a photo may not
-    hold what a review may not, with the same codes, unless the photo says it already.
+    hold what a review may not, with the same codes, unless the photo says it already. What several photos show is
+    said at once by 1 to 200 entries, each with a photo and its place, and is stored for all of them or for none. A
+    photo that shows it already is passed over, so the same request sent again stores nothing, and one that another
+    change came before is decided again, five times at most. A photo the listing does not show is 409
+    `listing_photo_view_gone`, one chosen for another's place is 400 `listing_photo_view_taken`, and one whose
+    picture shows another place too is 400 `listing_photo_view_same_picture`, each with the `photoId`.
 37. An offer that cannot be accepted is 409 and says what it was: `offer_not_open` for one that is not open, or whose
     buyer is away or not active, `offer_already_accepted`, `listing_not_eligible` for a listing that is not the
     seller's, not on sale or of another product, `listing_evidence_incomplete` and
