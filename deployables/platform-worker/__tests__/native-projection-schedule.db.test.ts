@@ -1958,7 +1958,8 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
   for (const [dying, next] of [both, [...both].reverse()] as const)
     stepWithout("a rebuild that a worker (" + dying + ") began is ended by the next (" + next + ")", async () => {
       const first = await whole("whole-rebuilding-" + dying, dying);
-      const position = (await level("waitlist", await append("waitlist"), 180_000)).position;
+      // So many that a rebuild takes several passes, whatever ran before.
+      const position = (await level("waitlist", await append("waitlist", 480), 180_000)).position;
       const rows = await content("waitlist");
       const controlPlane = createPostgresPlatformControlPlane(pools.control!);
       await pace("waitlist", 0.05);
