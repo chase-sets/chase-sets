@@ -17,7 +17,7 @@ use chase_sets_catalog_sync_scope_planner::{
     profile::Profile,
     scrydex::{Count, Counts, Kind, PROVIDER, counts},
 };
-use chase_sets_projection_runner::postgres::Error;
+use chase_sets_projection_runner::postgres::{Error, Handler};
 use serde_json::{Value, json, value::RawValue};
 use std::{
     sync::LazyLock,
