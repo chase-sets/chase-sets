@@ -502,9 +502,10 @@ pub fn gauge<const N: usize>(
     name: &'static str,
     read: impl Fn() -> [(f64, Vec<KeyValue>); N] + Send + Sync + 'static,
 ) {
-    let gauge = global::meter(SCOPE).f64_observable_gauge(name);
+    let meter = global::meter(SCOPE);
     // The provider keeps the callback; what is returned only names it.
-    let _ = gauge
+    let _ = meter
+        .f64_observable_gauge(name)
         .with_callback(move |observer| {
             for (value, labels) in read() {
                 observer.observe(value, &labels);
