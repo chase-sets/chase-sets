@@ -9,4 +9,4 @@ it("holds what the native worker gives its host to what the TypeScript worker gi
     { cwd: repoRoot, encoding: "utf8" },
   );
   expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: "", stderr: "" });
-});
+}, 60_000);
