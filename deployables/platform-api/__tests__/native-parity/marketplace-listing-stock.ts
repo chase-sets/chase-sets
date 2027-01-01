@@ -654,7 +654,7 @@ export async function stockBroken(bench: Bench) {
   await bench.sync();
 }
 
-/** A COMMIT that answers too late: the listing is read again and tells what was stored. */
+/** A COMMIT that answers too late: nobody knows then, and the same request tells it once it is stored. */
 export async function stockUnanswered(bench: Bench) {
   await begin(bench);
   const put = post(bench, await stocked(bench, 9, [onSale]), quantity, of(3));
@@ -665,7 +665,7 @@ export async function stockUnanswered(bench: Bench) {
   ] as const) {
     const name = `${step} without an answer`;
     await slowly(bench, context, `marketplace.listing.${kind}`, async () => {
-      await bench.compare.same(name, 200, ask);
+      await bench.compare.same(name, 500, ask);
     });
     await align(bench);
     await storing(bench, `${name}, again`, 0, () => bench.compare.same(`${name}, again`, 200, ask, { door: "back" }));

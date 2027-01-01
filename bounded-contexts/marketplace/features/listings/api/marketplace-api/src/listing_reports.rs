@@ -189,6 +189,8 @@ async fn unlisted(
         match listing_changes::closing(db, listing, &[append]).await {
             Ok(stored) => return Ok((is_unlisted || is_for_this, stored)),
             Err(stop) if passes > 0 && stop.is_passing() => {}
+            // Read again, the listing tells whether this report has taken it off sale.
+            Err(listing_changes::Stop::Unanswered(_)) if passes > 0 => {}
             Err(listing_changes::Stop::Awaited(why)) => return Err(Failed(why.into()).into()),
             Err(
                 listing_changes::Stop::Unanswered(failed) | listing_changes::Stop::Failed(failed),
