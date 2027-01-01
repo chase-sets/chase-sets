@@ -11,6 +11,7 @@ describeParity("the native host pays sellers out", async () => (await request())
   "the same key again": async () => (await request()).repeated,
   "a wallet that has less than its page": async () => (await request()).uncharged,
   "whatever Stripe says": async () => (await request()).unsent,
+  "somebody writes to the wallet meanwhile": async () => (await races()).overtaken,
   "somebody else has it": async () => (await races()).takenOver,
   "what is cut short": async () => (await races()).interruptions,
   "many at once": async () => (await races()).races,

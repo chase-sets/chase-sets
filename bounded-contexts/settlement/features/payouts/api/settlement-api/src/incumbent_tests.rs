@@ -669,13 +669,13 @@ fn the_typescript_is_the_one_this_follows() {
             PAYOUT_LIFECYCLE,
             "  async function commitPayoutRequest(",
             "\n  }\n",
-            0x55d2_a0ab_2f57_343f,
+            0x848e_984c_df20_c778,
         ),
         (
             PAYOUT_LIFECYCLE,
             "    async requestPayout(",
             "\n    async markPayoutInTransit(",
-            0x8aaf_73ad_7fb8_9b03,
+            0x7705_bbb1_6fa4_96fc,
         ),
         (
             PAYOUT_PRIMITIVES,

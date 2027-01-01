@@ -354,7 +354,13 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "/** What a credit that returns an earlier spend",
             "function hasLedgerEntry(",
-            0x4270_ab63_d717_631e,
+            0x02fc_0205_08f9_453d,
+        ),
+        (
+            RUNTIME,
+            "    async planPayoutDebits(",
+            "\n    },\n",
+            0x0000_0000_0000_0001,
         ),
         (
             DOMAIN,

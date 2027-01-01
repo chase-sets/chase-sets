@@ -12,6 +12,7 @@ import {
   crowd,
   dies,
   does,
+  earned,
   gaps,
   has,
   kept,
@@ -19,14 +20,17 @@ import {
   on,
   paying,
   pays,
+  reserves,
   same,
   stored,
   ten,
   transferred,
+  twelve,
+  unstored,
 } from "./settlement-payout-request";
 import { refusal } from "./settlement-preview";
 import { plenty, stripeOf } from "./settlement-stripe";
-import { walletOf } from "./settlement-wallets";
+import { tellWallet, walletOf } from "./settlement-wallets";
 import type { Reply } from "./stripe";
 import { deaths, times, type Death } from "./writes";
 
@@ -44,6 +48,7 @@ async function payouts(bench: Bench, side: Side): Promise<readonly string[]> {
   return rows.map((row) => row.id);
 }
 
+/** What somebody does on one side while the payout is made, which has no name before it is stored. */
 type Meanwhile = (side: Side, payout: string) => Promise<unknown>;
 
 /** Asks for a payout, and does something on both sides while this write of it waits. */
@@ -88,6 +93,60 @@ const references = {
   providerStatus: "pending",
 };
 
+/** Others write to the wallet between the look at it and the write of the payout, which then looks at it again. */
+export async function overtaken(bench: Bench) {
+  const { compare } = bench;
+  // The head of the wallet is locked after the payout's.
+  const isPayout = "starts_with(NEW.stream_id, 'settlement.payout-pyo_')";
+  const head: Caught = {
+    table: "event_store_streams",
+    on: "BEFORE INSERT ON event_store_streams",
+    when: isPayout,
+  };
+  for (const [amount, status, replies] of [
+    ["15.00", 400, [plenty]],
+    ["7.51", 400, [plenty]],
+    ["7.50", 201, allWell],
+  ] as const) {
+    const name = `${amount} is reserved meanwhile`;
+    await has(bench, { events: earned("20.00") });
+    const places: Meanwhile = async (side) => {
+      if (side === "native") await tellWallet(bench, account, [reserves(amount)], 2);
+    };
+    const ask = () => does(bench, name, status, pays(bench, twelve, "a key"), replies, "in-transit");
+    await duringIt(bench, head, places, ask);
+    if (status === 400) await unstored(bench, name);
+    const { left } = await sound(bench, name);
+    compare.note(name, left === (status === 400 ? 2_000 : 750) ? null : `the wallet has ${left}`);
+  }
+
+  // Somebody is first each time. A sequence counts what is rolled back as well.
+  const name = "others are first each time";
+  await has(bench);
+  for (const side of sides)
+    await on(bench, side).query(`
+      CREATE SEQUENCE parity_tries;
+      CREATE FUNCTION parity_ahead() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+      BEGIN
+        PERFORM nextval('parity_tries');
+        UPDATE event_store_streams SET current_version = current_version + 1 WHERE stream_id = '${wallet.stream}';
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER parity_ahead BEFORE INSERT ON event_store_streams
+        FOR EACH ROW WHEN (${isPayout}) EXECUTE FUNCTION parity_ahead()`);
+  await does(bench, name, 400, pays(bench, ten, "a key"), [plenty]);
+  await unstored(bench, name);
+  for (const side of sides) {
+    const { rows } = await on(bench, side).query<{ tries: number }>(
+      "SELECT last_value::int AS tries FROM parity_tries",
+    );
+    compare.note(name, rows[0]?.tries === 5 ? null : `${side} tried ${rows[0]?.tries} times`);
+    await on(bench, side).query("DROP FUNCTION parity_ahead CASCADE; DROP SEQUENCE parity_tries");
+  }
+  await does(bench, `${name}, and then not`, 201, pays(bench, ten, "a key"), allWell, "in-transit");
+  await gaps(bench);
+}
+
 /** A check of the workers has the payout, or finished it, while the request for it stood still. */
 export async function takenOver(bench: Bench) {
   const hold: Caught = {
@@ -95,7 +154,6 @@ export async function takenOver(bench: Bench) {
     on: "BEFORE INSERT ON settlement_work_claims",
     when: "NEW.owner_id <> 'another'",
   };
-  const debit = deaths("settlement.wallet.ledger-entry-posted")[0][1];
   const at = new Date().toISOString();
   const takes: Meanwhile = (side, payout) =>
     on(bench, side).query(
@@ -116,14 +174,14 @@ export async function takenOver(bench: Bench) {
       failedAt: at,
     },
   ];
-  for (const [name, write, meanwhile, status] of [
-    ["somebody has it", debit, takes, "requested"],
-    ["somebody sent it", hold, tells(bench, [named, sent]), "in-transit"],
-    ["somebody closed it", hold, tells(bench, [failed]), "failed"],
+  for (const [name, meanwhile, status] of [
+    ["somebody has it", takes, "requested"],
+    ["somebody sent it", tells(bench, [named, sent]), "in-transit"],
+    ["somebody closed it", tells(bench, [failed]), "failed"],
   ] as const) {
     await has(bench);
     const ask = () => does(bench, name, 201, pays(bench, ten, "a key"), [plenty], status);
-    await duringIt(bench, write, meanwhile, ask);
+    await duringIt(bench, hold, meanwhile, ask);
     await does(bench, `${name}, again`, 201, pays(bench, ten, "a key"), [], status);
   }
 
@@ -198,6 +256,14 @@ export async function interruptions(bench: Bench) {
     { table, on: `BEFORE ${on} ON ${table}`, when },
     false,
   ];
+  const entry = (kind: string): Death => {
+    const [, write, isStored] = deaths("settlement.wallet.ledger-entry-posted")[0];
+    return [
+      `the entry of the ${kind}`,
+      { ...write, when: `${write.when} AND NEW.payload->>'kind' = '${kind}'` },
+      isStored,
+    ];
+  };
   const operations = "settlement_provider_operations";
   // How the TypeScript API answers when its database fails there, how many things Stripe was asked to make, and what
   // the same key is told then: nothing was begun, or nobody knows yet, or how it is.
@@ -205,9 +271,9 @@ export async function interruptions(bench: Bench) {
   const found: readonly (readonly [Death, refused: number, made: number, Then])[] = [
     [row("the key", "settlement_payout_request_idempotency", "INSERT"), 400, 0, "anew"],
     [deaths(requested)[0], 400, 0, "unknown"],
+    [entry("payout"), 400, 0, "unknown"],
+    [entry("fee"), 400, 0, "unknown"],
     [deaths(requested)[1], 400, 0, "requested"],
-    [deaths("settlement.wallet.ledger-entry-posted")[0], 201, 0, "requested"],
-    [deaths("settlement.wallet.ledger-entry-posted")[1], 201, 0, "requested"],
     [row("the hold", "settlement_work_claims", "INSERT"), 400, 0, "requested"],
     [row("what is asked", operations, "INSERT"), 400, 0, "requested"],
     [row("what was made", operations, "UPDATE", "NEW.status = 'succeeded'"), 201, 1, "requested"],
@@ -248,7 +314,8 @@ export async function interruptions(bench: Bench) {
     if (then !== "anew") compare.note(name, namesAsked(bench).length === 0 ? null : "asked Stripe again");
     const many = (await payouts(bench, "native")).length;
     compare.note(name, many === (isUnknown ? 0 : 1) ? null : `there are ${many} payouts`);
-    await sound(bench, name);
+    const { left } = await sound(bench, name);
+    compare.note(name, left === (isUnknown ? 50_000 : 49_000) ? null : `the wallet has ${left}`);
   }
 
   const name = "nobody waits";
@@ -318,12 +385,14 @@ export async function races(bench: Bench) {
   );
   const done = answers.filter(({ status }) => status === 201).map((answer) => answer.json<Told>());
   const all = await payouts(bench, "native");
-  // With this many at once a payout that failed may lose every turn at being closed. A later check closes it.
-  const lost = answers.filter(({ status, text }) => status === 400 && text.includes("Expected stream version"));
-  const isEach = done.length <= all.length && all.length <= done.length + lost.length;
-  compare.note(many, isEach ? null : `${done.length} answers for ${all.length} payouts, and ${lost.length} lost`);
+  compare.note(many, done.length === all.length ? null : `${done.length} answers for ${all.length} payouts`);
+  const others = answers.filter(
+    ({ status, text }) => status === 400 && !/too low for this payout|Expected stream version/.test(text),
+  );
+  for (const { text } of others) compare.note(many, `says ${text}`);
   const sent = done.filter(({ status }) => status === "in-transit").map((payout) => payout.id);
-  compare.note(many, sent.length > 0 && sent.length <= 5 ? null : `${sent.length} were sent`);
+  const isSound = sent.length > 0 && sent.length <= 5 && sent.length === done.length;
+  compare.note(many, isSound ? null : `${sent.length} of ${done.length} were sent`);
   once(many, sent.length);
   const { costs } = await sound(bench, many);
   for (const payout of sent) if (costs.get(payout) !== -10_000) compare.note(many, `${payout} was not paid for`);
