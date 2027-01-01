@@ -1,13 +1,18 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
-  createIsolatedPostgresTestSchema,
-  type IsolatedPostgresTestSchema,
-} from "@chase-sets/event-core-postgres/postgres-db-test-support";
+  closeMultiContextTestPools,
+  createMultiContextTestDatabaseUrls,
+  createMultiContextTestPools,
+  ensureMultiContextTestDatabases,
+  resetMultiContextTestSchemas,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { buildCreatePolicyDocumentCommand } from "@chase-sets/platform-policy/commands";
 import type { PolicyDefinition } from "@chase-sets/platform-policy/define-policy";
-import { platformPolicySchemaSql } from "@chase-sets/platform-policy/schema";
 import { settlementPayoutBoundsPolicy, settlementPayoutFeePolicy } from "../../features/payouts/domain/payout-policy";
 import { settlementClearancePolicy } from "../../features/wallets/domain/clearance-policy";
+import { module as contextModule } from "../../index";
 import { seedSettlementDatabase } from "./seed";
 import { createSettlementServices } from "./services";
 
@@ -21,7 +26,7 @@ const policyDefinitions = [
   settlementPayoutBoundsPolicy,
   settlementPayoutFeePolicy,
 ] as unknown as readonly PolicyDefinition<unknown>[];
-const bootstrap = (pool: IsolatedPostgresTestSchema["pool"]) =>
+const bootstrap = (pool: PgTransactionalPool) =>
   seedSettlementDatabase(pool, undefined, { enabledDataProfiles: ["critical-bootstrap"], environmentName: "test" });
 const context = {
   tenantId: "tnt_first_policies" as never,
@@ -29,22 +34,25 @@ const context = {
 };
 
 describeDb("the first settlement policies", () => {
-  let schema: IsolatedPostgresTestSchema;
+  let pools: Readonly<Record<"settlement", PgTransactionalPool>>;
+  const pool = () => pools["settlement"];
+
+  beforeAll(async () => {
+    const urls = createMultiContextTestDatabaseUrls(adminDatabaseUrl!, ["settlement"], "settlement_first_policies");
+    await ensureMultiContextTestDatabases(adminDatabaseUrl!, urls);
+    pools = createMultiContextTestPools(urls);
+  });
 
   beforeEach(async () => {
-    schema ??= await createIsolatedPostgresTestSchema(adminDatabaseUrl!, "settlement_first_policies");
-    await schema.reset();
-    await schema.pool.query(platformPolicySchemaSql);
-    await schema.pool.query("TRUNCATE TABLE platform_policy_documents, platform_policy_document_history");
+    await resetMultiContextTestSchemas(pools);
+    await bootstrapContextDatabase(contextModule, pool());
   });
 
-  afterAll(async () => {
-    await schema?.close();
-  });
+  afterAll(async () => closeMultiContextTestPools(pools));
 
   const storedPolicies = async () =>
     (
-      await schema.pool.query<{ policy_key: string; status: string }>(
+      await pool().query<{ policy_key: string; status: string }>(
         `SELECT payload->>'policyKey' AS policy_key, payload->>'status' AS status
          FROM event_store_events
          WHERE event_type LIKE 'platform-policy.document.%'
@@ -54,15 +62,15 @@ describeDb("the first settlement policies", () => {
   const first = policyDefinitions.map(({ policyKey }) => policyKey).sort();
 
   it("puts each policy in force once in a new environment", async () => {
-    await bootstrap(schema.pool);
-    await bootstrap(schema.pool);
+    await bootstrap(pool());
+    await bootstrap(pool());
     expect(await storedPolicies()).toEqual(first.map((policyKey) => [policyKey, "active"]));
   });
 
   it.each(["active", "inactive"] as const)(
     "adds nothing beside an operator's %s policies while the read model is empty",
     async (status) => {
-      const { policies } = createSettlementServices(schema.pool);
+      const { policies } = createSettlementServices(pool());
       for (const [index, definition] of policyDefinitions.entries()) {
         // A random id, as every document had before ids were derived.
         await policies.commandHandler({
@@ -79,7 +87,7 @@ describeDb("the first settlement policies", () => {
         });
       }
 
-      await bootstrap(schema.pool);
+      await bootstrap(pool());
 
       expect(await storedPolicies()).toEqual(first.map((policyKey) => [policyKey, status]));
     },
