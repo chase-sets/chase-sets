@@ -1401,7 +1401,8 @@ async function resolveRegistrationConsentSubmission(page, baseUrl) {
       response.status(),
     );
   }
-  return { resolution: await response.json(), affirmed: false };
+  const resolution = await response.json();
+  return { resolution, affirmed: resolution.requirements.length > 0 };
 }
 
 async function registerSyntheticAccountSession(page, options, baseUrl, account) {

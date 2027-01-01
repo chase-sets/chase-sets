@@ -9,6 +9,8 @@ export const catalogSourceObservationsApiDetailMappingEnglishTranslations = {
     "The refreshed operator session is still being rejected.",
   "catalog.features.sourceObservations.api.providerAdapters.tcgplayer.credential.authenticationFailed":
     "Authentication was rejected without retained rate-budget evidence.",
+  "catalog.features.sourceObservations.api.promotion.itemChanged":
+    "This item changed while it was being promoted. Promote it again.",
   "catalog.features.sourceObservations.api.route.source.observation.not.found": "Source observation not found.",
   "catalog.features.sourceObservations.api.route.bulk.job.not.found": "Bulk job was not found.",
   "catalog.features.sourceObservations.api.route.bulk.job.invalid.filter":

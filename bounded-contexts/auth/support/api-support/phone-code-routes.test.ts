@@ -8,6 +8,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import {
+  AFFIRMED_REGISTRATION_CONSENT_SUBMISSION,
   SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION,
   withRegistrationConsentResolution,
 } from "./registration-consent-test-support";
@@ -101,10 +102,16 @@ describe("phone code auth routes", () => {
     return Object.assign(new Error("synthetic Identity failure"), { status, body });
   }
 
-  async function requestWithIdentityError(status: number, body: unknown) {
+  const restored: unknown[] = [];
+  async function requestWithIdentityError(status: number, body: unknown, registrationConsent?: unknown) {
+    restored.length = 0;
     contractRequestId += 1;
     const phone = `+1312555${String(1000 + contractRequestId).padStart(4, "0")}`;
     const query = vi.fn(async (sql: string, params: readonly unknown[] = []) => {
+      if (sql.includes("SET consumed_at = NULL")) {
+        restored.push(params[0]);
+        return { rows: [] };
+      }
       if (sql.includes("UPDATE identity_phone_code_tokens")) {
         return {
           rows: [
@@ -138,16 +145,34 @@ describe("phone code auth routes", () => {
       notificationOutbox: { enqueueNotification: vi.fn() },
     };
     mockCreateIdentityAuthRequestClient.mockReturnValue({
-      createPersonalIdentity: vi.fn(async () => {
+      createPersonalIdentity: vi.fn(async (params: { registrationConsent: unknown }) => {
+        expect(params.registrationConsent).toEqual(
+          registrationConsent ?? SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION,
+        );
         throw identityError(status, body);
       }),
     });
     return buildApp(services).request("/phone-code/consume", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-forwarded-for": `203.0.116.${contractRequestId}` },
-      body: JSON.stringify({ tokenId: `cmd_contract_${contractRequestId}`, phone, code: "123456" }),
+      body: JSON.stringify({
+        tokenId: `cmd_contract_${contractRequestId}`,
+        phone,
+        code: "123456",
+        registrationConsent,
+      }),
     });
   }
+
+  it("hands on the answer the page brought, and keeps the code usable when Identity wants another", async () => {
+    const error = consentRejections[1];
+    const response = await requestWithIdentityError(400, { error }, AFFIRMED_REGISTRATION_CONSENT_SUBMISSION);
+    expect(response.status).toBe(400);
+    expect(restored).toEqual(["cmd_contract"]);
+
+    await requestWithIdentityError(409, { error: conflicts[0] }, AFFIRMED_REGISTRATION_CONSENT_SUBMISSION);
+    expect(restored).toEqual([]);
+  });
 
   it.each(consentRejections)("relays the recognized $code rejection body unchanged", async (rejection) => {
     const response = await requestWithIdentityError(400, { error: rejection });

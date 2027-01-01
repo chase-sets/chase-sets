@@ -43,6 +43,7 @@ use crate::{
     app::{Shared, read_failed, url},
     recovery::valid_attempt,
     register::landing,
+    registration_consent::{self, Answer, Terms},
     sign_in::{Authenticated, DEFAULT_SUCCESS, complete},
     text::Pilot,
     views::{self, Layout},
@@ -111,6 +112,9 @@ pub enum Invitation {
         account_name: String,
         invited_by_name: String,
         role_label: String,
+        /// Accepting makes this person's account, so they agree to the terms first.
+        #[serde(default)]
+        registers: bool,
     },
     Expired,
     Revoked,
@@ -131,6 +135,9 @@ pub struct AcceptForm {
     pub challenge: String,
     pub external_credential_id: String,
     pub webauthn_response: String,
+    /// The terms the page showed a new person, and that they agreed to them.
+    pub terms: String,
+    pub agree: String,
 }
 
 impl AcceptForm {
@@ -205,6 +212,24 @@ pub struct InviteScreen {
     pub failed_safe: bool,
     /// Why the first password typed was not taken: it is too easy to guess.
     pub weak_password: Option<&'static str>,
+    /// What a new person agrees to; none for someone who has an account.
+    pub terms: Terms,
+    /// Refused because the terms were not agreed to, or changed.
+    pub terms_needed: bool,
+}
+
+impl InviteScreen {
+    /// The terms, when accepting makes an account or the API asked for them.
+    async fn with_terms(mut self, req: &Req, caller: &Caller<'_>, answered: Option<&Value>) -> Self {
+        let asks = match &self.invitation {
+            Invitation::Pending { registers, .. } => *registers || self.terms_needed,
+            _ => false,
+        };
+        if asks {
+            self.terms = Terms::read(caller, req.t(), answered).await;
+        }
+        self
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -316,8 +341,10 @@ pub(crate) async fn page(
         phase: None,
         failed_safe: false,
         weak_password: None,
+        terms: Terms::None,
+        terms_needed: false,
     };
-    render(&req, StatusCode::OK, &screen)
+    render(&req, StatusCode::OK, &screen.with_terms(&req, &caller, None).await)
 }
 
 /// Accept, or check an attempt's status.
@@ -340,19 +367,25 @@ pub(crate) async fn write(
         phase: None,
         failed_safe: false,
         weak_password: None,
+        terms: Terms::None,
+        terms_needed: false,
     };
+    let agreement = Answer::of(&form.terms, &form.agree);
     let attempt = attempt_text(&form.attempt).to_owned();
-    if !valid_attempt(&attempt) || (passkey && form.credential().is_missing()) {
-        // No attempt the API could apply, or a passkey without its credential: nothing was sent.
+    screen.terms_needed = form.intent != "status" && agreement == Answer::Missing;
+    if !valid_attempt(&attempt) || (passkey && form.credential().is_missing()) || screen.terms_needed {
+        // No attempt the API could apply, a passkey without its credential, or terms not agreed to:
+        // nothing was sent.
         screen.invitation = inspect(&caller, client, id, token).await.unwrap_or(Invitation::Unavailable);
         screen.failed_safe = true;
+        let screen = screen.with_terms(&req, &caller, agreement.given()).await;
         return render(&req, StatusCode::UNPROCESSABLE_ENTITY, &screen);
     }
     if form.intent == "status" {
         screen.phase = Some((status(&caller, client, id, token, &attempt).await, attempt));
         return render(&req, StatusCode::OK, &screen);
     }
-    let body = form.body(id, token, &attempt);
+    let body = agreement.with(form.body(id, token, &attempt));
     let answer = post::<Value>(&caller, client, "/api/auth/invitations/accept", Some(&attempt), body).await;
     let p: Pilot = req.t();
     screen.weak_password = answer.as_ref().err().and_then(|error| match error.code() {
@@ -360,6 +393,7 @@ pub(crate) async fn write(
         Some("password_too_common") => Some(p.sign_in_error_password_common()),
         _ => None,
     });
+    screen.terms_needed = answer.as_ref().err().is_some_and(registration_consent::refused);
     let phase = match read_answer(answer) {
         Ok(Accepted::Signed(result, receipt)) => {
             return complete(&req, &config, &landing(DEFAULT_SUCCESS, receipt.as_ref()), result);
@@ -368,6 +402,8 @@ pub(crate) async fn write(
         Ok(Accepted::FailedSafe) => {
             screen.invitation = inspect(&caller, client, id, token).await.unwrap_or(Invitation::Unavailable);
             screen.failed_safe = true;
+            let answered = agreement.given().filter(|_| !screen.terms_needed);
+            let screen = screen.with_terms(&req, &caller, answered).await;
             return render(&req, StatusCode::UNPROCESSABLE_ENTITY, &screen);
         }
         Err(()) => status(&caller, client, id, token, &attempt).await,

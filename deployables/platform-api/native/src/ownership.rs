@@ -152,6 +152,11 @@ impl Ownership {
         })
     }
 
+    /// Whether a context is enabled.
+    pub fn has(&self, name: &str) -> bool {
+        self.contexts.iter().any(|one| one.mount.name == name)
+    }
+
     pub fn contexts(&self) -> &[&'static Context] {
         &self.contexts
     }

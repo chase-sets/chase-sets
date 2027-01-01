@@ -25,6 +25,7 @@ import {
   createPostgresPromotionTargetExclusion,
   type PromotionTargetAuthority,
 } from "../api/promotion/promotion-target-exclusion";
+import { reserveKeys } from "./stepwise-promotion-session";
 import {
   useSeededCatalogDatabase,
   type ProvisionCatalogSnapshot,
@@ -152,5 +153,9 @@ export function usePromotionTargetExclusionFixture(
     });
   }
 
-  return { persistedMappingContract, record, retainedPlan, itemCreations, boundary, acquire };
+  async function reserve(...target: Parameters<typeof acquire>) {
+    return reserveKeys(await acquire(...target), context);
+  }
+
+  return { persistedMappingContract, record, retainedPlan, itemCreations, boundary, acquire, reserve };
 }

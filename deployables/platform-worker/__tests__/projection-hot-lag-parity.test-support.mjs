@@ -95,10 +95,9 @@ const cases = [
     },
   ],
   [
-    "the live worker passes a Date, which the incumbent does not interpret as an age",
+    "the live worker passes a Date",
     "hot-lane-queueing",
     { projectionWakeIntentBreakdown: [hot({ oldestCreatedAt: new Date("2026-12-01T12:00:03.000Z") })] },
-    { timestampSource: "live-worker" },
   ],
   [
     "occupied slot outranks background pressure; explicit age wins over older timestamp",
@@ -148,7 +147,6 @@ const cases = [
 for (const [label, cause, workerStatus, options] of cases) {
   const input = {
     checkedAt: "2026-12-01T12:00:10.000Z",
-    timestampSource: "serialized-snapshot",
     workerStatus,
     ...options,
   };
@@ -163,9 +161,6 @@ for (const [label, cause, workerStatus, options] of cases) {
   );
   assert.equal(incumbent.attribution.primaryCause, cause, label);
   assert.deepEqual(native, incumbent, label);
-  if (input.timestampSource === "live-worker") {
-    assert.equal(native.signals.hotLane.oldestHotQueuedAgeMs, null, label);
-  }
   assert.ok(!JSON.stringify(native).includes("private-fixture-marker"), label);
 }
 

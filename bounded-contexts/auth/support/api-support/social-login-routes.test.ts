@@ -16,6 +16,7 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import {
+  AFFIRMED_REGISTRATION_CONSENT_SUBMISSION,
   SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION,
   withRegistrationConsentResolution,
 } from "./registration-consent-test-support";
@@ -303,17 +304,76 @@ describe("social login routes", () => {
     return Object.assign(new Error("synthetic Identity failure"), { status, body });
   }
 
-  async function callbackWithIdentityError(journey: "registration" | "sign-in", status: number, body: unknown) {
+  async function callbackWithIdentityError(
+    journey: "registration" | "sign-in",
+    status: number,
+    body: unknown,
+    cookie?: string,
+  ) {
     const services = createServices({ existingUser: null });
     mockIdentityMutations.createPersonalIdentity.mockRejectedValue(identityError(status, body));
     mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
     const app = buildApp(services);
     await app.request(`/social/google/start?journey=${journey}&returnTo=/account`);
-    return app.request("/social/google/callback?state=social_token&code=provider-code");
+    return app.request("/social/google/callback?state=social_token&code=provider-code", {
+      headers: cookie ? { cookie } : {},
+    });
   }
 
+  it.each([
+    ["google", AFFIRMED_REGISTRATION_CONSENT_SUBMISSION],
+    ["facebook", SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION],
+    ["magic-link", SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION],
+  ])("uses a kept answer only for the provider it was given for (%s)", async (way, submission) => {
+    const kept = encodeURIComponent(
+      JSON.stringify({ for: way, attempt: "social_token", submission: AFFIRMED_REGISTRATION_CONSENT_SUBMISSION }),
+    );
+    const response = await callbackWithIdentityError(
+      "registration",
+      400,
+      { error: consentRejections[1] },
+      `chase_sets_registration_consent=${kept}`,
+    );
+    expect(mockIdentityMutations.createPersonalIdentity).toHaveBeenCalledWith(
+      expect.objectContaining({ registrationConsent: submission }),
+    );
+    expect(response.headers.get("Location")).toBe(
+      "/register?socialLoginError=registration_consent_unavailable&returnTo=%2Faccount",
+    );
+    expect(response.headers.getSetCookie()).toEqual([
+      expect.stringMatching(/^chase_sets_registration_consent=;.*Max-Age=0/),
+    ]);
+  });
+
+  it.each(["google", "facebook"] as const)(
+    "never uses an earlier %s agreement on a shared browser",
+    async (providerName) => {
+      const app = buildApp(createServices({ existingUser: null, providerName }));
+      mockIdentityMutations.createPersonalIdentity.mockRejectedValue(
+        identityError(400, { error: consentRejections[1] }),
+      );
+      mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
+      const prior = encodeURIComponent(
+        JSON.stringify({
+          for: providerName,
+          attempt: "someone_else",
+          submission: AFFIRMED_REGISTRATION_CONSENT_SUBMISSION,
+        }),
+      );
+      const headers = { cookie: `chase_sets_registration_consent=${prior}` };
+      const start = await app.request(`/social/${providerName}/start?journey=registration`, { headers });
+      await app.request(`/social/${providerName}/callback?state=social_token&code=provider-code`, { headers });
+      expect(mockIdentityMutations.createPersonalIdentity).toHaveBeenCalledWith(
+        expect.objectContaining({ registrationConsent: SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION }),
+      );
+      expect(start.headers.getSetCookie()).toEqual([
+        expect.stringMatching(/^chase_sets_registration_consent=;.*Max-Age=0/),
+      ]);
+    },
+  );
+
   it.each(["registration", "sign-in"] as const)(
-    "uses the %s consent fallback for every recognized rejection",
+    "goes to the registration page, which shows the terms, for every recognized rejection of a %s",
     async (journey) => {
       for (const rejection of consentRejections) {
         const response = await callbackWithIdentityError(journey, 400, { error: rejection });
@@ -322,9 +382,8 @@ describe("social login routes", () => {
         expect(response.headers.get("X-Remix-Reload-Document")).toBe("true");
         const location = new URL(response.headers.get("Location")!, "https://marketplace.test");
         expect(response.headers.get("Location")).toBe(
-          `${journey === "registration" ? "/register" : "/sign-in"}?socialLoginError=registration_consent_unavailable`,
+          "/register?socialLoginError=registration_consent_unavailable&returnTo=%2Faccount",
         );
-        expect(location.pathname).toBe(journey === "registration" ? "/register" : "/sign-in");
         expect(location.searchParams.get("socialLoginError")).toBe("registration_consent_unavailable");
         expect(socialLoginErrorMessage(location.searchParams.get("socialLoginError"))).toBe(
           "Account creation is unavailable right now. Try again in a moment.",
@@ -1709,7 +1768,9 @@ describe("social login routes against real Identity consent and ownership author
     const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
 
     expect(response.status).toBe(302);
-    expect(response.headers.get("Location")).toBe("/register?socialLoginError=registration_consent_unavailable");
+    expect(response.headers.get("Location")).toBe(
+      "/register?socialLoginError=registration_consent_unavailable&returnTo=%2Faccount",
+    );
     expect(services.identity.getUserByEmail).toHaveBeenCalledWith(EMAIL);
     expect(identity.refused).toEqual([]);
     const mintedForCallback = identity.exchanges[1]?.responseBody;
