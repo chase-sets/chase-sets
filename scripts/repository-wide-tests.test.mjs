@@ -42,18 +42,10 @@ describe("repository-wide tests", () => {
   });
 
   it("finds an imported script whose change would not run the test", () => {
-    const script = "scripts/db-test-preflight.mjs";
-    const unitTest = "deployables/platform-api/__tests__/database-pools.test.ts";
-    const dbTest = "infrastructure/event-core-postgres/terraform-database-grant-tls.db.test.ts";
-    const renderer = "scripts/render-platform-helm-values.mjs";
-    for (const test of [unitTest, dbTest]) {
-      expect(read(test, { imports: [script] })).toEqual([script]);
-      expect(read(test, { imports: [renderer] })).toEqual([]);
-    }
-    // Only a unit test imports this one, so a change to it runs no DB tests.
-    const keyMode = "scripts/stripe-key-mode.mjs";
-    expect(read("infrastructure/platform-runtime/config-schema.test.ts", { imports: [keyMode] })).toEqual([]);
-    expect(read("infrastructure/platform-runtime/any.db.test.ts", { imports: [keyMode] })).toEqual([keyMode]);
+    const test = "deployables/platform-api/__tests__/database-pools.test.ts";
+    expect(
+      read(test, { imports: ["scripts/db-test-preflight.mjs", "scripts/render-platform-helm-values.mjs"] }),
+    ).toEqual(["scripts/db-test-preflight.mjs"]);
   });
 
   it("finds a workspace's own Rust, which does not run that workspace's tests", () => {

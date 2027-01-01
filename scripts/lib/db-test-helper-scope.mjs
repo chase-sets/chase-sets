@@ -8,7 +8,11 @@ const withoutExtension = (file) => file.replace(/\.[cm]?[jt]sx?$/, "");
 // Reading the whole checkout takes about a second, and the repository read guard classifies many files in one process.
 const quotedPathsByCheckout = new Map();
 
-/** Lists each code file with the relative paths and package names it quotes. Throws when the search fails. */
+/**
+ * Lists each code file with the relative paths and package names it quotes. Throws when the search fails. Prettier keeps
+ * imports in double quotes. Not followed: a path built at run time, an import of a directory for its index, a wildcard
+ * package export and a query such as ?raw. No import of a repository script goes through the last three.
+ */
 function readQuotedPaths(baseDir) {
   const known = quotedPathsByCheckout.get(baseDir);
   if (known) return known;
@@ -68,9 +72,11 @@ function usersOf(file, importers) {
   return [...found];
 }
 
-/** Returns the tests and Vitest configurations that import a repository script, directly or through other files. */
-export function testsOfScript(script, importers) {
-  return usersOf(script, importers).filter((file) => /\.test\.tsx?$|(?:^|\/)vitest\.config\.[cm]?[jt]s$/.test(file));
+/** Returns the unit tests and Vitest configurations that import a repository script, directly or through other files. */
+export function unitTestsOfScript(script, importers) {
+  return usersOf(script, importers).filter((file) =>
+    /(?<!\.db)\.test\.tsx?$|(?:^|\/)vitest\.config\.(?:ts|mjs)$/.test(file),
+  );
 }
 
 /**

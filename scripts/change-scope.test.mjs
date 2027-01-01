@@ -931,10 +931,10 @@ const changeKinds = [
     affected: [publicPresenceWorkspaceName],
   },
   {
-    name: "a deployment script that a DB test imports",
+    name: "a deployment script",
     changedFiles: ["scripts/platform-kubernetes-deployment.mjs"],
-    flags: [...checksOnly, "dbTestsRequired", "terraformRequired", "deployRequired", "clusterPreviewRequired"],
-    affected: ["@chase-sets/event-core-postgres", publicPresenceWorkspaceName],
+    flags: [...checksOnly, "terraformRequired", "deployRequired", "clusterPreviewRequired"],
+    affected: [publicPresenceWorkspaceName],
   },
   {
     name: "the workspace scheduler with a Helm value",
@@ -1197,7 +1197,7 @@ describe("change-scope", () => {
     it("runs the tests of every workspace when the search fails", () => {
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
       const scope = checkout({ [helper]: "export const rows = [];\n" }, { repository: false })();
-      expect(error).toHaveBeenCalledWith(expect.stringContaining("every test runs"));
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("every workspace's tests run"));
       error.mockRestore();
       expect(scope.dbTestsRequired).toBe(true);
       expect(scope.affectedWorkspaces).toEqual(["@test/alpha", "@test/beta", "@test/gamma"]);
@@ -1229,10 +1229,11 @@ describe("change-scope", () => {
       ["@chase-sets/app-platform-api", "@chase-sets/event-core-postgres"],
       true,
     ],
-    ["scripts/apply-digitalocean-database-grant.mjs", ["@chase-sets/event-core-postgres"], true],
+    // Only a DB test imports it.
+    ["scripts/apply-digitalocean-database-grant.mjs", [], false],
     ["scripts/stripe-key-mode.mjs", ["@chase-sets/platform-runtime"], false],
     ["scripts/clean-logs.mjs", [], false],
-  ])("runs the tests that import %s, and no others", (changedFile, testedWorkspaces, dbTestsRequired) => {
+  ])("runs the unit tests that import %s", (changedFile, testedWorkspaces, dbTestsRequired) => {
     expect(existsSync(changedFile)).toBe(true);
     const scope = classifyChanges({ changedFiles: [changedFile] });
     expect(scope.affectedWorkspaces.toSorted()).toEqual([...testedWorkspaces, publicPresenceWorkspaceName].sort());
@@ -1270,18 +1271,26 @@ describe("change-scope", () => {
     expect(classifyChanges({ changedFiles: [changedFile] }).affectedWorkspaces).toContain(workspaceName);
   });
 
+  it("still runs every DB test for a change of their workflow with a script", () => {
+    const all = listWorkspacePackages({ repoRoot }).filter(({ packageJson }) => packageJson.scripts?.["test:db"]);
+    for (const script of ["scripts/render-platform-helm-values.mjs", "scripts/stripe-key-mode.mjs"]) {
+      const scope = classifyChanges({ changedFiles: [".github/workflows/platform-pr.yml", script] });
+      expect(scope.dbTestsRequired).toBe(true);
+      expect(scope.affectedWorkspaces).toEqual(expect.arrayContaining(all.map(({ name }) => name)));
+    }
+  });
+
   it.each([
-    ["scripts/repository-wide-tests.mjs", false],
-    // It also checks what the DB tests import.
-    ["scripts/lib/repository-read-guard.mjs", true],
-    ["scripts/lib/repository-read-scope.mjs", false],
-  ])("runs every workspace's unit tests for %s", (changedFile, dbTestsRequired) => {
+    "scripts/repository-wide-tests.mjs",
+    "scripts/lib/repository-read-guard.mjs",
+    "scripts/lib/repository-read-scope.mjs",
+  ])("runs every workspace's unit tests, and no DB tests, for %s", (changedFile) => {
     expect(existsSync(changedFile)).toBe(true);
     const workspaces = listWorkspacePackages({ repoRoot });
     const scope = classifyChanges({ changedFiles: [changedFile], workspaces, baseDir: repoRoot });
     expect(scope.affectedWorkspaces).toEqual(workspaces.map(({ name }) => name));
     expect(scope.unitTestsRequired).toBe(true);
-    expect(scope.dbTestsRequired).toBe(dbTestsRequired);
+    expect(scope.dbTestsRequired).toBe(false);
     expect(scope.runtimeAffectedWorkspaces).toEqual([]);
   });
 

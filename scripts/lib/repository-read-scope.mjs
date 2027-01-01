@@ -45,11 +45,8 @@ export function unselectedReads(
   const workspacePath = test.split("/").slice(0, 2).join("/");
   const workspace = workspaces.find(({ root, dirName }) => `${root}/${dirName}` === workspacePath);
   if (!workspace) return [];
-  const isDbTest = /\.db\.test\./.test(test);
-  const selected = (file) => {
-    const scope = classifyChanges({ changedFiles: [file], workspaces });
-    return scope.affectedWorkspaces.includes(workspace.name) && (!isDbTest || scope.dbTestsRequired);
-  };
+  const selected = (file) =>
+    classifyChanges({ changedFiles: [file], workspaces }).affectedWorkspaces.includes(workspace.name);
   if (selected("added-file.ts")) return [];
 
   const known = new Set(tracked);
