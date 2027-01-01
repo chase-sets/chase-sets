@@ -64,6 +64,8 @@ export const catalogMergeCandidateBulkJobPageSize = 50;
 
 const missingWorkUnitGraceMs = 5 * 60_000;
 const maxConflictAttempts = 5;
+/** Tries of a candidate whose Catalog Item another candidate may be making: the third comes three seconds later. */
+const maxSharedItemAttempts = 3;
 const noOutcomes: CatalogMergeCandidateBulkJobCounts = { promoted: 0, deferred: 0, skippedNotEligible: 0, failed: 0 };
 
 /**
@@ -266,6 +268,9 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
       if (
         error instanceof SourceObservationJobCancelledError ||
         isDurableJobHandoffError(error, input) ||
+        ((input.workflowMaxActiveClaims ?? 1) > 1 &&
+          isSharedItemRefusal(error) &&
+          claim.unit.attemptCount < maxSharedItemAttempts) ||
         ((isPassingConflict(error) || isPassingPictureFailure(error)) && claim.unit.attemptCount < maxConflictAttempts)
       ) {
         await workUnitStore.releaseClaim({
@@ -1061,6 +1066,16 @@ function unitTerminalState(outcome: CatalogMergeCandidateBulkUnitResult): "compl
 
 function progressStatus(outcome: CatalogMergeCandidateBulkUnitResult): BulkSourceObservationProgress["status"] {
   return outcome.status === "skipped-not-eligible" ? "skipped" : outcome.status;
+}
+
+/**
+ * What a candidate meets while another one, in another lane, is half way through the Catalog Item they share. Once
+ * that one is done, this one finds the Item whole. An Item that was left half made refuses every try.
+ */
+function isSharedItemRefusal(error: unknown): boolean {
+  return error instanceof CatalogMergeCandidateApplicationError
+    ? error.code === "promotion-application-partial-target" || error.code === "promotion-application-bound-elsewhere"
+    : error instanceof Error && error.message === "promotion-target-bound-elsewhere";
 }
 
 function encodeCompletedJobCursor(input: Readonly<{ completedAt: string; jobId: string }>): string {
