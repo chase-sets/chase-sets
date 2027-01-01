@@ -741,7 +741,7 @@ The fifteenth step is seven groups, and only staging lists them. Five follow `pa
 | Ordering | `offer-accept` | Marketplace | The orders of accepted offers |
 | Ordering | `offer-batch-end` | Checkout | The orders of the accepted part of a batch whose sale ended early |
 
-None of them calls a provider or needs a binding beyond those above, and the widest pass stays as it was. The censuses of the five were clean in both environments on 2026-12-31 and 2027-01-01. But neither environment has ever stored a dispute, so they say nothing of data, and the parity tests are what shows that the five follow one. On 2027-01-01 each of the seven was at an active generation in staging, with no blocked stream in the version it runs, no unfinished rebuild and its checkpoint level.
+None of them calls a provider or needs a binding beyond those above, and the widest pass stays as it was. The censuses of the five were clean in both environments on 2026-12-31 and 2027-01-01. But neither environment has ever stored a dispute, so they say nothing of data, and the parity tests are what shows that the five follow one. Staging's census of `offer-accept` and `offer-batch-end` was clean on 2027-01-01 as well, and it too met no fact that either acts on. On 2027-01-01 each of the seven was at an active generation in staging, with no blocked stream in the version it runs, no unfinished rebuild and its checkpoint level.
 
 `offer-accept` and `offer-batch-end` know no sales tax but zero. Do not list them where `TAX_PROVIDER_BACKED_QUOTES_REQUIRED` is `true`, and take them off the list before it is set. The worker then keeps them on TypeScript by itself in production, and a test of the rendered values fails.
 
