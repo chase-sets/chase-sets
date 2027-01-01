@@ -162,7 +162,7 @@ pub(super) async fn begin<S: Store>(
         return Ok(follow(unit, candidate, complete(unit.candidate)));
     };
     let order = found.order.clone();
-    let rest = Box::new(Rest::Backfill(found));
+    let rest = Box::new(Rest::Backfill(Box::new(found)));
     Ok(match order {
         Some(order) => Step::Picture(Box::new(order), rest),
         None => Step::Next(rest),

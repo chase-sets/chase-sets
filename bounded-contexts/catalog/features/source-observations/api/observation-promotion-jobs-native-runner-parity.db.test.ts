@@ -1312,7 +1312,7 @@ it.skipIf(!config)(
           },
 
           async "x: an import that changes a record while it is applied"() {
-            /** Both lanes, when the provider says something else once the first event of these streams is stored. */
+            /** Both lanes, when the provider says something else as soon as the first events of these streams are stored. */
             const since = async (tag: string, job: string, id: string, streams: string) => {
               await project();
               const [row] = await all(inc, "SELECT status FROM catalog_source_observations WHERE observation_id=$1", [
@@ -1338,9 +1338,12 @@ it.skipIf(!config)(
                   FROM event_store_events WHERE stream_id='${stream}' ORDER BY stream_version DESC LIMIT 1;
                 END IF`;
               const during = async (db: PgTransactionalPool, pass: () => Promise<string>) => {
-                await hinder(importing, [db]);
+                // At the commit, after the append has checked every version it expects.
+                await db.query(`CREATE FUNCTION imports() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN ${importing}; RETURN NULL; END$$;
+                  CREATE CONSTRAINT TRIGGER imports AFTER INSERT ON event_store_events DEFERRABLE INITIALLY DEFERRED
+                    FOR EACH ROW EXECUTE FUNCTION imports()`);
                 const receipt = await pass();
-                await unhinder([db]);
+                await db.query("DROP FUNCTION imports() CASCADE");
                 return receipt + " | " + (await unitStates(db, job));
               };
               await both(tag, job, {

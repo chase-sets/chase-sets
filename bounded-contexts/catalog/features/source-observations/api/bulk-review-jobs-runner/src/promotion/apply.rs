@@ -180,7 +180,7 @@ impl<R> Step<R> {
 pub enum Rest {
     Plan(Prepared),
     Bound(Bound),
-    Backfill(backfill::Found),
+    Backfill(Box<backfill::Found>),
     Rarity(Applied),
     English(Applied),
 }
@@ -303,7 +303,7 @@ pub async fn go_on<S: Store>(
         Rest::Bound(bound) => carried_on(store, unit, bound).await,
         Rest::Backfill(found) => {
             let candidate = found.candidate.clone();
-            let told = backfill::finish(store, unit, found, made).await;
+            let told = backfill::finish(store, unit, *found, made).await;
             told.map(|told| follow(unit, candidate, told))
         }
         Rest::Rarity(applied) => {
