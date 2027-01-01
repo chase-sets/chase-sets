@@ -183,16 +183,14 @@ pub(super) async fn keep_exports(pass: &mut Pass<'_, '_>) -> Result<(), Error> {
     let unchecked = RefCell::new(Vec::new());
     let run = async |steps: &mut Steps<'_>, unread: &Unread, until: Duration| {
         let kept = consume(steps, unread, until).await?;
-        if kept.unchecked {
-            unchecked.borrow_mut().push(unread.0.clone());
+        if let Some(why) = kept.unchecked {
+            unchecked.borrow_mut().push((unread.0.clone(), why));
         }
         Ok(kept.stored)
     };
     pass.step("snapshots", due, |unread| &unread.0, run).await?;
-    // Its marker keeps the reason.
-    for connection in unchecked.into_inner() {
-        let refused = Fault::Failed("check-refused".into());
-        pass.fail(format!("snapshots.{connection}"), refused)?;
+    for (connection, why) in unchecked.into_inner() {
+        pass.fail(format!("snapshots.{connection}"), Fault::Failed(why.into()))?;
     }
     Ok(())
 }
@@ -202,8 +200,8 @@ pub(super) async fn keep_exports(pass: &mut Pass<'_, '_>) -> Result<(), Error> {
 struct Kept {
     /// How many of its exports are new here.
     stored: u64,
-    /// Whether Inventory cannot read the newest.
-    unchecked: bool,
+    /// Why Inventory has no check of the newest queued.
+    unchecked: Option<&'static str>,
 }
 
 /// `consumeConnection`.
@@ -425,8 +423,16 @@ impl<'a> Claim<'a> {
                 content: snapshot.file,
                 rows: &snapshot.listings(),
             };
-            let checked = check(steps, &export, TELLING).await?;
-            kept.unchecked = matches!(checked, Outcome::Refused(_));
+            match check(steps, &export, TELLING).await? {
+                // A later pass goes on with the same export, unless a newer one came.
+                Outcome::Begun => {
+                    kept.unchecked = Some("check-unfinished");
+                    return Ok(kept);
+                }
+                // Its marker keeps the reason.
+                Outcome::Refused(_) => kept.unchecked = Some("check-refused"),
+                Outcome::Queued | Outcome::Superseded => {}
+            }
             break;
         }
         self.on(steps, async |handler: &Handler<'_>| {

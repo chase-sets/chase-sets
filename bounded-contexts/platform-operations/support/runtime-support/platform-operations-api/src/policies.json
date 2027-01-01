@@ -457,6 +457,12 @@
     }
   },
   {
+    "policyKey": "public-presence.waitlist-emails",
+    "contextName": "public-presence",
+    "schemaSummary": "{ postalAddress } (one line; empty means no news or invitation email goes to the waitlist)",
+    "defaultValue": { "postalAddress": "" }
+  },
+  {
     "policyKey": "discovery.query-vocabulary",
     "contextName": "discovery",
     "schemaSummary": "{ expansions: { [key: one lowercase search word, at most 32 characters and no digits]: expansion of 1-6 words, each at most 32 characters, at most 200 characters in all }, at most 200 entries }",

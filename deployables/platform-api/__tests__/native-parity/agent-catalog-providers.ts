@@ -17,11 +17,9 @@ import { forget, sameKeys } from "./agent-kept-keys";
 import { during, minted, throughMemberships } from "./agent-operators";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id } from "./callers";
-import { propose } from "./catalog-acceptance";
 import { confirms, prepare } from "./catalog-batch-confirms";
 import { chosen, record } from "./catalog-batch-previews";
 import { batches, units } from "./catalog-batches";
-import { named, reply, tables as made, unknown, withTcgdex } from "./catalog-creation";
 import { everywhere } from "./catalog-measures";
 import { catalogProviders } from "./catalog-providers-subject";
 import { neutralHost, staging, well, withScrydex } from "./catalog-readiness";
@@ -46,20 +44,17 @@ const sentences = {
   "catalog.preview-scope-sync-batch": "",
   "catalog.confirm-scope-sync-batch": "",
   "catalog.run-provider-refresh": "Run Provider Refresh.",
-  "catalog.create-scopes-from-proposals": "Create Scopes From Proposals.",
 } as const;
 type Tool = keyof typeof sentences;
 const preview = "catalog.preview-scope-sync-batch";
 const confirm = "catalog.confirm-scope-sync-batch";
 const refresh = "catalog.run-provider-refresh";
-const create = "catalog.create-scopes-from-proposals";
 
 /** Each with arguments that fit, about what is not there. No provider is asked for any of them. */
 const ofNothing: Readonly<Record<Tool, Row>> = {
   [preview]: chosen(),
   [confirm]: { ...chosen(), planFingerprint: "p" },
   [refresh]: { providerKey: " " },
-  [create]: { proposals: [{ proposalId: "nobody" }] },
 };
 const tools = Object.keys(ofNothing) as readonly Tool[];
 
@@ -77,6 +72,7 @@ const stored = {
   batches: rows(batches, "created_at, batch_id"),
   "sets of batches": rows(units, "batch_id, ordinal"),
 } as const;
+const events = `SELECT (to_jsonb(one) - 'global_position')::text AS row FROM event_store_events one ORDER BY global_position`;
 const kept = async ({ compare, databases }: Bench, name: string, of: Readonly<Record<string, string>>) => {
   let count = 0;
   for (const [table, sql] of Object.entries(of))
@@ -137,7 +133,7 @@ export const everybody = withScrydex(async (bench, scrydex) => {
       expected(bench, its, answers, may === null ? nobody : unavailable);
     }
   it.asks("who may not", { typescript: 0, native: 0 });
-  await sameKept(bench, "what was kept of every caller", 30);
+  await sameKept(bench, "what was kept of every caller", 24);
 });
 
 /** What is refused before a provider is asked. */
@@ -173,17 +169,12 @@ export const misfits = withScrydex(async (bench, scrydex) => {
     [refresh, { providerKey: 7 }],
     [refresh, { providerKey: "" }],
     [refresh, { providerKey: " \u00a0" }],
-    ...[[], ["a"], [{}], [{ proposalId: " " }], [{ proposalId: "a" }, { proposalId: " a" }]].map(
-      (proposals) => [create, { proposals }] as const,
-    ),
-    [create, { proposals: [{ proposalId: "a", releaseDate: "2023-02-29" }] }],
-    [create, { proposals: Array.from({ length: 51 }, (_, n) => ({ proposalId: `nobody ${n}` })) }],
   ];
   for (const [tool, given] of wrongOnes)
     await carry(bench, `${tool} given ${JSON.stringify(given).slice(0, 200)}`, tool, given, { says: "refused" });
   it.asks("what does not fit", { typescript: 0, native: 0 });
   await sameKept(bench, "what was kept of misfits", 60);
-  await sameKeys(bench, "the keys of misfits", 5);
+  await sameKeys(bench, "the keys of misfits", 3);
 });
 
 /** Batches that an operator's agent looks at and confirms. */
@@ -271,40 +262,6 @@ export const providersRead = withProviders(async (bench, { asked: askedOf, says 
   await sameKeys(bench, "the keys of providers", 7);
 });
 
-/** Sets that an operator's agent makes of proposals. */
-export const sets = withTcgdex(async (bench, { both, sets: askedOf }, tcgdex) => {
-  await seated(bench);
-  tcgdex.answer((path) => {
-    const own = path.slice(path.lastIndexOf("/") + 1);
-    return reply({ id: own, releaseDate: "2022-02-02", tcgOnline: `AG-${own}` });
-  });
-  const run = async (name: string, proposals: readonly Row[], come?: Come) => {
-    const answers = await carry(bench, name, create, { proposals }, come);
-    askedOf(name);
-    await kept(bench, name, made);
-    return content(answers.native)?.counts as Row | undefined;
-  };
-  const plain = await propose(bench, "agent plain", { product_domain: "magic" });
-  const known = await propose(bench, "agent asked", unknown("agents"));
-  const both_ = [named(plain), named(known), named("nobody")];
-  found(bench, "sets that are made", (await run("sets that are made", both_))?.created, 2);
-  await run("sets that are made under another key", both_);
-  const other = [named(await propose(bench, "agent other", { product_domain: "magic" }))];
-  await run("one that the other host makes", other, { door: "back" });
-  const lease = ["catalog-scope-creation"];
-  await both(
-    "INSERT INTO catalog_sync_fanout_leases VALUES ($1, 'someone else', clock_timestamp() + interval '1 hour')",
-    lease,
-  );
-  const waiting = [named(await propose(bench, "agent waiting", { product_domain: "magic" }))];
-  await run("one while someone else makes one", waiting, { says: "refused" });
-  await both("DELETE FROM catalog_sync_fanout_leases WHERE lease_key = $1", lease);
-  await run("one once nobody else makes one", waiting);
-  await bench.sync();
-  await sameKept(bench, "what was kept of sets", 10);
-  await sameKeys(bench, "the keys of sets", 5);
-});
-
 /** Without what Scrydex is asked with, the TypeScript API answers it all. */
 export const unset = withScrydex(async (bench, scrydex) => {
   await seated(bench);
@@ -312,14 +269,14 @@ export const unset = withScrydex(async (bench, scrydex) => {
   scrydex.answer(well);
   await it.start({ SCRYDEX_API_KEY: "" });
   for (const tool of tools) {
-    const says = tool === confirm || tool === refresh ? "refused" : undefined;
+    const says = tool === preview ? undefined : "refused";
     await carry(bench, `${tool} without a key of Scrydex`, tool, ofNothing[tool], {
       isLeft: true,
       ...(says && { says }),
     });
   }
-  await sameKept(bench, "what was kept without a key of Scrydex", 7);
-  await sameKeys(bench, "the keys without a key of Scrydex", 3);
+  await sameKept(bench, "what was kept without a key of Scrydex", 5);
+  await sameKeys(bench, "the keys without a key of Scrydex", 2);
 });
 
 /** Where the Catalog fails, nobody knows what came of the change, and its key stays used. */
@@ -333,7 +290,6 @@ export const failures = withScrydex(async (bench, scrydex) => {
   for (const [table, tool, given] of [
     [units, confirm, plan],
     ["catalog_provider_refresh_schedule", refresh, { providerKey: "scryfall" }],
-    ["catalog_scope_record_proposals", create, ofNothing[create]],
   ] as const) {
     const ask = asks(tool, given, operator(bench));
     const its = `${tool} without ${table}`;
@@ -344,8 +300,8 @@ export const failures = withScrydex(async (bench, scrydex) => {
       expected(bench, `${its}, ${door}`, await alike(bench, `${its}, ${door}`, 200, ask, door), inProgress);
   }
   found(bench, "the batches of failures", await batchesOf(bench), 0);
-  await sameKept(bench, "what was kept of failures", 3);
-  await sameKeys(bench, "the keys of failures", 3);
+  await sameKept(bench, "what was kept of failures", 2);
+  await sameKeys(bench, "the keys of failures", 2);
 });
 
 /** One key starts one batch, however many ask at once. */
@@ -393,7 +349,7 @@ export const operating = withScrydex(async (bench, scrydex) => {
 export async function logs(bench: Bench) {
   const { compare, fixture, hosts } = bench;
   await bench.sync();
-  await kept(bench, "at last", { ...stored, ...refreshed, ...made });
+  await kept(bench, "at last", { ...stored, ...refreshed, events });
   for (const [name, said] of [
     ["the logs", hosts.logs()],
     ["what was exported", hosts.exported()],
@@ -401,7 +357,7 @@ export async function logs(bench: Bench) {
     for (const one of [...fixture.secrets, ...minted, staging.SCRYDEX_TEAM_ID!.trim(), "secret of a provider"])
       compare.note(name, said.includes(one) ? "holds what it must not" : null);
   for (const side of sides) {
-    const { rows: events } = await bench.databases.on(side, "catalog").query(made.events);
-    compare.note(`the events, ${side}`, events.length > 0 ? null : "are none");
+    const { rows: found } = await bench.databases.on(side, "catalog").query(events);
+    compare.note(`the events, ${side}`, found.length > 0 ? null : "are none");
   }
 }

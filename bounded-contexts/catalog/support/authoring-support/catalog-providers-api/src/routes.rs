@@ -3,9 +3,9 @@
 use crate::{
     CATALOG, NAME, batches, confirm,
     connections::{self, Standing},
-    counts, ledger, overview, queue, refresh,
+    counts, ledger, overview, queue, refresh, scopes,
     scrydex::Scrydex,
-    sets, units,
+    units,
     usage::{Account, Usage},
     workbench::{self, IMPORT_PREVIEW, SOURCE_OPTIONS, SURFACE},
 };
@@ -16,11 +16,13 @@ use chase_sets_api_mounts::{
     sites::{Sites, TRUSTS_PROXY},
 };
 use chase_sets_catalog_api::{
-    PROJECTIONS, SEND_WINDOW, dates,
+    PROJECTIONS, SEND_WINDOW,
+    creating::CREATE,
+    dates,
     requests::{ATTENTION_QUEUE, Stop, any},
 };
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{Controls, EVIDENCE_SETTINGS};
-use chase_sets_catalog_provider_scope_refresh_runner::{http::Providers, postgres::Settings};
+use chase_sets_catalog_provider_scope_refresh_runner::postgres::Settings;
 use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_projection_runner::{js, time};
 use http::Method;
@@ -33,8 +35,6 @@ pub const CONFIRM: &str = "/api/catalog/scope-sync-batches/confirm";
 const QUOTE: &str = "/api/catalog/scope-sync-batches/counts/quote";
 const QUOTED: &str = "/api/catalog/scope-sync-batches/counts/quote/{quoteId}";
 const ACQUIRE: &str = "/api/catalog/scope-sync-batches/counts/acquire";
-pub const CREATE: &str =
-    "/api/catalog/provider-scope-discovery/canonical-scope-record-proposals/create";
 pub const REFRESH: &str =
     "/api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/run";
 const OVERVIEW: &str = "/api/catalog/source-observations/integration-control-plane/overview";
@@ -52,13 +52,14 @@ const STAND_IN: &str = "NATIVE_SCRYDEX_ACCOUNT_BASE_URL";
 const PROVIDERS_STAND_IN: &str = "NATIVE_CATALOG_PROVIDERS_BASE_URL";
 /// Whether the TypeScript API has a key and a team for Scrydex: `present` or `missing`. It holds neither.
 const CREDENTIALS: &str = "NATIVE_SCRYDEX_CREDENTIALS";
-const OWN: [&str; 7] = [
+const OWN: [&str; 8] = [
     KEY,
     TEAM,
     STAND_IN,
     PROVIDERS_STAND_IN,
     SEND_WINDOW,
     CREDENTIALS,
+    scopes::STAND_IN,
     TRUSTS_PROXY.name,
 ];
 
@@ -135,7 +136,20 @@ pub static CONTEXT: Context = Context {
     answers: |hosted| Arc::new(Routes(asking(hosted))),
 };
 
-struct Routes(Option<Arc<Asking>>);
+/// Each is none where the TypeScript API answers.
+struct Routes {
+    asking: Option<Arc<Asking>>,
+    scopes: Option<scopes::Desk>,
+}
+
+impl Routes {
+    fn new(hosted: &Hosted) -> Self {
+        Self {
+            asking: asking(hosted),
+            scopes: scopes::Desk::of(hosted),
+        }
+    }
+}
 
 /// One for the routes, for agents and for the connections to the providers, who share the check of
 /// Scrydex's account. None where the TypeScript API answers.
@@ -144,6 +158,18 @@ pub fn asking(hosted: &Hosted) -> Option<Arc<Asking>> {
         let able = Able::of(|name| hosted.setting(name).map(str::to_owned))?;
         able.standing(hosted)
     })
+}
+
+/// A setting without what stands around it. None for one that says nothing.
+pub fn set(setting: impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+    let value = setting(name)?;
+    let value = js::trim(&value);
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+/// Whether a request to a provider needs a permit, which nothing here asks for.
+pub fn needs_permits(setting: impl Fn(&str) -> Option<String>) -> bool {
+    set(setting, SEND_WINDOW).is_some_and(|value| value != "false")
 }
 
 /// What the settings of a process let it say of the providers.
@@ -157,7 +183,6 @@ struct Key {
     scrydex: Scrydex,
     slot: CountAccountSlot,
     environment: String,
-    tcgdex: Providers,
     discovery: Settings,
 }
 
@@ -165,12 +190,8 @@ impl Able {
     /// None without a key and a team, unless it is said that there are none. None also with a setting that
     /// cannot be read, where a check may not be kept, and where a request to a provider needs a permit.
     fn of(setting: impl Fn(&str) -> Option<String>) -> Option<Self> {
-        let set = |name: &str| {
-            let value = setting(name)?;
-            let value = js::trim(&value);
-            (!value.is_empty()).then(|| value.to_owned())
-        };
-        if set(SEND_WINDOW).is_some_and(|value| value != "false") {
+        let set = |name: &str| set(&setting, name);
+        if needs_permits(&setting) {
             return None;
         }
         let key = match (set(CREDENTIALS).as_deref(), set(KEY).zip(set(TEAM))) {
@@ -182,7 +203,6 @@ impl Able {
                     slot: ledger::slot(&environment)?,
                     scrydex: Scrydex::new(&key, &team, set(STAND_IN).as_deref())?,
                     environment,
-                    tcgdex: Providers::below(sets::HOST, stand_in.as_deref())?,
                     discovery: discovery.with_lists_of(refresh::LONGEST_LIST),
                 })
             }
@@ -206,7 +226,6 @@ impl Able {
                 environment: key.environment,
                 controls,
                 since,
-                tcgdex: key.tcgdex,
                 discovery: Arc::new(key.discovery),
                 sites: Sites::of(hosted),
             })),
@@ -250,7 +269,6 @@ pub struct Asking {
     /// When the settings were read.
     since: String,
     pub account: Arc<Account>,
-    pub tcgdex: Providers,
     /// How the providers that cost nothing are asked what they list.
     pub discovery: Arc<Settings>,
     sites: Sites,
@@ -308,10 +326,10 @@ pub fn now() -> Result<String, Failed> {
 }
 
 impl Answers for Routes {
-    /// Scrydex is asked for one set after the other, and each may take a second or more. Sets are made one
-    /// after the other as well, once TCGdex was asked about them. A provider's lists take as long as it likes.
+    /// Scrydex is asked for one set after the other, and each may take a second or more. A provider's lists
+    /// take as long as it likes.
     fn is_slow(&self, rule: &Rule) -> bool {
-        [ACQUIRE, CREATE, REFRESH].contains(&rule.path)
+        [ACQUIRE, REFRESH].contains(&rule.path)
     }
 
     fn always(&self, rule: &Rule) -> &'static [(&'static str, &'static str)] {
@@ -333,7 +351,11 @@ impl Answers for Routes {
         acting: Option<Acting>,
     ) -> Answering {
         Box::pin(async move {
-            let Some(asking) = self.0.as_deref() else {
+            if let (CREATE, Some(desk)) = (rule.path, &self.scopes) {
+                return told(scopes::asked(desk, call).await);
+            }
+            let asking = self.asking.as_ref();
+            let Some(asking) = asking.filter(|_| rule.path != CREATE) else {
                 if rule.method == Method::POST {
                     // Nothing is changed here, and what was sent goes along.
                     changes_only_databases();
@@ -359,17 +381,6 @@ impl Answers for Routes {
                 }
                 (IMPORT_PREVIEW, Some(caller)) => {
                     workbench::import_preview(asking, caller, &call.query).await
-                }
-                (CREATE, Some(caller)) => {
-                    let trace = call.trace.as_ref();
-                    let answer = match any(call.body).await {
-                        Ok(sent) => {
-                            let sent = sent.unwrap_or_default();
-                            sets::create(asking, caller, trace, &call.commits, &sent).await
-                        }
-                        Err(stop) => Err(stop),
-                    };
-                    told(answer)
                 }
                 (REFRESH, Some(caller)) => {
                     let named = call.params.get("providerKey");

@@ -21,7 +21,7 @@ mod components;
 mod contents;
 pub mod counts;
 mod coverage;
-mod creation;
+pub mod creating;
 pub mod dates;
 mod dimensions;
 mod discoveries;
@@ -105,7 +105,6 @@ pub mod requests {
             under_way as batch_under_way,
         },
         command::not_stored,
-        creation::{By, Creation, LAST, Question, Said},
         impact::{Scope, Use},
         import_changes::UNSUPPORTED,
         imports::{active as active_imports, recent as recent_imports, run as sync_run, under_way},
@@ -119,7 +118,7 @@ pub mod requests {
         schedule::list as refresh_schedules,
         scope_states::read as sync_scope,
         scopes::{NOT_FOUND as NO_SCOPE_RECORD, one as scope_record},
-        sent::{any, id},
+        sent::{any, id, without_nul},
     };
 }
 

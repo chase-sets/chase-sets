@@ -69,6 +69,8 @@ pub(super) fn active(position: i64) -> Stored {
 /// The rows of three groups, and what is done with them.
 struct World {
     stored: RefCell<Vec<Stored>>,
+    /// The rows of the first as a look that began earlier brings them.
+    earlier: RefCell<Option<Stored>>,
     heads: RefCell<BTreeMap<&'static str, i64>>,
     token: Cell<i64>,
     /// Contexts that refuse to be read.
@@ -121,6 +123,7 @@ struct World {
     running: RefCell<Vec<usize>>,
     log: RefCell<Vec<String>>,
     events: RefCell<Vec<Event>>,
+    looks: Looks,
     places: Places,
 }
 
@@ -165,8 +168,10 @@ impl World {
             shares: RefCell::default(),
             may: Cell::new(Beside::Small),
             running: RefCell::default(),
+            earlier: RefCell::default(),
             log: RefCell::default(),
             events: RefCell::default(),
+            looks: Looks::default(),
             places: Places::default(),
         }
     }
@@ -296,7 +301,8 @@ impl Store for World {
         let mut rows = Vec::new();
         for group in groups {
             let i = NAMES.iter().position(|n| *n == group.projection).unwrap();
-            rows.push(self.stored.borrow()[i].clone());
+            let earlier = self.earlier.borrow().clone().filter(|_| i == 0);
+            rows.push(earlier.unwrap_or_else(|| self.stored.borrow()[i].clone()));
         }
         Ok(ContextRows {
             taken: self.heads.borrow().get(context).copied().unwrap_or(0),
@@ -512,7 +518,14 @@ async fn during(world: &World, script: impl AsyncFnOnce(&[Gate])) {
     let refs: Vec<&Gate> = gates.iter().collect();
     let (poll, may) = (Duration::from_secs(1), world.may.get());
     let schedule = Schedule::new(&groups, &refs, world, world, poll, may);
-    tokio::join!(schedule.run(stop.notified()), async {
+    let running = async {
+        tokio::select! {
+            biased;
+            () = schedule.run(stop.notified()) => {}
+            () = schedule.told(&world.looks) => {}
+        }
+    };
+    tokio::join!(running, async {
         script(&gates).await;
         stop.notify_one();
     });
@@ -1173,6 +1186,102 @@ async fn it_is_told_how_long_a_group_has_waited_for_a_turn() {
     .await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_source_it_is_told_of_is_read_at_once_but_not_all_the_time() {
+    let world = World::new();
+    let ms = |n| sleep(Duration::from_millis(n));
+    during(&world, async |_| {
+        seconds(5).await;
+        ms(100).await;
+        world.noted();
+        world.append("one");
+        world.looks.look_now("one");
+        world.looks.look_now("nowhere");
+        ms(100).await;
+        assert_eq!(world.count("run a"), 1, "{:?}", world.noted());
+        assert_eq!(world.count("head two"), 0);
+        // Nothing has come since, and each is told of again and again.
+        seconds(2).await;
+        world.noted();
+        for _ in 0..100 {
+            world.looks.look_now("one");
+            ms(10).await;
+        }
+        let reads = world.count("head one");
+        assert!((8..=11).contains(&reads), "{reads}");
+        // Appends wait for a read that takes long, so it has to rest.
+        let slow = Duration::from_millis(150);
+        world.fenced.borrow_mut().push(("one", slow));
+        seconds(2).await;
+        world.noted();
+        for _ in 0..1_000 {
+            world.looks.look_now("one");
+            ms(10).await;
+        }
+        let reads = world.count("head one");
+        assert!((8..=12).contains(&reads), "{reads}");
+        // The last that it was told of is not lost.
+        world.append("one");
+        world.looks.look_now("one");
+        world.noted();
+        ms(1_200).await;
+        assert_eq!(world.count("run a"), 1);
+    })
+    .await;
+}
+
+/// A turn that left nothing to do keeps the group waiting for a second, unless it is told.
+#[tokio::test(start_paused = true)]
+async fn an_event_it_is_told_of_soon_after_a_turn_has_the_next_one_at_once() {
+    let world = World::new();
+    let ms = |n| sleep(Duration::from_millis(n));
+    during(&world, async |_| {
+        seconds(5).await;
+        for _ in 0..5 {
+            world.append("one");
+            world.looks.look_now("one");
+            ms(250).await;
+        }
+        assert!(world.stored.borrow()[0].members[0].position == Some(10));
+        // While its turn is under way, and in the moment in which that ends.
+        world.slow.set(Some((0, Duration::from_millis(300))));
+        for wait in [150, 200, 100, 300] {
+            world.append("one");
+            world.looks.look_now("one");
+            ms(wait).await;
+        }
+        ms(700).await;
+        assert_eq!(world.stored.borrow()[0].members[0].position, Some(14));
+        // No group here handles these, so nothing is written for them before the next look.
+        world.slow.set(None);
+        seconds(3).await;
+        world.noted();
+        for _ in 0..30 {
+            world.append_a("other", "one");
+            world.looks.look_now("one");
+            ms(100).await;
+        }
+        let noted = world.noted();
+        let moves = noted.iter().filter(|line| line.starts_with("move a "));
+        // Each look brings one, and another for an event that came while that was written.
+        assert!((2..=7).contains(&moves.count()), "{noted:?}");
+        // A group that fails is left alone as before, whatever it is told.
+        seconds(3).await;
+        world.refusing.borrow_mut().push(0);
+        world.events.take();
+        for _ in 0..100 {
+            world.append("one");
+            world.looks.look_now("one");
+            ms(100).await;
+        }
+        let events = world.events.take();
+        let failed = |e: &&Event| matches!(e, Event::Failed { group: 0, .. });
+        let failures = events.iter().filter(failed).count();
+        assert!((2..=5).contains(&failures), "{failures}");
+    })
+    .await;
+}
+
 /// Its rows can be read while its passes cannot open their own sessions.
 #[tokio::test(start_paused = true)]
 async fn a_group_whose_passes_are_refused_backs_off_and_goes_on_once_they_are_not() {
@@ -1647,6 +1756,58 @@ async fn a_change_in_a_groups_health_is_told_without_a_pass() {
         };
         assert_eq!(status["blockedStreamCount"], 2);
         assert_eq!(world.count("run a"), 0);
+    })
+    .await;
+}
+
+#[test]
+fn a_group_with_a_checkpoint_behind_what_was_told_has_not_gone_on() {
+    let mut stored = active(6);
+    let other = stored.members[0].clone();
+    stored.members.push(other);
+    let went_on = |told: [Option<i64>; 2]| {
+        let track = Track {
+            told_to: told.to_vec(),
+            ..Track::default()
+        };
+        track.went_on(&stored)
+    };
+    assert!(went_on([Some(5), Some(6)]));
+    assert!(went_on([None, Some(5)]));
+    assert!(!went_on([Some(6), Some(6)]));
+    assert!(!went_on([Some(5), Some(7)]));
+    assert!(!Track::default().went_on(&stored));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_checkpoint_that_another_worker_moved_is_told_once() {
+    let world = World::new();
+    let told = || {
+        let events = world.events.take();
+        let status = events.iter().filter_map(|event| match event {
+            Event::Status { group: 0, status } => {
+                let position = status.pointer("/subscriptions/0/lastGlobalPosition");
+                position?.as_str().map(str::to_owned)
+            }
+            _ => None,
+        });
+        status.collect::<Vec<_>>()
+    };
+    during(&world, async |_| {
+        seconds(5).await;
+        world.held.set(true);
+        world.append("one");
+        // Between two of its own turns, each of which finds that another worker has it.
+        sleep(Duration::from_millis(1_500)).await;
+        told();
+        let moved = active(6).members;
+        world.stored.borrow_mut()[0].members = moved;
+        seconds(5).await;
+        assert_eq!(told(), ["6"]);
+        // Rows older than that, as of a look that began before, are not told of.
+        world.earlier.replace(Some(active(5)));
+        seconds(3).await;
+        assert!(!told().contains(&"5".into()));
     })
     .await;
 }

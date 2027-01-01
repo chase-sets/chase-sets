@@ -435,7 +435,7 @@ describe("Playwright Chromium installer primitive", () => {
     expect(suites.env.PLAYWRIGHT_BROWSERS_PATH).toBe(install.env.PLAYWRIGHT_BROWSERS_PATH);
     expect(suites.if).toBeUndefined();
     expect(suites["continue-on-error"]).toBeUndefined();
-    expect(suites.run.startsWith("set -o pipefail\n")).toBe(true);
+    expect(suites.run).toBe('pnpm run test:e2e:suite "${{ matrix.suite_batch }}"');
     expect(job.steps.some((step) => step.name === "Resolve Playwright Chromium cache")).toBe(true);
     expect(workflow.jobs["pr-required"].needs).toContain("e2e-tests");
     expect(workflow.jobs["pr-required"].steps.map((step) => step.run ?? "").join("\n")).toContain(

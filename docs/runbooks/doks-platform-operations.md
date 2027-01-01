@@ -220,6 +220,8 @@ The census is strictly read-only: its script permits only `kubectl get` and kube
 
 ## Rollback
 
+Never roll back to a commit before the Wallet's [rollback floor](./money-operations.md#charge-and-funds-strategy). The workflow's own target is the `production` marker, which is past it, but nothing checks a Helm revision that you choose by hand, in production or for the staging drill.
+
 Use the immutable release reference and rollback target recorded by the workflow. A Helm rollback does not alter managed Postgres or DNS. After rollback, rerun workload readiness, ingress, projection-readiness, admin-shell, and money-path smoke before moving the production marker.
 
 If bootstrap failed, distinguish an advisory-lock wait from a migration error. Never run a second bootstrap writer manually against the same environment.
@@ -359,9 +361,28 @@ kubectl --namespace chase-sets-platform scale deployments,rollouts \
   --replicas=0
 ```
 
-A release takes a restore-point fork only when it can damage stored data. That is a change to the event store, an upcaster, the database's own Terraform or the restore-point helper; an added statement that drops a table, column, schema, type or sequence, truncates or renames, or changes a column's type or a table's logging; an added `dataStep`; or an `UPDATE` or `DELETE` added to a schema or migration file. It also takes one when its changes cannot be read. Every other release, money code included, relies on PITR. `production-recovery-mode.json` records the decision and the files behind it.
+A release takes a restore-point fork for what it does to the schema, not for the names of the files it changes. It compares each file the release changed with the same file at the merge base of the release and the commit production runs, and judges every statement that is new or changed. For an ordinary release the merge base is the commit production runs. When production runs a commit the release does not contain, such as a hotfix from a branch, it is the last commit the two share, and a statement the release shares only with that hotfix is judged as new. A statement is the text between two semicolons, so a table named on the next line and a condition that was taken away are both seen. Its text is compared exactly as the file holds it, apart from a Windows line end, because a space, a line end or a backslash can change what SQL means; a statement that is only laid out differently, or written with `\n` where a line end stood, therefore takes a fork too. The words a rule looks for are found both as written and as a string would hold them, with `\n`, `\r` and `\t` written out and a backslash at a line end joining the lines. The release takes a fork for:
 
-The rules cannot see a backfill in ordinary code or an `INSERT` that overwrites rows. For such a change, dispatch **Platform Deploy** yourself with `force_restore_point=true` and a `recovery_reason`. Automatic releases have no such input, and one may ship the change first, so write the rewrite as an `UPDATE` in a migration instead whenever you can. A new migration has no `dataStep`: the native bootstrap cannot run one.
+1. A statement that drops a table, column, schema, type or sequence, truncates or renames, or changes a column's type or a table's logging, whatever table it names.
+2. An `UPDATE` or `DELETE` of `event_store_events`, or a `DELETE` of `event_store_streams`, also as the action of a `MERGE`.
+3. Any other `UPDATE` or `DELETE`, or a `MERGE` that updates or deletes, in schema work or in the code that stores events. Schema work is a file named for a schema or migration, and the whole of any other file that declares a `migrationId`. The code that stores events is a file whose path holds `event-store`, `upcaster` or `stored-event`, and the schema, stream reservation and native owner writes under `infrastructure/event-core-postgres/`.
+4. A new line that names a `dataStep`: a property, a shorthand, a method, an assignment such as `migration.dataStep = purge`, or a read. Only a call of a migration's own step, `migration.dataStep(...)`, is left out.
+
+Statements in an `emptyDatabaseStatements` list run only in an empty database and are left out. So is a test helper kept beside the code (`*.test-support.ts` or `*-test-support.ts`) when nothing in the deployed directories names it except tests, documents and other such helpers; the record lists it under `testSupportFiles`. Keep a migration in a file named for a schema or migration: any other file that declares one is schema work as a whole, so a change to an ordinary `UPDATE` or `DELETE` in it takes a fork.
+
+A release also takes a fork when it changes the database's own Terraform or the restore-point helper, or when its changes cannot be read. Every other release relies on PITR, money code included. So does code that reads or appends events, and an upcaster: it leaves stored rows as they are, and a mistake there is undone by a revert, a correcting event or PITR. PITR can return the database to any second inside DigitalOcean's restoration window, for every release, with or without a fork. A ready fork adds no coverage. It saves the minutes a PITR fork needs to come online before recovery can start: the restore-point forks of the releases from 2026-12-30 to 2027-01-01 took 7 to 19 minutes, and that time grows with the database. `production-recovery-mode.json` records the decision, the files behind it and the statement that asked for the fork.
+
+The rules have limits:
+
+- They read only files under `bounded-contexts/`, `contracts/`, `deployables/` and `infrastructure/` whose names end in `.js`, `.mjs`, `.rs`, `.sql` or `.ts`.
+- A semicolon inside a quoted value ends a statement early, so a change after that semicolon is judged without the part before it.
+- Statements with no semicolon between them count as one: strings in a list, or templates that hold a placeholder. A change to one re-judges the others, so an old statement can take a fork again.
+- Statements that only change places are not seen. Moving an unchanged `DELETE` ahead of the `INSERT` that archives its rows takes no fork; PITR still covers such a release. Judging everything after the first change in a file instead would have taken a fork in 67 of the 129 releases from 2026-12-30 to 2027-01-01.
+- A `]` inside an `emptyDatabaseStatements` list ends the list early, and the statements after it count.
+- A column dropped or renamed without the word `COLUMN` is seen on the line of its `ALTER TABLE`, and on a later line only when no quote stands between the two.
+- They cannot see a backfill in ordinary code, an `INSERT` that overwrites rows, a rewrite that code runs when it starts, a statement a helper function builds, or a delete of events whose table is named through a variable outside the code that stores events.
+
+For such a change, dispatch **Platform Deploy** yourself with `force_restore_point=true` and a `recovery_reason`. Automatic releases have no such input, and one may ship the change first, so write the rewrite as an `UPDATE` in a migration instead whenever you can. A new migration has no `dataStep`: the native bootstrap cannot run one.
 
 Use exactly one source:
 
@@ -675,6 +696,8 @@ pnpm run smoke:platform -- https://chasesets.com https://admin.chasesets.com
 
 If public marketplace is enabled, set `SMOKE_REQUIRE_MARKETPLACE=true`, set the topology to `public-marketplace`, include `https://marketplace.chasesets.com`, and run the approved money-path smoke. Verify projection readiness against the restored event-store head; rebuild only derived read models using [Projection Operations](./projection-operations.md). Never replay provider side effects, outboxes, idempotency ledgers, or other non-derived state.
 
+After a restore to a time before 2027-01-01 08:30 UTC, also follow [Item Shipping Measures](#item-shipping-measures) before you reopen.
+
 For a drill, roll forward to the originally captured Helm revision with the same command and repeat every probe; this creates a new Helm revision that restores the original release content. For a real incident, remain on the recovered revision until a reviewed revert or fix-forward passes Platform Deploy. Restore the pre-incident lock values only after the incident owner accepts the recovered database/compute evidence and one of these two states is read from production:
 
 1. The `production` marker names the served commit: the tag in `helm get values chase-sets-platform --namespace chase-sets-platform --all --output json` equals `git rev-parse refs/remotes/origin/production`. The emergency Helm rollback in section 4 produces this state, because its target is the marker commit.
@@ -683,6 +706,31 @@ For a drill, roll forward to the originally captured Helm revision with the same
 Do not unlock in any other state. A served release whose verification did not finish, or a served commit that is neither the marker nor an eligible release ahead of it, is repaired under the lock first, by making Helm match the marker.
 
 Delete local Secret snapshots and kubeconfig files when evidence capture is complete. Retain only support-safe histories, image digests, workflow URLs, probe results, recovery timestamps, cluster IDs/names, and JSON records.
+
+#### Item Shipping Measures
+
+Production finished writing `catalog_item_product_measures`, one row per Catalog Item, at 2027-01-01 08:29:53 UTC, and postage reads only this table. After any restore to a time before 08:30 UTC that day, rebuild its projection group before you reopen, even if the rows are there: some can be old or incomplete. The workers also start to rebuild the groups of a restored fork by themselves, because a fork has no recovery markers. Request this rebuild anyway and wait for it.
+
+1. If the table does not exist, the recovery time is before the release that added it, and a Helm rollback runs no bootstrap. Leave the [incident lock](#1-open-the-incident-and-freeze-promotion) on. With the incident owner's approval, deploy the recovery pull request of [section 3](#3-move-doks-to-a-recovered-database) through an emergency Platform Deploy (`emergency_release=true` with its `emergency_reference`), never an ordinary dispatch. Its bootstrap creates the table.
+2. Wait until the group `catalog-item-projection` of context `catalog` is caught up.
+3. Rebuild `catalog-product-measures-projection` of context `catalog`, and no other group, in [Projection Operations](./projection-operations.md#rebuild). The same request is `POST /api/platform/projections/groups/catalog/catalog-product-measures-projection/rebuild` with the JSON body `{"confirm":"rebuild"}`. Both need the grant `projection-operations.rebuild`. The rebuild writes every item's row from its stored events. It cannot finish while one of the group's streams is blocked.
+4. Check that the operation succeeded, the group is caught up and none of its streams is blocked. Then count, in the Catalog database, the items whose events have measures but which have no row, and expect 0:
+
+   ```sql
+   SELECT count(DISTINCT event.payload ->> 'catalogItemId')
+   FROM event_store_events AS event
+   WHERE event.event_type IN (
+       'catalog.catalog-item.product-measures-resolved',
+       'catalog.catalog-item.product-measures-publication-completed'
+     )
+     AND coalesce((event.payload ->> 'productCount')::int, jsonb_array_length(event.payload -> 'products')) > 0
+     AND NOT EXISTS (
+       SELECT FROM catalog_item_product_measures AS item
+       WHERE item.catalog_item_id = event.payload ->> 'catalogItemId'
+     );
+   ```
+
+Every item that had measures in production on 2027-01-01 also had them in its events, so this is enough there. On staging, run the scenario seed again if one of its items still has no measures.
 
 ### Rehearsed Evidence (#4054)
 
