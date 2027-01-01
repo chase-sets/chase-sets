@@ -38,6 +38,7 @@ const text = (en: string) => ({ defaultLocale: "en", values: { en } });
     await send(itemId, { type: "AssignBlueprintToCatalogItem", blueprintId: blueprints.collectibleCard });
     for (const [fieldId, value] of values) await send(itemId, { type: "SetCatalogItemFieldValue", fieldId, value });
     await send(itemId, { type: "AssignCatalogItemToCategory", categoryId: categories.collectibleCards });
+    await drainLocalProjectionHandlerSets("catalog", pool, services.items.projectors);
   }
 
   it.each([
@@ -118,6 +119,6 @@ const text = (en: string) => ({ defaultLocale: "en", values: { en } });
       [fields.cardName, text("Pikachu")],
       [fields.setName, text("Pok\u00e9mon Stickers")],
     ]);
-    await expect(send("cat_unsaid", { type: "PublishCatalogItem" })).rejects.toThrow();
+    await expect(send("cat_unsaid", { type: "PublishCatalogItem" })).rejects.toThrow("Missing required field values: Product Kind.");
   });
 });
