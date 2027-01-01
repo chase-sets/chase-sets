@@ -148,7 +148,8 @@ pub trait Host {
 }
 
 /// The rows of the groups and of the control plane.
-pub(crate) trait Store {
+#[allow(async_fn_in_trait)]
+pub trait Store {
     async fn tick(&self, context: &str, groups: &[&Group]) -> Result<ContextRows, Failure>;
     async fn stored(&self, group: &Group) -> Result<Stored, Failure>;
     /// None while an append takes longer than `patience`.
