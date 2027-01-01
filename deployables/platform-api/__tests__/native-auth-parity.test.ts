@@ -22,6 +22,7 @@ const agreements = () => import("./native-parity/auth-agreements");
 const consents = () => import("./native-parity/auth-consents");
 const switchedOff = () => import("./native-parity/auth-switched-off");
 const guards = () => import("./native-parity/auth-guards");
+const drills = () => import("./native-parity/auth-drill");
 
 describeParity("the native host answers for Auth", async () => (await import("./native-parity/auth-subject")).auth, {
   "where a user is signed in": async () => (await reads()).own,
@@ -158,4 +159,5 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "many who come back at once": async () => (await companies()).rushOfLogins,
   "many who leave at once": async () => (await guests()).rushOfGuests,
   "many guests at once": async () => (await guestClaims()).rushOfClaims,
+  "the sign-in of the connector's drill": async () => (await drills()).drill,
 });

@@ -5,6 +5,12 @@ use std::collections::HashSet;
 use tokio::io::{AsyncRead, ReadHalf, WriteHalf};
 
 const ATTESTED: &str = "fingerprint fixture\n";
+const VERBS: [&str; 4] = [
+    "fixture.run",
+    "fixture.recover",
+    "fixture.rebuild",
+    "fixture.retry",
+];
 /// No address the host may use, so every read of a context fails at once.
 const NOWHERE: Address<'static> = Address {
     url: "postgresql://fixture:fixture@127.0.0.1:1/fixture",
@@ -18,11 +24,10 @@ fn hosted(path: &Path) -> Vec<Hosted<'_>> {
     use chase_sets_discovery_search_runner::REPLAY as SEARCH;
     [("category", &CATEGORY), ("search", &SEARCH)]
         .map(|(name, replay)| {
-            let verbs = ["fixture.run", "fixture.recover"];
             Hosted::new(
                 name,
                 path,
-                verbs,
+                VERBS,
                 Arc::from(ATTESTED),
                 &[replay],
                 ["ordering"],
@@ -108,8 +113,8 @@ fn every_awaited_checkpoint_is_one_that_a_group_of_this_build_keeps() {
 fn a_group_holds_its_tables_and_those_of_the_group_it_waits_for() {
     use crate::shared::{GROUPS, MULTI_GROUPS, Member};
     let hosted = |name, replays: &[&'static Replay], further: Option<&'static str>| {
-        let (path, verbs) = (Path::new("fixture"), ["fixture.run", "fixture.recover"]);
-        Hosted::new(name, path, verbs, Arc::from(ATTESTED), replays, further).unwrap()
+        let path = Path::new("fixture");
+        Hosted::new(name, path, VERBS, Arc::from(ATTESTED), replays, further).unwrap()
     };
     let photo = GROUPS.iter().find(|group| group.name == "listing-photo");
     let photo = hosted("listing-photo", &[photo.unwrap().replay], None);
@@ -183,7 +188,28 @@ async fn beside_refusing(
     script: impl AsyncFnOnce(&Path, &watch::Sender<bool>),
 ) {
     let (listener, path) = bind_test(&format!("schedule-{name}"));
-    let hosted = hosted(&path);
+    let (stop, stopping) = watch::channel(false);
+    of_two(&path, refused, async |scheduler| {
+        let (served, ()) = tokio::join!(
+            scheduler.serve(listener, stopping, || panic!("the listener failed")),
+            async {
+                script(&path, &stop).await;
+                stop.send_replace(true);
+            }
+        );
+        served.unwrap();
+    })
+    .await;
+    unbind(&path);
+}
+
+/// The scheduler of two groups.
+async fn of_two(
+    path: &Path,
+    refused: &watch::Sender<Refused>,
+    script: impl AsyncFnOnce(&Scheduler<'_>),
+) {
+    let hosted = hosted(path);
     let control = Control::new(NOWHERE);
     let databases = Databases {
         contexts: ["catalog", "discovery"]
@@ -200,16 +226,44 @@ async fn beside_refusing(
         let jobs = JobSchedule::new(Vec::new());
         Scheduler::new(attested, &hosted, databases, refused, &places, &told, jobs)
     };
-    let (stop, stopping) = watch::channel(false);
-    let (served, ()) = tokio::join!(
-        scheduler.serve(listener, stopping, || panic!("the listener failed")),
-        async {
-            script(&path, &stop).await;
-            stop.send_replace(true);
+    script(&scheduler).await;
+}
+
+/// As a worker without Node runs it.
+#[tokio::test]
+async fn a_schedule_of_its_own_process_is_told_the_same_and_ends_with_it() {
+    let path = Path::new("fixture");
+    of_two(path, &watch::Sender::default(), async |scheduler| {
+        let groups = hosted(path);
+        let lines = format!("{}{START}", named(&groups[0]));
+        let named = scheduler.groups(&lines).await.expect("its groups");
+        assert!(matches!(&named[..], [(0, _)]));
+        assert_eq!(scheduler.names(), ["category", "search"]);
+
+        for _ in 0..2 {
+            let (stop, stopping) = watch::channel(false);
+            let mut told = Vec::new();
+            let run = scheduler.driven("schedule.run", &lines, stopping, |line: &str| {
+                told.push(line.to_owned());
+                if line.contains(r#""event":"failed""#) {
+                    stop.send_replace(true);
+                }
+            });
+            let ended = timeout(Duration::from_secs(5), run).await;
+            assert!(ended.is_ok(), "{told:?}");
+            assert_eq!(told[..2], ["started".to_owned(), refusing(&[])]);
         }
-    );
-    served.unwrap();
-    unbind(&path);
+        let wrong = lines.replace("\"category\"", "\"other\"");
+        assert!(scheduler.groups(&wrong).await.is_none());
+        let (_stop, stopping) = watch::channel(false);
+        let mut told = Vec::new();
+        let run = scheduler.driven("schedule.run", &wrong, stopping, |line: &str| {
+            told.push(line.to_owned());
+        });
+        timeout(Duration::from_secs(5), run).await.expect("an end");
+        assert_eq!(told, ["refused other"]);
+    })
+    .await;
 }
 
 #[tokio::test]

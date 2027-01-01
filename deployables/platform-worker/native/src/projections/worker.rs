@@ -62,13 +62,6 @@ pub struct Start {
     pub given: Given,
     /// The listed jobs that run in no worker with these settings, as in the TypeScript one: for a switch
     /// that is off, an interval that is none, or an account there is no need for.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "For the log of a worker without Node, which is not built yet."
-        )
-    )]
     pub left_out: Vec<&'static str>,
 }
 
@@ -399,9 +392,10 @@ impl Worker<'_> {
         Binding::parse(evidence.binding.as_deref(), scope).ok()
     }
 
-    /// What the host has whatever it serves. How it trusts a database's certificate also depends on
-    /// variables that it reads from its own process (`TRUST_ENVIRONMENT` in the TypeScript worker), so
-    /// this is enough only for a host in the worker's process, not for a child of it.
+    /// What the host has whatever it serves. How it trusts a database's certificate, and which site the
+    /// waitlist's emails link to, also depend on variables that it reads from its own process
+    /// (`TRUST_ENVIRONMENT` and `CHASE_SETS_PUBLIC_ORIGIN` in the TypeScript worker), so this is enough
+    /// only for a host in the worker's process, not for a child of it.
     fn own(&self) -> Given {
         let socket = |name: &str| format!("{}/{name}.sock", self.sockets);
         let aliases = self.settings.decisions.searches_aliases;

@@ -14,6 +14,7 @@ use crate::{
 use chase_sets_agent_authorizations_api::NAME as AGENT_AUTHORIZATIONS;
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
 use chase_sets_api_mounts::{Context, Patience, Relayed};
+use chase_sets_auth_api::persona;
 use chase_sets_catalog_promotions_api::{
     ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, REAPPLY, Work, is_open,
 };
@@ -79,6 +80,7 @@ const STRIPE_ACCOUNTS: &str = "STRIPE_CONNECT_ACCOUNTS_API";
 const ASKING_STRIPE: &[&[(Method, &str)]] = &[
     chase_sets_settlement_api::ASKING_STRIPE,
     chase_sets_payments_api::ASKING_STRIPE,
+    chase_sets_checkout_api::ASKING_STRIPE,
 ];
 /// The databases that only the changes of a context read, by its name. Its `reads` name them too. Where the TypeScript
 /// API makes all of its changes, this host starts without them.
@@ -407,6 +409,21 @@ impl Config {
         let photos = chase_sets_platform_operations_api::photos_left(set);
         for (method, path) in photos.chain(chase_sets_fulfillment_api::pictures_left(set)) {
             ownership.hand_back(&method, path);
+        }
+
+        // No host outside staging starts with the setting, whatever it answers. In staging a text that is no digest
+        // matters only to one that answers the route.
+        let mut leave = || ownership.hand_back(&Method::POST, persona::PERSONA);
+        match persona::is_open(set) {
+            Ok(true) => {}
+            Ok(false) => {
+                leave();
+            }
+            Err((name, why)) => {
+                if leave() || why == persona::ELSEWHERE {
+                    return Err(ConfigRefused::UnusableSetting(name, why));
+                }
+            }
         }
 
         // Only the mount that asks the Catalog's providers knows how they stand.
@@ -1114,8 +1131,17 @@ mod tests {
     #[test]
     fn a_database_that_only_changes_read_is_needed_once_one_of_them_is_made_here() {
         let config = without_pricing("checkout:writes").unwrap();
-        assert!(!config.databases.urls.contains_key("pricing"));
-        assert_eq!(config.databases.left_out, BTreeSet::from(["pricing"]));
+        let unread = chase_sets_checkout_api::READ_BY_CHANGES;
+        assert!(unread.contains(&"pricing"));
+        assert_eq!(
+            config.databases.left_out,
+            BTreeSet::from_iter(unread.iter().copied())
+        );
+        assert!(
+            unread
+                .iter()
+                .all(|name| !config.databases.urls.contains_key(name))
+        );
 
         // All of them, and all but one.
         for except in ["", "POST /api/marketplace/account/checkout-sessions"] {
@@ -1141,7 +1167,7 @@ mod tests {
         };
         let databases = Config::from(asked, crate::CONTEXTS).unwrap().databases;
         assert!(databases.urls.contains_key("pricing"));
-        assert!(databases.left_out.is_empty());
+        assert!(!databases.left_out.contains("pricing"));
     }
 
     #[test]
@@ -1298,6 +1324,74 @@ mod tests {
             native(&[&bucket[..], &program].concat()),
             ([true; 2], [true; 3])
         );
+    }
+
+    #[test]
+    fn only_staging_starts_with_the_sign_in_of_the_drill() {
+        const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        const OURS: (&str, &str) = ("PLATFORM_INTERNAL_AUTH_SECRET", "fixture-internal-secret");
+        let started = |contexts: &'static str, name: &str, digest: &str| {
+            let (contexts, except) = contexts.split_once(" without ").unwrap_or((contexts, ""));
+            let more = [(CONTEXTS, contexts), (EXCEPT, except), OURS];
+            let vars = [&NATIVE[..], &more].concat();
+            let var = |asked: &str| match asked {
+                ENVIRONMENT => Some(name.to_owned()),
+                persona::VERIFIER => Some(digest.to_owned()),
+                _ => {
+                    let mut set = vars.iter().rev();
+                    let found = set.find(|(key, _)| *key == asked);
+                    found.map(|(_, value)| (*value).to_owned())
+                }
+            };
+            Config::from(var, crate::CONTEXTS)
+        };
+        let is_native = |config: &Config| {
+            let none = HeaderMap::new();
+            let route = config
+                .ownership
+                .route(&Method::POST, persona::PERSONA, None, &none);
+            route.is_some()
+        };
+        let refused = |why| ConfigRefused::UnusableSetting(persona::VERIFIER, why);
+        // Without the setting any environment starts, and leaves the route to the TypeScript API.
+        for name in ["staging", "production", "preview", ""] {
+            for digest in ["", "  "] {
+                let config = started("auth", name, digest).unwrap();
+                assert!(!is_native(&config), "{name}");
+            }
+        }
+        assert!(is_native(&started("auth", "staging", DIGEST).unwrap()));
+        assert!(!is_native(&started("", "staging", DIGEST).unwrap()));
+        for name in [
+            "production",
+            "preview",
+            "test",
+            "Staging",
+            "staging-2",
+            "",
+            " ",
+        ] {
+            for contexts in ["auth", "auth without auth:writes", "", "collections"] {
+                for digest in [DIGEST, "no digest"] {
+                    let why = started(contexts, name, digest).unwrap_err();
+                    assert_eq!(why, refused(persona::ELSEWHERE), "{name:?} {contexts:?}");
+                }
+            }
+        }
+        for wrong in [
+            &DIGEST[1..],
+            &DIGEST.to_uppercase(),
+            &DIGEST.replace('0', "g"),
+        ] {
+            let why = started("auth", "staging", wrong).unwrap_err();
+            assert_eq!(why, refused(persona::MALFORMED));
+            for contexts in ["", "auth without auth:writes"] {
+                assert!(!is_native(&started(contexts, "staging", wrong).unwrap()));
+            }
+            assert!(!format!("{why:?} {why}").contains(wrong));
+        }
+        let config = started("auth", "staging", DIGEST).unwrap();
+        assert!(!format!("{config:?}").contains(DIGEST));
     }
 
     #[test]
