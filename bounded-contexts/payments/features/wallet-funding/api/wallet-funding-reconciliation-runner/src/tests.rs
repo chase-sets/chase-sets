@@ -6,8 +6,8 @@ use chase_sets_stripe::refunds::{Listed, Refund, Refusal, Rejection, Status};
 
 const QUOTED_AT: &str = "2026-12-23T12:00:00.000Z";
 /// A day after it was quoted, to the millisecond.
-const AT: &str = "2026-12-24T12:00:00.000Z";
-const LATE: &str = "2026-12-24T12:00:00.001Z";
+pub(crate) const AT: &str = "2026-12-24T12:00:00.000Z";
+pub(crate) const LATE: &str = "2026-12-24T12:00:00.001Z";
 
 fn fact(kind: &str, payload: Value) -> Fact {
     Fact {
@@ -52,7 +52,7 @@ fn told(kind: &str) -> Fact {
 }
 
 /// The payload of a fact about the funding, with more of its own.
-fn about(reference: &str, at: &str, more: Value) -> Value {
+pub(crate) fn about(reference: &str, at: &str, more: Value) -> Value {
     let mut about = json!({
         "fundingId": "wfp_1",
         "accountId": "acc_1",
@@ -68,7 +68,7 @@ fn about(reference: &str, at: &str, more: Value) -> Value {
 }
 
 /// A refund as it was recorded, with more of its own.
-fn refund(id: &str, status: &str, more: Value) -> Value {
+pub(crate) fn refund(id: &str, status: &str, more: Value) -> Value {
     let mut refund = json!({
         "accountId": "acc_1",
         "fundingId": "wfp_1",
@@ -94,22 +94,22 @@ fn read(history: impl IntoIterator<Item = Fact>) -> Funding {
 }
 
 /// A captured funding with one refund, `wfr_1`.
-fn refunding(status: &str, more: Value) -> Funding {
+pub(crate) fn refunding(status: &str, more: Value) -> Funding {
     let recorded = fact(REFUND_OPERATION_RECORDED, refund("wfr_1", status, more));
     read([claimed(), created(), told(CAPTURED), recorded])
 }
 
-fn decided(funding: &mut Funding) -> Vec<Event> {
+pub(crate) fn decided(funding: &mut Funding) -> Vec<Event> {
     std::mem::take(&mut funding.decided)
 }
 
 /// The refund `wfr_1` as it was recorded, with more of its own.
-fn recorded(status: &str, more: Value) -> Event {
+pub(crate) fn recorded(status: &str, more: Value) -> Event {
     (REFUND_OPERATION_RECORDED, refund("wfr_1", status, more))
 }
 
 /// `more` with what `then` changes.
-fn with(more: &Value, then: Value) -> Value {
+pub(crate) fn with(more: &Value, then: Value) -> Value {
     let mut both = more.clone();
     both.as_object_mut().unwrap().extend(object(then));
     both
@@ -141,7 +141,7 @@ fn rejection() -> Rejection {
 }
 
 /// What is on record of a refund that Stripe refused to make.
-fn turned_down() -> Value {
+pub(crate) fn turned_down() -> Value {
     json!({
         "exception": "create-rejected-proof-pending",
         "rejectedAt": QUOTED_AT,
@@ -154,7 +154,7 @@ fn turned_down() -> Value {
 }
 
 /// A paid refund on Stripe's list: this funding's `own`, or somebody else's.
-fn listed(reference: &str, own: Option<&str>, cents: i64) -> Listed {
+pub(crate) fn listed(reference: &str, own: Option<&str>, cents: i64) -> Listed {
     Listed {
         reference: reference.into(),
         status: "succeeded".into(),
@@ -956,7 +956,7 @@ fn the_facts_and_words_are_the_incumbent_s() {
 
 #[cfg(feature = "native-postgres")]
 mod sql {
-    use crate::postgres::*;
+    use crate::postgres::{returned::*, *};
     use chase_sets_stripe::{LIMIT, refunds::LOOKUP};
 
     #[test]
@@ -966,6 +966,24 @@ mod sql {
         assert!(runtime.contains(&format!("\"{RECONCILED}\"")));
         let queries = include_str!("../../../read-model/queries.ts");
         assert!(queries.contains(&format!("\"{RELEASE}\"")));
+        let queries = queries.replace("\r\n", "\n");
+        assert!(queries.contains(&format!("`{DUE}`")));
+        // The driver sends a text as a text.
+        let schedule = SCHEDULE.replace("$2::text::", "$2::");
+        assert!(queries.contains(&format!("`{schedule}`")));
+        for (name, is) in [
+            ("RETURNED_MONEY_CHECK_DAYS", DAYS),
+            ("RETURNED_MONEY_CHECK_HOURS", AFTER_AN_ANSWER),
+            ("RETURNED_MONEY_RETRY_HOURS", AFTER_NONE),
+        ] {
+            assert!(queries.contains(&format!("const {name} = {is};")), "{name}");
+        }
+        for (name, is) in [
+            ("RETURNED_MONEY_CHECKS_PER_PASS", PER_PASS),
+            ("RETURNED_MONEY_UNANSWERED_PER_PASS", UNANSWERED as i64),
+        ] {
+            assert!(runtime.contains(&format!("const {name} = {is};")), "{name}");
+        }
     }
 
     #[test]
@@ -979,11 +997,18 @@ mod sql {
             "refund-failure-contradicted",
             "refund-provider-outcome-unknown",
             "refund-success-after-failure-unverified",
-            "evidence-window-open",
             "time-spent",
+            NOBODY_KNOWS,
+            "funding_dispute_evidence_incomplete",
+            crate::reported::OUTCOME_CONFLICT,
+            "refund_observation_conflict",
+            "refund_provider_reference_conflict",
+            "refund_submission_required",
+            "refund_terminal_outcome_conflict",
         ]);
         for note in notes {
-            let words: Vec<_> = logged(note).split('-').collect();
+            let logged = logged(note);
+            let words: Vec<_> = logged.split('-').collect();
             assert!((2..=4).contains(&words.len()), "{note}");
             for word in words {
                 assert!((2..=20).contains(&word.len()), "{note}");
@@ -997,6 +1022,13 @@ mod sql {
         let plain = |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ");
         let read = plain(include_str!("../../refund-attention.ts"));
         let counts = plain(ATTENTION);
+        let unanswered = "WHERE c.returned_money_unanswered_since <= now() - interval '";
+        assert!(read.contains(&format!(
+            "{unanswered}${{RETURNED_MONEY_UNKNOWN_HOURS}} hours'"
+        )));
+        assert!(read.contains("const RETURNED_MONEY_UNKNOWN_HOURS = 6;"));
+        assert!(read.contains(&format!("RETURNED_MONEY_UNKNOWN = \"{NOBODY_KNOWS}\";")));
+        assert!(counts.contains(&format!("{unanswered}6 hours'")));
         for clause in [
             "jsonb_array_elements(COALESCE(p.state->'refundAttention', '[]'::jsonb))",
             "jsonb_each(COALESCE(p.state->'refunds', '{}'::jsonb)) r",
@@ -1017,6 +1049,7 @@ mod sql {
         // How a payment stands and its cancellation, then one refund's request or list.
         assert!(STARTING + 2 * LIMIT < schedule.pass_timeout);
         assert!(REFUNDING + LOOKUP < schedule.pass_timeout);
+        assert!(REFUNDING < CHECKING && CHECKING + LIMIT < schedule.pass_timeout);
     }
 
     #[test]

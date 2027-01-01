@@ -490,6 +490,18 @@ fn the_rules_are_the_incumbent_text() {
             0xd9b6_6374_96b1_d057,
         ),
         (
+            DOMAIN,
+            "export function outsidePrepaidRefundId(",
+            "\nexport const evolveWallet",
+            0x4d4b_74ee_14fe_4f8a,
+        ),
+        (
+            DOMAIN,
+            "    case \"SettleOutsidePrepaidRefunds\": {",
+            "    case \"RecordPrepaidDisputeLost\": {",
+            0x8fdf_24dc_5bed_1750,
+        ),
+        (
             KEPT,
             "export function walletShowsFact(",
             "\n}\n",

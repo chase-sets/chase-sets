@@ -27,6 +27,5 @@ describeParity("the native host hears Stripe for Payments", async () => (await h
   "reports that are cut short": async () => (await races()).interruptions,
   "a login that lacks a right": async () => (await races()).withheld,
   "many at once": async () => (await races()).crowds,
-  "what is left to the other host": async () => (await races()).handedOver,
   "a host that cannot tell who sent it": async () => (await races()).leftAlone,
 });

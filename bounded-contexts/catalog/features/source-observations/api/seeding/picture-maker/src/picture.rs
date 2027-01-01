@@ -28,8 +28,9 @@ const SOURCE: Output = Output::Webp {
 /// `VARIANT_ENCODER_EFFORT`
 const EFFORT: i32 = 2;
 
-/// The most bytes of a picture, and of the line before it.
+/// The most bytes of a picture of the Catalog, of a photo of a listing, and of the line before them.
 const LARGEST: u64 = 32 << 20;
+const LARGEST_PHOTO: u64 = 100 << 20;
 const LINE: u64 = 1 << 20;
 
 /// What the first line asks for.
@@ -37,14 +38,26 @@ enum Request {
     Catalog(Wanted),
     /// A photo of a seller's listing, of no more pixels than these.
     Listing(i64),
+    /// The copy that is kept of such a photo, of no more pixels than these.
+    Jpeg(i64),
 }
 
 impl Request {
     fn read(line: &[u8]) -> Option<Self> {
         let told: Value = serde_json::from_slice(line).ok()?;
-        match &told["listing"] {
-            Value::Null => Wanted::read(&told).map(Self::Catalog),
-            most => most.as_i64().filter(|most| *most > 0).map(Self::Listing),
+        let most = |most: &Value| most.as_i64().filter(|most| *most > 0);
+        match (&told["listing"], &told["jpeg"]) {
+            (Value::Null, Value::Null) => Wanted::read(&told).map(Self::Catalog),
+            (pixels, Value::Null) => most(pixels).map(Self::Listing),
+            (Value::Null, pixels) => most(pixels).map(Self::Jpeg),
+            _ => None,
+        }
+    }
+
+    fn largest(&self) -> u64 {
+        match self {
+            Self::Catalog(_) => LARGEST,
+            Self::Listing(_) | Self::Jpeg(_) => LARGEST_PHOTO,
         }
     }
 }
@@ -82,8 +95,9 @@ pub fn serve(library: &str, input: impl Read, mut output: impl Write) -> io::Res
     (&mut input).take(LINE).read_until(b'\n', &mut line)?;
     let request = Request::read(&line).ok_or_else(refused)?;
     let mut body = Vec::new();
-    input.take(LARGEST + 1).read_to_end(&mut body)?;
-    if body.len() as u64 > LARGEST {
+    let largest = request.largest();
+    input.take(largest + 1).read_to_end(&mut body)?;
+    if body.len() as u64 > largest {
         return Err(refused());
     }
     let api = Api::open(library).map_err(io::Error::other)?;
@@ -94,6 +108,10 @@ pub fn serve(library: &str, input: impl Read, mut output: impl Write) -> io::Res
             let api = api.of_at_most(most_pixels);
             let photo = listing::made(&api, &body).map_err(io::Error::other)?;
             photo.unwrap_or_else(refused)
+        }
+        Request::Jpeg(most_pixels) => {
+            let api = api.of_at_most(most_pixels);
+            listing::jpeg(&api, &body).unwrap_or_else(refused)
         }
     };
     serde_json::to_writer(&mut output, &line)?;
@@ -325,6 +343,13 @@ mod tests {
         ] {
             assert_eq!(listing(line), None, "{line}");
         }
+        let jpeg = |line: &str| match Request::read(line.as_bytes()) {
+            Some(Request::Jpeg(most)) => Some(most),
+            _ => None,
+        };
+        assert_eq!(jpeg(r#"{"jpeg":24000000}"#), Some(24_000_000));
+        assert_eq!(jpeg(r#"{"jpeg":-1}"#), None);
+        assert!(Request::read(br#"{"jpeg":1,"listing":1}"#).is_none());
     }
 
     #[test]

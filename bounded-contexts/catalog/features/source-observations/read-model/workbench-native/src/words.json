@@ -1,0 +1,888 @@
+{
+  "groups": [
+    {
+      "key": "profile-foundation",
+      "label": "Profile foundation",
+      "sections": [
+        "basics",
+        "source-contract",
+        "fixtures"
+      ]
+    },
+    {
+      "key": "provider-acquisition",
+      "label": "Provider acquisition",
+      "sections": [
+        "provider-options",
+        "connector"
+      ]
+    },
+    {
+      "key": "observation-mapping",
+      "label": "Observation mapping",
+      "sections": [
+        "catalog-field-mapping",
+        "source-observation",
+        "normalized-observation",
+        "external-references",
+        "selected-options",
+        "reference-hierarchy",
+        "duplicate-prevention"
+      ]
+    },
+    {
+      "key": "catalog-promotion",
+      "label": "Catalog promotion",
+      "sections": [
+        "promotion-plan"
+      ]
+    },
+    {
+      "key": "evidence-lifecycle",
+      "label": "Evidence and lifecycle",
+      "sections": [
+        "migration-evidence",
+        "retirement-plan"
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "sectionKey": "basics",
+      "displayName": "Basics",
+      "group": "profile-foundation",
+      "groupLabel": "Profile foundation",
+      "description": "Name, lifecycle, capability, scope, and language controls for the selected profile version.",
+      "domainConcept": "profile identity",
+      "fields": [
+        {
+          "key": "displayName",
+          "label": "Display name",
+          "control": "text",
+          "required": true,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "lifecycle",
+          "label": "Lifecycle",
+          "control": "select",
+          "required": true,
+          "disabled": false,
+          "helpText": null,
+          "options": [
+            {
+              "value": "draft",
+              "label": "Draft"
+            },
+            {
+              "value": "test",
+              "label": "Test"
+            }
+          ]
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "control": "select",
+          "required": true,
+          "disabled": false,
+          "helpText": null,
+          "options": [
+            {
+              "value": "active",
+              "label": "Active"
+            },
+            {
+              "value": "planned",
+              "label": "Planned"
+            }
+          ]
+        },
+        {
+          "key": "capabilities",
+          "label": "Capabilities",
+          "control": "tags",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "supportedScopes",
+          "label": "Supported scopes",
+          "control": "tags",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "languageOptions",
+          "label": "Languages",
+          "control": "tags",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        }
+      ]
+    },
+    {
+      "sectionKey": "provider-options",
+      "displayName": "Provider Options",
+      "group": "provider-acquisition",
+      "groupLabel": "Provider acquisition",
+      "description": "Provider option query metadata used before a provider pull starts.",
+      "domainConcept": "provider option query",
+      "fields": [
+        {
+          "key": "optionQueryIndex",
+          "label": "Option query",
+          "control": "select",
+          "required": true,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "optionQueryDisplayName",
+          "label": "Option label",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "optionQueryScope",
+          "label": "Scope",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "optionQueryOperation",
+          "label": "Operation",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        }
+      ]
+    },
+    {
+      "sectionKey": "connector",
+      "displayName": "Connector",
+      "group": "provider-acquisition",
+      "groupLabel": "Provider acquisition",
+      "description": "Connector and mapping-boundary controls that define how provider data is acquired.",
+      "domainConcept": "connector binding",
+      "fields": [
+        {
+          "key": "connectorKind",
+          "label": "Connector kind",
+          "control": "text",
+          "required": true,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "connectorBaseUrl",
+          "label": "Base URL",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "connectorTransportOwns",
+          "label": "Transport responsibilities",
+          "control": "tags",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "connectorMappingOwns",
+          "label": "Mapping responsibilities",
+          "control": "tags",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        }
+      ]
+    },
+    {
+      "sectionKey": "catalog-field-mapping",
+      "displayName": "Catalog Field Mapping",
+      "group": "observation-mapping",
+      "groupLabel": "Observation mapping",
+      "description": "Catalog blueprint, category, and field mapping targets for promoted facts.",
+      "domainConcept": "catalog field mapping",
+      "fields": [
+        {
+          "key": "blueprintKey",
+          "label": "Blueprint key",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "categoryKey",
+          "label": "Category key",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "fieldKeyCount",
+          "label": "Mapped field count",
+          "control": "text",
+          "required": false,
+          "disabled": true,
+          "helpText": null,
+          "options": []
+        }
+      ]
+    },
+    {
+      "sectionKey": "source-contract",
+      "displayName": "Source Contract",
+      "group": "profile-foundation",
+      "groupLabel": "Profile foundation",
+      "description": "Source ownership and fixture-set contract evidence.",
+      "domainConcept": "source contract",
+      "fields": [
+        {
+          "key": "sourceOwner",
+          "label": "Owner",
+          "control": "text",
+          "required": true,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "sourceRepository",
+          "label": "Repository",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "sourceCommit",
+          "label": "Commit",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "sourceDocumentPath",
+          "label": "Document path",
+          "control": "text",
+          "required": true,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "fixtureSetVersion",
+          "label": "Fixture set version",
+          "control": "text",
+          "required": true,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        }
+      ]
+    },
+    {
+      "sectionKey": "fixtures",
+      "displayName": "Fixtures",
+      "group": "profile-foundation",
+      "groupLabel": "Profile foundation",
+      "description": "Offline fixture coverage required before profile behavior is trusted.",
+      "domainConcept": "fixture contract",
+      "fields": [
+        {
+          "key": "fixtureRoot",
+          "label": "Fixture root",
+          "control": "text",
+          "required": true,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "coveredFlows",
+          "label": "Covered flows",
+          "control": "tags",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "liveProviderCallsAllowed",
+          "label": "Live provider calls",
+          "control": "checkbox",
+          "required": false,
+          "disabled": true,
+          "helpText": "Offline fixture validation is required for launch.",
+          "options": []
+        }
+      ]
+    },
+    {
+      "sectionKey": "source-observation",
+      "displayName": "Source Observation",
+      "group": "observation-mapping",
+      "groupLabel": "Observation mapping",
+      "description": "Source Observation identity, URL, update, and payload mapping controls.",
+      "domainConcept": "source observation",
+      "fields": [
+        {
+          "key": "observationIdPath",
+          "label": "Observation id source",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "externalKeyPath",
+          "label": "External key source",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "sourceUrlPath",
+          "label": "Source URL source",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "sourceUpdatedAtPath",
+          "label": "Source updated source",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        }
+      ]
+    },
+    {
+      "sectionKey": "normalized-observation",
+      "displayName": "Normalized Observation",
+      "group": "observation-mapping",
+      "groupLabel": "Observation mapping",
+      "description": "Normalized fact mapping, hash material, and merge evidence controls.",
+      "domainConcept": "normalized observation",
+      "fields": [
+        {
+          "key": "normalizedOutputKind",
+          "label": "Output kind",
+          "control": "text",
+          "required": true,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "normalizedLanguagePath",
+          "label": "Language source",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "normalizedFieldCount",
+          "label": "Normalized field count",
+          "control": "text",
+          "required": false,
+          "disabled": true,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "hashMaterialCount",
+          "label": "Hash material count",
+          "control": "text",
+          "required": false,
+          "disabled": true,
+          "helpText": null,
+          "options": []
+        }
+      ]
+    },
+    {
+      "sectionKey": "external-references",
+      "displayName": "External References",
+      "group": "observation-mapping",
+      "groupLabel": "Observation mapping",
+      "description": "External Catalog Item and Product reference extraction controls.",
+      "domainConcept": "external references",
+      "fields": [
+        {
+          "key": "externalReferenceProviderKey",
+          "label": "Reference provider",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "externalReferenceTarget",
+          "label": "Reference target",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "externalKeyPrefix",
+          "label": "External key prefix",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "externalReferenceCount",
+          "label": "Reference contract count",
+          "control": "text",
+          "required": false,
+          "disabled": true,
+          "helpText": null,
+          "options": []
+        }
+      ]
+    },
+    {
+      "sectionKey": "selected-options",
+      "displayName": "Selected Options",
+      "group": "observation-mapping",
+      "groupLabel": "Observation mapping",
+      "description": "Selected option mapping for variants, language, condition, and certification evidence.",
+      "domainConcept": "selected options",
+      "fields": [
+        {
+          "key": "selectedOptionDimensionKey",
+          "label": "Dimension key",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "selectedOptionSource",
+          "label": "Option source",
+          "control": "text",
+          "required": false,
+          "disabled": true,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "selectedOptionDimensionCount",
+          "label": "Dimension count",
+          "control": "text",
+          "required": false,
+          "disabled": true,
+          "helpText": null,
+          "options": []
+        }
+      ]
+    },
+    {
+      "sectionKey": "reference-hierarchy",
+      "displayName": "Reference Hierarchy",
+      "group": "observation-mapping",
+      "groupLabel": "Observation mapping",
+      "description": "Reference hierarchy mapping used to connect provider sets, series, and related records.",
+      "domainConcept": "reference hierarchy",
+      "fields": [
+        {
+          "key": "referenceHierarchyType",
+          "label": "Reference type",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "referenceHierarchyProviderAttribute",
+          "label": "Provider attribute",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "referenceHierarchyContractCount",
+          "label": "Hierarchy contract count",
+          "control": "text",
+          "required": false,
+          "disabled": true,
+          "helpText": null,
+          "options": []
+        }
+      ]
+    },
+    {
+      "sectionKey": "duplicate-prevention",
+      "displayName": "Duplicate Prevention",
+      "group": "observation-mapping",
+      "groupLabel": "Observation mapping",
+      "description": "Duplicate candidate and replay policy controls used before Catalog promotion.",
+      "domainConcept": "duplicate prevention",
+      "fields": [
+        {
+          "key": "exactExternalCatalogItemReferencesFirst",
+          "label": "Check external references first",
+          "control": "checkbox",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "ambiguousCandidatePolicy",
+          "label": "Ambiguous candidate policy",
+          "control": "select",
+          "required": true,
+          "disabled": false,
+          "helpText": null,
+          "options": [
+            {
+              "value": "block-promotion",
+              "label": "Block promotion"
+            },
+            {
+              "value": "review-only",
+              "label": "Review only"
+            }
+          ]
+        },
+        {
+          "key": "replayPolicy",
+          "label": "Replay policy",
+          "control": "select",
+          "required": true,
+          "disabled": false,
+          "helpText": null,
+          "options": [
+            {
+              "value": "same-profile-version",
+              "label": "Same profile version"
+            },
+            {
+              "value": "operator-reapply-active-version",
+              "label": "Operator reapply active version"
+            }
+          ]
+        },
+        {
+          "key": "duplicatePreventionMappingSource",
+          "label": "Mapping source",
+          "control": "text",
+          "required": false,
+          "disabled": true,
+          "helpText": null,
+          "options": []
+        }
+      ]
+    },
+    {
+      "sectionKey": "promotion-plan",
+      "displayName": "Promotion Plan",
+      "group": "catalog-promotion",
+      "groupLabel": "Catalog promotion",
+      "description": "Catalog promotion command plan controls and command-count evidence.",
+      "domainConcept": "promotion plan",
+      "fields": [
+        {
+          "key": "promotionPlanKind",
+          "label": "Plan kind",
+          "control": "text",
+          "required": true,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "promotionRequiresReview",
+          "label": "Requires review",
+          "control": "checkbox",
+          "required": false,
+          "disabled": true,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "promotionCommandCount",
+          "label": "Command count",
+          "control": "text",
+          "required": false,
+          "disabled": true,
+          "helpText": null,
+          "options": []
+        }
+      ]
+    },
+    {
+      "sectionKey": "retirement-plan",
+      "displayName": "Retirement Plan",
+      "group": "evidence-lifecycle",
+      "groupLabel": "Evidence and lifecycle",
+      "description": "Removal plan evidence for profiles that will be retired.",
+      "domainConcept": "retirement plan",
+      "fields": [
+        {
+          "key": "retirementTrackingIssue",
+          "label": "Tracking issue",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "retirementReason",
+          "label": "Removal reason",
+          "control": "textarea",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        }
+      ]
+    },
+    {
+      "sectionKey": "migration-evidence",
+      "displayName": "Migration Evidence",
+      "group": "evidence-lifecycle",
+      "groupLabel": "Evidence and lifecycle",
+      "description": "Evidence proving profile changes were validated before activation.",
+      "domainConcept": "migration evidence",
+      "fields": [
+        {
+          "key": "migrationEvidenceText",
+          "label": "Evidence",
+          "control": "textarea",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "migrationFixtureRunId",
+          "label": "Fixture run",
+          "control": "text",
+          "required": false,
+          "disabled": false,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "migrationFingerprintBefore",
+          "label": "Mapping fingerprint before",
+          "control": "text",
+          "required": false,
+          "disabled": true,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "migrationFingerprintAfter",
+          "label": "Mapping fingerprint after",
+          "control": "text",
+          "required": false,
+          "disabled": true,
+          "helpText": null,
+          "options": []
+        },
+        {
+          "key": "migrationRecordedAt",
+          "label": "Recorded at",
+          "control": "text",
+          "required": false,
+          "disabled": true,
+          "helpText": null,
+          "options": []
+        }
+      ]
+    }
+  ],
+  "restrictions": {
+    "draft": [
+      {
+        "code": "draft-editable",
+        "label": "Draft is editable",
+        "description": "Draft profiles can be edited through typed profile sections and then validated before activation.",
+        "severity": "info"
+      }
+    ],
+    "test": [
+      {
+        "code": "test-editable",
+        "label": "Test profile is editable",
+        "description": "Test profiles can be edited through typed sections, but still need validation and activation proof.",
+        "severity": "info"
+      }
+    ],
+    "deprecated": [
+      {
+        "code": "deprecated-clone-required",
+        "label": "Draft required for deprecated profiles",
+        "description": "Deprecated versions remain inspectable; create a draft and revalidate before using their behavior again.",
+        "severity": "warning"
+      }
+    ],
+    "retired": [
+      {
+        "code": "retired-read-only",
+        "label": "Retired profiles are read-only",
+        "description": "Retired profile versions are historical evidence only; create a fresh draft and prove it before activation.",
+        "severity": "warning"
+      }
+    ],
+    "active": [
+      {
+        "code": "active-clone-required",
+        "label": "Draft required for active profiles",
+        "description": "Active profiles are not edited in place; create a draft before changing behavior that affects provider import.",
+        "severity": "warning"
+      }
+    ],
+    "stale": [
+      {
+        "code": "stale-selection",
+        "label": "Select an available version",
+        "description": "The requested version is unavailable for this provider, so draft creation is blocked until a real version is selected.",
+        "severity": "blocked"
+      }
+    ],
+    "missing": [
+      {
+        "code": "missing-profile",
+        "label": "Profile required",
+        "description": "A provider profile must be selected before draft creation can run.",
+        "severity": "blocked"
+      }
+    ]
+  },
+  "facts": [
+    {
+      "key": "provider-key",
+      "label": "Provider key"
+    },
+    {
+      "key": "profile-key",
+      "label": "Profile key"
+    },
+    {
+      "key": "source-contract-owner",
+      "label": "Source contract owner"
+    },
+    {
+      "key": "source-contract-repository",
+      "label": "Source contract repository"
+    },
+    {
+      "key": "connector-kind",
+      "label": "Connector kind"
+    },
+    {
+      "key": "supported-scopes",
+      "label": "Supported scopes"
+    }
+  ],
+  "notSelected": "not selected",
+  "redaction": [
+    "Payload body",
+    "Normalized facts",
+    "Source hash"
+  ],
+  "operations": {
+    "activation": {
+      "label": "Activation recovery",
+      "description": "Open validation readiness when a profile needs activation evidence before returning to provider import.",
+      "commandKey": "provider-profile.activate",
+      "confirmationRequired": false,
+      "eventName": "profile-activated",
+      "summary": "Activation audit evidence is recorded from validation readiness."
+    },
+    "rollback": {
+      "label": "Rollback profile",
+      "description": "Restore a previous validated profile version after reviewing reference, job, and replay impact.",
+      "commandKey": "provider-profile.rollback",
+      "confirmationRequired": true,
+      "eventName": "profile-rolled-back",
+      "summary": "Rollback records the restored profile version, affected references, and replay implications."
+    },
+    "deprecate": {
+      "label": "Deprecate profile",
+      "description": "Mark the active profile out of normal use while keeping audit and replay readability clear.",
+      "commandKey": "provider-profile.deprecate",
+      "confirmationRequired": true,
+      "eventName": "profile-deprecated",
+      "summary": "Deprecation records lifecycle intent without preserving old code paths or old documentation."
+    },
+    "retire": {
+      "label": "Retire profile",
+      "description": "Remove the profile from supported use only when active references, jobs, and downstream profile links are gone.",
+      "commandKey": "provider-profile.retire",
+      "confirmationRequired": true,
+      "eventName": "profile-retired",
+      "summary": "Retirement records complete-removal evidence and cannot preserve compatibility support paths."
+    }
+  },
+  "strictRetirement": {
+    "requiredDisposition": "complete-removal",
+    "forbiddenSupportPaths": [
+      "soft deprecation",
+      "compatibility shim",
+      "legacy support path",
+      "migration of retired admin structure",
+      "payload escape hatch",
+      "support-only preserved route",
+      "documentation-only deprecation",
+      "hidden flag fallback"
+    ],
+    "summary": "Retiring a provider profile removes its mapping and promotion behavior entirely. Lifecycle recovery cannot keep a compatibility route, alias, shim, fallback, hidden flag, or support-only path that preserves the retired behavior."
+  }
+}

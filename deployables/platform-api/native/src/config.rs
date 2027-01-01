@@ -11,11 +11,12 @@ use crate::{
 };
 use chase_sets_agent_authorizations_api::NAME as AGENT_AUTHORIZATIONS;
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
-use chase_sets_api_mounts::{Context, Patience, Relayed, proofs::CONTROL as PROOFS};
+use chase_sets_api_mounts::{Context, Patience, Relayed};
 use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_catalog_promotions_api::{
     ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, REAPPLY, Work, is_open,
 };
+use chase_sets_catalog_providers_api::NAME as CATALOG_PROVIDERS;
 use chase_sets_event_store::Limits;
 use chase_sets_notifications_api::webhooks;
 use chase_sets_operator_session_api::NAME as OPERATOR_SESSION;
@@ -102,11 +103,12 @@ fn database_setting(name: &str) -> String {
 }
 
 /// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 7] = [
+const NO_DATABASE: [&str; 8] = [
     AGENT_AUTHORIZATIONS,
     AGENT_DOCUMENTS,
     AGENT_TOOLS,
     CATALOG_PROMOTIONS,
+    CATALOG_PROVIDERS,
     OPERATOR_SESSION,
     realtime::NAME,
     webhooks::NAME,
@@ -397,16 +399,8 @@ impl Config {
         if stripe.as_ref().and_then(Stripe::payments).is_none() {
             ownership.hand_back(&Method::POST, chase_sets_payments_api::WEBHOOK);
         }
-
-        let mut proofs = None;
-        if stripe.as_ref().is_some_and(|stripe| !stripe.is_live()) {
-            proofs = set(CONTROL);
-            if proofs.is_none() {
-                ownership.hand_back(&Method::POST, chase_sets_payments_api::SETUPS);
-                for path in chase_sets_settlement_api::SESSIONS {
-                    ownership.hand_back(&Method::POST, path);
-                }
-            }
+        if !chase_sets_payments_api::is_told_here(stripe.as_ref(), environment.as_deref()) {
+            ownership.hand_back(&Method::GET, chase_sets_payments_api::MODE);
         }
 
         // The connector still refuses every server but the preview's own.
@@ -455,7 +449,7 @@ impl Config {
                 .contexts()
                 .iter()
                 .flat_map(|context| context.reads.iter().chain([&context.mount.name]))
-                // Five read the databases of the others, and the other two have none.
+                // Some read the databases of others, and the rest have none.
                 .filter(|name| !NO_DATABASE.contains(name));
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
                 let own = database_setting(context);
@@ -464,8 +458,12 @@ impl Config {
                     .ok_or(ConfigRefused::MissingDatabase(own))?;
                 urls.insert(*context, verified(url));
             }
-            if let Some(url) = proofs {
-                urls.insert(PROOFS, verified(url));
+            // What a read of this mount waits for is the Catalog's.
+            let mut mounts = ownership.contexts().iter().map(|one| one.mount.name);
+            if mounts.any(|name| name == CATALOG_PROVIDERS)
+                && let Some(url) = urls.get("catalog").cloned()
+            {
+                urls.insert(CATALOG_PROVIDERS, url);
             }
         }
         let mut settings = HashMap::new();
@@ -887,6 +885,26 @@ mod tests {
             }
             // Neither queues a job.
             assert!(native(value, &all) && native(value, &one), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn the_mounts_beside_the_catalog_need_its_database_and_no_other_of_their_own() {
+        for (name, databases) in [(CATALOG_PROMOTIONS, 4), (CATALOG_PROVIDERS, 5)] {
+            let asked = |setting: &str| {
+                let told = match setting {
+                    CONTEXTS => name,
+                    "DATABASE_URL" => return None,
+                    "DATABASE_URL_CATALOG"
+                    | "DATABASE_URL_AUTH"
+                    | "DATABASE_URL_IDENTITY"
+                    | "DATABASE_URL_PLATFORM_OPERATIONS" => "postgresql://api@own:5432/one",
+                    _ => NATIVE.iter().find(|(key, _)| *key == setting)?.1,
+                };
+                Some(told.to_owned())
+            };
+            let config = Config::from(asked, crate::CONTEXTS).unwrap();
+            assert_eq!(config.databases.urls.len(), databases, "{name}");
         }
     }
 

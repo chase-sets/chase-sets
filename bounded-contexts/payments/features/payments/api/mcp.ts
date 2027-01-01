@@ -87,6 +87,19 @@ function requireHostedSetupUrl(redirectUrl: string | null) {
   return url.toString();
 }
 
+/** Stripe keeps an unused setup page open for 24 hours. The last hour is left out, so whoever gets the link can finish. */
+const HOSTED_SETUP_OPEN_MS = 23 * 60 * 60 * 1000;
+
+/** A repeat finds the page of the first call. It may have been used, or closed, since. */
+function requireOpenSetupPage(session: Readonly<{ processor_status: string; created_at: string | Date }>) {
+  const isOver = session.processor_status === "complete" || session.processor_status === "expired";
+  if (isOver || Date.now() - new Date(session.created_at).getTime() >= HOSTED_SETUP_OPEN_MS) {
+    throw new Error(
+      "This card setup page was already used or has expired. Confirm the setup to see whether the card was saved, or start another one with a new idempotency key.",
+    );
+  }
+}
+
 function paymentUriParts(uri: string): Readonly<{ accountId: string; paymentId: string }> | null {
   const match = /^chase-sets:\/\/payments\/([^/]+)\/payments\/([^/]+)$/.exec(uri);
   if (!match) {
@@ -182,6 +195,8 @@ export function createPaymentMcpHandlers(
       },
       createActorEventStoreContext(scopedActor),
     );
+
+    requireOpenSetupPage(session);
 
     // Return only the hosted page URL. The processor client secret stays server-side and is never
     // echoed into a tool result or audit log.

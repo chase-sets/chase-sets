@@ -131,7 +131,7 @@ export function buildCatalogAuthoringApi(services: CatalogServices) {
     ),
   );
   app.route("/provider-scope-discovery", providerScopeDiscoveryRoutes(services.providerScopeDiscovery));
-  app.route("/scope-sync-batches", scopeSyncBatchRoutes(services.scopeSyncBatches, services.countCapture));
+  app.route("/scope-sync-batches", scopeSyncBatchRoutes(services.scopeSyncBatches));
 
   return app;
 }
