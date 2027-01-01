@@ -20,7 +20,7 @@ pub(crate) const START: &str = "INSERT INTO channels_ebay_sale_links
      check_due_at=NULL,ended_at=NULL";
 /// The seller just confirmed a count that already includes older sales nobody recorded.
 pub(crate) const SETTLED: &str = "DELETE FROM channels_ebay_order_lines WHERE connection_id=$1 AND external_listing_id=$2
-     AND (variation=$3 OR variation IS NULL) AND sold_at<$4 AND state NOT IN ('recording','recorded') RETURNING order_id";
+     AND (variation IN ($3,'added') OR variation IS NULL) AND sold_at<$4 AND state NOT IN ('recording','recorded') RETURNING order_id";
 pub(crate) const END: &str = "UPDATE channels_ebay_sale_links SET ended_at=now()
      WHERE connection_id=$1 AND external_listing_id=$2 AND variation=$3 AND ended_at IS NULL";
 

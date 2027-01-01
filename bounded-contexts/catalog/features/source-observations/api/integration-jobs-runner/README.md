@@ -181,9 +181,9 @@ outcomes it has stay.
 
 What a card says of its product ids on marketplaces is read as text. Nobody is asked about them.
 
-Cards of six gallery sets, such as `swsh12.5gg`, of the promo sets `svp` and `mep` and of six Japanese sets,
-such as `S8b`, may name no picture. TCGdex keeps those of a gallery under the main set it was packed with and
-the others in the set's own folder, so that address is recorded. A promotion finds out whether there is a picture.
+Cards of six gallery sets, such as `swsh12.5gg`, of `sm3.5` and `sm7.5`, of the promo sets `svp` and `mep` and
+of six Japanese sets, such as `S8b`, may name no picture. TCGdex keeps those of a gallery under the main set it
+was packed with, those of `sm3.5` and `sm7.5` in `sm35` and `sm75`, and the others in the set's own folder, so that address is recorded. A promotion finds out whether there is a picture.
 
 A card marked in reverse foil has no plain reverse foil if all the reverse foils on its detailed list,
 jumbo ones aside, are Poke Ball or Master Ball patterns without a stamp and TCGplayer's prices, as
