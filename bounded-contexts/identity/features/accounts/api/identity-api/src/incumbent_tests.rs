@@ -2302,15 +2302,15 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             CONSENT_RUNTIME,
-            "  const record = async (",
+            "  const recordConsentAgreement = async (",
             "\n  return {\n    commandHandler,",
-            0xab4f_73f6_22bf_14e0,
+            0x7948_19fa_a3ed_d372,
         ),
         (
             CONSENT_RUNTIME,
             "    recordAgreement: (input) => {",
             "\n    getConsent:",
-            0x4d5b_2e3c_9d78_b783,
+            0x21fe_2b6e_ad0d_0ef1,
         ),
         (
             CONSENT_QUERIES,
