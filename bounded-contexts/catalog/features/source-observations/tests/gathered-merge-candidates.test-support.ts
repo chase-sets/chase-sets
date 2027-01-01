@@ -4,7 +4,10 @@ import { createSourceObservationMergeCandidateRuntime } from "../api/source-obse
 import { staticCatalogProviderIntegrationProfileVersions } from "../api/source-observation-runtime-contracts";
 import { CATALOG_MERGE_CANDIDATE_MATCHING_STATUSES, listSourceObservationsByIds } from "../read-model/queries";
 
-/** Makes the candidates of observations that no import of the test gathers, as an import does at its end. */
+/**
+ * Makes the candidates of observations that no import of the test gathers, as an import does at its end. It goes by
+ * the built-in provider profiles, and not by one that a test stored.
+ */
 export async function gatherMergeCandidates(
   pool: PgTransactionalPool,
   context: EventStoreContext,
