@@ -735,7 +735,8 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
       "operation_key",
       // Where no answer came, each runtime has its own name for that.
       `to_jsonb(row) - '{claim_token,claim_expires_at}'::text[] || jsonb_build_object('is_claimed', claim_token IS NOT NULL)
-        #- CASE WHEN provider_result_json #>> '{failure,httpStatus}' IS NULL
+        #- CASE WHEN provider_result_json #>> '{failure,error}' IS NOT NULL
+            AND provider_result_json #>> '{failure,httpStatus}' IS NULL
           THEN '{provider_result_json,failure,error}'::text[] ELSE '{}'::text[] END`,
     ],
     ["event_store_streams", "stream_id", "to_jsonb(row)"],

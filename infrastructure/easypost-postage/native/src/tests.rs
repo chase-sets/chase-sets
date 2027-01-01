@@ -137,7 +137,7 @@ async fn an_answer_that_is_not_clear_is_never_taken_for_no_refund() {
     ] {
         let unclear = reply(status, body);
         // The first look: nothing is asked for then.
-        let (refund, requests) = refunded(&[unclear.clone()]).await;
+        let (refund, requests) = refunded(std::slice::from_ref(&unclear)).await;
         assert_eq!(
             (refund, requests),
             (Err(Error::Unreadable), vec![READ.to_owned()]),

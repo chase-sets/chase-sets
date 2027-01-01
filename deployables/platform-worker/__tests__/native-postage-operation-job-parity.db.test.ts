@@ -915,8 +915,8 @@ it.skipIf(!config)(
         await gives("left", {}, [{ type: "DispatchShipment", dispatchedAt: at(9) }]);
         await gives("other", { request: { providerLabelId: "pl_elsewhere" } });
         await gives("nameless", { request: { providerLabelId: null } });
-        await gives("doubled");
-        await gives("unsettled");
+        await gives("void-again");
+        await gives("void-down");
         easypost.says({
           ...refund("asked", "submitted"),
           ...refund("repaid", "refunded"),
@@ -926,10 +926,10 @@ it.skipIf(!config)(
           "eps_unvoided/refund": { status: 422, body: refusal },
           ...stands("unvoided", null),
           // It was asked before, and that request stands.
-          "eps_doubled/refund": { status: 422, body: refusal },
-          ...stands("doubled", "submitted"),
-          "eps_unsettled/refund": { status: 503, body: { error: { ...refusal.error, code: "SHIPMENT.UNAVAILABLE" } } },
-          ...stands("unsettled", null),
+          "eps_void-again/refund": { status: 422, body: refusal },
+          ...stands("void-again", "submitted"),
+          "eps_void-down/refund": { status: 503, body: { error: { ...refusal.error, code: "SHIPMENT.UNAVAILABLE" } } },
+          ...stands("void-down", null),
         });
         await again("d-voids");
         console.info("d: voids");
