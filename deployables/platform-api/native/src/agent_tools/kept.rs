@@ -4,7 +4,7 @@
 
 use super::calls::refusal;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use chase_sets_api_mounts::{Caller, Failed, agent_tools::KEY};
+use chase_sets_api_mounts::{Caller, Failed, agent_answers, agent_tools::KEY};
 use chase_sets_event_store::{DbError, Param, Pool, Type, column, now};
 use chase_sets_projection_runner::js::{self, stringify};
 use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
@@ -205,11 +205,12 @@ impl Kept {
 
     /// `keepFinishedAnswer`: what is told again to whoever repeats the call. Where that cannot be stored, a
     /// repetition learns that nobody knows what became of it.
-    pub async fn complete(&self, tool: &str, key: &Key, response: &String) {
+    pub async fn complete(&self, tool: &str, key: &Key, response: &str) {
+        let response = stored(response);
         let of: [Param<'_>; 4] = [
             text(&key.name),
             text(&key.asked),
-            text(response),
+            text(&response),
             (&TOLD_AGAIN_MS, Type::INT8),
         ];
         let stored = async { self.0.session().await?.execute(COMPLETE, &of).await };
@@ -233,6 +234,11 @@ impl Kept {
         let mut session = self.0.session().await?;
         session.execute(FREE, &of).await.map(drop)
     }
+}
+
+/// What is stored of an answer, which is no more than an agent is told.
+fn stored(response: &str) -> String {
+    agent_answers::clean_text(response).unwrap_or_else(|| response.to_owned())
 }
 
 fn text(text: &String) -> Param<'_> {
@@ -317,6 +323,15 @@ mod tests {
             nobodys.name,
             "mcp:tZODpywRFUYU9HxvVZcNOaxZtvsX7TID4cWs38Tuta0"
         );
+    }
+
+    #[test]
+    fn no_secret_is_stored() {
+        let of = |secret: &str| {
+            format!(r#"{{"jsonrpc":"2.0","id":null,"result":{{"client_secret":{secret}}}}}"#)
+        };
+        assert_eq!(stored(&of(r#""pi_1_secret_2""#)), of("null"));
+        assert_eq!(stored(&of("null")), of("null"));
     }
 
     #[test]

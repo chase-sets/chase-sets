@@ -612,7 +612,9 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
       expect(await fillItemProductMeasuresAtBootstrap(pool, { ...options, log: (line) => lines.push(line) })).toBe(
         null,
       );
-      expect(lines).toMatchObject([{ type: "catalog.item-product-measures-fill.failed", code: "57014" }]);
+      expect(lines).toMatchObject([
+        { type: "catalog.item-product-measures-fill.failed", step: "batch", code: "57014" },
+      ]);
       await publication.finish();
 
       // The time limit ended with each statement's transaction.
@@ -624,7 +626,70 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
       });
       expect(await compared()).toEqual(level(2));
     });
+
+    it("says that the removal is the step that failed, when the batches had ended", async () => {
+      await addItems("ci_back");
+      await write("ci_back", earlier("ci_back"));
+      await writeAsThePreviousRelease("ci_back", []);
+
+      // No item is behind, and the one row without product rows is held by a publication.
+      const publication = await held((db) => apply(db, "ci_back", later("ci_back")));
+      const lines: ItemProductMeasuresFillLine[] = [];
+      expect(
+        await fillItemProductMeasuresAtBootstrap(pool, { statementTimeoutMs: 250, log: (line) => lines.push(line) }),
+      ).toBe(null);
+      expect(lines).toMatchObject([
+        { type: "catalog.item-product-measures-fill.failed", step: "removal", code: "57014" },
+      ]);
+      await publication.finish();
+      expect(await compared()).toEqual(level(1));
+    });
   });
+
+  it("asks the product rows' index once for an item, at the end of a fill of thirty thousand items", async () => {
+    // As many items as a production catalog has, with ten Products each and an item row level with them, and
+    // three item rows whose item has no product row.
+    const item = `'ci_' || lpad(n::text, 5, '0')`;
+    await pool.query(`INSERT INTO catalog_items (catalog_item_id) SELECT ${item} FROM generate_series(1, 30003) AS n`);
+    await pool.query(
+      `INSERT INTO catalog_resolved_product_measures (product_id, catalog_item_id, measure_snapshot, updated_at)
+       SELECT ${item} || '::form:' || choice, ${item}, jsonb_build_object('unitWeightOunces', choice), '2026-01-01Z'
+       FROM generate_series(1, 30000) AS n, generate_series(1, 10) AS choice`,
+    );
+    await pool.query(
+      `INSERT INTO catalog_item_product_measures (catalog_item_id, measures, products, updated_at)
+       SELECT ${item}, '[]'::jsonb, '{}'::jsonb, '2026-01-01Z' FROM generate_series(1, 30003) AS n`,
+    );
+    // As a table that has been there for a while: its statistics and its map of pages every transaction sees.
+    for (const table of ["catalog_items", "catalog_resolved_product_measures", "catalog_item_product_measures"])
+      await pool.query(`VACUUM (ANALYZE) ${table}`);
+
+    const scansOfProductRows = async (sql: string, values: readonly unknown[]) => {
+      const { rows } = await pool.query<{ "QUERY PLAN": readonly [{ Plan: PlanNode }] }>(
+        `EXPLAIN (FORMAT JSON) ${sql}`,
+        values as unknown[],
+      );
+      return nodes(rows[0]!["QUERY PLAN"][0].Plan)
+        .filter((node) => node["Relation Name"] === "catalog_resolved_product_measures")
+        .map((node) => [node["Node Type"], node["Index Name"]]);
+    };
+    const oneEntry = ["Index Only Scan", "catalog_resolved_product_measures_item_idx"];
+    // The removal reads no product row: for each item row, one entry of the index and no page of the table.
+    expect(await scansOfProductRows(removeItemProductMeasuresWithoutProductsSql, [])).toEqual([oneEntry]);
+    // A batch looks for each item's newest product row in the same way, and reads the rows of the items it fills.
+    const ofBatch = await scansOfProductRows(fillItemProductMeasuresBatchSql, ["", 100]);
+    expect(ofBatch).toContainEqual(oneEntry);
+    expect(ofBatch.map(([type]) => type)).not.toContain("Seq Scan");
+
+    expect(await fillItemProductMeasures(pool, { log: () => undefined })).toMatchObject({
+      complete: true,
+      written: 0,
+      removed: 3,
+    });
+    expect((await pool.query("SELECT count(*)::int AS rows FROM catalog_item_product_measures")).rows).toEqual([
+      { rows: 30000 },
+    ]);
+  }, 120_000);
 
   it("is not stopped by a product row without a measure", async () => {
     await addItems("ci_odd");
@@ -676,3 +741,14 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
     ]);
   });
 });
+
+type PlanNode = Readonly<{
+  "Node Type": string;
+  "Relation Name"?: string;
+  "Index Name"?: string;
+  Plans?: readonly PlanNode[];
+}>;
+
+function nodes(node: PlanNode): PlanNode[] {
+  return [node, ...(node.Plans ?? []).flatMap(nodes)];
+}

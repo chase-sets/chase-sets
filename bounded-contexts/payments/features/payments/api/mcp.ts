@@ -1,4 +1,5 @@
 import { createActorEventStoreContext } from "@chase-sets/platform-runtime/auth";
+import { resolveMarketplacePageOrigin } from "@chase-sets/platform-runtime/http";
 import {
   ensureMcpActorAccount,
   readMcpStringArgument,
@@ -7,8 +8,10 @@ import {
   type McpToolHandler,
   type McpToolHandlerInput,
 } from "@chase-sets/platform-runtime/mcp";
+import { isProviderFailure } from "@chase-sets/platform-runtime/provider-failure";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import type { PaymentServices } from "./runtime";
+import { SETUP_NOT_CONFIRMED } from "./setup-confirmation";
 
 export type PaymentMcpHandlers = Readonly<{
   toolHandlers: Readonly<Record<string, McpToolHandler>>;
@@ -109,11 +112,17 @@ function paymentUriParts(uri: string): Readonly<{ accountId: string; paymentId: 
   };
 }
 
+/** The payment's page, where its signed-in buyer pays or finishes what the bank asks for. */
+function paymentPageUrl(request: Request, paymentId: string) {
+  return `${resolveMarketplacePageOrigin(request)}/account/payments/${encodeURIComponent(paymentId)}`;
+}
+
 async function readPayment(
   services: Pick<PaymentServices, "getAccountPayment" | "getPaymentMoneyTimeline">,
   accountId: string,
   paymentId: string,
   actor: Parameters<typeof ensureMcpActorAccount>[0],
+  request: Request,
 ) {
   const scopedActor = ensureMcpActorAccount(actor, accountId);
   requirePermission(scopedActor, "orders.view");
@@ -125,7 +134,10 @@ async function readPayment(
 
   return {
     accountId: scopedActor.accountId,
-    payment,
+    payment:
+      payment.status === "pending-confirmation"
+        ? { ...payment, payment_page_url: paymentPageUrl(request, payment.payment_id) }
+        : payment,
     moneyTimeline: timeline,
     status: {
       paymentStatus: payment.status,
@@ -220,13 +232,16 @@ export function createPaymentMcpHandlers(
     const scopedActor = ensureMcpActorAccount(actor, readRequiredString(args, "accountId"));
     requirePermission(scopedActor, PAYMENT_METHOD_SETUP_PERMISSION);
     // Idempotent provider-state reconcile: safe to poll until the buyer finishes the hosted hop.
-    const instrument = await services.reconcileSavedCheckoutSetupSession(
-      {
-        accountId: scopedActor.accountId as AccountId,
-        setupReference: readRequiredString(args, "setupReferenceId"),
-      },
-      createActorEventStoreContext(scopedActor),
-    );
+    const setupReference = readRequiredString(args, "setupReferenceId");
+    const instrument = await services
+      .reconcileSavedCheckoutSetupSession(
+        { accountId: scopedActor.accountId as AccountId, setupReference },
+        createActorEventStoreContext(scopedActor),
+      )
+      .catch((error: unknown) => {
+        if (!isProviderFailure(error)) throw error;
+        throw new Error(SETUP_NOT_CONFIRMED, { cause: error });
+      });
 
     if (!instrument) {
       return {
@@ -238,8 +253,9 @@ export function createPaymentMcpHandlers(
       };
     }
 
-    // Expose only display-safe facts. The provider payment-method reference and fingerprint are
-    // never returned — a PM reference must not appear in tool results unredacted.
+    // Expose only display-safe facts. The fingerprint and the provider's reference as a field of its own stay out.
+    // The instrument id is made from that reference (sci_pm_...): it is no secret, and nothing can be charged with it
+    // without our provider key.
     return {
       accountId: scopedActor.accountId,
       setupReferenceId: readRequiredString(args, "setupReferenceId"),
@@ -255,20 +271,22 @@ export function createPaymentMcpHandlers(
     };
   };
 
-  const getPayment: McpToolHandler = ({ actor, arguments: args }) =>
+  const getPayment: McpToolHandler = ({ actor, arguments: args, request }) =>
     readPayment(
       services,
       readRequiredString(args, "accountId"),
       readMcpTypedIdArgument(args, "paymentId", "pay"),
       actor,
+      request,
     );
 
-  const getRefundStatus: McpToolHandler = async ({ actor, arguments: args }) => {
+  const getRefundStatus: McpToolHandler = async ({ actor, arguments: args, request }) => {
     const result = await readPayment(
       services,
       readRequiredString(args, "accountId"),
       readMcpTypedIdArgument(args, "paymentId", "pay"),
       actor,
+      request,
     );
 
     return {
@@ -282,13 +300,13 @@ export function createPaymentMcpHandlers(
     };
   };
 
-  const readPaymentResource: McpResourceHandler = ({ actor, uri }) => {
+  const readPaymentResource: McpResourceHandler = ({ actor, uri, request }) => {
     const parts = paymentUriParts(uri);
     if (!parts) {
       throw new Error("Unsupported payments payment resource URI.");
     }
 
-    return readPayment(services, parts.accountId, parts.paymentId, actor);
+    return readPayment(services, parts.accountId, parts.paymentId, actor, request);
   };
 
   return {
