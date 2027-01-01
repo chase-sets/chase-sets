@@ -73,6 +73,13 @@ The [seller desk](../../../../../marketplace/features/seller-desk/api/seller-des
 Marketplace asks `attention.rs` for all connections of an account that wait for something, with the
 answer that the route of one connection gives.
 
+## What agents read
+
+At `/mcp`, `agents.rs` answers `channels.get-sale-earnings` with what `GET /api/channels/sale-earnings` finds, and says
+whose it is. The [host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who
+may call it, and answers it only while that route is native. It needs `orders.view`, `inventory.view` and `payouts.view`.
+The route also needs `channels.view`, for which there is no scope an agent could be granted; the tool does not ask for it.
+
 ## Who may read and change what
 
 1. Every read needs `channels.view` and tells only of the session's account. Another account's connection
@@ -274,17 +281,17 @@ What the extension relies on, and so what a change here must keep:
     `{"code":"invalid-input"}`, as is an export of a day there is none, and no good access is 403
     `{"code":"authorization-refused"}`, for which nothing is read.
 12. What a SKU is (`sku-facts/v1`) it says only when asked, in work a claim gave it. Each question is answered once,
-    by the pairing and the grant it was given to, before its lease is over, and while the connection is active and the
-    person who paired is of the account. Answers of which none was asked for are 403 `{"code":"authorization-refused"}`. After an
-    answer about any SKU the next turn may begin at once, after none in ten seconds, and after TCGplayer asked for a
-    wait when that is over, within an hour.
+    by the pairing and the grant it was given to, before its lease is over, and while the connection is active and
+    the person who paired is of the account. Answers of which none was asked for are 403
+    `{"code":"authorization-refused"}`. After an answer about any SKU the next turn may begin at once, after none in
+    ten seconds, and after TCGplayer asked for a wait when that is over, within an hour.
 13. Channels takes the answers first, in one transaction, and Inventory then keeps each in its own. Where that fails
     the answer is 503, those before it are kept, and the others are asked for again once their lease is over. The
     same answers sent again are 403.
 14. The history of the seller's orders (`order-history/v1`) it also reads only when asked, a page of the list or one
-    order for each lease. The answer ends the lease, and is 403 `{"code":"authorization-refused"}` where the lease is over, was
-    given to another pairing or asked for something else. What was read is stored in one transaction with what
-    follows from it, so after a 503 nothing of it is kept and the same answer may be sent again.
+    order for each lease. The answer ends the lease, and is 403 `{"code":"authorization-refused"}` where the lease
+    is over, was given to another pairing or asked for something else. What was read is stored in one transaction
+    with what follows from it, so after a 503 nothing of it is kept and the same answer may be sent again.
 15. A pass reads the list, 25 orders a page with a few of them twice, and then each order that looks otherwise than it
     did. The next pass is due in an hour, and the orders that wait to ship have a list of their own in between. An
     order that sold here and is on the list no more is asked for again once a day, 25 in a pass, for 120 days. A
@@ -305,8 +312,8 @@ What the extension relies on, and so what a change here must keep:
     on. Where it does not reach back to it, and 90 days after the last full read, the card is read in full again.
 20. After a whole answer the next request waits 20 seconds for each page of sales, and 15 minutes after any other.
 21. A body of more than 1 MiB or of a length that is not said goes on as it came, before the connection is held. So
-    does one that would need more memory than one request may have, one that only JavaScript reads as JSON, an order that was sold on the last day of the year 9999, and a
-    sale before the year 1000. A card whose newest remembered sale is that old is 503 here.
+    does one that would need more memory than one request may have, one that only JavaScript reads as JSON, an order
+    that was sold on the last day of the year 9999, and a sale before the year 1000.
 22. A report says what became of everything that one reservation gave it: listings, an export and orders that were to be
     marked shipped. It is settled whole in one transaction or not at all, and is 200 `{}`, with the time in
     `X-Channel-Server-Time` where that header asks for it. The same outcomes in the same order may be sent again, also
@@ -340,7 +347,8 @@ A pairing goes through both runtimes as it likes, since neither keeps anything o
    `channels.connector-pairing-{pairingId}`.
 5. Each request is one row of `channel_connector_audit`, with the connection and the pairing it turned out to be
    about. Where that row cannot be stored the answer is 500, whatever came of the request, and 503 for a claim, for
-   what is brought, for a report and for the pace of uploads. What was brought or reported is kept even then. A request that is handed on is noted by the TypeScript API alone.
+   what is brought, for a report and for the pace of uploads. What was brought or reported is kept even then. A
+   request that is handed on is noted by the TypeScript API alone.
 
 Where it differs from the TypeScript:
 
@@ -351,6 +359,7 @@ Where it differs from the TypeScript:
 4. A body that holds half a surrogate pair is 400 `invalid-request`, and a claim with one is handed on.
 5. A claim, what is brought and a report read the policy each time, and are 503 while they cannot.
 6. A connection whose history cannot be read is 503 for a claim, for what is brought and for a report.
+7. A card whose newest remembered sale is from before the year 1000 is 503 when its prices are brought.
 
 It needs `DATABASE_URL_CHANNELS`, `DATABASE_URL_AUTH` and `DATABASE_URL_INVENTORY`, and the TypeScript API's settings
 `UCP_OAUTH_ACCESS_TOKEN_TTL_MS`, `UCP_OAUTH_REFRESH_TOKEN_TTL_MS` and `UCP_OAUTH_AUTHORIZATION_CODE_TTL_MS`. While
@@ -358,28 +367,27 @@ one of them is out of its bounds no tokens and no code of a grant are given, and
 
 1. In Channels, `SELECT`, `INSERT` and `UPDATE` on `channel_connector_pairings` and
    `channel_connector_liveness_authority`, `INSERT` on `channel_connector_audit`, `SELECT` and `UPDATE` on
-   `channel_connections` and `channel_outbound_operations`, `SELECT` on
-   `channel_tcgplayer_seller_binding_accounts`, which tells whether the account closes, and what an event needs, above.
-   For a read after a write it needs what the reads of Channels need for one. For the pace of uploads it needs
-   `SELECT` and `UPDATE` on `platform_policy_documents`, which it locks against changes, and `SELECT` on
-   `platform_policy_document_history`, `channel_tcgplayer_seller_bindings`, `channels_channel_listing_links`,
-   `channel_inventory_snapshots`, `channel_inventory_snapshot_rows`, `channel_sync_runs` and
-   `channel_sync_run_rows`. For claims it needs `SELECT`, `INSERT` and `UPDATE` on
-   `channel_connector_dispatch_windows`, and `SELECT` on `channel_order_pull_operations`,
-   `channel_live_export_operations` and `channel_tracking_writeback_operations`. For what is brought it needs `INSERT`
-   on `channel_connector_inbound_events` and `channel_connector_inbound_payloads`, `SELECT` on the first, and `SELECT` and
-   `DELETE` on `channel_connector_sku_read_claims`. For the history of orders it needs `SELECT` and `UPDATE` on
-   `channel_order_history_scans`, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `channel_order_history_members`,
-   `SELECT`, `INSERT` and `UPDATE` on `channel_order_history`, `channel_tcgplayer_seller_bindings` and
-   `channel_tcgplayer_seller_binding_accounts`, `SELECT` and `INSERT` on `channel_order_history_revisions` and
-   `channel_order_observations`, and `SELECT` on `channel_order_absorption`. For the prices of the market it needs
-   `SELECT` and `UPDATE` on `channel_seller_market_evidence_requests`, and `SELECT`, `INSERT` and `UPDATE` on
-   `channel_seller_market_evidence_subjects` and `channel_seller_market_evidence_products`. For reports it needs
-   `SELECT` and `INSERT` on `channel_outbound_reservation_settlements`, `UPDATE` on
-   `channel_live_export_operations` and `channel_tracking_writeback_operations`, `DELETE` on
-   `channel_outbound_operations`, `SELECT` and `UPDATE` on `channel_outbound_lanes`, and what the
-   [runner](../../../outbound-sync/api/outbound-operations-runner/README.md) needs to tell a listing's link how its
-   change ended.
+   `channel_connections` and `channel_outbound_operations`, `SELECT` on `channel_tcgplayer_seller_binding_accounts`,
+   which tells whether the account closes, and what an event needs, above. For a read after a write it needs what
+   the reads of Channels need for one. For the pace of uploads it needs `SELECT` and `UPDATE` on
+   `platform_policy_documents`, which it locks against changes, and `SELECT` on `platform_policy_document_history`,
+   `channel_tcgplayer_seller_bindings`, `channels_channel_listing_links`, `channel_inventory_snapshots`,
+   `channel_inventory_snapshot_rows`, `channel_sync_runs` and `channel_sync_run_rows`. For claims it needs `SELECT`,
+   `INSERT` and `UPDATE` on `channel_connector_dispatch_windows`, and `SELECT` on `channel_order_pull_operations`,
+   `channel_live_export_operations` and `channel_tracking_writeback_operations`. For what is brought it needs
+   `INSERT` on `channel_connector_inbound_events` and `channel_connector_inbound_payloads`, `SELECT` on the first,
+   and `SELECT` and `DELETE` on `channel_connector_sku_read_claims`. For the history of orders it needs `SELECT` and
+   `UPDATE` on `channel_order_history_scans`, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
+   `channel_order_history_members`, `SELECT`, `INSERT` and `UPDATE` on `channel_order_history`,
+   `channel_tcgplayer_seller_bindings` and `channel_tcgplayer_seller_binding_accounts`, `SELECT` and `INSERT` on
+   `channel_order_history_revisions` and `channel_order_observations`, and `SELECT` on `channel_order_absorption`.
+   For the prices of the market it needs `SELECT` and `UPDATE` on `channel_seller_market_evidence_requests`, and
+   `SELECT`, `INSERT` and `UPDATE` on `channel_seller_market_evidence_subjects` and
+   `channel_seller_market_evidence_products`. For reports it needs `SELECT` and `INSERT` on
+   `channel_outbound_reservation_settlements`, `UPDATE` on `channel_live_export_operations` and
+   `channel_tracking_writeback_operations`, `DELETE` on `channel_outbound_operations`, `SELECT` and `UPDATE` on
+   `channel_outbound_lanes`, and what the [runner](../../../outbound-sync/api/outbound-operations-runner/README.md)
+   needs to tell a listing's link how its change ended.
 2. In Auth, `SELECT` and `INSERT` on `auth_connector_clients`, `SELECT`, `INSERT` and `UPDATE` on
    `auth_connector_grants`, and `SELECT` on `auth_first_contact_proofs`. While Channels' locks are held these
    statements have no limit of their own. The transaction in Channels is ended when it has been idle for

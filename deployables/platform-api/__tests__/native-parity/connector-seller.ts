@@ -105,14 +105,16 @@ export async function looks(bench: Bench) {
         ["/unpair", { pairingId: "p", revision: 1 }],
       ] as const) {
         const ask = at(held.of(connection, more), "owner", body && { method: "POST", body });
-        const isWhole = typeof connection === "number" || /^\w+$/u.test(connection);
+        const isRefused = connection === "a%20b";
         await refuses(
           bench,
           `${more || "a look"} at ${connection}`,
-          isWhole ? 404 : 400,
-          isWhole ? "connection-not-found" : "invalid-request",
+          isRefused ? 400 : 404,
+          isRefused ? "invalid-request" : "connection-not-found",
           ask,
           door,
+          // A path that can't be decoded goes to the TypeScript API as it came.
+          connection === "%zz" || undefined,
         );
       }
   await alike(bench, "after every look");

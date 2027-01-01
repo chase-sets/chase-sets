@@ -71,7 +71,7 @@ pub(crate) const CANCELLED_WHEN_CAPTURED: Reason = reason(
 pub(crate) const UNREADABLE: Reason =
     reason("record-refused", "Payment reconciliation command failed.");
 
-// What `providerResultMismatch` and then `captureMismatch` find.
+// What `providerResultMismatch` and then `amountMismatch` find.
 pub(crate) const OTHER_PROCESSOR: Reason = reason(
     "processor-mismatch",
     "Provider returned a different processor name for the payment.",
@@ -91,6 +91,10 @@ pub(crate) const CAPTURE_RETURNED: Reason = reason(
 pub(crate) const OTHER_CAPTURE: Reason = reason(
     "capture-mismatch",
     "Provider reports a different captured amount or currency for the payment.",
+);
+pub(crate) const OTHER_CANCELLATION: Reason = reason(
+    "cancellation-mismatch",
+    "Provider reports a different amount or currency for the cancelled payment.",
 );
 
 pub(crate) const STILL_PENDING: Reason = reason(

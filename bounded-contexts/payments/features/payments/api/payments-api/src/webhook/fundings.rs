@@ -100,16 +100,20 @@ fn decide(
         let told = Dispute {
             id: object,
             lifecycle: Some(dispute.lifecycle),
-            amount: whole(dispute.amount)?,
+            amount: whole(dispute.amount)?.filter(|_| dispute.is_usd),
             fee: dispute.fee,
         };
         funding.disputed(&told, at)?;
     } else if event.happened == Happened::FraudWarning {
         funding.warned(object.unwrap_or(id), at)?;
     } else if let Some(seen) = seen(event.happened) {
-        // Money that went back already was never added.
+        // Money that went back already was never added, and other money than was asked for is not this. The
+        // reconciliation reports both.
         let is_back = seen == Seen::Captured && event.returned == Some(Returned::All);
-        if !is_back || funding.captured() {
+        let is_other = event.money.is_some_and(|money| {
+            funding.is_for_other_money(seen, money.cents, money.is_usd.then_some("usd"))
+        });
+        if !(is_back || is_other) || funding.captured() {
             funding.saw(seen, at)?;
         }
     }
