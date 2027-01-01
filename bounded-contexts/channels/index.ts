@@ -125,7 +125,7 @@ import {
   ebayConnectionRetentionSweeps,
   ebayListingCheckRetention,
 } from "./features/ebay-connection/read-model/retention-policy";
-import { listingCheckMigrations } from "./features/ebay-connection/read-model/listing-checks";
+import { listingCheckMigrations } from "./features/ebay-connection/read-model/listing-checks-schema";
 import { listingCensusBudgetMigrations } from "./features/ebay-connection/read-model/listing-census-budget";
 import { createEbayOrderRuntime } from "./features/ebay-orders/api/runtime";
 import {
@@ -205,12 +205,13 @@ import { ebayListingLabelMigrations } from "./features/ebay-listing-labels/read-
 import { createEbayListingStock, type ListedSlabPort } from "./features/ebay-listing-stock/api/runtime";
 import { createEbayCardOrigins } from "./features/ebay-card-origins/api/runtime";
 import { ebayCardOriginRetention } from "./features/ebay-card-origins/read-model/retention-policy";
-import { ebayCardOriginMigrations } from "./features/ebay-card-origins/read-model/store";
+import { ebayCardOriginMigrations } from "./features/ebay-card-origins/read-model/schema";
 import { ebayListingStockRetention } from "./features/ebay-listing-stock/read-model/retention-policy";
-import { ebayListingStockMigrations } from "./features/ebay-listing-stock/read-model/store";
+import { ebayListingStockMigrations } from "./features/ebay-listing-stock/read-model/schema";
 import { createEbayListingPhotos, type DraftPhotoPort } from "./features/ebay-listing-photos/api/runtime";
 import { ebayListingPhotoRetention } from "./features/ebay-listing-photos/read-model/retention-policy";
-import { ebayListingPhotoMigrations, requestPhotosWithCards } from "./features/ebay-listing-photos/read-model/store";
+import { ebayListingPhotoMigrations } from "./features/ebay-listing-photos/read-model/schema";
+import { requestPhotosWithCards } from "./features/ebay-listing-photos/read-model/store";
 import { createEbayOutsideChanges } from "./features/ebay-publication/api/outside-changes";
 import { createChannelListingRecheck } from "./features/listing-composition/api/listing-recheck";
 import {
