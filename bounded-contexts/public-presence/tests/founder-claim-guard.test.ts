@@ -247,15 +247,18 @@ describe("registered founders artifact claim controls", () => {
     },
   );
 
-  it("references the existing Terms Wallet subject without inventing a canonical claim or local Wallet status", () => {
-    const owner = termsOfServicePolicyArtifact.sections.find((section) => section.id === "wallet-and-payouts")!;
+  it("names the Terms wallet section correctly, without inventing a canonical claim or local Wallet status", () => {
+    const number =
+      termsOfServicePolicyArtifact.sections.findIndex((section) => section.id === "wallet-and-payouts") + 1;
+    const owner = termsOfServicePolicyArtifact.sections[number - 1]!;
     expect(owner.reviewManifest.openQuestions.join(" ")).not.toContain("Marketplace Credit");
     expect(owner.draftText).toContain(
       "**Promotional credit.** Promotional credit, if we ever offer it, has its own terms and cannot be paid out.",
     );
     expect(canonicalClaimIds).not.toContain("wallet-and-payouts");
     const subject = foundersOfferTermsPolicyArtifact.sections.find((section) => section.id === "no-cash-value")!;
-    expect(subject.draftText).toContain("subject of the Terms of Service at /terms");
+    expect(subject.draftText).toContain(`in section ${number}, ${owner.title}, of the Terms of Service at /terms`);
+    expect(JSON.stringify(subject)).not.toMatch(/Marketplace Credit|cash-equivalent/i);
     expect(subject.reviewManifest.canonicalClaims).toBeUndefined();
     expect(subject.claimDisclosures).toBeUndefined();
   });

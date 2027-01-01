@@ -341,14 +341,17 @@ describe("authenticity service terms artifact: product-truth provenance matrix",
 });
 
 describe("authenticity service terms artifact: legal-claim consistency mutation table (against terms-of-service.ts)", () => {
-  it("keeps the liability-limits carve-out consistent with the Terms of Service authenticity-check exception", () => {
-    const tosSection = termsOfServicePolicyArtifact.sections.find((section) => section.id === "marketplace-role")!;
+  it("names the Terms section that makes the exception, and claims no more than it says", () => {
+    const number = termsOfServicePolicyArtifact.sections.findIndex((section) => section.id === "marketplace-role") + 1;
+    const tosSection = termsOfServicePolicyArtifact.sections[number - 1]!;
     const ourSection = sectionsById.get("liability-limits")!;
 
     expect(tosSection.draftText).toContain(
       "unless you use an authentication service that we offer under its own terms",
     );
-    expect(ourSection.draftText).toContain("sole exception");
+    expect(tosSection.draftText).not.toContain("Authenticity Check");
+    expect(ourSection.draftText).toContain(`Section ${number}, ${tosSection.title}, of the Terms`);
+    expect(ourSection.draftText).not.toContain("sole exception");
   });
 
   it("leaves a separate Authenticity Check liability cap unresolved", () => {
