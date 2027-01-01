@@ -36,13 +36,13 @@ use serde_json::json;
 use std::sync::Arc;
 
 const STATUS: &str = "/api/settlement/account-status";
-const WALLET: &str = "/api/settlement/wallet";
-const ENTRIES: &str = "/api/settlement/wallet/entries";
+pub(crate) const WALLET: &str = "/api/settlement/wallet";
+pub(crate) const ENTRIES: &str = "/api/settlement/wallet/entries";
 const OWN_ADJUSTMENT: &str = "/api/settlement/wallet/adjustments/{reference}";
 const READINESS: &str = "/api/settlement/payout-readiness";
 const PROGRESS: &str = "/api/settlement/payout-setup/progress";
-const PAYOUTS: &str = "/api/settlement/payouts";
-const PAYOUT: &str = "/api/settlement/payouts/{id}";
+pub(crate) const PAYOUTS: &str = "/api/settlement/payouts";
+pub(crate) const PAYOUT: &str = "/api/settlement/payouts/{id}";
 const TIMELINE: &str = "/api/settlement/payouts/{id}/timeline";
 const QUICK_AMOUNTS: &str = "/api/settlement/payouts/quick-amounts";
 const QUOTE: &str = "/api/settlement/payouts/preview";
@@ -58,14 +58,14 @@ const MONEY: &str = "/api/settlement/money-health";
 const BEGIN: &str = "/api/settlement/payout-setup/embedded-session";
 const MANAGE: &str = "/api/settlement/payout-setup/account-management-embedded-session";
 const NOTIFY: &str = "/api/settlement/payout-setup/notification-banner-session";
-const REFRESH: &str = "/api/settlement/payout-setup/refresh";
+pub(crate) const REFRESH: &str = "/api/settlement/payout-setup/refresh";
 const PROVIDER: &str = "/api/settlement/provider-health";
 /// Where Stripe reports payouts and payout accounts. The host leaves it to the TypeScript API unless it was also
 /// told how those reports are signed ([`Stripe::hearing`]).
 pub const WEBHOOK: &str = "/api/settlement/provider/money-movement/webhooks";
 const HOLD: &str = "/api/settlement/accounts/{accountId}/payout-review-hold";
-const SUPPORT_HOLDS: &str = "/api/settlement/accounts/{accountId}/support-holds";
-const RELEASE: &str =
+pub(crate) const SUPPORT_HOLDS: &str = "/api/settlement/accounts/{accountId}/support-holds";
+pub(crate) const RELEASE: &str =
     "/api/settlement/accounts/{accountId}/support-holds/{supportRequestId}/release";
 const ADJUSTMENTS: &str = "/api/settlement/wallet-adjustments";
 const ADJUSTMENT: &str = "/api/settlement/wallet-adjustments/{adjustmentId}";
@@ -76,9 +76,9 @@ const LEDGER: &str = "/api/settlement/wallet-adjustments/accounts/{accountId}/le
 const FUNDINGS: &str = "/api/settlement/wallet/prepaid-funding-candidates";
 const FUNDING: &str = "/api/settlement/wallet/prepaid-funding-candidates/{fundingId}";
 const PREPAID: &str = "/api/settlement/wallet/prepaid/accounts/{accountId}";
-const ATTENTION: &str = "/api/settlement/wallet/prepaid/attention";
-const SET_ASIDE: &str = "/api/settlement/wallet/prepaid/kept-facts/{eventId}/set-aside";
-const PUT_BACK: &str = "/api/settlement/wallet/prepaid/kept-facts/{eventId}/return";
+pub(crate) const ATTENTION: &str = "/api/settlement/wallet/prepaid/attention";
+pub(crate) const SET_ASIDE: &str = "/api/settlement/wallet/prepaid/kept-facts/{eventId}/set-aside";
+pub(crate) const PUT_BACK: &str = "/api/settlement/wallet/prepaid/kept-facts/{eventId}/return";
 const ACKNOWLEDGE: &str =
     "/api/settlement/wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge";
 const RECHECK: &str =
@@ -112,7 +112,7 @@ pub const ASKING_STRIPE: &[(Method, &str)] = &[
 ];
 
 /// The accounts that were closed and those an operator belongs to are in its database.
-const IDENTITY: &str = "identity";
+pub(crate) const IDENTITY: &str = "identity";
 
 /// Where the money that accounts add by card waits for a person.
 const PAYMENTS: &str = "payments";
@@ -484,7 +484,7 @@ fn asks_stripe(rule: &Rule) -> bool {
 }
 
 /// The account these routes are here for.
-fn stripe() -> Result<&'static Stripe, Failed> {
+pub(crate) fn stripe() -> Result<&'static Stripe, Failed> {
     chase_sets_stripe::kept().ok_or_else(|| Failed("no account at Stripe was named".into()))
 }
 
