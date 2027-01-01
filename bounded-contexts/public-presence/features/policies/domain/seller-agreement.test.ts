@@ -102,8 +102,8 @@ describe("Seller Agreement policy artifact", () => {
       version: "v2",
       locale: "en",
       href: "/seller-agreement",
-      publicationStatus: "approved-not-in-effect",
-      effectiveAt: null,
+      publicationStatus: "published",
+      effectiveAt: "2027-01-03T06:00:00.000Z",
       counselApprovalReference: null,
     });
   });

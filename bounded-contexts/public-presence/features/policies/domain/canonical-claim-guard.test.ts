@@ -1317,8 +1317,8 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned for citing the Terms' minimum age by name in the children section instead of by line.
   // Repinned for Privacy Policy v2: the owner-approved text replaces the draft, so every section, manifest and citation
   // changed. The registration ref is now productTruthRefs[4]. C1-C7 normalization is unchanged.
-  // The review manifest records the missing sign-up cookie disclosure. The approved v2 text is unchanged.
-  [citationFencePaths.privacyPolicy]: "a7c61d42d7c96116aa98d432dccb478601e9599deb8f3f6d6f1c3ba52e06a763",
+  // Owner-approved Privacy v3 discloses sign-up storage in section 6. Its registration citations are unchanged.
+  [citationFencePaths.privacyPolicy]: "9b79ca2ec17ccc86717fba8b1a53fb8a54c91846906421000bbcb108730b5657",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
