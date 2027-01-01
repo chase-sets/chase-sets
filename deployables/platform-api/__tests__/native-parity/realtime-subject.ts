@@ -17,8 +17,10 @@ export const realtime: Subject = {
     marketplace: [patches],
     "platform-operations": [patches],
     pricing: [patches],
-    // The native host asks for its address on Pricing's account.
+    // The native host asks for their addresses on Pricing's and Marketplace's account.
     "commercial-terms": [],
+    inventory: [],
+    ordering: [],
   },
   seed: async (urls) => {
     const api = composeTypeScriptApi(urls);
