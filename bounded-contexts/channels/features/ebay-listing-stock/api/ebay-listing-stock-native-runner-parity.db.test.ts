@@ -911,6 +911,7 @@ const RECEIPTS: readonly string[] = [
   "b-list-again=ran 1 1 1 | interval completed | b searched 1 | processed 1 | ready | can add 5 plain (PSA Mint 9) ten (BGS Gem Mint 10 or Pristine 10) number (PSA Mint 9) same-number (CGC Mint 9) lot-of-one (PSA Mint 9) | duplicate 1, format 1, lot 1, marketplace 1, on-hold 1, variations 2, not-a-slab 4, grading 1, quantity 2, price 1 | calls 1 of 1+1 of 1",
   "b-nothing-left=ran 0 0 0 | interval completed | processed 0 | ready | can add 5 plain (PSA Mint 9) ten (BGS Gem Mint 10 or Pristine 10) number (PSA Mint 9) same-number (CGC Mint 9) lot-of-one (PSA Mint 9) | duplicate 1, format 1, lot 1, marketplace 1, on-hold 1, variations 2, not-a-slab 4, grading 1, quantity 2, price 1 | calls 1 of 1+1 of 1",
   "b-empty=ran 1 1 1 | interval completed | b-empty searched 1 | processed 1 | ready | can add | calls 1 of 1",
+  "b-other=ran 1 1 1 | interval completed | b-other searched 1 | processed 1 | ready | can add 6 ags (AGS 9) fcg9.5 (FCG 9.5) rcg (RCG 10 or Crown Jewel 10) bccg (BCCG 9) ags twin (AGS 9) fcg twin (FCG 9) | grading 3, duplicate 1 | calls 1 of 1",
   "c-down-1=ran 1 1 0 | interval completed | c-down searched 1 | processed 1 | reading tried 1, due in 20 s | calls 1 of 33",
   "c-down-2=ran 1 1 0 | interval completed | c-down searched 1 | processed 1 | reading tried 2, due in 20 s | calls 2 of 33",
   "c-down-3=ran 1 1 0 | interval completed | c-down searched 1 | processed 1 | reading tried 3, due in 20 s | calls 3 of 33",
