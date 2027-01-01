@@ -466,7 +466,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     };
     const stored = async () =>
       (await pools.inventory.query("SELECT * FROM inventory_channel_sku_links ORDER BY account_id, sku_id")).rows;
-    const skuIds = ["7001001", "7001002", "7001003", "7001004"];
+    const skuIds = ["7001001", "7001002", "7001003", "7001004", "7001005"];
     beforeEach(async () => {
       for (const skuId of skuIds) await referenceSku(skuId);
     });
@@ -505,22 +505,30 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     });
 
     it("leaves a lease, a retry that is not due, an answer and an ignored SKU as they are", async () => {
-      await stock({ "7001001": 0, "7001002": 0, "7001003": 0, "7001004": 0 });
+      await stock(Object.fromEntries(skuIds.map((skuId) => [skuId, 0])));
       const [leased] = await links().claimProductReadWork({ accountId: "acc_seller", limit: 1, leaseSeconds: 600 });
       const set = (skuId: string, change: string) =>
         pools.inventory.query(`UPDATE inventory_channel_sku_links SET ${change} WHERE sku_id = $1`, [skuId]);
-      const [retry, answered, ignored] = skuIds.filter((skuId) => skuId !== leased!.skuId) as [string, string, string];
+      const [retry, answered, known, ignored] = skuIds.filter((skuId) => skuId !== leased!.skuId) as [
+        string,
+        string,
+        string,
+        string,
+      ];
       await set(retry, "attempts = 3, next_attempt_at = '2026-12-14T12:08:00Z'");
-      await set(answered, "state = 'matched', facts = '{}'::jsonb");
+      await set(answered, "state = 'matched', catalog_item_id = 'cat_eevee', product_id = 'prd_eevee'");
+      await set(known, "facts = '{}'::jsonb");
       await set(ignored, "ignored = true");
       const before = await stored();
       clock += 60_000;
-      await stock({ "7001001": 1, "7001002": 1, "7001003": 1, "7001004": 1 });
+      await stock(Object.fromEntries(skuIds.map((skuId) => [skuId, 1])));
       expect(await stored()).toEqual(before);
       // Once the retry is due, the next export moves it ahead too, without forgetting its attempts.
       clock = Date.parse("2026-12-14T12:09:00.000Z");
       await stock({ [retry]: 1 });
-      expect((await stored()).find((row) => row.sku_id === retry)).toMatchObject({ attempts: 3, revision: "1" });
+      const due = (await stored()).find((row) => row.sku_id === retry)!;
+      expect(due).toMatchObject({ attempts: 3, revision: "1" });
+      expect(new Date(due.next_attempt_at).getUTCFullYear()).toBe(1926);
       expect((await readInTurn())[0]).toBe(retry);
     });
   });
