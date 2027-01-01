@@ -785,7 +785,7 @@ export function nativeApiReads(contexts, except = []) {
   return new Set(["auth", "identity", "platform-operations", ...reads]);
 }
 
-// Those a preview's host answers: staging's, and one that is to be tried there first.
+// Those a preview's host answers: staging's. One that is to be tried there first is added here.
 export const nativeApiPreviewContexts = { ...nativeApiContexts };
 
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
