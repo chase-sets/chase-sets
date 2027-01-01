@@ -664,7 +664,9 @@ export async function stockUnanswered(bench: Bench) {
     [publish, published, go],
   ] as const) {
     const name = `${step} without an answer`;
-    await slowly(bench, context, `marketplace.listing.${kind}`, () => bench.compare.same(name, 200, ask));
+    await slowly(bench, context, `marketplace.listing.${kind}`, async () => {
+      await bench.compare.same(name, 200, ask);
+    });
     await align(bench);
     await storing(bench, `${name}, again`, 0, () => bench.compare.same(`${name}, again`, 200, ask, { door: "back" }));
   }
