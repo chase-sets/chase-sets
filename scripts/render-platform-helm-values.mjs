@@ -603,6 +603,8 @@ export const doksWorkerNativeSchedulerEnv = [{ name: "WORKER_NATIVE_SCHEDULER", 
 // That schedule may pass a group with little to do beside a long pass over other databases. The two open no more
 // sessions than the widest group does alone, so the connection envelope stays.
 export const doksWorkerNativeTurnsEnv = [{ name: "WORKER_NATIVE_TURNS", value: "small" }];
+// The host sends its own log lines and metrics to the worker's collector. Staging only.
+export const doksStagingWorkerNativeTelemetryEnv = [{ name: "WORKER_NATIVE_TELEMETRY", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
@@ -613,6 +615,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
   ...doksWorkerNativeIdleCheckEnv,
   ...doksWorkerNativeSchedulerEnv,
   ...doksWorkerNativeTurnsEnv,
+  ...doksStagingWorkerNativeTelemetryEnv,
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump

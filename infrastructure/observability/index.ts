@@ -698,6 +698,35 @@ export function trackProjectionPasses(
   };
 }
 
+/**
+ * Publishes how long the longest-waiting refund has waited, by stage: `reserved` here with no try to send it on
+ * record, or `asked` of the payment processor and not confirmed. A third stage, `unread`, says how long ago that was last
+ * read. All are read at export, so they go on rising while nothing is read. Call once, after observability has
+ * started; the result takes each reading.
+ */
+export function trackWaitingRefunds(): (ages: Readonly<{ reservedSeconds: number; askedSeconds: number }>) => void {
+  const environment = runtime?.config.deploymentEnvironment ?? loadObservabilityConfig().deploymentEnvironment;
+  const since: Record<"reserved" | "asked" | "unread", number | null> = {
+    reserved: null,
+    asked: null,
+    unread: Date.now(),
+  };
+  metrics
+    .getMeter(OBSERVABILITY_SCOPE_NAME)
+    .createObservableGauge("chase_sets_payments_refund_waiting_seconds")
+    .addCallback((result) => {
+      for (const [stage, from] of Object.entries(since)) {
+        result.observe(from === null ? 0 : Math.max(0, Date.now() - from) / 1_000, { environment, stage });
+      }
+    });
+  return ({ reservedSeconds, askedSeconds }) => {
+    const now = Date.now();
+    since.reserved = reservedSeconds > 0 ? now - reservedSeconds * 1_000 : null;
+    since.asked = askedSeconds > 0 ? now - askedSeconds * 1_000 : null;
+    since.unread = now;
+  };
+}
+
 export function lazyCounter(name: string, options?: CounterOptions): Counter {
   let instrument: Counter | undefined;
   return {
