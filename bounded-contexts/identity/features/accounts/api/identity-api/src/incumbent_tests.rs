@@ -2280,13 +2280,13 @@ fn the_typescript_is_the_one_this_follows() {
             TERMS_ROUTES,
             "export function termsOfServiceConsentRoutes(",
             "",
-            0xf88a_1815_fa02_9366,
+            0x3c48_fe81_3da5_d532,
         ),
         (
             AGREEMENT_ROUTES,
             "async function agreements(",
             "",
-            0x42b9_c476_3303_0a8b,
+            0x5d77_d361_6e14_afb5,
         ),
         (
             CONSENT_RUNTIME,
@@ -2827,22 +2827,45 @@ fn the_same_texts_are_agreed_to_for_the_same() {
 /// Whoever agrees is refused in the same words.
 #[test]
 fn an_agreement_is_refused_in_the_same_words() {
-    for (_, code, why) in [
-        agreements::CHANGED,
-        agreements::FORBIDDEN,
-        agreements::AGENT,
-        agreements::VISITOR,
-        agreements::UNAVAILABLE,
-        agreements::REQUIRED,
+    let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (agreements, terms) = (plain(AGREEMENT_ROUTES), plain(TERMS_ROUTES));
+    let words = plain(WORDS);
+    let of = |(_, code, why): agreements::Refusal| (code, why);
+    for (source, (code, why), key) in [
+        (
+            &agreements,
+            of(agreements::CHANGED),
+            "agreementsRoute.changed",
+        ),
+        (
+            &agreements,
+            of(agreements::FORBIDDEN),
+            "agreementsRoute.forbidden",
+        ),
+        (&agreements, of(agreements::AGENT), "agreementsRoute.agent"),
+        (
+            &agreements,
+            of(agreements::VISITOR),
+            "agreementsRoute.guest",
+        ),
+        (
+            &agreements,
+            of(agreements::UNAVAILABLE),
+            "agreementsRoute.unavailable",
+        ),
+        (
+            &agreements,
+            of(agreements::REQUIRED),
+            "agreementsRoute.required",
+        ),
+        (&terms, activation::NOT_A_PERSON, "agreementsRoute.agent"),
+        (&terms, activation::OTHER_TEXT, "termsRoute.changed"),
     ] {
-        for told in [format!("code: \"{code}\""), format!("message: \"{why}\"")] {
-            assert_eq!(AGREEMENT_ROUTES.matches(&told).count(), 1, "{told}");
-        }
-    }
-    for (code, why) in [activation::NOT_A_PERSON, activation::OTHER_TEXT] {
-        for told in [format!("code: \"{code}\""), format!("message: \"{why}\"")] {
-            assert_eq!(TERMS_ROUTES.matches(&told).count(), 1, "{told}");
-        }
+        let key = format!("identity.features.consents.api.{key}");
+        let told = format!("code: \"{code}\", message: t(\"{key}\")");
+        assert_eq!(source.matches(&told).count(), 1, "{told}");
+        let line = format!("\"{key}\": \"{why}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{line}");
     }
 }
 
