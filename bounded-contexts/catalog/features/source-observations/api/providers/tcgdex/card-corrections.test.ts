@@ -191,8 +191,8 @@ describe("the printings TCGdex leaves out", () => {
     ["SM12a", "006", "ja", 173, foil],
     ["SM8b", "110", "ja", 150, foil],
     ["M2a", "010", "ja", 193, foil],
-    ["E1", "103", "ja", 128, foil],
-    ["E1", "71", "ja", 128, standard],
+    ["E1", "103", "ja", 128, [...foil, ["1st Edition"]]],
+    ["E1", "71", "ja", 128, [...standard, ["1st Edition"]]],
   ])(
     "reads the ordinary print of %s-%s in %s as TCGdex or the known holos say",
     (setId, localId, language, official, printings) => {
