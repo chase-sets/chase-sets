@@ -1,7 +1,7 @@
 //! The TypeScript this crate follows. When one of the pinned parts changes, carry the change over, or see that
 //! nothing here depends on it, and then take the hash the failure names.
 
-use crate::{connection, labels, sales, signing_in};
+use crate::{connection, labels, listings, sales, signing_in};
 
 const ROUTE: &str = include_str!("../../route.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
@@ -15,6 +15,8 @@ const SALES: &str = include_str!("../../../../ebay-orders/read-model/store.ts");
 const LABELS: &str = include_str!("../../../../ebay-listing-labels/api/runtime.ts");
 const LABEL_RULES: &str = include_str!("../../../../ebay-listing-labels/domain/listing-labels.ts");
 const LABEL_RUNS: &str = include_str!("../../../../ebay-listing-labels/read-model/store.ts");
+const NEW: &str = include_str!("../../../../ebay-publication/api/new-listings.ts");
+const NEW_ROWS: &str = include_str!("../../../../ebay-publication/read-model/new-listings.ts");
 const CONFIG: &str = include_str!("../../../../../../../deployables/platform-api/src/config.ts");
 
 /// From `from` to before the first `to` after it, or to the end without one.
@@ -159,6 +161,22 @@ fn the_typescript_is_the_one_this_follows() {
             0x2145_e901_564f_79c0,
         ),
         (
+            ROUTE,
+            "  app.get(\"/connections/:id/new-listings\"",
+            "  app.get(\"/connections/:id/listing-labels\"",
+            0x43a9_2ef8_019b_e925,
+        ),
+        (NEW, "const shownItems = ", "\n", 0x6159_f8a2_2f30_414c),
+        (NEW, "function parseWanted(", "\n}\n", 0xefce_0106_4fcb_dbe2),
+        (
+            NEW,
+            "  async function readState(",
+            "  /** What these listings should say",
+            0xcdd0_2c43_ed46_069c,
+        ),
+        (NEW, "function needsSetup(", "\n}\n", 0x2788_dd66_e596_9c05),
+        (NEW, "function present(", "", 0x4d39_a041_6bcc_9820),
+        (
             CONFIG,
             "    ebayOAuthConfiguration: parseEbayOAuthConfiguration(",
             "    ebayListingStockEnabled: ",
@@ -183,6 +201,8 @@ fn the_statements_are_the_typescripts() {
             "${line}",
             "connection_id=$1 AND account_id=$2 AND order_id=$3 AND line_item_id=$4 AND checked_at IS NULL",
         );
+    // The TypeScript leaves the type of its lowest price to the server.
+    let without = listings::WITHOUT.replace("$5::bigint", "$5");
     for (source, statements) in [
         (
             sales.as_str(),
@@ -204,6 +224,7 @@ fn the_statements_are_the_typescripts() {
                 labels::CONFIRM,
             ],
         ),
+        (NEW_ROWS, &[listings::ASKED, listings::ASK, &without]),
         (RUNTIME, &[connection::ALLOWED, signing_in::CONSUME]),
         (RENEWALS, &[connection::STOPPED]),
     ] {

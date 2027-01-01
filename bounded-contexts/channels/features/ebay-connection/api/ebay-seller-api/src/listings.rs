@@ -14,7 +14,6 @@ use chase_sets_channels_ebay_listing_check_runner::{
 };
 use chase_sets_event_store::{Type, room};
 use chase_sets_marketplace_listing_photos::elsewhere;
-use chase_sets_marketplace_public_gallery::Base;
 use chase_sets_projection_runner::{
     js,
     postgres::{Error, Handler},

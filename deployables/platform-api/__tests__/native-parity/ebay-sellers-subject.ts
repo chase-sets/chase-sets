@@ -4,6 +4,7 @@ import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { Subject } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
+import { seedNewListings } from "./ebay-new-listings-seed";
 import { briefly, ebayPorts, ebaySettings, sellerTokens } from "./ebay-notices";
 import { composeTypeScriptApi } from "./hosts";
 
@@ -35,6 +36,8 @@ const kinds = {
   stopped: {},
   torn: { then: ["torn"] },
   foreign: { account: "stranger" },
+  /** The one whose seller has a shop full of cards here. */
+  shop: {},
 } as const satisfies Readonly<Record<string, Kind>>;
 export type ConnectionName = keyof typeof kinds;
 export const connectionNames = Object.keys(kinds) as readonly ConnectionName[];
@@ -76,6 +79,7 @@ const choiceOf = (connectionId: string, setupGeneration: number) => ({
   })),
   locationPairs: [
     { storageLocationId: "storage-1", merchantLocationKey: "warehouse-1", materialFingerprint: fingerprint },
+    { storageLocationId: "storage-3", merchantLocationKey: "warehouse-3", materialFingerprint: fingerprint },
   ],
 });
 
@@ -273,7 +277,7 @@ const seedLabels = (db: PgTransactionalPool) =>
 export const ebaySellers: Subject = {
   context: "channels",
   mount: "ebay-sellers",
-  others: [],
+  others: ["marketplace"],
   hearsEbay: true,
   grants: {
     channels: [
@@ -282,15 +286,19 @@ export const ebaySellers: Subject = {
         channels_ebay_sale_links, channels_ebay_order_lines, channels_ebay_order_reads,
         channels_listing_publication_facts, channels_ebay_label_runs, channels_ebay_listing_labels,
         channels_ebay_oauth_attempts, channel_order_observations, channel_fulfillment_observations,
-        channel_order_attention`,
+        channel_order_attention, channels_ebay_new_listings, channels_ebay_listing_checks, channels_ebay_setup_cycles,
+        channels_connection_publication_settings, channels_inventory_item_facts, channels_inventory_hold_facts,
+        channels_inventory_allocation_facts, channels_seller_availability_facts, channels_catalog_item_category_facts,
+        channels_catalog_category_facts, channels_external_product_reference_facts, platform_policy_documents`,
       // A row that is locked needs the right to change it.
       `UPDATE ON event_store_streams, channels_ebay_seller_bindings, channels_ebay_oauth_attempts,
         channels_ebay_order_lines, channels_ebay_order_reads, channels_ebay_sale_links, channels_ebay_label_runs,
-        channel_order_attention`,
-      "INSERT ON channels_ebay_label_runs, channel_order_attention",
+        channel_order_attention, channels_ebay_new_listings`,
+      "INSERT ON channels_ebay_label_runs, channel_order_attention, channels_ebay_new_listings",
       `SELECT ON event_projection_blocked_streams, event_projection_poison_events, event_projection_recovery_markers,
         event_subscription_applications, event_subscription_checkpoints`,
     ],
+    marketplace: ["SELECT ON marketplace_listing_pages"],
   },
   seed: async (urls) => {
     const ebay = ebayPorts(ebaySettings);
@@ -334,6 +342,8 @@ export const ebaySellers: Subject = {
       await attempt("other-place", "environment = 'production'");
       await seedSales(db);
       await seedLabels(db);
+      const shop = (name: ConnectionName, accountId: string) => ({ connectionId: connectionOf(name), accountId });
+      await seedNewListings(db, pools.marketplace!, shop("shop", accounts.owner), shop("foreign", accounts.stranger));
       const { callers, tokens } = await seedCallers(pools.auth!, pools.identity!);
       return { callers, secrets: [...tokens, ...states.values(), ...Object.values(sellerTokens)] };
     } finally {

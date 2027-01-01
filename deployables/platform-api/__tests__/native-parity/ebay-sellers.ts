@@ -3,6 +3,8 @@ import { atOnce, type Bench } from "./bench";
 import { strike, trap, type Caught } from "./collections-failures";
 import type { Ask } from "./compare";
 import { sides } from "./databases";
+import { newListingsOf, wants } from "./ebay-new-listings";
+import { listingOf } from "./ebay-new-listings-seed";
 import { ebaySettings, sellerTokens, type EbaySettings } from "./ebay-notices";
 import { connectionNames, connectionOf, stateOf, type ConnectionName } from "./ebay-sellers-subject";
 import * as fresh from "./freshness";
@@ -29,6 +31,8 @@ export async function callers({ compare, fixture, at }: Bench) {
     ["POST", "/ebay/declined", ["channels.manage"], 409],
     ["POST", checked("open"), order, 409],
     ["POST", labelsOf("open"), ["channels.manage"], 409],
+    ["GET", newListingsOf("open"), ["channels.view", "channels.manage"], 200],
+    ["POST", newListingsOf("open"), ["channels.manage"], 409],
   ];
   for (const [name, caller] of Object.entries(fixture.callers))
     for (const [method, path, needs, status] of routes)
@@ -36,7 +40,7 @@ export async function callers({ compare, fixture, at }: Bench) {
         const refused = needs.map((need) => refusal(caller, need)).find((status) => status !== null);
         // The stranger has nothing at the owner's connection.
         const isTheirs = name !== "stranger" && name !== "recovery" && name !== "platform admin";
-        const told = path === labelsOf("open") && !isTheirs ? 409 : status;
+        const told = (path === labelsOf("open") || path === newListingsOf("open")) && !isTheirs ? 409 : status;
         const body = verb === "POST" ? { method: verb, body: {} } : { method: verb };
         await compare.same(`${verb} ${path} by ${name}`, refused ?? told, at(path, name as CallerName, body));
       }
@@ -229,7 +233,7 @@ async function bring({ databases }: Bench, name: ConnectionName, row: Readonly<R
 }
 
 export async function labels({ compare, at }: Bench) {
-  const good: readonly ConnectionName[] = ["open", "busy", "read-only", "stopped"];
+  const good: readonly ConnectionName[] = ["open", "busy", "read-only", "stopped", "shop"];
   for (const name of connectionNames) {
     await compare.same(`labels of ${name}`, good.includes(name) ? 200 : 409, at(labelsOf(name), "owner"));
     const asks = good.includes(name) && name !== "read-only";
@@ -346,11 +350,17 @@ export async function struck(bench: Bench) {
       (name: "lost" | "kept") => at("/ebay/declined", "owner", post({ state: stateOf(name) })),
       409,
     ],
+    [
+      "channels_ebay_new_listings",
+      (name: "lost" | "kept") => at(newListingsOf("shop"), "owner", wants([listingOf(name)])),
+      200,
+    ],
   ] as const;
   for (const [table, asks, again] of cases)
     for (const name of ["lost", "kept"] as const) {
       const isStored = name === "kept";
-      const on = `AFTER UPDATE ON ${table} DEFERRABLE INITIALLY DEFERRED`;
+      const verb = table === "channels_ebay_new_listings" ? "INSERT" : "UPDATE";
+      const on = `AFTER ${verb} ON ${table} DEFERRABLE INITIALLY DEFERRED`;
       const write: Caught = isStored ? { table, on, when: "true", kind: "CONSTRAINT" } : writes(table);
       const what = `${table} ${isStored ? "after" : "before"} the write`;
       await strike(bench, "channels", what, asks(name), write, isStored);
@@ -367,10 +377,11 @@ export async function readAfter(bench: Bench) {
     const { path: to, headers } = fresh.after(bench, path, { channels: position });
     return { ...ask, path: to, headers: { ...headers, ...ask.headers } };
   };
-  const reads = ["/ebay/consent", shown("open"), labelsOf("open")];
+  const reads = ["/ebay/consent", shown("open"), labelsOf("open"), newListingsOf("shop")];
   for (const path of reads) await compare.same(`${path} of what was just stored`, 503, after(path));
   await compare.same("an answer after it", 200, after(checked("open"), answer("nobody-knows", "handled")));
   await compare.same("a command after it", 409, after(labelsOf("open"), confirms([])));
+  await compare.same("a wish after it", 409, after(newListingsOf("shop"), wants([])));
   await fresh.applied(bench, "channels", "channels", position, [
     ["channel-connection-projection", 1],
     ["ebay-seller-setup-reconciliation", 1],
@@ -399,13 +410,15 @@ export async function settings({ compare, at, hear }: Bench) {
       at(labelsOf("open"), "owner"),
       at(labelsOf("open"), "owner", read),
       at(labelsOf("open"), "owner", post({})),
+      at(newListingsOf("shop"), "owner"),
+      at(newListingsOf("shop"), "owner", wants([listingOf("sealed")])),
     ];
     for (const [n, ask] of all.entries())
       await compare.same(`${name}: ${ask.method ?? "GET"} ${ask.path} ${n}`, statuses[n]!, ask);
   };
-  const noApplication = [404, 404, 409, 409, 200, 200, 409, 409, 409];
+  const noApplication = [404, 404, 409, 409, 200, 200, 409, 409, 409, 409, 409];
   await hear({ ...ebaySettings, EBAY_LISTING_LABELS_ENABLED: "false" });
-  await asks("without labels", [200, 400, 409, 409, 200, 200, 200, 409, 409]);
+  await asks("without labels", [200, 400, 409, 409, 200, 200, 200, 409, 409, 200, 409]);
   await hear(without("EBAY_OAUTH_RUNAME"));
   await asks("without a name to come back to", noApplication);
   await hear(
@@ -418,7 +431,7 @@ export async function settings({ compare, at, hear }: Bench) {
   );
   await asks("without an application", noApplication);
   await hear(without("CHANNELS_CREDENTIAL_KEYRING_JSON"));
-  await asks("without keys", [200, 400, 409, 409, 200, 200, 409, 409, 409]);
+  await asks("without keys", [200, 400, 409, 409, 200, 200, 409, 409, 409, 409, 409]);
   await hear();
 }
 
