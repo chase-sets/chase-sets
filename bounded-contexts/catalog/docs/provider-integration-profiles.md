@@ -115,10 +115,15 @@ TCGdex records some printings wrongly for whole sets. The corrections, in `card-
 
 - Early sets that never had reverse foils: a reverse mark is dropped, and unless the card is a holo it stays as its ordinary printing.
 - EX Delta Species to EX Power Keepers (`ex11` to `ex16`): the version stamped with the set logo is the reverse foil.
-- A card marked as ordinary only, whose only version TCGdex generated itself, takes the printings its TCGplayer prices name.
+- A card marked as ordinary only, whose only version TCGdex generated itself, takes the printings its TCGplayer prices name. Without such prices the finish comes from what is known of the card:
+  - Pokemon-EX, Pokemon-GX and Prism Star cards, and `Ultra Rare`, `Secret Rare` and `Shiny rare` cards, are foils.
+  - `Common` and `Uncommon` cards outside promo sets are ordinary prints.
+  - Single cards that differ, and the XY and Black & White promos, are listed by number in `card-corrections.ts`.
+  - Any other card, and any reprint whose number ends in a letter, gets the variant `Unclassified Variant - Unknown Finish`. Its merge candidate has the blocking conflict `unknown-finish`, so a set's promotion leaves it out. Look up the printed finish and add the card to the list; do not guess.
+- The Radiant Collection cards of Legendary Treasures listed there are foils, though TCGdex details an ordinary version.
 - A card marked as ordinary only, whose TCGplayer prices name only a holofoil, is a holofoil.
 
-The last two apply only when the prices name a printing and do not tell editions apart. TCGdex repeats those prices for a card's other languages, so they are corrected the same way.
+TCGplayer's prices are used only when they name a printing and do not tell editions apart. TCGdex repeats those prices for a card's other languages, so they are corrected the same way.
 
 TCGdex writes the rarity `None` both for a card printed without a rarity symbol and for a card whose rarity it does not know. The word itself is never stored as a rarity:
 
