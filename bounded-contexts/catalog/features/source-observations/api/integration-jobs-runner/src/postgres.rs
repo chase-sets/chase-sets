@@ -91,7 +91,8 @@ pub const PROFILES: &str = "SELECT provider_key, profile_key, profile_version, i
 const STREAMS: &str = "SELECT stream_id, stream_version, event_type,
             CASE WHEN payload ? 'sourcePayload'
                 THEN payload || '{\"sourcePayload\": null}'::jsonb
-                ELSE payload - 'encodedPayload' END
+                ELSE payload - 'encodedPayload' END,
+            metadata->>'correctedByCandidateId'
      FROM event_store_events
      WHERE stream_id = ANY($1)
      ORDER BY stream_id, stream_version";
