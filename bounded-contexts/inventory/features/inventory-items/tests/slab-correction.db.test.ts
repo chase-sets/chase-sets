@@ -425,6 +425,7 @@ describeDb("correcting a graded card", () => {
       moving = correct(old);
       await vi.waitFor(
         async () => {
+          await client.query("SELECT pg_stat_clear_snapshot()");
           const { rows } = await client.query(
             "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
           );
@@ -434,6 +435,7 @@ describeDb("correcting a graded card", () => {
       );
       await client.query("COMMIT");
     } finally {
+      await client.query("ROLLBACK");
       client.release();
     }
     const corrected = itemOf(await moving);

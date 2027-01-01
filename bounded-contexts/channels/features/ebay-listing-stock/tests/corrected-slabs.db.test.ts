@@ -187,8 +187,10 @@ describe("where else a graded card is for sale", () => {
 
   it("keeps the new item off sale like the old one from before it exists", async () => {
     await query(
-      `INSERT INTO channels_ebay_seller_bindings (binding_id,account_id,environment,subject_fingerprint,current_connection_id,
-         capabilities,created_at,updated_at) VALUES ('ebs_shop',$1,'sandbox','seller',$2,'[]',now(),now())`,
+      `INSERT INTO channels_ebay_seller_bindings (binding_id,account_id,environment,subject_fingerprint,subject_key_id,iv,
+         ciphertext,tag,current_connection_id,capabilities)
+       VALUES ('ebs_shop',$1,'sandbox','v1:ebay-subject-root-v1:' || repeat('a',64),'key',decode(repeat('00',12),'hex'),
+         '\\x00',decode(repeat('00',16),'hex'),$2,'[]')`,
       [owner, connectionId],
     );
     await added(ebayListing, owner, "inv_old");
