@@ -76,6 +76,7 @@ import {
   decisions,
   scopes,
 } from "./integration-jobs-native-runner-parity.test-support";
+import { setsInOneFile } from "./integration-jobs-files-parity.test-support";
 import { setsOfTcgdex, type ItemEvent } from "./integration-jobs-tcgdex-parity.test-support";
 
 const config = configuration();
@@ -1275,12 +1276,14 @@ it.skipIf(!config)(
         await gone();
         console.info("t: candidates in several commits");
 
-        // TCGdex, whose sets are read card by card.
-        await setsOfTcgdex({
+        const bench = {
           ...{ native, inc, control, provider, imported, both, note, copy, gone, project, parity, lapse, placed },
           ...{ start, worked: () => worked(), ts: () => ts(), state, outcomes, facts },
           ...{ review, item, linked, appliedTo, holder, choices },
-        });
+        };
+        await setsInOneFile(bench);
+        // TCGdex, whose sets are read card by card.
+        await setsOfTcgdex(bench);
 
         expect(await schedules(control)).toEqual([{ runner_name: lane, interval_ms: 1, on_interval: true }]);
         expect(await schedules(otherControl)).toEqual([]);

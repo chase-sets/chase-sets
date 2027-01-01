@@ -2,6 +2,7 @@
 use crate::{
     candidates::Row as Matchable,
     job::{self, Outcome, RETIRED, Scope, Told, UNCLAIMED, progress},
+    mtgjson,
     normalize::{Contract, Observation},
     profile::{self, Stored},
     record::{STREAM, State},
@@ -52,6 +53,7 @@ use tokio_postgres::{Row, types::FromSql};
 
 mod candidates;
 mod cards;
+mod files;
 mod listed;
 mod patience;
 mod reads;
@@ -162,6 +164,7 @@ pub struct Settings {
     works: bool,
     scryfall: Providers,
     tcgdex: Providers,
+    mtgjson: Providers,
     /// What brings promoted observations up to date.
     promotions: Promotions,
     /// How long the set it is at has waited for its provider. The host has to keep the settings
@@ -188,6 +191,7 @@ impl Settings {
             works: rollout::may_work(&variable)?,
             scryfall: below(scryfall::HOST)?,
             tcgdex: below(tcgdex::HOST)?,
+            mtgjson: below(mtgjson::HOST)?,
             promotions: Promotions {
                 reapplies: Rollout::read(Work::Reapply, &variable)?,
                 ..Promotions::default()
@@ -491,6 +495,10 @@ impl Imports {
                 (observed, rows, Vec::new())
             }
             "tcgdex" => self.tcgdex(claim, turn, chosen).await?,
+            "mtgjson" => {
+                let (observed, rows) = self.mtgjson(claim, turn, chosen).await?;
+                (observed, rows, Vec::new())
+            }
             provider => {
                 let words = format!("Imports from '{provider}' are not served here.");
                 return Err(Halt::Fail(words));

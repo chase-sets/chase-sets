@@ -5,8 +5,8 @@ The opt-in `native-postgres` feature runs one leased pass of Catalog's durable j
 operator, or the sync of a scope, asks a provider for a set, and each of its cards becomes a Source
 Observation. Or the promoted observations of a scope are brought up to date with their Items.
 
-It is not finished. It serves imports of sets from Scryfall and TCGdex and every `reapply`, and of the
-rest of the lane nothing yet:
+It is not finished. It serves imports of sets from Scryfall, TCGdex and MTGJSON and every `reapply`, and
+of the rest of the lane nothing yet:
 
 - the other providers: an import fails its set with "Imports from '...' are not served here.", and one
   that names no set fails its job where the profile lists the provider's sets
@@ -33,7 +33,8 @@ after another for up to five seconds. A pass ends within 70 seconds.
    all have one completes. A turn that ends a set and leaves others gives the job back and sets its
    attempts to none, so only ten turns in a row without progress fail it.
 3. All pages of a Scryfall set are asked for before anything is recorded. One that cannot be read
-   fails the set. TCGdex sends a set card by card. See [TCGdex](#tcgdex).
+   fails the set. MTGJSON sends a set in one file, and TCGdex card by card. See [MTGJSON](#mtgjson) and
+   [TCGdex](#tcgdex).
 4. The cards are read one at a time. The observations go to their streams 25 at a time, each batch in
    one transaction that renews the claim first. A card that cannot be read, and one whose observation
    refuses to be recorded, fail the set. Those before it stay.
@@ -43,10 +44,11 @@ after another for up to five seconds. A pass ends within 70 seconds.
    scope that asked for it are one transaction.
 
 A provider may send 64 MiB for a set and take 40 seconds. Only addresses below
-`https://api.scryfall.com/` and `https://api.tcgdex.net/` are asked, each for its own sets: the next
-page's too, and each one a redirect leads to. A redirect to any other is not followed, and its status
+`https://api.scryfall.com/`, `https://api.tcgdex.net/` and `https://mtgjson.com/` are asked, each for its
+own sets: the next page's too, and each one a redirect leads to. A redirect to any other is not followed, and its status
 is the answer. A request to Scryfall that did not come through is repeated once, as the incumbent's
-client does. TCGdex is [asked again](#when-tcgdex-cannot-answer) after a pause.
+client does. One to MTGJSON is not repeated. TCGdex is [asked again](#when-tcgdex-cannot-answer) after a
+pause.
 
 A set that was interrupted is asked for again. Of its cards, those that an earlier pass of the job
 recorded, or an import of the same sync run, are counted and not recorded once more.
@@ -60,6 +62,16 @@ of what was sent are counted, and what was made of it is read.
 
 A pass counts the claims it took, those it was done with and those that wrote, and names the jobs
 whose claim failed. Logs hold ids and fixed codes only.
+
+## MTGJSON
+
+The file of a set is asked for by the set's code, or its name where the job gives no code. One unit records
+each card of it, once for each finish it is printed in, and the other the set itself. A record keeps
+what identifies the set and the version of the file, and not the set's other cards, tokens or products.
+Those are not read either, so nothing wrong in them fails the import.
+
+MTGJSON is not asked for one card by its id. Such a job fails its set with "MTGJSON import planning
+requires setCode."
 
 ## TCGdex
 
@@ -253,6 +265,8 @@ one records nothing twice and writes what is still missing.
   list. That is asked with the cards of each set.
 - A set or card of TCGdex that is not written as one fails the set by its address, and so does one
   that a redirect leads elsewhere. A list of sets that is not written as one fails the job so.
+- An MTGJSON file that is no JSON, or whose `cards` are no list, fails the set with "MTGJSON set '...'
+  cannot be read."
 - TCGdex is asked under the name that the native refresh of provider scopes uses.
 - The time a job's observations were made is never before the job started.
 - A provider that writes the same time of a card's last change in another way changed the card.
@@ -279,7 +293,8 @@ answers for the provider, with generated cards. It compares what was asked, the 
 contexts, the stream heads, the jobs, what their readers were told, the commit wakes, the states of
 scopes and every row of every other table. Its cases include sets of several pages, every finish,
 languages, missing and very long texts, changed cards in each status, single cards and pictures, a
-provider that refuses, breaks off or sends something else, malformed jobs, each setting that stops
+provider that refuses, breaks off or sends something else, files of MTGJSON with cards of every finish and
+with what cannot be read, malformed jobs, each setting that stops
 an import, sync runs, jobs that hold outcomes, a stop, a worker that dies, a claim and a lease taken
 over, database errors that pass and that do not, two lanes at once and a job handed over in each
 direction. For Merge Candidates they include several languages and records of one card, scopes that

@@ -17,6 +17,9 @@ const CHUNKS: &str = include_str!("../../../../domain/source-observation-payload
 const DOMAIN: &str = include_str!("../../../../domain/domain.ts");
 const SCRYFALL: &str = include_str!("../../../providers/scryfall/adapter.ts");
 const TCGDEX: &str = include_str!("../../../providers/tcgdex/adapter.ts");
+const MTGJSON: &str = include_str!("../../../providers/mtgjson/adapter.ts");
+const MTGJSON_SET: &str = include_str!("../../../../domain/mtgjson-set-summary.ts");
+const FINISHES: &str = include_str!("../../../providers/magic-finishes.ts");
 const OPTIONS: &str = include_str!("../../../providers/provider-option-query-resolver.ts");
 const QUERIES: &str = include_str!("../../../providers/provider-option-queries.ts");
 const TCGDEX_CLIENT: &str = include_str!("../../../providers/tcgdex-client.ts");
@@ -395,6 +398,25 @@ fn the_rules_are_the_incumbent_text() {
             "\nfunction optionalMetadata(",
             0x7e15_9f15_b21a_d893,
         ),
+        (
+            MTGJSON,
+            "    async planImport(scope) {",
+            "\n    async getCredentialReadiness(",
+            0x7785_4f49_2483_698e,
+        ),
+        (
+            MTGJSON,
+            "async function fetchMtgjsonSet(",
+            "\nfunction findMtgjsonCard(",
+            0xd2dc_0290_14e2_9b5c,
+        ),
+        (
+            MTGJSON_SET,
+            "export const MTGJSON_SET_SUMMARY_FIELDS",
+            "\nfunction isRecord(",
+            0x80c7_5079_2ee3_eb7d,
+        ),
+        (FINISHES, "", "magic-finishes.ts", 0x5177_f1f4_51a9_cdee),
         (
             TCGDEX,
             "    async planImport(scope) {",

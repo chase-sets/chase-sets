@@ -255,7 +255,7 @@ const references = (db: PgQueryable) =>
 
 export type ItemEvent = Readonly<{ eventType: string; payload: JsonObject; metadata?: JsonObject }>;
 
-type Bench = Readonly<{
+export type Bench = Readonly<{
   native: PgTransactionalPool;
   inc: PgTransactionalPool;
   control: PgTransactionalPool;

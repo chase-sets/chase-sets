@@ -4,6 +4,7 @@ pub mod candidates;
 pub mod job;
 pub mod json;
 pub mod mapping;
+pub mod mtgjson;
 pub mod normalize;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
