@@ -26,7 +26,13 @@ const before = (ms: number) => new Date(Date.parse(at) - ms).toISOString();
 type Reservation = { fundingId: string; amount: string; released: boolean; recent: boolean };
 
 /** The creation reservations as one table, with the account's transaction lock. */
-function reservationPool(rows: Reservation[]): PgTransactionalPool {
+function reservationPool(
+  rows: Reservation[],
+  watch: Readonly<{
+    onQuery?: (sql: string) => void;
+    connection?: Readonly<{ take: () => Promise<void>; give: () => void }>;
+  }> = {},
+): PgTransactionalPool {
   let tail = Promise.resolve();
   const answer = (sql: string, values: readonly unknown[] = []): unknown[] => {
     if (sql.includes("COALESCE(sum")) {
@@ -51,9 +57,11 @@ function reservationPool(rows: Reservation[]): PgTransactionalPool {
   return {
     query,
     connect: async () => {
+      await watch.connection?.take();
       let unlock = () => {};
       return {
         query: async <Row>(sql: string, values?: readonly unknown[]) => {
+          watch.onQuery?.(sql);
           if (sql.includes("pg_advisory_xact_lock")) {
             const held = tail;
             tail = new Promise((resolve) => (unlock = resolve));
@@ -63,7 +71,7 @@ function reservationPool(rows: Reservation[]): PgTransactionalPool {
           if (/^\s*(COMMIT|ROLLBACK)/i.test(sql)) unlock();
           return result;
         },
-        release: () => {},
+        release: () => watch.connection?.give(),
       };
     },
   };
@@ -76,6 +84,8 @@ function harness(
     reservations?: Reservation[];
     accountLimits?: Partial<WalletFundingAccountLimits>;
     deps?: Partial<WalletFundingRuntimeDeps>;
+    onQuery?: (sql: string) => void;
+    connection?: Readonly<{ take: () => Promise<void>; give: () => void }>;
   }> = {},
 ) {
   const reservations = options.reservations ?? [];
@@ -89,7 +99,7 @@ function harness(
   }));
   const runtime = createWalletFundingRuntime({
     eventStore: createInMemoryEventStore().eventStore,
-    pool: reservationPool(reservations),
+    pool: reservationPool(reservations, options),
     processorGateway: { ...createFakePaymentProcessorGateway(), createPaymentSession },
     now: () => new Date(at),
     environment: { DEPLOYMENT_ENVIRONMENT: "test" },
@@ -178,6 +188,92 @@ describe("the most added money an account may hold", () => {
     });
     expect(h.createPaymentSession).toHaveBeenCalledOnce();
     expect(h.reservations).toHaveLength(1);
+  });
+
+  it("counts money that came back between the quote and the account's lock", async () => {
+    // A refund of 100.00 fails after the start has looked at the balance and before it holds the lock.
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce([lot("wfp_old", "1850.00")])
+      .mockResolvedValue([lot("wfp_old", "1950.00")]);
+    const h = harness({ deps: { prepaidHoldings: { read } } });
+    await expect(h.start("100.00")).rejects.toMatchObject({ code: "funding_balance_limit_exceeded" });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(h.createPaymentSession).not.toHaveBeenCalled();
+    expect(h.reservations).toEqual([]);
+  });
+
+  it("counts a funding too much, never too little, when it is credited while a start is decided", async () => {
+    const started = [reserved("wfp_started", "100.00", { recent: false })];
+    const h = harness({ holdings: [lot("wfp_old", "1900.00")], reservations: started });
+    await expect(h.start("5.00")).rejects.toMatchObject({ code: "funding_balance_limit_exceeded" });
+    const order: string[] = [];
+    const watched = harness({
+      deps: { prepaidHoldings: { read: async () => (order.push("holdings"), []) } },
+      onQuery: (sql) => {
+        if (sql.includes("pg_advisory_xact_lock")) order.push("lock");
+        if (sql.startsWith("SELECT funding_id, requested_amount")) order.push("reservations");
+      },
+    });
+    await watched.start("5.00");
+    expect(order).toEqual(["holdings", "lock", "holdings", "reservations"]);
+  });
+
+  it("starts any number of payments at once on a pool the Wallet is read from too", async () => {
+    // Two connections in all: a start holds one and reads the Wallet with the other.
+    let free = 2;
+    const waiting: (() => void)[] = [];
+    const connection = {
+      take: () =>
+        new Promise<void>((resolve) => {
+          if (free > 0) {
+            free -= 1;
+            resolve();
+          } else waiting.push(resolve);
+        }),
+      give: () => {
+        const next = waiting.shift();
+        if (next) next();
+        else free += 1;
+      },
+    };
+    const h = harness({
+      connection,
+      deps: {
+        prepaidHoldings: {
+          read: async () => {
+            await connection.take();
+            await new Promise((resolve) => setImmediate(resolve));
+            connection.give();
+            return [lot("wfp_old", "1975.00")];
+          },
+        },
+      },
+    });
+    const ids = Array.from({ length: 6 }, (_, index) => `wfp_${index}` as WalletFundingId);
+    const answers = await Promise.allSettled(ids.map((id) => h.start("10.00", id)));
+    expect(answers.filter(({ status }) => status === "fulfilled")).toHaveLength(2);
+    expect(free).toBe(2);
+  }, 2_000);
+
+  it("refuses a start whose second look at the Wallet gets no answer", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const read = vi
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockImplementation(() => new Promise(() => {}));
+      const refused = expect(harness({ deps: { prepaidHoldings: { read } } }).start("10.00")).rejects.toMatchObject({
+        code: "funding_balance_unavailable",
+      });
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(5_000);
+      await refused;
+      // The next one is not held up by it.
+      expect((await harness().start("10.00")).outcome).toBe("created");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("refuses while the Wallet cannot say what the account holds", async () => {
@@ -277,29 +373,55 @@ describe("what an account is told it can add", () => {
 });
 
 describe("how long added money waits", () => {
-  const wait = (createdAt: string | null, limits: WalletFundingAccountLimits = defaultWalletFundingAccountLimits) => {
+  /** Every funding was started at `startedAt`, or a second before it was captured. */
+  const wait = (createdAt: string | null, startedAt?: string | null) => {
     const accountCreatedAt = vi.fn(async () => createdAt);
+    const fundingsStartedAt = vi.fn(async (fundingIds: readonly string[]) => {
+      const start = startedAt === undefined ? before(hour + 1000) : startedAt;
+      return new Map(start === null ? [] : fundingIds.map((fundingId) => [fundingId, start]));
+    });
     return {
       accountCreatedAt,
-      ...createFundingSpendWait({ resolveAccountLimits: async () => limits, accountCreatedAt }),
+      fundingsStartedAt,
+      ...createFundingSpendWait({
+        resolveAccountLimits: async () => defaultWalletFundingAccountLimits,
+        accountCreatedAt,
+        fundingsStartedAt,
+      }),
     };
   };
   const captured = (ms: number) => [{ fundingId: "wfp_one", capturedAt: before(ms) }];
   const hour = 60 * 60 * 1000;
 
-  it("is 72 hours for an account that was new when the money was captured", async () => {
+  it("is 72 hours for an account that was new when the payment was started", async () => {
     const spendable = await wait(before(5 * day)).spendableAt({ accountId, at, fundings: captured(hour) });
     expect(spendable.get("wfp_one")).toBe(before(hour - 72 * hour));
   });
 
   it("is not shortened when the account stops being new meanwhile", async () => {
-    const spendable = await wait(before(30 * day + hour)).spendableAt({ accountId, at, fundings: captured(2 * hour) });
+    const grown = wait(before(30 * day + hour), before(3 * hour));
+    const spendable = await grown.spendableAt({ accountId, at, fundings: captured(2 * hour) });
     expect(spendable.get("wfp_one")).toBe(before(2 * hour - 72 * hour));
   });
 
+  it("counts from when a charge was first seen, for a payment started on the thirtieth day and seen after it", async () => {
+    // Started a minute before the account stops being new, charged at once, and first seen an hour later.
+    const late = wait(before(30 * day + 59 * 60 * 1000), before(hour));
+    const spendable = await late.spendableAt({ accountId, at, fundings: captured(0) });
+    expect(spendable.get("wfp_one")).toBe(before(-72 * hour));
+  });
+
+  it("applies to a funding nobody has the start of", async () => {
+    const unknown = wait(before(400 * day), null);
+    expect((await unknown.spendableAt({ accountId, at, fundings: captured(hour) })).get("wfp_one")).toBe(
+      before(hour - 72 * hour),
+    );
+  });
+
   it("is none from the thirtieth day on", async () => {
-    const spendable = await wait(before(30 * day + hour)).spendableAt({ accountId, at, fundings: captured(hour) });
-    expect(spendable.get("wfp_one")).toBe(before(hour));
+    const grown = wait(before(30 * day + hour), before(hour));
+    const spendable = await grown.spendableAt({ accountId, at, fundings: captured(hour - 1000) });
+    expect(spendable.get("wfp_one")).toBe(before(hour - 1000));
   });
 
   it("is taken to apply when the account's age is not known, and is not asked about when it cannot matter", async () => {
@@ -312,6 +434,7 @@ describe("how long added money waits", () => {
       Date.parse(at),
     );
     expect(old.accountCreatedAt).not.toHaveBeenCalled();
+    expect(old.fundingsStartedAt).not.toHaveBeenCalled();
   });
 });
 

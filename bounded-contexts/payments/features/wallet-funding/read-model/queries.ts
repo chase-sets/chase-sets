@@ -1,15 +1,45 @@
 import { withPgTransaction, type PgTransactionalPool, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { fundingRule, type WalletFundingId, type WalletFundingQuote, type WalletFundingState } from "../domain/domain";
-import { addMoney, compareMoney, subtractMoney } from "../../../support/runtime-support/common";
+import { addMoney, compareMoney, PaymentsDomainError, subtractMoney } from "../../../support/runtime-support/common";
 import type { WalletFundingLimits } from "../api/limits-policy";
 import type { PrepaidHolding } from "../api/prepaid-holdings";
 
-/** What one more funding must fit under, with the holdings as they were before the account's lock was taken. */
+/** What one more funding must fit under, with the holdings as they were when the request looked. */
 export type WalletFundingAllowance = Readonly<{
   limits: WalletFundingLimits;
   holdings: readonly PrepaidHolding[];
   maximumBalanceAmount: string;
 }>;
+
+/** The longest a start waits for the Wallet while it holds the account's lock and a connection. */
+const HOLDINGS_DEADLINE_MS = 5_000;
+
+async function withinDeadline<T>(read: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new PaymentsDomainError("funding_balance_unavailable", "funding_balance_unavailable")),
+      HOLDINGS_DEADLINE_MS,
+    );
+  });
+  try {
+    return await Promise.race([read, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+let lastReservation: Promise<unknown> = Promise.resolve();
+/**
+ * Runs one reservation at a time in this process. Each holds a connection while the Wallet is read
+ * with another, from the same pool where the databases share one. Were several let in at once, they
+ * could take every connection and then all wait for one more.
+ */
+function oneReservationAtATime<T>(reserve: () => Promise<T>): Promise<T> {
+  const reservation = lastReservation.then(reserve, reserve);
+  lastReservation = reservation;
+  return reservation;
+}
 
 /** How much more an account can add inside the rolling limit; never below zero. */
 export async function walletFundingRemainingAmount(db: PgQueryable, accountId: string, limits: WalletFundingLimits) {
@@ -63,11 +93,34 @@ export async function requireWalletFundingRoom(
     "funding_balance_limit_exceeded",
   );
 }
-/** Counts a funding against its account's limits. The account's lock lets one request at a time through. */
-export async function reserveWalletFundingCreation(
+/** When each funding's payment was started. A funding whose payment never was is left out. */
+export async function walletFundingStartTimes(
+  db: PgQueryable,
+  fundingIds: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  const started = await db.query<{ funding_id: string; created_at: string | Date }>(
+    "SELECT funding_id, created_at FROM payments_wallet_funding_creation_reservations WHERE funding_id = ANY($1::text[])",
+    [fundingIds],
+  );
+  return new Map(started.rows.map((row) => [row.funding_id, new Date(row.created_at).toISOString()]));
+}
+/**
+ * Counts a funding against its account's limits. The account's lock lets one request at a time
+ * through, and what the Wallet holds is read again under it, before the reservations are: money that
+ * came back since the request first looked counts too.
+ */
+export function reserveWalletFundingCreation(
   pool: PgTransactionalPool,
   quote: WalletFundingQuote,
-  allowance: WalletFundingAllowance,
+  allowance: Omit<WalletFundingAllowance, "holdings"> &
+    Readonly<{ readHoldings: () => Promise<readonly PrepaidHolding[]> }>,
+) {
+  return oneReservationAtATime(() => reserveUnderLock(pool, quote, allowance));
+}
+async function reserveUnderLock(
+  pool: PgTransactionalPool,
+  quote: WalletFundingQuote,
+  { readHoldings, ...allowance }: Parameters<typeof reserveWalletFundingCreation>[2],
 ) {
   return withPgTransaction(pool, async (db: PgQueryable) => {
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
@@ -86,7 +139,8 @@ export async function reserveWalletFundingCreation(
       );
       return;
     }
-    await requireWalletFundingRoom(db, quote.accountId, quote.requestedAmount, allowance);
+    const holdings = await withinDeadline(readHoldings());
+    await requireWalletFundingRoom(db, quote.accountId, quote.requestedAmount, { ...allowance, holdings });
     await db.query(
       `INSERT INTO payments_wallet_funding_creation_reservations (funding_id, account_id, requested_amount, created_at)
       VALUES ($1,$2,$3,now())`,

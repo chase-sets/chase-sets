@@ -57,15 +57,19 @@ export function longestSpendWaitMs(limits: WalletFundingAccountLimits): number {
 }
 
 /**
- * When a captured funding can first be spent. The account's age when the money was captured decides,
- * so the answer for a funding does not change as the account grows older.
+ * When a captured funding can first be spent. The account's age when the payment was started decides,
+ * as it decides the payment's limits, so the answer for a funding does not change as the account grows
+ * older. The capture itself may have been recorded only when somebody looked, which can be after the
+ * account stopped being new: `capturedAt` is never before the capture, and `startedAt`, null when
+ * nobody knows it, never after.
  */
 export function fundingSpendableAt(
   limits: WalletFundingAccountLimits,
   accountCreatedAt: string | null,
-  funding: Readonly<{ capturedAt: string; method: WalletFundingMethod }>,
+  funding: Readonly<{ startedAt: string | null; capturedAt: string; method: WalletFundingMethod }>,
 ): string {
   const wait = limits.spendWaitHours[funding.method];
-  const hours = isNewAccount(limits, accountCreatedAt, funding.capturedAt) ? wait.newAccount : wait.established;
+  const isNew = funding.startedAt === null || isNewAccount(limits, accountCreatedAt, funding.startedAt);
+  const hours = isNew ? wait.newAccount : wait.established;
   return new Date(Date.parse(funding.capturedAt) + hours * HOUR_MS).toISOString();
 }

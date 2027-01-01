@@ -307,12 +307,15 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
   async function allowanceFor(accountId: AccountId, accountCreatedAt: string | null) {
     const accountLimits = await (deps.resolveAccountLimits?.() ?? Promise.resolve(defaultWalletFundingAccountLimits));
     const isNew = isNewAccount(accountLimits, accountCreatedAt, now());
-    fundingRule(deps.prepaidHoldings, "funding_balance_unavailable");
+    const { prepaidHoldings } = deps;
+    fundingRule(prepaidHoldings, "funding_balance_unavailable");
+    const readHoldings = () => prepaidHoldings.read(accountId);
     return {
       accountLimits,
       isNew,
       limits: accountFundingLimits(await currentLimits(), accountLimits, isNew),
-      holdings: await deps.prepaidHoldings.read(accountId),
+      holdings: await readHoldings(),
+      readHoldings,
       maximumBalanceAmount: accountLimits.maximumBalanceAmount,
     };
   }
