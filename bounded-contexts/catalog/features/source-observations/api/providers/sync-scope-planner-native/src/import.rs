@@ -344,6 +344,7 @@ impl Import {
             "requestStrategy": usage.map(|_| "bulk-first"),
             "estimatedRequestCount": usage.map(|_| 1),
             "countSource": null,
+            "enforcedAdmissionMaximum": null,
             "estimateState": if usage.is_some() { "estimated" } else { "unavailable" },
             "estimateReason": usage.map(|usage| usage.reason),
             "usageCheckState": usage.map(|_| "not-supported"),

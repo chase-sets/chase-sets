@@ -151,6 +151,7 @@ pub fn plan(
         "requestStrategy": "bulk-first",
         "estimatedRequestCount": null,
         "countSource": null,
+        "enforcedAdmissionMaximum": null,
         "estimateState": "estimate-unavailable",
         "estimateReason": null,
         "usageCheckState": "unknown",

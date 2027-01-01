@@ -240,6 +240,8 @@ export type CatalogSyncProviderParticipationUnit = Readonly<{
   }>;
   estimate: Readonly<{
     countSource?: ProviderUsageEstimate["countSource"];
+    /** Says nothing. It stays so that a plan that did not change keeps its fingerprint. */
+    enforcedAdmissionMaximum?: null;
     targetCount: number | null;
     requestStrategy: ProviderUsageEstimate["requestStrategy"] | null;
     estimatedRequestCount: number | null;
@@ -713,6 +715,7 @@ async function planEstimate(
       requestStrategy: plan.usageEstimate?.requestStrategy ?? null,
       estimatedRequestCount: plan.usageEstimate?.estimatedRequestCount ?? null,
       countSource: plan.usageEstimate?.countSource ?? null,
+      enforcedAdmissionMaximum: null,
       estimateState: plan.usageEstimate?.estimateState ?? "unavailable",
       estimateReason: plan.usageEstimate?.estimateReason ?? null,
       usageCheckState: plan.usageEstimate?.usageCheckState ?? null,
