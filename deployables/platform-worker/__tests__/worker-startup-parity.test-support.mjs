@@ -18,15 +18,17 @@ const wake = (maxConcurrentRunners, reservedRunnerSlots, reservedRunnerCount, sh
   reservedRunnerCount,
   sharedRunnerCount,
 });
-const normal = ["projections", "operations", "jobs", "inventory-jobs", "dispatch", "scheduled"].map((name) => ({
-  ...wake(1, 0, 0, 1),
-  name,
-}));
+const normal = ["projections", "operations", "jobs", "inventory-jobs", "outbound-jobs", "dispatch", "scheduled"].map(
+  (name) => ({
+    ...wake(1, 0, 0, 1),
+    name,
+  }),
+);
 const fleet = [...normal, wake(3, 1, 1)];
 const controls = [
-  { name: "the full seven-lane topology just fits", budget: 9, groups: fleet },
-  { name: "operations contributes to over-capacity refusal", budget: 8, groups: fleet },
-  { name: "explicit local pool override", budget: 8, groups: fleet, allow: true },
+  { name: "the full topology just fits", budget: 10, groups: fleet },
+  { name: "operations contributes to over-capacity refusal", budget: 9, groups: fleet },
+  { name: "explicit local pool override", budget: 9, groups: fleet, allow: true },
   { name: "no reserved runners", budget: 2, groups: [wake(2, 1, 0)] },
   { name: "no reserved slots", budget: 2, groups: [wake(2, 0, 1)] },
   { name: "more slots than reserved runners", budget: 3, groups: [wake(3, 2, 1)] },
@@ -75,8 +77,8 @@ for (const { name, budget, allow = false, groups } of controls) {
   assert.deepEqual(runRust(budget, allow, "ok", groups), expected, name);
 }
 
-const summary = capacityTrace(summarizeRunnerCapacity(9, fleet));
-assert.deepEqual(runRust(9, false, "retry", fleet), [
+const summary = capacityTrace(summarizeRunnerCapacity(10, fleet));
+assert.deepEqual(runRust(10, false, "retry", fleet), [
   ...summary,
   "heartbeat:1",
   "sleep:5",
@@ -84,7 +86,7 @@ assert.deepEqual(runRust(9, false, "retry", fleet), [
   "start",
   "ready",
 ]);
-assert.deepEqual(runRust(9, false, "refuse", fleet), [
+assert.deepEqual(runRust(10, false, "refuse", fleet), [
   ...summary,
   "heartbeat:1",
   "sleep:5",

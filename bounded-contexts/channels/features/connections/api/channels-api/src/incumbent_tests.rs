@@ -1922,6 +1922,11 @@ fn a_statement_is_the_typescript_ones() {
             "const result = await db.query<SummaryRow>(",
         ),
         (
+            attention::WAITING,
+            ATTENTION,
+            "connectionId === null\n      ? `",
+        ),
+        (
             attention::ONE,
             ATTENTION,
             ": `SELECT connection_id FROM channel_connections WHERE",
@@ -2052,6 +2057,20 @@ fn a_statement_is_the_typescript_ones() {
             assert_eq!(left, "", "{from}");
         }
     }
+}
+
+/// What fills in the one that finds the connections of an account.
+#[test]
+fn what_waits_on_a_connection_is_the_typescript_ones() {
+    for from in ["const openHealthSql =", "const openListingDriftSql ="] {
+        let mut left = attention::WAITING;
+        for piece in template(ATTENTION, from) {
+            left = left.split_once(piece.as_str()).expect(from).1;
+        }
+    }
+    let given = ["critical", "warning", "info"]
+        .map(|severity| format!("          SELLER_ATTENTION_SEVERITY_RANK.{severity},\n"));
+    assert!(ATTENTION.replace('\r', "").contains(&given.concat()));
 }
 
 /// Each statement of a change is the TypeScript's own too. That one gives the server no type for a time.

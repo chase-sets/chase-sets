@@ -3,11 +3,11 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, NOT_WHOLE, acquired, adjustments, agents, allocations, attempts, cards, certificates,
-    channel_sku_changes, channel_skus, checkouts, collisions, holds, import_commits,
-    import_creates, import_rows, import_stock, imports, items, jobs, location_changes, mutations,
-    offline_sales, receipts, recovered, recovered_changes, reductions, restock, returned, stock,
-    stock_intake,
+    CONTEXT, NOT_WHOLE, acquired, adjustments, agent_changes, agents, allocations, attempts, cards,
+    certificates, channel_sku_changes, channel_skus, checkouts, collisions, for_attention, holds,
+    import_commits, import_creates, import_rows, import_stock, imports, items, jobs,
+    location_changes, mutations, offline_sales, receipts, recovered, recovered_changes, reductions,
+    restock, returned, stock, stock_intake,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
 use chase_sets_inventory_import_batch_jobs_runner::{
@@ -73,6 +73,8 @@ const IMPORT_RUNTIME: &str = include_str!("../../../../import-batches/api/runtim
 const IMPORTS: &str = include_str!("../../../../import-batches/read-model/queries.ts");
 const SNAPSHOTS: &str = include_str!("../../../../import-batches/api/safe-snapshot.ts");
 const SHADOWS: &str = include_str!("../../../../import-batches/read-model/connector-shadows.ts");
+const WAITING_IMPORTS: &str =
+    include_str!("../../../../import-batches/read-model/seller-attention-source.ts");
 const REVIEW: &str = include_str!("../../../../import-batches/domain/import-batch-review.ts");
 const PROFILES: &str = include_str!("../../../../import-batches/domain/import-source-profiles.ts");
 const IMPORT_CSV: &str = include_str!("../../../../import-batches/domain/csv.ts");
@@ -234,6 +236,66 @@ fn the_typescript_is_the_one_this_follows() {
             "  const list: McpToolHandler",
             "\n  const execute =",
             0x213b_206d_43b0_6d60,
+        ),
+        (
+            ITEM_AGENTS,
+            "function rejectDryRun(",
+            "\n}\n",
+            0x9b8e_2378_eec4_4a76,
+        ),
+        (
+            ITEM_AGENTS,
+            "function readQuantityDelta(",
+            "\nfunction readAvailability(",
+            0x9967_5390_c736_8324,
+        ),
+        (
+            ITEM_AGENTS,
+            "function itemReceipt(",
+            "\n}\n",
+            0x03b2_c966_57f5_8868,
+        ),
+        (
+            ITEM_AGENTS,
+            "  const adjustItem: McpToolHandler",
+            "\n  const readItemResource: McpResourceHandler",
+            0x9ca7_2653_3f38_0fa2,
+        ),
+        (
+            INTAKE_AGENTS,
+            "    \"inventory.add-stock\":",
+            "",
+            0xf0ee_5f13_4775_34d7,
+        ),
+        (
+            IMPORT_AGENTS,
+            "function rejectDryRun(",
+            "\n}\n",
+            0xf98a_e759_f6e5_4a24,
+        ),
+        (
+            IMPORT_AGENTS,
+            "  const commitImportBatch: McpToolHandler",
+            "\n  const readImportBatchResource: McpResourceHandler",
+            0x4fa6_49dd_0b10_3c35,
+        ),
+        (
+            RECOVERED_AGENTS,
+            "function requiredString(",
+            "\nfunction operator(",
+            0xc7ce_1790_d811_ecd0,
+        ),
+        (
+            RECOVERED_AGENTS,
+            "function actionResult(",
+            "\n}\n",
+            0xaba4_1e87_2430_30ac,
+        ),
+        (
+            RECOVERED_AGENTS,
+            "  const execute =",
+            "\n  return {\n",
+            0xfb88_7476_3b2f_8201,
         ),
         (
             INTAKE_QUERIES,
@@ -1998,6 +2060,33 @@ fn a_kind_is_named_in_the_same_words() {
     }
 }
 
+/// The files that wait for their seller are asked for in the same words.
+#[test]
+fn the_files_that_wait_are_the_typescript_ones() {
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = |source, from, to| {
+        let found = part(source, from, to);
+        found.split_once('`').unwrap().1.to_owned()
+    };
+    let unready = text(
+        WAITING_IMPORTS,
+        "export const importResolutionRowPredicateSql = `",
+        "`;",
+    );
+    let shadow = text(SHADOWS, "export const isConnectorShadowSql", "`;");
+    let shadow = shadow.replace("${batchColumn}", "batch.batch_id");
+    assert!(
+        SHADOWS.contains("(batchColumn: string) => `NOT ${isConnectorShadowSql(batchColumn)}`;")
+    );
+    let asked = text(WAITING_IMPORTS, "        `SELECT\n", "`,\n");
+    let asked = asked.replace("${importResolutionRowPredicateSql}", &unready);
+    let asked = asked.replace(
+        "${notConnectorShadowSql(\"batch.batch_id\")}",
+        &format!("NOT {shadow}"),
+    );
+    assert_eq!(flat(&asked), flat(for_attention::UNRESOLVED));
+}
+
 /// What a returned card is, may be and becomes, and every word an operator is told about it.
 #[test]
 fn a_returned_card_is_spoken_of_in_the_same_words() {
@@ -2243,7 +2332,7 @@ fn a_read_waits_for_what_the_context_names() {
     assert_eq!(named, routes.len());
 }
 
-/// What an agent is told of an address, an attempt and a kind of stock that there is not.
+/// What an agent is told of what there is not, and of a change that cannot be made so.
 #[test]
 fn an_agent_is_refused_in_the_same_words() {
     for (source, words) in [
@@ -2253,6 +2342,16 @@ fn an_agent_is_refused_in_the_same_words() {
         (ITEM_AGENTS, attempts::UNAVAILABLE),
         (IMPORT_AGENTS, agents::NO_IMPORT),
         (IMPORT_AGENTS, imports::NOT_FOUND),
+        (ITEM_AGENTS, agent_changes::NO_DRY_ITEM),
+        (INTAKE_AGENTS, agent_changes::NO_DRY_STOCK),
+        (IMPORT_AGENTS, agent_changes::NO_DRY_IMPORT),
+        (ITEM_AGENTS, stock_intake::NOT_CLOSED),
+        (ITEM_AGENTS, agent_changes::NO_DELTA),
+        (ITEM_AGENTS, agent_changes::NOT_BOUGHT),
+        (ITEM_AGENTS, agent_changes::ONLY_LESS),
+        (ITEM_AGENTS, agent_changes::NOT_THEIRS),
+        (ITEM_AGENTS, agent_changes::UNCONFIRMED),
+        (ITEM_AGENTS, agent_changes::NOT_OFFLINE),
     ] {
         let thrown = format!("throw new Error(\"{words}\");");
         assert!(source.contains(&thrown), "{words}");

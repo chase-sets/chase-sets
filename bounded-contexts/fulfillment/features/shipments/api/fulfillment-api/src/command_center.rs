@@ -236,6 +236,14 @@ pub async fn read(db: &Pool, seller: &str) -> Result<Answer, Failed> {
     built(&rows).map(Answer::ok)
 }
 
+/// What the seller's attention queue shows of each of them, in the same order.
+pub async fn attention(db: &Pool, seller: &str) -> Result<Vec<Value>, Failed> {
+    let rows = all(db, SHIPMENTS, &[Bind::Text(seller)]).await?;
+    let mut told = built(&rows)?;
+    let items = told["queue"].as_array_mut().into_iter().flatten();
+    Ok(items.map(|item| item["attention"].take()).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

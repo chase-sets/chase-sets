@@ -37,9 +37,9 @@ pub(crate) const POLICIES: &str = "/api/marketplace/admin/postage-policies";
 const ACTIVE_POLICY: &str = "/api/marketplace/admin/postage-policies/active";
 pub(crate) const POLICY_PREVIEW: &str = "/api/marketplace/admin/postage-policies/preview";
 pub(crate) const POLICY: &str = "/api/marketplace/admin/postage-policies/{id}";
-const ACTIVATE: &str = "/api/marketplace/admin/postage-policies/{id}/activate";
-const CLONE: &str = "/api/marketplace/admin/postage-policies/{id}/clone";
-const RETIRE: &str = "/api/marketplace/admin/postage-policies/{id}/retire";
+pub(crate) const ACTIVATE: &str = "/api/marketplace/admin/postage-policies/{id}/activate";
+pub(crate) const CLONE: &str = "/api/marketplace/admin/postage-policies/{id}/clone";
+pub(crate) const RETIRE: &str = "/api/marketplace/admin/postage-policies/{id}/retire";
 
 /// An accepted offer becomes an order in a reaction, so a caller who accepted one waits for that.
 static OFFERS: Reaction = Reaction {
@@ -375,7 +375,11 @@ impl Routes {
                 _ => Err(unhandled().into()),
             }
         };
-        made.await.or_else(Stop::answer)
+        let told = match rule.path {
+            CANCEL_PURCHASE | CANCEL_SALE | PREVIEW | CONFIRM => Stop::answer,
+            _ => Stop::answer_as_it_is,
+        };
+        made.await.or_else(told)
     }
 }
 

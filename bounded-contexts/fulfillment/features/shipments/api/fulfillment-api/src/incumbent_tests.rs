@@ -25,6 +25,7 @@ const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const CARRIER_EVENTS: &str = include_str!("../../../read-model/carrier-event-retry.ts");
 const EASYPOST: &str =
     include_str!("../../../../../../../infrastructure/easypost-postage/index.ts");
+const LABELS: &str = include_str!("../../../../../../../contracts/postage-labels/index.ts");
 const COMMAND_CENTER: &str = include_str!("../../../read-model/command-center.ts");
 const ACTIONS: &str = include_str!("../../../domain/shipment-action.ts");
 const ATTEMPT: &str = include_str!("../../../domain/mutation-attempt.ts");
@@ -80,6 +81,7 @@ const BATCH_LIMITS: &str = include_str!("../../../../channel-fulfillment/api/pos
 const BATCH_RULES: &str = include_str!("../../../../channel-fulfillment/domain/postage.ts");
 const PLANNED_WITH: &str = include_str!("../../../../channel-fulfillment/api/package-rules.ts");
 const SHEETS: &str = include_str!("../../../../channel-fulfillment/api/label-sheets.ts");
+const IMAGES: &str = include_str!("../../../../channel-fulfillment/api/label-image.ts");
 const PACKAGE_STATES: &str =
     include_str!("../../../../channel-fulfillment/read-model/package-projection.ts");
 const PLANNED_FROM: &str =
@@ -1715,6 +1717,18 @@ fn the_typescript_is_the_one_this_follows() {
             0x8b29_2787_ecdc_d4f2,
         ),
         (
+            BATCHES,
+            "    async work(",
+            "\n    },\n",
+            0xeb16_1b02_b629_4993,
+        ),
+        (
+            PICK_ORDERS,
+            "export async function countUnshippedChannelPackages(",
+            "\n}\n",
+            0x8d0f_9bf3_53f8_a916,
+        ),
+        (
             PICK_ORDERS,
             "const unshippedLabels =",
             "\n\n",
@@ -2565,6 +2579,109 @@ fn labels_are_bought_as_the_incumbent_does() {
     assert_eq!(changed, Vec::<String>::new());
 }
 
+/// Which labels a sheet has, where they are read, and how each lies on its page.
+#[test]
+fn labels_are_put_on_sheets_as_the_incumbent_does() {
+    let pins = [
+        (
+            POSTAGE,
+            "  app.post(\"/labels\"",
+            "\n  });\n",
+            0xec94_e231_168d_460f,
+        ),
+        (
+            BATCHES,
+            "    async labels(",
+            "\n    },\n",
+            0x72cb_3361_e732_8492,
+        ),
+        (
+            SHEETS,
+            "export const maxLabelSheetBytes =",
+            "\n\n",
+            0x53aa_12ab_20cb_f7d6,
+        ),
+        (SHEETS, "const pagePoints:", "\n};\n", 0xfd20_0886_0130_1e68),
+        (SHEETS, "function place(", "\n}\n", 0xe575_89ca_2f5e_a710),
+        (
+            SHEETS,
+            "export async function labelSheet(",
+            "\n}\n",
+            0x8800_0953_3ee9_b345,
+        ),
+        (
+            IMAGES,
+            "export const maxLabelImagePoints =",
+            "\n",
+            0x6587_cfd2_443f_493c,
+        ),
+        (IMAGES, "const pictureChunks =", "\n", 0xd559_e3e8_82a9_db1a),
+        (IMAGES, "const pngColors:", "\n};\n", 0x7172_2f2d_e27a_df64),
+        (
+            IMAGES,
+            "const interlacedPasses =",
+            "\n] as const;\n",
+            0x5c16_3851_d7b3_c9c5,
+        ),
+        (
+            IMAGES,
+            "export function wholePng(",
+            "\n}\n",
+            0x8970_55e3_ed01_6329,
+        ),
+        (
+            IMAGES,
+            "export function wholeJpeg(",
+            "\n}\n",
+            0x03af_4999_40fd_2d83,
+        ),
+        (
+            EASYPOST,
+            "const easyPostFileHost =",
+            "\n",
+            0x31c5_079e_23a7_015a,
+        ),
+        (
+            EASYPOST,
+            "async function readAtMost(",
+            "\n}\n",
+            0xaaf2_c2c2_40fe_372f,
+        ),
+        (
+            EASYPOST,
+            "export function easyPostLabelDocumentLocation(",
+            "\n}\n",
+            0x800b_6222_c15d_6e12,
+        ),
+        (
+            EASYPOST,
+            "    async readLabelDocument(",
+            "\n    },\n",
+            0x6fbf_2463_58c6_8630,
+        ),
+        (
+            LABELS,
+            "export const maxLabelDocumentBytes =",
+            "\n",
+            0xec0b_63bc_64c5_e9e7,
+        ),
+        (
+            LABELS,
+            "export function labelDocumentType(",
+            "\n}\n",
+            0x6fc4_5c66_6b19_1311,
+        ),
+    ];
+    let changed: Vec<String> = pins
+        .iter()
+        .filter_map(|(source, from, to, pin)| {
+            let hash = hash(&part(source, from, to));
+            (hash != *pin).then(|| format!("{hash:#018x} {from}"))
+        })
+        .collect();
+    assert_eq!(changed, Vec::<String>::new());
+}
+
 /// How a label whose purchase nobody has the answer for is settled.
 #[test]
 fn labels_are_checked_as_the_incumbent_does() {
@@ -2709,11 +2826,8 @@ fn labels_are_voided_as_the_incumbent_does() {
 }
 const BASE: &str = "/api/marketplace";
 
-/// What the TypeScript still answers: it draws labels as sheets, and keeps files.
-const LEFT: [&str; 2] = [
-    "POST /api/marketplace/account/sales/channel-postage/labels",
-    "POST /api/marketplace/operations/return-intake/evidence",
-];
+/// What the TypeScript still answers: it keeps files.
+const LEFT: [&str; 1] = ["POST /api/marketplace/operations/return-intake/evidence"];
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 9] = [
     ("createAccountShipmentRoutes", ROUTES),

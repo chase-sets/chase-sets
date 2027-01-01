@@ -194,7 +194,9 @@ a context taken out takes its exceptions with it.
    in its place, and so has a context that reads the platform's own database, `control`. The mounts
    `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's, and
    `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
-   Payments, are no contexts either. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
+   Payments, are no contexts either, nor is
+   [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
+   reads those of eight contexts. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
    `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
    chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
@@ -298,6 +300,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `tools/call` of 21 tools of Identity that change something, for operators | What came of the change |
 | `POST /mcp`: `tools/call` of the tools that [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-read) reads for, and of `pricing.recommend-price` | An account's listings, offers, reviews and unlisted stock, the evidence policy for operators, and what to ask for a card |
 | `POST /mcp`: `tools/call` of 17 tools of [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-change) that change something: listings, offers, unlisted stock, and for operators the evidence policy | What came of the change |
+| `POST /mcp`: `tools/call` of the five tools of [Ordering](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#what-agents-change) that change a postage policy, for operators | What came of the change |
+| `POST /mcp`: `tools/call` of 12 tools of [Inventory](../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api/README.md#what-agents-change) that change something: what there is of an item, cards that are counted in, a file that is put into stock, and for operators what came back | What came of the change |
 | `POST /mcp`: `resources/read` of a listing, an offer, a review, a reputation and the recommendations of a card | The same of one of them |
 | `POST /mcp`: `tools/call` of the tools that [Ordering](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#what-agents-read) and [Inventory](../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api/README.md#what-agents-read) read for | What an account bought and sold, its stock, its files and the result of a change, and for operators the postage policies and what came back |
 | `POST /mcp`: `resources/read` of an order, an item in stock and a file | The same of one of them |
@@ -363,7 +367,9 @@ The other tools and resources and the rules for `Origin` have to be written befo
 `native-agent-kept-keys-parity.test.ts`, `native-agent-marketplace-parity.test.ts`,
 `native-agent-marketplace-changes-parity.test.ts`,
 `native-agent-pricing-parity.test.ts`, `native-agent-ordering-parity.test.ts`,
-`native-agent-inventory-parity.test.ts`, `native-agent-fulfillment-parity.test.ts`,
+`native-agent-ordering-changes-parity.test.ts`,
+`native-agent-inventory-parity.test.ts`, `native-agent-inventory-changes-parity.test.ts`,
+`native-agent-fulfillment-parity.test.ts`,
 `native-agent-channels-parity.test.ts`, `native-agent-support-parity.test.ts` and
 `native-agent-economics-parity.test.ts` compare both hosts.
 
@@ -490,7 +496,10 @@ Server-sent events of the routes in `streams::ROUTES` (`src/streams.rs`):
 3. A stream is read every 500 ms, and at once after it had something to tell. A caller who was told nothing for
    15 seconds gets a comment that says the stream is alive.
 4. What was read and is not yet on its way to a caller is at most 8 MiB for all streams. Past it no stream
-   reads until a caller takes theirs, and a caller who takes nothing for 60 seconds is cut off.
+   reads until a caller takes theirs, and a caller who takes nothing for 60 seconds is cut off. A stream waits
+   for its turn to read and for room there until its caller was told nothing for 15 seconds. Then they get the
+   comment that the stream is alive, the check of point 5 is made if it is due, and the stream waits again,
+   behind the others. A slow read or check can make the silence longer.
 5. Whether the caller may still read is asked again every 60 seconds. The stream ends once their session is over
    or no longer allows it. When that cannot be found out the stream goes on, until it failed three times in a
    row. The TypeScript API asks only when a stream opens.

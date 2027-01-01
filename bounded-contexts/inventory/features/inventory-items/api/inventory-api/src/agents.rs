@@ -200,7 +200,7 @@ impl Agents {
 }
 
 /// `lineRefused`: a refusal of one card, by its place in what was sent.
-fn of_a_line(answer: &Answer) -> Option<String> {
+pub(crate) fn of_a_line(answer: &Answer) -> Option<String> {
     let error = &answer.body["error"];
     let at = error["line"]["index"].as_u64()? + 1;
     let card = error["line"]["catalogItemId"].as_str()?;
@@ -221,7 +221,7 @@ async fn attempt(db: &Pool, call: &ToolCall) -> Result<Option<Value>, Stopped> {
     Ok(attempts::known(db, caller(call)?, &id).await?)
 }
 
-fn caller(call: &ToolCall) -> Result<&Caller, Failed> {
+pub(crate) fn caller(call: &ToolCall) -> Result<&Caller, Failed> {
     let caller = call.caller.as_ref();
     caller.ok_or_else(|| Failed("a tool was called by nobody".into()))
 }

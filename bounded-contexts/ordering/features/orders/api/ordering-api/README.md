@@ -65,6 +65,24 @@ answers one only while each route it tells of is native.
 An order is told without `reviewOutcome`, and says on which `side` of it the account is. The preview takes the spaces
 around a text away, and refuses a blank name of an option or a flag. It stores nothing.
 
+## What agents change
+
+`agent_changes.rs` answers these tools for operators at `/mcp`. Each ends in the change of the route beside it. The
+host looks at who asks, at what they agreed to and at the key, and answers a tool only while its route is native.
+
+| Tool                               | Route under `/api/marketplace/admin/postage-policies` |
+| ---------------------------------- | ----------------------------------------------------- |
+| `ordering.create-postage-policy`   | `POST /`                                              |
+| `ordering.revise-postage-policy`   | `PUT /{id}`                                           |
+| `ordering.activate-postage-policy` | `POST /{id}/activate`                                 |
+| `ordering.retire-postage-policy`   | `POST /{id}/retire`                                   |
+| `ordering.clone-postage-policy`    | `POST /{id}/clone`                                    |
+
+1. An id starts with `opp_`. An activation and the end of a policy need a reason.
+2. The spaces around a label, a version and the names in a list are taken away, and a blank name in a list is refused.
+3. A change that another one came before is refused. The same call under a new key is made with what is there then.
+4. What cannot be stored, because it is too large or has the character NUL, is a failure.
+
 ## Who may do what
 
 1. The reads of purchases and sales need `orders.view` and tell only what the session's account bought or
@@ -111,6 +129,8 @@ around a text away, and refuses a blank name of an option or a flag. It stores n
    units.
 5. When a step fails, a confirm gives back what it claimed. It runs to its end when the caller leaves.
    An order too large for one event is 400 `cart_too_large`: nothing is stored, and the claims are given back.
+   Where giving back fails, the answer is 500 whatever stopped the confirm. The log says why, and whether a refusal
+   or which failure came before. The claims stay, and a later confirm of the checkout gives them back.
 6. A confirm that is repeated is told the orders there are, whatever else its body says. While another one
    works it is refused. One whose process died is undone by the next confirm after 60 seconds.
 7. What a checkout of nothing or of one's own cards is refused for is found before anything is claimed. The
@@ -255,9 +275,12 @@ Of a change:
 1. A time is a day, or a day with a time and a zone, as in `2026-07-01` or `2026-07-01T14:00:00Z`; without a
    zone it is in UTC. The TypeScript also takes what only JavaScript reads.
 2. A connection or a commit that was lost is 500, and so is an event, an address or a payload in the database
-   that nobody writes. The TypeScript answers 400.
+   that nobody writes. For a postage policy the TypeScript answers 400.
 3. A body with a number that no double holds, such as `1e999`, is no JSON here.
 4. A history of more than 10,000 events is 500.
+5. A cancellation is 400 only for what the order or its page says against it. When another change of the order was
+   stored first it is 409 `conflict`, and nothing of it is kept. Anything else is 500, says nothing of the cause
+   and is logged, on both.
 
 Of a checkout:
 
@@ -266,13 +289,21 @@ Of a checkout:
 3. A checkout that would make no order is refused before anything is claimed. The TypeScript claims first and
    gives that back, which leaves a row of order capacity for a seller without a limit.
 4. Shipping rates are read for each request. The TypeScript uses them for a second.
+5. A preview, a confirm and the question which orders there are answer 400 only for a refusal of Ordering's own. A
+   body with a line that is null, or an id or a number that cannot be read, is one of them. Anything else is 500, on
+   both: a failed database, an amount beyond what money can be, a policy or a claim that cannot be read, tax that no
+   provider can quote, or events that changed meanwhile. The log says why.
+6. A listing whose seller has no complete address to ship from counts as one without stock, on both: another one
+   serves the line, or the line is left out. One whose fees are more than its seller gets for it is refused with
+   words for the buyer.
 
 ## Proof
 
 `deployables/platform-api/__tests__/native-ordering-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases, and
 `native-ordering-writes-parity.test.ts` and `native-ordering-checkout-parity.test.ts` beside it do so for the
-changes and for checkouts, and compare all they store. `native-agent-ordering-parity.test.ts` does so for what agents
+changes and for checkouts, and compare all they store. `native-agent-ordering-changes-parity.test.ts`
+does so for what agents change, and `native-agent-ordering-parity.test.ts` for what they
 read, and compares what is kept of each call. Each
 compares the status, headers and body of each answer. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
