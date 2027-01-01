@@ -52,12 +52,14 @@ export const module = defineBoundedContextModule<
           buildWaitlistTransactionalEmailProjectionHandlers(
             services.db,
             services.notificationOutbox,
+            services.publicOrigin,
             subscription.projectionName,
           ),
         "identity.public-presence-waitlist-transactional-email-projection": (subscription) =>
           buildWaitlistTransactionalEmailProjectionHandlers(
             services.db,
             services.notificationOutbox,
+            services.publicOrigin,
             subscription.projectionName,
           ),
       },

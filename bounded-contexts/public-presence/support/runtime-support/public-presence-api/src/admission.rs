@@ -3,7 +3,7 @@
 
 use crate::{
     campaign::{self, GAMES, QUALIFIED_SELLERS_PER_GAME},
-    cohort,
+    cohort, emails,
     signup::{self, ADMITTED, Maker, Signup, Stop},
     standing::{self, NO_ID},
     waitlist::{REAL, is_release_check},
@@ -211,6 +211,10 @@ pub async fn admit(db: &Pool, wave: &str, body: &Value, maker: &Maker) -> Result
         }
     } else if !report.passes(policy.gates) {
         return Ok(blocked(NOT_READY));
+    }
+    // An invitation is not sent without the address, and a signup is let in only once.
+    if let Some(why) = emails::unsendable(db, &maker.at).await? {
+        return Ok(blocked(&why));
     }
     let mut session = db.session().await?;
     let line = candidates(&mut session, number).await?;
