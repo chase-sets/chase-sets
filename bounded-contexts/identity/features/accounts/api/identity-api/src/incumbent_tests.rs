@@ -119,6 +119,7 @@ const EASYPOST: &str =
 const ADDRESS_QUERIES: &str = include_str!("../../../../shipping-addresses/read-model/queries.ts");
 const ADDRESS_SCHEMA: &str = include_str!("../../../../shipping-addresses/read-model/schema.ts");
 const USER_ROUTES: &str = include_str!("../../../../users/api/route.ts");
+const CONTACT_ID: &str = include_str!("../../../../users/api/contact-method-id.ts");
 const OWNERSHIP: &str = include_str!("../../../../users/api/social-login-ownership.ts");
 const HOLDER: &str = include_str!("../../../../users/api/contact-method-holder.ts");
 const CONTACT_PROOF: &str = include_str!("../../../../users/api/contact-proof.ts");
@@ -249,7 +250,7 @@ fn the_typescript_is_the_one_this_follows() {
             USER_AGENTS,
             "  const updateUserProfile: McpToolHandler",
             "\n  return {",
-            0x9373_7e72_d1bf_9a1b,
+            0xd5cf_d548_a937_a26f,
         ),
         (
             KEY_AGENTS,
@@ -2008,7 +2009,13 @@ fn the_typescript_is_the_one_this_follows() {
             USER_ROUTES,
             "  app.post(\"/:id/contact-methods\", async (c) => {",
             "\n  app.get(",
-            0x4a0e_af69_a57e_5203,
+            0xfe6e_5018_59a0_fd34,
+        ),
+        (
+            CONTACT_ID,
+            "export function parseContactMethodId(",
+            "\n}\n",
+            0x27ff_3e4e_7a3a_50d9,
         ),
         (
             SWITCHED_OFF,

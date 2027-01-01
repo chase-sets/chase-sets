@@ -7,6 +7,7 @@ describeParity(
   async () => (await import("./native-parity/ordering-subject")).orderingCheckout,
   {
     "what a checkout would be": async () => (await checkout()).previews,
+    "lines that cannot be checked": async () => (await checkout()).unchecked,
     "checkouts that are confirmed, and those that cannot be": async () => (await checkout()).confirms,
     "a check at the fee that was seen": async () => (await checkout()).checks,
     "what an earlier confirm left": async () => (await checkout()).earlier,

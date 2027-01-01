@@ -564,9 +564,8 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     not keep the batch from it. Resuming queues the sets that were cancelled, and a retry queues one that
     failed or was cancelled. A batch or a set that is in another state is told as it is. The body is not
     read.
-84. Planning, confirming and counting stay with TypeScript, and so does every request about a batch with
-    the header `x-catalog-count-capture`. `counts` and `count-capture` are the ids of no batch, so they are
-    404 here.
+84. Planning, confirming and counting stay with TypeScript. `counts` is the id of no batch, so it is 404
+    here.
 85. What providers have of a set is told by provider. One it is to be read from is there even when nothing
     of it was ever proposed: one whose active profile imports sayings, promotes them to items and serves
     the set's game and kind, unless an operator said for that unit that the provider has no such set. A

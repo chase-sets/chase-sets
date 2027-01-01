@@ -149,11 +149,6 @@ export async function together(bench: Bench) {
     await ask(about(name), ["of_user", "of_account", "of_nobody"].includes(name) ? 404 : 200);
   }
   await ask(`${all}/a%20b`, 404);
-  // A request that belongs to a recorded count is not answered here.
-  const counting = { headers: { "x-catalog-count-capture": "1" } };
-  await ask(about("open"), 409, counting, { relayed: true });
-  for (const rest of [cancel, resume, again(1)])
-    await ask(about("open", rest), 409, { ...POST, ...counting }, { relayed: true });
 
   for (const [name, ...steps] of changed)
     for (const [rest, status, door = "front"] of steps) await ask(about(name, rest), status, POST, { door });

@@ -120,7 +120,7 @@ async function founded({ databases }: Bench, n: number) {
   return accountId;
 }
 
-const born = (n: number): Step => [
+const born = (n: number, contactMethodId = id("ctm", n)): Step => [
   "created",
   {
     userId: id("usr", n),
@@ -129,7 +129,7 @@ const born = (n: number): Step => [
     familyName: "",
     primaryEmail: `agents-${n}@example.test`,
     primaryContactMethod: {
-      contactMethodId: id("ctm", n),
+      contactMethodId,
       type: "email",
       value: `agents-${n}@example.test`,
       verifiedAt: "2026-12-01T00:00:00.000Z",
@@ -247,9 +247,10 @@ export async function closed(bench: Bench) {
 
 export async function peopled(bench: Bench) {
   const { databases } = bench;
-  const [one, other] = [id("usr", 600), id("usr", 601)];
+  const [one, other, first] = [id("usr", 600), id("usr", 601), id("usr", 602)];
   await happened(bench, one, [born(600)]);
   await happened(bench, other, [born(601)]);
+  await happened(bench, first, [born(602, `-primary-email`)]);
   await bench.sync();
   const names = { userId: one, displayName: ` ${ilse} `, givenName: "Ilse", familyName: "Marrowby" };
   await change(bench, "somebody who is named", renameUser, names, active(2));
@@ -277,6 +278,11 @@ export async function peopled(bench: Bench) {
   await change(bench, "a phone that is proved again", prove, contact, active(6));
   const theirs = { userId: one, contactMethodId: id("ctm", 601) };
   await change(bench, "another's address that is proved", prove, theirs, null);
+  for (const contactMethodId of [`-primary-email`, `-primary-phone`, one, " "])
+    await change(bench, `, proved`, prove, { userId: one, contactMethodId }, null);
+  const registered = { userId: first, contactMethodId: ` -primary-email` };
+  await change(bench, "the address somebody registered with, proved", prove, registered, active(2));
+  await change(bench, "the address somebody registered with, proved again", prove, registered, active(3));
   await forget(bench);
 
   const way = (authMethod: string, userId = one) => ({ userId, authMethod });

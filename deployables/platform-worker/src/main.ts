@@ -1019,6 +1019,7 @@ nativeSchedule?.start();
 // ask one after another, each would wait only once the last had run, and the longer a turn
 // takes to come the later all of them would be.
 const turnTakingJobRunners = nativeJobRunners.filter((runner) => !nativeJobRunsApart(runner.name as NativeJobName));
+const apartJobRunners = nativeJobRunners.filter((runner) => nativeJobRunsApart(runner.name as NativeJobName));
 const readDueJobs = createDueScheduledRunnersRead(
   pools.control,
   config.workerId,
@@ -1041,6 +1042,14 @@ const dueJobs = async () => {
     throw error;
   }
 };
+// Default off. When native, the host's schedule also runs every job it hosts: it reads which are due,
+// takes their leases and the admissions of those that run apart, and tells what they did. Decided here
+// for as long as this worker lives, so that never both ask for them.
+const nativeJobSchedule =
+  config.nativeJobSchedule === "native" && discoveryCategory.state === "native"
+    ? discoveryCategory.jobSchedule
+    : undefined;
+const isHosted = (runner: WorkerRunner) => hostedJobRunners.includes(runner);
 const runnerGroups = [
   createRunnerGroup("projections", projectionRunners, config.projectionMaxConcurrentRunners),
   createRunnerGroup("operations", projectionOperationRunners, config.projectionOperations.runnerCount),
@@ -1050,26 +1059,28 @@ const runnerGroups = [
     config.jobMaxConcurrentRunners,
   ),
   createRunnerGroup("inventory-jobs", jobRunners["inventory-jobs"], config.inventoryImportBatchJobMaxConcurrentRunners),
-  createRunnerGroup("dispatch", jobRunners.dispatch, config.dispatchMaxConcurrentRunners),
+  createRunnerGroup(
+    "dispatch",
+    nativeJobSchedule ? jobRunners.dispatch.filter((runner) => !isHosted(runner)) : jobRunners.dispatch,
+    config.dispatchMaxConcurrentRunners,
+  ),
   createRunnerGroup("scheduled", jobRunners.scheduled, config.scheduledMaxConcurrentRunners),
   // Apart from the TypeScript lanes: a native job can wait more than a minute for one of
   // the host's admissions, which must not hold back the TypeScript jobs. Each
   // admission lets one pass in at a time, so where this worker asks for it one slot serves the
   // jobs under it. Those that deliver have the third admission and stay in the dispatch group,
-  // so no long job is ahead of them there.
+  // so no long job is ahead of them there. A host that runs its jobs by itself has them all here.
   createRunnerGroup(
     NATIVE_JOBS_RUNNER_GROUP,
-    turnTakingJobRunners,
+    nativeJobSchedule
+      ? [...turnTakingJobRunners, ...apartJobRunners, ...jobRunners.dispatch.filter(isHosted)]
+      : turnTakingJobRunners,
     nativeSchedule ? turnTakingJobRunners.length : 1,
     undefined,
     undefined,
     nativeSchedule ? dueJobs : undefined,
   ),
-  createRunnerGroup(
-    APART_NATIVE_JOBS_RUNNER_GROUP,
-    nativeJobRunners.filter((runner) => nativeJobRunsApart(runner.name as NativeJobName)),
-    1,
-  ),
+  createRunnerGroup(APART_NATIVE_JOBS_RUNNER_GROUP, nativeJobSchedule ? [] : apartJobRunners, 1),
   createRunnerGroup(
     "wakes",
     projectionWakeRunners,
@@ -1082,9 +1093,40 @@ const runnerGroups = [
   ),
 ].filter((group) => group.runners.length > 0);
 
-const runnerLoops = runnerGroups.map((group) => ({
-  ...group,
-  loop: createWorkerRunnerLoop({
+const runnerLoops = runnerGroups.map((group) => {
+  const observer = observeProjectionPasses(
+    createWorkerObserver(logger, workerKind, group.name, recordProjectionStatus),
+    recordProjectionPass,
+  );
+  const onError = (error: unknown, runner: Pick<WorkerRunner, "name" | "kind">) => {
+    logger.error("Platform worker runner failed.", {
+      type: "platform-worker.runner.failed",
+      runnerGroup: group.name,
+      runner: runner.name,
+      runnerKind: runner.kind,
+      error,
+    });
+  };
+  if (nativeJobSchedule && group.name === NATIVE_JOBS_RUNNER_GROUP) {
+    const loop = nativeJobSchedule({
+      workerId: config.workerId,
+      jobs: group.runners.map((runner) => runner.name),
+      pollIntervalMs: config.pollIntervalMs,
+      leaseTtlMs: config.leaseTtlMs,
+      leaseRenewIntervalMs: config.leaseRenewIntervalMs,
+      observer,
+      onError,
+      onDue: (readable) => {
+        if (readable) logger.info("Which native jobs are due is read again.", { type: "native-jobs.due_unread_ended" });
+        else
+          logger.warn("Which native jobs are due could not be read; none begins until it can.", {
+            type: "native-jobs.due_unread",
+          });
+      },
+    });
+    return { ...group, loop };
+  }
+  const loop = createWorkerRunnerLoop({
     workerId: config.workerId,
     controlPlane,
     runners: group.runners,
@@ -1097,21 +1139,11 @@ const runnerLoops = runnerGroups.map((group) => ({
     dueRunners: group.dueRunners,
     // These lanes finish one unit of a long job per pass, or one slice of it natively.
     skipIdleWaitAfterWork: ["jobs", "inventory-jobs", APART_NATIVE_JOBS_RUNNER_GROUP].includes(group.name),
-    observer: observeProjectionPasses(
-      createWorkerObserver(logger, workerKind, group.name, recordProjectionStatus),
-      recordProjectionPass,
-    ),
-    onError: (error, runner) => {
-      logger.error("Platform worker runner failed.", {
-        type: "platform-worker.runner.failed",
-        runnerGroup: group.name,
-        runner: runner.name,
-        runnerKind: runner.kind,
-        error,
-      });
-    },
-  }),
-}));
+    observer,
+    onError,
+  });
+  return { ...group, loop };
+});
 projectionRunnerLoop = runnerLoops.find((runnerLoop) => runnerLoop.name === "projections")?.loop ?? null;
 projectionWakeRunnerLoop = runnerLoops.find((runnerLoop) => runnerLoop.name === "wakes")?.loop ?? null;
 const projectionWakePushDispatcher =
@@ -1439,7 +1471,7 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
       : { mode: "off", ...(config.nativeIdleCheck === "native" ? { fallback: true } : {}) },
     // Likewise: this worker polls the host's groups itself.
     nativeScheduler: nativeSchedule
-      ? { mode: "native", turns: config.nativeTurns }
+      ? { mode: "native", turns: config.nativeTurns, jobs: nativeJobSchedule !== undefined }
       : { mode: "off", ...(config.nativeScheduler === "native" ? { fallback: true } : {}) },
     nativeProjectionRecovery: nativeRecoveryHealth.snapshot(),
     projectionWakeControls: {
