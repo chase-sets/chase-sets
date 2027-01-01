@@ -77,7 +77,7 @@ describe("Terms of Service policy artifact", () => {
       })),
     };
     expect(evaluateTermsOfServicePublicationReadiness(published)).toEqual({ ready: true, errors: [] });
-    expect(isConsentActivatable(termsOfServicePolicyArtifact, requiredTermsOfServiceSubjectIds)).toBe(false);
+    expect(isConsentActivatable(termsOfServicePolicyArtifact, requiredTermsOfServiceSubjectIds)).toBe(true);
   });
 });
 
@@ -162,7 +162,7 @@ describe("Terms decisions and evidence", () => {
     expect(draftText).toMatch(/\*\*Copyright\.\*\* Send a copyright notice or counter-notice to our designated agent/);
     expect(draftText).toMatch(/\*\*Other rights\.\*\* Send trademark and other .* to legal@chasesets\.com\./);
     expect(draftText.split("**Other rights.**")[0]).not.toContain("legal@chasesets.com");
-    expect(reviewManifest.openQuestions.join(" ")).toContain("registration still has to be proved");
+    expect(reviewManifest.openQuestions.join(" ")).toContain("active since October 8, 2026");
   });
 
   it("describes a market-following offer as the code sets it, with a question for counsel", () => {
