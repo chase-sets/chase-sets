@@ -53,7 +53,8 @@ const setIdsWithLogoReverseFoils: ReadonlySet<string> = new Set(["ex11", "ex12",
 /**
  * Sets with cards whose picture TCGdex has but does not name, and where it keeps them. A gallery's are
  * under the main set it was packed with. Those of the promos and of the Japanese sets are in the set's own folder,
- * for some numbers only: TCGdex answers 404 for the others, and such a card is promoted without a picture.
+ * for some numbers only: TCGdex answers 404 for the others, and such a card is promoted without a picture. The
+ * address has the card's own language, so a set that also exists in Chinese never shows a Japanese card.
  */
 const unnamedPictureFolders: ReadonlyMap<string, string> = new Map([
   ["swsh4.5sv", "swsh/swsh4.5"],
