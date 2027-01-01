@@ -857,7 +857,7 @@ Crash recovery of the unlogged search tables (see "Rebuild" above) needs no hand
 
 `/usr/local/bin/chase-sets-discovery-projections --check`, run in the worker's image with the worker's environment, says what would stop that worker from running without Node. It starts nothing and writes nothing. It opens one session at a time, one for each database and one for each pool, and asks only who it is logged in as and where. It prints one line for each thing in the way, as `<part>: <reason>`, and fails; with nothing in the way it prints nothing and succeeds. It names only variables and parts that it knows, and never repeats what a variable holds.
 
-It covers the settings, the groups, the jobs, the care of the projections' own tables (`projection-ledger-compaction`, `projection-generation-retention`), the watch over refunds that wait (`waiting-refunds`), and the databases. The program that starts all of it without Node is not built yet, nor are its own wake-up by notifications and most of its metrics, and the check does not say so.
+It covers the settings, the groups, the jobs and the databases. What starts all of it without Node is the next section. Its own wake-up by notifications and most of its metrics are not built yet, and the check does not say so.
 
 | Reason | What it means |
 | --- | --- |
@@ -871,6 +871,17 @@ It covers the settings, the groups, the jobs, the care of the projections' own t
 | `databases: not-asked` | Another line says why the host does not start, so no database was asked |
 
 Any other reason names what a listed group or job lacks, such as `stripe` or `binding`. A job that the settings switch off is in nobody's way and is not named. The check does not look at tables, functions or the version of a schema.
+
+### The Worker Without Node
+
+`/usr/local/bin/chase-sets-discovery-projections --worker` is the whole worker in one process, with the worker's own variables. No environment runs it yet. It does not start while the check above has a line to print: it writes each line to its log and ends. Otherwise it does what the TypeScript worker does around its native host:
+
+1. It runs the host in its own process and starts both schedules, that of the groups and that of the jobs, whatever `WORKER_NATIVE_JOB_SCHEDULE` says.
+2. It works off what operators ask for (rebuild, context rebuild, blocked-stream retry).
+3. It runs `projection-ledger-compaction` and `projection-generation-retention`, and exports `chase_sets_payments_refund_waiting_seconds`.
+4. It serves `/health/live`, `/health/ready` and the two status routes on `PORT`, and writes the worker's heartbeat.
+
+Its leases, runner rows and operations have the names that the TypeScript worker uses, and its own name has the same form, so the two can run side by side, and either takes over from the other. A lease that a killed worker leaves behind is free once it has expired (`WORKER_LEASE_TTL_MS`, 30 s by default; 90 s for the admission of the native passes, 120 s for a claimed operation). Where a schedule ends although nobody asked it to, the process ends too, and the kubelet starts it again.
 
 ## Ledger Maintenance
 

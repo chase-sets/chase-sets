@@ -1,6 +1,6 @@
 # Worker front
 
-What the platform worker shows of itself when it runs without Node: its probes, its status, its heartbeat, and the order in which it stops. It is a library. No binary uses it yet, and it changes nothing for the TypeScript worker, whose routes are in `deployables/platform-worker/src/main.ts`.
+What the platform worker shows of itself when it runs without Node: its probes, its status, its heartbeat, and the order in which it stops. It is a library. `chase-sets-discovery-projections --worker` uses it (`deployables/platform-worker/native/src/projections/program.rs`), which no environment runs yet. It changes nothing for the TypeScript worker, whose routes are in `deployables/platform-worker/src/main.ts`.
 
 The host gives it two things: a `Worker`, which says what the host knows of its own work without waiting for anything, and a `Board`, which reads and writes the databases (`postgres.rs`).
 
@@ -31,6 +31,7 @@ Two to the control database and one to each context with long jobs, each opened 
 
 1. `durableWorkflows` has the six kinds of long job that work in parts. It does not have `catalog.display-identity-recompute` yet, whose health the TypeScript worker keeps partly in memory.
 2. `oldestHotQueuedAgeMs` in the evidence is the age of the oldest wake that waits in the hot lane.
+3. The native worker takes no wakes and has no groups of runners. So its heartbeat names none (`runnerGroups`, `runnerCount`, `runnerCapacity`), and the page of wakes does not count it among the workers that take them. Its status has `runtime: "native"` and no `loop`, `loops`, `capacity`, `databasePoolPressure`, `projectionWakeControls` or `projectionWakeRelay`.
 
 ## Evidence
 
