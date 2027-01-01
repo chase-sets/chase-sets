@@ -36,9 +36,10 @@ const sets = {
     releaseDate: "2024-12-06",
     cardCount: { official: 187, total: 2 },
     cards: [
-      { ...palafin, id: "SV8a-207", localId: "207", name: "Palafin ex (ja)" },
+      // No such numbers exist, so the list of Japanese rarities has none for them.
+      { ...palafin, id: "SV8a-307", localId: "307", name: "Palafin ex (ja)" },
       // Nobody else drew this one, so it has no English print.
-      { ...palafin, id: "SV8a-208", localId: "208", name: "Another card (ja)", illustrator: "Synthetic Artist" },
+      { ...palafin, id: "SV8a-308", localId: "308", name: "Another card (ja)", illustrator: "Synthetic Artist" },
     ],
   },
   en: {
@@ -50,7 +51,7 @@ const sets = {
   },
 };
 
-const plainCards = sets.ja.cards;
+const plainCards: ((typeof sets.ja.cards)[number] & { rarity?: string })[] = sets.ja.cards;
 /** The same card with its printed name and the number that settles its English one. */
 const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] };
 
@@ -133,7 +134,7 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
     );
     await project();
     if (!generatesCandidates) return;
-    // A sync of the scope does this itself.
+    // A sync of the scope does this itself, and keeps the candidates already promoted.
     await gatherMergeCandidates(pool, context, { language: "ja" });
     await project();
   }
@@ -165,8 +166,8 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
   it("fills the drafts that have an English print once that set is imported, and lets them be published", async () => {
     await importSet("ja");
     expect(await promoteAll()).toMatchObject({ promoted: 2, failed: 0 });
-    const known = await itemOf("207");
-    const unknown = await itemOf("208");
+    const known = await itemOf("307");
+    const unknown = await itemOf("308");
     await expect(publish(known)).rejects.toMatchObject({ missingFieldIds: ["fld_seed_rarity"] });
 
     await importSet("en");
@@ -188,6 +189,44 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
 
     await expect(publish(known)).resolves.toMatchObject({ state: { status: "active" } });
     await expect(publish(unknown)).rejects.toMatchObject({ missingFieldIds: ["fld_seed_rarity"] });
+  }, 60_000);
+
+  it("fills a draft with the rarity its own record states since, without the English set", async () => {
+    await importSet("ja");
+    expect(await promoteAll()).toMatchObject({ promoted: 2, failed: 0 });
+    const known = await itemOf("307");
+    await expect(publish(known)).rejects.toMatchObject({ missingFieldIds: ["fld_seed_rarity"] });
+
+    // As an import reads the card once its rarity is listed.
+    sets.ja.cards = [{ ...plainCards[0]!, rarity: "Ultra Rare" }, plainCards[1]!];
+    await importSet("ja", false);
+    const before = await readCompleteStream(store, { streamId: known });
+    expect(await promoteAll()).toMatchObject({ promoted: 1, skippedNotEligible: 1, failed: 0 });
+    expect((await readCompleteStream(store, { streamId: known })).slice(before.length)).toMatchObject([
+      { payload: { fieldId: "fld_seed_rarity", value: "Ultra Rare" } },
+    ]);
+    await expect(publish(known)).resolves.toMatchObject({ state: { status: "active" } });
+  }, 60_000);
+
+  it("fills a draft of a set no English print is known for with the rarity its own record states since", async () => {
+    const { id, cards } = sets.ja;
+    sets.ja.id = "S9a";
+    sets.ja.cards = plainCards.map((card) => ({ ...card, id: card.id.replace("SV8a", "S9a") }));
+    await pool.query("UPDATE catalog_provider_scope_mappings SET set_id = 'S9a' WHERE mapping_id = 'mapping_ja'");
+    try {
+      await importSet("ja");
+      expect(await promoteAll()).toMatchObject({ promoted: 2, failed: 0 });
+      const known = await itemOf("307");
+      await expect(publish(known)).rejects.toMatchObject({ missingFieldIds: ["fld_seed_rarity"] });
+
+      sets.ja.cards = sets.ja.cards.map((card, index) => (index === 0 ? { ...card, rarity: "Character Rare" } : card));
+      await importSet("ja", false);
+      expect(await promoteAll()).toMatchObject({ promoted: 1, skippedNotEligible: 1, failed: 0 });
+      await expect(publish(known)).resolves.toMatchObject({ state: { status: "active" } });
+      expect(await promoteAll()).toMatchObject({ promoted: 0, skippedNotEligible: 2, failed: 0 });
+    } finally {
+      Object.assign(sets.ja, { id, cards });
+    }
   }, 60_000);
 
   /** What Catalog keeps of the card and its English name, in the order it was stored. */
@@ -216,7 +255,7 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
     await importSet("ja");
     const seeded = (await storedOf("")).length;
     expect(await promoteAll()).toMatchObject({ promoted: 2, failed: 0 });
-    const streamId = await itemOf("207");
+    const streamId = await itemOf("307");
     const stored = await storedOf(streamId);
     expect(stored.slice(-3)).toEqual([rarity, alias, name].map((entry) => expect.objectContaining(entry)));
     expect(stored.filter(({ shown }) => shown !== undefined)).toEqual([rarity, name]);
@@ -231,7 +270,7 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
     sets.ja.cards = [namedCard, plainCards[1]!];
     await importSet("ja");
     expect(await promoteAll()).toMatchObject({ promoted: 2, failed: 0 });
-    const streamId = await itemOf("207");
+    const streamId = await itemOf("307");
     const before = await storedOf(streamId);
     expect(before.at(-1)).toEqual(name);
 
@@ -252,7 +291,7 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
       await importSet("en");
       await importSet("ja");
       expect(await promoteAll()).toMatchObject({ promoted: 2, failed: 0 });
-      const streamId = await itemOf("207");
+      const streamId = await itemOf("307");
       const rarities = async () => (await storedOf(streamId)).flatMap(({ shown }) => shown ?? []);
       expect(await rarities()).toEqual([rarity.shown]);
       const importCard = async (own: string) => {
@@ -263,7 +302,7 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
       await importCard(rarity.shown);
       if (alone) {
         const { rows } = await pool.query<{ observation_id: string }>(
-          "SELECT observation_id FROM catalog_source_observations WHERE external_key LIKE '%SV8a-207%'",
+          "SELECT observation_id FROM catalog_source_observations WHERE external_key LIKE '%SV8a-307%'",
         );
         expect(rows).toHaveLength(1);
         await services.sourceObservations.promoteObservation({ observationId: rows[0]!.observation_id, context });
@@ -282,6 +321,6 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
     await importSet("en");
     await importSet("ja");
     expect(await promoteAll()).toMatchObject({ promoted: 2, failed: 0 });
-    await expect(publish(await itemOf("207"))).resolves.toMatchObject({ state: { status: "active" } });
+    await expect(publish(await itemOf("307"))).resolves.toMatchObject({ state: { status: "active" } });
   }, 60_000);
 });

@@ -1353,8 +1353,9 @@ async function backfillAppliedCandidateItem(
 }
 
 /**
- * TCGdex gives no rarity for many Japanese art rares. Give the Item the one the English print of the same
- * artwork has, after its bound plan is complete, so the plan stays only what the approved evidence says.
+ * TCGdex gave no rarity for many Japanese cards. Give the Item the one its record states since, or else the one
+ * the English print of the same artwork has, after its bound plan is complete, so the plan stays only what the
+ * approved evidence says.
  *
  * Only a rarity nobody has set or cleared is filled. The card's own rarity always wins, and replaces a
  * filled one once TCGdex adds it. The event names the English observation it came from.
@@ -1369,7 +1370,7 @@ async function fillMissingRarity(
   const field = missingRarityField(snapshot, plan, resolvedConflicts);
   if (!field) return false;
   try {
-    return await writeMissingRarity(ports, unit, snapshot, plan, field);
+    return await writeMissingRarity(ports, unit, resolvedConflicts, snapshot, plan, field);
   } catch (error) {
     // The promotion itself is complete; a target this may not write now keeps its missing field.
     if (isCandidateAssetReplayRefusal(error)) return false;
@@ -1377,7 +1378,7 @@ async function fillMissingRarity(
   }
 }
 
-/** The rarity Field of a card English prints can fill, or null when the plan or a reviewer settled its rarity. */
+/** The rarity Field of a Japanese TCGdex card, or null when the plan or a reviewer settled its rarity. */
 function missingRarityField(
   snapshot: CatalogMergeCandidateReviewSnapshot,
   plan: CatalogMergeCandidatePromotionPlan,
@@ -1388,7 +1389,7 @@ function missingRarityField(
     plan.mode === "link-existing" ||
     !Array.isArray(plan.catalogMapping.fields) ||
     !sameLanguage("ja", snapshot.identity.languageCode) ||
-    !snapshot.membership.some(isFilledFromEnglish) ||
+    !snapshot.membership.some(({ providerKey }) => sameKey(providerKey, "tcgdex")) ||
     approvedFact(snapshot.proposedCatalogItemFacts, "rarity") !== null ||
     isReviewed(fieldPath, snapshot, resolvedConflicts)
   )
@@ -1407,6 +1408,7 @@ const englishPrintMetadataKey = "rarityFromEnglishObservationId";
 async function writeMissingRarity(
   ports: CatalogMergeCandidateApplicationPorts,
   unit: ApplicationUnit,
+  resolvedConflicts: readonly CatalogMergeCandidateConflictResolution[],
   snapshot: CatalogMergeCandidateReviewSnapshot,
   plan: CatalogMergeCandidatePromotionPlan,
   field: CorrectableField,
@@ -1418,9 +1420,17 @@ async function writeMissingRarity(
   if (!acceptsRarity(item, history, field.fieldId, unit.candidateId, "own")) return false;
 
   const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot);
+  // A record that states the card's rarity since can also state another finish of the same card.
+  const finishFieldId = correctableFinishFieldId(snapshot, plan, resolvedConflicts);
+  const refinished = finishFieldId
+    ? await refinishedMembers(ports, unit, snapshot, members, isCorrectedBy(history, finishFieldId, unit.candidateId))
+    : [];
   const authors = await resolveCurrentAuthors(
     ports,
-    members.filter(({ approved, current }) => identifiesSameProduct(approved.normalized, current.normalized)),
+    members.filter(
+      (member) =>
+        refinished.includes(member) || identifiesSameProduct(member.approved.normalized, member.current.normalized),
+    ),
   );
   if (authors.length === 0) return false;
   const statesRarity = authors.some((author) => statedFact("rarity", author, snapshot) !== null);
