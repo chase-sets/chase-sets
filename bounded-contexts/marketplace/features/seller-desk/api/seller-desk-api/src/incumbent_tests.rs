@@ -8,40 +8,40 @@ use crate::{
     sources::{CONFIRMING, OPEN_OFFERS, UNEXPLAINED, WAITING_LISTINGS},
 };
 
-macro_rules! contexts {
-    ($path:literal) => {
-        include_str!(concat!("../../../../../../", $path))
-    };
-}
-macro_rules! root {
-    ($path:literal) => {
-        include_str!(concat!("../../../../../../../", $path))
-    };
-}
-
-const QUEUE: &str = root!("contracts/seller-attention-queue/index.ts");
-const DESK: &str = root!("contracts/seller-desk/index.ts");
-const APP: &str = root!("deployables/platform-api/src/app.ts");
-const LABELS: &str = root!("contracts/http/money-status.ts");
+const QUEUE: &str = include_str!("../../../../../../../contracts/seller-attention-queue/index.ts");
+const DESK: &str = include_str!("../../../../../../../contracts/seller-desk/index.ts");
+const APP: &str = include_str!("../../../../../../../deployables/platform-api/src/app.ts");
+const LABELS: &str = include_str!("../../../../../../../contracts/http/money-status.ts");
 const ROUTE: &str = include_str!("../../route.ts");
-const MOUNTED: &str = contexts!("marketplace/api.ts");
-const SERVICES: &str = contexts!("marketplace/support/runtime-support/services.ts");
-const OFFERS: &str = contexts!("marketplace/features/offers/read-model/seller-attention-source.ts");
-const LISTINGS: &str =
-    contexts!("marketplace/features/listings/read-model/seller-attention-source.ts");
-const SHIPMENTS: &str =
-    contexts!("fulfillment/features/shipments/read-model/seller-attention-source.ts");
-const CHANNEL_ORDERS: &str =
-    contexts!("fulfillment/features/channel-fulfillment/read-model/seller-attention-source.ts");
-const IMPORTS: &str =
-    contexts!("inventory/features/import-batches/read-model/seller-attention-source.ts");
-const PAYOUTS: &str =
-    contexts!("settlement/features/payouts/read-model/seller-attention-source.ts");
-const SUMMARY: &str = contexts!("settlement/features/payouts/read-model/payout-summary.ts");
-const CHANNELS: &str =
-    contexts!("channels/features/connection-attention/read-model/attention-source.ts");
-const REPRICING: &str =
-    contexts!("pricing/features/repricing-engine/read-model/seller-attention-source.ts");
+const MOUNTED: &str = include_str!("../../../../../../marketplace/api.ts");
+const SERVICES: &str =
+    include_str!("../../../../../../marketplace/support/runtime-support/services.ts");
+const OFFERS: &str = include_str!(
+    "../../../../../../marketplace/features/offers/read-model/seller-attention-source.ts"
+);
+const LISTINGS: &str = include_str!(
+    "../../../../../../marketplace/features/listings/read-model/seller-attention-source.ts"
+);
+const SHIPMENTS: &str = include_str!(
+    "../../../../../../fulfillment/features/shipments/read-model/seller-attention-source.ts"
+);
+const CHANNEL_ORDERS: &str = include_str!(
+    "../../../../../../fulfillment/features/channel-fulfillment/read-model/seller-attention-source.ts"
+);
+const IMPORTS: &str = include_str!(
+    "../../../../../../inventory/features/import-batches/read-model/seller-attention-source.ts"
+);
+const PAYOUTS: &str = include_str!(
+    "../../../../../../settlement/features/payouts/read-model/seller-attention-source.ts"
+);
+const SUMMARY: &str =
+    include_str!("../../../../../../settlement/features/payouts/read-model/payout-summary.ts");
+const CHANNELS: &str = include_str!(
+    "../../../../../../channels/features/connection-attention/read-model/attention-source.ts"
+);
+const REPRICING: &str = include_str!(
+    "../../../../../../pricing/features/repricing-engine/read-model/seller-attention-source.ts"
+);
 
 /// From the one place where a source says `from` to where it next says `to`, or to its end.
 fn part(source: &str, from: &str, to: &str) -> String {
