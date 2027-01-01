@@ -579,7 +579,11 @@ describe("seller capture credit real event store", () => {
         sale: Sale,
         status = "needs_response",
         providerDisputeId = `dp_${sale.paymentId}`,
-        { amount = paid(sale), at = refundedAt }: Readonly<{ amount?: string; at?: string }> = {},
+        {
+          amount = paid(sale),
+          at = refundedAt,
+          fundsWithdrawn,
+        }: Readonly<{ amount?: string; at?: string; fundsWithdrawn?: false }> = {},
       ) =>
         deliver(sale.paymentId, "payments.payment-disputed", {
           ...about(sale),
@@ -590,6 +594,7 @@ describe("seller capture credit real event store", () => {
           disputeMessage: status,
           disputeLifecycleState: status === "warning_closed" ? "won" : /^(won|lost)$/.test(status) ? status : "updated",
           disputedAt: at,
+          ...(fundsWithdrawn === false ? { fundsWithdrawn } : {}),
         }),
       askSupport: (supportRequestId: string, sale: Sale) => {
         requestOrders.set(supportRequestId, sale.orders[0]!.orderId);
@@ -1223,6 +1228,63 @@ describe("seller capture credit real event store", () => {
         expect(await funds.balances()).toEqual(taken);
       },
     );
+
+    it.each(["won", "lost"])(
+      "takes nothing more from the seller when it was refunded in full and still becomes a dispute, which is %s",
+      async (outcome) => {
+        const nothing = { fundsWithdrawn: false } as const;
+        const funds = sellerFunds();
+        await funds.sell(saleA);
+        await funds.dispute(saleA, "warning_needs_response");
+        await funds.refund(saleA, "ord_a", "55.00");
+        const refunded = await funds.balances();
+        for (const status of ["needs_response", "under_review", outcome, outcome])
+          await funds.dispute(saleA, status, undefined, nothing);
+        expect(await funds.balances()).toEqual(refunded);
+        expect(await funds.disputeEntries(saleA)).toEqual([]);
+      },
+    );
+
+    it.each([
+      ["gives the debit back once when a later report says nothing was withdrawn", { fundsWithdrawn: false } as const],
+      ["keeps the one debit when a later report does not say so", {}],
+    ])("is debited after a full refund while a withdrawal is not ruled out, and %s", async (_case, later) => {
+      const funds = sellerFunds();
+      await funds.sell(saleA);
+      await funds.dispute(saleA, "warning_needs_response");
+      await funds.refund(saleA, "ord_a", "55.00");
+      const refunded = await funds.balances();
+      await funds.dispute(saleA, "needs_response");
+      expect(await funds.disputeEntries(saleA)).toEqual(["debit 50.00"]);
+      for (const status of ["under_review", "lost", "lost"]) await funds.dispute(saleA, status, undefined, later);
+      const givenBack = "fundsWithdrawn" in later;
+      expect(await funds.disputeEntries(saleA)).toEqual(givenBack ? ["debit 50.00", "credit 50.00"] : ["debit 50.00"]);
+      if (givenBack) expect(await funds.balances()).toEqual(refunded);
+      else expect(await funds.balances()).not.toEqual(refunded);
+    });
+
+    it("keeps a debit that an older report, from before the money was taken, comes in after", async () => {
+      const funds = sellerFunds();
+      await funds.sell(saleA);
+      await funds.dispute(saleA, "needs_response");
+      await funds.dispute(saleA, "needs_response", undefined, { at: soldAt, fundsWithdrawn: false });
+      expect(await funds.balances()).toEqual(taken);
+    });
+
+    it("gives a dispute's debit back when the refund that came before it is reported later", async () => {
+      const funds = sellerFunds();
+      await funds.sell(saleA);
+      await funds.dispute(saleA, "warning_needs_response");
+      await funds.dispute(saleA, "needs_response");
+      expect(await funds.balances()).toEqual(taken);
+      // The refund is paid from the sale's own pending money, so only the dispute's debit is left.
+      await funds.refund(saleA, "ord_a", "55.00");
+      expect(await funds.balances()).toEqual({ pending: "0.00", available: "-50.00" });
+      for (const status of ["under_review", "lost"])
+        await funds.dispute(saleA, status, undefined, { fundsWithdrawn: false });
+      expect(await funds.disputeEntries(saleA)).toEqual(["debit 50.00", "credit 50.00"]);
+      expect(await funds.balances()).toEqual({ pending: "0.00", available: "0.00" });
+    });
 
     it.each([
       [["warning_closed", "warning_closed"], sold, ["debit 50.00", "credit 50.00"]],

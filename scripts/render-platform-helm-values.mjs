@@ -112,9 +112,10 @@ const secretEnvFallbacks = new Set([
 const databasePoolMaxByComponent = {
   "platform-api": "6",
   // Must cover every worker runner group summed by the worker's startup
-  // capacity assertion: 1 projection + 1 operations + 1 job
-  // + 1 inventory-import + 1 dispatch + 1 scheduled + 2 wake = 8.
-  "platform-worker": "8",
+  // capacity assertion: 1 projection + 1 operations + 1 job + 1 inventory-import
+  // + 1 outbound + 1 dispatch + 1 scheduled + 2 wake = 9. One more is spare, so
+  // that the job group can take a second slot.
+  "platform-worker": "10",
   "platform-bootstrap": "4",
 };
 
@@ -126,14 +127,12 @@ export const doksStagingWorkerEnvOverrides = {
   // pass-after-pass and 26 small groups (auth, identity, checkout, ordering,
   // settlement, ...) made zero progress. Groups are independent (own lease +
   // checkpoint), so concurrent runners are safe by design. Runner budget:
-  // 4 projection + 1 operations + 1 job + 1 inventory-import + 1 dispatch +
-  // 1 scheduled + 3 wake = 12. Each projection runner holds ~1 connection
-  // during its transaction, so DATABASE_POOL_MAX rises from 9 to 12 one-for-one
-  // with the +3 projection slots. DOKS staging query traffic uses managed
-  // transaction pools, so this client-side increase does not add cluster
-  // backends; direct relay, waiter, and bootstrap connections remain separately
+  // 4 projection + 1 operations + 1 job + 1 inventory-import + 1 outbound +
+  // 1 dispatch + 1 scheduled + 3 wake = 13, and one spare as in the baseline.
+  // DOKS staging query traffic uses managed transaction pools, so these
+  // client-side connections do not add cluster backends; direct relay, waiter, and bootstrap connections remain separately
   // budgeted (see docs/architecture/push-wake-connection-budget.md).
-  DATABASE_POOL_MAX: "12",
+  DATABASE_POOL_MAX: "14",
   WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS: "4",
   WORKER_WAKE_MAX_CONCURRENT_RUNNERS: "3",
   WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT: "2",
@@ -522,6 +521,10 @@ export const doksStagingNativeProjectionGroups = [
   "channel-sold",
   "label-postage",
   "case-delivery",
+  // What buyers, sellers and operators are told of eight other contexts' facts. It opens ten sessions, the most of all.
+  "notice-facts",
+  // What takes an order's units out of the seller's stock once its shipment has left.
+  "order-dispatch",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [
@@ -561,7 +564,8 @@ export const doksProductionNativeJobs = [
 ];
 // Staging also hands the host the lane that previews repricing policies, the dispatchers that send each context's
 // email, the work that sellers and operators start, the check of what sellers' channels show, sellers' import files,
-// their Live exports, and the hourly sweep of rows that no context keeps.
+// their Live exports, the hourly sweep of rows that no context keeps, and
+// five that finish what a request, a reader or a provider's message left open.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs.flatMap((job) =>
     job === "pricing.market-rollups-closer" ? [job, "job:pricing.repricing-dry-run-jobs.lane-1"] : job,
@@ -584,6 +588,11 @@ export const doksStagingNativeJobs = [
   "job:inventory.import-batch-jobs.lane-1",
   "channels-live-export-snapshots",
   "retention-sweeps",
+  "channels-tcgplayer-orders",
+  "inventory.checkout-hold-expiry",
+  "catalog.product-measure-sweep",
+  "auth.session-closure-recovery",
+  "fulfillment.carrier-event-retry",
 ];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];

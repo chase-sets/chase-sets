@@ -1,6 +1,6 @@
 //! What an earlier promotion left out of an Item that this one can still add: a picture, its
-//! card's own shape, the back of a card, its variant, facts its source corrected since, and a name
-//! that can be read.
+//! card's own shape, the back of a card, its variant, facts its source corrected since, the finish
+//! the card was printed in, and a name that can be read.
 //! `backfillAppliedCandidateItem`.
 use super::{
     super::{
@@ -9,6 +9,7 @@ use super::{
         author::{self, Author, VARIANT_KINDS},
         facts,
         item::{self, DISPLAY_RESOLVED, FIELD_SET, Item, Written},
+        keys::Pair,
         list,
         mapping::Mapping,
         operator,
@@ -26,6 +27,7 @@ use chase_sets_projection_runner::js;
 use indexmap::IndexSet;
 use serde_json::{Value, json};
 
+mod finish;
 pub(super) mod rarity;
 
 const COMPLETE: &str = "Catalog Merge Candidate application is already complete.";
@@ -50,6 +52,7 @@ pub struct Found {
     back: Option<Value>,
     variant: Option<Change>,
     corrections: Vec<Change>,
+    finish: Option<finish::Finish>,
     naming: Naming,
     /// The Set of its scope, and the streams that lead to it.
     scope: Option<(Change, Vec<(String, usize)>)>,
@@ -202,12 +205,14 @@ async fn look<S: Store>(
         .filter(|_| !is_link && !names_variant(&plan))
         .find(|of| text(of, "normalizedKind").is_some_and(|kind| VARIANT_KINDS.contains(&kind)));
     let correctable = past.correctable();
+    let finish_field = past.finish();
     let scope = past.scope();
     if !can_picture
         && corner.is_none()
         && back.is_none()
         && varied.is_none()
         && correctable.is_empty()
+        && finish_field.is_none()
         && scope.is_none()
     {
         return Ok(None);
@@ -236,20 +241,33 @@ async fn look<S: Store>(
         && back.is_none()
         && variant_field.is_none()
         && scope.is_none();
-    if is_alone && (correctable.is_empty() || !item.is_open()) {
+    let is_settled = correctable.is_empty() && finish_field.is_none();
+    if is_alone && (is_settled || !item.is_open()) {
         return Ok(None);
     }
     let members = members(store, &snapshot, |_| false).await?;
-    let describing = describing(&members);
-    let differs = |of: &&source::Revision| past.differs(of.facts(), &correctable, &item);
-    let current = if variant_field.is_some() || describing.iter().any(differs) {
-        current_authors(store, unit, &describing).await?
-    } else {
-        Vec::new()
+    let refinished = match &finish_field {
+        Some(field) => {
+            let is_corrected = past.wrote_last(&history, field);
+            finish::refinished(store, unit, &snapshot, &members, is_corrected).await?
+        }
+        None => Vec::new(),
     };
+    let describing = describing(&members, &refinished);
+    let differs = |of: &&source::Revision| past.differs(of.facts(), &correctable, &item);
+    let current =
+        if !refinished.is_empty() || variant_field.is_some() || describing.iter().any(differs) {
+            current_authors(store, unit, &describing).await?
+        } else {
+            Vec::new()
+        };
     let naming = Naming::of(&correctable, &current);
+    let finish =
+        finish_field.and_then(|field| finish::Finish::of(field, &refinished, &current, &members));
+    let mut stated = past.corrected(&correctable, &current);
+    stated.extend(finish.as_ref().map(|finish| finish.change.clone()));
     let mut corrections = Vec::new();
-    for change in past.corrected(&correctable, &current) {
+    for change in stated {
         if past.accepts(&item, &history, &change)? && naming.allows(&item, &change) {
             corrections.push(change);
         }
@@ -348,6 +366,7 @@ async fn look<S: Store>(
         back,
         variant,
         corrections,
+        finish,
         naming,
         scope,
         candidate,
@@ -385,6 +404,7 @@ async fn added<S: Store>(
         back,
         variant,
         mut corrections,
+        finish,
         naming,
         scope,
     } = found;
@@ -431,7 +451,7 @@ async fn added<S: Store>(
         }
         corrections.push(change);
     }
-    let mut name = None;
+    let (mut name, mut finished) = (None, None);
     let mut changes = Vec::new();
     for change in &corrections {
         if !past.accepts(&target, &baseline, change)? || !naming.allows(&target, change) {
@@ -441,6 +461,7 @@ async fn added<S: Store>(
             name = Some(change);
         } else {
             changes.push(change.command());
+            finished = finished.or(finish.as_ref().filter(|finish| finish.change == *change));
         }
     }
     let renamed = match name {
@@ -459,6 +480,9 @@ async fn added<S: Store>(
         corrected.extend(target.decide(command)?);
     }
     corrected.extend(renamed);
+    if let Some(finish) = finished {
+        corrected.extend(finish.unlinked(&target)?);
+    }
 
     if events.is_empty() && corrected.is_empty() {
         if assets["diagnosticCode"].is_null() {
@@ -567,7 +591,7 @@ fn back_of<'a>(plan: &'a Value, profiles: &[&'a Value]) -> Option<&'a str> {
 /// `plansCardVariant`
 fn names_variant(plan: &Value) -> bool {
     let mut fields = list(&plan["catalogMapping"], "fields").iter();
-    fields.any(|field| field["fieldPath"] == "catalogItem.cardVariant")
+    fields.any(|field| field["fieldPath"] == finish::PATH)
 }
 
 fn has(history: &[Entry], kind: &str) -> bool {
@@ -598,11 +622,17 @@ fn lacks_field(item: &Item, history: &[Entry], field: &str) -> bool {
     item.is_open() && !history.iter().any(|entry| sets(entry, field))
 }
 
-/// What the records say now that still are of the product they were approved for.
-fn describing(members: &[Member]) -> Vec<&source::Revision> {
-    let same = members
-        .iter()
-        .filter(|member| facts::same_product(member.approved.facts(), member.current.facts()));
+/// What the records say now that still are of the product they were approved for, or of the same
+/// card in the finish it is known to have now.
+fn describing<'a>(members: &'a [Member], refinished: &[&str]) -> Vec<&'a source::Revision> {
+    let same = members.iter().filter(
+        |Member {
+             approved, current, ..
+         }| {
+            refinished.contains(&current.id.as_str())
+                || facts::same_product(approved.facts(), current.facts())
+        },
+    );
     same.map(|member| &member.current).collect()
 }
 
@@ -688,6 +718,27 @@ impl Past<'_> {
         all
     }
 
+    /// `correctableFinishFieldId`: the field that holds a TCGdex card's finish, unless a reviewer
+    /// settled it.
+    fn finish(&self) -> Option<String> {
+        let mut members = list(self.snapshot, "membership").iter();
+        let is_told =
+            members.any(|of| text(of, "providerKey").is_some_and(|key| same(key, "tcgdex")));
+        let path = Value::from(finish::PATH);
+        // There are none in the plan of a linked Item.
+        let mut fields = self.fields().iter().filter(|_| is_told);
+        let field = fields.find(|field| field["fieldPath"] == path)?;
+        let field = text(field, "fieldId").filter(|_| !self.is_reviewed(&path));
+        field.map(str::to_owned)
+    }
+
+    /// `isCorrectedBy`: whether a correction of this candidate wrote the field last.
+    fn wrote_last(&self, history: &[Entry], field: &str) -> bool {
+        let last = history.iter().rev().find(|entry| sets(entry, field));
+        let own = last.and_then(|entry| entry.corrects.as_ref());
+        own.is_some_and(|own| own.candidate == self.unit.candidate)
+    }
+
     /// `scopeReferenceCorrection`
     fn scope(&self) -> Option<Change> {
         let mut fields = self.fields().iter();
@@ -752,7 +803,6 @@ impl Past<'_> {
         let baseline = baseline.and_then(|at| usize::try_from(at).ok());
         let Some(last) = last else { return Ok(false) };
         let is_planned = baseline.is_some_and(|from| (from..end).contains(&last));
-        let own = history[last].corrects.as_ref();
-        Ok(is_planned || own.is_some_and(|own| own.candidate == self.unit.candidate))
+        Ok(is_planned || self.wrote_last(history, &change.field))
     }
 }

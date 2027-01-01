@@ -5,6 +5,9 @@ use crate::changes::{Fields, Stop};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value};
 
+/// What is said of a body with a part that is no text, no number or nothing at all.
+pub const UNREADABLE: &str =
+    "Part of this checkout can't be read. Go back to your cart and start again.";
 const TOO_MANY: &str = "A checkout is limited to 250 products.";
 const MOST_LINES: usize = 250;
 pub const NO_PRODUCT: &str = "Product id is required.";
@@ -86,8 +89,15 @@ fn is_object(value: &&Value) -> bool {
 }
 
 impl Asked {
-    /// A confirm reads its address also where there is none.
+    /// `readCheckoutRequest`. A confirm reads its address also where there is none.
     pub fn read(body: &Value, needs_address: bool) -> Result<Self, Stop> {
+        Self::fields(body, needs_address).map_err(|stop| match stop {
+            Stop::Threw(_) => Stop::refused(UNREADABLE),
+            stop => stop,
+        })
+    }
+
+    fn fields(body: &Value, needs_address: bool) -> Result<Self, Stop> {
         // `parseCheckoutBody`
         if !body.is_object() {
             return Err(Stop::refused(NO_OBJECT));
@@ -196,7 +206,6 @@ fn line(given: &Value) -> Result<Line, Stop> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::changes::NO_TEXT;
     use serde_json::json;
 
     fn body() -> Value {
@@ -248,9 +257,9 @@ mod tests {
         let unknown = told("Shipping option is not supported.");
         assert_eq!(says("shippingOption", json!("")), unknown);
         let odd = json!({ "toString": 1 });
-        assert_eq!(says("checkoutSessionId", odd.clone()), told(NO_TEXT));
+        assert_eq!(says("checkoutSessionId", odd.clone()), told(UNREADABLE));
         for field in ["listingId", "sellerPreferenceId", "quantity"] {
-            assert_eq!(says("lines", json!([{ field: odd }])), told(NO_TEXT));
+            assert_eq!(says("lines", json!([{ field: odd }])), told(UNREADABLE));
         }
         let units = |quantity: Value| {
             says(
@@ -264,10 +273,9 @@ mod tests {
         // It is said of a body that can be read.
         assert_eq!(
             says("lines", json!([{}, { "listingId": odd }])),
-            told(NO_TEXT)
+            told(UNREADABLE)
         );
-        let nothing = told("Cannot read properties of null (reading 'listingId')");
-        assert_eq!(says("lines", json!([null])), nothing);
+        assert_eq!(says("lines", json!([null])), told(UNREADABLE));
         for wrong in [
             json!(null),
             json!(7),
@@ -294,7 +302,7 @@ mod tests {
         // One line too many is said before a wrong quantity, and after what cannot be read.
         assert_eq!(asked(251, json!({ "quantity": 0 })), refused(TOO_MANY));
         let odd = json!({ "listingId": { "toString": 1 } });
-        assert_eq!(asked(251, odd), refused(NO_TEXT));
+        assert_eq!(asked(251, odd), refused(UNREADABLE));
     }
 
     #[test]

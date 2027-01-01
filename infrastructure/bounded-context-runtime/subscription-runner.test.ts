@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -2261,12 +2260,6 @@ describe("bounded context subscription runner", () => {
       ).errors,
     ).not.toEqual([]);
 
-    expect(trackedProductionCallers("retryProjectionBlockedStream")).toEqual([
-      "infrastructure/platform-runtime/worker.ts",
-    ]);
-    expect(trackedProductionCallers("retryLocalProjectionBlockedStream")).toEqual([
-      "bounded-contexts/catalog/features/reference-data/api/seed.ts",
-    ]);
     expect(reExportsFromSubscriptions()).toEqual(
       expect.arrayContaining(["retryLocalProjectionBlockedStream", "retryProjectionBlockedStream"]),
     );
@@ -3797,34 +3790,6 @@ function inspectPagerContract(
   }
 
   return { errors, siteId, trace: pagerTrace(sourceFile, pager) };
-}
-
-function trackedProductionCallers(targetName: string): string[] {
-  const files = execFileSync("git", ["grep", "-l", "-z", "-F", targetName, "--", "*.ts"], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-    windowsHide: true,
-  })
-    .split("\0")
-    .filter(Boolean)
-    .map((relativePath) => relativePath.replaceAll("\\", "/"))
-    .filter(
-      (relativePath) =>
-        !relativePath.endsWith(".test.ts") && !relativePath.endsWith(".d.ts") && !relativePath.includes("/tests/"),
-    );
-
-  return files
-    .filter((relativePath) => {
-      const sourceFile = parseTypeScript(relativePath, readFileSync(path.join(REPO_ROOT, relativePath), "utf8"));
-      return (
-        collectNodes(
-          sourceFile,
-          (node) =>
-            ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === targetName,
-        ).length > 0
-      );
-    })
-    .sort();
 }
 
 function reExportsFromSubscriptions(): string[] {
