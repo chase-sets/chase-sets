@@ -433,6 +433,31 @@ export async function kept(bench: Bench) {
   await bench.sync();
   await keep(bench, "fewer once more was let go", reserve(bench, fewer), { as: heldAs(wish, 2) });
 
+  // Several lines in one request. The native host hands it on, and either goes on with what the other kept.
+  const several = [wants(n, 1), wants(n, 1, { lineKey: beside, inventoryItemId: item(stock.wantedBefore) })] as const;
+  const shared = { checkoutSessionId: await opened(bench, several) };
+  const [ours, handedOn] = [next(), next()];
+  const first = { ...shared, ...several[0] };
+  await keep(bench, "the first of several", reserve(bench, first, { attempt: ours }), { as: heldAs(first) });
+  const batch = bench.at(`${reservations}/batch`, "stranger", {
+    method: "POST",
+    body: {
+      ...shared,
+      lines: several.map((line, index) => ({ ...line, mutationAttemptId: index ? handedOn : ours })),
+    },
+  });
+  const second = { ...shared, ...several[1] };
+  const all = await compare.same("several at a time", 200, batch, { relayed: true });
+  for (const line of [first, second]) says(bench, "several at a time", all, heldAs(line));
+  const before = await count(bench);
+  for (const door of ["back", "front"] as const)
+    await compare.same(`several again at the ${door}`, 200, batch, { door, relayed: true });
+  must(bench, "several again, what is stored", await count(bench), before);
+  await keep(bench, "the second of several", reserve(bench, second, { attempt: handedOn }), { as: heldAs(second) });
+  await bench.sync();
+  const released = `"status":"released"`;
+  await told(bench, "the second of several, let go", 200, letGo(bench, heldAs(second), of(second)), released);
+
   // Which of its holds for the line it is may be said.
   const nth = await wished(bench, wants(n, 1));
   await keep(bench, "the third hold", reserve(bench, { ...nth, reservationAttempt: "3.9" }), { as: heldAs(nth, 3) });

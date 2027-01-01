@@ -2159,6 +2159,9 @@ fn every_read_is_here() {
     assert_eq!(paths, offered(&["get"]));
 }
 
+/// What the host relays.
+const LEFT: [&str; 1] = ["POST /api/inventory/checkout-reservations/batch"];
+
 /// The same of what changes something, which needs the permission the TypeScript asks for whatever
 /// is no read.
 #[test]
@@ -2175,7 +2178,7 @@ fn every_change_is_here() {
         assert_eq!(rule.access, needed);
         format!("{} {}", rule.method, rule.path)
     });
-    let mut named: Vec<String> = named.collect();
+    let mut named: Vec<String> = named.chain(LEFT.map(str::to_owned)).collect();
     named.sort_unstable();
     assert_eq!(named, offered(&["post", "put", "patch", "delete"]));
 }
