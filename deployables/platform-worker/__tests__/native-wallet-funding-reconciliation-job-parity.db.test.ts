@@ -1225,12 +1225,14 @@ it.skipIf(!config)(
         await parity();
         console.info("g: two workers");
 
-        // Money of another currency or amount is not counted. Whose the payment says it is does not matter, nor
-        // does the amount of one nobody paid.
+        // Money of another currency or amount is not counted, and neither is a cancellation that names other money.
+        // Whose the payment says it is does not matter, nor does a cancelled one without an amount.
         await funds("other", 1, sent);
         await funds("euros", 1, sent);
         await funds("short", 1, sent);
         await funds("late_short", 25, sent);
+        await funds("late_blank", 25, sent);
+        await funds("ended_euros", 1, sent);
         await funds("anonymous", 1, ["claimed"]);
         stripe.says({
           "GET pi_other": [stands("other", "succeeded", { metadata: { payment_id: "wfp_paid" } })],
@@ -1238,6 +1240,9 @@ it.skipIf(!config)(
           "GET pi_short": [stands("short", "succeeded", { amount_received: 2602 })],
           "GET pi_late_short": [stands("late_short", "requires_action", { amount: 2602 })],
           "POST pi_late_short/cancel": [stands("late_short", "canceled", { amount: 2602 })],
+          "GET pi_late_blank": [stands("late_blank", "requires_action")],
+          "POST pi_late_blank/cancel": [stands("late_blank", "canceled", { amount: null })],
+          "GET pi_ended_euros": [stands("ended_euros", "canceled", { currency: "eur" })],
           "FIND wfp_anonymous": [found(intent("anonymous", "succeeded", { metadata: {} }))],
         });
         await again("i-mismatched");
@@ -1245,6 +1250,8 @@ it.skipIf(!config)(
           "GET pi_other": [stands("other", "succeeded")],
           "GET pi_euros": [stands("euros", "succeeded")],
           "GET pi_short": [stands("short", "succeeded")],
+          "GET pi_late_short": [stands("late_short", "canceled")],
+          "GET pi_ended_euros": [stands("ended_euros", "canceled")],
           "FIND wfp_anonymous": [found(intent("anonymous", "succeeded"))],
         });
         await again("i-matched");
@@ -1519,8 +1526,8 @@ const RECEIPTS: string[] = [
   "g-lost-meanwhile=lease lost | REFUND wfr_taken, LIST pi_taken | taken+refund:submitting taken+refund:success-awaiting-commit taken+refunded",
   "g-second-takes-over=ran 1 0 0 taken=refund-provider-outcome-unknown operatorAttentionAmount:3.00 refusedCreationsAmount:4.00",
   "g-next=ran 1 1 1 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 |  | taken+refund:committed wallet+prepaid-refund-committed.v1:taken",
-  "i-mismatched=ran 5 3 3 euros=funding-provider-amount-mismatch short=funding-provider-amount-mismatch operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 5 2 euros:funding-provider-amount-mismatch short:funding-provider-amount-mismatch | GET pi_other, GET ch_other, GET pi_euros, GET ch_euros, GET pi_short, GET ch_short, GET pi_late_short, POST pi_late_short/cancel, FIND wfp_anonymous, GET ch_anonymous | other+captured late_short+failed anonymous+created anonymous+captured",
-  "i-matched=ran 2 2 2 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 2 0 | GET pi_euros, GET ch_euros, GET pi_short, GET ch_short | euros+captured short+captured",
+  "i-mismatched=ran 7 3 3 euros=funding-provider-amount-mismatch short=funding-provider-amount-mismatch late_short=funding-provider-amount-mismatch ended_euros=funding-provider-amount-mismatch operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 7 4 euros:funding-provider-amount-mismatch short:funding-provider-amount-mismatch late_short:funding-provider-amount-mismatch ended_euros:funding-provider-amount-mismatch | GET pi_other, GET ch_other, GET pi_euros, GET ch_euros, GET pi_short, GET ch_short, GET pi_late_short, POST pi_late_short/cancel, GET pi_late_blank, POST pi_late_blank/cancel, GET pi_ended_euros, FIND wfp_anonymous, GET ch_anonymous | other+captured late_blank+failed anonymous+created anonymous+captured",
+  "i-matched=ran 4 4 4 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 4 0 | GET pi_euros, GET ch_euros, GET pi_short, GET ch_short, GET pi_late_short, GET pi_ended_euros | euros+captured short+captured late_short+cancelled ended_euros+cancelled",
   "j-strange=ran 2 1 0 strange=record-refused operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 2 1 strange:funding-reconciliation-required | GET pi_after | ",
   "j-no-reservations=database refused | failed | 0",
   "j-locked=ran 2 1 0 locked=record-unavailable operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | GET pi_unlocked | ",

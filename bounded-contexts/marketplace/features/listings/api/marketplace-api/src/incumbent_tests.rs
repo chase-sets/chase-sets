@@ -816,7 +816,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPTS,
             "export function createListingMutationLookup(",
             "\n}\n",
-            0x9ece_de38_0343_f1e9,
+            0x774a_f5aa_1867_4fc9,
         ),
         (
             CONTRACTS,
@@ -1742,13 +1742,13 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPT_ROUTES,
             "app.get(\"/mutation-attempts/:attemptId\", async (c) => {",
             "\n  });\n",
-            0x6a2b_d61b_67d3_68e6,
+            0x9048_7c1b_98d6_84b3,
         ),
         (
             LOOKUP,
             "export function createMarketplaceMutationLookup(",
             "",
-            0xa6da_a403_1142_2865,
+            0xa14b_2b8b_5ad3_4d68,
         ),
         (
             ATTEMPT_CONTRACTS,
