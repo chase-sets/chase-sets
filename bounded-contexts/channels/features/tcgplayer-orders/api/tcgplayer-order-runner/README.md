@@ -5,7 +5,7 @@ the worker job that takes the orders a seller's connector read from TCGplayer ou
 of the seller's stock. It runs on the shared runner's `run_steps_fenced` under the
 job's own lease and schedule row, so it and the TypeScript worker never run the
 job at the same time. The native host runs it when `WORKER_NATIVE_JOBS` names it;
-no deployed worker does yet. It reads what the connector already stored and
+no deployed worker does now. It reads what the connector already stored and
 contacts no provider.
 
 ## A pass
