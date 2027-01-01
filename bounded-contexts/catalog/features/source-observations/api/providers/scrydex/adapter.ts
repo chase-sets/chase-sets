@@ -1873,7 +1873,12 @@ export async function acquireScrydexPageOneCount(
   if (expected.requestFingerprint !== query.requestFingerprint) throw new Error("Count query changed.");
   const request = scrydexCountRequest(query);
   const url = scrydexUrl(request.path, request.query, options, query.productDomain);
-  const body = await fetchScrydexJson(url, options, { signal: AbortSignal.timeout(30_000) }, "card-force");
+  const body = await fetchScrydexJson(
+    url,
+    options,
+    { redirect: "manual", signal: AbortSignal.timeout(30_000) },
+    "card-force",
+  );
   const value = validateScrydexCountPage(body, 1);
   return { ...value, returnedPage: 1 as const, observedAt: (options.now ?? (() => new Date()))().toISOString() };
 }
@@ -1897,7 +1902,7 @@ async function getScrydexUsageReadiness(
   }
 
   try {
-    const body = await fetchScrydexJson(scrydexAccountUrl("usage", options), options);
+    const body = await fetchScrydexJson(scrydexAccountUrl("usage", options), options, { redirect: "manual" });
     const usage = sanitizeScrydexUsage(body, (options.now ?? (() => new Date()))());
     const creditState = scrydexCreditState(usage);
     return {
