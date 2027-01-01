@@ -161,9 +161,9 @@ fn membership(member: &Member) -> Result<Option<NewEvent>, Ended> {
 
 /// The texts of a refusal are the rules above and hold nothing of a setting.
 fn why(ended: Ended) -> Failed {
-    match ended {
-        Ended::Failed(failed) => failed,
-        Ended::Told(answer) => {
+    match ended.answer() {
+        Err(failed) => failed,
+        Ok(answer) => {
             let said = answer.body["error"]["message"].as_str();
             Failed(format!(
                 "Identity refused it: {}",
