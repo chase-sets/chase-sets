@@ -1,7 +1,7 @@
 //! The routes themselves: who may call each, and the handler behind it.
 
 use crate::{
-    CATALOG, NAME, ledger, overview, queue,
+    CATALOG, NAME, batches, confirm, ledger, overview, queue,
     scrydex::Scrydex,
     units,
     usage::Account,
@@ -11,15 +11,20 @@ use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Refusals,
     Relayed, Rule, Setting, Waits,
 };
-use chase_sets_catalog_api::{PROJECTIONS, SEND_WINDOW, dates, requests::ATTENTION_QUEUE};
+use chase_sets_catalog_api::{
+    PROJECTIONS, SEND_WINDOW, dates,
+    requests::{ATTENTION_QUEUE, Stop, any},
+};
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{Controls, EVIDENCE_SETTINGS};
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_projection_runner::{js, time};
 use http::Method;
 use serde_json::Value;
 use std::sync::Arc;
 
 const READINESS: &str = "/api/catalog/source-observations/integration-control-plane/readiness";
+const PREVIEW: &str = "/api/catalog/scope-sync-batches/preview";
+const CONFIRM: &str = "/api/catalog/scope-sync-batches/confirm";
 const OVERVIEW: &str = "/api/catalog/source-observations/integration-control-plane/overview";
 
 const KEY: &str = "SCRYDEX_API_KEY";
@@ -47,10 +52,14 @@ const SETTINGS: [Setting; EVIDENCE_SETTINGS.len() + OWN.len()] = {
 };
 
 const fn of_an_operator(path: &'static str, waits: Waits) -> Rule {
+    rule(Method::GET, path, "catalog.view", waits)
+}
+
+const fn rule(method: Method, path: &'static str, permission: &'static str, waits: Waits) -> Rule {
     Rule {
-        method: Method::GET,
+        method,
         path,
-        access: Access::Permission("catalog.view"),
+        access: Access::Permission(permission),
         refusals: Refusals {
             signed_out: Some("Authentication required."),
             forbidden: Some("Forbidden."),
@@ -77,6 +86,8 @@ pub static CONTEXT: Context = Context {
             of_an_operator(ATTENTION_QUEUE, Waits::All),
             of_an_operator(SURFACE, Waits::All),
             of_an_operator(SOURCE_OPTIONS, Waits::All),
+            rule(Method::POST, PREVIEW, "catalog.manage", Waits::None),
+            rule(Method::POST, CONFIRM, "catalog.manage", Waits::None),
         ],
         relayed: &[
             // The Catalog's other context answers it.
@@ -153,6 +164,13 @@ impl Answers for Routes {
     ) -> Answering {
         Box::pin(async move {
             let Some(asking) = &self.0 else {
+                if rule.method == Method::POST {
+                    // Nothing is changed here, and what was sent goes along.
+                    changes_only_databases();
+                    if let Err(answer) = call.body.read().await {
+                        return Ok(answer);
+                    }
+                }
                 return Ok(Answer::relayed());
             };
             match (rule.path, &call.caller) {
@@ -165,6 +183,22 @@ impl Answers for Routes {
                 }
                 (SOURCE_OPTIONS, Some(caller)) => {
                     workbench::source_options(asking, caller, &call.query).await
+                }
+                (PREVIEW | CONFIRM, Some(caller)) => {
+                    let trace = call.trace.as_ref();
+                    let answer = match any(call.body).await {
+                        Ok(sent) if rule.path == PREVIEW => {
+                            batches::preview(asking, &sent.unwrap_or_default()).await
+                        }
+                        Ok(sent) => {
+                            confirm::confirm(asking, caller, trace, &sent.unwrap_or_default()).await
+                        }
+                        Err(stop) => Err(stop),
+                    };
+                    match answer {
+                        Ok(answer) | Err(Stop::Told(answer)) => Ok(answer),
+                        Err(Stop::Failed(failed)) => Err(failed),
+                    }
                 }
                 _ => Err(Failed("no handler for this route".into())),
             }

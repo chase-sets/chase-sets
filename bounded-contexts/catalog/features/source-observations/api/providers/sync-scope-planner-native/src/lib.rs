@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 pub mod game;
+pub mod gates;
 pub mod import;
 pub mod mapping;
 pub mod profile;
@@ -14,10 +15,12 @@ pub mod scrydex;
 mod tests;
 mod unit;
 
+use gates::Gates;
 use mapping::Mapping;
 use profile::{Profile, Role};
 use scope::{ReferenceKind, Scope};
 use scrydex::Counts;
+pub use unit::Blocker;
 use unit::Unit;
 
 /// The profile versions a plan is made from: those that import, and of a unit without an active
@@ -66,6 +69,17 @@ fn takes_part(profile: &Profile, scope: &Scope, mappings: &[&Mapping]) -> bool {
 /// kept with the run. `counts` are of the sets at Scrydex, which `scrydex::counts` of a plan without
 /// them names. An error is what the scope itself does not say, for the operator.
 pub fn plan(
+    scope: &Value,
+    mappings: &[Mapping],
+    profiles: &[Profile],
+    counts: &Counts,
+) -> Result<Value, &'static str> {
+    plan_behind(None, scope, mappings, profiles, counts)
+}
+
+/// The same, where `gates` may keep a unit out too: `includeOperationalGates`.
+pub fn plan_behind(
+    gates: Option<&dyn Gates>,
     scope: &Value,
     mappings: &[Mapping],
     profiles: &[Profile],
@@ -145,6 +159,7 @@ pub fn plan(
             is_named: is_named(&profile.unit),
             profiles,
             counts,
+            gates,
         };
         units.push(unit::plan(&wanted));
     }

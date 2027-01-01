@@ -9,6 +9,7 @@ import { PaymentDeclineLimitUnavailableError, PaymentsRateLimitExceededError } f
 import { MarketplaceCheckoutFeePolicyUnavailableError } from "./marketplace-checkout-fee-policy";
 import { PaymentsDomainError } from "../../../support/runtime-support/common";
 import { ProviderWebhookError } from "@chase-sets/http/provider-errors";
+import { DeferredPaymentNotSent } from "@chase-sets/payment-processing";
 import { DEPLOYMENT_ENVIRONMENTS } from "@chase-sets/platform-runtime/config-schema";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { PAYMENT_PROVIDER_DEPLOYMENT_ENVIRONMENTS, parsePaymentProviderModeResponse } from "./contracts";
@@ -694,7 +695,10 @@ describe("payments routes", () => {
       );
 
     // Control: with a confirmation token, a failure that is not a Payments domain error reads as in progress.
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const unclassified = await startPayment();
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
     expect(unclassified.status).toBe(409);
     await expect(unclassified.json()).resolves.toMatchObject({ error: { code: "payment_start_ambiguous" } });
 
@@ -1567,6 +1571,61 @@ describe("payments routes", () => {
       });
 
       const failed = await app.fetch(new Request(`http://payments.test${path}`));
+      expect(failed.status).toBe(500);
+      expect(await failed.text()).not.toContain("ECONNREFUSED");
+      expect(logged).toHaveBeenCalledOnce();
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it.each([
+    ["createAccountPayment", "/account/payments"],
+    ["recoverCheckoutPayment", "/account/checkout/recover"],
+    ["reconcileSavedCheckoutSetupSession", "/account/payment-methods/setup-sessions/cs_1/reconcile"],
+  ] as const)("explains a refused %s but not a failed one", async (command, path) => {
+    const answer = vi
+      .fn()
+      .mockRejectedValueOnce(new PaymentsDomainError("Order ord_1 was not found."))
+      .mockRejectedValueOnce(new DeferredPaymentNotSent("Check your payment details and try a new Pay submission."))
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Only USD settlement is supported."), { name: "SettlementDomainError" }),
+      )
+      .mockRejectedValueOnce(Object.assign(new Error("connect ECONNREFUSED 10.0.0.4:5432"), { code: "ECONNREFUSED" }));
+    const app = buildAccountApp({
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_1",
+        accountId: `acc_refused_${command}`,
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["orders.view", "orders.manage"],
+      },
+      services: { ...createServices(), [command]: answer },
+    });
+    app.onError(errorHandler);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const send = () =>
+      app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.216" },
+        body: JSON.stringify({ orderIds: ["ord_1"] }),
+      });
+
+    try {
+      for (const message of [
+        "Order ord_1 was not found.",
+        "Check your payment details and try a new Pay submission.",
+        "Only USD settlement is supported.",
+      ]) {
+        const refused = await send();
+        expect(refused.status).toBe(400);
+        await expect(refused.json()).resolves.toEqual({ error: { code: "validation_failed", message } });
+      }
+      expect(logged).not.toHaveBeenCalled();
+
+      const failed = await send();
       expect(failed.status).toBe(500);
       expect(await failed.text()).not.toContain("ECONNREFUSED");
       expect(logged).toHaveBeenCalledOnce();

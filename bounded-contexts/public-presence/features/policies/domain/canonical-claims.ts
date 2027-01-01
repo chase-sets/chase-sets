@@ -1,4 +1,8 @@
-export type CanonicalClaimStatus = "settled" | "unresolved";
+/**
+ * `settled`: the code proves it. `owner-decided`: a contract term the owner chose before general availability; no code
+ * proves it and no lawyer has reviewed it, so it keeps an open question for counsel. `unresolved`: nobody has decided.
+ */
+export type CanonicalClaimStatus = "settled" | "owner-decided" | "unresolved";
 
 /**
  * The closed set of shared sensitive money/custody/processor and
@@ -28,7 +32,7 @@ export type CanonicalClaimDefinition = Readonly<{
    * The one provenance identity for this shared claim. Every artifact section
    * that references the claim must cite this exact ordered set, so a sibling
    * document cannot silently substitute adjacent but weaker evidence for the
-   * same material claim. Unresolved claims always own an empty set.
+   * same material claim. A claim that is not settled always owns an empty set.
    */
   productTruthRefs: readonly string[];
   /**
@@ -49,14 +53,40 @@ export type CanonicalClaimDefinition = Readonly<{
    */
   unresolvedPublicDisclosure?: string;
   /**
-   * Narrow, per-claim defense in depth: case-insensitive substrings that
-   * would assert this claim as settled fact. Forbidden anywhere in any
-   * section's public draft text corpus-wide while the claim remains
-   * unresolved, independent of whether that section declares the claim in
-   * its own `canonicalClaims` manifest.
+   * Narrow, per-claim defense in depth: case-insensitive substrings no
+   * document may say. For an unresolved claim they would assert it as settled
+   * fact; for an owner-decided claim they contradict or overstate what the
+   * owner decided. Checked corpus-wide, independent of whether the section
+   * declares the claim in its own `canonicalClaims` manifest.
    */
   forbiddenAssertionPhrases?: readonly string[];
+  /** Required when status is "owner-decided". */
+  ownerDecision?: Readonly<{
+    /** The recorded ruling. A document may state the claim only when this same ruling approved the document. */
+    reference: string;
+    /**
+     * What the approved texts say, in whole lower-case sentences, one entry for each place that says it. A section that
+     * declares the claim must contain every sentence of at least one entry, so the decision cannot be reworded in one
+     * document only.
+     */
+    approvedStatements: readonly (readonly string[])[];
+    /** What states or touches the claim, matched against lower-case text. Only a section that declares it may do so. */
+    governedTerms: readonly RegExp[];
+    /**
+     * Words that are ordinary elsewhere but touch the claim in a section that declares it. There, a sentence with one of
+     * these or with a governed term must be an approved statement, so a contradiction needs no phrase of its own.
+     */
+    sectionTerms: readonly RegExp[];
+  }>;
 }>;
+
+const ownerRuling = "todd-ruling-4388-6115402920";
+
+// One sentence in each document states two of the owner's decisions.
+const walletNotInsuredOrInterestBearing =
+  "we do not provide fdic or any other government insurance for your balance, and we pay no interest on it.";
+const walletInShort =
+  "in particular, it is a record of what we owe each other and not a bank account, we do not insure it, and it earns no interest.";
 
 export const canonicalClaimRegistry: Readonly<Record<CanonicalClaimId, CanonicalClaimDefinition>> = {
   "payment-charge-timing-and-capture": {
@@ -106,138 +136,143 @@ export const canonicalClaimRegistry: Readonly<Record<CanonicalClaimId, Canonical
     requiredEvidenceKeywords: ["Payout Release Hold"],
   },
   "wallet-no-interest": {
-    status: "unresolved",
+    status: "owner-decided",
     description:
-      "Whether Chase Sets pays no interest on ordinary Wallet balances or Marketplace payment activity, " +
-      "including amounts pending payout, is not yet supported by any ratified " +
-      "product-truth source; it remains an explicit open question pending qualified counsel confirmation " +
-      "before publication, not a productTruthRef-backed fact. This ordinary-interest proposition is distinct " +
-      "from #7808's specifically ruled Prepaid Balance no-interest product term, which remains counsel-required.",
+      "Chase Sets pays no interest on the Chase Sets balance, earnings and added money alike. The owner decided this " +
+      "term; no product source or lawyer has confirmed it, so qualified counsel still has to before general " +
+      "availability.",
     productTruthRefs: [],
     requiredEvidenceKeywords: [],
-    unresolvedPublicDisclosure:
-      "Whether Chase Sets pays interest on Wallet balances is not yet resolved and is not addressed by this " +
-      "document pending qualified counsel review.",
     forbiddenAssertionPhrases: [
-      "do not earn interest",
-      "does not earn interest",
-      "will not earn interest",
-      "no interest is paid",
-      "does not pay you interest on funds connected to your marketplace payment activity",
-      "does not pay interest on funds connected to your marketplace payment activity",
-      "does not pay you interest on wallet",
-      "does not pay interest on wallet",
-      "does not pay you interest on ordinary",
-      "does not pay interest on ordinary",
-      "does not pay you interest on marketplace payment activity",
-      "does not pay interest on marketplace payment activity",
-      "does not pay you interest on amounts pending payout",
-      "does not pay interest on amounts pending payout",
-      "does not pay interest on your wallet",
-      "does not pay you interest on your wallet",
-      "does not pay interest on any wallet",
-      "does not pay you interest on any wallet",
-      "does not pay interest on the wallet",
-      "does not pay you interest on the wallet",
-      "does not pay interest on a wallet",
-      "does not pay you interest on a wallet",
-      "does not pay interest on funds in your wallet",
-      "does not pay you interest on funds in your wallet",
-      "does not pay interest on funds in any wallet",
-      "does not pay you interest on funds in any wallet",
-      "does not pay interest on funds in the wallet",
-      "does not pay you interest on funds in the wallet",
-      "does not pay interest on funds in a wallet",
-      "does not pay you interest on funds in a wallet",
-      "does not pay interest on your marketplace payment activity",
-      "does not pay you interest on your marketplace payment activity",
-      "does not pay interest on any marketplace payment activity",
-      "does not pay you interest on any marketplace payment activity",
-      "does not pay interest on the marketplace payment activity",
-      "does not pay you interest on the marketplace payment activity",
-      "does not pay interest on your ordinary",
-      "does not pay you interest on your ordinary",
-      "does not pay interest on any ordinary",
-      "does not pay you interest on any ordinary",
-      "does not pay interest on the ordinary",
-      "does not pay you interest on the ordinary",
-      "does not pay interest on an ordinary",
-      "does not pay you interest on an ordinary",
-      "does not pay interest on pending payout",
-      "does not pay you interest on pending payout",
-      "does not pay interest on your pending payout",
-      "does not pay you interest on your pending payout",
-      "does not pay interest on any pending payout",
-      "does not pay you interest on any pending payout",
-      "does not pay interest on the pending payout",
-      "does not pay you interest on the pending payout",
-      "does not pay interest on any amount pending payout",
-      "does not pay you interest on any amount pending payout",
-      "does not pay interest on any amounts pending payout",
-      "does not pay you interest on any amounts pending payout",
-      "does not pay interest on your amount pending payout",
-      "does not pay you interest on your amount pending payout",
-      "does not pay interest on your amounts pending payout",
-      "does not pay you interest on your amounts pending payout",
-      "does not pay interest on the amount pending payout",
-      "does not pay you interest on the amount pending payout",
-      "does not pay interest on the amounts pending payout",
-      "does not pay you interest on the amounts pending payout",
+      "pays interest",
+      "pays you interest",
+      "will pay interest",
+      "will pay you interest",
+      "earns interest",
+      "will earn interest",
+      "accrues interest",
+      "bears interest",
+      "interest-bearing",
     ],
+    ownerDecision: {
+      reference: ownerRuling,
+      approvedStatements: [[walletNotInsuredOrInterestBearing], [walletInShort]],
+      governedTerms: [/\binterest\b/],
+      sectionTerms: [],
+    },
   },
   "wallet-deposit-and-fdic-posture": {
-    status: "unresolved",
+    status: "owner-decided",
     description:
-      "Whether Wallet balances are a non-deposit, FDIC-uninsured product is not yet supported by any ratified " +
-      "product-truth source; it remains an explicit open question pending qualified counsel confirmation " +
-      "before publication, not a productTruthRef-backed fact.",
+      "The Chase Sets balance is a record of what Chase Sets and the account owe each other. It is not a bank account " +
+      "or deposit, and Chase Sets provides no FDIC or other government insurance for it. The owner decided this term; " +
+      "qualified counsel still has to confirm the classification before general availability.",
     productTruthRefs: [],
     requiredEvidenceKeywords: [],
-    unresolvedPublicDisclosure:
-      "Whether Wallet balances are treated as a bank deposit or are covered by FDIC or other deposit " +
-      "insurance is not yet resolved and is not addressed by this document pending qualified counsel review.",
-    forbiddenAssertionPhrases: ["insured by the fdic", "fdic insur", "not a deposit", "non-deposit", "deposit insurer"],
+    forbiddenAssertionPhrases: [
+      "is insured by the fdic",
+      "are insured by the fdic",
+      "fdic-insured",
+      "fdic insured",
+      "covered by fdic",
+      "covered by the fdic",
+      "is a bank account",
+      "is a bank deposit",
+      "is a deposit",
+    ],
+    ownerDecision: {
+      reference: ownerRuling,
+      approvedStatements: [
+        [
+          "the wallet is not a bank account or deposit, and chase sets is not a bank.",
+          walletNotInsuredOrInterestBearing,
+        ],
+        [walletInShort],
+      ],
+      governedTerms: [
+        /fdic/,
+        /not a deposit/,
+        /non-deposit/,
+        /deposit insur/,
+        /not a bank account/,
+        /\binsur[^.\n]*\b(?:balance|wallet)/,
+        /\b(?:balance|wallet)[^.\n]*\binsur/,
+      ],
+      sectionTerms: [/insur/, /\bdeposit/, /\ba bank\b/],
+    },
   },
   "authorized-agent-principal-responsibility-and-liability-boundary": {
-    status: "unresolved",
+    status: "owner-decided",
     description:
-      "Whether, and how far, an account holder is responsible or liable for actions an authorized software agent " +
-      "takes on the Account is not yet supported by any ratified product-truth source; it remains an explicit " +
-      "open question pending qualified counsel confirmation before publication, not a productTruthRef-backed fact.",
+      "What an authorized software agent does within the access it was given counts as done by the account holder, " +
+      "until the access is removed. The holder is not responsible for anything outside that access or caused by a " +
+      "failure of Chase Sets. The owner decided this boundary; qualified counsel still has to confirm it before " +
+      "general availability.",
     productTruthRefs: [],
     requiredEvidenceKeywords: [],
-    unresolvedPublicDisclosure:
-      "The extent to which an account holder is responsible or liable for actions taken by an authorized agent " +
-      "remains unresolved pending qualified counsel review.",
     forbiddenAssertionPhrases: [
       "you are fully responsible for",
       "you are solely responsible for",
       "is liable for all",
       "assumes all liability",
       "accepts full liability",
+      "responsible for actions your authorized agent",
+      "for all activity conducted through your account",
     ],
+    ownerDecision: {
+      reference: ownerRuling,
+      approvedStatements: [
+        [
+          "what an agent does within the access you gave it counts as done by you, including making an offer or publishing a listing.",
+          "this stops when you remove its access.",
+          "you are not responsible for something an agent does outside the access you gave it, or for something that happens because our system failed.",
+        ],
+        [
+          "what an agent does within the access you gave it, until you remove that access, counts as done by you.",
+          "it does not include what an agent does outside that access or because our system failed, and it does not take away your rights about unauthorized payments.",
+        ],
+        [
+          "you are responsible for what you do in the account, for what the people you add to it do within the access you gave them, and for software agents as described in section 11.",
+          "you are not responsible for unauthorized use that happens because of our failure or after you have told us about it.",
+        ],
+      ],
+      governedTerms: [/counts as done by you/, /responsible for your agent/, /responsible for an agent/],
+      sectionTerms: [/\bresponsib/, /\bliab/, /done by you/],
+    },
   },
   "agent-access-and-agent-caused-account-sanction-boundary": {
-    status: "unresolved",
+    status: "owner-decided",
     description:
-      "Whether, on what grounds, and with what process and consequences Chase Sets may suspend or revoke an " +
-      "authorized software agent's access, and may separately suspend, restrict, close or otherwise sanction the " +
-      "underlying Account because of that agent's conduct is not yet supported by any ratified product-truth " +
-      "source; it remains an explicit open question pending qualified counsel confirmation before publication, " +
-      "not a productTruthRef-backed fact.",
+      "Chase Sets may limit or stop an authorized software agent's access and tells the account holder when it does. " +
+      "It may act against the account because of an agent only for the reasons, and in the way, that the Terms give " +
+      "for every account. The owner decided this boundary; qualified counsel still has to confirm it before general " +
+      "availability.",
     productTruthRefs: [],
     requiredEvidenceKeywords: [],
-    unresolvedPublicDisclosure:
-      "The grounds, process, and consequences for suspending or revoking agent access, and for suspending, " +
-      "restricting, or closing an Account because of agent conduct, remain unresolved pending qualified counsel " +
-      "review.",
     forbiddenAssertionPhrases: [
       "may suspend or revoke at any time",
       "at chase sets' sole discretion",
       "without notice or liability",
       "immediately terminate agent access",
       "reserves the right to revoke",
+      "suspend an agent's access, or your account",
     ],
+    ownerDecision: {
+      reference: ownerRuling,
+      approvedStatements: [
+        [
+          "we may limit or stop an agent's access to protect you, other users or our service, and we will tell you if we do.",
+          "we may restrict your account because of an agent's conduct only for the reasons, and in the way, described in section 16.",
+        ],
+        [
+          "we may limit or stop an agent or a program if it breaks these terms, puts people or our service at risk, or if the law requires it.",
+          "we tell the account holder.",
+          "we take action against an account because of an agent only for the reasons and in the way that section 16 of the terms describes.",
+        ],
+      ],
+      governedTerms: [/limit or stop an agent/, /because of an agent/, /suspend an agent/, /revoke an agent/],
+      sectionTerms: [/\b(?:limit|stop|suspend|restrict|close|terminate|revoke)\b/],
+    },
   },
 } as const;
 
