@@ -60,10 +60,12 @@ It follows `ebay-connection/api/route.ts` and what that calls, which `src/incumb
    it is kept at once. None is begun after 20 seconds, and `finish` goes on with those left. A card whose certificate is
    in stock already, or that the seller's last matching check did not see for sale, is left out.
 7. **Photos.** They belong to cards added from the list, and to drafts here with the certificate and the grade of a
-   listing on it. Where a card's draft was withdrawn, they belong to the one other draft of the same slab, if there is
-   one, whatever its grade. What was asked for another draft is not told for it. The worker brings them. A seller names two photos of a draft as its front and its back, for 1 to 25
-   drafts at once. Each draft is recorded by itself, at the version it was judged at and up to five times anew when it
-   changed meanwhile, and the answer names those that were not. A page has 25 cards.
+   listing on it. A draft of another grade gets them too where a withdrawn listing of the same slab had that grade.
+   Where a card's draft was withdrawn, they belong to the one other draft of the same slab that no other card has, if
+   there is one, whatever its grade. What was asked for another draft is not told for it. The worker brings them. A
+   seller names two photos of a draft as its front and its back, for 1 to 25 drafts at once. Each draft is
+   recorded by itself, at the version it was judged at and up to five times anew when it changed meanwhile, and the
+   answer names those that were not. A page has 25 cards.
 8. **Matches.** The worker reads the seller's listings at eBay and says which is which here
    ([`listing-check-runner`](../listing-check-runner/README.md)). A seller asks for that, says what a listing is, has
    those that are matched managed from here, or has up to 50 moved to where they can be, which they confirm each time.

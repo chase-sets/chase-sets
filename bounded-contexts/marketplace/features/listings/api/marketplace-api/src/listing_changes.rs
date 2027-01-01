@@ -181,13 +181,11 @@ pub enum Stop {
 }
 
 impl Stop {
-    /// Another writer was first, the request that rests on the listing may have ended by now, or this change may
-    /// be stored.
+    /// Another writer was first, or the request that rests on the listing may have ended by now, so it can be
+    /// decided again. One whose COMMIT got no answer can't: it may be stored, also a moment later, and deciding
+    /// again could refuse what was done.
     pub const fn is_passing(&self) -> bool {
-        matches!(
-            self,
-            Self::Overtaken | Self::Awaited(_) | Self::Unanswered(_)
-        )
+        matches!(self, Self::Overtaken | Self::Awaited(_))
     }
 }
 
@@ -793,14 +791,15 @@ pub mod tests {
     }
 
     #[test]
-    fn only_a_commit_without_an_answer_is_decided_again_of_what_took_too_long() {
+    fn what_took_too_long_is_a_failure_and_not_decided_again() {
         use owner_writes::Step;
-        let commit = Stop::from(Failure::TimedOut(Step::Commit));
-        assert!(commit.is_passing());
-        assert!(changed(Err(commit)).is_err());
-        for step in [Step::Connection, Step::Query] {
-            assert!(!Stop::from(Failure::TimedOut(step)).is_passing());
+        for step in [Step::Connection, Step::Query, Step::Commit] {
+            let stop = Stop::from(Failure::TimedOut(step));
+            assert!(!stop.is_passing());
+            assert!(changed(Err(stop)).is_err());
         }
+        assert!(Stop::Overtaken.is_passing());
+        assert!(Stop::from(Failure::Conflict("waits")).is_passing());
     }
 
     fn rejected<T>() -> Result<T, Stop> {

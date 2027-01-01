@@ -1,6 +1,6 @@
 use crate::{
     CONTENT_TYPES,
-    draft::{Draft, Outcome},
+    draft::{Draft, IsCard, Outcome},
     limits::{LAUNCH, Limits, MEMBERS},
     photos::{self, ACTIVE, Made, SIZES, Size, VERSION},
     sha256,
@@ -367,6 +367,39 @@ fn a_photo_is_known_by_its_bytes_and_counts_while_it_is_shown() {
     let ids: Vec<_> = with.iter().map(|photo| &photo["photoId"]).collect();
     assert_eq!(ids, ["lpho_1", "lpho_2", "lpho_3"]);
     assert_eq!(with[2]["sortOrder"], 1);
+}
+
+#[test]
+fn a_photo_that_was_recorded_without_an_answer_is_added_whatever_came_after() {
+    let one = Limits { count: 1, ..LAUNCH };
+    let recorded = (
+        "photos-added",
+        json!({ "evidence": [photo("lpho_1", "a", 0)] }),
+    );
+    let is_other = |_: &Value| false;
+    for after in [
+        None,
+        Some(("published", json!({ "listingId": "lst_1" }))),
+        Some(("withdrawn", json!({ "listingId": "lst_1" }))),
+        Some(("photo-removed", json!({ "photoId": "lpho_1" }))),
+    ] {
+        let events = [created(json!([])), recorded.clone()];
+        let events: Vec<_> = events.into_iter().chain(after).collect();
+        let draft = draft(&events);
+        let added = Some(Outcome::Added("lpho_1".into()));
+        // Its card may have been given another number since.
+        for is_card in [None, Some(&is_other as IsCard<'_>)] {
+            let again = draft.judge_again("lpho_1", "a", &one, is_card);
+            assert_eq!(again, added, "{events:?}");
+        }
+        // One that was not recorded is judged as at first.
+        for hash in ["a", "b"] {
+            for is_card in [None, Some(&is_other as IsCard<'_>)] {
+                let again = draft.judge_again("lpho_2", hash, &one, is_card);
+                assert_eq!(again, draft.judge(hash, &one, is_card), "{events:?}");
+            }
+        }
+    }
 }
 
 #[test]

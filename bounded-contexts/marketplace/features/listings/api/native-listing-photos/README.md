@@ -23,7 +23,8 @@ It selects nothing and has no route or job of its own.
 
 Account, listing, bytes, content type and the context to record under are the caller's. A photo is
 recorded under the version of the draft that was judged, and judged again up to five times when the
-draft changed meanwhile. When it is not known whether a photo was recorded, its files stay.
+draft changed meanwhile. When it is not known whether a photo was recorded, its files stay. A photo that
+a try before recorded counts as added, also where the listing was put on sale or the photo taken out since.
 
 The sizes, keys, addresses and events are those of the TypeScript for the same photo, which the
 parity spec of the eBay listing photos job shows with every stored file compared by its hash. It

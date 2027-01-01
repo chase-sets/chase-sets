@@ -100,6 +100,21 @@ impl Draft {
         (self.room(limits) == 0).then_some(Outcome::Full)
     }
 
+    /// `judge` where the photo may have been recorded already, by this id, without an answer. Then it is
+    /// in the draft, whatever became of that since.
+    pub fn judge_again(
+        &self,
+        id: &str,
+        hash: &str,
+        limits: &Limits,
+        is_card: Option<IsCard<'_>>,
+    ) -> Option<Outcome> {
+        if self.photos.iter().any(|photo| photo["photoId"] == id) {
+            return Some(Outcome::Added(id.to_owned()));
+        }
+        self.judge(hash, limits, is_card)
+    }
+
     /// `mergeListingPhotos` with one more, in the last place.
     pub fn with(&self, mut photo: Value) -> Vec<Value> {
         photo["sortOrder"] = photos::active(&self.photos).count().into();

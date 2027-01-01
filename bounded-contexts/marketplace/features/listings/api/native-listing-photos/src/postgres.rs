@@ -156,15 +156,12 @@ pub async fn add(
     let recorded = loop {
         let recorded = steps
             .on_settling(MARKETPLACE, MARKETPLACE, async |handler| {
-                // Read again: the draft may have changed while the photo was made.
+                // Read again: the draft may have changed while the photo was made, and a try before may have
+                // recorded it and only lost the answer.
                 let Some(draft) = draft(handler, listing, account).await? else {
                     return Ok(Outcome::Closed);
                 };
-                // The try before recorded it, and only its answer was lost.
-                if draft.photos.iter().any(|photo| photo["photoId"] == id) {
-                    return Ok(Outcome::Added(id.clone()));
-                }
-                if let Some(settled) = draft.judge(&hash, &limits, is_card) {
+                if let Some(settled) = draft.judge_again(&id, &hash, &limits, is_card) {
                     return Ok(settled);
                 }
                 let added = Decided {
