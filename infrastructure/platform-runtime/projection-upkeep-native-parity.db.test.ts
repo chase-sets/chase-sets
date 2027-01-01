@@ -9,6 +9,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { expect, it } from "vitest";
+import { createPostgresPlatformControlPlane, platformControlPlaneSchemaSql } from "./control-plane";
 import { createSchemaRoles, parityFixture, schemaPool, withNativeProgram } from "./__tests__/native-program-parity";
 
 /** Each role has the schema of its name. */
@@ -45,6 +46,31 @@ async function left(db: PgTransactionalPool) {
   return { ledger: ledger.rows, generations: generations.rows };
 }
 
+/** The wake relay's lease and its cursors: one behind, one ahead and one where it is kept. */
+const relay = `INSERT INTO platform_control_leases
+    (lease_name, owner_id, fencing_token, expires_at, acquired_at, renewed_at, metadata)
+  SELECT name, 'worker-a', 4, now() + until, now(), now(), '{}'
+  FROM (VALUES ('held', interval '1 hour'), ('over', interval '-1 s')) AS of (name, until);
+  INSERT INTO platform_projection_wake_relay_cursors
+    (source_context_name, last_fanout_position, last_required_cursor, owner_id, fencing_token, metadata, updated_at)
+  SELECT source, position, source || ':' || position, 'worker-z', 3, '{"reason":"notification","streamCategory":"item"}',
+    now() - interval '1 day'
+  FROM (VALUES ('behind', 10), ('ahead', 50), ('there', 30)) AS at (source, position)`;
+const moves = [
+  ...["behind", "ahead", "there", "new"].map((source) => ({ source, lease: "held", owner: "worker-a", token: 4 })),
+  { source: "lost", lease: "held", owner: "worker-a", token: 3 },
+  { source: "lost", lease: "held", owner: "worker-b", token: 4 },
+  { source: "lost", lease: "over", owner: "worker-a", token: 4 },
+].map((move) => ({ ...move, position: 30 }));
+
+async function cursors(db: PgTransactionalPool) {
+  const { rows } = await db.query(
+    `SELECT to_jsonb(cursor) - 'updated_at' AS cursor, updated_at > now() - interval '1 hour' AS written
+     FROM platform_projection_wake_relay_cursors AS cursor ORDER BY source_context_name`,
+  );
+  return rows;
+}
+
 const config = parityFixture("PROJECTION_UPKEEP", "projection_upkeep_parity");
 it.skipIf(!config)(
   "looks after the projections' tables as the TypeScript worker does",
@@ -60,9 +86,13 @@ it.skipIf(!config)(
       for (const [i, db] of [incumbent, native].entries()) {
         await db.query(eventSubscriptionSchemaSql);
         await db.query(seed);
+        await db.query(platformControlPlaneSchemaSql);
+        await db.query(relay);
         await db.query(`GRANT SELECT, DELETE ON event_subscription_applications TO ${roles[i]};
         GRANT SELECT ON event_subscription_checkpoints TO ${roles[i]};
-        GRANT SELECT, UPDATE ON event_projection_group_generations TO ${roles[i]}`);
+        GRANT SELECT, UPDATE ON event_projection_group_generations TO ${roles[i]};
+        GRANT SELECT ON platform_control_leases TO ${roles[i]};
+        GRANT SELECT, INSERT, UPDATE ON platform_projection_wake_relay_cursors TO ${roles[i]}`);
       }
       const mountedContexts = [{ contextName: "catalog", pool: incumbent }] as never;
       await compactRuntimeSubscriptionLedgers({
@@ -76,13 +106,51 @@ it.skipIf(!config)(
         }),
       ).toBe(1);
 
+      const plane = createPostgresPlatformControlPlane(incumbent);
+      const moved = await Promise.all(
+        moves.map(({ source, lease, owner, token, position }) =>
+          plane.advanceProjectionWakeRelayCursor({
+            sourceContextName: source,
+            lastFanOutPosition: BigInt(position),
+            lastRequiredCursor: `${source}:${position}`,
+            lease: { leaseName: lease, ownerId: owner, fencingToken: String(token) },
+            metadata: { reason: "native-schedule" },
+          }),
+        ),
+      );
+
       await withNativeProgram(config, roles, passwords, async ({ tell, next }, urls) => {
         const at = { role: "upkeep_native", url: urls[1] };
         for (const question of [{ ...at, checkpoints: asked }, at]) {
           tell(JSON.stringify(question));
           expect(await next()).toEqual({ answer: true });
         }
+        for (const [i, move] of moves.entries()) {
+          tell(JSON.stringify({ ...at, ...move }));
+          expect(await next()).toEqual({ answer: moved[i] !== null });
+        }
+        // It hears of commits in any schema of the database, once for what came before it listened.
+        tell(JSON.stringify({ ...at, listen: true }));
+        expect(await next()).toEqual({ heard: true });
+        await pools.admin.query("SELECT pg_notify('another_channel', '')");
+        await pools.admin.query("SELECT pg_notify('platform_event_store_commits', '{}')");
+        expect(await next()).toEqual({ heard: true });
+        await pools.admin.query(
+          "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1 AND query LIKE 'LISTEN%'",
+          [at.role],
+        );
+        expect(await next()).toEqual({ ended: "connect" });
       });
+      expect(moved.map((cursor) => cursor && Number(cursor.lastFanOutPosition))).toEqual([
+        30,
+        50,
+        30,
+        30,
+        null,
+        null,
+        null,
+      ]);
+      expect(await cursors(native)).toEqual(await cursors(incumbent));
       const expected = await left(incumbent);
       expect(await left(native)).toEqual(expected);
       const rows = expected.ledger.filter(({ status }) => status === "applied");

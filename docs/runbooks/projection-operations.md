@@ -870,7 +870,7 @@ Crash recovery of the unlogged search tables (see "Rebuild" above) needs no hand
 
 `/usr/local/bin/chase-sets-discovery-projections --check`, run in the worker's image with the worker's environment, says what would stop that worker from running without Node. It starts nothing and writes nothing. It opens one session at a time, one for each database and one for each pool, and asks only who it is logged in as and where. It prints one line for each thing in the way, as `<part>: <reason>`, and fails; with nothing in the way it prints nothing and succeeds. It names only variables and parts that it knows, and never repeats what a variable holds.
 
-It covers the settings, the groups, the jobs and the databases. What starts all of it without Node is the next section. Its own wake-up by notifications and most of its metrics are not built yet, and the check does not say so.
+It covers the settings, the groups, the jobs and the databases. What starts all of it without Node is the next section. Most of its metrics are not built yet, and the check does not say so. Nor does it try the addresses at which the worker listens for commits (`WORKER_LISTENER_DATABASE_URL_*`), since the worker does without them.
 
 | Reason | What it means |
 | --- | --- |
@@ -894,6 +894,7 @@ Any other reason names what a listed group or job lacks, such as `stripe` or `bi
 2. It works off what operators ask for (rebuild, context rebuild, blocked-stream retry).
 3. It runs `projection-ledger-compaction` and `projection-generation-retention`, and exports `chase_sets_payments_refund_waiting_seconds` and the gauges of each projection group that the alerts below read, by the same names and labels.
 4. It serves `/health/live`, `/health/ready` and the two status routes on `PORT`, and writes the worker's heartbeat.
+5. Under the lease of the [wake relay](../architecture/projection-wake-relay.md) it listens for commits, and its schedule looks at the source at once. It stores no wakes, since the schedule finds every event by itself within about a second. Once a minute it moves the relay's cursors on, so that a TypeScript worker that takes over does not read everything since then again. `projection-wake-relay.listener.disconnected` in the log says that it does not hear of a source, and it tries again after 1 s, later after up to a minute. `WORKER_PROJECTION_WAKE_RELAY_ENABLED=false` turns all of this off.
 
 Its leases, runner rows and operations have the names that the TypeScript worker uses, and its own name has the same form, so the two can run side by side, and either takes over from the other. A lease that a killed worker leaves behind is free once it has expired (`WORKER_LEASE_TTL_MS`, 30 s by default; 90 s for the admission of the native passes, 120 s for a claimed operation). Where a schedule ends although nobody asked it to, the process ends too, and the kubelet starts it again. The same happens where a schedule has told nothing for two minutes, which it otherwise does every 30 seconds (`native-schedule.silent` in the log).
 

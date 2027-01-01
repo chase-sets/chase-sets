@@ -59,7 +59,7 @@ The host does the work (`deployables/platform-worker/native/src/projections/oper
 
 `postgres/upkeep.rs` deletes the applied events that lie 10,000 positions behind a checkpoint, 10,000 in one transaction, and forgets the earlier generations of a group that nobody may read any more. It does so with the statements of `bounded-context-runtime/subscription-store.ts` and `projection-groups.ts`, one context after another, each on a connection of its own that ends with the round. A worker without Node asks for both when it starts and then every ten minutes, under the leases that the TypeScript worker uses for them.
 
-The opt-in `infrastructure/platform-runtime/projection-upkeep-native-parity.db.test.ts` lets the example `upkeep_parity` and the TypeScript functions keep two equal databases and compares what is left. It takes the four variables named under "Operations Beside TypeScript", with `PROJECTION_UPKEEP` and `projection-upkeep-parity` in their place.
+The opt-in `infrastructure/platform-runtime/projection-upkeep-native-parity.db.test.ts` lets the example `upkeep_parity` and the TypeScript functions keep two equal databases, with the cursors of the wake relay, and compares what is left. It also lets the example listen for commits. It takes the four variables named under "Operations Beside TypeScript", with `PROJECTION_UPKEEP` and `projection-upkeep-parity` in their place.
 
 ## Quiet Groups
 
