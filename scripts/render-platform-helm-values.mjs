@@ -900,6 +900,8 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
   ],
+  // Whether labels for channel orders cost money here.
+  fulfillment: ["CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED"],
   identity: [
     "CHASE_SETS_DEPLOYMENT_INSTANCE",
     "CHASE_SETS_IMPLEMENTATION_SHA",
