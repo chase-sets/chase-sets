@@ -105,7 +105,8 @@ export async function policies(bench: Bench) {
   const { compare } = bench;
   for (const door of doors) {
     const { connection, pairing, access } = await paired(bench, door);
-    const ask = asks(access, await takes(bench, connection, pairing, one()));
+    const reservation = await takes(bench, connection, pairing, one());
+    const ask = asks(access, reservation);
     const none = (name: string) => says(bench, name, 503, nowhere, ask, door);
     await unpaced(bench);
     await none("no pace");
@@ -142,9 +143,8 @@ export async function policies(bench: Bench) {
       compare.note("a pace", JSON.stringify(policy.value) === JSON.stringify(value) ? null : native.text);
     }
     await paces(bench, goodPace);
-    await compare.same(`a look at the pace, ${door}`, 200, sends(access, ask("native").path.split("?")[1]!, "HEAD"), {
-      door,
-    });
+    const look = sends(access, `reservationId=${reservation}&requestNonce=${nonce}`, "HEAD");
+    await compare.same(`a look at the pace, ${door}`, 200, look, { door });
   }
   await alike(bench, "after every pace");
 }

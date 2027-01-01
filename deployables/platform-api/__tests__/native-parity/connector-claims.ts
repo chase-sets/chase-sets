@@ -203,14 +203,12 @@ async function takesOther({ databases }: Bench, table: keyof typeof other, conne
 const turn = (reservationId: string, nonce: string, phase: "begin" | "complete", cooldownMs?: number) => ({
   providerWindow: { reservationId, nonce, phase, ...(cooldownMs !== undefined && { cooldownMs }) },
 });
+const resting = `SELECT extract(epoch FROM not_before - clock_timestamp()) * 1000 AS left
+  FROM channel_connector_dispatch_windows WHERE connection_id = $1 AND completed`;
 /** The turn that ended is followed by this much time, on each side. */
 async function rests(bench: Bench, name: string, connection: number, cooldown: number) {
   for (const side of sides) {
-    const { rows } = await bench.databases
-      .on(side, context)
-      .query<{
-        left: string;
-      }>("SELECT extract(epoch FROM not_before - clock_timestamp()) * 1000 AS left FROM channel_connector_dispatch_windows WHERE connection_id = $1 AND completed", [named(connection)]);
+    const { rows } = await bench.databases.on(side, context).query<{ left: string }>(resting, [named(connection)]);
     const left = Number(rows[0]?.left);
     bench.compare.note(
       name,
