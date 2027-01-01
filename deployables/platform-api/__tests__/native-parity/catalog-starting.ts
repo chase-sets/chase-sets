@@ -313,7 +313,6 @@ export async function singles(bench: Bench) {
     { ...set, setName: "Base", productLineId: "3" },
     { ...set, setId: 7, seriesId: null },
     { provider: "scryfall", setId: "lea" },
-    { provider: "scrydex", unitKey: "scrydex:one-piece:single-card:source-observation-import", setId: "OP01" },
   ]) {
     const name = JSON.stringify(own);
     const first = await queue(name, 202, { action: "import", scope: own });
@@ -344,6 +343,9 @@ export async function singles(bench: Bench) {
       action: "import",
       scope: { provider, setId: "Base" },
     });
+  const unitKey = "scrydex:one-piece:single-card:source-observation-import";
+  for (const provider of ["scrydex", " Scrydex "])
+    await queue(`what is paid for ${provider}`, 409, { action: "import", scope: { provider, unitKey, setId: "OP01" } });
   await compare.same(
     "one product",
     400,

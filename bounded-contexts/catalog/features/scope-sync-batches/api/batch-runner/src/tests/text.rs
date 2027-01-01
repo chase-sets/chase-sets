@@ -45,7 +45,7 @@ fn the_rules_are_the_incumbent_text() {
             WORKER,
             "  async function processClaim(",
             "\n  }\n",
-            0x5b1e_4070_1ccd_7656,
+            0x0965_d0dd_c3f4_6022,
         ),
         (
             WORKER,
@@ -69,7 +69,7 @@ fn the_rules_are_the_incumbent_text() {
             STORE,
             "  async function recordTerminal(",
             "\n  }\n",
-            0xed5e_d578_261a_d062,
+            0x9b91_4b2b_9ef3_d03d,
         ),
         (
             STORE,
@@ -117,7 +117,7 @@ fn the_rules_are_the_incumbent_text() {
             STORE,
             "  async function recordRunning(",
             "\n  }\n",
-            0xc90d_fbfb_5155_6f2a,
+            0xd094_1e61_f2b2_7d6c,
         ),
         (
             STORE,
@@ -177,19 +177,19 @@ fn the_rules_are_the_incumbent_text() {
             RUNS,
             "  async function enqueueCatalogSyncRun(",
             "\n  }\n",
-            0x16c9_3f17_2af1_1045,
+            0xaac1_1a43_1670_65fd,
         ),
         (
             RUNS,
             "  async function fanout(",
             "\n  }\n",
-            0xa2c9_4bb0_0e05_8d15,
+            0xdd82_648d_5854_123c,
         ),
         (
             JOBS,
             "  async function enqueueIntegrationJob(",
             "\n  }\n",
-            0xfd3f_5412_536d_a5b0,
+            0xe541_9490_bcab_6589,
         ),
         (
             REQUESTS,
@@ -386,9 +386,15 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             IMPORTS,
-            "export function readBatchImportRefusal(",
+            "export function storeBatchImport<T>(",
             "\n}\n",
-            0xfd39_e5a2_ac59_4931,
+            0x5cfe_5668_445c_8b8f,
+        ),
+        (
+            IMPORTS,
+            "async function readBatch(",
+            "\n}\n",
+            0x9d06_f13e_9056_5fa5,
         ),
         (
             RUNS,
@@ -414,7 +420,8 @@ fn the_rules_are_the_incumbent_text() {
 #[cfg(feature = "native-postgres")]
 #[test]
 fn the_words_are_the_incumbents() {
-    use crate::postgres::{CANCELLED, NOT_FOUND};
+    use crate::postgres::{ASKED_ALREADY, CANCELLED, NOT_FOUND};
+    assert!(IMPORTS.contains(&format!("throw new Error({ASKED_ALREADY:?})")));
     assert!(CONTRACTS.contains(&format!(
         "OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE = {CANCELLED:?};"
     )));

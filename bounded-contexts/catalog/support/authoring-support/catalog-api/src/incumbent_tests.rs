@@ -265,6 +265,9 @@ const EXTENSION_ANSWERS: &str = include_str!(
 );
 const BATCH_ROUTES: &str = include_str!("../../../../features/scope-sync-batches/api/route.ts");
 const BATCH_RUNTIME: &str = include_str!("../../../../features/scope-sync-batches/api/runtime.ts");
+const BATCH_TURNS: &str =
+    include_str!("../../../../features/scope-sync-batches/api/count-runtime.ts");
+const BATCH_RULES: &str = include_str!("../../../../features/scope-sync-batches/domain/batch.ts");
 const BATCH_CREDITS: &str =
     include_str!("../../../../features/scope-sync-batches/domain/import-credits.ts");
 const BATCHES: &str = include_str!("../../../../features/scope-sync-batches/read-model/store.ts");
@@ -1605,7 +1608,25 @@ fn the_typescript_is_the_one_this_follows() {
             BATCH_RUNTIME,
             "  async function cancel(input: {",
             "\n  return {\n",
-            0xec0d_17b9_9c43_2ce3,
+            0x61f1_83cc_fac7_a609,
+        ),
+        (
+            BATCHES,
+            "const activePaidImportsSql = ",
+            "export function createScopeSyncBatchStore(",
+            0x27b7_3bbd_c916_8e03,
+        ),
+        (
+            BATCH_TURNS,
+            "  async function refuseOverlap(",
+            "  const owner = ",
+            0x176d_c811_e808_88a9,
+        ),
+        (
+            BATCH_TURNS,
+            "    cancelBatch: (",
+            "    reserveBatch: (",
+            0x6b8a_abd0_97f0_67af,
         ),
         (
             BATCHES,
@@ -1617,7 +1638,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCHES,
             "  async function findCompletedByFingerprint(",
             "  async function listUnits(",
-            0x3778_cdd5_937e_9fa3,
+            0x6ea0_2114_b3df_18af,
         ),
         (
             BATCHES,
@@ -1635,7 +1656,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCHES,
             "  async function cancel(batchId: string",
             "  async function markBatchRunning(",
-            0xdd95_3141_f6b9_5506,
+            0x8836_8665_4f11_9546,
         ),
         (
             BATCHES,
@@ -2254,7 +2275,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_ROUTES,
             "function integrationJobLifecycleCommandErrorResponse(",
             "",
-            0xd998_669b_2c73_afb8,
+            0x3c6c_6272_6c9a_57ee,
         ),
         (
             BULK_JOB_ROUTES,
@@ -2278,7 +2299,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_JOBS,
             "  async function retryIntegrationJob(",
             "\n  // Every turn is a claim",
-            0x245a_ee8d_556c_7770,
+            0xd59a_3961_4143_c7d1,
         ),
         (
             IMPORT_JOBS,
@@ -3201,6 +3222,8 @@ fn a_caller_reads_the_same_words() {
         let line = format!("\"catalog.features.attentionQueue.api.route.{one}\": \"{told}\",");
         said(&words, &line);
     }
+    let told = batches::still_importing("${batchId}");
+    said(BATCH_RULES, &format!("`{told}`"));
     said(
         BATCH_WORDS,
         &format!(
@@ -3224,6 +3247,10 @@ fn a_caller_reads_the_same_words() {
         (
             "integration.job.lifecycle.unsupported",
             import_changes::UNSUPPORTED,
+        ),
+        (
+            "import.again.credit.limit.required",
+            import_changes::NO_LIMIT,
         ),
         ("bulk.job.invalid.filter", observations::FILTER),
         ("bulk.job.invalid.cursor", observations::CURSOR),

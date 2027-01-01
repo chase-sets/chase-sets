@@ -15,14 +15,24 @@ use crate::{
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Asked, Body, Call, Caller, Context, Failed, Mount, Params,
-    Projection, Refusals, Relayed, Rule, Subscription, Waits,
+    Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
+use chase_sets_projection_runner::js;
 use http::{Method, StatusCode};
 use serde_json::Value;
 use std::sync::Arc;
 
 const MARKETPLACE: &str = "marketplace";
+const DEPLOYMENT: &str = "DEPLOYMENT_ENVIRONMENT";
+const NODE: &str = "NODE_ENV";
+
+const fn setting(name: &'static str) -> Setting {
+    Setting {
+        name,
+        is_needed: false,
+    }
+}
 
 const REFUSALS: Refusals = Refusals {
     signed_out: Some("Authentication required."),
@@ -358,9 +368,16 @@ pub static CONTEXT: Context = Context {
     },
     // Where the requests are that rest on what an item is in.
     reads: &[MARKETPLACE],
-    settings: &[],
+    settings: &[setting(DEPLOYMENT), setting(NODE)],
     answers: |hosted| {
+        let set = |name| {
+            let value = js::trim(hosted.setting(name)?);
+            (!value.is_empty()).then(|| value.to_owned())
+        };
         Arc::new(Routes {
+            environment: set(DEPLOYMENT)
+                .or_else(|| set(NODE))
+                .unwrap_or_else(|| "runtime".into()),
             catalog: hosted.database(NAME),
             marketplace: hosted.database(MARKETPLACE),
         })
@@ -368,6 +385,8 @@ pub static CONTEXT: Context = Context {
 };
 
 struct Routes {
+    /// Whose ledger of paid requests a change of a batch takes its turn by.
+    environment: String,
     catalog: Pool,
     marketplace: Pool,
 }
@@ -501,13 +520,14 @@ impl Routes {
             ("POST", path @ (batches::CANCEL | batches::RESUME)) => {
                 let id = call.params.get("batchId");
                 changes_only_databases();
-                batches::command(db, path, (id, ""), call.signed_in()?).await?
+                batches::command(db, &self.environment, path, (id, ""), call.signed_in()?).await?
             }
             ("POST", held::RESOLVE) => held::resolve(db, call).await?,
             ("POST", batches::RETRY) => {
                 let (id, set) = (call.params.get("batchId"), call.params.get("scopeRecordId"));
                 changes_only_databases();
-                batches::command(db, batches::RETRY, (id, set), call.signed_in()?).await?
+                let caller = call.signed_in()?;
+                batches::command(db, &self.environment, batches::RETRY, (id, set), caller).await?
             }
             ("POST", types::PREVIEW) => preview(db, &types::TABLE, call.body).await?,
             ("POST", records::PREVIEW) => preview(db, &records::TABLE, call.body).await?,

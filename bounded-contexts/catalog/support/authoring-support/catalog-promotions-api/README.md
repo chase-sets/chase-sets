@@ -160,7 +160,7 @@ has, and refuses to search without them.
     unless what is paid for was imported already. A batch has limits for that.
 23. An import by itself has to lead to one version in force, as a scope that is read anew does. The same import that
     the caller asked for before and that is under way answers for it. TCGplayer's is 409 `unsupported_action`, since
-    only the operator's browser reads it.
+    only the operator's browser reads it. One from Scrydex is 409 `credit_limit_required`, as in 22.
 
 An import that names one product by the provider's id, and a `previewedAt` in another form than ISO 8601, go to the
 TypeScript API whole.

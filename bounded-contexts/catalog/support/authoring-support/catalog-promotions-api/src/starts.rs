@@ -41,6 +41,8 @@ const PAUSE: Duration = Duration::from_millis(250);
 pub const AGAIN: &str = "importAgain must be true or false.";
 pub const SINCE: &str = "previewedAt is required to import again. Send the time the set was read.";
 pub const BUSY: &str = "Another request is starting this sync. Try again shortly.";
+/// The provider whose requests cost credits: `catalogSyncProviderConsumesCredits`.
+const PAID: &str = "scrydex";
 pub const NEEDS_LIMIT: &str = "Scrydex spends credits, and a sync of one set has no credit limit. It only skips Scrydex units that are already imported. Preview a scope sync batch to import them, or leave them out here.";
 /// How a refusal begins that is about the scope. Any other says what the Catalog lacks.
 const OF_SCOPE: [&str; 2] = ["Catalog sync scope", "Set-name discovery requires"];
@@ -76,6 +78,12 @@ impl Writes for Held {
 
 fn refused(code: &str, told: &str) -> Stop {
     Stop::Told(Answer::error(StatusCode::BAD_REQUEST, code, told))
+}
+
+/// Its requests cost credits, and only a batch has a limit of them.
+fn needs_limit() -> Stop {
+    let code = "credit_limit_required";
+    Stop::Told(Answer::error(StatusCode::CONFLICT, code, NEEDS_LIMIT))
 }
 
 /// When the operator read the set that is to be imported again, if it is.
@@ -120,10 +128,7 @@ pub async fn sync(of: &Asked<'_>, settings: &Settings, sent: &Value) -> Result<A
                 return Err(refused("invalid_scope", &words));
             }
             Started::Refused(words) => return Err(Failed(words).into()),
-            Started::NeedsLimit => {
-                let code = "credit_limit_required";
-                return Ok(Answer::error(StatusCode::CONFLICT, code, NEEDS_LIMIT));
-            }
+            Started::NeedsLimit => return Err(needs_limit()),
             Started::Later if Instant::now() < until => sleep(PAUSE).await,
             Started::Later => {
                 let code = "sync_run_busy";
@@ -206,6 +211,10 @@ async fn imported(of: &Asked<'_>, scope: &Scope) -> Result<Value, Stop> {
     let stored = versions(of.db, None).await?;
     let version = chosen(&stored, scope, None);
     let snapshot = kept(version.map_err(|told| refused("invalid_scope", &told))?)?;
+    let provider = snapshot["providerKey"].as_str().unwrap_or_default();
+    if provider.to_lowercase() == PAID {
+        return Err(needs_limit());
+    }
     let jobs = under_way(of.db, "import", of.caller).await?;
     let scope = scope.value();
     let own = jobs.into_iter().find(|job| {
