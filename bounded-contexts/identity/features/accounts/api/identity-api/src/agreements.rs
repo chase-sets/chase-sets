@@ -18,16 +18,27 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::{Append, Context, Expected, Pool, now, read_stream};
 use chase_sets_policy_documents::agreements::{
-    Guard, ONBOARDING, REGISTRATION, Standing, TERMS, Text,
+    Guard, ONBOARDING, REGISTRATION, Standing, Text,
 };
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
-/// What one or an account agreed to last of each text: `listSubjectExactCurrentConsents`.
-const CURRENT: &str = "SELECT policy_key, consent_id, account_id, policy_version, status \
+/// What a person agreed to last of each text in this account: `listSubjectExactCurrentConsents`.
+const PERSONAL: &str = "SELECT c.policy_key, c.consent_id, c.policy_version, c.status \
+    FROM unnest($1::text[]) AS m(policy_key) \
+    JOIN LATERAL ( \
+        SELECT h.* FROM identity_consents h \
+        WHERE h.subject_type = 'user' AND h.user_id = $2 AND h.account_id = $3 AND h.policy_key = m.policy_key \
+        ORDER BY h.recorded_at DESC, h.consent_id DESC LIMIT 1 \
+    ) c ON true";
+/// The same of an account.
+const SHARED: &str = "SELECT policy_key, consent_id, policy_version, status \
     FROM identity_consent_current_states \
-    WHERE subject_type = $1 AND subject_id = $2 AND policy_key = ANY($3)";
+    WHERE subject_type = 'account' AND subject_id = $2 AND policy_key = ANY($1)";
+/// What a person agreed to last of a text, where that was in another account: `agreementsElsewhere`.
+const ELSEWHERE: &str = "SELECT policy_key, policy_version FROM identity_consent_current_states \
+    WHERE subject_type = 'user' AND subject_id = $1 AND account_id <> $2 AND status = 'recorded'";
 
 /// `CONSENT_BUNDLE_KEYS`: for whom the texts of each are agreed to, and which those are.
 pub static BUNDLES: [(&str, [&Text; 2]); 2] = [(FOR_USER, REGISTRATION), (FOR_ACCOUNT, ONBOARDING)];
@@ -41,12 +52,12 @@ pub type Refusal = (StatusCode, &'static str, &'static str);
 pub const CHANGED: Refusal = (
     StatusCode::CONFLICT,
     "agreement_changed",
-    "This agreement changed. Read the current version at /account/consents before agreeing.",
+    "This agreement changed. Read the current version on Your agreements before agreeing.",
 );
 pub const FORBIDDEN: Refusal = (
     StatusCode::FORBIDDEN,
     "agreement_forbidden",
-    "A person authorized for this account must agree at /account/consents.",
+    "A person authorized for this account must agree on Your agreements.",
 );
 pub const UNAVAILABLE: Refusal = (
     StatusCode::SERVICE_UNAVAILABLE,
@@ -95,7 +106,7 @@ struct Agreement {
     /// The id the consent gets. It is another one as soon as anything is different that was shown.
     revision: String,
     is_given: bool,
-    /// The person agreed to it in another account, for which alone it counts.
+    /// The person agreed to it in another account, for which alone it counts, and never to any version in this one.
     is_elsewhere: bool,
     may_agree: bool,
 }
@@ -105,10 +116,13 @@ impl Agreement {
         (sort, text, guard): (&'static str, &'static Text, Guard),
         person: &Person<'_>,
         last: Option<&Map<String, Value>>,
+        elsewhere: &[Map<String, Value>],
     ) -> Self {
+        let is_elsewhere = last.is_none()
+            && elsewhere
+                .iter()
+                .any(|row| row["policy_key"] == text.key && row["policy_version"] == text.version);
         let last = |name: &str| last.and_then(|last| last.get(name)).unwrap_or(&Value::Null);
-        let is_met = last("status") == "recorded" && last("policy_version") == text.version;
-        let is_elsewhere = text.key == TERMS.key && is_met && last("account_id") != person.account;
         let seed = json!([
             sort,
             person.subject(sort),
@@ -125,7 +139,7 @@ impl Agreement {
             sort,
             guard,
             revision: format!("cns_0{}", digest[..25].to_uppercase()),
-            is_given: is_met && !is_elsewhere,
+            is_given: last("status") == "recorded" && last("policy_version") == text.version,
             is_elsewhere,
             may_agree: person.may_agree(sort),
         }
@@ -172,15 +186,22 @@ impl Person<'_> {
                 continue;
             }
             let keys = texts.map(|text| text.key);
-            let of = [
-                Bind::Text(sort),
-                Bind::Text(self.subject(sort)),
-                Bind::Texts(&keys),
-            ];
-            let known = rows::all(db, CURRENT, &of).await?;
+            let (user, account) = (Bind::Text(self.user), Bind::Text(self.account));
+            let is_personal = sort == FOR_USER;
+            let known = if is_personal {
+                rows::all(db, PERSONAL, &[Bind::Texts(&keys), user, account]).await?
+            } else {
+                rows::all(db, SHARED, &[Bind::Texts(&keys), account]).await?
+            };
+            let elsewhere = if is_personal && known.len() < required.len() {
+                let of = [Bind::Text(self.user), Bind::Text(self.account)];
+                rows::all(db, ELSEWHERE, &of).await?
+            } else {
+                Vec::new()
+            };
             for one in required {
                 let last = known.iter().find(|row| row["policy_key"] == one.1.key);
-                agreements.push(Agreement::of(one, self, last));
+                agreements.push(Agreement::of(one, self, last, &elsewhere));
             }
         }
         Ok(Some(agreements))
@@ -342,7 +363,10 @@ pub fn is_shown(text: &Text, body: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_policy_documents::{agreements::SELLING, consent::Authority};
+    use chase_sets_policy_documents::{
+        agreements::{SELLING, TERMS},
+        consent::Authority,
+    };
 
     fn guard(text: &Text) -> Guard {
         let mut known = Authority::default();
@@ -363,51 +387,54 @@ mod tests {
         }
     }
 
-    fn agreement(sort: &'static str, text: &'static Text, last: Option<[&str; 4]>) -> Agreement {
-        let last = last.map(|[id, account, version, status]| {
-            let last = json!({
-                "consent_id": id, "account_id": account, "policy_version": version, "status": status,
-            });
-            last.as_object().unwrap().clone()
+    fn row(row: Value) -> Map<String, Value> {
+        row.as_object().unwrap().clone()
+    }
+
+    fn agreement(sort: &'static str, text: &'static Text, last: Option<[&str; 3]>) -> Agreement {
+        let last = last.map(|[id, version, status]| {
+            row(json!({ "consent_id": id, "policy_version": version, "status": status }))
         });
-        Agreement::of((sort, text, guard(text)), &person(true), last.as_ref())
+        let of = (sort, text, guard(text));
+        Agreement::of(of, &person(true), last.as_ref(), &[])
     }
 
     #[test]
     fn a_text_counts_as_agreed_to_in_the_version_that_is_shown() {
-        for (last, is_given, is_elsewhere) in [
-            (None, false, false),
-            (
-                Some(["cns_1", "acc_1", TERMS.version, "recorded"]),
-                true,
-                false,
-            ),
-            (Some(["cns_1", "acc_1", "v2", "recorded"]), false, false),
-            (
-                Some(["cns_1", "acc_1", TERMS.version, "withdrawn"]),
-                false,
-                false,
-            ),
-            (
-                Some(["cns_1", "acc_2", TERMS.version, "recorded"]),
-                false,
-                true,
-            ),
+        for (last, is_given) in [
+            (None, false),
+            (Some(["cns_1", TERMS.version, "recorded"]), true),
+            (Some(["cns_1", "v2", "recorded"]), false),
+            (Some(["cns_1", TERMS.version, "withdrawn"]), false),
         ] {
             let told = agreement(FOR_USER, &TERMS, last);
-            assert_eq!(
-                (told.is_given, told.is_elsewhere),
-                (is_given, is_elsewhere),
-                "{last:?}"
-            );
+            assert_eq!(told.is_given, is_given, "{last:?}");
+            assert!(!told.is_elsewhere);
         }
-        let privacy = REGISTRATION[1];
-        let told = agreement(
-            FOR_USER,
-            privacy,
-            Some(["cns_1", "acc_2", privacy.version, "recorded"]),
-        );
-        assert!(told.is_given && !told.is_elsewhere);
+    }
+
+    #[test]
+    fn what_was_agreed_to_in_another_account_is_only_mentioned() {
+        let elsewhere = |text: &Text, version: &str| {
+            [row(
+                json!({ "policy_key": text.key, "policy_version": version }),
+            )]
+        };
+        let here =
+            row(json!({ "consent_id": "cns_1", "policy_version": "v2", "status": "recorded" }));
+        for text in REGISTRATION {
+            for (last, there, is_elsewhere) in [
+                (None, elsewhere(text, text.version), true),
+                (None, elsewhere(text, "v2"), false),
+                (None, elsewhere(&SELLING, text.version), false),
+                (Some(&here), elsewhere(text, text.version), false),
+            ] {
+                let of = (FOR_USER, text, guard(text));
+                let told = Agreement::of(of, &person(true), last, &there);
+                assert_eq!(told.is_elsewhere, is_elsewhere, "{last:?} {there:?}");
+                assert!(!told.is_given);
+            }
+        }
     }
 
     #[test]
@@ -416,8 +443,8 @@ mod tests {
         let first = of(None);
         assert_eq!(first.len(), 30);
         assert_eq!(first, of(None));
-        let given = Some(["cns_1", "acc_1", TERMS.version, "recorded"]);
-        let withdrawn = Some(["cns_1", "acc_1", TERMS.version, "withdrawn"]);
+        let given = Some(["cns_1", TERMS.version, "recorded"]);
+        let withdrawn = Some(["cns_1", TERMS.version, "withdrawn"]);
         let others = [
             of(given),
             of(withdrawn),

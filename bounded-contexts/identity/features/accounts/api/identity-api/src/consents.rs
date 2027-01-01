@@ -38,12 +38,16 @@ const SHARED_ACCOUNT: &str = "acc_identity_system";
 pub const CONSENTS: List = List {
     columns: "consent_id, subject_type, user_id, account_id, policy_key, policy_version, status, recorded_at, \
         withdrawn_at, updated_at, \
-        EXISTS ( \
+        CASE WHEN h.subject_type = 'user' THEN h.consent_id = ( \
+            SELECT c.consent_id FROM identity_consents c \
+            WHERE c.subject_type = 'user' AND c.user_id = h.user_id AND c.account_id = h.account_id \
+                AND c.policy_key = h.policy_key \
+            ORDER BY c.recorded_at DESC, c.consent_id DESC LIMIT 1 \
+        ) ELSE EXISTS ( \
             SELECT 1 FROM identity_consent_current_states c \
-            WHERE c.subject_type = h.subject_type \
-                AND c.subject_id = CASE WHEN h.subject_type = 'user' THEN h.user_id ELSE h.account_id END \
-                AND c.policy_key = h.policy_key AND c.consent_id = h.consent_id \
-        ) AS is_current",
+            WHERE c.subject_type = 'account' AND c.subject_id = h.account_id AND c.policy_key = h.policy_key \
+                AND c.consent_id = h.consent_id \
+        ) END AS is_current",
     from: "identity_consents h",
     status: "status",
     searched: &["policy_key", "policy_version", "subject_type"],
@@ -112,15 +116,12 @@ pub async fn take_back(
     Ok(Answer::ok(told))
 }
 
-/// Whether a consent of this kind, user and account is one the caller may take back. One for an account is for
-/// who gave it, while they still manage that account.
+/// Whether a consent of this kind, user and account is one the caller may take back: one they gave in this account. One
+/// for the account also needs that they still manage it.
 fn is_managed([sort, user, account]: [&Value; 3], caller: &Caller, is_admin: bool) -> bool {
-    let manages = || {
-        let is_theirs = *account == caller.account_id;
-        let may = |permission| caller.may(permission);
-        is_theirs && (is_admin || may("accounts.manage") || may("security.manage"))
-    };
-    *user == caller.user_id && (sort != "account" || manages())
+    let may = |permission| caller.may(permission);
+    let manages = || is_admin || may("accounts.manage") || may("security.manage");
+    *user == caller.user_id && *account == caller.account_id && (sort != FOR_ACCOUNT || manages())
 }
 
 /// Whom or what a consent is for, which of the two that is first, and to which policy. Only one of them counts
@@ -196,6 +197,11 @@ impl Consent {
         let [_, sort, user, account, policy, _] = self.told.as_ref()?;
         let subject = if sort == "account" { account } else { user };
         Some([sort.as_str()?, subject.as_str()?, policy.as_str()?])
+    }
+
+    /// The account it was given in, where that is said.
+    pub fn account(&self) -> Option<&str> {
+        self.told.as_ref()?[3].as_str()
     }
 
     /// Whether it is one the caller may take back or ask about: `assertOwnerAuthorization`.
@@ -353,7 +359,7 @@ mod tests {
             };
             consent.is_of(&caller, is_admin)
         };
-        let own = consent("user", "usr_1", json!("acc_2"));
+        let own = consent("user", "usr_1", json!("acc_1"));
         assert!(is_of(&own, "accounts.view", false));
         let accounts = consent("account", "usr_1", json!("acc_1"));
         for (permission, is_admin, is_one) in [
@@ -366,7 +372,9 @@ mod tests {
         }
         for other in [
             Consent::default(),
-            consent("user", "usr_2", Value::Null),
+            consent("user", "usr_2", json!("acc_1")),
+            consent("user", "usr_1", json!("acc_2")),
+            consent("user", "usr_1", Value::Null),
             consent("account", "usr_1", json!("acc_2")),
             consent("account", "usr_2", json!("acc_1")),
         ] {

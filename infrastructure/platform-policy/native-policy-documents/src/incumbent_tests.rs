@@ -310,7 +310,7 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ACCEPTANCE,
-            "async function findHostConsentState(",
+            "export async function resolveConsentPolicyAcceptanceStatusAgainstPublication(",
             FUNCTION,
             0xd598_f7b4_1a02_f529,
         ),
@@ -318,7 +318,7 @@ fn the_typescript_is_the_one_this_follows() {
             CONSENTS,
             "export async function findCurrentConsent(",
             FUNCTION,
-            0xe721_a8f7_c24e_96eb,
+            0xee47_0b61_b3eb_1102,
         ),
     ];
     let moved: Vec<String> = pins

@@ -21,10 +21,14 @@ use std::ops::Deref;
 /// `CONSENT_POLICY_SCHEMA_SUMMARY`
 const SCHEMA: &str = "{ version: string matching /^v[1-9][0-9]*$/ }";
 
-/// `findCurrentConsent`, for a user, for an account, or for either.
-pub const CURRENT: &str = "SELECT policy_version, recorded_at, status FROM identity_consent_current_states \
-    WHERE policy_key = $1 AND (user_id = $2 OR account_id = $3) \
-    ORDER BY updated_at DESC, consent_id DESC LIMIT 1";
+/// `findCurrentConsent` for a person in an account. `identity_consent_current_states` keeps one row for a person and a
+/// text, whatever account it was in, so it does not say this.
+const OF_A_PERSON: &str = "SELECT policy_version, recorded_at, status FROM identity_consents \
+    WHERE subject_type = 'user' AND user_id = $2 AND account_id = $3 AND policy_key = $1 \
+    ORDER BY recorded_at DESC, consent_id DESC LIMIT 1";
+/// The same for an account.
+const OF_AN_ACCOUNT: &str = "SELECT policy_version, recorded_at, status FROM identity_consent_current_states \
+    WHERE subject_type = 'account' AND subject_id = $2 AND policy_key = $1";
 
 /// A text as it is published: `PublicPolicyPublicationRecord`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -206,11 +210,11 @@ impl Text {
         &self,
         identity: &Pool,
         standing: Standing,
-        user: Option<&str>,
-        account: &str,
+        (sql, whom): (&str, &[&str]),
     ) -> Result<Acceptance, Failed> {
-        let of = [Bind::Text(self.key), Bind::Maybe(user), Bind::Text(account)];
-        let last = rows::all(identity, CURRENT, &of).await?.pop();
+        let of = std::iter::once(&self.key).chain(whom);
+        let of: Vec<Bind> = of.map(|text| Bind::Text(text)).collect();
+        let last = rows::all(identity, sql, &of).await?.pop();
         Ok(Acceptance {
             text: *self,
             standing,
@@ -229,7 +233,8 @@ impl Personal {
         account: &str,
     ) -> Result<Acceptance, Failed> {
         let standing = self.standing(&mut identity.session().await?).await?;
-        self.last(identity, standing, Some(user), account).await
+        let whom = (OF_A_PERSON, &[user, account][..]);
+        self.last(identity, standing, whom).await
     }
 }
 
@@ -247,7 +252,8 @@ impl Shared {
         standing: Standing,
         account: &str,
     ) -> Result<Acceptance, Failed> {
-        self.last(identity, standing, None, account).await
+        self.last(identity, standing, (OF_AN_ACCOUNT, &[account]))
+            .await
     }
 }
 

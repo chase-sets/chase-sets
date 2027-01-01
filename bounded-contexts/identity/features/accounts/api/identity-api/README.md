@@ -170,7 +170,8 @@ the same request again, or asks `attempts` what came of it.
 
 1. A name needs `security.manage`, and nobody changes but their own, whatever their role. The names and
    addresses of an account need `accounts.manage`, and an invitation and a membership need `memberships.manage`.
-   All of them are those of the account the caller acts for, whatever their role. A consent is for who gave it.
+   All of them are those of the account the caller acts for, whatever their role. A consent is for who gave it, in
+   the account they gave it in.
    One they gave for an account needs `accounts.manage` or `security.manage` there as well, or `platform-admin`.
    A key a program signs in with needs `security.manage`, and is made, made anew and revoked by whose it is.
 2. The key counts for the caller's user, account and tenant. Its receipt has a stream of its own, whose name
@@ -234,12 +235,13 @@ A membership has rules of its own:
 
 A consent has rules of its own:
 
-1. Only the one that counts is taken back: the last one given for the same subject and policy. The projection
-   `identity-consent-current-state-projection` says which that is. It is believed only when it has applied every
+1. Only the one that counts is taken back: the last one a person gave in this account for the same policy, or the last one
+   for the account. `identity-consent-projection` says which that is for a person, and
+   `identity-consent-current-state-projection` for an account. It is believed only when it has applied every
    event of its own that is stored by then, has refused none and is not being made anew, and it stays that way
    until the change is stored. Otherwise nobody can say, so a second change right after a first is 503 until the
    first is applied.
-2. It is taken back from the account it was given in. One without an account is taken back from any.
+2. It is taken back from the account it was given in. One without an account is taken back from none.
 3. Nobody takes back what a guest or the system agreed to.
 4. The transaction holds the lock of the subject and policy, which everybody holds who gives or takes back such a
    consent.
@@ -336,7 +338,7 @@ refused, as above.
 | `platform-admin`, and the person with `security.manage` | Changes that person's name |
 | `platform-admin`, and whoever has `accounts.manage` in the account | Changes the names of an account, adds and changes an address, chooses the usual one and gives one up |
 | `platform-admin`, and whoever has `memberships.manage` in the account | Makes, sends again and cancels an invitation, and changes, ends and gives back a membership. No role above their own, before or after |
-| Who gave it, for an account only while they still manage it | Takes back a consent |
+| Who gave it, in the account they gave it in, and for the account only while they still manage it | Takes back a consent |
 | `platform-admin`, and the person with `security.manage` | Makes a key for that person, makes it anew and revokes it |
 
 | What came of it | Status | Answer |
@@ -369,7 +371,7 @@ refused, as above.
 6. Names there are already are stored once more. The usual address chosen again, one given up already and a consent
    taken back already are 200 and store nothing. Any other change that is so already is 400.
 7. Whose a membership, an invitation, a consent or a key is, is looked up in its row first. The projection for memberships
-   and the one for consents are believed when an event is stored as they are for a change with a key.
+   and those for consents are believed when an event is stored as they are for a change with a key.
 8. Nobody can sign in to a closed account, so one is closed only once its wallet is empty. What is in it is asked of
    Settlement first, from the wallet's own events, so money of a moment ago counts. An active hold, a refund to a card
    that has money set aside, a lost dispute, a report that is still to be recorded and a failed payout whose
@@ -459,8 +461,9 @@ Somebody has to agree to a text once its published version is in force, and not 
    the text and what they agreed to last, so a page that is sent twice is stored once.
 3. It is 201 when it is stored and 200 when it was before. The consent is stored only while the text is still in force in
    that version, in one transaction. That is tried twice.
-4. What a person agreed to counts for the terms of service only in the account they did it in. `otherAccount` says that
-   they did it in another one.
+4. What a person agreed to counts only for them and only in the account they did it in, and what they agree to in another
+   one later changes nothing about it. `otherAccount` says that they agreed to this version in another account last, and
+   never to any version in this one. It is a hint and proves nothing.
 5. Where a version is in force that is not the published one, or the history of a text cannot be read, nobody can say
    what is asked for: 503 `agreements_unavailable`, for all of them.
 6. `POST /consents/terms-of-service/accept` is for that one text. It is 409 `terms_of_service_not_active` where none is in

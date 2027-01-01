@@ -876,7 +876,7 @@ fn the_typescript_is_the_one_this_follows() {
             CONSENT_QUERIES,
             "export async function listConsents(",
             "\n}\n",
-            0x639b_fbb9_d67f_c03a,
+            0x7d3f_01d2_1173_6b00,
         ),
         (
             INVITATION_ROUTES,
@@ -1176,7 +1176,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPT_OWNERS,
             "export function assertOwnerAuthorization(",
             "\n}\n",
-            0xcdcb_67c0_92f7_fd01,
+            0x2fde_d62e_495d_57ec,
         ),
         (
             USER_ROUTES,
@@ -1686,7 +1686,7 @@ fn the_typescript_is_the_one_this_follows() {
             CONSENT_ROUTES,
             "  app.post(\"/:id/withdraw\",",
             "\n  });\n",
-            0xf1ed_f49e_d2de_35be,
+            0x2c02_73fd_4507_34ea,
         ),
         (
             CONSENT_DOMAIN,
@@ -1740,7 +1740,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPT_RUNTIME,
             "  if (owner.kind === \"consent\") {",
             "\n}\n",
-            0xa07e_efd4_44f9_446e,
+            0x4a26_c56b_5198_d531,
         ),
         (
             ATTEMPT_FENCES,
@@ -1752,7 +1752,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPT_FENCES,
             "        projectionPredicate: async (",
             "\n        },\n",
-            0x9ad6_456b_b496_9a63,
+            0xe5b3_8cc1_760c_fb8d,
         ),
         (
             ATTEMPT_EVENTS,
@@ -1810,9 +1810,15 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             CONSENT_QUERIES,
+            "const isCurrent = ",
+            "END`;",
+            0x3663_037d_ec07_c7a0,
+        ),
+        (
+            CONSENT_QUERIES,
             "export async function getConsent(",
             "\n}\n",
-            0xdfd2_cdae_5c8c_a27c,
+            0xbc15_4d86_7afc_07f6,
         ),
         (
             CONSENT_AUTHORITY,
@@ -2304,7 +2310,13 @@ fn the_typescript_is_the_one_this_follows() {
             CONSENT_QUERIES,
             "export async function listSubjectExactCurrentConsents(",
             "\n}\n",
-            0x0c9e_9170_c336_f36b,
+            0xe541_7360_5643_52c9,
+        ),
+        (
+            CONSENT_QUERIES,
+            "export async function agreementsElsewhere(",
+            "\n}\n",
+            0x8aea_c34f_4ae1_749d,
         ),
         (
             TERMS_ACCEPTANCE,
@@ -2509,7 +2521,7 @@ fn every_column_is_told_or_kept_back_on_purpose() {
         let columns = columns.filter_map(|it| it.strip_prefix(table)?.strip_prefix('.'));
         columns.map(str::to_owned).collect()
     };
-    let (consents, _) = consents::CONSENTS.columns.split_once(", EXISTS").unwrap();
+    let (consents, _) = consents::CONSENTS.columns.split_once(", CASE ").unwrap();
     for (schema, table, told, kept) in [
         (
             ACCOUNT_SCHEMA,
@@ -3004,7 +3016,12 @@ fn a_projection_is_asked_that_reads_what_is_named() {
     let context = json(CONTEXT_JSON);
     for (asked, source, handlers) in [
         (
-            fences::CURRENT_CONSENT,
+            fences::PERSONAL_CONSENT,
+            CONSENT_PROJECTION,
+            "export function buildConsentProjectionHandlers(",
+        ),
+        (
+            fences::SHARED_CONSENT,
             CONSENT_PROJECTION,
             "export function buildConsentCurrentStateProjectionHandlers(",
         ),
