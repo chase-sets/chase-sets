@@ -16,6 +16,8 @@ pub enum Status {
 pub struct Connection {
     pub account: String,
     pub provider: String,
+    /// Which of eBay's two, as its first event names it.
+    pub environment: String,
     pub status: Status,
     /// How many events its stream holds.
     pub version: i64,
@@ -48,6 +50,7 @@ pub fn read(history: &[Fact], id: &str) -> Option<Connection> {
     Some(Connection {
         account: opening.account.to_owned(),
         provider: opening.provider.to_owned(),
+        environment: opening.environment.to_owned(),
         status,
         version: i64::try_from(history.len()).ok()?,
     })

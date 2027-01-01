@@ -2111,15 +2111,31 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       return Object.fromEntries(stored.rows.map((row) => [row.event_type, row.count]));
     }
     const bound = "catalog.promotion-target.bound";
+    /** Whether each binding of the Item carries the events that created it. */
+    async function bindingsCarryEvents(catalogItemId: string): Promise<readonly boolean[]> {
+      const stored = await pool.query<{ carries: boolean }>(
+        `SELECT payload ? 'execution' AS carries FROM event_store_events
+         WHERE event_type = $1 AND payload->>'targetId' = $2`,
+        [bound, catalogItemId],
+      );
+      return stored.rows.map((row) => row.carries);
+    }
 
     it("are none when a record is promoted again unchanged, and only its change afterwards", async () => {
+      let catalogItemId = "";
       const promote = async () => {
-        await services.sourceObservations.promoteObservation({ observationId: "obs_counted", context });
+        const promoted = await services.sourceObservations.promoteObservation({
+          observationId: "obs_counted",
+          context,
+        });
+        catalogItemId = promoted.catalogItemId!;
         await drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
       };
       await record("obs_counted", "251");
       // The record itself, its card at the provider and the product it names.
       expect(await eventsOf(promote)).toMatchObject({ [bound]: 3, "catalog.catalog-item.created": 1 });
+      // The record is marked after this append, so a retry still reads from them what created the Item.
+      expect(await bindingsCarryEvents(catalogItemId)).toEqual([true, true, true]);
       expect(await eventsOf(promote)).toEqual({});
 
       await record("obs_counted", "251", {}, "Second Illustrator");
@@ -2135,12 +2151,14 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
         await submit();
         await drainWorker(services.sourceObservations);
       };
-      await arrange("create", "obs_counted_card", "252");
+      const { expectedTarget } = await arrange("create", "obs_counted_card", "252");
       expect(await eventsOf(promote)).toMatchObject({
         [bound]: 3,
         "catalog.catalog-item.created": 1,
         "catalog.merge-candidate.promotion-applied": 1,
       });
+      // The candidate keeps the plan, and the Item has the events.
+      expect(await bindingsCarryEvents(expectedTarget)).toEqual([false, false, false]);
       expect(await eventsOf(promote)).toEqual({});
 
       await record("obs_counted_card", "252", { releaseYear: 2024 }, "Second Illustrator");

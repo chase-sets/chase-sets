@@ -15,10 +15,6 @@ fn fact(kind: &str, payload: Value) -> Fact {
     }
 }
 
-fn values(statement: &Statement) -> Vec<Option<&str>> {
-    statement.values.iter().map(Option::as_deref).collect()
-}
-
 #[test]
 fn only_its_three_types_are_subscribed_and_a_non_object_stalls() {
     for kind in EVENT_TYPES {
@@ -33,142 +29,66 @@ fn only_its_three_types_are_subscribed_and_a_non_object_stalls() {
 }
 
 #[test]
-fn a_replacement_deletes_the_item_upserts_each_product_in_order_then_writes_the_item_row() {
+fn a_replacement_binds_the_item_and_the_whole_list() {
     let products = json!([
         {"productId": "ci_1::d1:o1", "selectedOptions": [{"dimensionId": "d1", "optionId": "o1"}], "unitWeightOunces": 0.5},
-        {"productId": "ci_1::", "measureVersion": "p:v1"}
+        {"productId": "ci_1::", "measureVersion": "p:v1", "selectedOptions": null}
     ]);
-    let plan = replacement(Some(&json!("ci_1")), Some(&products)).unwrap();
-    assert_eq!(plan.len(), 3 + ITEM_STATEMENTS);
-    assert_eq!(plan[0].sql, DELETE_SQL);
-    assert_eq!(values(&plan[0]), [Some("ci_1")]);
-    assert_eq!(plan[1].sql, UPSERT_SQL);
+    let plan = |item: Option<Value>, products: Value| replacement(item.as_ref(), Some(&products));
     assert_eq!(
-        values(&plan[1]),
-        [
-            Some("ci_1::d1:o1"),
-            Some("ci_1"),
-            Some(r#"[{"dimensionId":"d1","optionId":"o1"}]"#),
-            Some(
-                r#"{"productId":"ci_1::d1:o1","selectedOptions":[{"dimensionId":"d1","optionId":"o1"}],"unitWeightOunces":0.5}"#
-            ),
-        ]
+        plan(Some(json!("ci_1")), products),
+        Ok(Replacement {
+            item: Some("ci_1".into()),
+            products: r#"[{"productId":"ci_1::d1:o1","selectedOptions":[{"dimensionId":"d1","optionId":"o1"}],"unitWeightOunces":0.5},{"measureVersion":"p:v1","productId":"ci_1::","selectedOptions":null}]"#.into(),
+        })
     );
-    // A missing selectedOptions is JSON.stringify(undefined): NULL.
-    assert_eq!(
-        values(&plan[2]),
-        [
-            Some("ci_1::"),
-            Some("ci_1"),
-            None,
-            Some(r#"{"measureVersion":"p:v1","productId":"ci_1::"}"#),
-        ]
-    );
-    // The item's one row last, from the whole list as JSON.stringify writes it.
-    assert_eq!(plan[3].sql, ITEM_INSERT_SQL);
-    assert_eq!(
-        values(&plan[3]),
-        [
-            Some("ci_1"),
-            Some(
-                r#"[{"productId":"ci_1::d1:o1","selectedOptions":[{"dimensionId":"d1","optionId":"o1"}],"unitWeightOunces":0.5},{"measureVersion":"p:v1","productId":"ci_1::"}]"#
-            ),
-        ]
-    );
-}
-
-#[test]
-fn the_products_of_a_card_are_one_batch_unless_one_is_named_twice() {
-    let sizes = |ids: &[Value]| {
-        let products: Vec<Value> = ids.iter().map(|id| json!({ "productId": id })).collect();
-        let plan = replacement(Some(&json!("ci_1")), Some(&json!(products))).unwrap();
-        batches(&plan[1..plan.len() - ITEM_STATEMENTS])
-            .map(<[_]>::len)
-            .collect::<Vec<_>>()
-    };
-    let named = |n: usize| (0..n).map(|i| json!(format!("p{i}"))).collect::<Vec<_>>();
-    assert!(sizes(&[]).is_empty());
-    assert_eq!(sizes(&named(1)), [1]);
-    assert_eq!(sizes(&named(85)), [85]);
-    assert_eq!(sizes(&named(1001)), [500, 500, 1]);
-    let mut twice = named(3);
-    twice.push(json!("p0"));
-    assert_eq!(sizes(&twice), [1, 1, 1, 1]);
-    // A number and its text are one product. Those without an id are refused as rows.
-    assert_eq!(sizes(&[json!(7), json!("7")]), [1, 1]);
-    assert_eq!(sizes(&[Value::Null, Value::Null]), [2]);
-}
-
-/// One statement for several products writes the columns, and changes the ones, that the
-/// statement for one product does.
-#[test]
-fn the_batch_writes_what_the_single_upsert_does() {
-    let parts = |sql: &'static str, from: &str| {
-        let (columns, rest) = sql.split_once(from).unwrap();
-        let (_, conflict) = rest.split_once("ON CONFLICT").unwrap();
-        (columns, conflict)
-    };
-    assert_eq!(parts(BATCH_SQL, ") SELECT"), parts(UPSERT_SQL, ") VALUES"));
-}
-
-#[test]
-fn an_empty_or_missing_item_still_deletes_and_writes_what_it_binds() {
-    let plan = replacement(None, Some(&json!([]))).unwrap();
-    assert_eq!(plan.len(), 1 + ITEM_STATEMENTS);
-    assert_eq!(values(&plan[0]), [None]);
-    // No products: the item row's statement empties the item's row, if it has one.
-    assert_eq!(plan[1].sql, ITEM_INSERT_SQL);
-    assert_eq!(values(&plan[1]), [None, Some("[]")]);
-    let plan = replacement(Some(&json!(7)), Some(&json!([{"productId": 8}]))).unwrap();
-    assert_eq!(values(&plan[0]), [Some("7")]);
-    assert_eq!(
-        values(&plan[1]),
-        [Some("8"), Some("7"), None, Some(r#"{"productId":8}"#)]
-    );
-    assert_eq!(values(&plan[2]), [Some("7"), Some(r#"[{"productId":8}]"#)]);
-}
-
-#[test]
-fn a_string_iterates_its_code_points_and_a_primitive_product_has_no_members() {
-    let plan = replacement(Some(&json!("ci_1")), Some(&json!("aé"))).unwrap();
-    assert_eq!(plan.len(), 3 + ITEM_STATEMENTS);
-    assert_eq!(values(&plan[1]), [None, Some("ci_1"), None, Some(r#""a""#)]);
-    assert_eq!(values(&plan[2]), [None, Some("ci_1"), None, Some(r#""é""#)]);
-    assert_eq!(values(&plan[3]), [Some("ci_1"), Some(r#"["a","é"]"#)]);
-    let plan = replacement(Some(&json!("ci_1")), Some(&json!([true, 2]))).unwrap();
-    assert_eq!(values(&plan[1]), [None, Some("ci_1"), None, Some("true")]);
-    assert_eq!(values(&plan[2]), [None, Some("ci_1"), None, Some("2")]);
-    assert_eq!(
-        replacement(None, Some(&json!(""))).unwrap().len(),
-        1 + ITEM_STATEMENTS
-    );
+    // No products: the statement empties the item's row, if it has one.
+    for (item, bound) in [(None, None), (Some(json!(7)), Some("7".to_owned()))] {
+        assert_eq!(
+            plan(item, json!([])),
+            Ok(Replacement {
+                item: bound,
+                products: "[]".into(),
+            })
+        );
+    }
 }
 
 #[test]
 fn a_throw_quarantines_before_any_refused_bind() {
+    let item = json!({"id": 1});
     for products in [
         None,
         Some(json!(null)),
         Some(json!(1)),
-        Some(json!(true)),
+        Some(json!("")),
+        Some(json!("ab")),
         Some(json!({})),
     ] {
         assert_eq!(
-            replacement(Some(&json!({"id": 1})), products.as_ref()),
-            Err(Stop::Poison("products are not iterable"))
+            replacement(Some(&item), products.as_ref()),
+            Err(Stop::Poison("products are no list"))
         );
     }
-    assert_eq!(
-        replacement(
-            Some(&json!(["ci"])),
-            Some(&json!([{"productId": {"x": 1}}, null]))
-        ),
-        Err(Stop::Poison("a product is null"))
-    );
+    for product in [
+        json!(null),
+        json!(true),
+        json!("a"),
+        json!([]),
+        json!({"productId": "p"}),
+    ] {
+        assert_eq!(
+            replacement(
+                Some(&item),
+                Some(&json!([{"productId": "q", "selectedOptions": []}, product]))
+            ),
+            Err(Stop::Poison("a product has no selected options"))
+        );
+    }
 }
 
 #[test]
-fn an_array_or_object_bound_as_text_stalls() {
+fn an_array_or_object_item_stalls() {
     assert_eq!(
         replacement(Some(&json!(["ci"])), Some(&json!([]))),
         Err(Stop::ArrayBind("catalogItemId"))
@@ -176,14 +96,6 @@ fn an_array_or_object_bound_as_text_stalls() {
     assert_eq!(
         replacement(Some(&json!({"id": "ci"})), Some(&json!([]))),
         Err(Stop::ObjectBind("catalogItemId"))
-    );
-    assert_eq!(
-        replacement(Some(&json!("ci")), Some(&json!([{"productId": ["p"]}]))),
-        Err(Stop::ArrayBind("productId"))
-    );
-    assert_eq!(
-        replacement(Some(&json!("ci")), Some(&json!([{"productId": {"p": 1}}]))),
-        Err(Stop::ObjectBind("productId"))
     );
 }
 
@@ -303,31 +215,24 @@ fn the_group_and_handler_set_are_the_incumbents() {
     ));
 }
 
-/// The statements are the incumbent's text, with their binds in order.
+/// The statement is the incumbent's text, with its binds in order, after its one refusal.
 #[test]
-fn the_statements_are_the_incumbent_text() {
+fn the_statement_is_the_incumbent_text() {
     let runtime = include_str!("../../../api/runtime.ts");
-    for sql in [DELETE_SQL, UPSERT_SQL, ITEM_INSERT_SQL] {
-        assert_eq!(runtime.matches(&format!("`{sql}`")).count(), 1, "{sql}");
-    }
-    assert_eq!(
-        runtime.matches("catalog_resolved_product_measures").count(),
-        2
-    );
     assert_eq!(runtime.matches("catalog_item_product_measures").count(), 2);
-    assert!(runtime.contains(&format!("await db.query(`{DELETE_SQL}`, [catalogItemId]);")));
-    assert!(runtime.contains(
-        "[measure.productId, catalogItemId, JSON.stringify(measure.selectedOptions), JSON.stringify(measure)],"
-    ));
-    assert!(runtime.contains("for (const measure of resolvedProducts) {"));
-    // The item's one row follows the products, from the products the loop iterated.
-    let at = |text: &str| runtime.find(text).unwrap();
-    let listed = at(
-        "  const written: ProductMeasureSnapshot[] = [];\n  for (const measure of resolvedProducts) {\n",
-    );
-    let pushed = at("    written.push(measure);\n  }\n");
-    let inserted = at(&format!(
-        "  await db.query(\n    `{ITEM_INSERT_SQL}`,\n    [catalogItemId, JSON.stringify(written)],\n  );\n}}\n"
-    ));
-    assert!(listed < pushed && pushed < inserted);
+    assert!(!runtime.contains("catalog_resolved_product_measures"));
+    assert!(runtime.contains(&format!(
+        r#"  for (const measure of resolvedProducts) {{
+    // The row would say of such a product that it has no options.
+    if (measure.selectedOptions === undefined) {{
+      throw new Error(`A product of Catalog Item ${{catalogItemId}} has no selected options.`);
+    }}
+  }}
+  await db.query(
+    `{ITEM_INSERT_SQL}`,
+    [catalogItemId, JSON.stringify(resolvedProducts)],
+  );
+}}
+"#
+    )));
 }
