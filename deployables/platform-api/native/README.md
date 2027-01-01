@@ -306,7 +306,11 @@ a context taken out takes its exceptions with it.
    ([README](../../../bounded-contexts/channels/features/ebay-account-deletion/api/ebay-deletion-api/README.md#settings))
    and `ebay-sellers`
    ([README](../../../bounded-contexts/channels/features/ebay-connection/api/ebay-seller-api/README.md#settings)).
-20. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+20. `CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256`, a secret: with it the host does not start where
+   `DEPLOYMENT_ENVIRONMENT` is not `staging`, whichever contexts it answers, nor in staging where it answers the sign-in
+   of the connector's drill and the setting is no digest. Without it that sign-in stays with the TypeScript API
+   ([README](../../../bounded-contexts/auth/support/runtime-support/auth-api/README.md#the-sign-in-of-the-connectors-drill)).
+21. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the

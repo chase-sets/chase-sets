@@ -3,6 +3,7 @@
 //! decided so.
 
 use chase_sets_api_mounts::{Asked, Rule};
+use chase_sets_auth_api::persona::VERIFIER;
 use chase_sets_platform_api::{CONTEXTS, config::Config};
 use corten::http::{HeaderMap, HeaderName, HeaderValue, Method, header::CONTENT_LENGTH};
 
@@ -495,7 +496,9 @@ const CHANGES: &[&str] = &[
 /// The changes a preview's host leaves to the TypeScript API, though it answers their context. It makes every other one.
 const NOT_IN_PREVIEWS: &[&str] = &[
     // Those of photos need a bucket and the program that draws them, and no preview gives the host either. The
-    // others ask Stripe or check what it sent, and no preview gives it a key.
+    // others ask Stripe or check what it sent, and no preview gives it a key. The connector's drill signs in in
+    // staging alone.
+    "POST /api/auth/staging-persona-sign-in",
     "POST /api/marketplace/account/checkout/recover",
     "POST /api/marketplace/account/payment-methods/reconcile",
     "POST /api/marketplace/account/payment-methods/setup-sessions",
@@ -786,6 +789,13 @@ fn charted(values: &str, name: &str) -> Option<String> {
 
 /// How a host with these values starts. Every database has one address here, whether or not the chart gives it one.
 fn configured(values: &str) -> Config {
+    // The chart tells it to a host that makes Auth's changes.
+    let is_named = |list: &str, one: &str| {
+        setting(values, list).is_some_and(|said| said.split(',').any(|it| it.trim() == one))
+    };
+    let has_drill = values.contains(VERIFIER)
+        && is_named("PLATFORM_API_NATIVE_CONTEXTS", "auth")
+        && !is_named("PLATFORM_API_NATIVE_EXCEPT", "auth:writes");
     let var = |name: &str| match name {
         "PLATFORM_API_NATIVE_CONTEXTS" | "PLATFORM_API_NATIVE_EXCEPT" => setting(values, name),
         "PLATFORM_API_UPSTREAM" => Some("http://localhost:8081".into()),
@@ -793,13 +803,16 @@ fn configured(values: &str) -> Config {
         // No environment has one yet. With it the queued decisions of the Catalog go to the TypeScript API.
         "CATALOG_PROVIDER_SEND_WINDOW_ENABLED" => Some("false".into()),
         "DATABASE_URL" => Some("postgresql://nobody@localhost:1/none".into()),
+        // Set where the connector's drill signs in, and no host starts with it that is not staging's.
+        VERIFIER => has_drill.then(|| "0".repeat(64)),
+        "DEPLOYMENT_ENVIRONMENT" if has_drill => Some("staging".into()),
         _ if is_control(name) => charted(values, name),
         _ => None,
     };
     let settings = |name: &str| {
         let mut known = CONTEXTS.iter().flat_map(|context| context.settings);
         let is_one = known.any(|setting| setting.name == name) && !is_control(name);
-        is_one.then(|| "something".to_owned())
+        (is_one && name != VERIFIER).then(|| "something".to_owned())
     };
     Config::from(|name| var(name).or_else(|| settings(name)), CONTEXTS).unwrap()
 }
@@ -852,6 +865,12 @@ fn reads(values: &str) -> Vec<(&'static str, Vec<&'static str>)> {
         (name, paths)
     };
     owned(values).into_iter().map(of).collect()
+}
+
+#[test]
+fn the_connectors_drill_signs_in_in_staging_alone() {
+    let told = [STAGING, PREVIEW, PRODUCTION].map(|values| values.contains(VERIFIER));
+    assert_eq!(told, [true, false, false]);
 }
 
 #[test]

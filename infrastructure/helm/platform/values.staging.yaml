@@ -642,6 +642,7 @@ components:
       - name: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256"
         secret: true
         secretKey: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256"
+        optional: true
   platform-worker:
     # Keep one warm worker for health and deploy continuity; KEDA adds a second when eligible wake intents accumulate.
     # Two is what the larger node holds beside both API pods; a worker without room there is evicted mid-run.
