@@ -197,6 +197,8 @@ pub struct Adding<'a> {
     pub several: bool,
     /// Cards were added from here whose drafts can take the photos on eBay.
     pub photos: bool,
+    /// How many cards that left eBay wait for the seller's word (`ebay_gone`).
+    pub gone: u64,
 }
 
 #[derive(Clone, Debug, Default, Fields)]
@@ -260,6 +262,7 @@ async fn render(
         added: place.added.as_deref().filter(|n| !n.is_empty()),
         several: false,
         photos: false,
+        gone: 0,
     };
     let caller = config.platform.caller(headers, config.proto, None);
     let path = api_path(id);
@@ -332,6 +335,9 @@ async fn render(
         let stock = crate::ebay_stock::offered(config, headers, id).await;
         adding.several = missing && stock.is_some();
         adding.photos = stock.is_some_and(|stock| stock.photos && stock.results.iter().any(|result| result.added));
+    }
+    if !compact && screen.as_ref().is_some_and(|screen| screen.state.is_empty()) {
+        adding.gone = crate::ebay_gone::waiting(config, headers).await;
     }
     if let Some(action) = req.action() {
         if compact {

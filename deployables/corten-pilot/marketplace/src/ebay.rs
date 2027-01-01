@@ -471,6 +471,8 @@ pub struct EbayScreen {
     pub sales: Option<EbaySalesScreen>,
     /// Background listing-check progress for a connected seller.
     pub matches: Option<crate::ebay_matches::Matches>,
+    /// How many cards that left eBay wait for the seller's word (`ebay_gone`).
+    pub gone: u64,
 }
 
 impl EbayScreen {
@@ -573,6 +575,7 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
         setup,
         sales,
         matches,
+        gone: crate::ebay_gone::waiting(config, headers).await,
     };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.ebay_title()} head={html! { <meta name="robots" content="noindex"> }}>
