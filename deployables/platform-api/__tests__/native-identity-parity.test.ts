@@ -110,6 +110,7 @@ describeParity(
     "texts nobody has to agree to yet": async () => (await agreements()).notYet,
     "who may agree to what": async () => (await agreements()).refused,
     "texts that are agreed to": async () => (await agreements()).agreeing,
+    "texts agreed to in two accounts": async () => (await agreements()).apart,
     "the terms of service alone": async () => (await agreements()).termsAlone,
     "hosts that die with an agreement": async () => (await agreements()).died,
     "relayed requests": async () => (await changes()).relayed,

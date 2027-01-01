@@ -193,7 +193,7 @@ pub static CONTEXT: Context = Context {
             read(ATTEMPTS, Access::SignedIn, Waits::All),
             read(
                 AGREEMENTS,
-                Access::Optional,
+                Access::SignedIn,
                 Waits::On(&[
                     "identity-consent-projection",
                     "identity-consent-current-state-projection",
@@ -238,7 +238,7 @@ pub static CONTEXT: Context = Context {
             command(Method::POST, ROTATE_KEY, SECURITY),
             command(Method::POST, REVOKE_KEY, SECURITY),
             command(Method::PUT, PREFERENCES, Access::SignedIn),
-            command(Method::POST, AGREE, Access::Optional),
+            command(Method::POST, AGREE, Access::SignedIn),
             command(Method::POST, ACCEPT, Access::SignedIn),
             command(Method::POST, ACTIVATE, Access::SignedIn),
             command(Method::POST, DEACTIVATE, Access::SignedIn),

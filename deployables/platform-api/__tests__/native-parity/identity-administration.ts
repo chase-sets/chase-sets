@@ -469,12 +469,11 @@ export async function enforced(bench: Bench) {
   await told(bench, "ending the privacy policy after all", 200, text(bench, "deactivate", privacy, {}), { events: 1 });
   await told(bench, "ending what a host that died ended", 409, text(bench, "deactivate", seller, {}));
 
-  // What was agreed to before is told, and the last one of the user and the account.
+  // What was agreed to before is told: the last one of this person in this account.
   const agree = async (change: Readonly<Record<string, unknown>>) => {
     for (const side of sides)
-      await insert(databases.on(side, "identity"), "identity_consent_current_states", {
+      await insert(databases.on(side, "identity"), "identity_consents", {
         subject_type: "user",
-        subject_id: id("usr", 1),
         consent_id: id("cns", 801),
         user_id: id("usr", 1),
         account_id: accounts.owner,
@@ -484,21 +483,24 @@ export async function enforced(bench: Bench) {
         recorded_at: ago(2 * day),
         withdrawn_at: null,
         updated_at: ago(2 * day),
-        last_event_global_position: 1,
         ...change,
       });
   };
   await agree({});
   await shown("the terms somebody agreed to", "v7");
-  await shown("the terms somebody of the account agreed to", "v7", "viewer");
+  await shown("the terms somebody else of the account agreed to", null, "viewer");
   await shown("the terms nobody there agreed to", null, "stranger");
-  const latest = { policy_version: "v8", recorded_at: ago(day), updated_at: ago(day) };
-  await agree({ ...latest, subject_type: "account", subject_id: accounts.owner, consent_id: id("cns", 802) });
-  await shown("the terms the account agreed to", "v8");
+  const latest = { policy_version: "v8", recorded_at: ago(day), updated_at: ago(3 * day) };
+  await agree({ ...latest, account_id: accounts.stranger, consent_id: id("cns", 802) });
+  await agree({ ...latest, subject_type: "account", consent_id: id("cns", 803) });
+  await shown("the terms beside those of another account and of the account", "v7");
+  await agree({ ...latest, consent_id: id("cns", 804) });
+  await shown("the terms agreed to later", "v8");
+  await agree({ ...latest, policy_version: "v9", consent_id: id("cns", 805) });
+  await shown("two texts agreed to at once", "v9");
+  const made = [801, 802, 803, 804, 805].map((n) => id("cns", n));
   for (const side of sides)
-    await databases
-      .on(side, "identity")
-      .query("DELETE FROM identity_consent_current_states WHERE policy_key = $1", [terms]);
+    await databases.on(side, "identity").query("DELETE FROM identity_consents WHERE consent_id = ANY($1)", [made]);
 }
 
 /**

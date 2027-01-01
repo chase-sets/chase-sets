@@ -216,6 +216,47 @@ export async function agreeing(bench: Bench) {
   await shown(bench, "with the text again", "owner", { ...all, [privacy]: "agreed" });
 }
 
+/** What somebody agrees to counts for them alone, and in one account. What they do in another changes nothing here. */
+export async function apart(bench: Bench) {
+  const who = "viewer" as const;
+  const user = id("usr", 2);
+  const personal = [ofService, privacy] as const;
+  const theirs = { [seller]: "agreed", [payments]: "agreed" };
+  const elsewhere = async (from: number) => {
+    for (const [n, policy] of personal.entries()) {
+      const { version } = published[policy];
+      await recorded(bench, id("cns", from + n), { user, account: accounts.stranger, policy, version });
+    }
+    await bench.sync();
+  };
+  const single = (name: string, caller: CallerName, accepted: boolean) =>
+    told(bench, name, 200, bench.at(terms, caller)).then((native) => {
+      const found = native.json<Readonly<{ accepted: boolean }>>().accepted;
+      bench.compare.note(name, found === accepted ? null : `is ${found}`);
+    });
+  await elsewhere(820);
+  const there = { [ofService]: "elsewhere", [privacy]: "elsewhere", ...theirs };
+  const page = await shown(bench, "who agreed in another account alone", who, there);
+  await single("the terms, agreed to in another account alone", who, false);
+  for (const one of personal)
+    await told(bench, `the ${one}, here as well`, 201, agree(bench, page(one), who), { events: 1 });
+  await bench.sync();
+  const both = { [ofService]: "agreed", [privacy]: "agreed", ...theirs };
+  await shown(bench, "who agreed in both accounts", who, both);
+  await elsewhere(822);
+  await shown(bench, "who agreed in the other account since", who, both, "back");
+  await single("the terms, agreed to in the other account since", who, true);
+
+  const back = (one: string) => bench.at(`/consents/${one}/withdraw`, who, { method: "POST" });
+  await told(bench, "taking back what was agreed to in the other account", 403, back(id("cns", 822)));
+  await told(bench, "taking back what was agreed to here", 200, back(page(ofService).revision), { events: 1 });
+  await bench.sync();
+  await shown(bench, "who took it back here", who, { ...both, [ofService]: "open" });
+  await single("the terms, taken back here", who, false);
+  await single("the terms, for a colleague who did not take them back", "manager", true);
+  await shown(bench, "a colleague who did not take them back", "manager", both);
+}
+
 /** The route of the terms alone, which asks for what was shown as well. */
 export async function termsAlone(bench: Bench) {
   const { version, contentFingerprint } = published[ofService];
