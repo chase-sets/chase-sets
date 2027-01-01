@@ -264,7 +264,8 @@ async fn render(
             if let (true, Ok(screen)) = (moving, &answer)
                 && let Some(reason) = screen.deferred.as_deref()
             {
-                let words = format!("{} {}", p.ebay_move_nothing(), wait_words(t, p, clock, reason, screen.deferred_at.as_deref()));
+                let words =
+                    format!("{} {}", p.ebay_move_nothing(), wait_words(t, p, clock, reason, screen.deferred_at.as_deref()));
                 unmoved = Some(Unmoved { words, chosen: choices });
             }
             answer

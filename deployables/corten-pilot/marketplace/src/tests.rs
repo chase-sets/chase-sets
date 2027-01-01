@@ -36546,8 +36546,10 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         return Some(Json(json!({"state":"failed","checked":64,"total":245,"reason":"incomplete"})).into_response());
     }
     let census = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/listing-matches"));
-    if let Some(case @ ("ebay_legacy" | "ebay_slabs" | "ebay_census" | "ebay_unreadable" | "ebay_deferred" | "ebay_many" | "ebay_waits" | "ebay_ran_out")) =
-        census
+    if let Some(
+        case @ ("ebay_legacy" | "ebay_slabs" | "ebay_census" | "ebay_unreadable" | "ebay_deferred" | "ebay_many" | "ebay_waits"
+        | "ebay_ran_out"),
+    ) = census
     {
         let asked = body.contains(r#""intent":"adopt""#);
         // The day's checks are used up, or are once this seller asks.
@@ -40189,17 +40191,29 @@ async fn a_refused_move_of_ebay_listings_says_why_and_keeps_the_choices() {
     let (status, _, html) = pilot.send(get(&at("ebay_waits"), Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
-    assert!(words.contains("You’ve used your eBay checks for now, and a move takes one. You can move listings after "), "{words}");
+    assert!(
+        words.contains("You’ve used your eBay checks for now, and a move takes one. You can move listings after "),
+        "{words}"
+    );
     assert!(!words.contains("Move selected listings") && !html.contains(r#"role="alert""#), "{html}");
 
     // One confirmed from a page that still offered it is answered with the same reason, once.
-    let (status, _, html) =
-        pilot.send(post(&at("ebay_ran_out"), "channeler", "intent=adopt&proof=snapshot&choices=adopt-charizard&confirm_move=yes", false)).await;
+    let (status, _, html) = pilot
+        .send(post(
+            &at("ebay_ran_out"),
+            "channeler",
+            "intent=adopt&proof=snapshot&choices=adopt-charizard&confirm_move=yes",
+            false,
+        ))
+        .await;
     assert_eq!((status, asked()), (StatusCode::CONFLICT, 1), "{html}");
     let words = text(&html);
     assert!(words.contains("Nothing was moved. You’ve used your eBay checks for now, and a move takes one."), "{words}");
     assert_eq!(words.matches("You can move listings after ").count(), 1, "{words}");
-    assert!(words.contains(time) && !words.contains("Move selected listings") && !words.contains("You can check again"), "{words}");
+    assert!(
+        words.contains(time) && !words.contains("Move selected listings") && !words.contains("You can check again"),
+        "{words}"
+    );
 }
 
 #[tokio::test]
