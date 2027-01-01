@@ -161,7 +161,8 @@ later pass takes the shipment's operations until an operator restores the bindin
 It differs from the incumbent:
 
 - Where no whole answer to a void came, `failure.error` is `carrier-unreachable`. The incumbent
-  has the name of its JavaScript error there.
+  has the name of its JavaScript error there. An answer that is cut off, is too large or names
+  an unknown mode is stored without its status.
 - The carrier has 15 seconds for each request, and 30 to sell a label. A label
   sold by a slower answer is found by a later look.
 - A pass takes at most 100 operations, and starts none after its first three seconds, or
