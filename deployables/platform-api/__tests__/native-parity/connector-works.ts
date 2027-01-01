@@ -359,7 +359,15 @@ export async function raised(bench: Bench) {
     const body = { ...all, history: "granted" };
     await comes(bench, "no higher quantity", older, body, "update 2@105, update 1@99, update 7@99");
     await comes(bench, "nothing but higher quantities", older, body, "orders from 0");
-    await comes(bench, "higher quantities of one that reads none", older, all, "update 5@99, update 8@120");
+    await comes(bench, "higher quantities while no sale is taken over", older, all, "nothing");
+    // What had to wait goes at once when nothing holds it any more, and not when it was to be looked at again.
+    await sells(bench, older);
+    await scanned(
+      bench,
+      older,
+      `new_orders_read = true, new_orders_requested = false, new_orders_due_at = '${ago(-hour)}'`,
+    );
+    await comes(bench, "higher quantities once orders are read", older, all, "update 5@99, update 8@120");
 
     const of = await ready(bench, door);
     await sells(bench, of, {});
@@ -400,9 +408,11 @@ export async function behind(bench: Bench) {
   const first = onChannel(many!);
   const own = "'channel_listing_id', $1 || '-' || n";
   const listing = `${own}, 'listing_id', row.listing_id || '-' || n`;
+  const [product, condition] = [`product:${many}`, "'Near Mint ' || n"];
+  const shownAs = `'tcgplayer:${product.length}:${product}:' || length(${condition}) || ':' || ${condition}`;
   for (const [table, set] of [
     ["channel_outbound_lanes", own],
-    ["channels_channel_listing_links", `${listing}, 'external_listing_id', row.external_listing_id || ' ' || n`],
+    ["channels_channel_listing_links", `${listing}, 'external_listing_id', ${shownAs}`],
     [
       operations,
       `${listing}, 'operation_id', row.operation_id || '-' || lpad(n::text, 4, '0'),
@@ -603,7 +613,7 @@ export async function history(bench: Bench) {
     await comes(bench, "an extension that can read orders", of, { ...can, history: "required" }, "may it have history");
     await comes(bench, "one that asks again", of, { ...can, history: "required" }, "may it have history");
     await comes(bench, "one that can change nothing", of, orders, "nothing");
-    await comes(bench, "one that may", of, new_, "orders from 0");
+    await comes(bench, "one that may", of, new_, "new orders from 0");
     await comes(bench, "one that reads already", of, new_, "nothing");
 
     /** The last read is over, and how far they all are is this. */
@@ -779,13 +789,14 @@ export async function pricesRead(bench: Bench) {
     await comes(bench, "prices before the seller is asked", of, mayNot, "may it have market-evidence");
     await comes(bench, "the prices of a card", of, may, prices(8_101));
     await comes(bench, "prices that are asked for already", of, may, "nothing");
-    /** The last request was for a while ago, and nobody answered it. */
+    /** Nobody answered the last request, and the next may be made: each is a quarter of an hour behind the one after it. */
     const over = () =>
       everywhere(
         bench,
-        `UPDATE ${requests} SET issued_at = issued_at - interval '10 minutes', expires_at = ${past}
+        `UPDATE ${requests} SET expires_at = ${past},
+            issued_at = CASE expires_at WHEN ${past} THEN issued_at - interval '16 minutes' ELSE $2 END
           WHERE connection_id = $1`,
-        [named(of.connection)],
+        [named(of.connection), toMillisecond(16 * minute)],
       );
     await over();
     await comes(bench, "the prices of the next card", of, may, prices(8_102));
@@ -824,6 +835,8 @@ export async function pricesRead(bench: Bench) {
   await everywhere(bench, `UPDATE ${closing} SET closed_at = NULL WHERE account_id = $1`, [accounts.owner]);
   await soldOut(bench);
   await alike(bench, "after all prices that were asked for");
+  // Each side named them itself, so they have no order that is the same for both.
+  await everywhere(bench, `DELETE FROM ${requests}`);
 }
 
 /** The seller lets it tell buyers, unless they would rather not have that. */

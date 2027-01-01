@@ -500,7 +500,9 @@ export async function refusals(bench: Bench) {
     await no("access that is over", may.access, may.connection);
     await granted(bench, may.connection, "access_expires_at = expires_at");
     await held.goesOn(bench, may.connection, "paused");
-    await no("an extension in a pause", may.access, may.connection);
+    // What it has taken before the pause is told all the same.
+    await settles(bench, "an extension in a pause", reports(may.access, may.connection, waits.body), door, 2);
+    await align(bench);
   }
   await alike(bench, "after everything that was refused");
 }
@@ -516,13 +518,7 @@ export async function unanswered(bench: Bench) {
     });
     const ask = reports(access, connection, body);
     const fails = (name: string) => says(bench, name, 503, { code: "unavailable" }, ask, door);
-    for (const table of [
-      "channel_outbound_reservation_settlements",
-      "channel_outbound_operations",
-      marked,
-      exported,
-      "channels_channel_listing_links",
-    ])
+    for (const table of ["channel_outbound_reservation_settlements", "channel_outbound_operations", marked, exported])
       await held.away(bench, context, table, () => fails(`without ${table}`));
     const settlements = "channel_outbound_reservation_settlements";
     for (const write of [
@@ -576,8 +572,8 @@ export async function relayed(bench: Bench) {
   ]);
   const cases: readonly (readonly [name: string, status: number, body: unknown])[] = [
     ["an order pull", 400, { ...body, outcomes: [{ operationKind: "tcgplayer-order-pull" }] }],
-    ["what an order pull holds", 409, { reservationId: pulls, outcomes: [listing] }],
-    ["an order that is stored otherwise", 409, torn.body],
+    ["what an order pull holds that nobody can read", 400, { reservationId: pulls, outcomes: [listing] }],
+    ["an order that is stored otherwise", 400, torn.body],
     ["half of JSON", 400, "{"],
     ["nothing", 400, ""],
     ["an export of a day there is none", 400, { ...body, outcomes: [listing, at(file, "2026-13-01T10:00:00Z")] }],

@@ -387,7 +387,9 @@ export async function races(bench: Bench) {
   const { rows } = await bench.databases.on("native", context).query<{ count: string }>(
     `SELECT count(*) FROM channel_connector_pairings p WHERE revision <>
         (SELECT count(*) FROM event_store_events WHERE stream_id = 'channels.connector-pairing-' || p.pairing_id)
-        AND NOT (state = 'closed' AND closed_at = created_at)`,
+        AND NOT (state = 'closed' AND closed_at = created_at)
+        -- The uploads' cases name their pairings again, so that both sides have one name for each.
+        AND pairing_id NOT LIKE 'pair!_________-0000-4000-8000-000000000000' ESCAPE '!'`,
   );
   compare.note("pairings whose events say something else", rows[0]!.count === "0" ? null : rows[0]!.count);
 }
