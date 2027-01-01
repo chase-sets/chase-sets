@@ -76,7 +76,12 @@ fn it_begins_anew_later_each_time_that_it_did_not_last() {
     };
     let first = program().pause(Duration::ZERO);
     assert_eq!(first, (1, Duration::from_secs(1)));
-    for (restarts, then) in [("1", (2, 2)), ("5", (6, 32)), ("6", (7, 60)), ("70", (71, 60))] {
+    for (restarts, then) in [
+        ("1", (2, 2)),
+        ("5", (6, 32)),
+        ("6", (7, 60)),
+        ("70", (71, 60)),
+    ] {
         assert_eq!(after(restarts, 299), then);
         assert_eq!(after(restarts, 300), (1, 1));
     }

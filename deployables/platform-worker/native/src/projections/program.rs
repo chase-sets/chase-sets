@@ -105,7 +105,10 @@ impl Again {
 
     #[cfg(not(unix))]
     pub fn begin(self) -> ExitCode {
-        let Self { owner: _, restarts: _ } = self;
+        let Self {
+            owner: _,
+            restarts: _,
+        } = self;
         ExitCode::FAILURE
     }
 }
@@ -144,7 +147,8 @@ impl Program {
             Some(config) if config.schedule_contexts().is_none() => "pools: not-asked",
             Some(_) => return Ok(program),
         };
-        Err(vec![lacks.to_owned()])    }
+        Err(vec![lacks.to_owned()])
+    }
 
     fn new(settings: Settings, owner: String, start: Start, restarts: u32) -> Self {
         Self {
@@ -182,7 +186,8 @@ impl Program {
     }
 
     /// Runs `host` with its settings behind the worker's front, until it ends or `asked` to. Where the
-    /// host ends by itself, the front stays for a pause, and `again` has what follows.    pub async fn run(
+    /// host ends by itself, the front stays for a pause, and `again` has what follows.
+    pub async fn run(
         &self,
         asked: watch::Receiver<bool>,
         host: impl AsyncFnOnce(Config, watch::Receiver<bool>) -> Result<(), ()>,
