@@ -52,8 +52,8 @@ use crate::{
     app::{Shared, url},
     registration_consent::{self, Answer, Terms},
     sign_in::{
-        Authenticated, DEFAULT_SUCCESS, Journey, call, call_written, complete, context, refusal, safe_return_to, secure,
-        forget_agreement, social_error, social_start,
+        Authenticated, DEFAULT_SUCCESS, Journey, call, call_written, complete, context, forget_agreement, refusal,
+        safe_return_to, secure, social_error, social_start,
     },
     text::Pilot,
     views::{self, Layout},
