@@ -2887,6 +2887,16 @@ export const helpArticles = [
         ],
       },
       {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "If only part of an order is refunded at your cost while its money is still pending, the refund comes out of that pending money first. Your available balance covers only what the order's pending money does not. The rest of the order's money still becomes available on the normal schedule.",
+          },
+        ],
+      },
+      {
         type: "heading",
         level: 2,
         id: "the-clearance-window",

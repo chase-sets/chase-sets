@@ -12,7 +12,10 @@ use chase_sets_api_mounts::{
     form::{Entry, Form},
     rows,
 };
-use chase_sets_event_store::{Pool, Session, Trace, Type, create_id, room};
+use chase_sets_event_store::{
+    Pool, Session, Trace, Type, create_id,
+    room::{self, Most},
+};
 use chase_sets_inventory_import_batch_jobs_runner::{
     conflicts::{Conflict, Conflicts},
     csv::{Sheet, Unread},
@@ -27,7 +30,10 @@ use tokio::{sync::mpsc, task};
 
 /// A larger file is left to the TypeScript API, which takes up to 18 MiB. This much leaves room for the
 /// hashes of its rows in what one request may hold.
-pub const LARGEST: usize = 8 * 1024 * 1024;
+pub const LARGEST: Most = Most {
+    usual: 8 * 1024 * 1024,
+    ever: 18 * 1024 * 1024,
+};
 
 pub const KIND: &str = "create-snapshot-v1";
 pub const QUEUED: &str = "Import validation queued.";
@@ -64,7 +70,7 @@ pub async fn create(dbs: [&Pool; 2], call: Call) -> Result<Answer, Failed> {
     let caller = call.signed_in()?.clone();
     let attempt = mutations::attempt(call.header(mutations::NAMED));
     let content_type = call.header("content-type").unwrap_or_default();
-    let body = match call.body.read_up_to(LARGEST).await {
+    let body = match call.body.read_up_to(LARGEST.here()).await {
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
