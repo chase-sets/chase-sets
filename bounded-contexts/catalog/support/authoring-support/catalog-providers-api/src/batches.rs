@@ -22,6 +22,7 @@ use chase_sets_catalog_scope_sync_batch_runner::postgres::planned::{
 use chase_sets_catalog_sync_scope_planner::{
     Blocker, game,
     gates::{self, Gates, Readiness},
+    mapping::Mapping,
     plan, plan_behind,
     profile::Profile,
     scrydex::Counts,
@@ -239,50 +240,91 @@ impl Resolved {
     }
 }
 
-/// `createScopeSyncBatchPlanner`. None where the TypeScript API has to say.
-pub async fn resolved(asking: &Asking, selection: &Selection) -> Result<Option<Resolved>, Failed> {
-    let Some(read) = read(asking, selection).await? else {
-        return Ok(None);
-    };
+/// A scope that was chosen, with the units it needs, what is asked for it and its mappings.
+type Asked<'a> = (Wanted<'a>, Vec<String>, Value, Vec<Mapping>);
+
+/// None where the TypeScript API has to say.
+async fn wanted<'a>(read: &'a Read, selection: &'a Selection) -> Option<Vec<Asked<'a>>> {
     let none = Counts::new();
     let mut wanted = Vec::with_capacity(read.records.len());
     for record in &read.records {
         let one = Wanted::of(record, &read.mappings, selection);
         let mut needs = Vec::new();
         if one.is_mapped() {
-            let Ok(plan) = plan(&one.bare, &[], &read.profiles, &none) else {
-                return Ok(None);
-            };
-            needs = needed(&plan);
+            needs = needed(&plan(&one.bare, &[], &read.profiles, &none).ok()?);
         }
         let scope = one.scope(&needs);
         let mappings = one.mappings();
         wanted.push((one, needs, scope, mappings));
         tokio::task::yield_now().await;
     }
+    Some(wanted)
+}
 
-    // Each look tells what is missing for the next, and what it plans is let go. No connection is held
-    // while Scrydex is asked.
+/// What has to be known besides, so that the scopes can be planned.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Lacks {
+    Nothing,
+    Account,
+    Usage,
+    /// Something that only the TypeScript API can tell.
+    Another,
+}
+
+/// What it plans is let go.
+async fn lacks(stand: &Stand<'_>, wanted: &[Asked<'_>], profiles: &[Profile]) -> Lacks {
+    let none = Counts::new();
+    for (_, _, scope, mappings) in wanted {
+        if plan_behind(Some(stand), scope, mappings, profiles, &none).is_err() {
+            return Lacks::Another;
+        }
+        tokio::task::yield_now().await;
+    }
+    if stand.is_unknown.load(Relaxed) {
+        Lacks::Another
+    } else if stand.asks_for_account.load(Relaxed) {
+        Lacks::Account
+    } else if stand.asks_for_usage.load(Relaxed) {
+        Lacks::Usage
+    } else {
+        Lacks::Nothing
+    }
+}
+
+/// Whether these scopes can be planned here, for which nobody but the database is asked.
+pub async fn is_planned_here(asking: &Asking, selection: &Selection) -> Result<bool, Failed> {
+    let Some(read) = read(asking, selection).await? else {
+        return Ok(false);
+    };
+    let Some(wanted) = wanted(&read, selection).await else {
+        return Ok(false);
+    };
+    let stand = Stand::new(asking, &read, None, None);
+    Ok(lacks(&stand, &wanted, &read.profiles).await != Lacks::Another)
+}
+
+/// `createScopeSyncBatchPlanner`. None where the TypeScript API has to say.
+pub async fn resolved(asking: &Asking, selection: &Selection) -> Result<Option<Resolved>, Failed> {
+    let Some(read) = read(asking, selection).await? else {
+        return Ok(None);
+    };
+    let Some(wanted) = wanted(&read, selection).await else {
+        return Ok(None);
+    };
+
+    // Each look tells what is missing for the next. No connection is held while Scrydex is asked.
     let (mut account, mut live) = (None, None);
     loop {
         let stand = Stand::new(asking, &read, account.as_deref(), live.as_ref());
-        for (_, _, scope, mappings) in &wanted {
-            if plan_behind(Some(&stand), scope, mappings, &read.profiles, &none).is_err() {
-                return Ok(None);
-            }
-            tokio::task::yield_now().await;
-        }
-        if stand.is_unknown.load(Relaxed) {
-            return Ok(None);
-        } else if stand.asks_for_account.load(Relaxed) {
-            account = Some(asking.account.usage().await?);
-        } else if stand.asks_for_usage.load(Relaxed) {
-            live = Some(asking.account.live().await?);
-        } else {
-            break;
+        match lacks(&stand, &wanted, &read.profiles).await {
+            Lacks::Another => return Ok(None),
+            Lacks::Account => account = Some(asking.account.usage().await?),
+            Lacks::Usage => live = Some(asking.account.live().await?),
+            Lacks::Nothing => break,
         }
     }
 
+    let none = Counts::new();
     let stand = Stand::new(asking, &read, account.as_deref(), live.as_ref());
     let db = Connection(Mutex::new(asking.catalog.session().await?));
     let (mut plans, mut excluded) = (Vec::new(), Vec::new());

@@ -25,14 +25,15 @@ use serde_json::Value;
 use std::sync::Arc;
 
 const READINESS: &str = "/api/catalog/source-observations/integration-control-plane/readiness";
-const PREVIEW: &str = "/api/catalog/scope-sync-batches/preview";
-const CONFIRM: &str = "/api/catalog/scope-sync-batches/confirm";
+pub const PREVIEW: &str = "/api/catalog/scope-sync-batches/preview";
+pub const CONFIRM: &str = "/api/catalog/scope-sync-batches/confirm";
 const QUOTE: &str = "/api/catalog/scope-sync-batches/counts/quote";
 const QUOTED: &str = "/api/catalog/scope-sync-batches/counts/quote/{quoteId}";
 const ACQUIRE: &str = "/api/catalog/scope-sync-batches/counts/acquire";
-const CREATE: &str =
+pub const CREATE: &str =
     "/api/catalog/provider-scope-discovery/canonical-scope-record-proposals/create";
-const REFRESH: &str = "/api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/run";
+pub const REFRESH: &str =
+    "/api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/run";
 const OVERVIEW: &str = "/api/catalog/source-observations/integration-control-plane/overview";
 
 /// What is told of counts, which nobody in between keeps.
@@ -125,11 +126,16 @@ pub static CONTEXT: Context = Context {
     },
     reads: &[CATALOG],
     settings: &SETTINGS,
-    answers: |hosted| Arc::new(Routes(Asking::of(hosted))),
+    answers: |hosted| Arc::new(Routes(asking(hosted))),
 };
 
-/// None where the TypeScript API answers.
-struct Routes(Option<Asking>);
+/// One for the routes and for agents, who share the check of Scrydex's account. None where the TypeScript
+/// API answers.
+pub fn asking(hosted: &Hosted) -> Arc<Option<Asking>> {
+    hosted.shared(|| Asking::of(hosted))
+}
+
+struct Routes(Arc<Option<Asking>>);
 
 /// What a process needs to ask providers for the Catalog.
 pub struct Asking {
@@ -254,7 +260,7 @@ impl Answers for Routes {
         acting: Option<Acting>,
     ) -> Answering {
         Box::pin(async move {
-            let Some(asking) = &self.0 else {
+            let Some(asking) = &*self.0 else {
                 if rule.method == Method::POST {
                     // Nothing is changed here, and what was sent goes along.
                     changes_only_databases();

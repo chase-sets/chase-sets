@@ -1,6 +1,7 @@
 //! The routes of the Catalog that tell how its providers stand, for the platform API's native host. They
 //! ask a provider where the TypeScript API asks it. README.md lists them and what they need.
 
+pub mod agents;
 mod batch;
 mod batches;
 mod confirm;

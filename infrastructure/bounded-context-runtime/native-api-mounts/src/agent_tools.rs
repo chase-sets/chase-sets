@@ -161,6 +161,9 @@ pub enum Stopped {
     /// A provider failed. The caller is told these words, or that it did where there are none, and only the log says how.
     /// What is logged has none of the provider's own words, which can hold a secret or a buyer's details.
     Provider(Option<&'static str>, Failed),
+    /// Only the TypeScript API can tell, and the call is left to it. A tool that changes something has to say so in
+    /// [`Runs::admit`]: once its key is reserved this is a failure here, as it is after anything was stored.
+    Left,
 }
 
 impl Stopped {
@@ -170,6 +173,9 @@ impl Stopped {
 
     /// What a route answers, for an agent, who is refused in the same words. What failed there failed here.
     pub fn of(answer: Answer) -> Result<Value, Self> {
+        if answer.is_relayed() {
+            return Err(Self::Left);
+        }
         if answer.status.is_success() {
             return Ok(answer.body);
         }
@@ -196,6 +202,17 @@ pub type Admitting<'a> = Pin<Box<dyn Future<Output = Result<(), Stopped>> + Send
 /// is the one that makes the change once under that key. For every other change the host keeps the key, and
 /// calls this once, and again only for a tool that [`Tool::answers_once`].
 pub trait Runs: Send + Sync {
+    /// Whether this host can do what the tool does, which a setting can decide. Where it cannot, every call is left to
+    /// the TypeScript API.
+    fn answers(&self, _tool: &Tool) -> bool {
+        true
+    }
+
+    /// Whether these tools may take longer than others, as [`crate::Answers::is_slow`] says it of routes.
+    fn is_slow(&self) -> bool {
+        false
+    }
+
     /// Refuses a call before its key counts as used. It stores nothing and asks nobody but the databases.
     fn admit<'a>(&'a self, _call: &'a ToolCall) -> Admitting<'a> {
         Box::pin(std::future::ready(Ok(())))

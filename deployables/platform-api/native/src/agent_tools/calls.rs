@@ -33,6 +33,7 @@ pub const OFFERED: &[&Tools] = &[
     &chase_sets_catalog_api::agents::changes::TOOLS,
     &chase_sets_catalog_api::agents::many::TOOLS,
     &chase_sets_catalog_api::agents::upkeep::TOOLS,
+    &chase_sets_catalog_providers_api::agents::TOOLS,
     &chase_sets_channels_api::agents::TOOLS,
     &chase_sets_checkout_api::agents::TOOLS,
     &chase_sets_fulfillment_api::agents::TOOLS,
@@ -110,6 +111,7 @@ pub struct Calls {
     kept: Kept,
     audit: Audit,
     pictures: [Option<String>; 2],
+    is_slow: bool,
 }
 
 /// Who calls, and from where.
@@ -129,6 +131,8 @@ pub enum Told {
     Error(String),
     /// An error for an agent whose grant lacks scopes, and those it can ask for.
     Lacking(String, Vec<&'static str>),
+    /// Nothing: the call is left to the TypeScript API.
+    Left,
 }
 
 impl Told {
@@ -166,16 +170,18 @@ impl Calls {
         let here = hosted.shared(Here::default);
         let streams = here.streams.clone()?;
         let mut natives = HashMap::new();
+        let mut is_slow = false;
         for of in OFFERED {
             let mut answered = of.tools.iter().filter(|tool| here.answers(tool)).peekable();
             if answered.peek().is_none() {
                 continue;
             }
             let runs = (of.runs)(hosted);
-            natives.extend(answered.map(|tool| {
+            for tool in answered.filter(|tool| runs.answers(tool)) {
                 let runs = runs.clone();
-                (tool.name, Native { tool, runs })
-            }));
+                is_slow = is_slow || runs.is_slow();
+                natives.insert(tool.name, Native { tool, runs });
+            }
         }
         let most = super::Most::read(|name| hosted.setting(name));
         let rule = grants::rule(|name| hosted.setting(name));
@@ -190,7 +196,13 @@ impl Calls {
             },
             grants: Grants::new(rule.expect("the host does not start with others")),
             pictures: PICTURES.map(|name| hosted.setting(name).map(str::to_owned)),
+            is_slow,
         })
+    }
+
+    /// Whether a tool that may be called here takes longer than others.
+    pub fn is_slow(&self) -> bool {
+        self.is_slow
     }
 
     pub fn has(&self, name: &str) -> bool {
@@ -295,6 +307,9 @@ impl Calls {
             if room::ran_short() {
                 return Err(Failed("a change could not be looked at".into()));
             }
+            if stopped == Stopped::Left {
+                return Ok(Told::Left);
+            }
             let (words, reason) = described(stopped);
             keep(Outcome::Denied, Some(reason), None);
             return Ok(Told::refusal(&words));
@@ -342,6 +357,10 @@ impl Calls {
             }
         };
         let ran = self.run(offer, call).await;
+        if ran == Err(Stopped::Left) {
+            taken.give_back().await;
+            return Ok(Told::Left);
+        }
         let ended = ended(ran, called, Told::refusal, keeper).await;
         if let Ok(ended) = &ended {
             if let (Some(key), true, Told::Result(told)) = (&key, ended.is_known, &ended.told) {
@@ -440,6 +459,9 @@ impl Calls {
             None => {
                 let call = self.for_context(offer, named, caller, calling);
                 let ran = self.run(offer, call).await;
+                if ran == Err(Stopped::Left) {
+                    return Ok(Told::Left);
+                }
                 let ran = ran.map(|value| content(JSON, stringify(&value)).into());
                 ended(ran, contents, failure, None).await
             }
@@ -473,7 +495,18 @@ impl Calls {
     }
 
     async fn run(&self, offer: &Offer, call: ToolCall) -> Result<Value, Stopped> {
-        logged(offer, self.native(offer).runs.clone().run(call).await)
+        let ran = self.native(offer).runs.clone().run(call).await;
+        logged(offer, leaves(ran, room::left_nothing()))
+    }
+}
+
+/// A call is left to the TypeScript API only while nothing of it can have been stored, which a reserved key is.
+fn leaves(ran: Result<Value, Stopped>, has_left_nothing: bool) -> Result<Value, Stopped> {
+    match ran {
+        Err(Stopped::Left) if !has_left_nothing => {
+            Err(Failed("a call that stored something could not be finished here".into()).into())
+        }
+        ran => ran,
     }
 }
 
@@ -494,7 +527,8 @@ fn logged<T>(offer: &Offer, ran: Result<T, Stopped>) -> Result<T, Stopped> {
 fn described(stopped: Stopped) -> (String, String) {
     match stopped {
         Stopped::Told(words) => (words.clone(), words),
-        Stopped::Failed(_) => (INTERNAL.into(), INTERNAL_REASON.into()),
+        // A call that is left to another host never comes here.
+        Stopped::Failed(_) | Stopped::Left => (INTERNAL.into(), INTERNAL_REASON.into()),
         Stopped::Provider(words, _) => (words.unwrap_or(PROVIDER).into(), PROVIDER_REASON.into()),
     }
 }
@@ -669,6 +703,7 @@ mod tests {
                 Stopped::Provider(words, Failed(why)) => {
                     Stopped::Provider(*words, Failed(why.clone()))
                 }
+                Stopped::Left => unreachable!("it has nothing to tell"),
             };
             // Whoever may have changed something by a key the host keeps is told where that leaves them.
             let unsure = format!("{words} {}", kept::UNKNOWN);
@@ -723,6 +758,18 @@ mod tests {
                 Outcome::Failed
             };
             assert!(ran.is_err() || ran.is_ok_and(|ran| ran.outcome == expected));
+        }
+    }
+
+    #[test]
+    fn a_call_is_left_to_another_host_only_while_nothing_is_stored() {
+        assert_eq!(leaves(Err(Stopped::Left), true), Err(Stopped::Left));
+        let failed = leaves(Err(Stopped::Left), false);
+        assert!(matches!(failed, Err(Stopped::Failed(_))));
+        for has_left_nothing in [true, false] {
+            let told = || Err(Stopped::told("Not found."));
+            assert_eq!(leaves(told(), has_left_nothing), told());
+            assert_eq!(leaves(Ok(json!(1)), has_left_nothing), Ok(json!(1)));
         }
     }
 
@@ -830,11 +877,12 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 17] = [
+        const COMPARED: [&str; 18] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-bulk.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-changes.ts"),
+            include_str!("../../../__tests__/native-parity/agent-catalog-providers.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-upkeep.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog.ts"),
             include_str!("../../../__tests__/native-parity/agent-channels.ts"),
@@ -850,13 +898,14 @@ mod tests {
             include_str!("../../../__tests__/native-parity/agent-support.ts"),
         ];
         /// What only asks, by a route that is sent a body to say what about.
-        const ASKS: [&str; 8] = [
+        const ASKS: [&str; 9] = [
             "catalog.preview-bulk-blueprint-lifecycle",
             "catalog.preview-bulk-catalog-item-edit",
             "catalog.preview-bulk-catalog-item-lifecycle",
             "catalog.preview-bulk-category-lifecycle",
             "catalog.preview-bulk-publish-catalog-items",
             "catalog.preview-product-measure-profile",
+            "catalog.preview-scope-sync-batch",
             "inventory.preview-stock-cost",
             "ordering.preview-postage-policy",
         ];
