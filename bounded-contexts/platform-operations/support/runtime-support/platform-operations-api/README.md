@@ -75,6 +75,45 @@ with which every consumer reads those events. `actions.rs` stores what staff do 
 [`native-payout-review-hold`](../../../../settlement/features/wallets/api/native-payout-review-hold) holds an
 account's payouts and knows which accounts are the operator's own. `flows.rs` holds the kinds of case as text. A test compares it with `flow-catalog.ts`.
 
+## The policy console
+
+`policy_console.rs` answers `GET /api/platform/policy-console`, `/{policyKey}` and
+`/{policyKey}/documents/{documentId}`, for `platform-policy.view`, and `POST /{policyKey}/revisions`, for
+`platform-policy.manage`. They read the policies of ten contexts, so the host has a name of its own for them,
+`policy-console`, and answers them only where that is named. No environment names it.
+
+1. Which policies there are, what each is for and what holds of it while nobody has set it is in `src/policies.json`.
+   `deployables/platform-api/__tests__/native-policy-console.test.ts` writes that file from the policies themselves,
+   and fails when it is not theirs any more.
+2. A value is told as it is stored, also one its policy could not read. A stored policy that is not in the list is
+   left out, and one that lies with another context than its own is told by the list, as in the TypeScript API.
+3. All three wait for what Platform Operations projects, not for what the other contexts do.
+4. Its login needs `SELECT` on `platform_policy_documents` and `platform_policy_document_history` in the databases of
+   Platform Operations, Payments, Identity, Settlement, Commercial Terms, Marketplace, Pricing, Public Presence,
+   Discovery and Ordering, and what a wait for Platform Operations reads. To set a policy it also needs, in the
+   databases of Platform Operations, Payments, Settlement, Commercial Terms, Marketplace and Discovery, `SELECT` and
+   `INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on
+   `event_store_events_global_position_seq`.
+
+Setting a policy:
+
+1. This host sets the policies whose values it can judge: those that the crates of six contexts export as `POLICIES`.
+   Each judges a value by its context's own rules. `policy_console.rs` of the host lists the six. The TypeScript API
+   sets every other policy, and is sent the request before its body is read.
+2. What is from now on changes the document in force, or makes one. What is from later on is a new document, and the
+   one in force ends where it begins, in one append. While the value in force cannot be read, nothing can be set for
+   later.
+3. Setting a policy stores nothing before its one append, so a request that finds no room here, or one this host
+   cannot judge, is left to the TypeScript API.
+4. A request has no key. The same body sent again is another change, or is refused where it meets the document that
+   the first one made. Of two at once one is refused, as for a policy set by its own route.
+5. A body that is no JSON, is `null`, or holds the character NUL is left to the TypeScript API.
+
+What differs from the TypeScript API:
+
+1. A database that fails is a 500 here and is logged. There it is a 400.
+2. This host reads which document is in force each time. The TypeScript API may go by what it read up to a second ago.
+
 ## What agents read
 
 At `/mcp`, `agents.rs` answers these tools and one address with what the read of a route finds. The
@@ -93,10 +132,11 @@ a short `status` beside it.
 ## What the host relays
 
 1. Below `/api/marketplace/support-requests`: what was attached, and who looked at it.
-2. What is put together from other contexts: `/api/platform/policy-console` and `/provider-connections`. The host
-   also relays `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`,
-   `/insights/ops/series` and `/insights/offer-economics/summary` unless `platform-control` is on, which answers
-   them (`features/projection-operations/api/platform-control-api`).
+2. `POST /api/platform/policy-console/{policyKey}/revisions` for a policy this host cannot judge, and all of the
+   console where `policy-console` is not named, and `/provider-connections`. The host also relays
+   `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`, `/insights/ops/series`
+   and `/insights/offer-economics/summary` unless `platform-control` is on, which answers them
+   (`features/projection-operations/api/platform-control-api`).
 3. The other `POST`s: to attach files to a support request.
 4. Evidence that names files or an upload, by its body and whoever sends it, and a request that is opened with photos.
    The TypeScript API has the store of the files, and records who asked for them. Until this host has both, these

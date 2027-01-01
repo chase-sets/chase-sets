@@ -261,9 +261,14 @@ describe("the platform API's native host in its pod", () => {
       PORT: { value: "8080" },
       PLATFORM_API_UPSTREAM: { value: "http://127.0.0.1:8081" },
       HOSTS: { value: `${service.metadata.name},api.example.test` },
-      PLATFORM_API_NATIVE_CONTEXTS: { value: "collections,notifications,ordering,payments,settlement" },
+      PLATFORM_API_NATIVE_CONTEXTS: {
+        value: "checkout,collections,notifications,ordering,payments,platform-operations,settlement",
+      },
       PLATFORM_API_NATIVE_EXCEPT: {
-        value: "collections:writes,notifications:writes,ordering:writes,payments:writes,settlement:writes",
+        value: [
+          ...["checkout:writes", "collections:writes", "notifications:writes", "ordering:writes", "payments:writes"],
+          ...["platform-operations:writes", "settlement:writes"],
+        ].join(","),
       },
       DATABASE_POOL_MAX: { value: "3" },
       ...Object.fromEntries(componentEnv.map((name) => [name, api[name]])),
@@ -301,7 +306,9 @@ describe("the platform API's native host in its pod", () => {
     for (const [context, reads] of Object.entries(answered)) {
       const files = globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs"));
       const source = files.map((file) => readFileSync(file, "utf8")).join("\n");
-      const [, listed] = /^ {4}reads: &\[([^\]]*)\],$/mu.exec(source);
+      // A crate may have another mount beside its context's.
+      const mount = readFileSync(`${crates[context]}/src/routes.rs`, "utf8");
+      const [, listed] = /^ {4}reads: &\[([^\]]*)\],$/mu.exec(mount);
       // A route names a context by its text or by a constant of its crate.
       const constants = source.matchAll(/^(?:pub(?:\(crate\))? )?const ([A-Z_]+): &str = "([a-z-]+)";$/gmu);
       const named = new Map([...constants].map(([, name, value]) => [name, value]));

@@ -39,6 +39,7 @@ pub mod reviewing {
     };
 }
 
+pub use availability::GOVERNED as POLICIES;
 pub use mode::is_told_here;
 pub use routes::{ASKED_OF_STRIPE, ASKING_STRIPE, CONTEXT, MODE, WEBHOOK};
 
