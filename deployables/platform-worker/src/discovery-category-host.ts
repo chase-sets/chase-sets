@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DiscoveryLocalHost } from "./config";
 import {
+  nativeCatalogImportEnvironment,
   nativeCatalogPromotionEnvironment,
+  nativeHostImportsCatalog,
   nativeListingPictureEnvironment,
   nativeCatalogProviderEnvironment,
   validNativePictures,
@@ -34,6 +36,7 @@ import {
   nativeJobEbayListingSetting,
   nativeJobFurtherContexts,
   nativeJobQueuesForGoogle,
+  nativeJobImportsCatalog,
   nativeJobPromotesCatalog,
   nativeJobSends,
   nativeJobReadsPrepaidSetting,
@@ -796,6 +799,11 @@ export function categoryHostEnvironment(
   if (jobs.some(({ name }) => nativeJobPromotesCatalog(name))) {
     if (!catalogPictures || !validNativePictures(catalogPictures)) refused();
     Object.assign(env, nativeCatalogPromotionEnvironment(catalogPictures, inherited));
+  }
+  // And about importing them, with the lane that does.
+  if (jobs.some(({ name }) => nativeJobImportsCatalog(name))) {
+    if (!nativeHostImportsCatalog(inherited)) refused();
+    Object.assign(env, nativeCatalogImportEnvironment(inherited));
   }
   // And how to send email, with a job that sends notifications.
   if (jobs.some(({ name }) => nativeJobSends(name))) {
@@ -2373,10 +2381,12 @@ function reportIdleCheck(logger: HostLogger, contexts: readonly string[] | undef
     });
 }
 
+type ScheduleOptions = Parameters<typeof createNativeProjectionSchedule>[0];
+
 /** Logs what only the host's schedule knows; each group's passes and recoveries go through its pump. */
 function scheduleReports(
   logger: HostLogger,
-): Pick<Parameters<typeof createNativeProjectionSchedule>[0], "onRan" | "onRefused" | "onUnread" | "onConnection"> {
+): Pick<ScheduleOptions, "onRan" | "onRefused" | "onUnread" | "onConnection"> {
   const observers = new Map<string, NonNullable<ReturnType<typeof hostPassTimingObserver>>>();
   const contextsChanged = (type: string, failing: string, again: string, report: "warn" | "error") => {
     let known: readonly string[] = [];
@@ -2526,9 +2536,12 @@ export async function startDiscoveryCategoryNative(
      * Also let the host schedule its groups itself, on what the idle check reads, instead of
      * being asked for each pass. It then admits its own passes, under this worker's owner id.
      */
-    schedule?: HostSchedule & Readonly<{ pollIntervalMs: number; turns: "one" | "small" }>;
+    schedule?: HostSchedule &
+      Readonly<{ pollIntervalMs: number; turns: "one" | "small" | "any"; wakes?: ScheduleOptions["wakes"] }>;
     /** Called once the host has taken the schedule; what it returns is told how long a group has waited. */
     trackWait?: () => (waitedMs: number) => void;
+    /** Takes how long an event took to its group's turn on that schedule. */
+    onEventToTurn?: ScheduleOptions["onEventToTurn"];
     /** What the host sends its own log lines by (see nativeHostTelemetry); without it, it sends none. */
     telemetry?: Readonly<Record<string, string>>;
     /** Whether this worker's own order commands accept the zero-tax quote, for a group whose runner knows only that one. */
@@ -2653,11 +2666,17 @@ export async function startDiscoveryCategoryNative(
     for (const { name } of jobs.filter((job) => nativeJobSends(job.name))) refuseJob(name, "host", "email");
     jobs = jobs.filter((job) => !nativeJobSends(job.name));
   }
-  // The lane that promotes the providers' records, only where the host keeps their pictures as this worker does.
+  // The lanes that promote the providers' records, only where the host keeps their pictures as this worker does.
   if (!input.catalogPictures || !validNativePictures(input.catalogPictures)) {
     for (const { name } of jobs.filter((job) => nativeJobPromotesCatalog(job.name)))
       refuseJob(name, "host", "catalog-pictures");
     jobs = jobs.filter((job) => !nativeJobPromotesCatalog(job.name));
+  }
+  // And the one that imports them, only where the host serves all that this worker's lane does.
+  if (!nativeHostImportsCatalog(input.launch?.environment ?? process.env)) {
+    for (const { name } of jobs.filter((job) => nativeJobImportsCatalog(job.name)))
+      refuseJob(name, "host", "catalog-imports");
+    jobs = jobs.filter((job) => !nativeJobImportsCatalog(job.name));
   }
   // The one that deletes evidence files, only while this worker may and in a bucket the host takes.
   if (!input.evidence || !validNativeEvidence(input.evidence)) {
@@ -2855,7 +2874,9 @@ export async function startDiscoveryCategoryNative(
           ...scheduler,
           pollIntervalMs: schedule.pollIntervalMs,
           turns: schedule.turns,
+          wakes: schedule.wakes,
           onLooked: input.trackWait?.(),
+          onEventToTurn: input.onEventToTurn,
           ...scheduleReports(input.logger),
         });
       } else if (input.local) throw new Error("Native schedule attestation refused.");

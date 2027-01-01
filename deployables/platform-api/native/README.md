@@ -106,9 +106,9 @@ only a write that has to wait may take some of those. A small answer therefore d
    or at once if 24 MiB were not enough for it, the answer is 503 `unavailable` and it was not parsed. One of
    JSON that would need more than 32 MiB is left to the TypeScript API if the handler said as in 3 that it changes only its
    databases before it asked for the body. Otherwise it is 413 `payload_too_large`, where the TypeScript API would take it.
-   A body over 10 MiB never has room. A route that takes larger ones either stays with the TypeScript API, as Pricing's
-   `POST /api/marketplace/account/bulk-reprice` of up to 34 MiB does, or leaves only those to it (`Asked::Larger`), as
-   Inventory's `POST /api/inventory/import-batches` does above 8 MiB.
+   A body of more than 10.6 MiB never has room. A route of the TypeScript API that takes larger ones leaves those to it
+   before anything of the request is looked at (`Asked::Larger`): Inventory's `POST /api/inventory/import-batches`
+   above 8 MiB, and Pricing's `POST /api/marketplace/account/bulk-reprice` above 10 MiB.
    Files a handler looks at where they are, such as photos, have 64 MiB of their own (`Body::read_files`). They come on
    top of the container's half, and so do the pictures made of them: the program that makes them took up to 387 MiB for
    one photo of 24 megapixels. So a host of 128 MiB must not be given the settings of listing photos. Without them it
@@ -138,8 +138,10 @@ only a write that has to wait may take some of those. A small answer therefore d
 The sizes are constants for the memory the chart gives the host. A host with more memory is told so with
 `PLATFORM_API_NATIVE_ANSWERS_MIB`: how much answers may hold in all, in MiB. 64 is the default and the least. The three parts and
 the most a read may hold grow with it in the proportions above (16, 32, 16 and 24 of 64); what a small request holds, what is left to
-others, and the room of files and streams stay as they are. The container has to have at least as much again. Sizes that a
-route states itself don't change with it, such as the 8 MiB from which Inventory leaves a file to the TypeScript API.
+others, and the room of files and streams stay as they are. The container has to have at least as much again. So do
+the limits of routes that leave what is larger to the TypeScript API (`room::Most`), up to what that API takes. With 256
+this host takes the largest files of Inventory, of Catalog's sets and of Pricing's lists itself, and those of Channels' sync by hand
+up to 32 MiB, the largest of them one at a time. Other sizes a route states stay as they are.
 
 ## How a route moves
 
@@ -204,7 +206,8 @@ a context taken out takes its exceptions with it.
    `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
    Payments, and `channel-connector`, which has those of Channels, Auth and Inventory, are no contexts either, nor is
    [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
-   reads those of eight contexts, nor `ebay-account-deletion`, which has that of Channels. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
+   reads those of eight contexts, nor `ebay-account-deletion`, which has that of Channels, and `ebay-sellers`, which has
+   those of Channels, Inventory and Marketplace. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
    `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
    chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
@@ -299,8 +302,10 @@ a context taken out takes its exceptions with it.
    `GET /api/marketplace/support-requests/{id}/attachments/{attachmentId}` wherever `platform-operations` is answered,
    in production too, and `GET /api/marketplace/operations/return-intake/evidence/{attachmentId}` wherever
    `fulfillment` is, unless they are handed back.
-19. The settings of the mount `ebay-account-deletion`, three of them secrets:
-   [README](../../../bounded-contexts/channels/features/ebay-account-deletion/api/ebay-deletion-api/README.md#settings).
+19. The settings of the mounts `ebay-account-deletion`
+   ([README](../../../bounded-contexts/channels/features/ebay-account-deletion/api/ebay-deletion-api/README.md#settings))
+   and `ebay-sellers`
+   ([README](../../../bounded-contexts/channels/features/ebay-connection/api/ebay-seller-api/README.md#settings)).
 20. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
@@ -334,11 +339,16 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `tools/call` of `discovery.get-google-shopping-sync-job` and `discovery.list-google-shopping-feed-rows` | What the operators' routes for them tell |
 | `POST /mcp`: `tools/call` of `discovery.enqueue-google-shopping-dry-run-full-sync`, `discovery.enqueue-google-shopping-dry-run-maintenance-sync` and `discovery.enqueue-google-shopping-diagnostics-refresh` | The job that was added |
 | `POST /mcp`: `tools/call` of `checkout.get-cart`, `checkout.add-cart-line`, `checkout.update-cart-line` and `checkout.remove-cart-line` | The account's cart, or the line that was changed |
+| `POST /mcp`: `tools/call` of `checkout.select-saved-address` and `checkout.cancel-session` | What came of the change of a checkout |
 | `POST /mcp`: `tools/call` of `identity.get-account`, and for operators of the ten other tools of Identity that read | What Identity's routes for them tell |
 | `POST /mcp`: `tools/call` of 21 tools of Identity that change something, for operators | What came of the change |
+| `POST /mcp`: `tools/call` of the four tools of [Auth](../../../bounded-contexts/auth/support/runtime-support/auth-api/README.md#what-agents-read-and-change) on sign-ins, for operators | What the routes for them tell, or the sign-in as it is after the change |
+| `POST /mcp`: `tools/call` of `identity.create-and-send-invitation` and `identity.resend-and-send-invitation`, for operators, where the routes of Auth and of Identity are both native | The invitation, once its link was sent |
 | `POST /mcp`: `tools/call` of the 24 tools of the Catalog that need `catalog.view`, for operators | What the Catalog's routes for them tell |
 | `POST /mcp`: `tools/call` of 35 tools of the Catalog that change one Category, Blueprint, Reference Record or item, for operators | The record as it is after the change |
 | `POST /mcp`: `tools/call` of ten tools of the Catalog that preview or confirm a change of many Categories, Blueprints or items, for operators | What would come of it, or the job that was added |
+| `POST /mcp`: `tools/call` of `catalog.detach-promotion-target-reference`, for operators, where `catalog-promotions` is named | [Which references an item no longer has](../../../bounded-contexts/catalog/support/authoring-support/catalog-promotions-api/README.md) |
+| `POST /mcp`: `tools/call` of `catalog.create-scopes-from-proposals`, for operators, where `catalog-providers` is named | [Scope Records of proposed sets](../../../bounded-contexts/catalog/support/authoring-support/catalog-providers-api/README.md) |
 | `POST /mcp`: `tools/call` of 13 tools of the Catalog on shipping measures, contents of products, refreshes, mappings of sets, and batches and jobs that are stopped or repeated, for operators | What the Catalog's routes for them tell |
 | `POST /mcp`: `tools/call` of the tools that [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-read) reads for, and of `pricing.recommend-price` | An account's listings, offers, reviews and unlisted stock, the evidence policy for operators, and what to ask for a card |
 | `POST /mcp`: `tools/call` of 17 tools of [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-change) that change something: listings, offers, unlisted stock, and for operators the evidence policy | What came of the change |
@@ -388,8 +398,9 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    itself, such as one because something else is still under way, a call needs a new key. After seven days, and where a
    call never came to an answer, they are told that and nothing is done again. For two minutes such a call counts as
    under way. The same key with other arguments is refused. A call that found no place gives its key back. A failure
-   here may have come after the change, so its caller is told that the outcome is unknown, and the key stays used. That a
-   provider failed is kept and told again like any other answer.
+   here may have come after the change, and a provider that gave no clear answer may have made it. So the caller is told
+   that the outcome is unknown, and the key stays used. That a provider clearly refused is kept and told again like any
+   other answer.
    An answer that is good only once, such as a link to a hosted page (`Tool::answers_once`), is not kept. A repetition
    runs the tool again, which makes the answer anew and changes nothing else.
 8. **Places** are counted in the platform's own database, with those of the TypeScript API and under the same names: one
@@ -413,10 +424,11 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 
 The other tools and resources and the rules for `Origin` have to be written before the TypeScript API can go.
 `native-agent-tools-parity.test.ts`, `native-agent-calls-parity.test.ts`, `native-agent-carts-parity.test.ts`,
+`native-agent-checkout-sessions-parity.test.ts`,
 `native-agent-identity-parity.test.ts`, `native-agent-identity-changes-parity.test.ts`,
 `native-agent-kept-keys-parity.test.ts`, `native-agent-catalog-parity.test.ts`,
 `native-agent-catalog-changes-parity.test.ts`, `native-agent-catalog-bulk-parity.test.ts`,
-`native-agent-catalog-upkeep-parity.test.ts`, `native-agent-marketplace-parity.test.ts`,
+`native-agent-catalog-upkeep-parity.test.ts`, `native-agent-catalog-references-parity.test.ts`, `native-agent-marketplace-parity.test.ts`,
 `native-agent-marketplace-changes-parity.test.ts`,
 `native-agent-pricing-parity.test.ts`, `native-agent-ordering-parity.test.ts`,
 `native-agent-ordering-changes-parity.test.ts`,
@@ -599,7 +611,6 @@ ends, with 1 when a step fails. Nothing runs it yet.
 
 It needs the `DATABASE_URL_` of Identity, Auth, Marketplace, Commercial Terms, Settlement, Public Presence and the Catalog, and
 changes nothing when one is missing. A run that is cut off is finished by the next one. Its lines never tell what a setting says.
-Of the Catalog, the TypeScript bootstrap alone fills in the measures of items that an earlier release wrote without them.
 `native-seed-parity.test.ts` compares it with TypeScript, each going on with what the other made.
 
 ## Running a command while no worker does
@@ -689,9 +700,7 @@ of its SQLSTATE, also where the TypeScript command calls it a failed read.
 Besides the routes that are left to it, this host needs first:
 
 1. The rest of `/mcp`, as [above](#what-agents-find).
-2. The fill of item measures (`fillItemProductMeasuresAtBootstrap`), as long as an environment can have items that
-   a release before the item rows wrote.
-3. The turning on of agents' revocations, which a release does with the TypeScript command.
+2. The turning on of agents' revocations, which a release does with the TypeScript command.
 
 ## Database access
 

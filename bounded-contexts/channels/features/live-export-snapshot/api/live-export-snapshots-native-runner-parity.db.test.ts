@@ -2160,6 +2160,71 @@ it.skipIf(!config)(
         note("x-kept-reads", ...(await itsTurn()));
         await retired(...failing, "xx");
         console.info("x: connections that always fail");
+
+        // A large export is staged in parts, each of them kept, and Inventory hears of it once every row is there.
+        // Whoever comes next goes on from there, whichever runtime that is. The incumbent stages it all at once.
+        const shelf = Array.from({ length: 2_500 }, (_, n) => ({ sku: String(50_000 + n) }));
+        const staged = (store: string) =>
+          told(
+            native.stock,
+            `SELECT (SELECT count(*) FROM inventory_import_snapshot_rows AS row WHERE row.input_id=input.input_id)
+                ||' of '||row_count AS is FROM inventory_import_batch_job_inputs AS input WHERE account_id=$1 ORDER BY row_count`,
+            [accountOf(store)],
+          );
+        const large = async (store: string) => {
+          await connected(store, { reads: false });
+          await sent(store, "large", live(ago(5), ...shelf));
+          await comeDue();
+        };
+        const standing = async (store: string) => [await checks(store), await staged(store), await keeps(store)];
+        /** A native pass whose time is up after two parts. */
+        const interrupted = async (store: string) => {
+          await large(store);
+          const allow = await slow(native.stock, "inventory_import_snapshot_rows", 13, "NEW.row_index % 1000 = 999");
+          note(store + "-begun", await probe(), ...(await standing(store)));
+          await allow();
+          await comeDue();
+        };
+        await large("y-whole");
+        await both("y-whole");
+        note("y-whole-reads", ...(await standing("y-whole")));
+        await interrupted("y-part");
+        note("y-part", await probe(), await ts(), ...(await standing("y-part")));
+        await evened();
+        await interrupted("y-taken");
+        note("y-taken", await ts(native), await ts(), ...(await standing("y-taken")));
+        await evened();
+        // The seller's first location decides how the rows are read, so they are staged for the new one.
+        await interrupted("y-moved");
+        await inStock(
+          "INSERT INTO inventory_storage_locations (storage_location_id,account_id,name,ship_from_code) VALUES ('location-y',$1,'Shelf','US')",
+          [accountOf("y-moved")],
+        );
+        note("y-moved", await probe(), await ts(), ...(await standing("y-moved")));
+        await evened();
+        // A part that fails takes none of those before it with it.
+        await large("y-refused");
+        const allowed = await refusing(
+          native.stock,
+          "inventory_import_snapshot_rows",
+          "INSERT",
+          "NEW.row_index = 1500",
+        );
+        note("y-refused", await probe(), ...(await standing("y-refused")));
+        await allowed();
+        await comeDue();
+        note("y-mended", await probe(), await ts(), ...(await standing("y-refused")));
+        await evened();
+        // A newer export takes its place. Inventory's cleanup of staged inputs clears away what was staged.
+        await interrupted("y-newer");
+        await sent("y-newer", "newer", live(ago(4), { sku: "2501" }));
+        note("y-newer", await probe(), await ts(), ...(await standing("y-newer")));
+        await native.stock.query(
+          "DELETE FROM inventory_import_batch_job_inputs WHERE account_id=$1 AND row_count=2500",
+          [accountOf("y-newer")],
+        );
+        await evened();
+        console.info("y: large exports");
       });
       expect(receipts).toEqual(RECEIPTS);
     } finally {
@@ -2168,7 +2233,7 @@ it.skipIf(!config)(
       await closeMultiContextTestPools(pools);
     }
   },
-  900_000,
+  1_500_000,
 );
 
 // What the native pass listed, did and brought about, and what failed in it; what the incumbent counted or threw; what the native side stored.
@@ -2390,4 +2455,16 @@ const RECEIPTS: readonly string[] = [
   "x-unkept-reads=2401 matching claim 0 | 205 queued 1 rows | 1:1 noted 205 read 205 | 2401 matching claim 0 | 224 queued 1 rows | 1:1 noted 224 read 224 | 2401 matching claim 0, 2402 matching claim 0 | 225 replaced failed 1 rows, 227 queued 1 rows | 1:1+2:1 noted 227 read 227",
   "x-kept=ran 2 2 1 | processed 1 | ",
   "x-kept-reads=2401 matching claim 0, 2402 matching claim 0 | 205 replaced failed 1 rows, 226 queued 1 rows | 1:1+2:1 noted 226 read 226 | 2401 matching claim 0 | 224 queued 1 rows | 1:1 noted 224 read 224 | 2401 matching claim 0, 2402 matching claim 0 | 225 replaced failed 1 rows, 227 queued 1 rows | 1:1+2:1 noted 227 read 227",
+  "y-whole=ran 2 2 1 | processed 1 | ",
+  "y-whole-reads=228 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 228",
+  "y-part-begun=ran 2 2 1 | nothing | 2000 of 2500 | 1:2500 noted 0 read",
+  "y-part=ran 1 1 0 | processed 1 | 229 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 229",
+  "y-taken-begun=ran 2 2 1 | nothing | 2000 of 2500 | 1:2500 noted 0 read",
+  "y-taken=processed 0 | processed 1 | 230 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 230",
+  "y-moved-begun=ran 2 2 1 | nothing | 2000 of 2500 | 1:2500 noted 0 read",
+  "y-moved=ran 1 1 0 | processed 1 | 231 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 231",
+  "y-refused=ran 2 1 0 snapshots.y-refused:record-refused | nothing | 1000 of 2500 | 1:2500 noted 0 read",
+  "y-mended=ran 1 1 0 | processed 1 | 232 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 232",
+  "y-newer-begun=ran 2 2 1 | nothing | 2000 of 2500 | 1:2500 noted 0 read",
+  "y-newer=ran 1 1 1 | processed 2 | 234 queued 1 rows | 1 of 1, 2000 of 2500 | 1:2500+2:1 noted 0 read 234",
 ];

@@ -836,7 +836,6 @@ export const nativeApiStagingExcept = [
   // Only who registers asks this, and registering stays with the TypeScript API.
   "GET /api/auth/registration-consent",
   "auth:writes",
-  "checkout:writes",
 ];
 
 // Those production's host answers. Every write a context has or gains stays with the TypeScript API. Taking
@@ -912,6 +911,8 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
   ],
+  // Whether labels for channel orders cost money here.
+  fulfillment: ["CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED"],
   identity: [
     "CHASE_SETS_DEPLOYMENT_INSTANCE",
     "CHASE_SETS_IMPLEMENTATION_SHA",
@@ -946,9 +947,13 @@ const nativeApiDatabase = (context) =>
     ? "PLATFORM_CONTROL_DATABASE_URL"
     : `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`;
 
-// Settlement's and Payments' setting for Prepaid Balance. Only staging gives it to the TypeScript API
-// (`stagingPrepaidBalanceEnv`), and the chart refuses a host that names a setting its component lacks.
-const nativeApiStagingSettings = ["SETTLEMENT_PREPAID_BALANCE_ENABLED"];
+// Whether accounts can add money, which Payments and Settlement read. The TypeScript API gets these from the same lists
+// of runtime-values.json, so the host can't be told less. Previews have none of them, and the chart refuses a host that
+// names a setting its component lacks.
+const nativeApiFundingSettings = (...lists) => {
+  const runtimeValues = readPlatformRuntimeValues(repoRoot);
+  return lists.flatMap((list) => runtimeValues[list].map(({ name }) => name));
+};
 
 // The connections the host keeps to each database in staging and production, instead of as many as the TypeScript
 // API. The limit of PgBouncer's clients is not known, so what production's host can open in all does not grow
@@ -1031,11 +1036,12 @@ export function nativeApiHostOf(contexts, { except = [], more = [], connections 
 export const nativeApiPreviewHost = nativeApiHostOf(nativeApiPreviewContexts);
 export const nativeApiStagingHost = nativeApiHostOf(nativeApiContexts, {
   except: nativeApiStagingExcept,
-  more: nativeApiStagingSettings,
+  more: nativeApiFundingSettings("stagingPrepaidBalanceEnv"),
   connections: nativeApiStagingConnections,
 });
 export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, {
   except: nativeApiProductionExcept,
+  more: nativeApiFundingSettings("productionPrepaidBalanceEnv", "productionWalletFundingEnv"),
   connections: nativeApiProductionConnections,
 });
 
@@ -1232,6 +1238,8 @@ export function buildPlatformHelmValues(options = {}) {
     schemaVersion: _schemaVersion,
     productionEnvOverrides: _productionEnvOverrides,
     productionEbayEnv,
+    productionPrepaidBalanceEnv,
+    productionWalletFundingEnv,
     stagingEbayEnv,
     stagingPrepaidBalanceEnv,
     stagingApiEnv,
@@ -1279,8 +1287,12 @@ export function buildPlatformHelmValues(options = {}) {
   if (options.deploymentEnvironment === "production") {
     // The API connects real eBay accounts and the worker keeps their access current, so both carry
     // the consent address and the switch beside the application keys every environment names.
-    for (const name of ["platform-api", "platform-worker"]) {
-      components[name] = { ...components[name], env: [...(components[name].env ?? []), ...productionEbayEnv] };
+    // Both also say from one list whether added money is held as Prepaid Balance. Only the API takes such money, so only
+    // it is told who may add some. A release fills those values in from repository variables.
+    const shared = [...productionEbayEnv, ...productionPrepaidBalanceEnv];
+    const own = { "platform-api": [...shared, ...productionWalletFundingEnv], "platform-worker": shared };
+    for (const [name, env] of Object.entries(own)) {
+      components[name] = { ...components[name], env: [...(components[name].env ?? []), ...env] };
     }
   }
   if (options.deploymentEnvironment === "staging") {
@@ -1469,6 +1481,8 @@ export const doksProductionWorkerEnvOverrides = { ...workerJobRunnerSlots, DATAB
 // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
 const productionApiEnvOverrides = {
   CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+  // Sellers can buy real labels for their TCGplayer and eBay orders. Only the API sells them (postage-operations.md).
+  CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED: "true",
   SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: supportPhotoAccessAuthority("production"),
 };
 

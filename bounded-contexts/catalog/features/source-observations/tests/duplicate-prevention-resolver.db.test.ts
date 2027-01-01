@@ -286,6 +286,49 @@ describeDb("duplicate-prevention field rules against projected Catalog Items (db
     return { result, trace };
   }
 
+  /** Items of the same kind, each with a value of its own in one field. */
+  async function addOtherItems(catalogItemId: string, fieldId: string) {
+    await pool.query(
+      `INSERT INTO catalog_items
+       SELECT other.*
+       FROM catalog_items AS item
+       CROSS JOIN generate_series(1, 5000) AS n
+       CROSS JOIN LATERAL jsonb_populate_record(item, jsonb_build_object(
+         'catalog_item_id', 'cat_other_' || n,
+         'field_values', (
+           SELECT jsonb_agg(
+             CASE WHEN entry ->> 'fieldId' = $2 THEN entry || jsonb_build_object('value', 'Other ' || n) ELSE entry END
+           )
+           FROM jsonb_array_elements(item.field_values) AS entry
+         )
+       )) AS other
+       WHERE item.catalog_item_id = $1`,
+      [catalogItemId, fieldId],
+    );
+    await pool.query("VACUUM ANALYZE catalog_items");
+  }
+
+  /** How a statement reads `catalog_items`, from the outside in. */
+  async function itemScans({ sql, values }: TracedQuery) {
+    type Node = Readonly<{
+      "Node Type": string;
+      "Relation Name"?: string;
+      "Index Name"?: string;
+      Plans?: readonly Node[];
+    }>;
+    const { rows } = await pool.query<{ "QUERY PLAN": readonly Readonly<{ Plan: Node }>[] }>(
+      `EXPLAIN (FORMAT JSON) ${sql}`,
+      [...values],
+    );
+    const scans = (node: Node): readonly string[] => [
+      ...(node["Relation Name"] === "catalog_items" || node["Index Name"] === "catalog_items_field_values_idx"
+        ? [node["Node Type"]]
+        : []),
+      ...(node.Plans ?? []).flatMap(scans),
+    ];
+    return scans(rows[0]!["QUERY PLAN"][0]!.Plan);
+  }
+
   it("refuses two projected Japanese TCGdex items through the resolved expansion record, whose name has no key", async () => {
     const observation = observe(tcgdexPokemonCardSourceObservationMappingContract, {
       ...tcgdexFixture,
@@ -425,6 +468,13 @@ describeDb("duplicate-prevention field rules against projected Catalog Items (db
       }
 
       expect((await resolveRule()).result).toMatchObject({ status: "matched", catalogItemId });
+
+      await addOtherItems(catalogItemId, requiredFieldIds[0]!);
+      const { result, trace } = await resolveRule();
+      expect(result).toMatchObject({ status: "matched", catalogItemId });
+      const byFields = trace.filter(({ sql }) => sql.includes("item.field_values @>"));
+      expect(byFields).toHaveLength(1);
+      expect(await itemScans(byFields[0]!)).toEqual(["Bitmap Heap Scan", "Bitmap Index Scan"]);
     },
   );
 

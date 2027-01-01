@@ -232,7 +232,7 @@ components:
           memory: "160Mi"
       env:
         PLATFORM_API_NATIVE_CONTEXTS: "auth,catalog,catalog-promotions,channels,checkout,collections,commercial-terms,customer-feedback,discovery,fulfillment,identity,inventory,marketplace,notifications,operator-session,ordering,payments,platform-control,platform-operations,policy-console,pricing,public-presence,settlement"
-        PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/items,POST /api/marketplace/account/listings/{id}/photos,POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace,GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg,POST /api/marketplace/account/listings/{id}/photos/views,GET /api/channels/connections/{connectionId}/manual-sync,POST /api/channels/connections/{connectionId}/manual-sync/compose,POST /api/channels/connections/{connectionId}/manual-sync/ingest,POST /api/channels/connections/{connectionId}/manual-sync/resume-listings,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/download,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/release,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/verify,POST /api/channels/connections/{id}/activate,POST /api/channels/connections/{id}/disconnect,POST /api/inventory/checkout-reservations,POST /api/settlement/payouts,POST /api/settlement/payouts/preview,GET /api/auth/admin/pilot/social/google/start,GET /api/auth/admin/social/google/start,GET /api/auth/social/{provider}/callback,GET /api/auth/social/{provider}/start,GET /api/auth/registration-consent,auth:writes,checkout:writes"
+        PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/items,POST /api/marketplace/account/listings/{id}/photos,POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace,GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg,POST /api/marketplace/account/listings/{id}/photos/views,GET /api/channels/connections/{connectionId}/manual-sync,POST /api/channels/connections/{connectionId}/manual-sync/compose,POST /api/channels/connections/{connectionId}/manual-sync/ingest,POST /api/channels/connections/{connectionId}/manual-sync/resume-listings,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/download,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/release,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/verify,POST /api/channels/connections/{id}/activate,POST /api/channels/connections/{id}/disconnect,POST /api/inventory/checkout-reservations,POST /api/settlement/payouts,POST /api/settlement/payouts/preview,GET /api/auth/admin/pilot/social/google/start,GET /api/auth/admin/social/google/start,GET /api/auth/social/{provider}/callback,GET /api/auth/social/{provider}/start,GET /api/auth/registration-consent,auth:writes"
         DATABASE_POOL_MAX: "2"
         REALTIME_STREAM_LIMITER: "memory"
       componentEnv:
@@ -268,6 +268,7 @@ components:
         - "CHASE_SETS_CHECKOUT_CLOSED"
         - "CHASE_SETS_DEPLOYMENT_INSTANCE"
         - "CHASE_SETS_IMPLEMENTATION_SHA"
+        - "CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED"
         - "CHASE_SETS_MARKETPLACE_ORIGIN"
         - "CHASE_SETS_OFFER_LIFECYCLE_OPEN"
         - "CHASE_SETS_RATE_LIMIT_AUTH_REGISTER_IP_MAX"
@@ -324,6 +325,8 @@ components:
       - name: "CHASE_SETS_CHECKOUT_CLOSED"
         value: "false"
       - name: "CHASE_SETS_OFFER_LIFECYCLE_OPEN"
+        value: "false"
+      - name: "CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED"
         value: "false"
       - name: "ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS"
         value: ""

@@ -20,7 +20,9 @@ use chase_sets_projection_runner::{
     },
 };
 use serde_json::{Value, json};
-use std::{cell::RefCell, collections::HashMap, num::NonZeroU32, time::Duration};
+use std::{
+    cell::RefCell, collections::HashMap, num::NonZeroU32, sync::OnceLock, time::Duration,
+};
 
 mod paid;
 pub mod planned;
@@ -38,8 +40,9 @@ use start::{Start, Started, at, start};
 
 const CATALOG: &str = "catalog";
 const TCGPLAYER: &str = "tcgplayer";
-/// No scope is taken later in a pass than this.
-const STARTING: Duration = Duration::from_secs(10);
+/// No scope is taken later in a pass than this. The import lane, which has its pass begin with this,
+/// takes no job after 5 seconds.
+const STARTING: Duration = Duration::from_secs(3);
 /// On this attempt and any later one a scope that the database did not let start has failed.
 const ATTEMPTS: i32 = 5;
 
@@ -205,11 +208,25 @@ impl Settings {
     }
 }
 
-/// Public so the host's registry reads its schedule.
-pub struct Batches;
+static SET_UP: OnceLock<Settings> = OnceLock::new();
+
+/// Names the settings once, before the first pass. False if they were named already.
+pub fn set_up(settings: Settings) -> bool {
+    SET_UP.set(settings).is_ok()
+}
+
+/// What the import lane sees to before its jobs, in its own pass, after the host has named the
+/// settings.
+pub async fn see_to(steps: &mut Steps<'_>, owner: &str) -> Result<Done, Error> {
+    let settings = SET_UP.get().ok_or(Error::Session)?;
+    pass(steps, owner, settings).await
+}
+
+/// A pass of its own, for the parity fixture.
+struct Batches;
 
 impl Batches {
-    pub const SCHEDULE: Schedule = Schedule {
+    const SCHEDULE: Schedule = Schedule {
         name: "catalog.scope-sync-batches",
         target: CATALOG,
         statement_seconds: NonZeroU32::new(15).unwrap(),
@@ -218,8 +235,7 @@ impl Batches {
     };
 }
 
-/// One leased pass for the parity fixture. No host has the job before the import lane serves what
-/// it asks for.
+/// One leased pass without the import lane, for the parity fixture.
 pub async fn run_served(
     interval_ms: i32,
     target: Endpoint<'_>,

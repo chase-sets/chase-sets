@@ -34,6 +34,8 @@ const pools = "Node's own pools; the native host has its own limits";
 const host = "how the Node process starts the native host, which is the worker itself without Node";
 const messages = "sending text messages, which no native part does yet";
 const queries = "embedding a search query, which only the API does";
+const stored =
+  "wakes that Node's relay stores for groups of the host's schedule, which a worker without Node never needs";
 const received = "checking what Stripe sends, which only the API does";
 
 /** What only the TypeScript worker reads, and why the native one needs none of it. */
@@ -70,6 +72,7 @@ const nodeOnly = {
   WORKER_NATIVE_SCHEDULER: host,
   WORKER_NATIVE_JOB_SCHEDULE: host,
   WORKER_NATIVE_TELEMETRY: host,
+  WORKER_NATIVE_WAKE: stored,
   WORKER_DISCOVERY_HOST_BINARY: host,
   CHASE_SETS_DEV_POSTGRES_CA: host,
   STRIPE_WEBHOOK_SECRET_PREVIOUS: received,
@@ -432,6 +435,7 @@ const written = {
   "a group twice": { ...dev, WORKER_NATIVE_PROJECTION_GROUPS: "policy-pricing, policy-pricing" },
   "a job twice": { ...dev, WORKER_NATIVE_JOBS: "catalog.product-measure-sweep,catalog.product-measure-sweep" },
   "two turns": { ...dev, ...scheduled, WORKER_NATIVE_TURNS: "small" },
+  "two long turns": { ...dev, ...scheduled, WORKER_NATIVE_TURNS: "any" },
   "other turns": { ...dev, ...scheduled, WORKER_NATIVE_TURNS: "Small" },
   "disputes from a time on": { ...dev, LOST_DISPUTE_CANCELLATION_FROM: " 2028-02-29T23:59:59.999Z " },
   "disputes from a day": { ...dev, LOST_DISPUTE_CANCELLATION_FROM: "2027-01-15" },

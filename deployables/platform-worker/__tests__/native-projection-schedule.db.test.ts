@@ -81,7 +81,7 @@ function configuration() {
     !binary ||
     !isAbsolute(binary) ||
     !["16", "18"].includes(major) ||
-    !["one", "small"].includes(turns) ||
+    !["one", "small", "any"].includes(turns) ||
     // The spec finds each worker's host, and what became of it, under /proc.
     process.platform !== "linux"
   )
@@ -802,9 +802,27 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     note("applied beside a pass of some five seconds after ms " + Math.round(performance.now() - began));
     // Each pass has a lease number of its own, and this one ends with a page.
     const during = (await lease("waitlist"))?.fencing_token === held.fencing_token;
-    expect(during).toBe(turns === "small");
+    expect(during).toBe(turns !== "one");
     await level("waitlist", last);
     await pace("waitlist", 0);
+    for (const group of groupNames) await proven(group);
+  });
+
+  step("a group with more than a page to apply waits for a long pass unless any may pass beside it", async () => {
+    await level("user-preferences", await append("user-preferences"));
+    const { last, held } = await midPass("waitlist");
+    const before = await checkpoint("user-preferences");
+    const position = await append("user-preferences", 240);
+    const began = performance.now();
+    await until("a page of the second group", 60_000, async () => {
+      return (await checkpoint("user-preferences")).position >= before.position + 100;
+    });
+    note("a page applied beside a pass of some five seconds after ms " + Math.round(performance.now() - began));
+    const during = (await lease("waitlist"))?.fencing_token === held.fencing_token;
+    expect(during).toBe(turns === "any");
+    await pace("waitlist", 0);
+    await level("waitlist", last);
+    await level("user-preferences", position);
     for (const group of groupNames) await proven(group);
   });
 
@@ -1141,6 +1159,77 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     for (const { moves } of movers) expect(Number(moves)).toBeGreaterThanOrEqual(3);
     for (const group of groupNames) await proven(group);
     expect(await second.signal("SIGTERM")).toBe(0);
+  });
+
+  step("the wake relay tells the schedule of events without storing wakes, and stores one when it ends", async () => {
+    const group = "user-preferences";
+    const { context, checkpoint: key } = groups[group];
+    const relayed = async () =>
+      (
+        await rowsOf<{ position: string; reason: string }>(
+          pools.control!,
+          "SELECT required_position::text AS position, metadata ->> 'projectionWakeRelayCatchUpReason' AS reason FROM platform_projection_wake_intents WHERE checkpoint_key = $1 AND origin = 'relay' ORDER BY required_position",
+          [key],
+        )
+      ).map((row) => [Number(row.position), row.reason] as const);
+    const committed = () => poolOf(group).query("SELECT pg_notify('platform_event_store_commits', '{}')");
+    /** Whether the relay has passed that event, by what it logged of it. */
+    const passed = async (worker: Pod, type: string, position: number) =>
+      (await worker.lines("projection-wake-relay.fan_out." + type)).some(
+        (line) => line.sourceContextName === context && Number(line.lastGlobalPosition) >= position,
+      );
+    const relaying = (id: string, mode: "off" | "native") =>
+      pod(id, "native", {
+        WORKER_PROJECTION_WAKE_RELAY_ENABLED: "true",
+        WORKER_NATIVE_WAKE: mode,
+        WORKER_LISTENER_DATABASE_URL_IDENTITY: environment.DATABASE_URL_IDENTITY!,
+      });
+    for (const mode of ["off", "native"] as const) {
+      const type = mode === "native" ? "scheduled" : "succeeded";
+      const worker = await relaying("relaying-" + mode, mode);
+      await until("the relay to be at work", 120_000, async () => {
+        await committed();
+        return passed(worker, type, await append(group));
+      });
+      const from = await append(group);
+      await level(group, from);
+      const took: number[] = [];
+      for (let i = 0; i < 20; i++) {
+        const last = await append(group);
+        const since = performance.now();
+        await committed();
+        await until("the event's turn", 30_000, async () => (await checkpoint(group)).position >= last);
+        took.push(performance.now() - since);
+        // Longer than a look, so that none finds the next event as soon as it is there.
+        await sleep(700 + i * 17);
+      }
+      took.sort((one, other) => one - other);
+      note(
+        "from an event to its turn with WORKER_NATIVE_WAKE=" +
+          mode +
+          ", ms: median " +
+          Math.round(took[10]!) +
+          ", 90 percent " +
+          Math.round(took[18]!),
+      );
+      const stored = (await relayed()).filter(([position]) => position > from);
+      if (mode === "off") expect(stored.length).toBeGreaterThan(0);
+      else {
+        expect(stored).toEqual([]);
+        const { last } = await midPass(group);
+        await committed();
+        await until("the relay to pass the event", 30_000, () => passed(worker, type, last));
+        process.kill(await worker.host(), "SIGKILL");
+        const owed = await until("the wake that the relay owes", 60_000, async () =>
+          (await relayed()).find(([position]) => position >= last),
+        );
+        expect(owed).toEqual([last, "schedule-ended"]);
+        await pace(group, 0);
+        await level(group, last, 180_000);
+      }
+      await proven(group);
+      expect(await worker.signal("SIGTERM")).toBe(0);
+    }
   });
 
   step("checkpoints move only as they were read, with nothing else to see to", async () => {
@@ -1607,7 +1696,8 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
         times.length === jobs.minutely.length &&
         times.every((row) => row.ended) &&
         told.length === every(jobs).length &&
-        told.every((row) => row.ran && row.state !== "running") && { times, told }
+        // One that did something reads `running` until a later pass finds nothing.
+        told.every((row) => row.ran && (row.state !== "running" || row.last_processed > 0)) && { times, told }
       );
     });
 
@@ -1676,12 +1766,17 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       await jobsDone(mixed, 30_000);
       expect((await worker.lines("native-job-schedule.started")).length).toBe(schedule === "native" ? 1 : 0);
       expect(await worker.lines("platform-worker.runner.failed")).toEqual([]);
+      const failed = (await worker.lines()).filter((line) =>
+        String(line.message).startsWith("Native scheduled job item failed"),
+      );
+      expect(failed).toEqual([]);
       expect(await worker.signal("SIGTERM")).toBe(0);
       expect(await jobLeases()).toEqual([]);
       left.push({
         said,
         times: times.map((row) => [row.name, row.interval, row.next]),
-        told: told.map((row) => [row.runner_name, row.runner_kind, row.state, row.last_processed, row.last_error]),
+        // Without state and count: a later pass that finds nothing changes both, and when it comes differs.
+        told: told.map((row) => [row.runner_name, row.runner_kind, row.last_error]),
       });
     }
     expect(left[1]).toEqual(left[0]);

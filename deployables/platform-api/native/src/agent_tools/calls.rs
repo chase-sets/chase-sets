@@ -30,11 +30,16 @@ use std::{collections::HashMap, sync::Arc};
 /// What the contexts offer.
 pub const OFFERED: &[&Tools] = &[
     &agents::TOOLS,
+    &chase_sets_auth_api::agents::TOOLS,
+    &chase_sets_auth_api::agents::inviting::TOOLS,
     &chase_sets_catalog_api::agents::TOOLS,
     &chase_sets_catalog_api::agents::changes::TOOLS,
     &chase_sets_catalog_api::agents::many::TOOLS,
     &chase_sets_catalog_api::agents::upkeep::TOOLS,
+    &chase_sets_catalog_promotions_api::agents::TOOLS,
+    &chase_sets_catalog_providers_api::agents::TOOLS,
     &chase_sets_channels_api::agents::TOOLS,
+    &chase_sets_checkout_api::agents::SESSION_TOOLS,
     &chase_sets_checkout_api::agents::TOOLS,
     &chase_sets_fulfillment_api::agent_changes::TOOLS,
     &chase_sets_fulfillment_api::agent_shipments::TOOLS,
@@ -63,6 +68,8 @@ const AGAIN: &str = "idempotency-replay";
 /// What is said of a provider's failure where a tool has no better words: `describeMcpFailure`.
 const PROVIDER: &str = "An outside provider couldn't complete this request. Try again later.";
 const PROVIDER_REASON: &str = "provider-error";
+/// What is said instead, whatever words the tool has, where the provider may have made the change.
+const UNCONFIRMED: &str = "An outside provider didn't confirm this request.";
 /// All that is kept of a change that its context did not make, which tells its caller more.
 const NOT_MADE: &str = "owner-command-failed";
 const NO_KEY: &str = "Owner-authoritative tools require a canonical UUIDv4 idempotency key.";
@@ -80,6 +87,8 @@ const ORIGINS: &str = r#"name="chase-sets-public-origins" content="""#;
 /// What of this host a tool may be answered with. The host puts it beside its databases.
 #[derive(Default)]
 pub struct Here {
+    /// The enabled contexts. Another one's tools are not even built, since its databases may not be here.
+    contexts: Vec<&'static str>,
     /// The routes of the enabled contexts that are answered here.
     routes: Vec<(Method, &'static str)>,
     /// None where neither a call can be counted nor what became of it be kept.
@@ -88,7 +97,9 @@ pub struct Here {
 
 impl Here {
     pub fn new(ownership: &Ownership, streams: Option<&Streams>) -> Self {
+        let contexts = ownership.contexts().iter();
         Self {
+            contexts: contexts.map(|context| context.mount.name).collect(),
             routes: ownership
                 .answered()
                 .map(|rule| (rule.method.clone(), rule.path))
@@ -104,6 +115,20 @@ impl Here {
     fn answers(&self, tool: &Tool) -> bool {
         let mut reads = tool.reads_too.iter().map(|path| (Method::GET, *path));
         self.routes.contains(&tool.same_as) && reads.all(|route| self.routes.contains(&route))
+    }
+
+    /// Those of a context that may be answered here.
+    fn offers(&self, of: &'static Tools) -> impl Iterator<Item = &'static Tool> {
+        let is_enabled = self.contexts.contains(&of.context);
+        let tools = of.tools.iter().filter(move |_| is_enabled);
+        tools.filter(move |tool| self.answers(tool))
+    }
+
+    /// The same with all that it changes, once there is something that runs it.
+    fn runs(&self, tool: &Tool, runs: &dyn Runs) -> bool {
+        let makes_too = runs.makes_too(tool);
+        let has = |routes: &[(Method, &str)]| routes.iter().all(|it| self.routes.contains(it));
+        self.answers(tool) && makes_too.is_some_and(has)
     }
 }
 
@@ -178,15 +203,12 @@ impl Calls {
         let streams = here.streams.clone()?;
         let mut natives = HashMap::new();
         for of in OFFERED {
-            let mut answered = of.tools.iter().filter(|tool| here.answers(tool)).peekable();
+            let mut answered = here.offers(of).peekable();
             if answered.peek().is_none() {
                 continue;
             }
             let runs = (of.runs)(hosted);
-            let answered = answered.filter(|tool| {
-                let routes = runs.makes_too(tool);
-                routes.is_some_and(|routes| routes.iter().all(|route| here.routes.contains(route)))
-            });
+            let answered = answered.filter(|tool| here.runs(tool, &*runs));
             natives.extend(answered.map(|tool| {
                 let runs = runs.clone();
                 (tool.name, Native { tool, runs })
@@ -479,6 +501,7 @@ impl Calls {
             is_operators: offer.boundary.scope == Scope::Operator,
             is_repeat: false,
             origin: calling.origin.to_owned(),
+            address: calling.address.map(str::to_owned),
             trace: calling.trace,
         }
     }
@@ -500,7 +523,7 @@ fn result_in(answer: &str) -> Option<String> {
 }
 
 fn logged<T>(offer: &Offer, ran: Result<T, Stopped>) -> Result<T, Stopped> {
-    if let Err(Stopped::Failed(why) | Stopped::Provider(_, why)) = &ran {
+    if let Err(Stopped::Failed(why) | Stopped::Provider { why, .. }) = &ran {
         tracing::error!(
             r#type = "platform-api.native.failed",
             step = "tool",
@@ -517,7 +540,9 @@ fn described(stopped: Stopped) -> (String, String) {
     match stopped {
         Stopped::Told(words) => (words.clone(), words),
         Stopped::Failed(_) | Stopped::Relayed => (INTERNAL.into(), INTERNAL_REASON.into()),
-        Stopped::Provider(words, _) => (words.unwrap_or(PROVIDER).into(), PROVIDER_REASON.into()),
+        Stopped::Provider { words, .. } => {
+            (words.unwrap_or(PROVIDER).into(), PROVIDER_REASON.into())
+        }
     }
 }
 
@@ -617,14 +642,22 @@ async fn ended(
             is_known: true,
         },
         Err(stopped) => {
-            // `isInternalFailure`: only a failure here leaves open what was done.
-            let is_known = !matches!(stopped, Stopped::Failed(_) | Stopped::Relayed);
+            // What was done is left open by a failure here and by a provider that gave no clear answer.
+            let is_known = !stopped.is_unknown();
+            let is_providers = matches!(stopped, Stopped::Provider { .. });
             let (words, reason) = described(stopped);
             let (words, reason) = match keeper {
                 None => (words, reason),
                 Some(Keeper::Owner) => (words, NOT_MADE.into()),
                 Some(Keeper::Platform) if is_known => (words, reason),
-                Some(Keeper::Platform) => (format!("{words} {}", kept::UNKNOWN), reason),
+                Some(Keeper::Platform) => {
+                    let words = if is_providers {
+                        UNCONFIRMED
+                    } else {
+                        words.as_str()
+                    };
+                    (format!("{words} {}", kept::UNKNOWN), reason)
+                }
             };
             Ended {
                 told: refuses(&words),
@@ -688,6 +721,11 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(text).unwrap(), long);
 
         let failed = Stopped::Failed(Failed("a column is missing".into()));
+        let provider = |words, is_unclear| Stopped::Provider {
+            words,
+            is_unclear,
+            why: Failed("status 500".into()),
+        };
         for (stopped, words, reason) in [
             (
                 Stopped::Told("Item not found.".into()),
@@ -695,30 +733,37 @@ mod tests {
                 "Item not found.",
             ),
             (failed, INTERNAL, INTERNAL_REASON),
+            (provider(None, false), PROVIDER, PROVIDER_REASON),
+            (provider(None, true), PROVIDER, PROVIDER_REASON),
             // Nobody knows here whether it has left nothing.
             (Stopped::Relayed, INTERNAL, INTERNAL_REASON),
             (
-                Stopped::Provider(None, Failed("status 500".into())),
-                PROVIDER,
+                provider(Some("Start again."), false),
+                "Start again.",
                 PROVIDER_REASON,
             ),
             (
-                Stopped::Provider(Some("Start again."), Failed("status 500".into())),
+                provider(Some("Start again."), true),
                 "Start again.",
                 PROVIDER_REASON,
             ),
         ] {
-            let is_known = !matches!(stopped, Stopped::Failed(_) | Stopped::Relayed);
+            let (is_known, of_provider) = match &stopped {
+                Stopped::Told(_) => (true, false),
+                Stopped::Failed(_) | Stopped::Relayed => (false, false),
+                Stopped::Provider { is_unclear, .. } => (!is_unclear, true),
+            };
             let again = || match &stopped {
                 Stopped::Told(words) => Stopped::Told(words.clone()),
                 Stopped::Failed(Failed(why)) => Stopped::Failed(Failed(why.clone())),
                 Stopped::Relayed => Stopped::Relayed,
-                Stopped::Provider(words, Failed(why)) => {
-                    Stopped::Provider(*words, Failed(why.clone()))
-                }
+                Stopped::Provider {
+                    words, is_unclear, ..
+                } => provider(*words, *is_unclear),
             };
             // Whoever may have changed something by a key the host keeps is told where that leaves them.
-            let unsure = format!("{words} {}", kept::UNKNOWN);
+            let why = if of_provider { UNCONFIRMED } else { words };
+            let unsure = format!("{why} {}", kept::UNKNOWN);
             let of_platform = if is_known { words } else { &unsure };
             for (keeper, words, reason) in [
                 (None, words, reason),
@@ -900,6 +945,68 @@ mod tests {
         Hosted::new(databases, settings, limits)
     }
 
+    /// The route that a tool of a context names. A change may be one of another context.
+    fn the_rule(own: &Context, method: &Method, path: &str) -> &'static Rule {
+        let rules = move |of: &'static Context| {
+            let rules = of.mount.rules.iter();
+            rules.filter(move |it| (&it.method, it.path) == (method, path))
+        };
+        let (own, others): (Vec<_>, Vec<_>) = crate::CONTEXTS
+            .iter()
+            .copied()
+            .partition(|of| of.mount.name == own.mount.name);
+        let mut found: Vec<_> = own.into_iter().flat_map(rules).collect();
+        if found.is_empty() && method != Method::GET {
+            found = others.into_iter().flat_map(rules).collect();
+        }
+        assert_eq!(found.len(), 1, "{method} {path} is not one route");
+        found[0]
+    }
+
+    /// With the route of either context left to the TypeScript API, so is the whole tool.
+    #[tokio::test]
+    async fn a_tool_of_two_contexts_needs_the_routes_of_both() {
+        let inviting = &chase_sets_auth_api::agents::inviting::TOOLS;
+        let context = crate::CONTEXTS
+            .iter()
+            .find(|it| it.mount.name == inviting.context);
+        let runs = (inviting.runs)(&nowhere(context.unwrap()));
+        for tool in inviting.tools {
+            let all: Vec<_> = [tool.same_as.clone()]
+                .into_iter()
+                .chain(runs.makes_too(tool).unwrap().iter().cloned())
+                .collect();
+            let has = |routes: Vec<_>| {
+                let here = Here {
+                    routes,
+                    ..Here::default()
+                };
+                here.runs(tool, &*runs)
+            };
+            assert!(has(all.clone()), "{}", tool.name);
+            assert_eq!(all.len(), 2);
+            for left in 0..all.len() {
+                let mut some = all.clone();
+                some.remove(left);
+                assert!(!has(some), "{}", tool.name);
+            }
+        }
+    }
+
+    /// Its route may be another context's, which alone is not enough to build it.
+    #[test]
+    fn nothing_is_offered_by_a_context_that_is_not_enabled() {
+        let inviting = &chase_sets_auth_api::agents::inviting::TOOLS;
+        for (context, offered) in [("identity", 0), (inviting.context, inviting.tools.len())] {
+            let here = Here {
+                contexts: vec![context],
+                routes: inviting.tools.iter().map(|it| it.same_as.clone()).collect(),
+                streams: None,
+            };
+            assert_eq!(here.offers(inviting).count(), offered, "{context}");
+        }
+    }
+
     /// What is offered does what a route here does. A read stores nothing. A change has a key under which its
     /// context or the host makes it once, and what its caller agreed to.
     ///
@@ -907,14 +1014,17 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 23] = [
+        const COMPARED: [&str; 28] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-bulk.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-changes.ts"),
+            include_str!("../../../__tests__/native-parity/agent-catalog-references.ts"),
+            include_str!("../../../__tests__/native-parity/agent-catalog-scopes.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-upkeep.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog.ts"),
             include_str!("../../../__tests__/native-parity/agent-channels.ts"),
+            include_str!("../../../__tests__/native-parity/agent-checkout-sessions.ts"),
             include_str!("../../../__tests__/native-parity/agent-economics.ts"),
             include_str!("../../../__tests__/native-parity/agent-fulfillment.ts"),
             include_str!("../../../__tests__/native-parity/agent-fulfillment-changes.ts"),
@@ -923,6 +1033,7 @@ mod tests {
             include_str!("../../../__tests__/native-parity/agent-kept-keys.ts"),
             include_str!("../../../__tests__/native-parity/agent-inventory.ts"),
             include_str!("../../../__tests__/native-parity/agent-inventory-changes.ts"),
+            include_str!("../../../__tests__/native-parity/agent-invitations.ts"),
             include_str!("../../../__tests__/native-parity/agent-marketplace.ts"),
             include_str!("../../../__tests__/native-parity/agent-marketplace-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-ordering.ts"),
@@ -930,6 +1041,7 @@ mod tests {
             include_str!("../../../__tests__/native-parity/agent-pricing.ts"),
             include_str!("../../../__tests__/native-parity/agent-seller-attention.ts"),
             include_str!("../../../__tests__/native-parity/agent-shipment-changes.ts"),
+            include_str!("../../../__tests__/native-parity/agent-sessions.ts"),
             include_str!("../../../__tests__/native-parity/agent-support.ts"),
         ];
         /// What only asks, by a route that is sent a body to say what about.
@@ -974,9 +1086,7 @@ mod tests {
             let runs = (of.runs)(&hosted);
             for tool in of.tools {
                 let (method, path) = &tool.same_as;
-                let mut rules = context.mount.rules.iter();
-                let rule = rules.find(|rule| (&rule.method, &rule.path) == (method, path));
-                let rule = rule.unwrap_or_else(|| panic!("{} is no route", tool.name));
+                let rule = the_rule(context, method, path);
                 // Nobody gets by a tool what the route would refuse them.
                 let offer = catalog.offers().find(|offer| offer.name == tool.name);
                 let offer = offer.unwrap_or_else(|| panic!("{} is not let in", tool.name));
@@ -1016,9 +1126,7 @@ mod tests {
                 for (method, path) in
                     makes_too.unwrap_or_else(|| panic!("{} lacks something", tool.name))
                 {
-                    let mut rules = context.mount.rules.iter();
-                    let made = rules.find(|it| (&it.method, &it.path) == (method, path));
-                    let made = made.unwrap_or_else(|| panic!("{path} is no route"));
+                    let made = the_rule(context, method, path);
                     assert!(!asked.is_read, "{} changes something", tool.name);
                     assert!(
                         is_as_strict(made),

@@ -545,6 +545,7 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tokio-postgres",
+ "tracing",
  "url",
 ]
 
@@ -728,11 +729,124 @@ dependencies = [
  "base64 0.22.1",
  "chase-sets-channels-connection-runner",
  "chase-sets-projection-runner",
+ "form_urlencoded",
+ "percent-encoding",
+ "reqwest 0.12.28",
  "ring",
  "serde",
  "serde_json",
  "tokio",
  "zeroize",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-listing-check-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-setup-check-runner",
+ "chase-sets-channels-ebay-setup-runner",
+ "chase-sets-channels-observation-retry-runner",
+ "chase-sets-channels-outbound-operations-runner",
+ "chase-sets-projection-runner",
+ "chrono",
+ "form_urlencoded",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "unicode-normalization",
+ "zeroize",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-listing-label-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-listing-check-runner",
+ "chase-sets-channels-outbound-operations-runner",
+ "chase-sets-projection-runner",
+ "flate2",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "zeroize",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-listing-photos-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-listing-check-runner",
+ "chase-sets-channels-ebay-listing-label-runner",
+ "chase-sets-marketplace-listing-photos",
+ "chase-sets-platform-runtime",
+ "chase-sets-projection-runner",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-listing-stock-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-listing-check-runner",
+ "chase-sets-channels-ebay-listing-label-runner",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-orders-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-observation-retry-runner",
+ "chase-sets-inventory-channel-sale-recorder",
+ "chase-sets-projection-runner",
+ "chrono",
+ "form_urlencoded",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "zeroize",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-setup-check-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-connection-health-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-setup-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-setup-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-connection-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
 ]
 
 [[package]]
@@ -753,11 +867,16 @@ name = "chase-sets-channels-observation-retry-runner"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "bytes",
  "chase-sets-projection-runner",
+ "chrono",
  "icu_collator",
  "icu_locale_core",
  "serde_json",
  "sha2 0.10.9",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -768,13 +887,18 @@ dependencies = [
  "chase-sets-channel-tracking-writeback-runner",
  "chase-sets-channels-connection-health-runner",
  "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-ebay",
  "chase-sets-channels-live-export-snapshot-runner",
  "chase-sets-channels-sync-run-runner",
  "chase-sets-projection-runner",
  "chrono",
+ "futures-util",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
  "tokio-postgres",
+ "url",
+ "zeroize",
 ]
 
 [[package]]
@@ -1087,6 +1211,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-ebay-seller-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-channels-api",
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-listing-check-runner",
+ "chase-sets-channels-ebay-listing-photos-runner",
+ "chase-sets-channels-ebay-listing-stock-runner",
+ "chase-sets-channels-ebay-orders-runner",
+ "chase-sets-channels-observation-retry-runner",
+ "chase-sets-event-store",
+ "chase-sets-inventory-api",
+ "chase-sets-marketplace-listing-photos",
+ "chase-sets-marketplace-public-gallery",
+ "chase-sets-projection-runner",
+ "chrono",
+ "http",
+ "serde_json",
+ "sha2 0.11.3",
+ "tracing",
+]
+
+[[package]]
 name = "chase-sets-event-core-postgres-read-model"
 version = "0.1.0"
 
@@ -1238,6 +1386,7 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-inventory-channel-sku-rematch-runner",
  "chase-sets-inventory-current-item",
+ "chase-sets-inventory-draft-listing-message",
  "chase-sets-inventory-import-batch-jobs-runner",
  "chase-sets-inventory-order-reservation-runner",
  "chase-sets-owner-writes",
@@ -1264,6 +1413,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",
+ "tokio-postgres",
  "unicode-normalization",
 ]
 
@@ -1341,6 +1491,9 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -1461,6 +1614,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-runner",
+ "chase-sets-marketplace-public-gallery",
  "chase-sets-object-storage",
  "chase-sets-picture-maker",
  "chase-sets-projection-runner",
@@ -1473,9 +1627,13 @@ dependencies = [
 name = "chase-sets-marketplace-listing-runner"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chase-sets-marketplace-offer-runner",
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -1526,8 +1684,12 @@ dependencies = [
 name = "chase-sets-marketplace-offer-runner"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -1868,6 +2030,7 @@ dependencies = [
  "chase-sets-customer-feedback-api",
  "chase-sets-discovery-api",
  "chase-sets-ebay-deletion-api",
+ "chase-sets-ebay-seller-api",
  "chase-sets-event-store",
  "chase-sets-fulfillment-api",
  "chase-sets-identity-api",
