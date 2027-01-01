@@ -298,9 +298,9 @@ impl Connector {
         let waiting = self.looks(compose::WAITING, &of).await?;
         let waiting = count(waiting.first().ok_or_else(rows::unread)?, "waiting")?;
         let waiting = usize::try_from(waiting).unwrap_or(usize::MAX);
-        Ok(room::sets_aside(waiting.saturating_mul(MEMBER))
-            .await
-            .is_ok())
+        // The room stays, for what is read of them later.
+        let room = room::step(room::makes(waiting.saturating_mul(MEMBER)));
+        Ok(room.await.is_ok())
     }
 
     /// A statement by itself.
