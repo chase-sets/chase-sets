@@ -84,8 +84,11 @@ export function createNativeProjectionSchedule(
     /** What the host must attest to be asked. */
     fingerprint: string;
     pollIntervalMs: number;
-    /** `small`: a group with little to do may have its turn beside another's; `one` at a time by default. */
-    turns?: "one" | "small";
+    /**
+     * `small`: a group with little to do may have its turn beside another's. `any`: or one with much to
+     * do. `one` at a time by default.
+     */
+    turns?: "one" | "small" | "any";
     /** `told`: the wake relay tells the host of events and stores no wakes for these groups; `stored` by default. */
     wakes?: "stored" | "told";
     /** Every pass the host ran, including those this worker asked for itself. */
@@ -424,6 +427,8 @@ export function createNativeProjectionSchedule(
         contexts: [...new Set([...unverified, ...unseen])],
         misconfigured: misconfigured.filter((name) => unverified!.has(name)),
       },
+    /** The groups whose turn is under way, the one that began first in front. */
+    turning: () => [...turning.keys()],
     stop,
   });
 }

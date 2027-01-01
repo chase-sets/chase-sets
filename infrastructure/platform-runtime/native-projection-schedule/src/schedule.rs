@@ -37,6 +37,16 @@ pub struct Scheduled {
     pub share: Option<Share>,
 }
 
+/// Which groups may have a turn beside another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Beside {
+    None,
+    /// Those with little to do.
+    Small,
+    /// Those first, else one with a page to do or more.
+    Any,
+}
+
 /// Keeps a pass or recovery that the worker asks of a group itself apart from the turns
 /// the schedule gives it. It outlives a schedule.
 #[derive(Default)]
@@ -207,18 +217,20 @@ impl Looks {
 
 /// Schedules the groups until `stop`, then ends once the turn under way has. `gates`: one
 /// for each group.
+#[allow(clippy::too_many_arguments)]
 pub async fn schedule<H: Host>(
     groups: &[Scheduled],
     gates: &[&Gate],
     databases: &Databases<'_>,
     host: &H,
     poll: Duration,
+    beside: Beside,
     looks: &Looks,
     stop: impl Future<Output = ()>,
 ) {
     // Its first look reads every source anyway.
     looks.asked.take();
-    let schedule = Schedule::new(groups, gates, databases, host, poll);
+    let schedule = Schedule::new(groups, gates, databases, host, poll, beside);
     tokio::select! {
         // The schedule's own end is the only one.
         biased;
@@ -446,8 +458,11 @@ struct Schedule<'a, S, H> {
     /// The groups that wait for their turn, by place.
     queue: RefCell<BTreeSet<(u64, usize)>>,
     queued: Notify,
-    /// The group that has the first turn.
+    /// Which groups may have the second turn.
+    may: Beside,
+    /// The groups that have the first turn and the second.
     turning: Cell<Option<usize>>,
+    second: Cell<Option<usize>>,
     /// Told when the second turn may have become possible for a group.
     beside: Notify,
     /// Counts the places given and the turns begun, so that they can be told apart in time.
@@ -471,6 +486,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         store: &'a S,
         host: &'a H,
         poll: Duration,
+        may: Beside,
     ) -> Self {
         assert_eq!(groups.len(), gates.len(), "one gate for each group");
         let mut contexts: BTreeMap<&'static str, Watched> = BTreeMap::new();
@@ -494,7 +510,9 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             contexts,
             queue: RefCell::default(),
             queued: Notify::new(),
+            may,
             turning: Cell::new(None),
+            second: Cell::new(None),
             beside: Notify::new(),
             clock: Cell::new(0),
             lent: Cell::default(),
@@ -559,9 +577,13 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                 self.beside.notified().await;
                 continue;
             };
+            self.second.set(Some(i));
             let began = Instant::now();
             let ended = self.turn(i, true).await;
+            self.second.set(None);
             self.over(i, ended, began.elapsed());
+            // Whoever waited for a database of this one can have the first turn now.
+            self.queued.notify_one();
         }
     }
 
@@ -637,34 +659,75 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             let ready = queue.iter().filter(|at| ready(at.1));
             lent = ready.min_by_key(|at| (Reverse(work(at.1)), **at)).copied();
         }
-        let next = lent.unwrap_or(next);
+        let mut next = lent.unwrap_or(next);
+        // While a long pass has the second turn, one that needs its databases would keep this
+        // turn idle until the end of it. Whoever does not goes ahead, and does so once for all
+        // that wait for anything else. Those that wait for the long pass alone lose little by
+        // it: no second turn that begins later passes them for their databases, but for an
+        // event's within `EXTRA_WAIT`. One that can only have the first turn may also wait for
+        // the pass that went ahead to end.
+        // Until there is one, it keeps its place in the line, which no second turn passes.
+        if self.may == Beside::Any
+            && let Some(second) = self.second.get()
+            && let Some(running) = self.groups[second].share.as_ref()
+            && let Some(share) = self.groups[next.1].share.as_ref()
+            && !share.beside(running)
+        {
+            let kept = |i: usize| {
+                let share = self.groups[i].share.as_ref();
+                share.is_some_and(|share| !share.apart(running))
+            };
+            let others = queue.iter().filter(|(_, i)| !kept(*i));
+            let oldest = others.map(|(_, i)| self.tracks[*i].borrow().arrived.1);
+            let oldest = oldest.min()?;
+            let may =
+                |at: &(u64, usize)| self.passes(at.1) && self.tracks[at.1].borrow().turned < oldest;
+            (next, lent) = (self.first_beside(&queue, running, may)?, None);
+        }
         queue.remove(&next);
         self.tracks[next.1].borrow_mut().turned = self.count();
         Some((next.1, lent.is_some()))
     }
 
-    /// Takes out of the queue the group that may have a turn beside the first one: the first
-    /// in line with little to do whose databases none before it needs. One that has to wait
-    /// for a database so keeps those behind it from it, and the order in which the groups come
-    /// to a database is that of the line.
+    /// Takes out of the queue the group that may have a turn beside the first one. One with
+    /// much to do has it only while none with little to do could.
     fn next_beside(&self) -> Option<usize> {
         let mut queue = self.queue.borrow_mut();
         let first = self.groups[self.turning.get()?].share.as_ref()?;
+        let next = self
+            .first_beside(&queue, first, |at| self.is_small(at.1))
+            .or_else(|| {
+                let any = self.may == Beside::Any;
+                any.then(|| self.first_beside(&queue, first, |at| self.passes(at.1)))?
+            })?;
+        queue.remove(&next);
+        self.tracks[next.1].borrow_mut().turned = self.count();
+        Some(next.1)
+    }
+
+    /// The first in line that `may` and that can pass beside the one that runs, whose
+    /// databases none before it needs. One that has to wait for a database so keeps those
+    /// behind it from it, and the order in which the groups come to a database is that of
+    /// the line.
+    fn first_beside(
+        &self,
+        queue: &BTreeSet<(u64, usize)>,
+        running: &Share,
+        may: impl Fn(&(u64, usize)) -> bool,
+    ) -> Option<(u64, usize)> {
         let (firsts, others): (Vec<_>, Vec<_>) =
             queue.iter().copied().partition(|at| self.goes_first(at.1));
-        let mut before = vec![first];
+        let mut before = vec![running];
         for at in firsts.into_iter().chain(others) {
             // Which databases one that needs the host to itself uses is not known.
             let share = self.groups[at.1].share.as_ref()?;
             let waits = queue.iter().any(|other| self.awaits(at.1, other.1));
             if before.iter().all(|other| share.apart(other))
-                && share.beside(first)
+                && share.beside(running)
                 && !waits
-                && self.is_small(at.1)
+                && may(&at)
             {
-                queue.remove(&at);
-                self.tracks[at.1].borrow_mut().turned = self.count();
-                return Some(at.1);
+                return Some(at);
             }
             before.push(share);
         }
@@ -685,29 +748,36 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
     }
 
     /// Whether the group's turn is a pass with less than a page to read, as far as is known.
-    /// One that fails, or is to be rebuilt, or whose databases do not answer has the first turn.
     fn is_small(&self, i: usize) -> bool {
+        !self.tracks[i].borrow().slow && self.behind_by(i).is_some_and(|events| events < PAGE)
+    }
+
+    /// Whether the group's turn is a pass, as far as is known. One that fails, or is to be
+    /// rebuilt, or whose databases do not answer has the first turn.
+    fn passes(&self, i: usize) -> bool {
+        self.behind_by(i).is_some()
+    }
+
+    /// How many positions the group's pass has before it. None where its turn may be anything
+    /// else than a pass that applies them.
+    fn behind_by(&self, i: usize) -> Option<i64> {
         let track = self.tracks[i].borrow();
         let group = &self.groups[i].group;
-        if track.slow
-            || track.failing
+        if track.failing
             || track.recovering.is_some()
             || track.held_open.is_some()
             || self.host.refuses(i).is_some()
             || self.unread(group).is_some()
         {
-            return false;
+            return None;
         }
         let at = &self.contexts[group.context];
-        let place = at.groups.iter().position(|group| *group == i);
+        let place = at.groups.iter().position(|group| *group == i)?;
         let rows = at.rows.borrow();
-        let stored = place.and_then(|place| rows.get(place));
-        let (Some(stored), Some(heads)) = (stored, self.known_heads(group)) else {
-            return false;
-        };
+        let (stored, heads) = (rows.get(place)?, self.known_heads(group)?);
         let members = stored.members.iter().zip(&heads);
         let behind = members.map(|(member, head)| (head - member.position.unwrap_or(0)).max(0));
-        matches!(stored.standing(group), Standing::Serving { .. }) && behind.sum::<i64>() < PAGE
+        matches!(stored.standing(group), Standing::Serving { .. }).then(|| behind.sum())
     }
 
     fn count(&self) -> u64 {

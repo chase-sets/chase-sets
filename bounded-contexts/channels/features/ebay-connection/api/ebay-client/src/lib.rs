@@ -13,6 +13,7 @@ mod credential;
 mod keyring;
 #[cfg(feature = "provider")]
 mod provider;
+mod subject;
 #[cfg(test)]
 #[cfg(feature = "provider")]
 mod tests;
@@ -38,6 +39,7 @@ pub use provider::{
     ANSWER, Answered, CALLING, Call, Ebay, Feed, Listings, REFRESHING, REVOCATION, Reply, Unread,
     component, error_ids,
 };
+pub use subject::{SealedSubject, is_subject};
 
 /// The one provider whose Connections these jobs touch.
 pub const PROVIDER: &str = "ebay";
