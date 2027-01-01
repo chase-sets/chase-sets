@@ -75,9 +75,22 @@ export async function listProductMeasureProfiles(db: PgQueryable) {
 
 export async function listResolvedProductMeasuresByProductIds(db: PgQueryable, productIds: readonly string[]) {
   if (!productIds.length) return [];
+  // An item's one row lists its products, each with the place of its measure among the item's different measures
+  // and its selected options. The item's id is what a product's id has before its first "::". A product the row
+  // does not list has no measure, so an emptied row reads as no row.
   const result = await db.query<Pick<CatalogResolvedProductMeasureRow, "product_id" | "measure_snapshot">>(
-    `SELECT product_id, measure_snapshot FROM catalog_resolved_product_measures
-     WHERE product_id = ANY($1::text[])`,
+    `SELECT requested.product_id,
+            CASE WHEN jsonb_typeof(shared.measure) = 'object'
+                 THEN shared.measure
+                   || jsonb_build_object('productId', requested.product_id, 'selectedOptions', listed.product -> 1)
+                 ELSE nullif(shared.measure, 'null'::jsonb)
+            END AS measure_snapshot
+     FROM (SELECT DISTINCT unnest($1::text[]) AS product_id) AS requested
+     JOIN catalog_item_product_measures AS kept
+       ON kept.catalog_item_id = split_part(requested.product_id, '::', 1)
+     CROSS JOIN LATERAL (SELECT kept.products -> requested.product_id AS product) AS listed
+     CROSS JOIN LATERAL (SELECT kept.measures -> (listed.product ->> 0)::int AS measure) AS shared
+     WHERE listed.product IS NOT NULL`,
     [productIds],
   );
   return result.rows;

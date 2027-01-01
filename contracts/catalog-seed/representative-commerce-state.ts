@@ -458,6 +458,20 @@ export async function prepareRepresentativeCatalogUsageCandidatesByIds(
   return candidates;
 }
 
+/**
+ * The Products of the Catalog Item row `kept` of `catalog_item_product_measures`, each with its measure put
+ * together again from the item's measure, the Product's id and its selected options. An emptied row has none.
+ */
+const itemProductMeasuresSql = `(
+       SELECT listed.key AS product_id,
+              CASE WHEN jsonb_typeof(kept.measures -> (listed.value ->> 0)::int) = 'object'
+                   THEN (kept.measures -> (listed.value ->> 0)::int)
+                     || jsonb_build_object('productId', listed.key, 'selectedOptions', listed.value -> 1)
+                   ELSE nullif(kept.measures -> (listed.value ->> 0)::int, 'null'::jsonb)
+              END AS measure_snapshot
+       FROM jsonb_each(kept.products) AS listed
+     )`;
+
 export async function loadRepresentativeCatalogUsageCandidates(
   db: RepresentativeQueryable,
   options: Readonly<{ limit?: number }> = {},
@@ -478,9 +492,10 @@ export async function loadRepresentativeCatalogUsageCandidates(
        ) AS product_measure_snapshots,
        item.updated_at
      FROM catalog_items item
-     JOIN catalog_resolved_product_measures measure
-       ON measure.catalog_item_id = item.catalog_item_id
-      AND measure.measure_snapshot IS NOT NULL
+     JOIN catalog_item_product_measures kept
+       ON kept.catalog_item_id = item.catalog_item_id
+     JOIN LATERAL ${itemProductMeasuresSql} measure
+       ON measure.measure_snapshot IS NOT NULL
      WHERE item.status = 'active'
      GROUP BY
        item.catalog_item_id,
@@ -536,9 +551,10 @@ export async function loadRepresentativeCatalogUsageCandidatesByIds(
        ) AS product_measure_snapshots,
        item.updated_at
      FROM catalog_items item
-     JOIN catalog_resolved_product_measures measure
-       ON measure.catalog_item_id = item.catalog_item_id
-      AND measure.measure_snapshot IS NOT NULL
+     JOIN catalog_item_product_measures kept
+       ON kept.catalog_item_id = item.catalog_item_id
+     JOIN LATERAL ${itemProductMeasuresSql} measure
+       ON measure.measure_snapshot IS NOT NULL
      WHERE item.status = 'active'
        AND item.catalog_item_id = ANY($1::text[])
      GROUP BY
@@ -1268,8 +1284,9 @@ async function loadCurrentRepresentativeCatalogItemIds(
      WHERE item.status = 'active'
        AND NOT EXISTS (
          SELECT 1
-         FROM catalog_resolved_product_measures measure
-         WHERE measure.catalog_item_id = item.catalog_item_id
+         FROM catalog_item_product_measures kept
+         CROSS JOIN LATERAL ${itemProductMeasuresSql} measure
+         WHERE kept.catalog_item_id = item.catalog_item_id
            AND measure.measure_snapshot IS NOT NULL
        )
      ORDER BY item.updated_at DESC, item.catalog_item_id ASC
