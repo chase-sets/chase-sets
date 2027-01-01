@@ -55,7 +55,7 @@ JSON answers under `/mcp` and `/ucp`, and those of any other route called with a
 
 While a payment waits for confirmation, `payments.get-payment` and the payment resource give `payment_page_url`, the payment's page on the marketplace (`/account/payments/<paymentId>`). The agent gives the buyer that address; the buyer signs in there and pays, or finishes what the bank asks for. The hosted page of `payments.start-payment-method-setup` is not a payment and stays in its answer.
 
-An MCP tool or resource answers a provider's failure in Chase Sets' own words. The provider's text, status and code are in the API log under `failed at a provider`, without client secrets, and the audit reason is `provider-error` unless the tool keeps its own.
+An MCP tool or resource answers a provider's failure in Chase Sets' own words. The kind of failure and the provider's status and code are in the API log under `failed at a provider`, without the provider's text, and the audit reason is `provider-error` unless the tool keeps its own.
 
 ## ChatGPT App Connector
 

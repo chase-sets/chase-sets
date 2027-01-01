@@ -203,10 +203,10 @@ describe("answers to agents", () => {
       expect(confirmed + read + resource).not.toMatch(/No such|cs_live|resource_missing/);
       expect(logged).toHaveBeenCalledTimes(3);
       for (const [, failure] of logged.mock.calls) {
-        expect(failure).toMatchObject({
+        expect(failure).toEqual({
+          category: expect.any(String),
           providerStatus: 404,
           providerCode: "resource_missing",
-          message: "No such checkout.session: 'cs_live_synthetic' for [removed]",
         });
       }
     } finally {
