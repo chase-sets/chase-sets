@@ -289,9 +289,10 @@ const counted = (header: string, text: string) =>
 
 /**
  * What a side that had trouble storing something may say of it in its headers: another place, since a try that was
- * rolled back uses places up, or less, since it never heard what it stored.
+ * rolled back uses places up, or less, since it never heard what it stored. Or nothing was stored in the end, and the
+ * native host may not speak of it at all.
  */
-export type Commits = "elsewhere" | "unheard";
+export type Commits = "elsewhere" | "unheard" | "undone";
 const isPlace = /(?<="maxGlobalPosition":")\d+|^\d+$/gu;
 
 export type AskOf = Ask | ((side: Side) => Ask);
@@ -400,6 +401,10 @@ export class Comparison {
       if (transport.has(header)) continue;
       const isCommit = header.startsWith("chase-sets-commit-");
       if (commits === "unheard" && header === "chase-sets-commit-receipt") continue;
+      if (commits === "undone" && (isCommit || header === "chase-sets-consistency")) {
+        if (native.headers[header] !== undefined) this.note(name, `header ${header}: told of what was undone`);
+        continue;
+      }
       const [left, right] = [typescript.headers[header] ?? own[header], native.headers[header]];
       // The native host's server adds that an answer with a cookie is for one browser alone.
       if (header === "cache-control" && native.headers["set-cookie"] && right === `private, ${left}`) continue;

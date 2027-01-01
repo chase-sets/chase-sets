@@ -1,7 +1,7 @@
 import { atOnce, type Bench } from "./bench";
 import { accounts } from "./callers";
 import { trap, type Caught } from "./collections-failures";
-import type { Ask } from "./compare";
+import type { Ask, Commits } from "./compare";
 import { sides, type Side } from "./databases";
 import { eligibility } from "./ebay-new-listings-seed";
 import { connectionNames, connectionOf, readable, type ConnectionName } from "./ebay-sellers-subject";
@@ -527,10 +527,10 @@ const event = (kind: string): Caught => ({
 export async function failingSetups(bench: Bench) {
   const { compare, at, databases } = bench;
   const asks = (generation: number) => at(setupOf("dying"), "owner", sends(choiceOf(generation)));
-  const failing = async (name: string, write: Caught, ask: Ask = asks(1)) => {
+  const failing = async (name: string, write: Caught, ask: Ask = asks(1), commits?: Commits) => {
     const undo = await Promise.all(sides.map((side) => trap(databases.on(side, "channels"), true, write)));
     try {
-      await compare.same(`${name}, while it cannot be stored`, 409, ask);
+      await compare.same(`${name}, while it cannot be stored`, 409, ask, { commits });
     } finally {
       for (const one of undo) await one();
     }
@@ -547,8 +547,8 @@ export async function failingSetups(bench: Bench) {
   await failing("a choice", writes("channels_ebay_seller_setup"));
   await failing("its event", event("channels.ebay-seller-setup.selected"));
   await failing("the connection's event", event("channels.connection.activated"));
-  await failing("what was put right", writes("channel_connection_health"));
-  await failing("the new check", writes("channels_ebay_listing_checks"));
+  await failing("what was put right", writes("channel_connection_health"), asks(1), "undone");
+  await failing("the new check", writes("channels_ebay_listing_checks"), asks(1), "undone");
   await found(bench, [noPayment]);
   await change(
     bench,

@@ -430,13 +430,15 @@ impl Ebay {
         action: &str,
         fields: &[(&str, &str)],
     ) -> Result<reqwest::Response, reqwest::Error> {
-        let mut body = form_urlencoded::Serializer::new(String::new());
-        body.extend_pairs(fields);
+        // The writer may not be held while eBay is waited for.
+        let body = form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(fields)
+            .finish();
         self.client
             .post(format!("{}/identity/v1/oauth2/token{action}", self.base))
             .basic_auth(&self.client_id, Some(self.client_secret.as_str()))
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(body.finish())
+            .body(body)
             .send()
             .await
     }
