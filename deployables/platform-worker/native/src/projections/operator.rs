@@ -21,6 +21,7 @@ use chase_sets_projection_schedule::{
     wire,
 };
 use std::{cell::RefCell, collections::HashMap, time::Duration};
+use tokio::sync::MutexGuard;
 
 /// A rebuild is as far as it can get once it has replayed what its sources held when it began.
 /// Their ends are read behind the appends under way, for at most this long.
@@ -79,7 +80,8 @@ impl Rows for Databases<'_> {
 pub trait Target {
     fn group(&self) -> &Group;
     fn verbs(&self) -> Verbs;
-    fn gate(&self) -> &Gate;
+    /// None while the schedule recovers the group.
+    async fn hold(&self) -> Option<MutexGuard<'_, ()>>;
     async fn ask(&self, request: &str) -> Result<String, Cause>;
 }
 
@@ -92,8 +94,8 @@ impl Target for Asked<'_> {
         self.verbs
     }
 
-    fn gate(&self) -> &Gate {
-        self.gate
+    async fn hold(&self) -> Option<MutexGuard<'_, ()>> {
+        self.gate.hold().await
     }
 
     async fn ask(&self, request: &str) -> Result<String, Cause> {
@@ -153,9 +155,14 @@ impl<T: Target, R: Rows> Requests<'_, T, R> {
             // Read again with the next call.
             return Called::Begun;
         };
-        if stored.settled(group) {
-            return Called::Done;
+        match stored.settled(group) {
+            true => Called::Done,
+            false => self.goes_on(i, &stored),
         }
+    }
+
+    fn goes_on(&self, i: usize, stored: &Stored) -> Called {
+        let group = self.targets[i].group();
         let heads = self.heads.borrow();
         let held = heads
             .get(&i)
@@ -166,11 +173,28 @@ impl<T: Target, R: Rows> Requests<'_, T, R> {
         }
     }
 
+    /// Somebody else has the group. If they rebuild it, that is the rebuild asked for: the host goes
+    /// on with one that is under way and never begins another.
+    async fn joined(&self, i: usize) -> Called {
+        let group = self.targets[i].group();
+        let stored = self.rows.stored(group).await;
+        if !stored.is_ok_and(|stored| stored.is_rebuilding(group)) {
+            return Called::Held;
+        }
+        match self.read_heads(group).await {
+            Ok(Some(heads)) => {
+                self.heads.borrow_mut().insert(i, heads);
+                Called::Begun
+            }
+            _ => Called::Held,
+        }
+    }
+
     /// The first step: it resets the group, or goes on with a rebuild that is under way.
     async fn begin(&self, i: usize) -> Called {
         let target = &self.targets[i];
-        let Some(_held) = target.gate().hold().await else {
-            return Called::Held;
+        let Some(_held) = target.hold().await else {
+            return self.joined(i).await;
         };
         let group = target.group();
         let heads = match self.read_heads(group).await {
@@ -182,17 +206,20 @@ impl<T: Target, R: Rows> Requests<'_, T, R> {
         let reply = target.ask(target.verbs().rebuild).await;
         let reply = reply.map_or_else(StepReply::Failed, |reply| wire::step_reply(&reply));
         let step = match reply {
-            StepReply::Contended => return Called::Held,
+            StepReply::Contended => return self.joined(i).await,
             StepReply::Failed(cause) => {
-                // One that only a blocked stream holds open is refused as well.
-                if let Called::Failed { words, passing } = self.stands(i).await {
-                    return Called::Failed { words, passing };
-                }
-                return failed(match cause {
-                    Cause::Overrun => STEP_OVERRAN,
-                    Cause::Waiting => STEP_WAITS,
-                    _ => STEP_FAILED,
-                });
+                let stored = self.rows.stored(group).await;
+                let begun = stored.ok().filter(|stored| stored.is_rebuilding(group));
+                let called = begun.map(|stored| self.goes_on(i, &stored));
+                return match (called, cause) {
+                    // One that only a blocked stream holds open is refused as well.
+                    (Some(called @ Called::Failed { .. }), _) => called,
+                    // It reset the group and had no time for more.
+                    (Some(called), Cause::Overrun | Cause::Waiting) => called,
+                    (None, Cause::Overrun) => failed(STEP_OVERRAN),
+                    (None, Cause::Waiting) => failed(STEP_WAITS),
+                    _ => failed(STEP_FAILED),
+                };
             }
             StepReply::Stepped { step, .. } => step,
         };
@@ -259,7 +286,7 @@ impl<T: Target, R: Rows> Groups for Requests<'_, T, R> {
         let Some(member) = member(target.group(), checkpoint) else {
             return failed(RETRY_FAILED);
         };
-        let Some(_held) = target.gate().hold().await else {
+        let Some(_held) = target.hold().await else {
             return Called::Held;
         };
         let several = target.group().members.len() > 1;

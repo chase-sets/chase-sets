@@ -185,9 +185,9 @@ pub(crate) fn ignored_wakes(env: &Env<'_>) -> Result<Vec<String>, Refusal> {
         let parts = key.split_once(':');
         parts.is_some_and(|(context, name)| !context.is_empty() && !name.is_empty())
     };
-    if let Some(key) = env.list(NAME).iter().find(|key| !is_key(key)) {
+    if !env.list(NAME).iter().all(is_key) {
         return Err(Refusal(format!(
-            "{NAME} entries must use the form <target-context>:<projection-name>, got '{key}'."
+            "{NAME} entries must use the form <target-context>:<projection-name>."
         )));
     }
     Ok(env.set(NAME))
@@ -195,14 +195,8 @@ pub(crate) fn ignored_wakes(env: &Env<'_>) -> Result<Vec<String>, Refusal> {
 
 pub(crate) fn recipients(env: &Env<'_>) -> Result<Vec<String>, Refusal> {
     const NAME: &str = "CUSTOMER_FEEDBACK_ATTENTION_TEAM_RECIPIENT_USER_IDS";
-    let stranger = env
-        .list(NAME)
-        .into_iter()
-        .find(|id| !id.starts_with("usr_"));
-    if let Some(id) = stranger {
-        return Err(Refusal(format!(
-            "{NAME} entries must be stable user ids, got '{id}'."
-        )));
+    if !env.list(NAME).iter().all(|id| id.starts_with("usr_")) {
+        return Err(Refusal(format!("{NAME} entries must be stable user ids.")));
     }
     Ok(env.set(NAME))
 }

@@ -4,7 +4,7 @@
 `deployables/platform-worker/src/config.ts`: the same names, defaults and refusals. A worker without Node uses it, so
 the one worker Deployment can start either program with the same variables.
 
-It has no dependency, opens no connection and logs nothing. A refusal names the variable, never the value of a secret.
+It has no dependency, opens no connection and logs nothing. A refusal names the variable and never repeats its value.
 What holds a secret has no `Debug`.
 
 ## Kept in step
@@ -34,10 +34,13 @@ holds what that worker gives its host, or keeps from it and why, with everything
 environments. `scripts/native-worker-host.mjs` writes it, and its test fails when it is out of date.
 
 Where the TypeScript worker keeps a part and runs it itself, this one has nobody to leave it to: it does not start, and
-names each part with the reason. A group or job that it does not know is refused in the same way.
+names each part with the reason. A list with a group or job that it does not know is refused in the same way.
 
 ## Differences
 
+- TypeScript says which entry of `WORKER_WAKE_DISABLED_PROJECTIONS` or
+  `CUSTOMER_FEEDBACK_ATTENTION_TEAM_RECIPIENT_USER_IDS` it refuses. This one does not, and it names the list instead of a
+  group or job that it does not know: a key may have been put into the wrong variable.
 - `PORT` has to be the number of a port. TypeScript takes any text and fails when it listens.
 - Lists without an order of their own are sorted by bytes, not by the rules of a language.
 - `WORKER_NATIVE_TURNS` counts by itself. In TypeScript it has no effect unless the host has the schedule, which a

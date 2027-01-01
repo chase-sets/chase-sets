@@ -853,19 +853,23 @@ Crash recovery of the unlogged search tables (see "Rebuild" above) needs no hand
 
 ### What Keeps The Worker On Node
 
-`/usr/local/bin/chase-sets-discovery-projections --check`, run in the worker's image with the worker's environment, says what would stop that worker from running without Node. It starts nothing and writes nothing. It opens one session at a time, one for each database, and asks only who it is logged in as and where. It prints one line for each thing in the way, as `<part>: <reason>`, never a value, and fails; with nothing in the way it prints nothing and succeeds.
+`/usr/local/bin/chase-sets-discovery-projections --check`, run in the worker's image with the worker's environment, says what would stop that worker from running without Node. It starts nothing and writes nothing. It opens one session at a time, one for each database and one for each pool, and asks only who it is logged in as and where. It prints one line for each thing in the way, as `<part>: <reason>`, and fails; with nothing in the way it prints nothing and succeeds. It names only variables and parts that it knows, and never repeats what a variable holds.
+
+It covers the settings, the groups, the jobs, the care of the projections' own tables (`projection-ledger-compaction`, `projection-generation-retention`), the watch over refunds that wait (`waiting-refunds`), and the databases. The program that starts all of it without Node is not built yet, nor are its own wake-up by notifications and most of its metrics, and the check does not say so.
 
 | Reason | What it means |
 | --- | --- |
 | `not-listed` | The worker runs this group or job in TypeScript: it is missing in `WORKER_NATIVE_PROJECTION_GROUPS` or `WORKER_NATIVE_JOBS` |
-| `typescript-only` | There is no native runner for this job |
+| `typescript-only` | There is no native code for this yet |
+| `unknown` | The named variable lists a group or job that the host does not know |
 | `further-lane` | A lane count is above 1, and the native worker runs only the first lane |
 | `ignored-wakes` | `WORKER_WAKE_DISABLED_PROJECTIONS` names this projection, which the native schedule does not heed |
 | `settings: ...` | The worker's settings are refused, with the variable's name |
-| `database <name>: ...` | The database did not answer (`connect`, `deadline`, `database`) or is not the one its address says (`refused`) |
+| `database <name>: ...`, `pool <name>: ...` | The database, or the pool it is read through, did not answer (`connect`, `deadline`, `database`) or is not the one its address says (`refused`) |
 | `databases: not-asked` | Another line says why the host does not start, so no database was asked |
 
 Any other reason names what a listed group or job lacks, such as `stripe` or `binding`. A job that the settings switch off is in nobody's way and is not named. The check does not look at tables, functions or the version of a schema.
+
 ## Ledger Maintenance
 
 Workers run `projection-ledger-compaction` as a separate maintenance runner. It removes applied ledger rows older than the durable checkpoint safety window and should not be run inline with event application. A worker runs it when it starts and then every ten minutes. Each round removes everything that is due, and a failed round is tried again after the loop's usual backoff.

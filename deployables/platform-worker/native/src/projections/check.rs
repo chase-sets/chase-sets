@@ -1,5 +1,6 @@
 //! What keeps the worker of an environment from running without Node. It reads the worker's own
-//! variables, changes nothing, and names parts, never a value.
+//! variables and changes nothing. It names variables and parts that it knows, and never repeats what
+//! a variable holds: a key may have been put into the wrong one.
 use crate::{
     config::Config,
     jobs::{self, JOBS},
@@ -7,7 +8,7 @@ use crate::{
     shared::{GROUPS, MULTI_GROUPS},
     worker::{Refused, Worker},
 };
-use chase_sets_projection_schedule::Cause;
+use chase_sets_projection_schedule::{Cause, postgres::Address};
 use chase_sets_worker_settings::{Profile, Settings};
 use std::{collections::BTreeSet, path::Path, time::Duration};
 use tokio::time::timeout;
@@ -27,6 +28,14 @@ const UNPORTED: [(&str, Runs); 3] = [
     ("channels.listing-recheck", |settings| {
         settings.rechecks_channel_listings
     }),
+];
+
+/// What else a worker with groups runs, and only in TypeScript: two runners of the projections' own
+/// tables, and what an alert on refunds that wait reads.
+const UNPORTED_CARE: [&str; 3] = [
+    "projection-ledger-compaction",
+    "projection-generation-retention",
+    "waiting-refunds",
 ];
 
 /// The durable work whose number of lanes each variable says.
@@ -93,7 +102,10 @@ pub async fn check(env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
             Some(config) => {
                 let control = [("control", config.endpoints().control)];
                 let databases = control.into_iter().chain(config.databases());
-                found.extend(unreached(databases).await);
+                found.extend(unreached("database", databases).await);
+                let control = config.schedule_control().map(|pool| ("control", pool));
+                let pools = config.schedule_contexts().into_iter().flatten();
+                found.extend(unreached("pool", control.into_iter().chain(pools)).await);
             }
             None => found.push(of("host", "configuration")),
         },
@@ -136,9 +148,24 @@ fn held(worker: &Worker<'_>) -> Vec<Refused> {
         };
         held.push(of(job, reason));
     }
-    let ignored = settings.wakes_ignored_for.iter();
+    held.extend(UNPORTED_CARE.map(|name| of(name, "typescript-only")));
+    let ignored = projections().filter(|name| settings.wakes_ignored_for.contains(name));
     held.extend(ignored.map(|projection| of(projection, "ignored-wakes")));
     held
+}
+
+/// Every projection of the worker, as `<target context>:<projection>`.
+fn projections() -> impl Iterator<Item = String> {
+    let own = [
+        &chase_sets_discovery_category_runner::REPLAY,
+        &chase_sets_discovery_search_runner::REPLAY,
+        &chase_sets_discovery_saved_list_picker_runner::REPLAY,
+    ];
+    let members = MULTI_GROUPS.iter().flat_map(|group| group.members);
+    own.into_iter()
+        .chain(GROUPS.iter().map(|group| group.replay))
+        .chain(members.map(|member| member.replay))
+        .map(|replay| format!("{}:{}", replay.target, replay.projection))
 }
 
 /// The jobs the TypeScript worker runs with these settings, by the names of their native runners. Of the
@@ -165,13 +192,17 @@ fn composed(worker: &Worker<'_>) -> BTreeSet<String> {
     composed
 }
 
-/// The databases that do not answer as their bindings say, asked one after another.
-async fn unreached(databases: impl Iterator<Item = (&'static str, impl Database)>) -> Vec<Refused> {
+/// The databases, or the pools of them, that do not answer as their bindings say, asked one after
+/// another.
+async fn unreached(
+    what: &str,
+    databases: impl Iterator<Item = (&'static str, impl Database)>,
+) -> Vec<Refused> {
     let mut unreached = Vec::new();
     for (context, database) in databases {
         let answers = timeout(LIMIT, database.answers()).await;
         if let Err(cause) = answers.unwrap_or(Err(Cause::Deadline)) {
-            unreached.push(of(format!("database {context}"), cause.word()));
+            unreached.push(of(format!("{what} {context}"), cause.word()));
         }
     }
     unreached

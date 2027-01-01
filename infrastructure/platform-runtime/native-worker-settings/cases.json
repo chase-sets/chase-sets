@@ -739,7 +739,7 @@
         "DATABASE_URL": "postgres://localhost/all",
         "WORKER_WAKE_DISABLED_PROJECTIONS": "ordering:b,:a"
       },
-      "refusal": "WORKER_WAKE_DISABLED_PROJECTIONS entries must use the form <target-context>:<projection-name>, got ':a'."
+      "refusal": "WORKER_WAKE_DISABLED_PROJECTIONS entries must use the form <target-context>:<projection-name>."
     },
     {
       "name": "an ignored wake without its name",
@@ -747,7 +747,7 @@
         "DATABASE_URL": "postgres://localhost/all",
         "WORKER_WAKE_DISABLED_PROJECTIONS": "ordering:"
       },
-      "refusal": "WORKER_WAKE_DISABLED_PROJECTIONS entries must use the form <target-context>:<projection-name>, got 'ordering:'."
+      "refusal": "WORKER_WAKE_DISABLED_PROJECTIONS entries must use the form <target-context>:<projection-name>."
     },
     {
       "name": "people to tell",
@@ -765,7 +765,7 @@
         "DATABASE_URL": "postgres://localhost/all",
         "CUSTOMER_FEEDBACK_ATTENTION_TEAM_RECIPIENT_USER_IDS": "usr_b,acc_a"
       },
-      "refusal": "CUSTOMER_FEEDBACK_ATTENTION_TEAM_RECIPIENT_USER_IDS entries must be stable user ids, got 'acc_a'."
+      "refusal": "CUSTOMER_FEEDBACK_ATTENTION_TEAM_RECIPIENT_USER_IDS entries must be stable user ids."
     },
     {
       "name": "groups and jobs",
