@@ -1,0 +1,88 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { planNativeParity } from "./native-parity-runs.mjs";
+
+const roots = [];
+function repository(files) {
+  const root = mkdtempSync(join(tmpdir(), "native-parity-runs-"));
+  roots.push(root);
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  return root;
+}
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const cart = "bounded-contexts/checkout/features/cart/cart-native-runner-parity.db.test.ts";
+const cartText = `
+  const name = "checkout_cart_runner_parity";
+  const binary = process.env.CHECKOUT_CART_RUNNER_BINARY;
+  const comment = "checkout-cart-runner-parity:" + marker;
+`;
+const probe = "bounded-contexts/checkout/features/cart/cart-runner/examples/cart_runner_parity.rs";
+
+describe("the runs of a parity dispatch", () => {
+  it("plans each spec of the API host once for each PostgreSQL version", () => {
+    const root = repository({ "deployables/platform-api/__tests__/native-checkout-parity.test.ts": "" });
+    const runs = planNativeParity(root, { specs: "checkout, checkout", postgres: "both" });
+    expect(runs.map(({ kind, name, postgres }) => [kind, name, postgres])).toEqual([
+      ["host", "checkout", "16"],
+      ["host", "checkout", "18"],
+    ]);
+  });
+
+  it("reads what a runner's server and probe are called from its spec", () => {
+    const root = repository({ [cart]: cartText, [probe]: "" });
+    expect(planNativeParity(root, { specs: cart, postgres: "16" })).toEqual([
+      {
+        kind: "runner",
+        name: "cart",
+        workspace: "bounded-contexts/checkout",
+        file: "features/cart/cart-native-runner-parity.db.test.ts",
+        prefix: "CHECKOUT_CART_RUNNER",
+        cluster: "checkout_cart_runner_parity",
+        comment: "checkout-cart-runner-parity",
+        example: "cart_runner_parity",
+        crate: "bounded-contexts/checkout/features/cart/cart-runner",
+        postgres: "16",
+      },
+    ]);
+  });
+
+  it("asks a spec's own support before the support it shares", () => {
+    const folder = dirname(cart);
+    const root = repository({
+      [cart]: `import "x"; import { a } from "./cart-native-runner-parity.test-support"; import { b } from "./list-native-runner-parity.test-support";`,
+      [`${folder}/cart-native-runner-parity.test-support.ts`]: cartText,
+      [`${folder}/list-native-runner-parity.test-support.ts`]: cartText
+        .replaceAll("cart", "list")
+        .replace("CART", "LIST"),
+      [probe]: "",
+    });
+    expect(planNativeParity(root, { specs: cart, postgres: "18" })[0].prefix).toBe("CHECKOUT_CART_RUNNER");
+  });
+
+  it("refuses what it cannot run", () => {
+    const root = repository({
+      [cart]: cartText,
+      "deployables/platform-api/__tests__/native-marketplace-listing-photo-files-parity.test.ts": "",
+    });
+    const plan =
+      (specs, postgres = "16") =>
+      () =>
+        planNativeParity(root, { specs, postgres });
+    expect(plan("")).toThrow("between 1 and 30");
+    expect(plan("checkout")).toThrow("does not exist at this commit");
+    expect(plan("checkout", "17")).toThrow("16, 18 or both");
+    expect(plan("marketplace-listing-photo-files")).toThrow("picture maker");
+    expect(plan("bounded-contexts/checkout/../cart-native-runner-parity.db.test.ts")).toThrow("no runner parity spec");
+    expect(plan('checkout";echo')).toThrow("no runner parity spec");
+    // No example of its name: the probe cannot be told.
+    expect(plan(cart)).toThrow("cannot tell its probe, found 0");
+  });
+});
