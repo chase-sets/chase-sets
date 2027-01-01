@@ -123,5 +123,5 @@ and UPDATE on `event_store_streams`, USAGE on the events' position sequence, and
 SELECT, INSERT and UPDATE on `fulfillment_channel_package_pages` and
 `fulfillment_channel_fulfillment_record_tenant_resolutions`, beside the grants
 every group needs. The further roles need SELECT on
-`ordering_postage_policy_pages`, `catalog_resolved_product_measures` and
+`ordering_postage_policy_pages`, `catalog_item_product_measures` and
 `inventory_storage_locations`.

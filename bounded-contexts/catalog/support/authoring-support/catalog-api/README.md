@@ -106,9 +106,9 @@ Two other crates answer under names of their own:
 The host relays everything else under `/api/catalog`, but for `/operator-session`, which has
 [a mount of its own](../../../features/operator-session/api/operator-session-api/README.md). That includes
 the creation of many proposed sets at once, a provider that is read at once, and whatever plans, starts or
-counts a batch of sets. Of source observations it includes the promotion of one, how far the promotion of a set
-is, the start of an import or of a sync, the generation of merge candidates and what an import would bring, on
-the daily page of the workbench.
+counts a batch of sets. Of source observations it includes how far the promotion of a set is, the start of an
+import or of a sync, the generation of merge candidates and what an import would bring, on the daily page of the
+workbench.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -259,6 +259,8 @@ The login of the first needs:
 6. `SELECT, INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
 7. `SELECT, INSERT, UPDATE` on `event_owner_stream_invalidations`, and `SELECT, UPDATE` on
    `event_owner_stream_reservations`.
+8. For the host's command `seed` alone: `SELECT, INSERT, UPDATE` on `catalog_item_display_identity_recompute_work`,
+   `catalog_product_content_types` and `catalog_product_content_inclusion_policies`.
 
 The login of the second needs `SELECT` on `event_configuration_store_identity`, and `SELECT, UPDATE` on
 `event_request_terminals`.

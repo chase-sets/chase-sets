@@ -69,7 +69,8 @@ the group goes on from there at its next turn. The host and the other groups go 
 - A page's events share one transaction. No further event starts once a quarter of the
   pass's time is over, and what is done then is committed. In a reaction that sets
   `ONLY_READS` the transaction ends sooner, right after the first event that appends
-  something, and the next event opens another.
+  something, and the next event opens another. A handler that would read elsewhere while
+  an earlier event's append holds its locks can ask `follows_append` and refuse.
 - An event that is still running at half that time rolls the page back. The page's events
   then run one by one, each in its own transaction, starting until three quarters.
 - The page's first event, and one that runs alone, has until the end. If that is not enough,
@@ -157,6 +158,11 @@ says whether a fact's successor would write over all it does; the handler then a
   returns a transient error: the page rolls back and each fact runs alone, so the one at
   fault is quarantined and no other.
 - Once a page may start no further event, a fact leaves nothing more, so the page still ends.
+
+The parts of a Product Measure Publication use it in all five groups that read them
+(`postgres::measures`). Where its completion is in the same page, a part is checked and not
+staged, and the completion takes the parts from `Handler::left`. Where the page ends between
+them, the parts are staged as TypeScript stages them, so either runtime can go on from there.
 
 The runner never offers it to a reaction or a signalling projection. A projection with
 cascades may offer it for facts that have none. One that visits a cascade site all the same

@@ -13,6 +13,7 @@ use chase_sets_policy_documents::{Definition, reads::Policy as _};
 use http::Method;
 use serde_json::Value;
 
+mod attachments;
 mod cases;
 mod console;
 mod evidence;
@@ -85,6 +86,9 @@ const RETURNS: &str = feature!("support-requests/domain/return-ending.ts");
 const APPROVALS: &str = feature!("support-requests/domain/remedy-approval.ts");
 const REMEDIES: &str = feature!("support-requests/domain/remedy.ts");
 const REMEDY_POLICY: &str = feature!("support-requests/domain/platform-remedy-policy.ts");
+const ALERT_POLICY: &str = feature!("risk-alerts/domain/risk-alert-threshold-policy.ts");
+const COHORT_POLICY: &str =
+    feature!("seller-compliance-cohorts/domain/seller-compliance-cohort-policy.ts");
 const REMEDY_OFFERS: &str = feature!("support-requests/domain/remedy-offer.ts");
 macro_rules! contract {
     ($path:literal) => {
@@ -1264,6 +1268,18 @@ fn the_typescript_is_the_one_this_follows() {
             0x3562_2add_1a4c_50ee,
         ),
         (
+            ALERT_POLICY,
+            "const MIN_WINDOW_DAYS = 1;",
+            "",
+            0x994f_c559_71aa_ca86,
+        ),
+        (
+            COHORT_POLICY,
+            "const interpretiveFields",
+            "",
+            0xa740_4fe7_8c7e_6ede,
+        ),
+        (
             REMEDY_OFFERS,
             "export const REMEDY_EFFECT_ACTION_KEY_MAX_LENGTH =",
             ";\n",
@@ -1414,18 +1430,15 @@ const PARTS: [(&str, &str, &str, &str); 14] = [
 ];
 
 /// The reads that are left to the TypeScript. The README says why, and what is said of the changes.
-const LEFT: [&str; 3] = [
-    "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
-    "/api/marketplace/support-requests/{id}/attachments/{attachmentId}",
-    "/api/platform/provider-connections",
-];
+const LEFT: [&str; 1] = ["/api/marketplace/support-requests/ops/{id}/attachments/access-audit"];
 
 /// The reads over several contexts, which the mount `platform-control` answers.
-const ELSEWHERE: [&str; 5] = [
+const ELSEWHERE: [&str; 6] = [
     "/api/platform/insights/offer-economics/summary",
     "/api/platform/insights/ops/series",
     "/api/platform/insights/ops/summary",
     "/api/platform/operations-attention",
+    "/api/platform/provider-connections",
     "/api/platform/support-reference-lookup/{reference}",
 ];
 
@@ -1811,8 +1824,13 @@ fn a_party_can_do_the_same() {
             "" => "/".to_owned(),
             path => path.replace('{', ":").replace('}', ""),
         };
-        // A party that decides a case itself is refused by the rules, and leaves no attempt.
-        if path == "/:id/resolve" {
+        // A party that decides a case itself is refused by the rules, and leaves no attempt. Photos that come
+        // before their case belong to one, and have a handler of their own.
+        let others = [
+            "/:id/resolve",
+            "/participant-attempts/:attemptId/attachments",
+        ];
+        if others.contains(&&*path) {
             continue;
         }
         let (_, name) = paths.iter().find(|(known, _)| *known == path).unwrap();

@@ -16,10 +16,11 @@ staging (`postgres::measures`, the port of `buildProductMeasurePublicationHandle
 under this subscription's checkpoint key:
 
 - `product-measures-publication-part-recorded` checks the part and stages it.
-  Nothing else is written.
-- `product-measures-publication-completed` takes the staged parts, checks and
-  assembles the publication, purges the parts and replaces the item's
-  measures from the assembled products.
+  Nothing else is written. A part whose publication goes on with the page's next
+  fact is only checked: the one transaction applies both.
+- `product-measures-publication-completed` takes the staged parts, or those its
+  page holds, checks and assembles the publication, purges the parts and
+  replaces the item's measures from the assembled products.
 - `product-measures-resolved` purges the stream's staged parts and replaces
   the item's measures from its own payload's `catalogItemId` and `products`.
 
@@ -101,4 +102,5 @@ past the stall. Before wiring, census the stored Product Measure facts for
 the stalling shapes above: one such fact stalls the group until a handback.
 
 No group gates on this checkpoint. Catalog's product picker and the seed
-read `catalog_resolved_product_measures` directly.
+read `catalog_item_product_measures` directly, as the package plan of an order
+and of a label do.

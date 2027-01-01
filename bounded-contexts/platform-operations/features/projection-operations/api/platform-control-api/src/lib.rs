@@ -3,6 +3,7 @@
 
 pub mod agents;
 mod attention;
+mod connections;
 mod days;
 mod economics;
 mod groups;
@@ -18,7 +19,7 @@ mod status;
 mod triage;
 mod wakes;
 
-pub use routes::CONTEXT;
+pub use routes::{CONNECTIONS, CONTEXT};
 
 /// The mount, and the control database behind it. It is no bounded context.
 pub const NAME: &str = "platform-control";

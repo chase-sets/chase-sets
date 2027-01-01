@@ -137,8 +137,9 @@ around it.
 ## Database access
 
 The host reads `DATABASE_URL_SETTLEMENT`, `DATABASE_URL_IDENTITY` and `DATABASE_URL_PAYMENTS`, besides what every
-context needs. In Payments its login needs `SELECT` on `payments_wallet_funding_pages` and
-`payments_wallet_funding_creation_reservations`. In Settlement it needs `SELECT` on:
+context needs. In Payments its login needs `SELECT` on `payments_wallet_funding_pages`,
+`payments_wallet_funding_creation_reservations` and `platform_policy_documents`. The last two also say when money
+added by card can be spent, for the wallet and the account status. In Settlement it needs `SELECT` on:
 
 1. `settlement_wallet_pages`, `settlement_ledger_entry_pages`, `settlement_wallet_adjustment_pages`,
    `settlement_wallet_spend_holds`, `settlement_support_holds`, `settlement_support_hold_releases` and
@@ -157,6 +158,7 @@ context needs. In Payments its login needs `SELECT` on `payments_wallet_funding_
 In `DATABASE_URL_IDENTITY` it needs `SELECT` on `identity_user_memberships`, `event_store_events`,
 `event_projection_group_generations`, `event_projection_blocked_streams`, `event_projection_recovery_markers`,
 `event_subscription_checkpoints` and `event_subscription_applications`, for the accounts an operator belongs to.
+`event_store_events` also says how old an account is, which decides how long its added money waits.
 With a key for Stripe it also needs `SELECT` on `identity_accounts` there, for the closed accounts of
 `/money-health`, and on `identity_users`, for where a seller is reached.
 

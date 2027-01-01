@@ -199,6 +199,21 @@ const QUEUE_DRAFTS: &str =
     include_str!("../../../../features/attention-queue/read-model/missing-field-queries.ts");
 const QUEUE_ASIDE: &str =
     include_str!("../../../../features/attention-queue/read-model/dismissal-queries.ts");
+const DIMENSION_SEED: &str = include_str!("../../../../features/dimensions/api/seed.ts");
+const FIELD_SEED: &str = include_str!("../../../../features/fields/api/seed.ts");
+const REFERENCE_SEED: &str = include_str!("../../../../features/reference-data/api/seed.ts");
+const COMPONENT_SEED: &str = include_str!("../../../../features/components/api/seed.ts");
+const BLUEPRINT_SEED: &str = include_str!("../../../../features/blueprints/api/seed.ts");
+const CATEGORY_SEED: &str = include_str!("../../../../features/categories/api/seed.ts");
+const SEEDS: &str = include_str!("../../../../support/authoring-support/seed.ts");
+const SEED_STATE: &str = include_str!("../../../../support/seed-support/aggregate-state.ts");
+const TEMPLATE_SEED: &str = include_str!("../../../../features/display-templates/api/seed.ts");
+const CONTENT_COMMANDS: &str = include_str!("../../../../features/product-contents/api/runtime.ts");
+const NAMES_AGAIN: &str =
+    include_str!("../../../../features/catalog-items/read-model/display-identity-recompute.ts");
+const SHARED_SEED_STATE: &str = include_str!(
+    "../../../../../../infrastructure/bounded-context-runtime/seed-aggregate-state.ts"
+);
 const SEED_IDS: &str = include_str!("../../../../../../contracts/catalog-seed/ids.ts");
 const OBSERVATION_ROUTES: &str =
     include_str!("../../../../features/source-observations/api/route.ts");
@@ -1671,7 +1686,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             OBSERVATION_REVIEW_ROUTES,
             "export function sourceObservationListParamsFromRecord(",
-            "  app.post(\"/:id/promote\"",
+            "  app.post(\"/:id/reject\"",
             0x435b_4bf5_69ae_0cc8,
         ),
         (
@@ -2288,6 +2303,30 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             PROFILE_STORE,
+            "function isAdminAuthoredProfileVersion(",
+            "async function upsertProfileVersion(",
+            0x838a_6f33_8e6d_9f6c,
+        ),
+        (
+            PROFILE_STORE,
+            "async function assertSeededActiveProfileVersions(",
+            "// Several profiles of one provider",
+            0x2564_46f9_4a72_c3e9,
+        ),
+        (
+            PROFILE_STORE,
+            "async function getActiveProfileVersion(",
+            "export async function lockActive",
+            0x4029_65d1_ea7a_017f,
+        ),
+        (
+            PROFILE_RULES,
+            "export function selectActiveCatalogProviderProfileVersion(",
+            "\n}\n",
+            0x6fe0_ae2e_4ef5_25e1,
+        ),
+        (
+            PROFILE_STORE,
             "async function upsertProfileVersion(",
             "async function assertSeededActiveProfileVersions(",
             0xbce4_9e1e_45ce_96a2,
@@ -2665,6 +2704,12 @@ fn the_typescript_is_the_one_this_follows() {
             "const streamPrefix = ",
             "\n    seedProfiles: (profiles, context) =>",
             0x6df3_3dd9_fdce_08ce,
+        ),
+        (
+            MEASURE_COMMANDS,
+            "    seedProfiles: (profiles, context) =>",
+            "\nfunction profileCommands(",
+            0x9e2a_16d0_4a05_32ea,
         ),
         (
             MEASURE_COMMANDS,
@@ -3121,8 +3166,7 @@ const OBSERVATION_READS_LEFT: [&str; 8] = [
 ];
 
 /// What else of source observations is left: promotions, imports and what they are set up with.
-const OBSERVATION_CHANGES_LEFT: [(&str, &str); 8] = [
-    ("POST", "/{id}/promote"),
+const OBSERVATION_CHANGES_LEFT: [(&str, &str); 7] = [
     ("POST", "/bulk-promote/jobs"),
     ("POST", "/bulk-promote/preview"),
     ("POST", "/catalog-sync-scope/runs"),
@@ -3212,6 +3256,123 @@ fn registered(mount: &str, function: &str, source: &str) -> Vec<(String, String)
             (method.to_uppercase(), path)
         })
         .collect()
+}
+
+/// What the records themselves say is compared in support/seed-support/native-first-records.test.ts.
+#[test]
+fn the_first_records_are_made_as_the_bootstrap_makes_them() {
+    for (source, from, to, expected) in [
+        (
+            TEMPLATE_SEED,
+            "export async function seedDisplayTemplates(",
+            "type ExistingSeedDisplayTemplateRow ",
+            0x66e5_4f2a_5fa5_6fc2,
+        ),
+        (
+            TEMPLATE_SEED,
+            "function seedDefinitionMatches(",
+            "function seedProjectionMatches(",
+            0x7170_021e_1494_2d8b,
+        ),
+        (
+            CONTENT_COMMANDS,
+            "async function upsertContentType(",
+            "async function replaceProductContents(",
+            0xfd00_3aab_1edd_dc93,
+        ),
+        (
+            NAMES_AGAIN,
+            "export async function enqueueAllCatalogItemDisplayIdentityRecomputeWork(",
+            "\n}\n",
+            0x70f0_039e_760b_92d2,
+        ),
+        (
+            DIMENSION_SEED,
+            "export async function seedDimensions(",
+            "",
+            0x6cb8_585e_4291_750f,
+        ),
+        (
+            FIELD_SEED,
+            "export async function seedFields(",
+            "\nfunction l10n(",
+            0xec55_94f0_3f15_89a0,
+        ),
+        (
+            REFERENCE_SEED,
+            "export async function seedReferenceData(",
+            "\n}\n",
+            0x784b_4b95_8577_b27b,
+        ),
+        (
+            REFERENCE_SEED,
+            "async function createReferenceType(",
+            "\nfunction staticReferenceIds(",
+            0x5c81_0690_4789_9b5a,
+        ),
+        (
+            REFERENCE_SEED,
+            "async function reconcileReferenceType(",
+            "/** A seeded Pokemon expansion",
+            0x9ba5_a24a_06df_231f,
+        ),
+        (
+            REFERENCE_SEED,
+            "async function seedOnePieceReferenceAliases(",
+            "",
+            0x1d2f_156c_2c5d_4401,
+        ),
+        (
+            COMPONENT_SEED,
+            "export async function seedComponents(",
+            "\nexport async function seedMagicComponents(",
+            0x7950_4843_be31_f1e5,
+        ),
+        (
+            COMPONENT_SEED,
+            "async function componentExists(",
+            "",
+            0xd387_8839_c1aa_3a72,
+        ),
+        (
+            BLUEPRINT_SEED,
+            "export async function seedBlueprints(",
+            "\nexport async function seedMagicBlueprints(",
+            0x114a_ac06_c258_7adc,
+        ),
+        (
+            BLUEPRINT_SEED,
+            "async function blueprintExists(",
+            "",
+            0x3689_fec9_c99a_6065,
+        ),
+        (
+            CATEGORY_SEED,
+            "async function seedCategoryDefinitions(",
+            "",
+            0x9ac1_99a8_f597_1d44,
+        ),
+        (
+            SEEDS,
+            "export async function seedTcgdexCatalogIntegrationProfile(",
+            "\n}\n",
+            0x17ac_8c39_01c0_3cd1,
+        ),
+        (
+            SEED_STATE,
+            "export async function loadSeedAggregateState<",
+            "",
+            0x6fc2_0844_7d40_d319,
+        ),
+        (
+            SHARED_SEED_STATE,
+            "export async function loadSeedAggregateState<",
+            "export async function countSeedStreamEvents(",
+            0xb35d_cc65_866d_a211,
+        ),
+    ] {
+        assert_eq!(hash(&part(source, from, to)), expected, "{from}");
+    }
 }
 
 /// A route the TypeScript gains must be moved here, or be left to it on purpose.

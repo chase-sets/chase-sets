@@ -596,6 +596,7 @@ export const contextManifest = {
       strategy: "snapshot-return",
       surfaces: [
         "api-route:bounded-contexts/inventory/features/holds/api/route.ts:POST /",
+        "api-route:bounded-contexts/inventory/features/holds/api/route.ts:POST /batch",
         "api-route:bounded-contexts/inventory/features/holds/api/route.ts:POST /:id/release",
         "api-route:bounded-contexts/inventory/features/holds/api/route.ts:POST /:id/extend",
         "api-route:bounded-contexts/inventory/features/import-batches/api/route.ts:POST /",

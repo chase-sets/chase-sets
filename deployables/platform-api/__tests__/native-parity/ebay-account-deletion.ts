@@ -187,6 +187,8 @@ export async function relayed({ compare, at }: Bench) {
 export async function authority(bench: Bench) {
   const { compare, hear } = bench;
   const ebay = await startEbay();
+  // A host asks for five new names in a minute, and one that has just started has asked for none.
+  await hear();
   const askedFor = (kid: string) => ebay.asked.get(`/commerce/notification/v1/public_key/${kid}`) ?? 0;
   for (const kid of ["in-one-line", "bare", "sha256", "a%2Fb?c"]) {
     await compare.same(`the key ${kid}`, 200, sent(notice(`key ${kid}`), kid));
@@ -194,14 +196,36 @@ export async function authority(bench: Bench) {
     const times = askedFor(encodeURIComponent(kid));
     compare.note(`the key ${kid}`, times === 2 ? null : `was asked for ${times} times by two hosts`);
   }
-  for (const kid of [
-    ...["missing", "broken", "moved", "not-modified", "words", "a-list", "null", "large"],
-    ...["rsa", "sha512", "no-key", "no-base64"],
+  for (const pair of [
+    ["broken", "moved"],
+    ["not-modified", "words"],
+    ["a-list", "null"],
+    ["large", "rsa"],
+    ["sha512", "no-key"],
+    ["no-base64", "forbidden"],
   ]) {
-    await compare.same(`the key ${kid}`, 503, sent(notice("no key"), kid));
-    await compare.same(`the key ${kid} again`, 503, sent(notice("no key"), kid));
-    compare.note(`the key ${kid}`, askedFor(kid) === 4 ? null : `was asked for ${askedFor(kid)} times`);
+    await hear();
+    for (const kid of pair) {
+      await compare.same(`the key ${kid}`, 503, sent(notice("no key"), kid));
+      await compare.same(`the key ${kid} again`, 503, sent(notice("no key"), kid));
+      compare.note(`the key ${kid}`, askedFor(kid) === 4 ? null : `was asked for ${askedFor(kid)} times`);
+    }
   }
+  // A name eBay does not have, or cannot read, is asked about once.
+  await hear();
+  for (const kid of ["missing", "unreadable"]) {
+    for (let time = 1; time <= 6; time += 1)
+      await compare.same(`the key ${kid}, ${time}`, 503, sent(notice("no key"), kid));
+    compare.note(`the key ${kid}`, askedFor(kid) === 2 ? null : `was asked for ${askedFor(kid)} times`);
+  }
+  // These are new names three to five. One that failed counts as well, and the sixth question is not asked.
+  await compare.same("a third name", 200, sent(notice("name 3"), "name-3"));
+  for (const time of [1, 2]) await compare.same(`a broken one, ${time}`, 503, sent(notice("no key"), "broken"));
+  for (const kid of ["name-6", "missing"]) await compare.same(`one too many, ${kid}`, 503, sent(notice("name 6"), kid));
+  await compare.same("one that is known", 200, sent(notice("name 3 again"), "name-3"));
+  compare.note("one too many", askedFor("name-6") === 0 ? null : "was asked for");
+  await hear();
+  await compare.same("the same after a restart", 200, sent(notice("name 6"), "name-6"));
   // Only the TypeScript API says what this is.
   await compare.same("a key that is none", 503, sent(notice("no key"), "no-spki"), { relayed: true });
   await compare.same("a key that takes too long", 503, sent(notice("no key"), "slow"));
@@ -503,6 +527,13 @@ export async function logs({ compare, fixture, hosts }: Bench) {
     ...fixture.secrets.map((secret) => ["a caller's token", secret] as const),
   ] as const)
     compare.note("the logs", said.includes(text) ? `hold ${name}` : null);
-  for (const word of ["signature-mismatch", "digest-mismatch", "header-missing", "inbox-conflict", "refused"])
+  for (const word of [
+    "signature-mismatch",
+    "digest-mismatch",
+    "header-missing",
+    "inbox-conflict",
+    "refused",
+    "limited",
+  ])
     compare.note("the logs", said.includes(word) ? null : `do not say ${word}`);
 }

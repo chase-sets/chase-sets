@@ -2,6 +2,7 @@ import { hc } from "hono/client";
 import { honoClientResource } from "@chase-sets/http/hono-client";
 import { attachResponseMetadata, readApiErrorMessage } from "@chase-sets/http/responses";
 import type { buildInventoryApi } from "./api";
+import type { CheckoutReservationBatchResult } from "./features/holds/api/checkout-reservation-batch";
 import type { InventoryMutationReceipt } from "./support/runtime-support/mutation-attempt";
 
 type InventoryApiApp = ReturnType<typeof buildInventoryApi>;
@@ -19,9 +20,20 @@ class InventoryApiError extends Error {
 export type InventoryApiClientOptions = Readonly<{
   baseUrl: string;
   fetch: typeof globalThis.fetch;
-  /** The caller's own id for its one write, which a repeat sends again so that Inventory applies it once. */
-  mutationAttemptId: string;
+  /**
+   * The caller's own id for its one write, which a repeat sends again so that Inventory applies it once.
+   * The lines of a batch each name their own instead.
+   */
+  mutationAttemptId?: string;
 }>;
+
+/** What became of one line of a batch: its hold, Inventory's refusal as an error, not known, or nothing yet. */
+export type CheckoutReservationAnswer = Readonly<
+  | { outcome: "held"; reservation: unknown }
+  | { outcome: "refused"; error: Error }
+  | { outcome: "unconfirmed" }
+  | { outcome: "not-tried" }
+>;
 
 async function parseJsonResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
@@ -33,7 +45,7 @@ async function parseJsonResponse<T>(response: Response): Promise<T> {
 /** The stock Checkout reserves and releases, and the result of a write whose answer was lost. */
 export function createInventoryApiClient({ baseUrl, fetch, mutationAttemptId }: InventoryApiClientOptions) {
   const client = honoClientResource(hc<InventoryApiApp>(baseUrl, { fetch }));
-  const header = { "Inventory-Mutation-Attempt": mutationAttemptId };
+  const header: Record<string, string> = mutationAttemptId ? { "Inventory-Mutation-Attempt": mutationAttemptId } : {};
 
   return {
     async getMutationAttempt(id: string): Promise<InventoryMutationReceipt | null> {
@@ -43,6 +55,19 @@ export function createInventoryApiClient({ baseUrl, fetch, mutationAttemptId }: 
     },
     async createCheckoutReservation(body: Record<string, unknown>) {
       return parseJsonResponse(await client["checkout-reservations"].$post({ json: body, header }));
+    },
+    /** Answers for each line, in order. */
+    async createCheckoutReservations(
+      body: Readonly<{ checkoutSessionId: string; lines: readonly Readonly<Record<string, unknown>>[] }>,
+    ): Promise<readonly CheckoutReservationAnswer[]> {
+      const { results } = await parseJsonResponse<{ results: readonly CheckoutReservationBatchResult[] }>(
+        await client["checkout-reservations"].batch.$post({ json: body }),
+      );
+      return results.map((result) =>
+        result.outcome === "refused"
+          ? { outcome: "refused", error: new InventoryApiError(result.status, result.body) }
+          : result,
+      );
     },
     async releaseCheckoutReservation(id: string, body: Readonly<{ checkoutSessionId: string; lineKey?: string }>) {
       return parseJsonResponse(

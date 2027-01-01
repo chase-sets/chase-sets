@@ -502,6 +502,11 @@
       "purpose": "List the Wallet Funding Refunds that wait for a person, have a held refused creation looked at again and acknowledge a recorded matter for the operator view of Prepaid Balance, and ask whether a failed refund may be returned to the balance before a refund failure fact is applied."
     },
     {
+      "portName": "prepaidSpendWait",
+      "providedBy": "payments",
+      "purpose": "Say when each captured funding can first be spent, so a wallet spends no added money that still waits; unbound, it spends none."
+    },
+    {
       "portName": "closedAccounts",
       "providedBy": "identity",
       "purpose": "List which accounts are closed, so Money Health can show an operator those whose wallet still holds or owes money."

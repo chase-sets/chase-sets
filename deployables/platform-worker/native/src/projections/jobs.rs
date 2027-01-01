@@ -43,6 +43,7 @@ use chase_sets_marketplace_review_opportunity_publication_runner::postgres as op
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
 use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
 use chase_sets_marketplace_unlisted_stock_runner::postgres as unlisted_stock;
+use chase_sets_ordering_api::interrupted as interrupted_orders;
 use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
 use chase_sets_payments_api::reconciliation as payments;
 use chase_sets_payments_refund_effect_runner::postgres as refund_effects;
@@ -141,6 +142,7 @@ jobs! {
     "ordering.payment-deadline-sweep" => payment_deadlines::run_payment_deadlines, PaymentDeadlines, FURTHER;
     "ordering.payment-dispute-lost" => payment_deadlines::run_lost_disputes, LostDisputes, FURTHER;
     "ordering.refunded-order-cancellation" => payment_deadlines::run_refunded_orders, RefundedOrders, FURTHER;
+    "ordering.interrupted-order-release" => interrupted_orders::run_interrupted_orders, InterruptedOrders;
     "payments.refund-decisions" => refund_effects::run_refund_decisions, RefundDecisions;
     "payments.reconciliation" => payments::run_payment_reconciliation, PaymentReconciliation, FURTHER;
     "payments.wallet-funding-reconciliation" => wallet_fundings::run_wallet_funding_reconciliation, WalletFundingReconciliation, FURTHER;
@@ -164,7 +166,7 @@ jobs! {
     "fulfillment.return-label-purchase-reconciliation" => return_labels::run_purchase_reconciliation, PurchaseReconciliation;
     "fulfillment.support-return-labels" => return_labels::run_support_labels, SupportLabels;
     "fulfillment.postage-label-void-reconciliation" => postage::run_label_voids, LabelVoids, FURTHER;
-    "fulfillment.channel-label-purchase-reconciliation" => postage::run_label_purchases, LabelPurchases, FURTHER;
+    "fulfillment.channel-label-purchase-reconciliation" => postage::run_label_purchases, LabelPurchases, CHARGING;
     "fulfillment.postage-operation-reconciliation" => postage::run_postage_operations, PostageOperations;
     "fulfillment.carrier-event-retry" => carrier_events::run_carrier_event_retry, CarrierEventRetry;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;

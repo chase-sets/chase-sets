@@ -25,8 +25,8 @@ FROM (
 WHERE card_variant IS NOT NULL
 ORDER BY catalog_item_id"#;
 
-/// Each item once. There may not be more of them than `MOST`, nor none.
-fn named(query: &Query) -> Option<Vec<String>> {
+/// Each item once. There may not be more of them than `most`, nor none.
+pub fn named(query: &Query, most: usize) -> Option<Vec<String>> {
     let ids = query_parameter(query.raw(), "catalogItemIds")?;
     let mut items: Vec<String> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -35,12 +35,12 @@ fn named(query: &Query) -> Option<Vec<String>> {
             items.push(id.to_owned());
         }
     }
-    (1..=MOST).contains(&items.len()).then_some(items)
+    (1..=most).contains(&items.len()).then_some(items)
 }
 
 /// What was found is anyone's, and may be kept for a while.
 pub async fn printings(db: &Pool, query: &Query) -> Result<Answer, Failed> {
-    let Some(items) = named(query) else {
+    let Some(items) = named(query, MOST) else {
         let status = StatusCode::BAD_REQUEST;
         return Ok(Answer::error(status, "validation_failed", HOW_MANY));
     };
@@ -68,7 +68,7 @@ mod tests {
 
     #[test]
     fn each_item_is_asked_for_once_and_there_are_not_too_many() {
-        let named = |query: &str| named(&Query::parse(Some(query)));
+        let named = |query: &str| named(&Query::parse(Some(query)), MOST);
         assert_eq!(
             named("catalogItemIds=cit_1,%20cit_2,,cit_1%EF%BB%BF"),
             Some(vec!["cit_1".into(), "cit_2".into()])

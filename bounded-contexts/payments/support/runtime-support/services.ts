@@ -40,7 +40,9 @@ import {
 } from "../../features/wallet-funding/api/runtime";
 import type { PrepaidRefundAuthority } from "../../features/wallet-funding/api/prepaid-refund-authority";
 import { createPolicyRuntime } from "@chase-sets/platform-policy/runtime";
+import { walletFundingAccountLimitsPolicy } from "../../features/wallet-funding/api/account-limits-policy";
 import { walletFundingLimitsPolicy } from "../../features/wallet-funding/api/limits-policy";
+import type { PrepaidHoldingsReader } from "../../features/wallet-funding/api/prepaid-holdings";
 import { cardAuthenticationPolicy } from "../../features/payments/domain/card-authentication-policy";
 import {
   createEvidenceWindowDisposition,
@@ -50,6 +52,7 @@ import {
 export type PaymentsServiceOptions = Readonly<{
   prepaidRefundAuthority?: PrepaidRefundAuthority;
   prepaidBalanceSwitch?: PrepaidBalanceSwitch;
+  prepaidHoldings?: PrepaidHoldingsReader;
   walletFundingEligibilityResolver?: WalletFundingEligibilityResolver;
   evidenceWindowDisposition?: Pick<
     EvidenceWindowDispositionOptions,
@@ -133,9 +136,11 @@ export function createPaymentsServices(
     processorGateway,
     prepaidRefundAuthority: options.prepaidRefundAuthority,
     prepaidBalanceSwitch: options.prepaidBalanceSwitch,
+    prepaidHoldings: options.prepaidHoldings,
     walletFundingEligibilityResolver: options.walletFundingEligibilityResolver,
     checkoutProcessingFeePolicyResolver: options.checkoutProcessingFeePolicyResolver,
     resolveLimits: async () => (await policies.resolvePolicy(walletFundingLimitsPolicy)).value,
+    resolveAccountLimits: async () => (await policies.resolvePolicy(walletFundingAccountLimitsPolicy)).value,
   });
 
   const runPaymentTransaction = createPaymentTransactionRunner(pool, eventStore);

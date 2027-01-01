@@ -207,9 +207,12 @@ dependencies = [
  "chase-sets-channels-drift-runner",
  "chase-sets-channels-ebay",
  "chase-sets-channels-live-export-snapshot-runner",
+ "chase-sets-channels-observation-retry-runner",
  "chase-sets-channels-outbound-operations-runner",
  "chase-sets-channels-sync-run-runner",
+ "chase-sets-channels-tcgplayer-order-runner",
  "chase-sets-event-store",
+ "chase-sets-inventory-channel-sku-rematch-runner",
  "chase-sets-marketplace-inbound-clamp-releaser",
  "chase-sets-owner-writes",
  "chase-sets-policy-documents",
@@ -576,6 +579,8 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]
@@ -692,11 +697,11 @@ dependencies = [
  "chase-sets-marketplace-listing-runner",
  "chase-sets-marketplace-public-gallery",
  "chase-sets-object-storage",
+ "chase-sets-picture-maker",
  "chase-sets-projection-runner",
  "futures-util",
  "serde_json",
  "sha2 0.11.3",
- "tokio",
 ]
 
 [[package]]
@@ -755,6 +760,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
+]
+
+[[package]]
+name = "chase-sets-picture-maker"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
  "tokio",
 ]
 
