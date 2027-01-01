@@ -2362,27 +2362,44 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
           expect(await seen()).toMatchObject({ void: { status: "effect-applied", refund: "submitted" } });
         });
 
-        it("settles the shipment of a void that names no tenant, and is then left alone", async () => {
-          const { provider, voidId, lookAfter, decisions, repository } = await acceptedVoid();
-          await pool.query(
-            `UPDATE fulfillment_postage_label_operations
-             SET tenant_id = NULL, seller_account_id = NULL, provider_result_json = NULL WHERE operation_id = $1`,
-            [voidId],
-          );
-          provider.readUspsShipmentRefund.mockResolvedValue(refunded);
-          expect(await lookAfter(200)).toEqual(settled);
-          expect((await repository.load(`fulfillment.shipment-${shipmentId}`)).state.labelRefundStatus).toBe(
-            "refunded",
-          );
-          await pool.query(
-            "UPDATE fulfillment_shipment_pages SET label_status = 'voided', label_refund_status = 'refunded' WHERE shipment_id = $1",
-            [shipmentId],
-          );
-          expect(await lookAfter(201)).toEqual(nothing);
-          expect(await decisions()).toBe(1);
-        });
+        it.each(["the voided label", "another label"])(
+          "settles a void that names no tenant while the shipment shows %s, and is then left alone",
+          async (shows) => {
+            const { provider, run, voidId, lookAfter, decisions, repository } = await acceptedVoid();
+            await pool.query(
+              `UPDATE fulfillment_postage_label_operations
+               SET tenant_id = NULL, seller_account_id = NULL, provider_result_json = NULL WHERE operation_id = $1`,
+              [voidId],
+            );
+            if (shows === "another label") {
+              await run({
+                ...attach,
+                labelReference: "another_label",
+                trackingIdentifier: "another_tracking",
+                postageProviderLabelId: "another_label",
+                postageProviderShipmentId: "another_shipment",
+              });
+              await pool.query(
+                `UPDATE fulfillment_shipment_pages
+                 SET status = 'label-attached', label_status = 'purchased', tracking_identifier = 'another_tracking',
+                     postage_provider_shipment_id = 'another_shipment', postage_provider_label_id = 'another_label'
+                 WHERE shipment_id = $1`,
+                [shipmentId],
+              );
+            }
+            provider.readUspsShipmentRefund.mockResolvedValue(refunded);
+            expect(await lookAfter(200)).toEqual(settled);
+            expect(await decisions()).toBe(1);
+            expect((await repository.load(`fulfillment.shipment-${shipmentId}`)).state).toMatchObject(
+              shows === "another label"
+                ? { labelStatus: "purchased", postageProviderLabelId: "another_label" }
+                : { labelRefundStatus: "refunded" },
+            );
+            expect(await lookAfter(201)).toEqual(nothing);
+            expect(provider.readUspsShipmentRefund).toHaveBeenCalledOnce();
+          },
+        );
       });
-
       it("gives a repeated void its first answer after the postage account changed, and starts no new one", async () => {
         const { eventStore, provider, runtime } = await labelledShipment();
         const request = {

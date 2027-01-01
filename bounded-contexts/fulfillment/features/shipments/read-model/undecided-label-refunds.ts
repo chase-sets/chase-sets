@@ -3,6 +3,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 
 /** The carrier usually reports a decision itself, so a refund is asked about only once it has been quiet for a while. */
 const quietDays = 3;
+const daysBetweenLooks = 1;
 /** USPS decides within 30 days. A refund that takes longer needs a person. */
 const attentionDays = 30;
 const mostAskedEachPass = 20;
@@ -44,15 +45,17 @@ export type UndecidedLabelRefundResult = Readonly<{
 /**
  * Takes the next shipment label void the carrier accepted and has not decided. Its claim lasts a day,
  * so no worker asks about it again before then, whatever this look comes to. `updated_at` and the
- * lifecycle generation stay as they are: the carrier's own message matches the void by them.
+ * lifecycle generation stay as they are: the carrier's own message matches the void by them. A void
+ * from before voids named their tenant gets its shipment's. Without one a decision would not find
+ * it, and would be lost once the shipment has another label.
  */
 async function claimNextUndecidedLabelRefund(db: PgQueryable): Promise<UndecidedLabelRefund | null> {
   const result = await db.query<UndecidedLabelRefund>(
-    `UPDATE fulfillment_postage_label_operations AS operation
-     SET claim_token = $1, claim_expires_at = now() + interval '1 day'
-     WHERE operation.operation_id = (
-       SELECT due.operation_id
+    `WITH next AS (
+       SELECT due.operation_id, authority.tenant_id, authority.seller_account_id
        FROM fulfillment_postage_label_operations AS due
+       LEFT JOIN fulfillment_shipment_tenant_resolutions AS authority
+         ON authority.shipment_id = due.subject_id AND authority.status = 'resolved'
        WHERE due.status = 'effect-applied'
          AND due.subject_kind = 'shipment'
          AND due.operation_kind IN ('void-label', 'orphan-label-void')
@@ -60,28 +63,25 @@ async function claimNextUndecidedLabelRefund(db: PgQueryable): Promise<Undecided
          AND COALESCE(due.provider_shipment_id, due.request_json->>'providerShipmentId') IS NOT NULL
          AND COALESCE(due.completed_at, due.created_at) <= now() - make_interval(days => $2)
          AND (due.claim_expires_at IS NULL OR due.claim_expires_at <= now())
-         -- A void from before voids named their tenant learns of the decision only through its shipment.
-         AND NOT EXISTS (
-           SELECT 1 FROM fulfillment_shipment_pages AS page
-           WHERE page.shipment_id = due.subject_id
-             AND page.postage_provider_shipment_id =
-               COALESCE(due.provider_shipment_id, due.request_json->>'providerShipmentId')
-             AND page.label_refund_status IN ('refunded', 'rejected')
-             AND due.tenant_id IS NULL
-         )
        ORDER BY due.created_at, due.operation_id
        LIMIT 1
-       FOR UPDATE SKIP LOCKED
+       FOR UPDATE OF due SKIP LOCKED
      )
+     UPDATE fulfillment_postage_label_operations AS operation
+     SET claim_token = $1,
+         claim_expires_at = now() + make_interval(days => $4),
+         tenant_id = COALESCE(operation.tenant_id, next.tenant_id),
+         seller_account_id = COALESCE(operation.seller_account_id, next.seller_account_id)
+     FROM next
+     WHERE operation.operation_id = next.operation_id
      RETURNING operation.operation_id, operation.subject_id, operation.provider_name, operation.provider_mode,
        COALESCE(operation.provider_shipment_id, operation.request_json->>'providerShipmentId') AS provider_shipment_id,
        COALESCE(operation.completed_at, operation.created_at) AS since,
        COALESCE(operation.completed_at, operation.created_at) <= now() - make_interval(days => $3) AS overdue`,
-    [randomUUID(), quietDays, attentionDays],
+    [randomUUID(), quietDays, attentionDays, daysBetweenLooks],
   );
   return result.rows[0] ?? null;
 }
-
 /** Looks at the refunds the carrier has not decided, each at most once a day, and names the ones a person should see. */
 export async function settleUndecidedLabelRefunds(
   db: PgQueryable,
