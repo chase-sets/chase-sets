@@ -92,13 +92,15 @@ struct Pass {
 }
 
 impl Pass {
-    fn new(name: &str, environment: &'static str) -> Option<Self> {
-        let status = &known::group(name)?["status"];
+    /// `group`: what the schedule is told of it.
+    fn new(group: &'static Value, environment: &'static str) -> Option<(&'static str, Self)> {
+        let name = group["group"].as_str()?;
+        let status = &group["status"];
         let subscriptions = status["subscriptions"].as_array()?;
         let sources = subscriptions.iter().map(|of| &of["sourceContextName"]);
         let contexts = sources.chain([&status["targetContextName"]]);
         let label = |name: &'static str, of: &str| Some(KeyValue::new(name, status[of].as_str()?));
-        Some(Self {
+        let pass = Self {
             labels: vec![
                 KeyValue::new("environment", environment),
                 label("target_context", "targetContextName")?,
@@ -113,7 +115,8 @@ impl Pass {
             before: None,
             failed: None,
             progressed: Duration::ZERO,
-        })
+        };
+        Some((name, pass))
     }
 
     fn is_told(&mut self, status: &Value, now: Duration) {
@@ -162,7 +165,7 @@ impl Pass {
 }
 
 struct Groups {
-    passes: BTreeMap<String, Pass>,
+    passes: BTreeMap<&'static str, Pass>,
     /// The contexts that the schedule cannot read.
     unread: BTreeSet<String>,
 }
@@ -171,9 +174,9 @@ struct Groups {
 pub struct Passes(Arc<Mutex<Groups>>);
 
 impl Passes {
-    pub fn new(groups: &[String], environment: &'static str) -> Self {
-        let passes = groups.iter();
-        let passes = passes.filter_map(|name| Some((name.clone(), Pass::new(name, environment)?)));
+    /// Of every group, since a worker without Node runs them all.
+    pub fn new(environment: &'static str) -> Self {
+        let passes = known::groups().filter_map(|group| Pass::new(group, environment));
         Self(Arc::new(Mutex::new(Groups {
             passes: passes.collect(),
             unread: BTreeSet::new(),

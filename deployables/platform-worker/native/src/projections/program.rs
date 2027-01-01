@@ -98,7 +98,7 @@ impl Program {
             given: start.given,
             left_out: start.left_out,
             heard: RefCell::default(),
-            passes: Passes::new(&settings.groups, settings.deployment.name()),
+            passes: Passes::new(settings.deployment.name()),
             settings,
         }
     }

@@ -11,10 +11,9 @@ pub fn consumed() -> &'static Value {
     &FILE["consumedEventTypes"]
 }
 
-/// What the schedule is told of a group.
-pub fn group(name: &str) -> Option<&'static Value> {
-    let groups = FILE["groups"].as_array()?;
-    groups.iter().find(|line| line["group"] == name)
+/// What the schedule is told of each group.
+pub fn groups() -> impl Iterator<Item = &'static Value> {
+    FILE["groups"].as_array().into_iter().flatten()
 }
 
 /// Whether the sources of a group do not wait for one another.
@@ -25,16 +24,13 @@ pub fn is_independent(group: &str) -> bool {
 
 /// The lines that name these groups to the schedule, in the order of their first turns, and the one
 /// that starts it. Else the first group that is not among the known ones.
-pub fn schedule<'n>(groups: &[&'n str], poll_ms: u64, turns: &str) -> Result<Vec<String>, &'n str> {
-    let known = || FILE["groups"].as_array().into_iter().flatten();
+pub fn schedule<'n>(names: &[&'n str], poll_ms: u64, turns: &str) -> Result<Vec<String>, &'n str> {
     let is = |line: &Value, name: &str| line["group"] == name;
-    if let Some(unknown) = groups
-        .iter()
-        .find(|name| !known().any(|line| is(line, name)))
-    {
+    let mut unknown = names.iter();
+    if let Some(unknown) = unknown.find(|name| !groups().any(|line| is(line, name))) {
         return Err(unknown);
     }
-    let named = known().filter(|line| groups.iter().any(|name| is(line, name)));
+    let named = groups().filter(|line| names.iter().any(|name| is(line, name)));
     let start = json!({ "start": { "pollMs": poll_ms, "turns": turns } });
     Ok(named.chain([&start]).map(Value::to_string).collect())
 }

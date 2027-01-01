@@ -135,10 +135,7 @@ fn it_shows_itself_as_the_typescript_worker_does() {
     let status = program.status();
     assert_eq!(status["workerKind"], KIND);
     assert_eq!(status["runtime"], "native");
-    assert_eq!(
-        status["nativeProjectionGroups"]["category"]["mode"],
-        "native"
-    );
+    assert_eq!(status["nativeProjectionGroups"]["hold"]["mode"], "native");
     assert_eq!(status["nativeJobs"]["retention-sweeps"]["mode"], "native");
     assert_eq!(status["nativeProjectionRecovery"]["status"], "healthy");
     let beat = program.heartbeat();

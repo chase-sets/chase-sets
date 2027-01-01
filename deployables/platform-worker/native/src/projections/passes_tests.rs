@@ -81,8 +81,11 @@ fn ended(group: &str, how: &str) -> String {
     json!({ "event": how, "group": group, "stage": "run", "cause": "deadline" }).to_string()
 }
 
+/// What is known of this group alone.
 fn passes(group: &str) -> Passes {
-    Passes::new(&[group.to_owned()], "staging")
+    let passes = Passes::new("staging");
+    passes.groups().passes.retain(|name, _| *name == group);
+    passes
 }
 
 /// The value of a worker's only group, if it has one.
@@ -281,14 +284,10 @@ fn what_is_told_of_a_group_holds_while_its_contexts_are_read() {
 /// The TypeScript worker cuts a label to 80 characters and replaces any but these.
 #[test]
 fn every_group_has_the_labels_of_the_typescript_worker() {
-    let groups = crate::shared::GROUPS.iter().map(|group| group.name);
-    let several = crate::shared::MULTI_GROUPS.iter().map(|group| group.name);
-    for name in ["category", "search", "picker"]
-        .into_iter()
-        .chain(groups)
-        .chain(several)
-    {
-        let pass = Pass::new(name, "staging").expect(name);
+    let passes = Passes::new("staging");
+    let groups = passes.groups();
+    assert_eq!(groups.passes.len(), known::groups().count());
+    for pass in groups.passes.values() {
         let names = pass.labels.iter().map(|label| label.key.as_str());
         assert_eq!(
             names.collect::<Vec<_>>(),

@@ -66,7 +66,10 @@ async fn the_tables_are_looked_after_every_ten_minutes_by_one_worker() {
         ("ledger", 600),
         ("generations", 600),
     ];
-    assert_eq!(kept(&fake, 700, true).await, twice);
+    let mut looked = kept(&fake, 700, true).await;
+    // At one time in either order.
+    looked.sort_by_key(|(what, at)| (*at, *what != "ledger"));
+    assert_eq!(looked, twice);
     assert!(fake.held.borrow().is_empty());
     let elsewhere = ["job:projection-ledger-compaction".to_owned()];
     fake.elsewhere.replace(elsewhere.into());
