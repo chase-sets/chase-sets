@@ -3,12 +3,12 @@ import { ebayHosts, type EbayGrant } from "../domain/configuration";
 import { ebayCardConditionKey, ebayCertificate, identifyingCertificate } from "../domain/condition";
 import { EbaySetupError } from "../domain/setup-material";
 import {
-  adoptionBatch,
   maximumLegacyPages,
   type EbayLegacyItem,
   type EbayLegacyListing,
   type LegacyProgress,
 } from "../domain/legacy-listings";
+import type { MoveAnswer } from "../domain/listing-move";
 import { readEbayProviderJson } from "./provider";
 import {
   EbayAnswerRefused,
@@ -448,8 +448,6 @@ async function readEveryPage(
   return state.listings.slice().sort((a, b) => (a.listingId < b.listingId ? -1 : 1));
 }
 
-export type AdoptionOutcome = { moved: string[]; refused: { listingId: string; errorId: number | null }[] };
-
 // What one listing's part of a move answer says. eBay's contract gives a listing an offer ID only
 // when it moved, whatever came with it, such as a warning:
 // https://developer.ebay.com/api-docs/sell/inventory/resources/listing/methods/bulkMigrateListing
@@ -466,67 +464,78 @@ function moveOutcome(row: Record<string, unknown>, succeeded: boolean): "moved" 
   return status !== null && status >= 400 && status < 500 ? "refused" : "unclear";
 }
 
-// Moves the seller's chosen listings into the Inventory API, five per request.
-// A refused request changed nothing. Anything else (a network failure, a server
-// error or an answer that does not account for every listing) may have moved
-// some of them, so it is never retried: the next check shows what moved.
-export async function migrateEbayListings(
+// Asks eBay to move up to five of the seller's chosen listings into the Inventory API. A refused request
+// changed nothing. After anything else that does not account for a listing (a network failure, a server
+// error, an answer without it) eBay may have moved that listing, so it is unclear; what the same answer
+// says of the others counts. The caller never repeats an unclear listing without reading eBay first.
+export async function requestEbayMove(
   post: EbayPost,
   grant: EbayGrant,
   listingIds: readonly string[],
   signal: AbortSignal,
-): Promise<AdoptionOutcome> {
-  const outcome: AdoptionOutcome = { moved: [], refused: [] };
-  const uncertain = (found: object): never => {
+): Promise<MoveAnswer> {
+  const answer: MoveAnswer = { moved: [], refused: [], unclear: [], limited: false };
+  const unclear = (found: object): MoveAnswer => {
     console.warn("[channels] a move to eBay's Inventory API could not be confirmed", found);
-    throw new EbaySetupError("adoption-uncertain");
+    const said = new Set([...answer.moved, ...answer.refused.map(({ listingId }) => listingId)]);
+    return { ...answer, unclear: listingIds.filter((id) => !said.has(id)) };
   };
-  for (let offset = 0; offset < listingIds.length; offset += adoptionBatch) {
-    const batch = listingIds.slice(offset, offset + adoptionBatch);
-    const requests = batch.map((listingId) => ({ listingId }));
-    const response = await post(migrateUrl(grant), grant.accessToken, { requests }, signal).catch((error: unknown) =>
-      uncertain({ part: "request", ...failed(error) }),
-    );
-    const { status, body } = response;
-    if (status === 429) {
-      // Rate limited before any move: leave the rest for the seller to retry.
-      for (const listingId of listingIds.slice(offset)) outcome.refused.push({ listingId, errorId: null });
-      break;
-    }
-    const succeeded = status >= 200 && status < 300;
-    const responses: unknown = body && typeof body === "object" ? Reflect.get(body, "responses") : undefined;
-    const answer = (part: string, found: string, about: unknown = body) =>
-      uncertain({ part, found: found.slice(0, 500), status, errorIds: errorNumbers(about).join(" ") });
-    if (status >= 400 && status < 500 && responses === undefined) {
-      const [id] = errorNumbers(body);
-      for (const listingId of batch) outcome.refused.push({ listingId, errorId: id ?? null });
+  const requests = listingIds.map((listingId) => ({ listingId }));
+  let response: Awaited<ReturnType<EbayPost>>;
+  try {
+    response = await post(migrateUrl(grant), grant.accessToken, { requests }, signal);
+  } catch (error) {
+    return unclear({ part: "request", ...failed(error) });
+  }
+  const { status, body } = response;
+  // Rate limited before any move.
+  if (status === 429) return { ...answer, limited: true };
+  const succeeded = status >= 200 && status < 300;
+  const responses: unknown = body && typeof body === "object" ? Reflect.get(body, "responses") : undefined;
+  const open = (part: string, found: string, about: unknown = body) => ({
+    part,
+    found: found.slice(0, 500),
+    status,
+    errorIds: errorNumbers(about).join(" "),
+  });
+  if (status >= 400 && status < 500 && responses === undefined) {
+    const errorId = errorNumbers(body)[0] ?? null;
+    return { ...answer, refused: listingIds.map((listingId) => ({ listingId, errorId })) };
+  }
+  if (!succeeded && (status < 400 || status >= 500)) return unclear(open("status", shape(body)));
+  if (!Array.isArray(responses)) return unclear(open("responses", shape(body)));
+  let problem: object | null = null;
+  // A listing answered for twice is answered for by neither.
+  const answers = new Map<string, unknown[]>();
+  for (const entry of responses as unknown[]) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      problem ??= open("responses", kind(entry));
       continue;
     }
-    if (!succeeded && (status < 400 || status >= 500)) return answer("status", shape(body));
-    if (!Array.isArray(responses)) return answer("responses", shape(body));
-    if (responses.length !== batch.length)
-      return answer("responses", `${responses.length} of ${batch.length} listings`);
-    const answered = new Set<string>();
-    for (const entry of responses as unknown[]) {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return answer("responses", kind(entry));
-      const row = entry as Record<string, unknown>;
-      // One listing was asked about, so one answer without its number is about that one.
-      const listingId = row.listingId === undefined && batch.length === 1 ? batch[0]! : identifier(row.listingId, 64);
-      if (!listingId || !batch.includes(listingId) || answered.has(listingId))
-        return answer("listingId", listingId ? "not asked for" : kind(row.listingId), row);
-      answered.add(listingId);
-      const result = moveOutcome(row, succeeded);
-      if (result === "moved") outcome.moved.push(listingId);
-      else if (result === "refused") outcome.refused.push({ listingId, errorId: errorNumbers(row)[0] ?? null });
-      else {
-        const [item] = Array.isArray(row.inventoryItems) ? (row.inventoryItems as unknown[]) : [];
-        return answer(
-          "statusCode",
-          `${count(row.statusCode) ?? kind(row.statusCode)}: ${shape(row)}; item: ${shape(item)}`,
-          row,
-        );
-      }
+    const said: unknown = Reflect.get(entry, "listingId");
+    // One listing was asked about, so one answer without its number is about that one.
+    const alone = said === undefined && listingIds.length === 1 && responses.length === 1;
+    const listingId = alone ? listingIds[0]! : identifier(said, 64);
+    if (!listingId || !listingIds.includes(listingId))
+      problem ??= open("listingId", listingId ? "not asked for" : kind(said), entry);
+    else answers.set(listingId, [...(answers.get(listingId) ?? []), entry]);
+  }
+  for (const [listingId, entries] of answers) {
+    const row = entries[0] as Record<string, unknown>;
+    const result = entries.length === 1 ? moveOutcome(row, succeeded) : "unclear";
+    if (result === "moved") answer.moved.push(listingId);
+    else if (result === "refused") answer.refused.push({ listingId, errorId: errorNumbers(row)[0] ?? null });
+    else {
+      const [item] = Array.isArray(row.inventoryItems) ? (row.inventoryItems as unknown[]) : [];
+      problem ??= open(
+        entries.length === 1 ? "statusCode" : "listingId",
+        entries.length === 1
+          ? `${count(row.statusCode) ?? kind(row.statusCode)}: ${shape(row)}; item: ${shape(item)}`
+          : "answered twice",
+        row,
+      );
     }
   }
-  return outcome;
+  if (answer.moved.length + answer.refused.length === listingIds.length) return answer;
+  return unclear(problem ?? open("responses", `${responses.length} of ${listingIds.length} listings`));
 }

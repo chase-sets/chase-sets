@@ -10,6 +10,15 @@ import type { ChannelStockAllocationBufferPolicyValue } from "../../listing-comp
 import type { ChannelExistingOffer } from "../../listing-composition/domain/contracts";
 import { matchEbayListings, parseMatchCommand, type ListingCheckpoint, type Scan } from "../domain/listing-matches";
 import { censusLimits, type CensusLimits, type LegacyCensus } from "../domain/legacy-listings";
+import {
+  moveResult,
+  nextMoveRequest,
+  notMoved,
+  recordMoveAnswer,
+  settleMove,
+  startMove,
+  withoutRequest,
+} from "../domain/listing-move";
 import { describeEbayOffers, missingEbayFacts } from "../domain/offer-details";
 import { EbaySetupError } from "../domain/setup-material";
 import { lockEbayConnectionBinding } from "../read-model/binding";
@@ -19,22 +28,23 @@ import { readSetupSelection } from "../read-model/setup-selection";
 import type { SetupTarget } from "../read-model/setup-reconciliation-connection";
 import type { EbayConnectionServices } from "./runtime";
 import {
+  beginMove,
   claimCheck,
-  extendCheck,
   finishCheck,
   interruptCheck,
   listingCheck,
+  saveMove,
   saveProgress,
 } from "../read-model/listing-checks";
 import { refusedCensus, spendListingCensusCall } from "../read-model/listing-census-budget";
 import { endEbayListingSales, startEbayListingSales } from "../../ebay-orders/read-model/store";
 import { discoverEbayOffers } from "./listing-discovery";
-import { discoverLegacyListings, migrateEbayListings, postEbayJson, type EbayPost } from "./legacy-discovery";
+import { discoverLegacyListings, postEbayJson, requestEbayMove, type EbayPost } from "./legacy-discovery";
 import { failed } from "./provider-answers";
 import { readEbaySetupJson, type SetupRead } from "./setup-listing";
 
 /** The seller's current setup and last listing check, read under the seller binding's lock. */
-export async function readEbayMatchState(target: SetupTarget, db: PgQueryable, rowId: string, generation: number) {
+export async function readEbayMatchState(target: SetupTarget, db: PgQueryable, rowId: string) {
   const binding = await lockEbayConnectionBinding(db, target.connectionId);
   if (
     !binding ||
@@ -57,15 +67,16 @@ export async function readEbayMatchState(target: SetupTarget, db: PgQueryable, r
   const scope = {
     connectionId: target.connectionId,
     bindingId: binding.binding_id,
-    generation,
     setupGeneration: current.selected,
     writable: binding.capabilities.includes("inventoryPublication"),
   };
   const streamId = "channels.ebay-listing-scan-" + binding.binding_id;
   const head = await readScanHead(db, streamId, target.accountId);
-  const versionFence = (version?: string) => JSON.stringify([scope, rowId, current.version, version]);
   // Kept outside the scope so earlier proofs stay comparable.
   const census = binding.capabilities.includes("listingCensus");
+  // The credential row stands for the seller's eBay account, whichever token it holds: a check outlives a renewal.
+  // A new consent can let the next check read more.
+  const versionFence = (version?: string) => JSON.stringify([scope, rowId, current.version, census, version]);
   return { scope, census, setup, streamId, head, fence: versionFence(head?.stream_version), versionFence };
 }
 
@@ -92,6 +103,11 @@ export async function recordEbayLink(
   });
 }
 
+// eBay answers a request of five listings in about 15 seconds.
+const moveRequestMs = 45_000;
+// How long eBay has to show what it moved before it is read again.
+const settleSeconds = 10;
+
 export function createEbayListingMatches(deps: {
   db: PgTransactionalPool;
   eventStore: PostgresEventStore;
@@ -106,7 +122,7 @@ export function createEbayListingMatches(deps: {
     if (command && command.context.audit.forAccountId !== target.accountId)
       throw new EbaySetupError("invalid-selection");
     return deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
-      const before = await readEbayMatchState(target, db, envelope.rowId, envelope.tokenGeneration);
+      const before = await readEbayMatchState(target, db, envelope.rowId);
       if (action && !before.scope.writable && action.intent !== "scan") throw new EbaySetupError("read-only");
       if (action && action.intent !== "scan" && action.proof !== before.head?.payload.proof)
         throw new EbaySetupError("generation-conflict");
@@ -161,7 +177,10 @@ export function createEbayListingMatches(deps: {
     const job = await claimCheck(deps.db);
     if (!job) return 0;
     const target = { connectionId: job.connectionId, accountId: job.accountId };
-    const { action, context } = job.request;
+    const { context, kept } = job.request;
+    let move = job.request.move ?? null;
+    // Once every request of a move is over, the same check reads eBay again, as one the seller asks for does.
+    const action = move ? ({ intent: "scan" } as const) : job.request.action;
     // A publication may have been composed while the connection was held.
     // Even when the scan head is unchanged, wake the connection after commit.
     const reconcile = (db: PgQueryable) =>
@@ -172,14 +191,9 @@ export function createEbayListingMatches(deps: {
         wakeSourceContextName: "channels",
         events: [{ eventType: "channels.ebay-listing-check.finished", payload: { connectionId: target.connectionId } }],
       });
-    try {
-      // A worker went on to ask eBay for this move and stopped before it could say what eBay answered.
-      if (job.request.moving) throw new EbaySetupError("adoption-uncertain");
-      if (job.restarts >= 3) throw new EbaySetupError("inventory-changing");
-      if (job.remainingMs <= 0) throw new EbaySetupError("check-timeout");
-      if (job.attempts > 3) throw new EbaySetupError("incomplete");
-      const before = await deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope, material) => {
-        const state = await readEbayMatchState(target, db, envelope.rowId, envelope.tokenGeneration);
+    const standing = () =>
+      deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope, material) => {
+        const state = await readEbayMatchState(target, db, envelope.rowId);
         if (
           state.fence !== job.fence ||
           state.scope.bindingId !== job.bindingId ||
@@ -188,6 +202,40 @@ export function createEbayListingMatches(deps: {
           throw new EbaySetupError("generation-conflict");
         return { ...state, grant: { environment: envelope.environment, accessToken: material.accessToken } };
       });
+    try {
+      // A worker of an earlier release asked eBay for the whole move and stopped before it could say what
+      // eBay answered.
+      if (job.request.moving && !move) throw new EbaySetupError("adoption-uncertain");
+      if (job.restarts >= 3) throw new EbaySetupError("inventory-changing");
+      if (job.remainingMs <= 0) throw new EbaySetupError("check-timeout");
+      if (job.attempts > 3) throw new EbaySetupError("incomplete");
+      if (move && !move.looking) {
+        // One request a pass, so other sellers' checks go on between them.
+        move = withoutRequest(move);
+        const listings = nextMoveRequest(move, job.remainingMs);
+        if (!listings.length) {
+          move = { ...move, looking: true };
+          await saveMove(deps.db, job, move, { wait: settleSeconds });
+          return 1;
+        }
+        const { grant } = await standing();
+        move = { ...move, sent: listings };
+        await saveMove(deps.db, job, move, "request");
+        // A provider write: never inside a transaction, and never repeated before eBay was read again.
+        const answer = await requestEbayMove(
+          deps.post ?? postEbayJson,
+          grant,
+          listings,
+          AbortSignal.timeout(moveRequestMs),
+        );
+        move = recordMoveAnswer(move, answer);
+        await saveMove(deps.db, job, move, { wait: 0 }).catch((error: unknown) => {
+          console.warn("[channels] a move eBay answered could not be recorded", failed(error));
+          throw error;
+        });
+        return 1;
+      }
+      const before = await standing();
       const skus: Record<string, string> = {};
       const signal = AbortSignal.timeout(Math.min(60000, job.remainingMs));
       let latest: ListingCheckpoint | undefined = job.checkpoint ? JSON.parse(job.checkpoint) : undefined;
@@ -226,6 +274,8 @@ export function createEbayListingMatches(deps: {
         }
       };
       const census = await readCensus();
+      // Without the search there is no list to go on with, and the one before the move stays.
+      if (move && census.status !== "complete") throw new EbaySetupError("incomplete");
       const offers = describeEbayOffers(read, census, target.connectionId, before.head?.payload.assigned ?? []);
       const missing = missingEbayFacts(offers);
       if (missing)
@@ -242,27 +292,39 @@ export function createEbayListingMatches(deps: {
             )
           : []),
       ];
-      const pending = await deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
+      if (move)
+        move = settleMove(
+          move,
+          new Set(offers.map((offer) => offer.listingId)),
+          new Set(census.status === "complete" ? census.listings.map((listing) => listing.listingId) : []),
+        );
+      const adoption = move ? { adoption: moveResult(move) } : {};
+      // The scan stops saying that eBay was asked to move what it surely did not.
+      const unmoved = new Set(move ? notMoved(move) : []);
+      await deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
         const { scope, setup, streamId, head, fence, versionFence } = await readEbayMatchState(
           target,
           db,
           envelope.rowId,
-          envelope.tokenGeneration,
         );
         if (fence !== job.fence) throw new EbaySetupError("generation-conflict");
         const stock = await matchingStock(db, target.accountId, setup, identities, await deps.resolveBuffer?.(db));
+        const previous = head?.payload ?? null;
         const { approved, ended, adopt, screen, scan } = matchEbayListings(
           scope,
           offers,
           stock,
-          head?.payload ?? null,
+          previous?.adopted && unmoved.size
+            ? { ...previous, adopted: previous.adopted.filter((listingId) => !unmoved.has(listingId)) }
+            : previous,
           action,
           census,
         );
+        const result = { ...screen, ...adoption };
         if (!scope.writable) {
-          await finishCheck(db, job, fence, screen, null);
+          await finishCheck(db, job, fence, result, null);
           await reconcile(db);
-          return null;
+          return;
         }
         for (const { managed: _, ...link } of ended) {
           await recordEbayLink(deps.eventStore, db, context, link, true);
@@ -302,81 +364,34 @@ export function createEbayListingMatches(deps: {
         );
         const version = changed ? Number(head?.stream_version ?? 0) + 1 : Number(head?.stream_version);
         if (adopt.length) {
-          // The move happens after this commit, so keep the lease for it.
-          await extendCheck(db, job, versionFence(String(version)));
-          return { adopt, screen, scan, version, savedSkus };
+          const titles = new Map(
+            census.status === "complete" ? census.listings.map((listing) => [listing.listingId, listing.title]) : [],
+          );
+          await beginMove(
+            db,
+            job,
+            versionFence(String(version)),
+            screen,
+            startMove(adopt.map((id) => ({ id, title: titles.get(id) ?? null }))),
+            savedSkus,
+          );
+          return;
         }
-        await finishCheck(db, job, changed ? versionFence(String(version)) : fence, screen, savedSkus);
+        await finishCheck(db, job, changed ? versionFence(String(version)) : fence, result, savedSkus);
         if (!changed) await reconcile(db);
-        return null;
-      });
-      if (!pending) return 1;
-      // A provider write: never inside a transaction and never repeated here.
-      const outcome = await migrateEbayListings(
-        deps.post ?? postEbayJson,
-        before.grant,
-        pending.adopt,
-        AbortSignal.timeout(30000),
-      );
-      const recorded = deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
-        // The move already happened: record it even if the grant refreshed
-        // meanwhile. The version check still refuses a concurrent scan.
-        const { streamId, fence, versionFence } = await readEbayMatchState(
-          target,
-          db,
-          envelope.rowId,
-          envelope.tokenGeneration,
-        );
-        let finalFence = fence;
-        if (outcome.refused.length) {
-          // eBay did not move these, so the scan stops saying they were asked for.
-          await deps.eventStore.appendToStreamInTransaction(db, {
-            streamId,
-            expectedVersion: pending.version,
-            context,
-            wakeSourceContextName: "channels",
-            events: [
-              {
-                eventType: "channels.ebay-listing-scan.completed",
-                payload: {
-                  ...pending.scan,
-                  adopted: [...new Set([...(pending.scan.adopted ?? []), ...outcome.moved])].sort(),
-                },
-              },
-            ],
-          });
-          finalFence = versionFence(String(pending.version + 1));
-        }
-        const titles = new Map(
-          census.status === "complete" ? census.listings.map((listing) => [listing.listingId, listing.title]) : [],
-        );
-        await finishCheck(
-          db,
-          job,
-          finalFence,
-          {
-            ...pending.screen,
-            adoption: {
-              moved: outcome.moved.length,
-              refused: outcome.refused.map((refusal) => ({
-                title: titles.get(refusal.listingId) ?? null,
-                errorId: refusal.errorId,
-              })),
-            },
-          },
-          pending.savedSkus,
-        );
-        if (!outcome.refused.length) await reconcile(db);
-      });
-      // eBay may have moved listings that could not be recorded: say so
-      // rather than reporting the confirmation as not applied.
-      await recorded.catch((error: unknown) => {
-        console.warn("[channels] a move eBay answered could not be recorded", failed(error));
-        throw new EbaySetupError("adoption-uncertain");
       });
     } catch (error) {
+      const code = error instanceof EbaySetupError ? error.code : "incomplete";
+      // The list stays, but nothing on it can be confirmed once it is out of date or eBay was asked for a move.
+      const list = kept && (job.request.moving || code === "generation-conflict") ? { ...kept, proof: "" } : kept;
       await withPgTransaction(deps.db, async (db) => {
-        const finished = await interruptCheck(db, job, error instanceof EbaySetupError ? error.code : "incomplete");
+        const finished = await interruptCheck(
+          db,
+          job,
+          code,
+          move ? "adoption-uncertain" : code,
+          list && { ...list, ...(move ? { adoption: moveResult(move) } : {}) },
+        );
         if (finished) await reconcile(db);
       });
     }

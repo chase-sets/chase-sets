@@ -69,7 +69,6 @@ export type Assignment = Link & { managed: boolean };
 export type MatchScope = Readonly<{
   connectionId: string;
   bindingId: string;
-  generation: number;
   setupGeneration: number;
   writable: boolean;
 }>;

@@ -60,9 +60,8 @@ export type LegacyBlocker =
   // The inventory has the product but not this copy in the listed quantity, condition and grade.
   | "stock";
 
-// Moves at most this many listings per confirmation (five per eBay request).
-export const maximumAdoptions = 25;
-export const adoptionBatch = 5;
+// A confirmation moves at most this many listings. They go to eBay five at a time in the background.
+export const maximumAdoptions = 50;
 
 // eBay moves only fixed-price listings whose every item has a SKU. Chase Sets
 // links one offer to one physical item, so it moves single-item US listings

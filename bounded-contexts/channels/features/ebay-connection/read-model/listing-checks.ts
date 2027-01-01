@@ -6,6 +6,7 @@ import type { SetupTarget } from "./setup-reconciliation-connection";
 import type { ListingCheckpoint, matchEbayListings, parseMatchCommand } from "../domain/listing-matches";
 import { EbaySetupError } from "../domain/setup-material";
 import { checksKept, type CensusDeferral, type CensusLimits } from "../domain/legacy-listings";
+import type { ListingMove, MoveResult } from "../domain/listing-move";
 import { reserveListingCensus, settleListingCensus } from "./listing-census-budget";
 
 // One mutable row per seller binding. Private SKU lookup survives a reconnect;
@@ -33,18 +34,21 @@ export const listingCheckMigrations: readonly BcSchemaMigration[] = [
 type Request = {
   action: ReturnType<typeof parseMatchCommand>;
   context: EventStoreContext;
-  // Set once a worker goes on to ask eBay for the confirmed move.
+  // The list the seller confirmed something on, for when that does not come to a new one.
+  kept?: Result;
+  // Set once eBay is asked for the confirmed move. A worker that knows nothing of `move` stops at this.
   moving?: true;
+  move?: ListingMove;
 };
-type Result = ReturnType<typeof matchEbayListings>["screen"] & {
-  adoption?: { moved: number; refused: { title: string | null; errorId: number | null }[] };
-};
+type Result = ReturnType<typeof matchEbayListings>["screen"] & { adoption?: MoveResult };
 type Status = {
   state: "checking" | "failed";
   checked: number;
   total: number | null;
   reason?: string;
   confirmationFailed?: boolean;
+  // While the confirmed listings go to eBay: how many it answered for, and how many there are.
+  moving?: { done: number; of: number };
 };
 type Claim = SetupTarget & {
   bindingId: string;
@@ -72,7 +76,13 @@ export async function listingCheck(
   census?: CensusLimits | null,
   // Whether a check too soon after the last one starts later instead of not at all.
   mayWait = false,
-): Promise<Status | Result | { deferred: CensusDeferral; deferredAt?: string; managementAvailable?: boolean } | null> {
+): Promise<
+  | Status
+  | Result
+  | (Result & Status)
+  | { deferred: CensusDeferral; deferredAt?: string; managementAvailable?: boolean }
+  | null
+> {
   const keys = [bindingId, target.accountId, target.connectionId, fence];
   if (request) {
     let reservation: string | null = null;
@@ -107,7 +117,10 @@ export async function listingCheck(
     const result = await db.query<Status>(
       `INSERT INTO channels_ebay_listing_checks AS c(binding_id,account_id,connection_id,fence,request,state,census_reservation,due_at,deadline_at)
     VALUES($1,$2,$3,$4,$5,'checking',$6,now()+make_interval(secs=>$7),now()+make_interval(secs=>$7)+interval '15 minutes') ON CONFLICT(binding_id) DO UPDATE SET
-    connection_id=$3,fence=$4,request=$5,state='checking',checked=0,total=NULL,checkpoint=NULL,
+    connection_id=$3,fence=$4,state='checking',
+    request=$5::jsonb||CASE WHEN $5::jsonb->'action'->>'intent'<>'scan' AND c.fence=$4 AND c.result ? 'rows'
+      THEN jsonb_build_object('kept',c.result-'{state,reason,confirmationFailed,checked,total,adoption}'::text[])
+      ELSE '{}' END,checked=0,total=NULL,checkpoint=NULL,
     lease_id=NULL,due_at=EXCLUDED.due_at,attempts=0,restarts=0,deadline_at=EXCLUDED.deadline_at,result=NULL,
     census_reservation=$6
     WHERE c.account_id=$2 AND (c.state<>'checking' OR c.fence<>$4)
@@ -122,11 +135,13 @@ export async function listingCheck(
     Omit<Status, "state"> & {
       state: Status["state"] | "complete";
       result: Result | Status | null;
+      move: ListingMove | null;
       same: boolean;
       current: boolean;
     }
   >(
-    `SELECT state,checked,total,result,request->'action'=$5::jsonb AS same,fence=$4 AS current
+    `SELECT state,checked,total,result,request->'move' AS move,
+     request->'action'=$5::jsonb AS same,fence=$4 AS current
    FROM channels_ebay_listing_checks WHERE binding_id=$1 AND account_id=$2 AND connection_id=$3`,
     [...keys, JSON.stringify(request?.action ?? null)],
   );
@@ -139,7 +154,20 @@ export async function listingCheck(
       : { state: "failed", checked: row.checked, total: row.total, reason: "generation-conflict" };
   if (row.result) return row.result;
   if (row.state !== "checking") throw new EbaySetupError("incomplete");
-  return { state: row.state, checked: row.checked, total: row.total };
+  const { move } = row;
+  return {
+    state: row.state,
+    checked: row.checked,
+    total: row.total,
+    ...(move && !move.looking
+      ? {
+          moving: {
+            done: move.moved.length + move.refused.length + move.unclear.length,
+            of: move.listings.length,
+          },
+        }
+      : {}),
+  };
 }
 
 /**
@@ -148,7 +176,8 @@ export async function listingCheck(
  */
 export async function mayCheckAgain(db: PgQueryable, target: SetupTarget, bindingId: string) {
   const { rows } = await db.query<{ moving: boolean }>(
-    `SELECT state='checking' AND request->'action'->>'intent'='adopt' AND lease_id IS NOT NULL AND due_at>now() AS moving
+    `SELECT state='checking' AND request->'action'->>'intent'='adopt'
+       AND (request ? 'moving' OR (lease_id IS NOT NULL AND due_at>now())) AS moving
      FROM channels_ebay_listing_checks WHERE binding_id=$1 AND account_id=$2 AND connection_id=$3 FOR UPDATE`,
     [bindingId, target.accountId, target.connectionId],
   );
@@ -191,14 +220,35 @@ export async function saveProgress(db: PgQueryable, job: Claim, checkpoint: List
   if (rows[0]!.restarts >= 3) throw new EbaySetupError("inventory-changing");
 }
 
-// Keeps the lease for a confirmed move that runs after the matching commit, and marks that the move was
-// asked for: a worker that takes the check over must not ask again.
-export async function extendCheck(db: PgQueryable, job: Claim, fence: string) {
+// Hands a confirmed move to the passes that follow, each of which asks eBay for a few listings. The scan that
+// says they were asked for is committed with this.
+export async function beginMove(
+  db: PgQueryable,
+  job: Claim,
+  fence: string,
+  kept: Result,
+  move: ListingMove,
+  skus: Record<string, string>,
+) {
   const { rows } = await db.query(
-    `UPDATE channels_ebay_listing_checks SET fence=$3,request=request||'{"moving":true}'::jsonb,
-   due_at=least(deadline_at,clock_timestamp()+interval '90 seconds')
+    `UPDATE channels_ebay_listing_checks SET fence=$3,request=request||$4::jsonb,skus=$5,
+   checked=0,total=NULL,checkpoint=NULL,lease_id=NULL,attempts=0,restarts=0,due_at=now()
    WHERE binding_id=$1 AND lease_id=$2 AND due_at>clock_timestamp() RETURNING binding_id`,
-    [job.bindingId, job.lease, fence],
+    [job.bindingId, job.lease, fence, JSON.stringify({ moving: true, kept, move }), JSON.stringify(skus)],
+  );
+  if (!rows.length) throw new EbaySetupError("generation-conflict");
+}
+
+// Saves how far a move got. Before a request the lease is held for eBay's answer; otherwise the next pass,
+// which may be another worker's, goes on after the wait.
+export async function saveMove(db: PgQueryable, job: Claim, move: ListingMove, next: "request" | { wait: number }) {
+  const { rows } = await db.query(
+    `UPDATE channels_ebay_listing_checks SET request=request||jsonb_build_object('move',$3::jsonb),
+   lease_id=CASE WHEN $4::integer IS NULL THEN lease_id END,
+   attempts=CASE WHEN $4 IS NULL THEN attempts ELSE 0 END,
+   due_at=clock_timestamp()+make_interval(secs=>coalesce($4,90))
+   WHERE binding_id=$1 AND lease_id=$2 AND due_at>clock_timestamp() RETURNING binding_id`,
+    [job.bindingId, job.lease, JSON.stringify(move), next === "request" ? null : next.wait],
   );
   if (!rows.length) throw new EbaySetupError("generation-conflict");
 }
@@ -220,7 +270,15 @@ export async function finishCheck(
   if (job.censusReservation) await settleListingCensus(db, job.censusReservation);
 }
 
-export async function interruptCheck(db: PgQueryable, job: Claim, reason: string) {
+export async function interruptCheck(
+  db: PgQueryable,
+  job: Claim,
+  reason: string,
+  // What the seller is told, which for a move is that it was not confirmed whatever stopped it.
+  told = reason,
+  // What they still see of their listings beside it.
+  kept: Result | null = null,
+) {
   // A rejected confirmation changes no link or scan. Restore the last
   // completed scan's publication rules, but keep the refusal visible.
   const { rows } = await db.query<{ state: string }>(
@@ -228,12 +286,12 @@ export async function interruptCheck(db: PgQueryable, job: Claim, reason: string
     state=CASE WHEN attempts<3 AND $3='incomplete' THEN 'checking'
       WHEN request->'action'->>'intent'='scan' THEN 'failed' ELSE 'complete' END,
     result=CASE WHEN attempts<3 AND $3='incomplete' THEN NULL ELSE
-      jsonb_build_object('state','failed','checked',checked,'total',total,'reason',$3::text,
+      coalesce($4::jsonb,'{}')||jsonb_build_object('state','failed','checked',checked,'total',total,'reason',$5::text,
         'confirmationFailed',request->'action'->>'intent'<>'scan') END,
     request=CASE WHEN attempts<3 AND $3='incomplete' THEN request ELSE NULL END,
     checkpoint=CASE WHEN attempts<3 AND $3='incomplete' THEN checkpoint ELSE NULL END
    WHERE binding_id=$1 AND lease_id=$2 AND due_at>clock_timestamp() RETURNING state`,
-    [job.bindingId, job.lease, reason],
+    [job.bindingId, job.lease, reason, kept && JSON.stringify(kept), told],
   );
   const finished = rows.length === 1 && rows[0]!.state !== "checking";
   if (finished && job.censusReservation) await settleListingCensus(db, job.censusReservation);

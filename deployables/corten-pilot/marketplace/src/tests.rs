@@ -36543,13 +36543,16 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     if rest == "connections/ebay_checking/listing-matches" {
         return Some(Json(json!({"state":"checking","checked":128,"total":245})).into_response());
     }
+    if rest == "connections/ebay_moving/listing-matches" {
+        return Some(Json(json!({"state":"checking","checked":0,"total":null,"moving":{"done":10,"of":26}})).into_response());
+    }
     if rest == "connections/ebay_interrupted/listing-matches" {
         return Some(Json(json!({"state":"failed","checked":64,"total":245,"reason":"incomplete"})).into_response());
     }
     let census = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/listing-matches"));
     if let Some(
         case @ ("ebay_legacy" | "ebay_slabs" | "ebay_census" | "ebay_unreadable" | "ebay_deferred" | "ebay_many" | "ebay_waits"
-        | "ebay_ran_out"),
+        | "ebay_ran_out" | "ebay_left" | "ebay_all_moved" | "ebay_unread" | "ebay_unasked"),
     ) = census
     {
         let asked = body.contains(r#""intent":"adopt""#);
@@ -36560,7 +36563,8 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             "ebay_census" => json!({"census":"needs-access","adoptable":0,"rows":[]}),
             "ebay_unreadable" => json!({"census":"unreadable","adoptable":0,"rows":[]}),
             "ebay_deferred" => json!({"census":"deferred","adoptable":0,"rows":[]}),
-            "ebay_many" => json!({"census":"complete","adoptable":26,"rows":(1..=26).map(|n| json!({
+            "ebay_all_moved" => json!({"census":"complete","adoptable":0,"rows":[]}),
+            "ebay_many" => json!({"census":"complete","adoptable":51,"rows":(1..=51).map(|n| json!({
                 "title":format!("Card {n}"),"quantity":1,"priceUsd":"5.00","items":1,"match":"matched","matches":1,"blocker":null,
                 "adoptKey":format!("adopt-{n}")
             })).collect::<Vec<_>>()}),
@@ -36581,12 +36585,26 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             ]}),
         };
         let complete = matches!(case, "ebay_legacy" | "ebay_slabs");
+        // Channels read eBay again after a move, or could not (`ebay_unread`), or the check before it failed.
+        let adoption = match case {
+            _ if adopted => json!({"moved":1,"refused":[{"title":"Pikachu · Jungle 60/64","errorId":25002}]}),
+            "ebay_left" => json!({"moved":25,"refused":[],"left":[{"title":"Charizard · Base Set 4/102"}],"unclear":[]}),
+            "ebay_all_moved" => json!({"moved":1,"refused":[],"left":[],"unclear":[]}),
+            "ebay_unread" => json!({"moved":5,"refused":[],"left":[{"title":"Charizard · Base Set 4/102"}],"unclear":[{"title":"Mew 8/64"}]}),
+            _ => Value::Null,
+        };
+        let failure = match case {
+            "ebay_unread" => "adoption-uncertain",
+            "ebay_unasked" => "incomplete",
+            _ => "",
+        };
         return Some(Json(json!({
-            "found":0,"needsAccess":false,"linked":0,"pending":0,"proof":"snapshot","quantityChanges":0,"priceChanges":0,
+            "state":if failure.is_empty() { "" } else { "failed" },"reason":failure,"confirmationFailed":!failure.is_empty(),
+            "found":0,"needsAccess":false,"linked":0,"pending":0,"proof":if case == "ebay_unread" { "" } else { "snapshot" },"quantityChanges":0,"priceChanges":0,
             "unknown":if complete {1} else {0},"held":true,
             "canReview":complete,"needsReview":0,"untouched":0,"rows":[],
             "legacy":legacy,
-            "adoption":if adopted { json!({"moved":1,"refused":[{"title":"Pikachu · Jungle 60/64","errorId":25002}]}) } else { Value::Null },
+            "adoption":adoption,
             "deferred":if case == "ebay_deferred" { json!("seller-cooldown") } else if waits && asked { json!("seller-daily") } else { Value::Null },
             "deferredAt":if waits && asked { json!("2026-12-16T03:21:15.000Z") } else { Value::Null },
             "moveRefused":if waits { json!({"reason":"seller-daily","at":"2026-12-16T03:21:15.000Z"}) } else { Value::Null },
@@ -40155,12 +40173,56 @@ async fn ebay_listing_matches_show_listings_made_outside_chase_sets_and_move_onl
 }
 
 #[tokio::test]
+async fn a_move_of_ebay_listings_shows_how_far_it_is_and_what_is_left() {
+    let pilot = Pilot::new().await;
+    let shown = async |id: &str| {
+        let (status, _, html) =
+            pilot.send(get(&format!("/account/channels/ebay/{id}/listings"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        (text(&html), html)
+    };
+    let (words, html) = shown("ebay_moving").await;
+    assert!(words.contains("Moving your listings to Chase Sets") && words.contains("Done: 10 of 26"), "{words}");
+    assert!(words.contains("You can leave this page.") && html.contains("Refresh progress"), "{words}");
+    assert!(!words.contains("Checking your eBay listings"), "{words}");
+
+    // eBay was read again: what moved is linked, and the rest can move from the same page.
+    let (words, html) = shown("ebay_left").await;
+    assert!(words.contains("Moved 25 listings.") && !words.contains("Moved 25 listings. Check again"), "{words}");
+    assert!(words.contains("These didn’t move yet. You can choose them again below."), "{words}");
+    assert!(html.contains(r#"value="adopt-charizard" checked"#) && words.contains("Move selected listings"), "{html}");
+    assert!(!words.contains("We couldn’t tell whether these moved"), "{words}");
+    let (words, _) = shown("ebay_all_moved").await;
+    assert!(words.contains("Moved 1 listing.") && words.contains("No other active eBay listings."), "{words}");
+
+    // It could not be read: the list and the answers stay, and nothing on the list can be confirmed.
+    let (words, html) = shown("ebay_unread").await;
+    for expected in [
+        "We couldn’t read your eBay listings after the move.",
+        "Moved 5 listings. Check again to link them to your inventory.",
+        "These didn’t move yet. Check your listings again to choose them.",
+        "We couldn’t tell whether these moved.",
+        "Mew 8/64",
+        "Can move to Chase Sets: 1",
+        "Check listings again",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(!words.contains("Move selected listings") && !html.contains(r#"name="proof""#), "{html}");
+
+    // The check before a move failed, so eBay was asked for nothing and the seller can confirm it again.
+    let (words, html) = shown("ebay_unasked").await;
+    assert!(words.contains("We couldn’t apply your choices, and nothing changed."), "{words}");
+    assert!(words.contains("Move selected listings") && html.contains(r#"name="proof" value="snapshot""#), "{html}");
+}
+
+#[tokio::test]
 async fn a_refused_move_of_ebay_listings_says_why_and_keeps_the_choices() {
     let pilot = Pilot::new().await;
     let at = |id: &str| format!("/account/channels/ebay/{id}/listings");
     let asked = || pilot.stand.calls.lock().unwrap().iter().filter(|c| c.body.contains(r#""intent":"adopt""#)).count();
     let chosen = |html: &str| {
-        (1..=26).filter(|n| html.contains(&format!(r#"name="choices" value="adopt-{n}" checked"#))).collect::<Vec<_>>()
+        (1..=51).filter(|n| html.contains(&format!(r#"name="choices" value="adopt-{n}" checked"#))).collect::<Vec<_>>()
     };
     let adopt = |cards: &[usize]| {
         let cards: String = cards.iter().map(|n| format!("&choices=adopt-{n}")).collect();
@@ -40169,13 +40231,13 @@ async fn a_refused_move_of_ebay_listings_says_why_and_keeps_the_choices() {
 
     // As many as one move takes are chosen, and the page says how many that is.
     let (_, _, html) = pilot.send(get(&at("ebay_many"), Some("channeler"))).await;
-    assert!(text(&html).contains("You can move up to 25 listings at a time."), "{html}");
-    assert_eq!(chosen(&html), (1..=25).collect::<Vec<_>>());
+    assert!(text(&html).contains("You can move up to 50 listings at a time."), "{html}");
+    assert_eq!(chosen(&html), (1..=50).collect::<Vec<_>>());
 
     // Too many or none: the page says so, keeps what was chosen and asks eBay for nothing.
-    let every: Vec<_> = (1..=26).collect();
+    let every: Vec<_> = (1..=51).collect();
     for (cards, expected) in [
-        (&every[..], "Nothing was moved. You chose 26 listings, and only 25 can move at a time."),
+        (&every[..], "Nothing was moved. You chose 51 listings, and only 50 can move at a time."),
         (&[], "Nothing was moved. Choose at least one listing."),
     ] {
         let (status, _, html) = pilot.send(post(&at("ebay_many"), "channeler", &adopt(cards), false)).await;
