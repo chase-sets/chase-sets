@@ -182,7 +182,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await native.channels
     .query(`GRANT SELECT ON channel_connections,channels_connection_credentials,channels_ebay_disconnect_records,channels_channel_listing_links,
           channels_listing_publication_facts,channels_inventory_item_facts,channels_inventory_hold_facts,channel_fulfillment_item_facts,
-          channel_order_observations,
+          channel_order_observations,channels_ebay_listing_stock,
           channel_fulfillment_observations TO ebay_orders_target_writer;
         GRANT SELECT,UPDATE ON channels_ebay_seller_bindings,channels_ebay_sale_links,channels_ebay_order_reads,channels_ebay_shipments TO ebay_orders_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON channels_ebay_order_lines TO ebay_orders_target_writer;

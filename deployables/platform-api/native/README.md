@@ -106,9 +106,9 @@ only a write that has to wait may take some of those. A small answer therefore d
    or at once if 24 MiB were not enough for it, the answer is 503 `unavailable` and it was not parsed. One of
    JSON that would need more than 32 MiB is left to the TypeScript API if the handler said as in 3 that it changes only its
    databases before it asked for the body. Otherwise it is 413 `payload_too_large`, where the TypeScript API would take it.
-   A body over 10 MiB never has room. A route that takes larger ones either stays with the TypeScript API, as Pricing's
-   `POST /api/marketplace/account/bulk-reprice` of up to 34 MiB does, or leaves only those to it (`Asked::Larger`), as
-   Inventory's `POST /api/inventory/import-batches` does above 8 MiB.
+   A body of more than 10.6 MiB never has room. A route of the TypeScript API that takes larger ones leaves those to it
+   before anything of the request is looked at (`Asked::Larger`): Inventory's `POST /api/inventory/import-batches`
+   above 8 MiB, and Pricing's `POST /api/marketplace/account/bulk-reprice` above 10 MiB.
    Files a handler looks at where they are, such as photos, have 64 MiB of their own (`Body::read_files`). They come on
    top of the container's half, and so do the pictures made of them: the program that makes them took up to 387 MiB for
    one photo of 24 megapixels. So a host of 128 MiB must not be given the settings of listing photos. Without them it
@@ -138,8 +138,10 @@ only a write that has to wait may take some of those. A small answer therefore d
 The sizes are constants for the memory the chart gives the host. A host with more memory is told so with
 `PLATFORM_API_NATIVE_ANSWERS_MIB`: how much answers may hold in all, in MiB. 64 is the default and the least. The three parts and
 the most a read may hold grow with it in the proportions above (16, 32, 16 and 24 of 64); what a small request holds, what is left to
-others, and the room of files and streams stay as they are. The container has to have at least as much again. Sizes that a
-route states itself don't change with it, such as the 8 MiB from which Inventory leaves a file to the TypeScript API.
+others, and the room of files and streams stay as they are. The container has to have at least as much again. So do
+the limits of routes that leave what is larger to the TypeScript API (`room::Most`), up to what that API takes. With 256
+this host takes the largest files of Inventory, of Catalog's sets and of Pricing's lists itself, and those of Channels' sync by hand
+up to 32 MiB, the largest of them one at a time. Other sizes a route states stay as they are.
 
 ## How a route moves
 
@@ -601,7 +603,6 @@ ends, with 1 when a step fails. Nothing runs it yet.
 
 It needs the `DATABASE_URL_` of Identity, Auth, Marketplace, Commercial Terms, Settlement, Public Presence and the Catalog, and
 changes nothing when one is missing. A run that is cut off is finished by the next one. Its lines never tell what a setting says.
-Of the Catalog, the TypeScript bootstrap alone fills in the measures of items that an earlier release wrote without them.
 `native-seed-parity.test.ts` compares it with TypeScript, each going on with what the other made.
 
 ## Running a command while no worker does
@@ -691,9 +692,7 @@ of its SQLSTATE, also where the TypeScript command calls it a failed read.
 Besides the routes that are left to it, this host needs first:
 
 1. The rest of `/mcp`, as [above](#what-agents-find).
-2. The fill of item measures (`fillItemProductMeasuresAtBootstrap`), as long as an environment can have items that
-   a release before the item rows wrote.
-3. The turning on of agents' revocations, which a release does with the TypeScript command.
+2. The turning on of agents' revocations, which a release does with the TypeScript command.
 
 ## Database access
 

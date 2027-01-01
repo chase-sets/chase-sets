@@ -590,6 +590,7 @@ impl Config {
                     ))?
             }
         };
+        ownership.has_room(room);
         Ok(Self {
             upstream,
             ownership,
