@@ -135,65 +135,6 @@ export async function managed(bench: Bench) {
   bench.compare.note("an agent", stripeOf(bench).difference(0));
 }
 
-/** A form is the TypeScript API's to show while a proof of Stripe's test mode is under way, or may be. */
-export async function proofs(bench: Bench) {
-  const { databases, compare } = bench;
-  const stripe = stripeOf(bench);
-  const control = databases.control();
-  const window = (hours: number) =>
-    control.query(
-      `INSERT INTO evidence_window (window_id, state, opened_at, expires_at, retention_seconds, observed_mode, version)
-        VALUES (repeat('a', 32), 'open', now() - $1 * interval '1 hour', now() - ($1 - 1) * interval '1 hour', 3600, 'test', 1)`,
-      [hours],
-    );
-  const closed = () => control.query("DELETE FROM evidence_window");
-  /** The native host leaves it to the TypeScript API, whatever that makes of it. */
-  const left = async (name: string) => {
-    for (const path of [begin, manage, notify]) {
-      await has(bench, {});
-      await align(bench);
-      stripe.answers([], says);
-      const known = await compare.alone(name, "typescript", post(bench, path));
-      stripe.answers([], says);
-      const { status, headers } = await compare.alone(name, "native", post(bench, path));
-      const isLeft =
-        status === known.status &&
-        headers["cross-origin-opener-policy"] === known.headers["cross-origin-opener-policy"];
-      compare.note(`${path} ${name}`, isLeft ? null : `is ${status}, not ${known.status}, or not left`);
-    }
-    // Looking again shows no form.
-    await has(bench, {});
-    await does(bench, `${refresh} ${name}`, 200, post(bench, refresh), [is("v2")], 1);
-  };
-  await signedIn(bench, 0);
-  await window(0);
-  await left("during a proof");
-  await closed();
-  await window(2);
-  for (const path of [manage, notify]) {
-    await has(bench, {});
-    await does(bench, `${path} after a proof`, 201, post(bench, path), [is("v2"), shown()], 0);
-  }
-  await closed();
-  await control.query("REVOKE SELECT ON evidence_window FROM platform_api_native");
-  await left("when nobody can tell of a proof");
-  await control.query("GRANT SELECT ON evidence_window TO platform_api_native");
-
-  // One that begins after the request did, before the form is asked for.
-  for (const path of [begin, manage, notify]) {
-    await has(bench, {});
-    await align(bench);
-    stripe.answers([], (asked) => ({ ...says(asked), after: 300 }));
-    const answer = compare.alone(`${path}, and a proof begins`, "native", post(bench, path), "front", 400);
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    await window(0);
-    await answer;
-    const asked = askedFor(bench, "/account_sessions").length;
-    compare.note(`${path}, and a proof begins`, asked === 0 ? null : `asked for ${asked} forms`);
-    await closed();
-  }
-}
-
 /** The host dies or its caller leaves. The account that was made is found again by its key or on record. */
 export async function interruptions(bench: Bench) {
   const { compare } = bench;
@@ -330,14 +271,13 @@ export async function races(bench: Bench) {
   await gaps(bench);
 }
 
-/** Without an account at Stripe all of it is left to the TypeScript API, and without the proofs the forms are. */
+/** Without an account at Stripe all of it is left to the TypeScript API. */
 export async function handedBack(bench: Bench) {
   const { compare } = bench;
   const stripe = stripeOf(bench);
-  for (const [name, settings, formsOnly] of [
-    ["no database of proofs", { PLATFORM_CONTROL_DATABASE_URL: "" }, true],
-    ["no account at Stripe", { NATIVE_STRIPE_SECRET_KEY: "" }, false],
-    ["the changes excepted", { PLATFORM_API_NATIVE_EXCEPT: "settlement:writes" }, false],
+  for (const [name, settings] of [
+    ["no account at Stripe", { NATIVE_STRIPE_SECRET_KEY: "" }],
+    ["the changes excepted", { PLATFORM_API_NATIVE_EXCEPT: "settlement:writes" }],
   ] as const) {
     await bench.restart(settings);
     await signedIn(bench, 0);
@@ -351,7 +291,7 @@ export async function handedBack(bench: Bench) {
       await align(bench);
       stripe.answers([], says);
       const ask: Ask = post(bench, path);
-      await compare.same(`${path} with ${name}`, status, ask, { relayed: !(formsOnly && path === refresh) });
+      await compare.same(`${path} with ${name}`, status, ask, { relayed: true });
       compare.note(`${path} with ${name}`, stripe.difference(replies, { twins: compare.twins }));
       await same(bench, `${path} with ${name}`);
     }
