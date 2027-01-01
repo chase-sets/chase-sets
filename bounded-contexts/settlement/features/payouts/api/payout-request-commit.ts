@@ -1,5 +1,6 @@
 import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
-import type { AppendToStreamInput, AppendToStreamsResult } from "@chase-sets/event-core/storage";
+import type { AppendToStreamsResult } from "@chase-sets/event-core/event-store";
+import type { AppendToStreamInput } from "@chase-sets/event-core/storage";
 import { releaseUncommittedPayoutRequestIdempotency } from "../read-model/queries";
 
 /** The idempotency key a request holds, and the payout it holds it for. */
