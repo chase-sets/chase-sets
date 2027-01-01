@@ -6,12 +6,16 @@ publish = false
 
 [features]
 native-postgres = [
+  "dep:chase-sets-easypost",
+  "chase-sets-fulfillment-postage-operation-runner/native-postgres",
   "chase-sets-projection-runner/native-postgres",
   "chase-sets-fulfillment-order-source-runner/native-postgres",
   "dep:tokio-postgres",
 ]
 
 [dependencies]
+# Asks how a refund stands.
+chase-sets-easypost = { path = "../../../../../../infrastructure/easypost-postage/native", optional = true }
 # How a shipment's history is read.
 chase-sets-fulfillment-order-source-runner = { path = "../../integrations/source/order-source-runner" }
 # What a carrier's event records on a shipment, and on a return.
@@ -27,6 +31,11 @@ url = "2"
 
 [[example]]
 name = "fulfillment_carrier_event_retry_runner_parity"
+required-features = ["native-postgres"]
+
+# The jobs of `postage-operation-runner`, and the one this crate completes.
+[[example]]
+name = "fulfillment_postage_operation_runner_parity"
 required-features = ["native-postgres"]
 
 # As the native worker: a password sign-in hashes 4,096 rounds.

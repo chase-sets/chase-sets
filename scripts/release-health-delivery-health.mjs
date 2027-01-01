@@ -75,14 +75,13 @@ const EPHEMERAL_FAILURE_PHASES = new Set([
   "runtime-secrets",
   "release-deploy",
   "ingress-readiness",
-  "representative-commerce-state",
   "platform-smoke",
   "stripe-money-smoke",
   "provider-teardown",
   "namespace-teardown",
   "workflow-cancelled-or-setup",
 ]);
-const EPHEMERAL_WORKLOADS = new Set(["representative-commerce-state", "platform-smoke", "stripe-money-smoke"]);
+const EPHEMERAL_WORKLOADS = new Set(["platform-smoke", "stripe-money-smoke"]);
 const EPHEMERAL_ARCHIVE_MAX_BYTES = 256 * 1024 * 1024;
 const EPHEMERAL_RECORD_MAX_BYTES = 256 * 1024;
 
