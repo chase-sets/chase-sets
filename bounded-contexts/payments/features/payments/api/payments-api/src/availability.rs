@@ -10,7 +10,7 @@ use chase_sets_api_mounts::{
     Answer, Failed, money,
     rows::{Bind, all, unread},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, Session, Type, column};
 use chase_sets_policy_documents::{
     Definition, consent,
     governed::{Governed, decoded},
@@ -38,13 +38,16 @@ WHERE account_id = $1
   AND NOT released
   AND created_at > now() - interval '30 days'";
 
-const INVALID: &str = "funding_limits_invalid";
+pub const INVALID: &str = "funding_limits_invalid";
+pub const NO_CURRENCY: &str = "funding_currency_not_allowed";
+pub const NO_METHOD: &str = "funding_method_not_allowed";
+pub const NONE_LEFT: &str = "funding_rolling_limit_exceeded";
 
 /// What the environment says of adding money by card.
 #[derive(Debug, Default)]
 pub struct Rules {
     /// Whether Settlement holds it. Money taken while it does not would be shown nowhere.
-    is_held: bool,
+    pub is_held: bool,
     is_production: bool,
     is_approved: bool,
     /// Empty stands for every account.
@@ -123,13 +126,13 @@ pub static GOVERNED: &[Governed] = &[Governed {
 
 /// The limits in cents.
 #[derive(Debug, PartialEq)]
-struct Bounds {
-    least: i64,
-    most: i64,
+pub struct Bounds {
+    pub least: i64,
+    pub most: i64,
     /// Of all that is added in the window.
     in_all: i64,
-    takes_dollars: bool,
-    takes_cards: bool,
+    pub takes_dollars: bool,
+    pub takes_cards: bool,
 }
 
 /// `/^(0|[1-9]\d{0,7})\.\d{2}$/`, and more than nothing.
@@ -168,6 +171,45 @@ impl Bounds {
     }
 }
 
+/// `requireFundingOpen`: why the account cannot pay for any amount now.
+pub async fn refusal(
+    identity: &Pool,
+    rules: &Rules,
+    account: &str,
+) -> Result<Option<&'static str>, Failed> {
+    if let Some(reason) = rules.refusal(account) {
+        return Ok(Some(reason));
+    }
+    let found = all(identity, STATUS, &[Bind::Text(account)]).await?;
+    // Terms whose history cannot be read fail the request, whatever the account is.
+    let terms = consent::version(identity, TERMS).await?;
+    let status = found.first().map(|row| text(row, "status")).transpose()?;
+    Ok(if status != Some("active") {
+        Some("funding_account_not_in_good_standing")
+    } else if terms.is_some() {
+        Some("funding_payments_terms_required")
+    } else if rules.is_production {
+        Some("funding_payments_terms_not_active")
+    } else {
+        None
+    })
+}
+
+/// The limits in force. None for some that nobody can go by.
+pub async fn bounds(payments: &Pool) -> Result<Option<Bounds>, Failed> {
+    let Ok(limits) = reads::in_force(payments, Limits).await? else {
+        return Ok(None);
+    };
+    Bounds::of(&limits).map(Some).ok_or_else(unread)
+}
+
+/// `walletFundingRemainingAmount`: how much more the account can add in the window, in cents.
+pub async fn left(db: &mut Session, account: &str, bounds: &Bounds) -> Result<i64, Failed> {
+    let used = db.query(USED, &[(&account, Type::TEXT)]).await?;
+    let used: String = column(used.first().ok_or_else(unread)?, 0)?;
+    Ok((bounds.in_all - money::stored(&used)?).max(0))
+}
+
 /// `GET /account/wallet-fundings/availability`
 pub async fn read(
     payments: &Pool,
@@ -176,47 +218,30 @@ pub async fn read(
     account: &str,
 ) -> Result<Answer, Failed> {
     let refused = |reason: &str| Ok(Answer::ok(json!({ "available": false, "reason": reason })));
-    if let Some(reason) = rules.refusal(account) {
+    if let Some(reason) = refusal(identity, rules, account).await? {
         return refused(reason);
     }
-    let of_account = [Bind::Text(account)];
-    let found = all(identity, STATUS, &of_account).await?;
-    // Terms whose history cannot be read fail the request, whatever the account is.
-    let terms = consent::version(identity, TERMS).await?;
-    if found.first().map(|row| text(row, "status")).transpose()? != Some("active") {
-        return refused("funding_account_not_in_good_standing");
-    }
-    if terms.is_some() {
-        return refused("funding_payments_terms_required");
-    }
-    if rules.is_production {
-        return refused("funding_payments_terms_not_active");
-    }
-    let Ok(limits) = reads::in_force(payments, Limits).await? else {
+    let Some(bounds) = bounds(payments).await? else {
         return refused(INVALID);
     };
-    let bounds = Bounds::of(&limits).ok_or_else(unread)?;
     if !bounds.takes_dollars {
-        return refused("funding_currency_not_allowed");
+        return refused(NO_CURRENCY);
     }
     if !bounds.takes_cards {
-        return refused("funding_method_not_allowed");
+        return refused(NO_METHOD);
     }
-    let used = all(payments, USED, &of_account).await?;
-    let used = money::stored(text(used.first().ok_or_else(unread)?, "amount")?)?;
-    let left = (bounds.in_all - used).max(0);
+    let left = left(&mut payments.session().await?, account, &bounds).await?;
     if left < bounds.least {
-        return refused("funding_rolling_limit_exceeded");
+        return refused(NONE_LEFT);
     }
     Ok(Answer::ok(json!({
         "available": true,
         "currencyCode": "usd",
-        "minimumAmount": limits["minimumAmount"],
+        "minimumAmount": money::amount(bounds.least),
         "maximumAmount": money::amount(left.min(bounds.most)),
         "rollingRemainingAmount": money::amount(left),
     })))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -502,11 +502,12 @@ async fn what_stripe_holds_of_a_payment_is_told_whole_or_not_at_all() {
     };
     let page = |refunds: &[Value], more: bool| ok(json!({ "data": refunds, "has_more": more }));
     let of = |payment: &str, refund: &str| json!({ "metadata": { "payment_id": payment, "refund_id": refund } });
-    let held = |reference: &str, refund: Option<&str>, currency: Option<&str>| Held {
+    let held = |reference: &str, refund: Option<&str>, currency: Option<&str>, status: &str| Held {
         reference: reference.into(),
         refund_id: refund.map(str::to_owned),
         amount: 550,
         currency: currency.map(str::to_owned),
+        status: status.into(),
     };
     let own = refunded("re_1", of("pay_1", " rfd_1 "));
     let failed = refunded(
@@ -524,9 +525,9 @@ async fn what_stripe_holds_of_a_payment_is_told_whole_or_not_at_all() {
     ];
     let (told, requests) = asking(&pages, ask("pi_1")).await;
     let expected = vec![
-        held("re_1", Some("rfd_1"), Some("usd")),
-        held("re_3", None, None),
-        held("re_4", Some("rfd_2"), Some("usd")),
+        held("re_1", Some("rfd_1"), Some("usd"), "succeeded"),
+        held("re_3", None, None, "pending"),
+        held("re_4", Some("rfd_2"), Some("usd"), "succeeded"),
     ];
     assert_eq!(told, Ok(expected.clone()));
     let list = "GET /v1/refunds?payment_intent=pi_1&limit=100";

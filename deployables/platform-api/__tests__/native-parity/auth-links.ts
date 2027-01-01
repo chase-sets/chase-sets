@@ -225,7 +225,7 @@ export async function firstProofs(bench: Bench) {
   // What an operator confirmed is verified, and they have yet to prove it.
   for (const door of doors) {
     const said = { ...unproven, address: true, saidBy: "an operator" } as const;
-    const [first, who] = [await person(bench, said), await person(bench, said)];
+    const [first, who] = [await person(bench, { ...said, registered: true }), await person(bench, said)];
     const name = `an address an operator confirmed, ${door}`;
     await letIn(bench, name, await useNew(bench, first), true, door);
     await recorded(bench, name, first.user, [noPasskeys]);

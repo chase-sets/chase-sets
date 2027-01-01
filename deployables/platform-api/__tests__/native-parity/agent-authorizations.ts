@@ -551,29 +551,38 @@ export async function revocations(bench: Bench) {
   await told("the attempt with another session", 409, grant.leaving, attempt, "manager");
   await told("an attempt nobody made at an ended one", 200, grant.leaving, attempt.replace("eea0", "eeb0"));
   await told("the attempt of a stranger", 404, grant.leaving, attempt, "stranger");
+}
 
-  // A history that is not what a revocation writes is told by neither.
+/** A history that is not what a revocation writes is told by neither. */
+export async function unreadable(bench: Bench) {
+  const { compare, databases } = bench;
   for (const side of sides)
-    await stores[side].appendToStream({
+    await createPostgresEventStore({ pool: databases.on(side, "identity") }).appendToStream({
       streamId: "identity.agent-grant-revocation-release-v1",
       expectedVersion: 1,
-      context,
+      context: by(id("usr", 1), accounts.owner),
       events: [{ eventType: "identity.agent-grant-revocation-release.activated", payload: {} }],
     });
   await compare.same("a grant when the release has two events", 500, at(bench, of(grant.whole)));
   await compare.same("the grants when the release has two events", 200, at(bench, "/authorizations"));
+  const end = { method: "POST", body: { token: token.access } };
+  await compare.same("a token when the release has two events", 500, at(bench, "/revoke", "nobody", end));
+  await compare.same(
+    "an end when the release has two events",
+    500,
+    at(bench, of(grant.whole, "/revoke"), "owner", end),
+  );
 }
 
-/** What ends an agent's access is the TypeScript API's to answer. */
+/** What is no route is the TypeScript API's to answer. */
 export async function relayed(bench: Bench) {
   const { compare } = bench;
   for (const [method, path] of [
-    ["POST", "/revoke"],
-    ["POST", of("none", "/revoke")],
+    ["GET", "/revoke"],
     ["GET", "/none"],
     ["DELETE", of(grant.whole)],
   ] as const) {
-    const ask: Ask = { method, path: `${own}${path}`, ...(method === "POST" ? { body: {} } : {}) };
+    const ask: Ask = { method, path: `${own}${path}` };
     const { typescript, native } = await compare.ask(ask);
     compare.note(
       `${method} ${path}`,

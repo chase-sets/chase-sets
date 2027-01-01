@@ -7,7 +7,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_discovery_item_page::{
     ItemPageLookupError, ItemPageRead, ItemPageSelect,
-    reply::{ItemPageReadError, read_public_item_page},
+    reply::{ItemPageReadError, ItemPageResponse, read_public_item_page},
 };
 use chase_sets_event_store::Pool;
 use discovery_seller_overlay::{
@@ -85,19 +85,40 @@ impl SellerOverlaySelects for Reads<'_> {
     }
 }
 
+async fn found(
+    db: &Pool,
+    collation: &EnglishOfferCollation,
+    reference: &str,
+) -> Result<ItemPageResponse, Failed> {
+    let compare = |left: &str, right: &str| collation.compare_text(left, right);
+    let page = read_public_item_page(&Reads(db), reference, compare).await;
+    page.map_err(|error| match error {
+        ItemPageReadError::Projection(ItemPageLookupError::Read(failed)) => failed,
+        ItemPageReadError::Projection(ItemPageLookupError::InvalidRow)
+        | ItemPageReadError::Reply(_) => unread(),
+    })
+}
+
 pub async fn page(
     db: &Pool,
     collation: &EnglishOfferCollation,
     reference: &str,
 ) -> Result<Answer, Failed> {
-    let compare = |left: &str, right: &str| collation.compare_text(left, right);
-    let page = read_public_item_page(&Reads(db), reference, compare).await;
-    let page = page.map_err(|error| match error {
-        ItemPageReadError::Projection(ItemPageLookupError::Read(failed)) => failed,
-        ItemPageReadError::Projection(ItemPageLookupError::InvalidRow)
-        | ItemPageReadError::Reply(_) => unread(),
-    })?;
+    let page = found(db, collation, reference).await?;
     told(page.status(), page.into_json(words).map_err(|_| unread())?)
+}
+
+/// The same page for a reader that tells something else of it. None where there is no such item.
+pub async fn read(
+    db: &Pool,
+    collation: &EnglishOfferCollation,
+    reference: &str,
+) -> Result<Option<Value>, Failed> {
+    let page = found(db, collation, reference).await?;
+    if page == ItemPageResponse::NotFound {
+        return Ok(None);
+    }
+    page.into_json(words).map(Some).map_err(|_| unread())
 }
 
 /// Whether there is such an item is said before whether the caller may see more of it.

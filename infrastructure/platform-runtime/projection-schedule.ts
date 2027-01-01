@@ -79,7 +79,7 @@ export function scheduledGroupLine(name: string, dispatch: ProjectionDispatch): 
  */
 export function createNativeProjectionSchedule(
   input: Readonly<{
-    port: SchedulePort;
+    port: Omit<SchedulePort, "runJobs">;
     /** What the host must attest to be asked. */
     fingerprint: string;
     pollIntervalMs: number;
