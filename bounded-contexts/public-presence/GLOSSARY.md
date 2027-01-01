@@ -77,8 +77,8 @@ Notes:
 
 - The link names a random key, never the address, and does not expire. Opening it changes nothing; only its button, or a mail program's one-click POST, does.
 - Stopping them ends every one that is waiting and keeps later ones from being queued. It keeps the signup and its place, and does not stop emails about an account, an order or a payment.
-- Signing up again does not resume them. Only the same link does, and emails that were ended do not come back.
-- The postal address is the platform policy `public-presence.waitlist-emails`. Without one none of these emails is queued or sent, and no wave is admitted.
+- Signing up again does not resume them. Only the same link does, and emails that were ended or withheld do not come back.
+- The postal address is the platform policy `public-presence.waitlist-emails`. Without one none of these emails is queued or sent, and no wave is admitted. An email shows the address as it is when it is sent.
 
 ## Synthetic Waitlist Signup
 

@@ -361,8 +361,14 @@ mod tests {
             assert_eq!(public_origin(unset).as_deref(), Some(DEFAULT_PUBLIC_ORIGIN));
         }
         for (configured, origin) in [
-            ("https://staging.chasesets.com", "https://staging.chasesets.com"),
-            (" https://staging.chasesets.com/ ", "https://staging.chasesets.com"),
+            (
+                "https://staging.chasesets.com",
+                "https://staging.chasesets.com",
+            ),
+            (
+                " https://staging.chasesets.com/ ",
+                "https://staging.chasesets.com",
+            ),
             ("http://localhost:6174", "http://localhost:6174"),
         ] {
             assert_eq!(public_origin(Some(configured)).as_deref(), Some(origin));

@@ -561,8 +561,8 @@ fn the_incumbent_s_code_is_unchanged() {
                 "export function createNotificationOutboxDispatcher(",
                 end,
             ),
-            5894,
-            0x151b_9b51_beb2_97a1,
+            6855,
+            0x65f8_274c_d2cc_e174,
         ),
         (
             "the feed",
@@ -617,8 +617,8 @@ fn the_incumbent_s_code_is_unchanged() {
                 "export function createNotificationDispatchRunners(",
                 end,
             ),
-            2128,
-            0x3f81_9e70_527a_66b5,
+            2397,
+            0x5004_c097_4de4_1cb7,
         ),
         (
             "the templates",
@@ -634,17 +634,12 @@ fn the_incumbent_s_code_is_unchanged() {
             0x7ebb_09a8_f645_b092,
         ),
         ("the guard", guard.as_str(), 2413, 0x5f9d_1773_ceab_29a0),
-        (
-            "the last word on a waitlist email",
-            waitlist.as_str(),
-            0,
-            0,
-        ),
+        ("the last word on a waitlist email", waitlist.as_str(), 2599, 0xfd24_bbdc_3555_a3bb),
         (
             "what it reads",
             slice(&choices, "export async function readWaitlistSend(", end),
-            0,
-            0,
+            1497,
+            0x609e_e5ba_ed17_adfe,
         ),
     ] {
         assert_eq!(
@@ -709,8 +704,10 @@ mod sql {
             assert!(waitlist.contains(&format!("\"{reason}\"")), "{reason}");
         }
         assert!(
-            include_str!("../../../../../../public-presence/features/waitlist/domain/email-policy.ts")
-                .contains(&format!("policyKey: \"{WAITLIST_POLICY}\","))
+            include_str!(
+                "../../../../../../public-presence/features/waitlist/domain/email-policy.ts"
+            )
+            .contains(&format!("policyKey: \"{WAITLIST_POLICY}\","))
         );
     }
 

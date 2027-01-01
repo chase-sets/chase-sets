@@ -28,7 +28,10 @@ impl Footer {
     /// The template data every email ends with.
     fn fields(&self) -> [(&'static str, String); 2] {
         [
-            ("unsubscribeLink", unsubscribe_link(&self.public_origin, &self.link_key)),
+            (
+                "unsubscribeLink",
+                unsubscribe_link(&self.public_origin, &self.link_key),
+            ),
             ("postalAddress", self.postal_address.clone()),
         ]
     }

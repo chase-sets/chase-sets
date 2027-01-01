@@ -5,7 +5,7 @@ import { PublicPresenceDomainError } from "./common";
 const POSTAL_ADDRESS_MAX_LENGTH = 300;
 
 export type WaitlistEmailPolicyValue = Readonly<{
-  /** Our postal address, in one line. Empty until someone sets it, and no commercial waitlist email is queued without it. */
+  /** Our postal address, in one line. Empty until someone sets it, and no commercial waitlist email is queued or sent without it. */
   postalAddress: string;
 }>;
 

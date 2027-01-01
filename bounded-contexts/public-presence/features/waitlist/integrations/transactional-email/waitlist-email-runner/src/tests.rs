@@ -10,11 +10,11 @@ const NOW: &str = "2026-12-21T12:00:00.000Z";
 /// statement test lists them.
 const PINS: [(usize, u64); 10] = [
     // projector
-    (5822, 0x805b_dbb2_03e5_0f52),
+    (6053, 0xafe0_708d_b120_265f),
     // intents
-    (11126, 0x7126_a408_d3e1_4223),
+    (11734, 0x7b9b_f35d_b19f_a667),
     // readWaitlistMail
-    (1344, 0x0557_dea8_cb23_2f6d),
+    (2061, 0x47d4_3541_4739_a22d),
     // normalizeEmail
     (202, 0x6758_77e2_3101_a0f3),
     // stableWaitlistSignupId
@@ -353,10 +353,7 @@ fn every_email_ends_with_its_unsubscribe_link_and_our_postal_address() {
         assert_eq!(
             email.template_data[email.template_data.len() - 2..],
             [
-                (
-                    "unsubscribeLink",
-                    format!("{ORIGIN}/unsubscribe?key=ab12")
-                ),
+                ("unsubscribeLink", format!("{ORIGIN}/unsubscribe?key=ab12")),
                 ("postalAddress", "1 Example Street, Testville".to_owned()),
             ],
             "{}",

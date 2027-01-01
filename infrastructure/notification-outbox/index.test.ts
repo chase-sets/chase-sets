@@ -279,7 +279,7 @@ describe("notification outbox", () => {
     const outbox = createMemoryOutbox(deliveries);
     const marked = vi.spyOn(outbox, "markNotificationDeliverySent");
     const order: string[] = [];
-    const sent: ClaimedNotificationDelivery[] = [];
+    const sent: string[] = [];
     const reported: string[] = [];
     const checked: unknown[] = [];
     const dispatcher = createNotificationOutboxDispatcher({
@@ -289,7 +289,7 @@ describe("notification outbox", () => {
           channel: "email",
           sendNotificationChannel: async (delivery) => {
             order.push(`send ${delivery.deliveryId}`);
-            sent.push(delivery);
+            sent.push(delivery.message.title);
             return {
               channel: "email",
               providerName: "noop",
@@ -340,7 +340,7 @@ describe("notification outbox", () => {
       "check failing",
     ]);
     expect(checked[0]).toEqual({ claimOwnerId: "worker_1", now: at });
-    expect(sent.map(({ message: { title } }) => title)).toEqual(["Brought up to date"]);
+    expect(sent).toEqual(["Brought up to date"]);
     // Ended for good, as a provider that never sends it, while a claim that is gone records nothing.
     expect(outbox.sent).toEqual(["current", "ended"]);
     expect(marked.mock.calls[1]![0]).toMatchObject({

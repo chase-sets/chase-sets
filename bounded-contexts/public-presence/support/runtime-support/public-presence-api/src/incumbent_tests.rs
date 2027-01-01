@@ -118,7 +118,7 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "app.post(\"/waitlist/emails\", async (c) => {",
             ROUTE,
-            0xc6bf_127f_c5bb_4546,
+            0x7329_862b_2cd9_2edc,
         ),
         (
             CHOICE,
@@ -130,7 +130,7 @@ fn the_typescript_is_the_one_this_follows() {
             CHOICES,
             "/**\n * The address an unsubscribe link belongs to,",
             "",
-            0xe592_e162_54a8_b732,
+            0xbc07_d269_1709_2702,
         ),
         (
             EMAILS,
@@ -142,13 +142,13 @@ fn the_typescript_is_the_one_this_follows() {
             LINKS,
             "export function waitlistUnsubscribeLink(",
             FUNCTION,
-            0x9c89_8c0b_aaec_593e,
+            0xe4ae_da93_3761_dcc4,
         ),
         (
             RUNTIME,
             "    async setWaitlistEmails({ linkKey, wanted }, context) {",
             "\n    },\n",
-            0xa223_e1c7_4c28_0fa1,
+            0x5f2f_858a_53f5_62de,
         ),
         (
             API,

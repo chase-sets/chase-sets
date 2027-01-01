@@ -130,7 +130,8 @@ pub const WITHHELD_SQL: &str =
     "SELECT reason FROM public_presence_waitlist_email_withheld WHERE source_event_id = $1";
 
 /// The incumbent's record that a fact's email is withheld for good, verbatim.
-pub const WITHHOLD_SQL: &str = "INSERT INTO public_presence_waitlist_email_withheld (source_event_id, reason, withheld_at)
+pub const WITHHOLD_SQL: &str =
+    "INSERT INTO public_presence_waitlist_email_withheld (source_event_id, reason, withheld_at)
            VALUES ($1, $2, now())
            ON CONFLICT (source_event_id) DO NOTHING";
 /// The reasons it records.
