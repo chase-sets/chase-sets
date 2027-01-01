@@ -2771,7 +2771,7 @@ fn EbayGoneLink(p: Pilot, count: u64) -> impl Render {
         if count > 0 {
             <div class={Callout::WARNING} role="status">
                 <p class={Strong}>{p.ebay_gone_waiting(count)}</p>
-                <p>{p.ebay_gone_waiting_hint()}</p>
+                <p>{p.ebay_gone_waiting_hint(count)}</p>
                 <p><a href={url::EbayGone}>{p.ebay_gone_open()}</a></p>
             </div>
         }
@@ -2821,6 +2821,7 @@ pub fn EbayGonePage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a ebay
 
 #[component(css = ChannelsPage)]
 fn GoneCard<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, card: &'a ebay_gone::Card, allowed: bool) -> impl Render {
+    use ebay_gone::Here;
     let f = GoneForm::FIELDS;
     let title = card.title.as_deref().unwrap_or(t.ebay_matches_unknown());
     let item = url::StockItem { id: &card.item_id, place: Default::default(), check: Default::default() };
@@ -2839,10 +2840,10 @@ fn GoneCard<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, card: &'a ebay_gone::Car
             }
         </p>
         <p class={Muted}>
-            {match (card.on_sale, card.state.as_str()) {
-                (false, _) => p.ebay_gone_off_sale(),
-                (true, "ended") => p.ebay_gone_pausing(),
-                _ => p.ebay_gone_on_sale(),
+            {match card.here() {
+                Here::Pausing => p.ebay_gone_pausing(),
+                Here::OnSale => p.ebay_gone_on_sale(),
+                Here::Paused | Here::NotListed => p.ebay_gone_off_sale(),
             }}
         </p>
         if allowed {
@@ -2858,7 +2859,14 @@ fn GoneCard<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, card: &'a ebay_gone::Car
                         <input type="checkbox" name={f.off_ebay} value="yes" required>
                         <span>{p.ebay_gone_off_ebay()}</span>
                     </label>
-                    <p class={Muted}>{p.ebay_gone_kept_hint()}</p>
+                    <p class={Muted}>
+                        {match card.here() {
+                            Here::Pausing => p.ebay_gone_kept_back(),
+                            Here::OnSale => p.ebay_gone_kept_on_sale(),
+                            Here::Paused => p.ebay_gone_kept_paused(),
+                            Here::NotListed => p.ebay_gone_kept_unlisted(),
+                        }}
+                    </p>
                     <p class={Row}>
                         <button type="submit" class={outline()} aria-label={p.ebay_gone_keep_named(title)}>
                             {p.ebay_gone_keep()}
@@ -3396,6 +3404,7 @@ fn EbayLegacyPanel<'a>(
                                             blocker => blocker_words(t, blocker.unwrap_or_default()),
                                         }}
                                     </p>
+                                    if row.unmovable_stock() { <p class={Muted}>{p.ebay_gone_end_first()}</p> }
                                     // One still to identify has this above, with the question about it.
                                     if row.identity != "unknown" || !screen.can_review {
                                         <AddSlab p={p} id={id} row={row} adding={adding} />

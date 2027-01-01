@@ -174,6 +174,14 @@ impl LegacyListing {
         let certificate = self.certificate.as_deref().filter(|number| number.contains(|c| ('1'..='9').contains(&c)))?;
         (self.items == 1 && self.quantity == Some(1) && self.matches == 0).then_some(certificate)
     }
+
+    /// A graded card the inventory has, in a listing that Chase Sets can never move.
+    pub fn unmovable_stock(&self) -> bool {
+        let never = ["format", "marketplace", "variations", "lot"];
+        self.certificate.is_some()
+            && self.matches > 0
+            && self.blocker.as_deref().is_some_and(|blocker| never.contains(&blocker))
+    }
 }
 
 /// The most listings one confirmation moves, as Channels accepts them.

@@ -42,7 +42,30 @@ pub struct Card {
     /// `ended`, or `unknown` once eBay is no longer connected.
     pub state: String,
     pub missing_at: Option<String>,
-    pub on_sale: bool,
+    /// Its listing here: `draft`, `active`, `paused`, or none.
+    pub listing_status: Option<String>,
+}
+
+/// Where a card stands here.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Here {
+    /// On sale, and about to be paused.
+    Pausing,
+    OnSale,
+    /// By us or by the seller, which Channels does not say.
+    Paused,
+    NotListed,
+}
+
+impl Card {
+    pub fn here(&self) -> Here {
+        match (self.listing_status.as_deref(), self.state.as_str()) {
+            (Some("active"), "ended") => Here::Pausing,
+            (Some("active"), _) => Here::OnSale,
+            (Some("paused"), _) => Here::Paused,
+            _ => Here::NotListed,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Fields)]

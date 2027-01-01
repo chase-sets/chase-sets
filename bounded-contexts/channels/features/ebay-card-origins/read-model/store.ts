@@ -103,7 +103,8 @@ export type MissingCard = Readonly<{
   state: "ended" | "unknown";
   missingAt: Date | null;
   listingId: string | null;
-  onSale: boolean;
+  /** What its listing here is, as far as Channels knows. Null without one. */
+  listingStatus: "draft" | "active" | "paused" | null;
 }>;
 
 export const shownMissingCards = 100;
@@ -114,7 +115,7 @@ export async function readMissingCards(db: PgQueryable, accountId: string) {
     `SELECT origin.item_id AS "itemId",here.item_title AS title,here.item_subtitle AS subtitle,
        here.graded_card->>'certificationNumber' AS certificate,origin.external_listing_id AS "externalListingId",
        CASE WHEN origin.missing_at IS NULL THEN 'unknown' ELSE 'ended' END AS state,origin.missing_at AS "missingAt",
-       here.listing_id AS "listingId",coalesce(here.listing_status='active',false) AS "onSale",
+       here.listing_id AS "listingId",here.listing_status AS "listingStatus",
        count(*) OVER ()::int AS total
      FROM channels_ebay_card_origins origin
      JOIN channels_inventory_item_facts item ON item.item_id=origin.item_id AND item.account_id=origin.account_id

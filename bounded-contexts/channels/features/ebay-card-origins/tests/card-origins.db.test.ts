@@ -98,8 +98,13 @@ async function shop() {
     offers: {} as Record<string, { status?: string; quantity: number }>,
     fails: false,
     unreadable: false,
+    /** The search says that there are more listings than it shows, and stops. */
+    cutOff: false,
+    /** The Inventory API says that it holds more than it shows. */
+    short: false,
   };
-  const post: EbayPost = async () => {
+  const post: EbayPost = async (_url, _token, body) => {
+    if (JSON.stringify(body).includes("pageCursor")) return { status: 503, body: {} };
     if (ebay.unreadable) return { status: 200, body: { data: null } };
     const listings = Object.entries(ebay.search).map(([listingId, quantityAvailable]) => ({
       listingId,
@@ -130,7 +135,11 @@ async function shop() {
             activeListings: {
               __typename: "SellerListings",
               listings: listings.length ? listings : null,
-              pagination: listings.length ? { nextCursor: null, totalElements: listings.length } : null,
+              pagination: ebay.cutOff
+                ? { nextCursor: "more", totalElements: listings.length + 1 }
+                : listings.length
+                  ? { nextCursor: null, totalElements: listings.length }
+                  : null,
             },
           },
         },
@@ -149,7 +158,7 @@ async function shop() {
       if (!listingId) {
         const ids = Object.keys(ebay.offers);
         return {
-          total: ids.length,
+          total: ids.length + (ebay.short ? 1 : 0),
           size: ids.length,
           inventoryItems: ids.map((id) => ({
             sku: "sku-" + id,
@@ -262,7 +271,7 @@ describe("a card that was added from an eBay listing", () => {
           state: "ended",
           missingAt: expect.any(Date),
           listingId: "listing-card",
-          onSale: false,
+          listingStatus: "paused",
         },
       ],
     });
@@ -296,17 +305,22 @@ describe("a card that was added from an eBay listing", () => {
     expect(await s.onSale()).toEqual([managed]);
   });
 
-  it("stays as it is after a check that failed, or couldn't read every listing", async () => {
+  it.each(["fails", "unreadable", "cutOff", "short"] as const)("stays as it is after a check that %s", async (how) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const s = await shop();
-    s.ebay.search = {};
-    s.ebay.fails = true;
-    await s.ask({ intent: "scan" });
-    s.ebay.fails = false;
-    s.ebay.unreadable = true;
+    // Neither card's listing is in what eBay does show.
+    s.ebay.search = { "110000000009": 1 };
+    s.ebay.offers = { "110000000008": { quantity: 1 } };
+    s.ebay[how] = true;
     await s.check();
+    warn.mockRestore();
     expect(await s.onSale()).toEqual([card, managed]);
     expect((await s.origins.missingCards(owner)).total).toBe(0);
     expect(s.engage).not.toHaveBeenCalled();
+    // The same listings, read to the end, do say it.
+    s.ebay[how] = false;
+    await s.check();
+    expect(await s.onSale()).toEqual([]);
   });
 
   it("is never paused once its listing is managed, also when it was managed before the release", async () => {
@@ -326,6 +340,10 @@ describe("a card that was added from an eBay listing", () => {
     await s.db.query(backfill);
     expect(await s.mayGoOnSale(managed)).toBe(true);
     expect(await s.mayGoOnSale(card)).toBe(false);
+    // Before eBay is read again, the release says nothing about any card.
+    expect(await s.onSale()).toEqual([card, managed]);
+    expect(await s.origins.missingCards(owner)).toEqual({ total: 0, cards: [] });
+    expect(s.engage).not.toHaveBeenCalled();
     // Not one of the seller's listings can be found.
     s.ebay.offers = {};
     s.ebay.search = {};
@@ -391,7 +409,7 @@ describe("a card that was added from an eBay listing", () => {
     expect(await s.mayGoOnSale(card)).toBe(false);
     expect(await s.onSale()).toEqual([card, managed]);
     expect((await s.origins.missingCards(owner)).cards).toMatchObject([
-      { itemId: card, state: "unknown", missingAt: null, onSale: true },
+      { itemId: card, state: "unknown", missingAt: null, listingStatus: "active" },
       { itemId: managed, state: "unknown" },
     ]);
     await s.confirm(card);

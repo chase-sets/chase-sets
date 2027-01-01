@@ -154,7 +154,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.route.error.quantitySold":
     "Every unit you offered here has sold. Set how many are for sale now to put this listing back on sale.",
   "marketplace.features.listings.api.route.error.listedElsewhere":
-    "This card came from one of your eBay listings, and it could sell there too. Move that listing to Chase Sets first. If it has sold or ended, open Channels and say what became of the card.",
+    "This card came from one of your eBay listings, and it could sell there too. Move that listing to Chase Sets first. If the listing has ended or eBay isn't connected, open Channels and check your cards.",
   "marketplace.features.listings.api.route.error.commandRejected":
     "This listing change is not available. Check the listing details and try again.",
   "marketplace.features.listings.api.route.error.bulkPriceUpdateInvalid":

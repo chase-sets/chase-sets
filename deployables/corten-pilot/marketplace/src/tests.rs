@@ -37122,7 +37122,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             ]}),
             _ => json!({"census":"complete","adoptable":1,"rows":[
                 {"title":"Charizard · Base Set 4/102","quantity":1,"priceUsd":"320.00","items":1,"match":"matched","matches":1,"blocker":null,"adoptKey":"adopt-charizard"},
-                {"title":"Mewtwo · Base Set 10/102","quantity":1,"priceUsd":"40.00","items":1,"match":"matched","matches":0,"blocker":"format","adoptKey":null},
+                {"title":"Mewtwo · Base Set 10/102","quantity":1,"priceUsd":"40.00","items":1,"match":"matched","matches":1,"certificate":"70000044","blocker":"format","adoptKey":null},
                 {"title":"Mystery lot","quantity":2,"priceUsd":"9.00","items":1,"match":"unknown","matches":0,"blocker":"missing-sku","adoptKey":null},
                 {"title":"Blastoise · Base Set 2/102","quantity":1,"priceUsd":"150.00","items":1,"match":"matched","matches":1,"blocker":"listed-twice","adoptKey":null},
                 {"title":"Venusaur · Base Set 15/102","quantity":1,"priceUsd":"90.00","items":1,"match":"missing","matches":0,"blocker":"unmatched","adoptKey":null},
@@ -39782,6 +39782,9 @@ async fn ebay_matches_lead_to_labels_only_where_they_are_offered() {
         let link = format!("/account/channels/ebay/{id}/labels");
         assert_eq!(hrefs(&html, "Add custom labels"), if offered { vec![link] } else { vec![] }, "{id}");
         assert_eq!(text(&html).contains("business policies with immediate payment"), id == "ebay_legacy", "{id}: {html}");
+        // Only for a card in stock whose listing can never move.
+        let end_first = text(&html).matches("To sell it here, end that listing on eBay first").count();
+        assert_eq!(end_first, usize::from(id == "ebay_legacy"), "{id}: {html}");
     }
     // Only a check that found listings without a label asks for more.
     let asked = |id: &str| pilot.stand.calls.lock().unwrap().iter().any(|c| c.path.ends_with(&format!("/{id}/listing-labels")));
@@ -40176,18 +40179,19 @@ fn missing_cards(session: &str, body: &str) -> Response {
     if !["gone_cards", "gone_clerk"].contains(&session) {
         return Json(json!({ "total": 0, "cards": [] })).into_response();
     }
-    let card = |item: &str, title: Option<&str>, state: &str, on_sale: bool| {
+    let card = |item: &str, title: Option<&str>, state: &str, listing: Option<&str>| {
         json!({
             "itemId": item, "title": title, "subtitle": title.map(|_| "Base Set #58"), "certificate": title.map(|_| "70000001"),
             "externalListingId": (state == "ended").then(|| format!("11000-{item}")), "state": state,
             "missingAt": (state == "ended").then_some("2026-12-30T10:00:00.000Z"), "listingId": title.map(|_| "lst_1"),
-            "onSale": on_sale,
+            "listingStatus": listing,
         })
     };
     let cards = [
-        card("inv_off", Some("Pikachu"), "ended", false),
-        card("inv_going", Some("Raichu"), "ended", true),
-        card("inv_unknown", None, "unknown", true),
+        card("inv_off", Some("Pikachu"), "ended", Some("paused")),
+        card("inv_going", Some("Raichu"), "ended", Some("active")),
+        card("inv_unknown", None, "unknown", Some("active")),
+        card("inv_draft", Some("Mew"), "ended", Some("draft")),
     ];
     Json(json!({ "total": 103, "cards": cards })).into_response()
 }
@@ -40200,7 +40204,7 @@ async fn ebay_gone_names_each_card_and_takes_the_sellers_word() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
     for expected in [
-        "Showing 3 of 103 cards.",
+        "Showing 4 of 103 cards.",
         "Pikachu",
         "11000-inv_off",
         "70000001",
@@ -40209,11 +40213,15 @@ async fn ebay_gone_names_each_card_and_takes_the_sellers_word() {
         "We’re taking it off sale here.",
         "Your eBay account isn’t connected, so we can’t tell whether it sold there.",
         "It’s still for sale here.",
+        "If you paused it, it stays paused until you publish it.",
+        "It goes back on sale here after you confirm.",
+        "It stays on sale here.",
+        "It stays off sale here. You can publish it after you confirm.",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
     }
     let sales = hrefs(&html, "It sold: record the sale");
-    assert_eq!(sales.len(), 3, "{html}");
+    assert_eq!(sales.len(), 4, "{html}");
     assert!(sales[0].starts_with("/account/inventory/items/inv_off#"), "{sales:?}");
 
     let (_, _, html) = pilot.send(get(path, Some("gone_none"))).await;
@@ -40229,7 +40237,7 @@ async fn ebay_gone_names_each_card_and_takes_the_sellers_word() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 
     for (body, status, expected) in [
-        ("itemId=inv_off", StatusCode::UNPROCESSABLE_ENTITY, "Tick the box first"),
+        ("itemId=inv_off", StatusCode::UNPROCESSABLE_ENTITY, "Tick the box to confirm"),
         ("itemId=sold&offEbay=yes", StatusCode::CONFLICT, "eBay may be selling this card again."),
         ("itemId=lost&offEbay=yes", StatusCode::CONFLICT, "We couldn’t confirm that."),
     ] {
@@ -40258,7 +40266,7 @@ async fn ebay_gone_is_pointed_at_from_the_channel_pages_while_a_card_waits() {
     ] {
         let (status, _, html) = pilot.send(get(page, Some("gone_cards"))).await;
         assert_eq!(status, StatusCode::OK, "{page}");
-        assert!(text(&html).contains("103 cards you added from eBay may have sold there"), "{page}: {}", text(&html));
+        assert!(text(&html).contains("Tell us which ones sold, so nothing sells twice."), "{page}: {}", text(&html));
         assert_eq!(hrefs(&html, "Check your cards"), ["/account/channels/ebay/cards"], "{page}");
         // Nothing to say, or nothing known: the page is as it always was.
         for session in ["gone_none", "gone_dark"] {
