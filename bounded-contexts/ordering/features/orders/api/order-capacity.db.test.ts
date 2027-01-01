@@ -205,8 +205,8 @@ describeDb("ordering seller order capacity db", () => {
     };
   }
 
-  async function ageSourceClaims(db: PgQueryable = pools.ordering) {
-    await db.query("UPDATE ordering_order_source_claims SET updated_at = now() - interval '1 hour'");
+  async function ageSourceClaims(db: PgQueryable = pools.ordering, age = "1 hour") {
+    await db.query("UPDATE ordering_order_source_claims SET updated_at = clock_timestamp() - $1::interval", [age]);
   }
 
   // A process that stops loses its connections: its open transaction rolls back and it sends nothing more.
@@ -757,6 +757,48 @@ describeDb("ordering seller order capacity db", () => {
     expect(await snapshot()).toEqual(finished);
   });
 
+  const none = { checked: 0, released: 0, kept: 0, failed: 0 };
+
+  /** Creates the orders of two sellers and calls `between` whenever no transaction of the creation is open. */
+  async function createSlowly(between: (params: ReturnType<typeof checkout>) => Promise<void>) {
+    await supply();
+    await supply("lst_b");
+    const params = checkout("chk_slow", ["lst_a", "lst_b"]);
+    const slow: PgTransactionalPool = {
+      query: pools.ordering.query.bind(pools.ordering),
+      connect: async () => {
+        await between(params);
+        return pools.ordering.connect();
+      },
+    };
+    return runtime(undefined, slow).createOrdersFromCheckout(params, context);
+  }
+
+  it("leaves a creation alone that goes on to its next seller after 29 minutes", async () => {
+    const claimed = new Set<number>();
+    const { orderIds } = await createSlowly(async () => {
+      claimed.add((await snapshot()).capacity.length);
+      await ageSourceClaims(pools.ordering, "29 minutes");
+      await expect(runtime().releaseInterruptedOrderCreations({}, context)).resolves.toEqual(none);
+    });
+    expect(orderIds).toHaveLength(2);
+    expect([...claimed]).toEqual([0, 1, 2]);
+  });
+
+  it("leaves a creation alone, however long it has run, while its sellers take their turns", async () => {
+    const claimed = new Set<number>();
+    const { orderIds } = await createSlowly(async (params) => {
+      const before = await snapshot();
+      claimed.add(before.capacity.length);
+      if (before.capacity.length === 0) return ageSourceClaims();
+      await expect(runtime().releaseInterruptedOrderCreations({}, context)).resolves.toEqual(none);
+      await expect(runtime().createOrdersFromCheckout(params, context)).rejects.toThrow("already in progress");
+      expect(await snapshot()).toEqual(before);
+    });
+    expect(orderIds).toHaveLength(2);
+    expect([...claimed]).toEqual([0, 1, 2]);
+  });
+
   /** Leaves what a checkout reserved behind, as a process does that stops before it saves the orders. */
   async function stopCreation(checkoutSessionId: string, listingIds?: string[]) {
     const db = stopAtOrder(1);
@@ -778,10 +820,7 @@ describeDb("ordering seller order capacity db", () => {
     expect(stopped.purchase).toHaveLength(2);
 
     // Old enough for a retry, and too soon for this.
-    await pools.ordering.query(
-      "UPDATE ordering_order_source_claims SET updated_at = clock_timestamp() - interval '4 minutes'",
-    );
-    const none = { checked: 0, released: 0, kept: 0, failed: 0 };
+    await ageSourceClaims(pools.ordering, "29 minutes");
     await expect(runtime().releaseInterruptedOrderCreations({}, context)).resolves.toEqual(none);
     expect(await snapshot()).toEqual(stopped);
 

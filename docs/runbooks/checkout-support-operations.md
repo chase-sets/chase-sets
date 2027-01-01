@@ -150,8 +150,8 @@ to retry by hand.
 
 A checkout reserves the seller's order slot, the buyer's share of purchase limits
 and the listing's quantity just before its orders are saved. When that stops part
-way and the buyer does not try again, Ordering releases all of it after about five
-minutes, and the buyer can still confirm the checkout later.
+way and the buyer does not try again, Ordering releases all of it after about half
+an hour, and the buyer can still confirm the checkout later.
 
 The `ordering.interrupted-order-release` worker result counts what it did. `kept`
 are creations that still run or that saved an order. `failed` are tried again on a

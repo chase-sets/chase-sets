@@ -16,8 +16,11 @@ export type InterruptedOrderReleaseResult = Readonly<{
   failed: number;
 }>;
 
-/** A retry releases a claim after a minute because its buyer waits for it. Nobody waits here, so a slow creation gets longer. */
-const abandonedAfterSeconds = 300;
+/**
+ * A retry releases a claim after a minute because its buyer waits for it. Nobody waits here, and a server that does not
+ * renew its claim at each seller must have time for all of them.
+ */
+const abandonedAfterSeconds = 30 * 60;
 
 type Source = Readonly<{ source_type: OrderSourceType; source_reference_id: string }>;
 

@@ -147,6 +147,7 @@ import {
   interruptedOrderCreationAfterSeconds,
   lockPendingOrderSourceClaim,
   orderCreationInProgressMessage,
+  renewOrderSourceClaim,
   type OrderSourceClaim,
 } from "./order-source-claims";
 
@@ -1774,7 +1775,11 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         }),
       ),
       (sellerAccountId) => reconcileAndSignalSellerCapacity(sellerAccountId, context),
-      sourceClaim && ((client) => lockPendingOrderSourceClaim(client, sourceClaim)),
+      sourceClaim &&
+        (async (client) => {
+          await lockPendingOrderSourceClaim(client, sourceClaim);
+          await renewOrderSourceClaim(client, sourceClaim);
+        }),
     );
     const rejectedSellerAccountIds = capacityClaimResult.rejectedSellerAccountIds;
     const leftOutOrderIds = generatedOrderIds.filter((_, index) =>
