@@ -198,14 +198,13 @@ components:
     resources:
       requests:
         cpu: "250m"
-        memory: "512Mi"
+        memory: "768Mi"
       limits:
         cpu: "1"
         memory: "1Gi"
-    topologySpreadConstraints:
-      - maxSkew: 1
-        topologyKey: "kubernetes.io/hostname"
-        whenUnsatisfiable: "ScheduleAnyway"
+    nodePlacement:
+      near:
+        - "platform-api"
     env:
       - name: "MALLOC_ARENA_MAX"
         value: "2"
@@ -623,14 +622,22 @@ components:
     resources:
       requests:
         cpu: "200m"
-        memory: "512Mi"
+        memory: "1Gi"
       limits:
         cpu: "1500m"
         memory: "1536Mi"
-    topologySpreadConstraints:
-      - maxSkew: 1
-        topologyKey: "kubernetes.io/hostname"
-        whenUnsatisfiable: "ScheduleAnyway"
+    nodePlacement:
+      neverBeside:
+        - "platform-api"
+    priorityClass:
+      value: -10
+      preemptionPolicy: "Never"
+      description: "Gives way to the platform's pods that answer requests."
+    strategy:
+      type: "RollingUpdate"
+      rollingUpdate:
+        maxSurge: 0
+        maxUnavailable: 1
     terminationGracePeriodSeconds: 180
     env:
       - name: "CHASE_SETS_DEPLOYMENT_INSTANCE"

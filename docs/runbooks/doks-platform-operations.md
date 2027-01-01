@@ -18,6 +18,16 @@ Use the environment-specific kubeconfig output from the DOKS Terraform root. Nev
 
 Staging has a separate `runtime-xl` node pool for migrations that need more memory than the default pool. It is untainted, so ordinary platform workloads can schedule there while the pool is enabled. Before removing or resizing it, cordon and drain its nodes, confirm every workload is ready on the default pool, and then apply the Terraform change. Terraform intentionally does not automate this drain because eviction timing and disruption evidence require an operator decision.
 
+## Production's Two Runtime Nodes
+
+`platform-api` and `platform-worker` never share a node in production (`productionNodePlacement` in `scripts/render-platform-helm-values.mjs`). The worker has the lower priority of the two. When only one node is left, the API, the three Corten apps and the add-ons fit on it, and the worker leaves it or stays `Pending` until the second node is back. Nothing it does is lost: jobs, projections and mail go on from where they stood. Until then listings, search and orders show what was last applied, and nothing is sent to a sales channel.
+
+A worker that is `Pending` with "didn't match pod anti-affinity rules" or "Insufficient memory" therefore means that a node is missing or cordoned. Restore the node; do not lower the requests. Drain one node at a time, and expect the worker to stop while the API moves to its node: the API starts once the worker has ended, which the worker may take up to 180 s for.
+
+A change to the worker's Deployment outside a release stops the old pod before it starts the new one, because a second worker would need the API's node.
+
+To take the rule back, remove `nodePlacement`, `priorityClass` and `strategy` of `platform-worker` together and render the values again. Kubernetes does not change the value of an existing PriorityClass, so another value needs another name.
+
 ## Preview Node Pool
 
 Terraform targets `s-8vcpu-16gb` for the dedicated staging preview pool with a 0-3 autoscale bound. A merge does not resize the live pool. Check the census for the observed size. Nodes carry the `chase-sets.com/preview-only=true:NoSchedule` taint, and preview workloads supply the matching toleration plus the `chase-sets.com/pool=preview` nodeSelector. The pool uses `min_nodes = 0`, so it can scale to zero. Staging runtime workloads must never tolerate the preview-only taint.
