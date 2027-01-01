@@ -116,6 +116,14 @@ export function isCapturedInFull(
   );
 }
 
+/** Whether the processor names another amount or currency than it was asked for. Naming no amount is no difference. */
+export function isForAnotherAmount(
+  reported: Readonly<{ amount?: string | null; currencyCode?: string | null }>,
+  expected: Readonly<{ amount: string; currencyCode: string }>,
+) {
+  return !!reported.amount && !isCapturedInFull(reported, expected);
+}
+
 export function normalizePaymentStatus(value: string): PaymentStatus {
   switch (value.trim()) {
     case "provider-pending":

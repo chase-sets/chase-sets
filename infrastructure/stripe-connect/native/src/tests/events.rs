@@ -1,6 +1,6 @@
 //! What an event tells of a payment, and what Stripe is asked for to know the rest.
 use super::*;
-use crate::events::{Event, Happened, read};
+use crate::events::{Event, Happened, Money, read};
 
 fn event(told: &str, object: Value) -> Value {
     json!({ "id": "evt_1", "type": told, "data": { "object": object } })
@@ -19,6 +19,49 @@ async fn completed(told: &str, object: Value, replies: &[Value]) -> (Event, Vec<
     let (event, requests) = asking(&replies, ask).await;
     let paths = requests.iter().map(|request| parts(request).0.to_owned());
     (event, paths.collect())
+}
+
+#[test]
+fn a_payment_that_ended_says_how_much_money_it_was() {
+    let money = |cents, is_usd| Some(Money { cents, is_usd });
+    let object = json!({
+        "id": "x_1", "payment_status": "paid", "currency": "USD",
+        "amount": 100, "amount_received": 200, "amount_total": 300,
+    });
+    for (kind, field, cents) in [
+        ("payment_intent.succeeded", "amount_received", Some(200)),
+        ("payment_intent.canceled", "amount", Some(100)),
+        ("checkout.session.completed", "amount_total", Some(300)),
+        (
+            "checkout.session.async_payment_succeeded",
+            "amount_total",
+            Some(300),
+        ),
+        ("checkout.session.expired", "amount_total", None),
+        ("payment_intent.processing", "amount", None),
+        ("payment_intent.payment_failed", "amount", None),
+    ] {
+        let of = |field: &str, value: Value| {
+            let mut object = object.clone();
+            object[field] = value;
+            told(kind, object).money
+        };
+        let Some(cents) = cents else {
+            assert_eq!(of(field, json!(5)), None, "{kind}");
+            continue;
+        };
+        assert_eq!(of("id", json!("x_1")), money(Some(cents), true), "{kind}");
+        for other in [json!("eur"), Value::Null] {
+            let told = of("currency", other);
+            assert_eq!(told, money(Some(cents), false), "{kind}");
+        }
+        for none in [json!(0), json!(-1)] {
+            assert_eq!(of(field, none), money(None, true), "{kind}");
+        }
+        for unnamed in [Value::Null, json!("300")] {
+            assert_eq!(of(field, unnamed), None, "{kind}");
+        }
+    }
 }
 
 #[test]
@@ -197,6 +240,19 @@ fn a_refund_and_a_dispute_say_how_much_and_why() {
         dispute(created, "needs_response", fees),
         ("created", Some(1_000), None)
     );
+    for (transactions, withdrew) in [
+        (json!([]), Some(false)),
+        (json!([{ "amount": 0 }, { "amount": -0.0 }]), Some(false)),
+        (json!([{ "amount": 0 }, { "amount": -1 }]), Some(true)),
+        (json!([{ "amount": "0" }]), Some(true)),
+        (json!([{}]), Some(true)),
+        (json!(null), None),
+        (json!({}), None),
+    ] {
+        let object = json!({ "id": "dp_1", "balance_transactions": transactions.clone() });
+        let told = told(created, object).dispute.unwrap();
+        assert_eq!(told.withdrew, withdrew, "{transactions}");
+    }
     // Less than nothing is no fee.
     let back = json!([{ "fee": -500, "currency": "usd" }]);
     let object = json!({ "id": "dp_1", "balance_transactions": back });

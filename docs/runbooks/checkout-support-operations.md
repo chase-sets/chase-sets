@@ -188,13 +188,18 @@ appear in the next ones. Do not ask the buyer to pay again.
    missing, or what it holds does not match the payment. Find the payment at the
    processor by its payment id and compare amount, currency and refunds as in 3
    and 4.
+6. "Provider reports a different amount or currency for the cancelled payment."
+   Nothing was captured under this answer, but the cancelled payment at the
+   processor is not the one Payments asked for. The payment and its orders stay
+   as they are. Compare amount and currency as in 3 and escalate to Payments.
 
 A payment that failed leaves the list once all of its money is refunded at the
 processor: both sides then agree that nothing was paid. A disputed charge stays
 on the list.
 
-Added funds have their own items: `funding-provider-amount-mismatch` is reason 3
-and `funding-provider-money-returned` is reason 4 for an account balance top-up.
+Added funds have their own items: `funding-provider-amount-mismatch` is reasons 3
+and 6 and `funding-provider-money-returned` is reason 4 for an account balance
+top-up.
 Nothing was added to the balance.
 
 ## Missing Or Failed Downstream Handoff Procedure

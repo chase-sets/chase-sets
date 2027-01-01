@@ -1115,3 +1115,62 @@ mod reviewed {
         }
     }
 }
+
+const DOCUMENT: &str = "https://easypost-files.s3.amazonaws.com/files/a.pdf?signed=1";
+
+async fn document(replied: &[u8]) -> (Result<Vec<u8>, Error>, Vec<String>) {
+    let (easypost, listener) = stand_in().await;
+    let read = async {
+        let document = easypost.document(DOCUMENT).await?;
+        document.read().await
+    };
+    let answered = async {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        while !whole(&request) {
+            assert_ne!(stream.read_buf(&mut request).await.unwrap(), 0);
+        }
+        let _ = stream.write_all(replied).await;
+        let _ = stream.shutdown().await;
+        let request = String::from_utf8(request).unwrap();
+        request.lines().map(str::to_owned).collect()
+    };
+    tokio::join!(read, answered)
+}
+
+#[tokio::test]
+async fn a_document_is_read_whole_and_without_the_key() {
+    let (read, request) = document(reply("200 OK", "%PDF-1.4").as_bytes()).await;
+    assert_eq!(read.unwrap(), b"%PDF-1.4");
+    assert_eq!(request[0], "GET /files/a.pdf HTTP/1.1");
+    let is_key = |line: &String| line.to_ascii_lowercase().starts_with("authorization");
+    assert!(!request.iter().any(is_key));
+    // Its sender need not say how long it is.
+    let unsaid = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n%PDF";
+    assert_eq!(document(unsaid).await.0.unwrap(), b"%PDF");
+}
+
+#[tokio::test]
+async fn a_document_that_is_cut_moved_missing_or_too_long_is_none() {
+    let cut = b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\n%PDF";
+    assert_eq!(document(cut).await.0, Err(Error::Unreachable));
+    let moved =
+        b"HTTP/1.1 302 Found\r\nLocation: https://169.254.169.254/\r\nContent-Length: 0\r\n\r\n";
+    assert_eq!(document(moved).await.0, Err(Error::Refused(302)));
+    let missing = reply("404 Not Found", "");
+    assert_eq!(
+        document(missing.as_bytes()).await.0,
+        Err(Error::Refused(404))
+    );
+    let long = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+        (5 << 20) + 1
+    );
+    assert_eq!(document(long.as_bytes()).await.0, Err(Error::Unreadable));
+    let mut endless = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
+    endless.resize(endless.len() + (5 << 20) + 1, b' ');
+    assert_eq!(document(&endless).await.0, Err(Error::Unreadable));
+    let (easypost, _) = stand_in().await;
+    let elsewhere = easypost.document("https://example.test/a.pdf").await;
+    assert_eq!(elsewhere.err(), Some(Error::Unreadable));
+}

@@ -11,7 +11,7 @@ use crate::{
     cancel::{Released, facts, folded, give_back, release_of},
     changes::{Maker, Stop, history, together, unknown},
 };
-use chase_sets_api_mounts::rows::unread;
+use chase_sets_api_mounts::{Failed, rows::unread};
 use chase_sets_event_store::{NewEvent, Param, Session, Stored, Type, column, create_id};
 use chase_sets_ordering_offer_acceptance_runner::{
     UNITS_CLAIM_MINUTES,
@@ -192,7 +192,7 @@ impl Source {
             return Ok(None);
         };
         let row = Value::Object(node_row(row).map_err(|_| unread())?);
-        let orders = ids(&row["order_ids"]).ok_or_else(|| Stop::refused(NO_ORDERS))?;
+        let orders = ids(&row["order_ids"]).ok_or_else(|| Stop::threw(NO_ORDERS))?;
         let text = |name: &str| row[name].as_str().map(str::to_owned).ok_or_else(unread);
         let claim = Claim {
             source: Self {
@@ -318,7 +318,8 @@ pub async fn earlier(
         && status == "compensating"
         && claim.source == *source
     {
-        finish(session, claim, maker).await?;
+        let given = finish(session, claim, maker).await;
+        given.map_err(|stop| still_claimed(stop, None))?;
         found = source.claimed(session).await?;
     }
     let Some(found) = found else {
@@ -328,7 +329,8 @@ pub async fn earlier(
     if found.is_complete(session).await? {
         return Ok(Some(found.claim.orders));
     }
-    give_up(session, &found.claim, Some(INTERRUPTED_SECONDS), maker).await?;
+    let given = give_up(session, &found.claim, Some(INTERRUPTED_SECONDS), maker).await;
+    given.map_err(|stop| still_claimed(stop, None))?;
     if source.claimed(session).await?.is_some() {
         return Err(Stop::refused(IN_PROGRESS));
     }
@@ -344,7 +346,7 @@ pub async fn claim(session: &mut Session, claim: &Claim) -> Result<Option<Vec<St
         }
         let first = source.claimed(session).await?;
         let lost = "Order source claim conflict could not be resolved.";
-        let first = first.ok_or_else(|| Stop::refused(lost))?;
+        let first = first.ok_or_else(|| Stop::threw(lost))?;
         first.refuse_another(&source.buyer)?;
         Ok(Some(first))
     });
@@ -363,7 +365,7 @@ async fn complete(session: &mut Session, made: &Claim) -> Result<(), Stop> {
     // Another confirm may have been first with the same.
     match made.source.claimed(session).await? {
         Some(found) if found.status == "created" && found.claim == *made => Ok(()),
-        _ => Err(Stop::refused("Order source claim could not be completed.")),
+        _ => Err(Stop::threw("Order source claim could not be completed.")),
     }
 }
 
@@ -447,6 +449,21 @@ pub async fn give_up(
     });
     given_up.await?;
     finish(session, claim, maker).await
+}
+
+/// `giveBackClaims`: what a confirm has claimed is still claimed, as giving it back stopped. So whatever stopped
+/// the confirm before that is no longer an answer that says nothing was kept.
+pub fn still_claimed(stop: Stop, before: Option<Stop>) -> Stop {
+    let why = |stop: Stop| match stop.answer() {
+        Ok(_) => "a refusal".to_owned(),
+        Err(Failed(why)) => why,
+    };
+    let after = before.map_or_else(String::new, |stop| format!(" after {}", why(stop)));
+    let why = why(stop);
+    Failed(format!(
+        "the claims of a checkout were not given back{after}: {why}"
+    ))
+    .into()
 }
 
 /// Locks a claim, where there is still one that made nothing.
@@ -661,6 +678,24 @@ async fn limit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claims_that_are_kept_are_a_failure_whatever_came_before() {
+        let lost = || Stop::Failed(Failed("connection lost".into()));
+        let says = |stop: Stop| stop.answer().expect_err("a refusal").0;
+        assert_eq!(
+            says(still_claimed(lost(), Some(Stop::refused("Too few.")))),
+            "the claims of a checkout were not given back after a refusal: connection lost"
+        );
+        assert_eq!(
+            says(still_claimed(lost(), Some(Stop::threw("no price")))),
+            "the claims of a checkout were not given back after no price: connection lost"
+        );
+        assert_eq!(
+            says(still_claimed(lost(), None)),
+            "the claims of a checkout were not given back: connection lost"
+        );
+    }
 
     #[test]
     fn a_claim_names_its_orders() {

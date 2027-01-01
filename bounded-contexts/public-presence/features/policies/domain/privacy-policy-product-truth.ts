@@ -1,4 +1,5 @@
 import type { PublicPolicyArtifact } from "./policy-artifact";
+import { policyPlainText } from "./policy-markup";
 
 /**
  * The explicit classification registry that sits between the code-shape
@@ -50,6 +51,22 @@ export type PrivacyProductTruthClassification = Readonly<{
 export type PrivacyProductTruthDisclosure = Readonly<{
   sectionId: string;
   requiredTokens: readonly string[];
+  /**
+   * The section's own plain words for a token it does not print, such as "Your cart" for a cookie's name. The phrase
+   * must appear in the section exactly; the token must still be entailed by the evidence.
+   */
+  wording?: Readonly<Record<string, string>>;
+}>;
+
+/**
+ * A consumer fact the published text leaves out. It is not a pass: the section's review manifest must ask the question
+ * that starts with `openQuestion`, and the entry must go once the text discloses the fact.
+ */
+export type PrivacyProductTruthGap = Readonly<{
+  sectionId: string;
+  openQuestion: string;
+  /** Words that would disclose the fact, so an entry that is out of date fails. */
+  disclosedBy: readonly string[];
 }>;
 
 export type PrivacyProductTruthBinding = Readonly<{
@@ -59,6 +76,7 @@ export type PrivacyProductTruthBinding = Readonly<{
   evidenceRefs: readonly string[];
   factualSummary: string;
   disclosures: readonly PrivacyProductTruthDisclosure[];
+  gaps?: readonly PrivacyProductTruthGap[];
 }>;
 
 export type PrivacyExternalClientPackageClassification = Readonly<{
@@ -145,13 +163,18 @@ export const privacyExternalClientPackageClassifications: Readonly<
 
 const cookiesSection = "cookies-and-analytics";
 const sourcesSection = "data-categories-and-sources";
+const connectedSection = "connected-marketplaces";
 const recipientsSection = "recipients-and-disclosures";
+
+const stripePages = "Pages for payments and payout setup load scripts from Stripe";
+const ebayDetailsKept = "We keep listing, order, item, price and fee details";
 
 function cookieBinding(
   factId: string,
   subject: string,
   evidenceRefs: readonly string[],
   factualSummary: string,
+  wording: string,
 ): PrivacyProductTruthBinding {
   return {
     factId,
@@ -159,7 +182,7 @@ function cookieBinding(
     inventorySubject: subject,
     evidenceRefs,
     factualSummary,
-    disclosures: [{ sectionId: cookiesSection, requiredTokens: [subject] }],
+    disclosures: [{ sectionId: cookiesSection, requiredTokens: [subject], wording: { [subject]: wording } }],
   };
 }
 
@@ -883,72 +906,84 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     "chase_sets_session",
     derivedEvidenceRefs("cookie-session"),
     "Auth sets and clears a first-party cookie named chase_sets_session that carries the signed-in session token, with its Max-Age derived from the server-issued expiry. Two tracked constants declare the same shipped name.",
+    "Your session",
   ),
   cookieBinding(
     "cookie-account-selection",
     "chase_sets_account_selection",
     derivedEvidenceRefs("cookie-account-selection"),
     "Auth sets and clears a first-party cookie named chase_sets_account_selection that carries the selected-account token.",
+    "the account you are using",
   ),
   cookieBinding(
     "cookie-guest-checkout",
     "chase_sets_guest_checkout",
     derivedEvidenceRefs("cookie-guest-checkout"),
     "Checkout sets and Auth clears a first-party cookie named chase_sets_guest_checkout carrying the guest-checkout token, with its Max-Age tracking the token's expiry. One Auth contract constant declares the shipped name.",
+    "a guest checkout session",
   ),
   cookieBinding(
     "cookie-anonymous-cart",
     "chase_sets_anonymous_cart",
     derivedEvidenceRefs("cookie-anonymous-cart"),
     "Checkout sets and clears a first-party cookie named chase_sets_anonymous_cart that identifies a signed-out visitor's cart.",
+    "Your cart",
   ),
   cookieBinding(
     "cookie-anonymous-sell-list",
     "chase_sets_anonymous_sell_list",
     derivedEvidenceRefs("cookie-anonymous-sell-list"),
     "Checkout sets and clears a first-party cookie named chase_sets_anonymous_sell_list that identifies a signed-out visitor's sell list.",
+    "sell list",
   ),
   cookieBinding(
     "cookie-anonymous-saved-lists",
     "chase_sets_anonymous_saved_lists",
     derivedEvidenceRefs("cookie-anonymous-saved-lists"),
     "Collections sets a first-party cookie named chase_sets_anonymous_saved_lists that identifies a signed-out visitor's saved lists.",
+    "saved lists",
   ),
   cookieBinding(
     "cookie-anonymous-product-alerts",
     "chase_sets_anonymous_product_alerts",
     derivedEvidenceRefs("cookie-anonymous-product-alerts"),
     "Discovery sets a first-party cookie named chase_sets_anonymous_product_alerts that identifies a signed-out visitor's product alerts.",
+    "product alerts",
   ),
   cookieBinding(
     "cookie-anonymous-listing-drafts",
     "chase_sets_anonymous_listing_drafts",
     derivedEvidenceRefs("cookie-anonymous-listing-drafts"),
     "Marketplace sets a first-party cookie named chase_sets_anonymous_listing_drafts that identifies a signed-out visitor's listing drafts.",
+    "listing drafts",
   ),
   cookieBinding(
     "cookie-anonymous-reports",
     "chase_sets_anonymous_reports",
     derivedEvidenceRefs("cookie-anonymous-reports"),
     "Marketplace sets a first-party cookie named chase_sets_anonymous_reports that identifies a signed-out visitor's listing reports.",
+    "and reports",
   ),
   cookieBinding(
     "cookie-color-mode",
     "chase_sets_color_mode",
     [...derivedEvidenceRefs("cookie-color-mode"), ...colorModeWriters.map(({ ref }) => ref)],
     "Identity, the public site, marketplace and admin set the first-party chase_sets_color_mode cookie to remember the visitor's colour-mode preference on that host.",
+    "Light or dark mode",
   ),
   cookieBinding(
     "cookie-corten-notice",
     "__Host-corten-notice",
     pilotEvidenceRefs("cookie-corten-notice"),
     "When a Corten app redirects after a write with a notice (redirect_with_notice), the Corten runtime sets a first-party __Host-corten-notice cookie (Max-Age 60, HttpOnly, Secure, SameSite=Lax) holding the notice text for the page it lands on, which clears it.",
+    "short confirmation messages",
   ),
   cookieBinding(
     "cookie-corten-zone",
     "corten-zone",
     pilotEvidenceRefs("cookie-corten-zone"),
     "The Corten marketplace opts into Corten's client zone (client_zone), so Corten's script sets a first-party corten-zone cookie holding the browser's IANA time-zone name for a year so later requests can write dates in it.",
+    "your time zone for up to a year",
   ),
 
   {
@@ -958,7 +993,13 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     evidenceRefs: pilotEvidenceRefs("web-storage-recent-searches"),
     factualSummary:
       "The Corten marketplace's header search reads, writes, and removes a localStorage entry named chase-sets:marketplace:recent-searches holding the visitor's recent search terms.",
-    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["chase-sets:marketplace:recent-searches"] }],
+    disclosures: [
+      {
+        sectionId: cookiesSection,
+        requiredTokens: ["chase-sets:marketplace:recent-searches"],
+        wording: { "chase-sets:marketplace:recent-searches": "Recent searches" },
+      },
+    ],
   },
   {
     factId: "web-storage-review-draft",
@@ -967,7 +1008,13 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     evidenceRefs: derivedEvidenceRefs("web-storage-review-draft"),
     factualSummary:
       "The review submission page reads, writes, and removes sessionStorage entries in the order-scoped chase-sets:review-draft: key family holding an unfinished review's rating, feedback text, and problem categories.",
-    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["chase-sets:review-draft:"] }],
+    disclosures: [
+      {
+        sectionId: cookiesSection,
+        requiredTokens: ["chase-sets:review-draft:"],
+        wording: { "chase-sets:review-draft:": "an unfinished review" },
+      },
+    ],
   },
   {
     factId: "web-storage-inventory-recovery",
@@ -976,7 +1023,13 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     evidenceRefs: derivedEvidenceRefs("web-storage-inventory-recovery"),
     factualSummary:
       "Inventory recovery reads, writes, and removes sessionStorage entries in the inventory-mutation/v1: key family through an injected Storage seam. A record holds the opaque attempt, account, acting User, operation family, target and creation time, not the mutation payload or result.",
-    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["inventory-mutation/v1:"] }],
+    disclosures: [
+      {
+        sectionId: cookiesSection,
+        requiredTokens: ["inventory-mutation/v1:"],
+        wording: { "inventory-mutation/v1:": "identifiers that let us finish an interrupted change" },
+      },
+    ],
   },
   {
     factId: "web-storage-shipment-recovery",
@@ -985,7 +1038,13 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     evidenceRefs: pilotEvidenceRefs("web-storage-shipment-recovery"),
     factualSummary:
       "The Corten marketplace's packing form writes, reads, and removes sessionStorage entries in the shipment-mutation/v1: key family, keyed by Account and shipment. A record holds its version, the opaque attempt, Account, shipment and creation time, not the change or its result.",
-    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["shipment-mutation/v1:"] }],
+    disclosures: [
+      {
+        sectionId: cookiesSection,
+        requiredTokens: ["shipment-mutation/v1:"],
+        wording: { "shipment-mutation/v1:": "identifiers that let us finish an interrupted change" },
+      },
+    ],
   },
   {
     factId: "web-storage-registration-method",
@@ -994,7 +1053,13 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     evidenceRefs: pilotEvidenceRefs("web-storage-registration-method"),
     factualSummary:
       "The Corten marketplace's sign-up page writes a sessionStorage entry named chase-sets:registration-chosen holding the sign-up method a link chose, and the page that link opens reads and removes it.",
-    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["chase-sets:registration-chosen"] }],
+    disclosures: [
+      {
+        sectionId: cookiesSection,
+        requiredTokens: ["chase-sets:registration-chosen"],
+        wording: { "chase-sets:registration-chosen": "a chosen sign-up method" },
+      },
+    ],
   },
   {
     factId: "web-storage-corten-notice",
@@ -1003,7 +1068,13 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     evidenceRefs: pilotEvidenceRefs("web-storage-corten-notice"),
     factualSummary:
       "When the page a Corten notice lands on has to reload, Corten's script keeps the notice path, text and a one-minute expiry in a sessionStorage entry named corten-notice and removes it when the reloaded page reads it.",
-    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["corten-notice"] }],
+    disclosures: [
+      {
+        sectionId: cookiesSection,
+        requiredTokens: ["corten-notice"],
+        wording: { "corten-notice": "short confirmation messages" },
+      },
+    ],
   },
   {
     factId: "web-storage-operator-primary-workbench-selection",
@@ -1026,6 +1097,10 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
       {
         sectionId: cookiesSection,
         requiredTokens: ["/account/payments/:paymentId", "/checkout/payments/:paymentId"],
+        wording: {
+          "/account/payments/:paymentId": stripePages,
+          "/checkout/payments/:paymentId": stripePages,
+        },
       },
     ],
   },
@@ -1036,7 +1111,13 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     evidenceRefs: pilotEvidenceRefs("provider-loader-stripe-js-setup-card"),
     factualSummary:
       "The Corten marketplace's Add payment method step (payment_setup.js) calls the pilot's Stripe.js loader, which loads Stripe's own browser script from https://js.stripe.com, on /account/payment-methods. The page's area carries the Stripe content-security policy, which permits https://js.stripe.com for scripts and frames. Source entails only that the provider script loads on that surface and may use provider-controlled client-side storage.",
-    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["/account/payment-methods"] }],
+    disclosures: [
+      {
+        sectionId: cookiesSection,
+        requiredTokens: ["/account/payment-methods"],
+        wording: { "/account/payment-methods": stripePages },
+      },
+    ],
   },
   {
     factId: "provider-loader-stripe-js-deferred-payment",
@@ -1045,7 +1126,13 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     evidenceRefs: pilotEvidenceRefs("provider-loader-stripe-js-deferred-payment"),
     factualSummary:
       "The Corten marketplace's checkout page (checkout_page.js) takes a new card and confirms it on Pay now, calling the pilot's Stripe.js loader on /checkout/buy/session/:sessionId. The page's area carries the Stripe content-security policy, which permits https://js.stripe.com for scripts and frames. The script may use provider-controlled client-side storage.",
-    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["/checkout/buy/session/:sessionId"] }],
+    disclosures: [
+      {
+        sectionId: cookiesSection,
+        requiredTokens: ["/checkout/buy/session/:sessionId"],
+        wording: { "/checkout/buy/session/:sessionId": stripePages },
+      },
+    ],
   },
   {
     factId: "provider-loader-connect-js-payout-setup-page",
@@ -1054,7 +1141,13 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     evidenceRefs: pilotEvidenceRefs("provider-loader-connect-js-payout-setup-page"),
     factualSummary:
       "The Corten marketplace's payout setup page mounts Stripe's Connect onboarding component (connect_surface.js), which adds Stripe's Connect.js script from https://connect-js.stripe.com, on /account/desk/settings. The page's area carries the Connect content-security policy, which permits https://connect-js.stripe.com and https://js.stripe.com for scripts and frames. Source entails only that the provider script loads on that surface and may use provider-controlled client-side storage.",
-    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["/account/desk/settings"] }],
+    disclosures: [
+      {
+        sectionId: cookiesSection,
+        requiredTokens: ["/account/desk/settings"],
+        wording: { "/account/desk/settings": stripePages },
+      },
+    ],
   },
   {
     factId: "provider-loader-connect-js-notification-banner",
@@ -1064,7 +1157,13 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     evidenceRefs: pilotEvidenceRefs("provider-loader-connect-js-notification-banner"),
     factualSummary:
       "The Corten marketplace's payout setup page also mounts Stripe's Connect notification banner (connect_surface.js), through the same Connect.js script from https://connect-js.stripe.com, on /account/desk/settings, under the same Connect content-security policy. Source entails only that the provider script loads on that surface and may use provider-controlled client-side storage.",
-    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["/account/desk/settings"] }],
+    disclosures: [
+      {
+        sectionId: cookiesSection,
+        requiredTokens: ["/account/desk/settings"],
+        wording: { "/account/desk/settings": stripePages },
+      },
+    ],
   },
 
   {
@@ -1073,8 +1172,17 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     inventorySubject: "corten-pwa@deployables/corten-pilot/marketplace",
     evidenceRefs: pilotEvidenceRefs("cache-storage-marketplace-pwa"),
     factualSummary:
-      "The Corten marketplace registers Corten's service worker through the pilot's pwa(), served from /service-worker.js: pages come from the network, with an offline page when there is none, and static files from the worker's cache. The pilot leaves /guest-checkout/exit, /sign-in, /sign-out, /register, /api/, /account, /checkout, /payment, /payments and /orders to the network. Corten names that cache from its own version, not chase-sets-marketplace-pwa-v1 as the operative copy still says; the entry's follow-up issue carries that wording to Todd. These are technical facts about which responses the browser cache holds, not a legal classification.",
-    disclosures: [{ sectionId: cookiesSection, requiredTokens: ["/service-worker.js", "/guest-checkout/exit"] }],
+      "The Corten marketplace registers Corten's service worker through the pilot's pwa(), served from /service-worker.js: pages come from the network, with an offline page when there is none, and static files from the worker's cache. The pilot leaves /guest-checkout/exit, /sign-in, /sign-out, /register, /api/, /account, /checkout, /payment, /payments and /orders to the network. Corten names that cache from its own version. These are technical facts about which responses the browser cache holds, not a legal classification.",
+    disclosures: [
+      {
+        sectionId: cookiesSection,
+        requiredTokens: ["/service-worker.js", "/guest-checkout/exit"],
+        wording: {
+          "/service-worker.js": "Styles, scripts, images and an offline page",
+          "/guest-checkout/exit": "We do not save the pages you visit",
+        },
+      },
+    ],
   },
   {
     factId: "cache-storage-admin-pwa",
@@ -1095,7 +1203,7 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
       "When a seller connects an eBay account with the listing scope, Channels reads every active listing on it through eBay's Listing API, including listings made outside Chase Sets: the listing ID, marketplace, format, lot size, hold status, title, card condition descriptors (grader, grade and certificate number), and for each item its eBay product ID, quantity available and fixed price. The seller's custom label (SKU) is kept only as a SHA-256 hash. The latest check's results stay with the seller's listing check until the next check replaces them or the Chase Sets account closes, the scan records the eBay product IDs it holds back and the listings Chase Sets moved, and each check records its binding, kind and call counts for two days to stay within eBay's call limits.",
     disclosures: [
       {
-        sectionId: sourcesSection,
+        sectionId: connectedSection,
         requiredTokens: [
           "ebay",
           "title",
@@ -1106,6 +1214,15 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
           "sku",
           "hash",
         ],
+        wording: {
+          title: "we read your active listings",
+          productId: ebayDetailsKept,
+          quantityAvailable: "so that stock and sales stay correct",
+          fixedPrice: ebayDetailsKept,
+          conditionDescriptors: ebayDetailsKept,
+          sku: ebayDetailsKept,
+          hash: ebayDetailsKept,
+        },
       },
     ],
   },
@@ -1116,7 +1233,14 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     evidenceRefs: pilotEvidenceRefs("ebay-location-creation"),
     factualSummary:
       "When a seller asks Chase Sets to create an eBay inventory location during eBay setup, Channels sends eBay the storage location's name, postal code and country through eBay's Inventory API. The street address and contact details stay in Inventory.",
-    disclosures: [{ sectionId: recipientsSection, requiredTokens: ["ebay", "name", "postalCode", "country"] }],
+    disclosures: [{ sectionId: recipientsSection, requiredTokens: ["ebay"] }],
+    gaps: [
+      {
+        sectionId: recipientsSection,
+        openQuestion: "Not disclosed in the text (eBay location):",
+        disclosedBy: ["storage location", "postal code"],
+      },
+    ],
   },
   {
     factId: "ebay-order-lines",
@@ -1125,7 +1249,20 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     evidenceRefs: pilotEvidenceRefs("ebay-order-lines"),
     factualSummary:
       "When a seller connects an eBay account with the order scope, Channels reads the orders on it that were created or changed since the seller first managed a listing in Chase Sets, through eBay's Fulfillment API. An older order that comes back because it changed is not kept. eBay's answer also holds buyer details, which Channels neither takes from the answer nor stores. For a line that sold a listing the seller manages in Chase Sets it keeps the order ID, line item ID, listing ID, a SHA-256 hash of the custom label (SKU), quantity, unit price, sale time and whether the order was canceled or the line refunded in full, and for the whole order the amount paid without tax, eBay's fees, refunds and the number of items. A settled line is deleted 180 days after the sale, one the seller still has to check stays until they do, and disconnecting deletes them all. A sale recorded in Inventory stays there.",
-    disclosures: [{ sectionId: sourcesSection, requiredTokens: ["ebay", "order", "quantity", "buyer", "sku", "hash"] }],
+    disclosures: [
+      {
+        sectionId: connectedSection,
+        requiredTokens: ["ebay", "order", "quantity", "buyer", "sku", "hash", "180"],
+        wording: {
+          order: "your orders so that stock and sales stay correct",
+          quantity: ebayDetailsKept,
+          buyer: "not the buyer details in eBay's answer",
+          sku: ebayDetailsKept,
+          hash: ebayDetailsKept,
+          "180": "We delete the item lines of a settled eBay sale 180 days after the sale",
+        },
+      },
+    ],
   },
   {
     factId: "ebay-order-shipped",
@@ -1134,7 +1271,18 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     evidenceRefs: pilotEvidenceRefs("ebay-order-shipped"),
     factualSummary:
       "When a seller marks a package holding an eBay order shipped, Channels sends eBay the order's line items and quantities, the carrier, the tracking number and the ship time through eBay's Fulfillment API. It first reads the shipments eBay already lists for the order and keeps nothing from them. Channels keeps the order ID, carrier, tracking number and ship time as part of the order's shipping history, without the buyer's name or address.",
-    disclosures: [{ sectionId: recipientsSection, requiredTokens: ["ebay", "carrier", "trackingNumber", "ship"] }],
+    disclosures: [
+      { sectionId: recipientsSection, requiredTokens: ["ebay"] },
+      {
+        sectionId: connectedSection,
+        requiredTokens: ["carrier", "trackingNumber", "ship"],
+        wording: {
+          carrier: "We send eBay tracking details when you ship",
+          trackingNumber: "We send eBay tracking details when you ship",
+          ship: "We send eBay tracking details when you ship",
+        },
+      },
+    ],
   },
   {
     factId: "ebay-order-shipping",
@@ -1144,7 +1292,24 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     factualSummary:
       "An eBay order that is ready to ship is recorded in Fulfillment with its order ID, items, amounts and shipping choice, and no address. When the seller reviews or buys its label or prints its slip, Channels reads the buyer's name and delivery address from eBay's Fulfillment API and Fulfillment passes them to the postage provider and the slip. Neither stores them; the confirmed batch keeps a SHA-256 hash of the reviewed shipment, which covers both addresses and the parcel. Phone number and email are not taken from eBay's answer.",
     disclosures: [
-      { sectionId: sourcesSection, requiredTokens: ["ebay", "buyer", "name", "address", "label", "slip", "hash"] },
+      {
+        sectionId: connectedSection,
+        requiredTokens: ["ebay", "buyer", "name", "address", "label", "slip"],
+        wording: {
+          buyer: "we ask eBay for the buyer's name and address",
+          name: "we ask eBay for the buyer's name and address",
+          address: "we ask eBay for the buyer's name and address",
+          label: "When you price or buy a label",
+          slip: "print a packing slip",
+        },
+      },
+    ],
+    gaps: [
+      {
+        sectionId: connectedSection,
+        openQuestion: "Not disclosed in the text (shipment hash):",
+        disclosedBy: ["hash", "fingerprint"],
+      },
     ],
   },
   {
@@ -1156,7 +1321,7 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
       "When a seller connects a TCGplayer account and allows the Chase Sets browser extension to read orders, the extension reads them in the seller's own signed-in browser and sends each order's number, sale time, status, items, amounts, fees and refunds, and nothing about the buyer. While automatic sales are on, it also sends the shipping choice and the buyer's name and delivery address of an order that is ready to ship. Channels keeps them with that read, which is deleted 90 days after it arrived or when the Chase Sets account closes, and records them in no event. That closure also ends the extension's access and deletes the imported order history; recorded sales, orders and imported stock stay without the buyer's name or address. When the seller reviews or buys the order's label or prints its slip, Fulfillment takes the latest address from Channels, passes it to the postage provider and the slip, and keeps a SHA-256 hash of the reviewed shipment. A seller may correct that address before buying the label. Fulfillment keeps the correction beside the original, in no event, uses it for the postage provider and the slip in place of the original, and deletes it 90 days after the latest read of the original arrived or once the seller's account is closed. For a return label of a shipped eBay or TCGplayer order the seller enters the buyer's name and address. Fulfillment passes them to the postage provider with the review and the purchase, and keeps only a SHA-256 hash of the reviewed shipment.",
     disclosures: [
       {
-        sectionId: sourcesSection,
+        sectionId: connectedSection,
         requiredTokens: [
           "tcgplayer",
           "browser",
@@ -1169,6 +1334,17 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
           "correct",
           "return label",
         ],
+        wording: {
+          browser: "our browser extension works in your own signed-in browser",
+          buyer: "it can send us the buyer's name and delivery address",
+          name: "it can send us the buyer's name and delivery address",
+          address: "it can send us the buyer's name and delivery address",
+          label: "We use them for the label and packing slip",
+          slip: "We use them for the label and packing slip",
+          "90": "for up to 90 days after the extension last read them",
+          correct: "any correction you make",
+          "return label": "If you buy a return label for one of these orders, we send the name and address you enter",
+        },
       },
     ],
   },
@@ -1180,7 +1356,11 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     factualSummary:
       "A registered social-login provider named google maps a provider profile containing providerName, providerSubject, email, emailVerified, hostedDomain, displayName, givenName, and familyName. The platform API registers the provider executably.",
     disclosures: [
-      { sectionId: sourcesSection, requiredTokens: ["google", "hostedDomain"] },
+      {
+        sectionId: sourcesSection,
+        requiredTokens: ["google", "hostedDomain"],
+        wording: { hostedDomain: "for Google, your workspace domain" },
+      },
       { sectionId: recipientsSection, requiredTokens: ["google"] },
     ],
   },
@@ -1230,14 +1410,26 @@ export const privacyReservedCharacterizations = [
   },
 ] as const;
 
+/** Everything a reader sees, without the marks: the title, the text the notice opens with, then each section and its title. */
+function operativeTexts(artifact: PublicPolicyArtifact): readonly Readonly<{ place: string; text: string }>[] {
+  return [
+    { place: "the title", text: policyPlainText(artifact.title) },
+    { place: "the description", text: policyPlainText(artifact.description) },
+    ...artifact.sections.map(({ id, title, draftText }) => ({
+      place: `section '${id}'`,
+      text: `${title}\n${policyPlainText(draftText)}`,
+    })),
+  ];
+}
+
 export function evaluatePrivacyReservedCharacterizations(artifact: PublicPolicyArtifact): readonly string[] {
   const violations: string[] = [];
   for (const reserved of privacyReservedCharacterizations) {
     const needle = reserved.phrase.toLowerCase();
-    for (const section of artifact.sections) {
-      if (section.draftText.toLowerCase().includes(needle)) {
+    for (const { place, text } of operativeTexts(artifact)) {
+      if (text.toLowerCase().includes(needle)) {
         violations.push(
-          `Privacy section '${section.id}' uses the reserved characterization '${reserved.phrase}' in operative copy; ${reserved.reason}.`,
+          `Privacy ${place} uses the reserved characterization '${reserved.phrase}' in operative copy; ${reserved.reason}.`,
         );
       }
     }
@@ -1560,6 +1752,13 @@ export function evaluatePrivacyProductTruthBindings(
       if (disclosure.requiredTokens.length === 0) {
         violations.push(`binding '${factId}' requires no disclosure token in section '${disclosure.sectionId}'.`);
       }
+      for (const token of Object.keys(disclosure.wording ?? {})) {
+        if (!disclosure.requiredTokens.includes(token)) {
+          violations.push(
+            `binding '${factId}' gives wording for '${token}', which section '${disclosure.sectionId}' is not required to disclose.`,
+          );
+        }
+      }
       for (const token of disclosure.requiredTokens) {
         if (!entailed(token)) {
           violations.push(
@@ -1567,11 +1766,40 @@ export function evaluatePrivacyProductTruthBindings(
           );
           continue;
         }
-        if (!textDisclosesToken(section.draftText, token)) {
+        const wording = disclosure.wording?.[token];
+        const disclosed =
+          wording === undefined
+            ? textDisclosesToken(section.draftText, token)
+            : wording.trim().length > 0 && section.draftText.includes(wording);
+        if (!disclosed) {
           violations.push(
-            `Privacy section '${disclosure.sectionId}' does not disclose '${token}' required by binding '${factId}'.`,
+            `Privacy section '${disclosure.sectionId}' does not disclose '${token}'${wording === undefined ? "" : ` as '${wording}'`} required by binding '${factId}'.`,
           );
         }
+      }
+    }
+
+    for (const gap of binding.gaps ?? []) {
+      const section = sectionsById.get(gap.sectionId);
+      if (section === undefined) {
+        violations.push(`binding '${factId}' names unknown section '${gap.sectionId}' for a fact the text leaves out.`);
+        continue;
+      }
+      if (
+        gap.openQuestion.trim().length === 0 ||
+        !section.reviewManifest.openQuestions.some((question) => question.startsWith(gap.openQuestion))
+      ) {
+        violations.push(
+          `Privacy section '${gap.sectionId}' asks no open question '${gap.openQuestion}' about a fact of binding '${factId}' that the text leaves out.`,
+        );
+      }
+      if (
+        gap.disclosedBy.length === 0 ||
+        gap.disclosedBy.some((words) => textDisclosesToken(policyPlainText(section.draftText), words))
+      ) {
+        violations.push(
+          `binding '${factId}' says section '${gap.sectionId}' leaves out '${gap.openQuestion}', but the text now covers it or nothing would show that it does; require the disclosure instead.`,
+        );
       }
     }
 
@@ -1579,10 +1807,10 @@ export function evaluatePrivacyProductTruthBindings(
       const bare = binding.inventorySubject.endsWith("*")
         ? binding.inventorySubject.slice(0, -1)
         : binding.inventorySubject;
-      for (const section of artifact.sections) {
-        if (textDisclosesToken(section.draftText, bare)) {
+      for (const { place, text } of operativeTexts(artifact)) {
+        if (textDisclosesToken(text, bare)) {
           violations.push(
-            `operator-only subject '${binding.inventorySubject}' appears in the operative copy of section '${section.id}'; it must stay outside the consumer disclosure boundary.`,
+            `operator-only subject '${binding.inventorySubject}' appears in the operative copy of ${place}; it must stay outside the consumer disclosure boundary.`,
           );
         }
       }

@@ -194,7 +194,9 @@ a context taken out takes its exceptions with it.
    in its place, and so has a context that reads the platform's own database, `control`. The mounts
    `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's, and
    `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
-   Payments, are no contexts either. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
+   Payments, are no contexts either, nor is
+   [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
+   reads those of eight contexts. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
    `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
    chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
@@ -272,6 +274,10 @@ a context taken out takes its exceptions with it.
 
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the
 start, `platform-api.native.handed-back`, with the reason. No log line holds the value of a setting.
+
+Before it listens, each context it answers may store what has to be there first (`Answers::begin`). Today only
+[Identity](../../../bounded-contexts/identity/features/accounts/api/identity-api/README.md#what-an-account-may-do-beyond-its-role)
+does. The host does not start where that fails or takes more than 20 seconds. The log says why.
 
 At its start the host raises its limit on open files to what the container allows, since each relayed
 stream holds two. When told to stop it closes its port, and requests already accepted have 30 seconds.
@@ -403,11 +409,7 @@ rules for fetching one are held by `src/agent_commerce/profiles/tests.rs`, with 
 
 ## Before the TypeScript API goes
 
-Besides the routes that are left to it, this host needs first:
-
-1. The rest of `/mcp`, as [above](#what-agents-find).
-2. To record at its start who may say what an account may do beyond its role, as the TypeScript API does at its own.
-   See [Identity](../../../bounded-contexts/identity/features/accounts/api/identity-api/README.md#what-an-account-may-do-beyond-its-role).
+Besides the routes that are left to it, this host needs the rest of `/mcp` first, as [above](#what-agents-find).
 
 ## Database access
 
@@ -467,7 +469,10 @@ Server-sent events of the routes in `streams::ROUTES` (`src/streams.rs`):
 3. A stream is read every 500 ms, and at once after it had something to tell. A caller who was told nothing for
    15 seconds gets a comment that says the stream is alive.
 4. What was read and is not yet on its way to a caller is at most 8 MiB for all streams. Past it no stream
-   reads until a caller takes theirs, and a caller who takes nothing for 60 seconds is cut off.
+   reads until a caller takes theirs, and a caller who takes nothing for 60 seconds is cut off. A stream waits
+   for its turn to read and for room there until its caller was told nothing for 15 seconds. Then they get the
+   comment that the stream is alive, the check of point 5 is made if it is due, and the stream waits again,
+   behind the others. A slow read or check can make the silence longer.
 5. Whether the caller may still read is asked again every 60 seconds. The stream ends once their session is over
    or no longer allows it. When that cannot be found out the stream goes on, until it failed three times in a
    row. The TypeScript API asks only when a stream opens.

@@ -143,7 +143,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    async processWebhook(params, context) {",
             "\n    },\n",
-            0xd7a2_4728_fde5_be27,
+            0x9ced_e23d_0bb4_fddd,
         ),
         (
             RUNTIME,
@@ -497,7 +497,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "    case \"RecordPaymentDispute\": {",
             "\n    case \"",
-            0x18f5_c56d_fb91_59aa,
+            0xc628_8dd0_8332_d34d,
         ),
         (
             DOMAIN,
@@ -576,13 +576,13 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_RUNTIME,
             "function disputeCommand(",
             "\n}\n",
-            0x771e_424e_0337_3bef,
+            0x3a1b_942f_e8a1_585a,
         ),
         (
             FUNDING_RUNTIME,
             "    async processWebhook(",
             "\n    },\n",
-            0x7198_0383_3758_9f4a,
+            0x72c7_5ab9_d0ce_6946,
         ),
         (
             FUNDING,
@@ -841,7 +841,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "const disputeIsDecided",
             "\n/** The code of a refund that has to wait",
-            0xd53d_5b87_a7c1_8dc6,
+            0x181e_d43f_7292_a2ea,
         ),
         (
             DISPUTES,
@@ -1165,7 +1165,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             ".post(\"/payment-methods/setup-sessions/:processorSetupReference/reconcile\"",
             "\n    })\n",
-            0x0fd2_267f_1003_1103,
+            0x73d0_c7d7_136b_827d,
         ),
         (
             ROUTES,
@@ -1569,13 +1569,13 @@ fn what_starts_a_payment_is_the_typescript_this_follows() {
             ROUTES,
             "\n      \"/payments\",\n",
             "\n    )\n",
-            0x94d5_35b4_aec2_0e7d,
+            0x869a_93cd_061f_7990,
         ),
         (
             ROUTES,
             "\n      \"/checkout/recover\",\n",
             "\n    )\n",
-            0xe54a_4d89_3b79_c411,
+            0xd89e_1320_91c2_9621,
         ),
         (
             RUNTIME,
@@ -1665,7 +1665,7 @@ fn what_starts_a_payment_is_the_typescript_this_follows() {
             RECOVERY,
             "export function createPaymentCreationRecovery(",
             "",
-            0xb277_8c75_4b4f_b32d,
+            0x26ec_af7e_1dfd_d428,
         ),
         (
             RECOVERY,
@@ -1767,13 +1767,13 @@ fn what_starts_a_payment_is_the_typescript_this_follows() {
             STRIPE,
             "      if (input.confirmationTokenId) {\n        const returnUrl",
             "\n      }\n\n",
-            0x22a2_6cb1_09b9_7c42,
+            0xf242_29e6_47d3_88f4,
         ),
         (
             STRIPE,
             "    async createAgenticPaymentSession(",
             "\n    },\n",
-            0x96f5_51b3_c90b_1123,
+            0x8488_50da_95a9_7461,
         ),
     ];
     let changed: Vec<String> = pins
@@ -2211,7 +2211,7 @@ fn a_caller_reads_the_same_words() {
     said("payment.not.found.2", payments::NOT_FOUND);
     said("saved.payment.method.not.found", changes::NOT_FOUND);
     said("saved.payment.method.not.found.2", changes::NOT_FOUND);
-    said("request.failed", setups::FAILED);
+    said("request.failed", mode::FAILED);
     assert!(RECOVERY.contains(keeping::CONSENT));
     let words = WORDS.replace('\r', "");
     for (key, told) in [

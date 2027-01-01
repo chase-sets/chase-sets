@@ -36,6 +36,7 @@ import {
   addMoneyAmounts,
   applyBasisPointsToMoneyAmount,
   centsToMoneyAmount,
+  compareMoneyAmounts,
   moneyToCents,
   subtractNonNegativeMoneyAmounts,
   sumMoneyAmounts,
@@ -934,6 +935,9 @@ function quotePlan(
             `Listing ${allocation.candidate.listingId} fee snapshot does not reproduce its locked unit fee.`,
           );
         }
+        if (compareMoneyAmounts(feeQuote.marketplaceSalesFeeUnitAmount, unitPriceAmount) > 0) {
+          throw cannotBeBought(sourceType, "The sales fee is more than the price.");
+        }
         const lineTotalAmount = centsToMoneyAmount(moneyToCents(unitPriceAmount) * BigInt(feeAllocation.unitCount));
         const marketplaceSalesFeeTotalAmount = centsToMoneyAmount(
           moneyToCents(feeQuote.marketplaceSalesFeeUnitAmount) * BigInt(feeAllocation.unitCount),
@@ -1074,6 +1078,63 @@ function quotePlan(
   };
 }
 
+/**
+ * What stops a listing from being ordered at all. A buyer reads what to do about it; whoever looks into an
+ * accepted Offer that became no Order reads why.
+ */
+function cannotBeBought(sourceType: OrderSourceType, why: string) {
+  return new OrderingDomainError(
+    sourceType === "offer-acceptance"
+      ? why
+      : "Nothing was ordered. This listing can't be bought right now. Choose another one, then try again.",
+  );
+}
+
+/** What the seller is paid for an Order. Fees above the seller's part of it refuse the Order. */
+function sellerPayoutOf(draft: SellerOrderDraft) {
+  const sellerNetAmount = sumMoneyAmounts(draft.lines.map((line) => line.sellerNetTotalAmount));
+  const sellerShareAmount = addMoneyAmounts(sellerNetAmount, draft.sellerShippingPayoutAmount);
+  if (compareMoneyAmounts(sellerShareAmount, draft.protectionAllowanceAmount) < 0) {
+    throw cannotBeBought(draft.sourceType, "The fees are more than the seller's part of the order.");
+  }
+  return subtractNonNegativeMoneyAmounts(sellerShareAmount, draft.protectionAllowanceAmount);
+}
+
+/**
+ * Gives back what an attempt to order had claimed. When that fails, the claims are still there, so whatever stopped
+ * the attempt is no longer an answer that says nothing was kept.
+ */
+async function giveBackClaims(compensate: () => Promise<void>, stoppedBy?: unknown) {
+  const says = (error: unknown) => (error instanceof Error ? error.message : String(error));
+  try {
+    await compensate();
+  } catch (error) {
+    throw new Error(
+      `Order source compensation failed${stoppedBy === undefined ? "" : ` after "${says(stoppedBy)}"`}: ${says(error)}`,
+      { cause: stoppedBy === undefined ? error : new AggregateError([stoppedBy, error]) },
+    );
+  }
+}
+
+/** The buyer's address as an Order keeps it. One that lacks a part is refused, and the refusal names the part. */
+function destinationOf(address: AddressSnapshot) {
+  try {
+    return normalizeAddressSnapshot(address, "Shipping destination");
+  } catch (error) {
+    throw new OrderingDomainError((error as Error).message);
+  }
+}
+
+/** A listing whose seller's address lacks a part can't be shipped, so another listing has to serve its line. */
+function hasShippingOrigin(candidate: MarketplaceSupplyCandidate) {
+  try {
+    normalizeAddressSnapshot(candidate.shipFromAddress, "Shipping origin");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function applyTaxToPlan(
   plan: CheckoutPlan,
   buyerAccountId: AccountId,
@@ -1188,7 +1249,9 @@ async function buildDemandOptions(
   const options: OpenDemand[] = [];
 
   for (const demand of demandGroups) {
-    const rawCandidates = await listOrderingSupplyCandidates(db, { ...demand, sellerAccountId }, ownHoldIds);
+    const rawCandidates = (await listOrderingSupplyCandidates(db, { ...demand, sellerAccountId }, ownHoldIds)).filter(
+      hasShippingOrigin,
+    );
     const candidates = buyerAccountId
       ? await applyPurchaseLimitAvailability(db, buyerAccountId, rawCandidates, sourceType, sourceReferenceId)
       : rawCandidates;
@@ -1211,6 +1274,7 @@ async function buildCheckoutDemandOptions(
   sourceType: OrderSourceType,
   sourceReferenceId: string,
   ownHoldIds: readonly string[],
+  checked: ReadonlyMap<CheckoutOrderLineSnapshot, DemandAllocation> = new Map(),
 ) {
   const optimizedLines = lines.filter((line) => !isLockedCheckoutLine(line));
   const options: (readonly DemandPlan[] | OpenDemand)[] = [];
@@ -1221,8 +1285,10 @@ async function buildCheckoutDemandOptions(
     if (!lockedListingId) {
       throw new OrderingDomainError("Locked checkout line must reference a listing.");
     }
-    const candidate = await getOrderingSupplyCandidateByListingId(db, lockedListingId, { ownHoldIds });
-    if (!candidate) {
+    const candidate =
+      checked.get(line)?.candidate ??
+      (await getOrderingSupplyCandidateByListingId(db, lockedListingId, { ownHoldIds }));
+    if (!candidate || !hasShippingOrigin(candidate)) {
       throw new OrderingDomainError(`Locked listing is not available for ${line.itemTitle}.`);
     }
     if (candidate.productId !== line.productId.trim()) {
@@ -1728,6 +1794,8 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       throw new OrderingDomainError("Authenticity check requires a single-seller order.");
     }
 
+    // An amount that refuses the Orders does so before anything is claimed for them.
+    const sellerPayoutAmounts = plan.orderDrafts.map(sellerPayoutOf);
     const cardVariants = await getCardVariants(
       deps.db,
       plan.orderDrafts.flatMap((draft) => draft.lines.map((line) => line.catalogItemId)),
@@ -1795,10 +1863,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       }
       const marketplaceSalesFeeAmount = sumMoneyAmounts(draft.lines.map((line) => line.marketplaceSalesFeeTotalAmount));
       const sellerNetAmount = sumMoneyAmounts(draft.lines.map((line) => line.sellerNetTotalAmount));
-      const sellerPayoutAmount = subtractNonNegativeMoneyAmounts(
-        addMoneyAmounts(sellerNetAmount, draft.sellerShippingPayoutAmount),
-        draft.protectionAllowanceAmount,
-      );
+      const sellerPayoutAmount = sellerPayoutAmounts[draftIndex]!;
       const shippingAllowancePercentageBps = planShippingAllowanceBps(draft.lines);
       const firstLine = draft.lines[0];
       const termsScheduleId = firstLine ? planTermsForLines(draft.lines, "termsScheduleId") : null;
@@ -2300,7 +2365,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
             const candidate = lockedListingId
               ? await getOrderingSupplyCandidateByListingId(deps.db, lockedListingId, { ownHoldIds })
               : null;
-            if (!candidate) {
+            if (!candidate || !hasShippingOrigin(candidate)) {
               unavailableLines.push({
                 lineKey,
                 catalogItemId: line.catalogItemId as CatalogItemId,
@@ -2361,19 +2426,21 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
             const candidates = await applyPurchaseLimitAvailability(
               deps.db,
               params.buyerAccountId,
-              await listOrderingSupplyCandidates(
-                deps.db,
-                {
-                  catalogItemId: line.catalogItemId as CatalogItemId,
-                  productId: line.productId as ProductKey,
-                  itemTitle: line.itemTitle,
-                  itemSubtitle: line.itemSubtitle,
-                  selectedOptions: line.selectedOptions,
-                  productSummary: line.productSummary,
-                  quantity: line.quantity,
-                },
-                ownHoldIds,
-              ),
+              (
+                await listOrderingSupplyCandidates(
+                  deps.db,
+                  {
+                    catalogItemId: line.catalogItemId as CatalogItemId,
+                    productId: line.productId as ProductKey,
+                    itemTitle: line.itemTitle,
+                    itemSubtitle: line.itemSubtitle,
+                    selectedOptions: line.selectedOptions,
+                    productSummary: line.productSummary,
+                    quantity: line.quantity,
+                  },
+                  ownHoldIds,
+                )
+              ).filter(hasShippingOrigin),
               params.sourceType,
               params.checkoutSessionId,
             );
@@ -2473,6 +2540,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         params.sourceType,
         params.checkoutSessionId,
         ownHoldIds,
+        lockedSupply,
       );
       const postagePolicy = await postagePolicyResolver();
       const shippingRates = await deps.shippingRatesResolver();
@@ -2537,11 +2605,13 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       let existingClaim = await getOrderSourceClaim(deps.db, params.sourceType, params.checkoutSessionId);
       if (existingClaim?.status === "compensating" && existingClaim.buyerAccountId === params.buyerAccountId) {
         const compensatingClaim = existingClaim;
-        await finishOrderSourceCompensation(
-          deps.db,
-          compensatingClaim,
-          async (client) => (await claimedOrderStreamStatus(compensatingClaim, client)).existingCount > 0,
-          (sellerAccountId, client) => reconcileAndSignalSellerCapacity(sellerAccountId, context, client),
+        await giveBackClaims(() =>
+          finishOrderSourceCompensation(
+            deps.db,
+            compensatingClaim,
+            async (client) => (await claimedOrderStreamStatus(compensatingClaim, client)).existingCount > 0,
+            (sellerAccountId, client) => reconcileAndSignalSellerCapacity(sellerAccountId, context, client),
+          ),
         );
         existingClaim = await getOrderSourceClaim(deps.db, params.sourceType, params.checkoutSessionId);
       }
@@ -2554,12 +2624,14 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           return completed;
         }
         const interruptedClaim = existingClaim;
-        await compensatePendingOrderSourceClaim(
-          deps.db,
-          interruptedClaim,
-          async (client) => (await claimedOrderStreamStatus(interruptedClaim, client)).existingCount > 0,
-          (sellerAccountId, client) => reconcileAndSignalSellerCapacity(sellerAccountId, context, client),
-          interruptedOrderCreationAfterSeconds,
+        await giveBackClaims(() =>
+          compensatePendingOrderSourceClaim(
+            deps.db,
+            interruptedClaim,
+            async (client) => (await claimedOrderStreamStatus(interruptedClaim, client)).existingCount > 0,
+            (sellerAccountId, client) => reconcileAndSignalSellerCapacity(sellerAccountId, context, client),
+            interruptedOrderCreationAfterSeconds,
+          ),
         );
         if (await getOrderSourceClaim(deps.db, params.sourceType, params.checkoutSessionId)) {
           throw new OrderingDomainError(orderCreationInProgressMessage);
@@ -2629,14 +2701,11 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       if (params.customerAccountIsGuest && (await planHasAccountScopedPurchaseLimits(deps.db, plan, ownHoldIds))) {
         throw new OrderingDomainError(
           "Sign in is required to confirm checkout for listings with daily or customer purchase limits.",
+          "account_sign_in_required",
         );
       }
-      const taxAdjustedPlan = await applyTaxToPlan(
-        plan,
-        params.buyerAccountId,
-        normalizeAddressSnapshot(params.shippingAddress, "Shipping destination"),
-        taxQuoteResolver,
-      );
+      const shippingDestination = destinationOf(params.shippingAddress);
+      const taxAdjustedPlan = await applyTaxToPlan(plan, params.buyerAccountId, shippingDestination, taxQuoteResolver);
       const authenticityPlan = await resolveAuthenticityCheckOptIn(
         deps,
         taxAdjustedPlan,
@@ -2647,6 +2716,8 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       if (proposedOrderIds.length !== taxAdjustedPlan.orderDrafts.length) {
         throw new OrderingDomainError("Order seed overrides must match the number of generated seller orders.");
       }
+      // A refusal of the amounts comes before the first claim, so there is nothing to give back.
+      taxAdjustedPlan.orderDrafts.forEach(sellerPayoutOf);
       const { outcome, claim: sourceClaim } = await claimOrderSource(deps.db, {
         sourceType: params.sourceType,
         sourceReferenceId: params.checkoutSessionId,
@@ -2674,7 +2745,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         result = await createOrdersFromPlan(
           params.buyerAccountId,
           taxAdjustedPlan,
-          normalizeAddressSnapshot(params.shippingAddress, "Shipping destination"),
+          shippingDestination,
           context,
           proposedOrderIds,
           authenticityPlan,
@@ -2691,21 +2762,16 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           throw new OrderingDomainError("No checkout lines are currently fulfillable.");
         }
       } catch (error) {
-        try {
-          await compensatePendingOrderSourceClaim(
-            deps.db,
-            sourceClaim,
-            async (client) => (await claimedOrderStreamStatus(sourceClaim, client)).existingCount > 0,
-            (sellerAccountId, client) => reconcileAndSignalSellerCapacity(sellerAccountId, context, client),
-          );
-        } catch (compensationError) {
-          if (error instanceof Error) {
-            error.cause = new AggregateError(
-              error.cause === undefined ? [compensationError] : [error.cause, compensationError],
-              "Order source compensation failed.",
-            );
-          }
-        }
+        await giveBackClaims(
+          () =>
+            compensatePendingOrderSourceClaim(
+              deps.db,
+              sourceClaim,
+              async (client) => (await claimedOrderStreamStatus(sourceClaim, client)).existingCount > 0,
+              (sellerAccountId, client) => reconcileAndSignalSellerCapacity(sellerAccountId, context, client),
+            ),
+          error,
+        );
         throw error;
       }
 
