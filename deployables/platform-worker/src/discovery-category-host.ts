@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DiscoveryLocalHost } from "./config";
 import {
+  nativeCatalogImportEnvironment,
   nativeCatalogPromotionEnvironment,
+  nativeHostImportsCatalog,
   nativeListingPictureEnvironment,
   nativeCatalogProviderEnvironment,
   validNativePictures,
@@ -34,6 +36,7 @@ import {
   nativeJobEbayListingSetting,
   nativeJobFurtherContexts,
   nativeJobQueuesForGoogle,
+  nativeJobImportsCatalog,
   nativeJobPromotesCatalog,
   nativeJobSends,
   nativeJobReadsPrepaidSetting,
@@ -796,6 +799,11 @@ export function categoryHostEnvironment(
   if (jobs.some(({ name }) => nativeJobPromotesCatalog(name))) {
     if (!catalogPictures || !validNativePictures(catalogPictures)) refused();
     Object.assign(env, nativeCatalogPromotionEnvironment(catalogPictures, inherited));
+  }
+  // And about importing them, with the lane that does.
+  if (jobs.some(({ name }) => nativeJobImportsCatalog(name))) {
+    if (!nativeHostImportsCatalog(inherited)) refused();
+    Object.assign(env, nativeCatalogImportEnvironment(inherited));
   }
   // And how to send email, with a job that sends notifications.
   if (jobs.some(({ name }) => nativeJobSends(name))) {
@@ -2653,11 +2661,17 @@ export async function startDiscoveryCategoryNative(
     for (const { name } of jobs.filter((job) => nativeJobSends(job.name))) refuseJob(name, "host", "email");
     jobs = jobs.filter((job) => !nativeJobSends(job.name));
   }
-  // The lane that promotes the providers' records, only where the host keeps their pictures as this worker does.
+  // The lanes that promote the providers' records, only where the host keeps their pictures as this worker does.
   if (!input.catalogPictures || !validNativePictures(input.catalogPictures)) {
     for (const { name } of jobs.filter((job) => nativeJobPromotesCatalog(job.name)))
       refuseJob(name, "host", "catalog-pictures");
     jobs = jobs.filter((job) => !nativeJobPromotesCatalog(job.name));
+  }
+  // And the one that imports them, only where the host serves all that this worker's lane does.
+  if (!nativeHostImportsCatalog(input.launch?.environment ?? process.env)) {
+    for (const { name } of jobs.filter((job) => nativeJobImportsCatalog(job.name)))
+      refuseJob(name, "host", "catalog-imports");
+    jobs = jobs.filter((job) => !nativeJobImportsCatalog(job.name));
   }
   // The one that deletes evidence files, only while this worker may and in a bucket the host takes.
   if (!input.evidence || !validNativeEvidence(input.evidence)) {

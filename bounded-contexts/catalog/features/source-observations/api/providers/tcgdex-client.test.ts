@@ -866,6 +866,17 @@ describe("TCGdex client", () => {
     });
 
     it.each([
+      ["sm3.5", "1", "sm/sm35"],
+      ["sm7.5", "78", "sm/sm75"],
+    ])("finds the picture of a card from %s in the folder without the dot", async (setId, localId, folder) => {
+      const [observation] = await importCard({ setId, localId, variants: { holo: true } });
+
+      const imageBaseUrl = `https://assets.tcgdex.net/en/${folder}/${localId}`;
+      expect(observation?.normalized).toMatchObject({ imageBaseUrl, imageUrls: [`${imageBaseUrl}/high.webp`] });
+      expect(observation?.sourcePayload).not.toHaveProperty("image");
+    });
+
+    it.each([
       ["S8b", "242", "S/S8b"],
       ["S12a", "258", "S/S12a"],
       ["SM8b", "120", "SM/SM8b"],

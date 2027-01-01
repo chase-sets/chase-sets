@@ -788,6 +788,39 @@ export const NATIVE_JOBS = Object.freeze({
     long: true,
     promotesCatalog: true,
   }),
+  // Catalog: imports the providers' records and brings promoted ones up to date. Before its jobs it sees to
+  // the scopes of the batches that ask for imports, and to the requests for the operator's browser extension.
+  "job:catalog.source-observation-integration-jobs.lane-1": Object.freeze({
+    targetContextName: "catalog",
+    // As the lane above: an item that is brought up to date may join or leave a category.
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:catalog.source-observation-integration-jobs.lane-1", {
+      jobs: "catalog_source_observation_integration_durable_jobs",
+      kinds: ["import"],
+      units: { table: "catalog_source_observation_integration_work_units", kinds: ["reapply"], backoff: true },
+      also: [
+        // A job no unit is left to end, once all its units have been written.
+        "SELECT 1 FROM catalog_source_observation_integration_durable_jobs AS job WHERE job.status IN ('queued', 'running')" +
+          " AND job.job_kind IN ('reapply') AND (job.claimed_until IS NULL OR job.claimed_until <= now())" +
+          " AND (job.status <> 'queued' OR coalesce(job.progress->>'total', '') = '0' OR job.created_at <= now() - interval '5 minutes')" +
+          " AND NOT EXISTS (SELECT 1 FROM catalog_source_observation_integration_work_units AS unit WHERE unit.job_id = job.job_id" +
+          " AND unit.state NOT IN ('completed', 'failed', 'skipped'))",
+        // A scope that waits to be started, or that nobody has looked at for a while.
+        "SELECT 1 FROM catalog_scope_sync_batch_units AS unit JOIN catalog_scope_sync_batches AS batch ON batch.batch_id = unit.batch_id" +
+          " WHERE unit.state IN ('queued', 'running') AND batch.status IN ('queued', 'running')" +
+          " AND (unit.claimed_until IS NULL OR unit.claimed_until < now())",
+        // A request that waits while none is open, or the open one once nobody answered it in time.
+        "SELECT 1 FROM catalog_set_name_requests AS request WHERE request.closed_at IS NULL AND CASE WHEN request.deadline IS NULL" +
+          " THEN NOT EXISTS (SELECT 1 FROM catalog_set_name_requests AS opened WHERE opened.closed_at IS NULL AND opened.deadline IS NOT NULL)" +
+          " ELSE request.deadline <= clock_timestamp() OR (request.attempt_until <= clock_timestamp() AND (request.attempts = 2" +
+          " OR EXISTS (SELECT 1 FROM catalog_sealed_request_parts AS part WHERE part.request_id = request.request_id))) END",
+      ],
+    }),
+    long: true,
+    promotesCatalog: true,
+    importsCatalog: true,
+  }),
   // Every context and the control plane: deletes the rows each no longer keeps.
   // It runs hourly, as DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS has it.
   "retention-sweeps": Object.freeze({
@@ -1042,6 +1075,10 @@ export function nativeJobAsksCatalogProviders(name: NativeJobName) {
 
 export function nativeJobPromotesCatalog(name: NativeJobName) {
   return "promotesCatalog" in NATIVE_JOBS[name];
+}
+
+export function nativeJobImportsCatalog(name: NativeJobName) {
+  return "importsCatalog" in NATIVE_JOBS[name];
 }
 
 export function nativeJobSends(name: NativeJobName) {
