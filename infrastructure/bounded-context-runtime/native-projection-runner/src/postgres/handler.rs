@@ -177,7 +177,7 @@ pub struct Handler<'a> {
     db: Store<'a>,
     /// The pass's source session and the fact this handler applies.
     source: Option<(&'a Source, &'a Fact)>,
-    /// Whether this fact may leave work to its stream's next one, and the facts
+    /// Whether this fact may leave work to the next one, and the facts
     /// that have left theirs to this one.
     may_leave: bool,
     left: &'a [Fact],
@@ -410,14 +410,14 @@ impl<'a> Handler<'a> {
         self
     }
 
-    /// Whether `Projection::leaves` let this fact leave work to its stream's next.
+    /// Whether `Projection::leaves` let this fact leave work to the next.
     /// That one does it even when this handler did it too.
     pub fn may_leave(&self) -> bool {
         self.may_leave
     }
 
-    /// The facts right before this one on its stream, in order, that this transaction
-    /// has applied without the work they left to it.
+    /// The facts right before this one, in order, that this transaction has applied without
+    /// the work they left to it: of its stream alone, unless `LEAVES_ACROSS_STREAMS`.
     pub fn left(&self) -> &'a [Fact] {
         self.left
     }

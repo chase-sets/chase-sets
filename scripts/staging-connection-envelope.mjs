@@ -161,6 +161,8 @@ export function nativeHostPassSessions(groups, native, jobs = "") {
  * or none when no job listed is one: a job's own context, the control plane and each further
  * context, all kept until the pass ends. Those that deliver mail or webhooks hold one
  * admission and the others another, both beside the host's, so the widest of each adds to it.
+ * `ordering.interrupted-order-release` has one more to its own context, which is not counted:
+ * it stays below the widest.
  * Jobs are parsed as the worker parses them.
  */
 export function nativeDispatchPassSessions(jobs, native) {
@@ -235,7 +237,6 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
   const advisory = readWorkflow("platform-staging-advisory-evidence");
   const deploy = readWorkflow("platform-production");
   const representative = readWorkflow("platform-staging-representative-commerce-state");
-  const fixtures = readWorkflow("platform-staging-admin-qa-actor-fixtures");
   const seedStep = advisory.jobs["staging-advisory-evidence"].steps.find(
     (step) => step.name === "Seed staging Kubernetes scenario data",
   );
@@ -475,14 +476,12 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       groupFor(deploy, "deploy-staging"),
       groupFor(deploy, "reconcile-managed-postgres-ca-staging"),
       groupFor(representative, "refresh-representative-commerce-state"),
-      groupFor(fixtures, "provision-admin-qa-actor-fixtures"),
     ],
     serializedJobsDoNotCancel: [
       doesNotCancel(advisory, "staging-advisory-evidence"),
       doesNotCancel(deploy, "deploy-staging"),
       doesNotCancel(deploy, "reconcile-managed-postgres-ca-staging"),
       doesNotCancel(representative, "refresh-representative-commerce-state"),
-      doesNotCancel(fixtures, "provision-admin-qa-actor-fixtures"),
     ].every(Boolean),
     dispatchesWithinDeploy: deploy.jobs["deploy-staging"].steps.some(
       (step) => step.name === "Dispatch advisory staging evidence",

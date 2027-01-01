@@ -11,7 +11,9 @@ use chase_sets_api_mounts::{
     rows::{Bind, all, unread},
 };
 use chase_sets_event_store::{Pool, is_id, read_stream};
+use chase_sets_payments_wallet_funding_outcome_runner::asked::refund_before;
 use chase_sets_payments_wallet_funding_runner::{FUNDING_STREAM, evolve, initial_state};
+use chase_sets_projection_runner::time;
 use http::StatusCode;
 use serde_json::{Value, json};
 
@@ -66,12 +68,15 @@ pub(crate) fn folded<'a>(
 /// `accountFundingListView`
 pub(crate) fn listed(id: &str, state: &Value) -> Result<Row, Failed> {
     let mut item = Row::from_iter([("fundingId".to_owned(), id.into())]);
-    item.extend(kept(&state["quote"], QUOTE));
+    item.extend(quoted(&state["quote"])?);
     item.extend(kept(state, ["status"]));
     // A payment can be started for a quote nobody confirmed, whose status still says quoted.
     let started = state["submissionClaimed"] == true
         || state.get("processorPaymentReference") != Some(&Value::Null);
     item.insert("paymentStarted".into(), started.into());
+    if state["bankFailure"].is_string() && state["capturedAt"].is_null() {
+        item.extend(kept(state, ["bankFailure", "bankFailedAt"]));
+    }
     item.extend(kept(state, ["refundedAmount", "capturedAt"]));
     item.insert("refundAttention".into(), matters(state)?);
     let refunds = refunds(state)?.into_iter().map(|(_, refund)| refund);
@@ -79,16 +84,35 @@ pub(crate) fn listed(id: &str, state: &Value) -> Result<Row, Failed> {
     Ok(item)
 }
 
+/// `accountQuoteView` without the funding's name.
+fn quoted(quote: &Value) -> Result<Row, Failed> {
+    let mut told = kept(quote, QUOTE);
+    let Some(quote) = quote.as_object() else {
+        return Ok(told);
+    };
+    let method = quote.get("paymentMethodCategory").and_then(Value::as_str);
+    if let Some(method) = method.filter(|method| !method.is_empty()) {
+        told.insert("paymentMethodCategory".into(), method.into());
+    }
+    if let Some(before) = refund_before(quote).map_err(|_| unread())? {
+        let before = time::iso(before).ok_or_else(unread)?;
+        told.insert("refundBefore".into(), before.into());
+    }
+    Ok(told)
+}
+
 /// `accountFundingView`: a funding as its account is told of it when it creates it.
 pub(crate) fn whole(state: &Value) -> Result<Value, Failed> {
     let mut told = Row::new();
     let quote = &state["quote"];
-    let quote = quote.is_object().then(|| {
+    let quote = if quote.is_object() {
         let mut own = kept(quote, ["fundingId"]);
-        own.extend(kept(quote, QUOTE));
-        own
-    });
-    told.insert("quote".into(), json!(quote));
+        own.extend(quoted(quote)?);
+        own.into()
+    } else {
+        Value::Null
+    };
+    told.insert("quote".into(), quote);
     told.extend(kept(
         state,
         [
@@ -199,7 +223,8 @@ mod tests {
             Value::Object(told).to_string(),
             json!({
                 "fundingId": "wfp_1", "accountId": "acc_1", "requestedAmount": "20.00",
-                "quoteFingerprint": "abc", "status": "captured", "paymentStarted": true,
+                "quoteFingerprint": "abc", "paymentMethodCategory": "card", "status": "captured",
+                "paymentStarted": true,
                 "refundedAmount": "5.00", "capturedAt": null, "refundAttention": [],
                 "refunds": [{
                     "refundId": "wfr_1", "amount": "5.00", "status": "succeeded", "exception": null,
@@ -221,7 +246,8 @@ mod tests {
         assert_eq!(
             whole(&state).unwrap().to_string(),
             json!({
-                "quote": { "fundingId": "wfp_1", "accountId": "acc_1" }, "status": "captured",
+                "quote": { "fundingId": "wfp_1", "accountId": "acc_1", "paymentMethodCategory": "card" },
+                "status": "captured",
                 "processorPaymentReference": "pi_1", "processorRedirectUrl": null, "submissionClaimed": true,
                 "capturedAt": null, "refundedAmount": "0.00",
                 "refunds": { "wfr_1": { "refundId": "wfr_1", "status": "pending" } }, "refundAttention": [],
@@ -230,6 +256,26 @@ mod tests {
         );
         state["quote"] = Value::Null;
         assert_eq!(whole(&state).unwrap()["quote"], Value::Null);
+    }
+
+    #[test]
+    fn a_debit_is_told_with_why_it_failed_and_until_when_it_can_be_refunded() {
+        let mut state = json!({
+            "quote": { "quotedAt": "2026-07-01T00:00:00.000Z", "paymentMethodCategory": "bank-account" },
+            "status": "cancelled", "bankFailure": "insufficient-funds", "capturedAt": null, "refunds": {},
+            "bankFailedAt": "2026-07-04T00:00:00.000Z",
+        });
+        let told = listed("wfp_1", &state).unwrap();
+        assert_eq!(told["refundBefore"], "2026-12-28T00:00:00.000Z");
+        assert_eq!(told["bankFailure"], "insufficient-funds");
+        assert_eq!(told["bankFailedAt"], state["bankFailedAt"]);
+        // Money that came after all is there.
+        state["capturedAt"] = json!("2026-07-05T00:00:00.000Z");
+        let told = listed("wfp_1", &state).unwrap();
+        assert_eq!(told.get("bankFailure"), None);
+        assert_eq!(told.get("bankFailedAt"), None);
+        state["quote"]["quotedAt"] = json!("soon");
+        assert!(listed("wfp_1", &state).is_err());
     }
 
     #[test]

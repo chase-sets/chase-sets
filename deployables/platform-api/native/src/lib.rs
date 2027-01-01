@@ -3,6 +3,7 @@
 //! moves here and back.
 
 mod agent_commerce;
+pub mod agent_grant_revocation;
 mod agent_tools;
 pub mod caller;
 pub mod config;
@@ -16,13 +17,16 @@ mod native;
 mod observe;
 pub mod ownership;
 pub mod policy_console;
+pub mod preview_databases;
 mod realtime;
 pub mod relay;
+pub mod release_start;
 pub mod schema_apply;
 pub mod schema_look;
 pub mod seed;
 pub mod streams;
 pub mod wakes;
+pub mod workers_stopped;
 
 use chase_sets_api_mounts::Context;
 use chase_sets_platform_control_api::health;

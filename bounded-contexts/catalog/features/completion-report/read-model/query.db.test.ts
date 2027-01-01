@@ -939,7 +939,11 @@ async function createBatch(db: PgTransactionalPool, batchId: string, plans: read
       expect(claim?.scopeRecordId).toBe(scopeRecordId);
       await store.repository.recordRunning({ claim: claim!, syncRunId });
       await work();
-      await store.repository.recordTerminal({ claim: claim!, state: "completed", errorMessage: null });
+      await store.repository.recordTerminal({
+        claim: { ...claim!, syncRunId },
+        state: "completed",
+        errorMessage: null,
+      });
     },
   };
 }

@@ -9646,7 +9646,7 @@ pub const PRICING_CONTEXT: &str = PRICING;
 const WALLET_FUNDINGS: &str = "/api/marketplace/account/wallet-fundings";
 /// Settlement's record of each payment the prepaid balance holds.
 const PREPAID_LOTS: &str = "/api/settlement/wallet/prepaid-funding-candidates";
-/// Starting a card payment, and asking the provider where one stands, can take longer than the
+/// Starting a payment, and asking the provider where one stands, can take longer than the
 /// client's 10 s.
 const FUNDING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -9656,6 +9656,8 @@ const FUNDING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 #[serde(rename_all = "camelCase", default)]
 pub struct FundingAvailability {
     pub available: bool,
+    /// Earlier versions of Payments only offered cards.
+    pub allowed_methods: Option<Vec<String>>,
     /// Why not, as Payments' code.
     pub reason: Option<String>,
     pub minimum_amount: String,
@@ -9684,9 +9686,17 @@ pub struct NewAccountLimits {
 #[serde(rename_all = "camelCase", default)]
 pub struct SpendWaitHours {
     pub card: u32,
+    #[serde(rename = "bank-account")]
+    pub bank: u32,
 }
 
-/// Payments' quote for adding an amount by card, and the id its payment is started under.
+impl FundingAvailability {
+    pub fn allows(&self, method: &str) -> bool {
+        self.allowed_methods.as_ref().map_or(method == "card", |methods| methods.iter().any(|m| m == method))
+    }
+}
+
+/// Payments' quote for adding an amount, and the id its payment is started under.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FundingQuote {
@@ -9694,18 +9704,22 @@ pub struct FundingQuote {
     pub quote: FeeQuote,
 }
 
-/// A card payment into the prepaid balance.
+/// A payment into the prepaid balance.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Funding {
     pub funding_id: String,
+    pub payment_method_category: Option<String>,
+    pub bank_failure: Option<String>,
+    pub bank_failed_at: Option<String>,
+    pub refund_before: Option<String>,
     pub requested_amount: String,
     pub fee_amount: String,
     pub gross_amount: String,
     pub refunded_amount: String,
     pub captured_at: Option<String>,
     pub status: Option<String>,
-    /// Whether a card payment was started. The status can still say `quoted` for one whose start got
+    /// Whether a payment was started. The status can still say `quoted` for one whose start got
     /// no answer.
     pub payment_started: Option<bool>,
     /// What the provider says now, only from a check: `ready`, `declined`, `processing`,
@@ -9719,7 +9733,7 @@ pub struct Funding {
     pub refunds: Vec<FundingRefund>,
 }
 
-/// A refund to the card a payment used, as Payments last recorded it. Whether its money is on hold or
+/// A refund to the original payment method, as Payments last recorded it. Whether its money is on hold or
 /// back in the balance is Settlement's to say (`PrepaidRefund`).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -9743,7 +9757,7 @@ pub struct FundingConfirmation {
     pub publishable_key: String,
 }
 
-/// One card payment the prepaid balance holds (`SettlementPrepaidFundingCandidate`), and its refunds.
+/// One payment the prepaid balance holds (`SettlementPrepaidFundingCandidate`), and its refunds.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct PrepaidLot {
     pub funding_id: String,
@@ -9773,7 +9787,7 @@ pub struct AddedLot {
 pub struct PrepaidRefund {
     pub refund_id: String,
     pub amount: String,
-    /// `active` while the money is on hold, `committed` once it left for the card, and `released` or
+    /// `active` while the money is on hold, `committed` once it left the balance, and `released` or
     /// `credited` once it is back in the balance.
     pub status: String,
     pub reserved_at: String,
@@ -9789,7 +9803,7 @@ struct PrepaidLotPage {
     next_cursor: Option<String>,
 }
 
-/// Every card payment the prepaid balance holds, at one version of the wallet.
+/// Every payment the prepaid balance holds, at one version of the wallet.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PrepaidLots {
     /// What refunds of all of them could ask for together, in cents. Less than their own amounts added
@@ -9854,11 +9868,11 @@ pub trait FundingCalls {
     /// Whether the account can add funds now, asked for no longer than `wait`.
     async fn funding_availability(&self, wait: std::time::Duration) -> Result<FundingAvailability, ApiError>;
     /// The fee for adding `amount` by card, under `id` when the seller was already quoted. It starts nothing.
-    async fn quote_funding(&self, id: Option<&str>, amount: &str) -> Result<FundingQuote, ApiError>;
+    async fn quote_funding(&self, id: Option<&str>, amount: &str, method: &str) -> Result<FundingQuote, ApiError>;
     /// Start the payment `id` at the quote `fingerprint`. Sent again it is the same payment, and
     /// nothing is charged until the seller confirms with Stripe. A `409` is a fee that changed. A
     /// refusal does not say that `id` was never started: `funding` does.
-    async fn start_funding(&self, id: &str, amount: &str, fingerprint: &str) -> Result<(), ApiError>;
+    async fn start_funding(&self, id: &str, amount: &str, method: &str, fingerprint: &str) -> Result<(), ApiError>;
     /// Ask the provider where the payment stands; `None` when the account has none by `id`.
     async fn check_funding(&self, id: &str) -> Result<Option<Funding>, ApiError>;
     /// The payment as Payments last recorded it, the provider not asked.
@@ -9890,8 +9904,8 @@ impl FundingCalls for Caller<'_> {
         Ok(self.write(req).await?.0)
     }
 
-    async fn quote_funding(&self, id: Option<&str>, amount: &str) -> Result<FundingQuote, ApiError> {
-        let mut body = serde_json::json!({ "requestedAmount": amount, "currencyCode": "usd", "paymentMethodCategory": "card" });
+    async fn quote_funding(&self, id: Option<&str>, amount: &str, method: &str) -> Result<FundingQuote, ApiError> {
+        let mut body = serde_json::json!({ "requestedAmount": amount, "currencyCode": "usd", "paymentMethodCategory": method });
         if let Some(id) = id {
             body["fundingId"] = serde_json::json!(id);
         }
@@ -9899,12 +9913,12 @@ impl FundingCalls for Caller<'_> {
         Ok(quote)
     }
 
-    async fn start_funding(&self, id: &str, amount: &str, fingerprint: &str) -> Result<(), ApiError> {
+    async fn start_funding(&self, id: &str, amount: &str, method: &str, fingerprint: &str) -> Result<(), ApiError> {
         let body = serde_json::json!({
             "fundingId": id,
             "requestedAmount": amount,
             "currencyCode": "usd",
-            "paymentMethodCategory": "card",
+            "paymentMethodCategory": method,
             "quoteFingerprint": fingerprint,
         });
         let req = self.request(Method::POST, WALLET_FUNDINGS, PAYMENTS).timeout(FUNDING_TIMEOUT).json(&body);

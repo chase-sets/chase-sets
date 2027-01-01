@@ -2,7 +2,7 @@
 //! and the natural keys of `domain/domain.ts`.
 use crate::mapping::{Diagnostic, Expression, listed, named, plain};
 use chase_sets_catalog_api::{dates, decisions::locale};
-use chase_sets_catalog_bulk_review_jobs_runner::promotion::text;
+use chase_sets_catalog_bulk_review_jobs_runner::promotion::{is_truthy, text};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -310,15 +310,6 @@ fn key_facts(facts: &mut Map<String, Value>) -> Result<(), Unkeyed> {
         }
     }
     Ok(())
-}
-
-pub(crate) fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null | Value::Bool(false) => false,
-        Value::Number(number) => number.as_f64() != Some(0.0),
-        Value::String(text) => !text.is_empty(),
-        _ => true,
-    }
 }
 
 /// `normalizeNaturalKeyJson`

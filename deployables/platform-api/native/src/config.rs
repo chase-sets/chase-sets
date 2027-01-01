@@ -104,10 +104,32 @@ const PAYMENTS_SECRETS_BEFORE: &str = "STRIPE_WEBHOOK_SECRET_PREVIOUS";
 /// The same of requests that are set apart by what they ask.
 const ASKED_OF_STRIPE: &[&Relayed] = &[&chase_sets_payments_api::ASKED_OF_STRIPE];
 
+/// Which deployment this is.
+pub const ENVIRONMENT: &str = "DEPLOYMENT_ENVIRONMENT";
+
 /// The TypeScript API reaches a preview's Postgres in plaintext. The connector here is always verified,
 /// against the certificate authority the chart mounts for that release.
 const PREVIEW_PLAINTEXT: &str = "?sslmode=disable";
 const PREVIEW_VERIFIED: &str = "?sslmode=verify-full&sslrootcert=/var/run/secrets/chase-sets/preview-postgres/ca.crt&uselibpqcompat=true";
+
+/// The address as the connector takes it. It still refuses every server but the preview's own.
+pub fn verified(url: String, environment: Option<&str>) -> String {
+    match url.strip_suffix(PREVIEW_PLAINTEXT) {
+        Some(target) if environment == Some("preview") => format!("{target}{PREVIEW_VERIFIED}"),
+        _ => url,
+    }
+}
+
+/// The address of a context's database, for a command that runs in place of the host. None where it is not set.
+pub fn database_address(
+    setting: &impl Fn(&str) -> Option<String>,
+    context: &str,
+) -> Option<String> {
+    let url = setting(&database_setting(context))?;
+    let url = url.trim();
+    let environment = setting(ENVIRONMENT);
+    (!url.is_empty()).then(|| verified(url.to_owned(), environment.as_deref().map(str::trim)))
+}
 
 /// What every native context needs beside its own database: who is calling, and the rate limits.
 pub const AUTH: &str = "auth";
@@ -407,7 +429,7 @@ impl Config {
             ownership.hand_back(&Method::GET, realtime::PUBLIC);
         }
 
-        let environment = set("DEPLOYMENT_ENVIRONMENT");
+        let environment = set(ENVIRONMENT);
         let stripe = set(STRIPE_KEY)
             .map(|key| {
                 let (base, publishable) = (set(STRIPE_BASE), set(PUBLISHABLE_KEY));
@@ -455,12 +477,7 @@ impl Config {
             ownership.hand_back(&Method::GET, chase_sets_payments_api::MODE);
         }
 
-        // The connector still refuses every server but the preview's own.
-        let is_preview = environment.as_deref() == Some("preview");
-        let verified = |url: String| match url.strip_suffix(PREVIEW_PLAINTEXT) {
-            Some(target) if is_preview => format!("{target}{PREVIEW_VERIFIED}"),
-            _ => url,
-        };
+        let verified = |url: String| verified(url, environment.as_deref());
         let whole = |name: &'static str, usual: u32| {
             let given = positive(name)?.map_or(usual, |number| number as u32);
             NonZeroU32::new(given).ok_or(ConfigRefused::NotPositive(name))
@@ -906,6 +923,24 @@ mod tests {
             ("DEPLOYMENT_ENVIRONMENT", "preview"),
         ];
         assert_eq!(url(&preview), managed);
+    }
+
+    #[test]
+    fn a_command_reaches_a_preview_as_the_host_does() {
+        let plain = " postgresql://api:secret@preview-postgres:5432/all?sslmode=disable ";
+        let address = |environment: &str, url: &str| {
+            let setting = |name: &str| match name {
+                "DATABASE_URL_AUTH" => Some(url.to_owned()),
+                ENVIRONMENT => Some(environment.to_owned()),
+                _ => None,
+            };
+            assert_eq!(database_address(&setting, "catalog"), None);
+            database_address(&setting, AUTH)
+        };
+        let preview = address("preview", plain).unwrap();
+        assert!(preview.starts_with("postgresql://") && preview.ends_with(PREVIEW_VERIFIED));
+        assert_eq!(address("staging", plain).as_deref(), Some(plain.trim()));
+        assert_eq!(address("preview", " "), None);
     }
 
     #[test]
