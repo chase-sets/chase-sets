@@ -1977,6 +1977,7 @@ export const englishTranslations = {
   "catalog.features.sourceObservations.api.route.profile.review.unavailable": "Provider profile review is not available.",
   "catalog.features.sourceObservations.api.route.profile.section.changed": "This section changed after the page read it. Read the profile again before saving.",
   "catalog.features.sourceObservations.api.route.profile.section.fingerprint.required": "Saving a profile section needs the section revision it was read at. Read the profile again and resend the change.",
+  "catalog.features.sourceObservations.api.route.promotion.set.import.running": "Nothing was promoted, because an import is still queued or running for: {sets}. Promote when it has ended. If it no longer moves, cancel it; one in a batch is cancelled with its batch.",
   "catalog.features.sourceObservations.api.route.reapply.requires.selection.or.scope": "Reapplying requires selected observations or a scope that names some.",
   "catalog.features.sourceObservations.api.route.rejection.requires.reason": "Rejection requires a reason.",
   "catalog.features.sourceObservations.api.route.source.observation.not.found": "Source observation not found.",
