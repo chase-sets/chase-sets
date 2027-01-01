@@ -195,6 +195,7 @@ fn an_interval_the_host_cannot_hold_is_refused() {
 fn pictures_need_the_program_that_makes_them() {
     let expected = [
         (jobs::PROMOTING, "catalog-pictures"),
+        (jobs::IMPORTING, "catalog-pictures"),
         (jobs::PHOTOGRAPHING, "listing-pictures"),
     ];
     let expected = expected.map(|(part, reason)| (part.to_owned(), reason.to_owned()));
@@ -222,7 +223,12 @@ fn only_a_development_stack_names_a_ca() {
 #[test]
 fn a_stop_nobody_can_read_is_refused_for_each_job_that_heeds_it() {
     let env = with(&[("CATALOG_INTEGRATION_CONTROL_PLANE_MODE", Some("a"))]);
-    let refused = [(jobs::PROMOTING.to_owned(), "catalog-promotions".to_owned())];
+    let refused = [jobs::PROMOTING, jobs::IMPORTING];
+    let refused = refused.map(|name| (name.to_owned(), "catalog-promotions".to_owned()));
+    assert_eq!(refusals(&env, true), refused.into());
+    // The lane that imports has some of its own.
+    let env = with(&[("CATALOG_INTEGRATION_WORKER_MODE", Some("a"))]);
+    let refused = [(jobs::IMPORTING.to_owned(), "catalog-imports".to_owned())];
     assert_eq!(refusals(&env, true), refused.into());
 }
 

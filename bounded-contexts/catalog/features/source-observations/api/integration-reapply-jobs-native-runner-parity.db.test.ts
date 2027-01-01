@@ -24,6 +24,7 @@ import {
   JOB_EVENTS,
   JOBS,
   lane,
+  PENDING,
   roles,
   schemas,
   scopes,
@@ -44,6 +45,7 @@ const LANE = {
   tables: { jobs: JOBS, events: JOB_EVENTS, units: UNITS, scopes: "catalog_scope_sync_state" },
   copies: [schemas[0], schemas[3]] as readonly [string, string],
   role: roles[0] as string,
+  pending: PENDING,
 };
 const NOW = "current-active-profile";
 const ORIGINAL = "original-source-profile";

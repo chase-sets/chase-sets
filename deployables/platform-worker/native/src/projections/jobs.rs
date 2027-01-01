@@ -422,10 +422,10 @@ pub fn catalog_providers() -> impl Iterator<Item = &'static str> {
 }
 
 /// The lane that promotes what an operator chose of the providers' records, and the one that imports
-/// them and brings those promoted earlier up to date. The worker gives both, before their first pass, each setting that may stop a promotion by its own name
-/// (`promotion_stops`), whether this is production, `on` or `off` (`PROMOTES_IN_PRODUCTION`),
-/// and where it makes and keeps the cards' pictures (`PICTURES` and, for another address than
-/// the region's own at AWS, `PICTURES_ENDPOINT`).
+/// them and brings those promoted earlier up to date. The worker gives both, before their first
+/// pass, each setting that may stop a promotion by its own name (`promotion_stops`), whether this is
+/// production, `on` or `off` (`PROMOTES_IN_PRODUCTION`), and where it makes and keeps the cards'
+/// pictures (`PICTURES` and, for another address than the region's own at AWS, `PICTURES_ENDPOINT`).
 pub const PROMOTING: &str = "job:catalog.source-observation-bulk-jobs.lane-1";
 pub const IMPORTING: &str = "job:catalog.source-observation-integration-jobs.lane-1";
 pub fn promotes(name: &str) -> bool {

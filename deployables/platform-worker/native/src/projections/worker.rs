@@ -137,7 +137,7 @@ struct Need {
 const UNTAXED: [&str; 2] = ["offer-accept", "offer-batch-end"];
 
 /// The first of them that a part lacks is why it is refused.
-const NEEDS: [Need; 13] = [
+const NEEDS: [Need; 14] = [
     Need {
         reason: "untaxed-orders",
         of: |name| UNTAXED.contains(&name),

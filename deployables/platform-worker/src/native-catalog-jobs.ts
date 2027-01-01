@@ -138,9 +138,7 @@ export function nativeHostImportsCatalog(environment: Readonly<Record<string, st
   // As `getPositiveNumberEnv` reads it: what is no number above zero is the default.
   const lanes = Number(environment.SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT ?? 1);
   const hasOneLane = lanes === 1 || !Number.isFinite(lanes) || lanes <= 0;
-  return (
-    hasOneLane && !environment.SCRYDEX_API_KEY?.trim() && !loadCatalogProviderSendWindowEnabled(environment)
-  );
+  return hasOneLane && !environment.SCRYDEX_API_KEY?.trim() && !loadCatalogProviderSendWindowEnabled(environment);
 }
 
 /**
@@ -153,8 +151,7 @@ export function nativeCatalogImportEnvironment(
   return {
     ...Object.fromEntries(IMPORT_STOPS.map((name) => [name, environment[name] ?? ""])),
     CATALOG_PROVIDER_SEND_WINDOW_ENABLED: String(loadCatalogProviderSendWindowEnabled(environment)),
-    NATIVE_CATALOG_ENVIRONMENT:
-      environment.DEPLOYMENT_ENVIRONMENT?.trim() || environment.NODE_ENV?.trim() || "runtime",
+    NATIVE_CATALOG_ENVIRONMENT: environment.DEPLOYMENT_ENVIRONMENT?.trim() || environment.NODE_ENV?.trim() || "runtime",
   };
 }
 
