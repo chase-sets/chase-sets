@@ -729,7 +729,7 @@ components:
       - name: "DATABASE_POOL_IDLE_TIMEOUT_MS"
         value: "5000"
       - name: "DATABASE_POOL_MAX"
-        value: "8"
+        value: "10"
       - name: "DATABASE_URL_AUTH"
         secret: true
         secretKey: "DATABASE_URL_AUTH"
@@ -1063,7 +1063,7 @@ components:
       - name: "WORKER_NATIVE_TURNS"
         value: "small"
     envOverrides:
-      DATABASE_POOL_MAX: "12"
+      DATABASE_POOL_MAX: "14"
       WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS: "4"
       WORKER_WAKE_MAX_CONCURRENT_RUNNERS: "3"
       WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT: "2"

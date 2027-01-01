@@ -19,6 +19,7 @@ use chase_sets_event_store::{
 use chase_sets_payments_payment_outcome_runner::{
     ATTACHED, Branch, CREATED, Event, Payment, RECORDED, Reason, Status,
 };
+use chase_sets_payments_refund_effect_runner::payment as paid;
 use chase_sets_projection_runner::Fact;
 use chase_sets_stripe::{
     events::Happened,
@@ -526,6 +527,17 @@ impl Work<'_> {
                 more = held
                     .asides
                     .dispute(&held.payment, source, named, dispute, told)?;
+                let is_inquiry = dispute.status.as_deref().is_some_and(paid::is_inquiry);
+                if let Some((_, fact)) = &mut more
+                    && dispute.withdrew == Some(false)
+                    && !is_inquiry
+                {
+                    let id = fact["providerDisputeId"].as_str().unwrap_or_default();
+                    // Its sellers paid for the refund, so nothing more is taken from them.
+                    if held.paid()?.was_refunded_before(id) {
+                        fact["fundsWithdrawn"] = false.into();
+                    }
+                }
             }
             Happened::Refunded => return self.refunded(held).await,
             Happened::FraudWarning => {

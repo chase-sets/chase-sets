@@ -1305,7 +1305,7 @@
         },
         {
           "name": "DATABASE_POOL_MAX",
-          "value": "8"
+          "value": "10"
         },
         {
           "name": "DATABASE_URL_AUTH",

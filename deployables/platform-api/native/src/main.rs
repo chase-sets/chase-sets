@@ -2,7 +2,7 @@
 
 #[cfg(unix)]
 use chase_sets_platform_api::caller::bound;
-use chase_sets_platform_api::{CONTEXTS, app, caller::caller, config::Config, schema_look};
+use chase_sets_platform_api::{CONTEXTS, config::Config, schema_look, serve};
 use std::{env, io, process::ExitCode};
 
 /// The TypeScript API's own default. `PORT` overrides it.
@@ -17,9 +17,7 @@ async fn run() -> Result<(), String> {
     for listener in &listeners {
         bound(listener).map_err(stopped)?;
     }
-    corten::serve_wrapped(listeners, caller, app(config))
-        .await
-        .map_err(stopped)
+    serve(listeners, config).await.map_err(stopped)
 }
 
 /// As many open files as the container allows. A process starts with the soft limit, often 1,024, and
