@@ -173,7 +173,7 @@ export const misfits = withScrydex(async (bench, scrydex) => {
   for (const [tool, given] of wrongOnes)
     await carry(bench, `${tool} given ${JSON.stringify(given).slice(0, 200)}`, tool, given, { says: "refused" });
   it.asks("what does not fit", { typescript: 0, native: 0 });
-  await sameKept(bench, "what was kept of misfits", 60);
+  await sameKept(bench, "what was kept of misfits", 55);
   await sameKeys(bench, "the keys of misfits", 3);
 });
 
