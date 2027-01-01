@@ -45,11 +45,12 @@ export function checkoutCommandAttemptFingerprint(binding: CheckoutCommandAttemp
 /**
  * Order-cart cleanup attempt ids are derived, never minted: base64url SHA-256
  * of session id, owner and line (or `checkout`), so a resumed cleanup addresses
- * the attempt its first run recorded and replays that result.
+ * the attempt its first run recorded and replays that result. `retry` counts the
+ * attempts before it that are recorded as having changed no cart.
  */
-export function checkoutOrderCartCleanupAttemptId(sessionId: string, ownerKey: string, target: string) {
+export function checkoutOrderCartCleanupAttemptId(sessionId: string, ownerKey: string, target: string, retry: number) {
   return createHash("sha256")
-    .update(`checkout-order-cart-cleanup/v1\n${sessionId}\n${ownerKey}\n${target}`)
+    .update(`checkout-order-cart-cleanup/v2\n${sessionId}\n${ownerKey}\n${target}\n${retry}`)
     .digest("base64url");
 }
 

@@ -16,6 +16,7 @@ use std::time::Duration;
 use corten::{i18n::Currency, prelude::*};
 
 use super::{
+    left_out::LeftOut,
     order_page::{display_reference, status_words},
     stripe_paper::StripePaper,
 };
@@ -207,6 +208,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
             </PhoneSummary>
             <div class={Flow}>
                 <div class={Main}>
+                    <LeftOut p={p} items={&screen.left_out} />
                     // Why Retry payment did not start one, even when the payment is no longer one to
                     // retry (a form drawn before it changed).
                     if let Some(error) = &screen.retry_error {

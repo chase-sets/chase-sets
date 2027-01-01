@@ -70,16 +70,23 @@ pub async fn read(db: &Pool, buyer: &str, session: &str) -> Result<Option<Row>, 
     };
     let presented = state.as_ref().and_then(State::presented);
     let presented = presented.map(str::to_owned);
-    let is_paid = says(row.get("payment_id")) || says(row.get("submitted_offer_id"));
-    if has_orders(&row) && !is_paid {
+    // `withCommittedOrderFacts`
+    let is_paid = says(row.get("payment_id"));
+    let is_offer = says(row.get("submitted_offer_id"));
+    if has_orders(&row) && !is_offer && (!is_paid || is_cart(&row)) {
         if state.is_none() {
             state = self::state(db, buyer, session).await?;
         }
         let state = state.as_ref();
-        let quote = state.map(State::quote).unwrap_or_default();
-        let acknowledged = state.map(State::acknowledged).unwrap_or_default();
-        row.insert("last_recorded_quote".into(), quote);
-        row.insert("order_acknowledged_material_changes".into(), acknowledged);
+        if let Some(state) = state {
+            state.tell_left_out(&mut row)?;
+        }
+        if !is_paid {
+            let quote = state.map(State::quote).unwrap_or_default();
+            let acknowledged = state.map(State::acknowledged).unwrap_or_default();
+            row.insert("last_recorded_quote".into(), quote);
+            row.insert("order_acknowledged_material_changes".into(), acknowledged);
+        }
     }
     judged_again(db, buyer, &row, presented).await?;
     Ok(Some(row))

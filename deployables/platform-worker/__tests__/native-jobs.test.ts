@@ -336,7 +336,8 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 async function scratch() {
-  const root = await mkdtemp(join(tmpdir(), "native-jobs-"));
+  // Short, as the path of a socket below it may have no more than 107 bytes.
+  const root = await mkdtemp(join(tmpdir(), "jobs-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const buildFile = join(root, "build");
   await writeFile(buildFile, build + "\n");
@@ -356,7 +357,7 @@ async function listen(path: string, answer: (line: string) => string | Promise<s
       else if (reply !== undefined) socket.end(reply);
     });
   });
-  await new Promise<void>((resolve) => server.listen(path, resolve));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(path, resolve));
   cleanups.push(() => {
     for (const socket of sockets) socket.destroy();
     return new Promise((resolve) => server.close(resolve));

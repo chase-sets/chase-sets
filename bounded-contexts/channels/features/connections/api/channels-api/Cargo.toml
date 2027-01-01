@@ -8,6 +8,8 @@ publish = false
 base64 = "0.22"
 bytes = "1"
 chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
+# What a client is given, how long it lasts, and who belongs to an account.
+chase-sets-auth-request-actor = { path = "../../../../../auth/support/auth-support/request-actor" }
 chase-sets-channels-connection-health-runner = { path = "../../../connection-health/api/connection-health-runner", features = ["native-postgres"] }
 chase-sets-channels-connection-runner = { path = "../../read-model/connection-runner" }
 chase-sets-channels-desired-state-runner = { path = "../../../listing-composition/integrations/desired-state-runner" }
@@ -25,11 +27,13 @@ chase-sets-marketplace-inbound-clamp-releaser = { path = "../../../../../marketp
 chase-sets-owner-writes = { path = "../../../../../../infrastructure/event-core-postgres/native-owner-writes" }
 chase-sets-policy-documents = { path = "../../../../../../infrastructure/platform-policy/native-policy-documents" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+getrandom = "0.4"
 http = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
 tokio = { version = "1", features = ["rt"] }
 tokio-postgres = "0.7"
+url = "2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }
