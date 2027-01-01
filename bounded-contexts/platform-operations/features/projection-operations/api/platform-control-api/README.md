@@ -68,7 +68,9 @@ do. The TypeScript is `insights-dashboards`, `offer-economics`, `support-referen
 10. **A body** of more than 1 MiB is 413, as on every native route.
 11. **A `limit` that is no whole number** is 400 `invalid_query` for `/insights/ops/summary`.
 12. **A source that can't be read** does not hide the others in `/operations-attention`. The answer says
-    `source unavailable` of it, and the log says why (`operations_attention.source_unavailable`).
+    `source unavailable` of it, or `source returned a non-conforming item` where one of its rows has no id, and the log
+    says why (`operations_attention.source_unavailable`). It never says `not-mounted` or `wake status unavailable`: this
+    host does not start without the databases those two are about.
 13. **What is stuck** in `/operations-attention` follows item 7: a group no worker spoke of lately counts with what this
     process read last.
 

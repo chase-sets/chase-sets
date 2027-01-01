@@ -39,7 +39,8 @@ impl Pair {
         })
     }
 
-    fn canonical(&self) -> Self {
+    /// As two of them are compared.
+    pub fn canonical(&self) -> Self {
         Self {
             provider: canonical(&self.provider),
             external: canonical(&self.external),

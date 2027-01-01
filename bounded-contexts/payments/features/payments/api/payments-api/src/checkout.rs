@@ -5,7 +5,7 @@
 //! of Service, and the ones that are published cannot be agreed to yet, which `incumbent_tests.rs`
 //! watches.
 
-use crate::{fees, orders, payments, text};
+use crate::{Row, fees, orders, payments, text};
 use chase_sets_api_mounts::{
     Answer, Failed, Query, money,
     rows::{Bind, all, unread},
@@ -54,7 +54,7 @@ const INVALID: &str = "validation_failed";
 
 /// Why a read ends without an answer.
 #[derive(Debug, PartialEq)]
-enum Stop {
+pub(crate) enum Stop {
     /// `PaymentsDomainError`: its code and what the caller is told.
     Refused(&'static str, String),
     Failed(Failed),
@@ -87,14 +87,14 @@ struct Means {
 }
 
 /// `normalizeMoneyAmount`
-fn asked_money(field: &str, text: &str) -> Result<i64, Stop> {
+pub(crate) fn asked_money(field: &str, text: &str) -> Result<i64, Stop> {
     let text = js::trim(text);
     let cents = money::cents(text).filter(|_| !text.starts_with('-'));
     cents.ok_or_else(|| refused(format!("{field} must be a valid decimal.")))
 }
 
 /// `normalizeMarketplaceCheckoutFeePaymentMethodCategory`
-fn method(asked: Option<&str>) -> &'static str {
+pub(crate) fn method(asked: Option<&str>) -> &'static str {
     match js::trim(asked.unwrap_or_default()) {
         "bank-account" | "bank_account" | "bank" => "bank-account",
         "platform-credit" | "platform_credit" | "credit" => fees::CREDIT,
@@ -169,7 +169,8 @@ impl Checkout<'_> {
         let means = means(query)?;
         let amount = self.total(&ids).await?;
         let status = self.cost(&ids, amount, &means).await?;
-        let (reference, is_begun) = self.next(reference(self.account, &ids, &means)).await?;
+        let first = reference(self.account, &ids, DOLLARS, means.credit, means.method);
+        let (reference, is_begun) = self.next(first).await?;
         let can_start = &status["can_start_payment"];
         let action = match can_start.as_bool() {
             _ if is_begun => "use-existing-payment",
@@ -209,39 +210,8 @@ impl Checkout<'_> {
     async fn total(&self, ids: &[&str]) -> Result<i64, Stop> {
         let binds = [Bind::Text(self.account), Bind::Texts(ids)];
         let rows = all(self.payments, ORDERS, &binds).await?;
-        let mut found = HashMap::new();
-        for row in &rows {
-            found.insert(text(row, "order_id")?, row);
-        }
-        let mut amounts = Vec::new();
-        for id in ids {
-            let order = found.get(id).ok_or_else(|| {
-                Stop::Refused(
-                    "order_input_not_ready",
-                    format!("Order {id} was not found."),
-                )
-            })?;
-            match text(order, "status")? {
-                "pending-payment" => amounts.push(text(order, "total_amount")?),
-                status => {
-                    let code = match status {
-                        "pending-reservation" => "order_not_payment_ready",
-                        _ => INVALID,
-                    };
-                    let message =
-                        format!("Order {id} is not eligible for payment in status {status}.");
-                    return Err(Stop::Refused(code, message));
-                }
-            }
-        }
-        let mut total = 0;
-        for amount in amounts {
-            total += match asked_money("Order total", amount)? {
-                0 => return Err(refused("Order total must be greater than zero.")),
-                cents => cents,
-            };
-        }
-        Ok(money::within(total).ok_or_else(unread)?)
+        eligible(&rows, ids)?;
+        sum(&rows)
     }
 
     /// `buildCheckoutStatusFromAmount`
@@ -278,12 +248,58 @@ impl Checkout<'_> {
     }
 }
 
+/// `loadAccountOrders`: each of the orders is there and may be paid for now.
+pub(crate) fn eligible(rows: &[Row], ids: &[&str]) -> Result<(), Stop> {
+    let mut found = HashMap::new();
+    for row in rows {
+        found.insert(text(row, "order_id")?, row);
+    }
+    for id in ids {
+        let order = found.get(id).ok_or_else(|| {
+            Stop::Refused(
+                "order_input_not_ready",
+                format!("Order {id} was not found."),
+            )
+        })?;
+        match text(order, "status")? {
+            "pending-payment" => {}
+            status => {
+                let code = match status {
+                    "pending-reservation" => "order_not_payment_ready",
+                    _ => INVALID,
+                };
+                let message = format!("Order {id} is not eligible for payment in status {status}.");
+                return Err(Stop::Refused(code, message));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `sumOrderAmounts`: what they cost together.
+pub(crate) fn sum(orders: &[Row]) -> Result<i64, Stop> {
+    let mut total = 0;
+    for order in orders {
+        total += match asked_money("Order total", text(order, "total_amount")?)? {
+            0 => return Err(refused("Order total must be greater than zero.")),
+            cents => cents,
+        };
+    }
+    Ok(money::within(total).ok_or_else(unread)?)
+}
+
 /// `checkoutRecoveryReference`
-fn reference(account: &str, ids: &[&str], means: &Means) -> String {
+pub(crate) fn reference(
+    account: &str,
+    ids: &[&str],
+    currency: &str,
+    credit: i64,
+    method: &str,
+) -> String {
     let mut ids = ids.to_vec();
     ids.sort_unstable();
-    let (ids, credit) = (ids.join(","), money::amount(means.credit));
-    [account, &ids, DOLLARS, &credit, means.method].join(":")
+    let (ids, credit) = (ids.join(","), money::amount(credit));
+    [account, &ids, currency, &credit, method].join(":")
 }
 
 fn priced(
@@ -377,12 +393,8 @@ mod tests {
 
     #[test]
     fn a_retry_is_named_after_the_orders_in_one_order() {
-        let means = Means {
-            credit: 150,
-            method: "card",
-        };
         assert_eq!(
-            reference("acc_1", &["ord_2", "ord_1"], &means),
+            reference("acc_1", &["ord_2", "ord_1"], DOLLARS, 150, "card"),
             "acc_1:ord_1,ord_2:usd:1.50:card"
         );
     }

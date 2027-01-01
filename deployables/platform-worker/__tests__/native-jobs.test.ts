@@ -2648,7 +2648,13 @@ describe("a job on the native host at boot", () => {
     expect(errors).toEqual([]);
     const incumbent = (name: string) => ({ name }) as WorkerRunner;
     const { groups, native } = placeNativeJobs(
-      { jobs: [], "inventory-jobs": [], scheduled: [incumbent(CLOSER)], dispatch: [incumbent(DISPATCHER)] },
+      {
+        jobs: [],
+        "inventory-jobs": [],
+        "outbound-jobs": [],
+        scheduled: [incumbent(CLOSER)],
+        dispatch: [incumbent(DISPATCHER)],
+      },
       Object.values(started.jobRunners),
     );
     // The worker's groups of one slot each, as main.ts makes them.
@@ -3064,8 +3070,10 @@ describe("platform-worker native job wiring", () => {
     expect(flat).toContain(
       "const{groups:jobRunners,native:nativeJobRunners}=placeNativeJobs(jobComposition,hostedJobRunners);",
     );
+    expect(flat).toContain('createRunnerGroup("jobs",jobRunners.jobs,');
+    // One slot no other job can hold, for the lanes that send listing changes.
     expect(flat).toContain(
-      'createRunnerGroup("jobs",jobRunners.jobs.map((runner)=>startsAheadWithWork(runner,pools.channels)),',
+      'createRunnerGroup("outbound-jobs",jobRunners["outbound-jobs"],1,undefined,undefined,createDueListingSendersRead(pools.channels,',
     );
     expect(flat).toContain('createRunnerGroup("inventory-jobs",jobRunners["inventory-jobs"],');
     expect(flat).toContain('createRunnerGroup("scheduled",jobRunners.scheduled,');
@@ -3089,7 +3097,7 @@ describe("platform-worker native job wiring", () => {
     );
     // A lane goes on with its next slice as soon as every other had a turn, as it does in TypeScript.
     expect(flat).toContain(
-      'skipIdleWaitAfterWork:["jobs","inventory-jobs",APART_NATIVE_JOBS_RUNNER_GROUP].includes(group.name),',
+      'skipIdleWaitAfterWork:["jobs","inventory-jobs","outbound-jobs",APART_NATIVE_JOBS_RUNNER_GROUP].includes(group.name,),',
     );
   });
 });

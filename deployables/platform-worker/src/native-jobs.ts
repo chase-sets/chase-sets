@@ -1138,6 +1138,7 @@ export function placeNativeJobs<Runner extends Named>(composed: JobGroups<Runner
     groups: {
       jobs: remaining(composed.jobs),
       "inventory-jobs": remaining(composed["inventory-jobs"]),
+      "outbound-jobs": remaining(composed["outbound-jobs"]),
       scheduled: remaining(composed.scheduled),
       dispatch,
     } satisfies JobGroups<Runner>,

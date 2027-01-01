@@ -44,6 +44,16 @@ fn is_grade(word: &str) -> bool {
     whole.parse::<u8>().is_ok_and(|n| (1..=10).contains(&n)) && half == "5" && !whole.starts_with('0')
 }
 
+/// Whether a word is a company's name joined to its grade, as CGC10, PSA-9, #PSA10 or CGC10/10.
+fn is_joined_grade(word: &str) -> bool {
+    let word = word.trim_start_matches('#');
+    let word = word.strip_suffix("/10").unwrap_or(word);
+    GRADERS.iter().any(|name| {
+        let (start, grade) = word.split_at_checked(name.len()).unwrap_or_default();
+        start.eq_ignore_ascii_case(name) && is_grade(grade.trim_start_matches('-'))
+    })
+}
+
 /// How surely a word is the card's number, surest first, and the number without its set's count.
 fn number(word: &str) -> Option<(u8, &str)> {
     let marked = word.starts_with('#');
@@ -125,6 +135,22 @@ fn has_all(words: &[String], name: &[String]) -> bool {
     !name.is_empty() && name.iter().all(|word| words.contains(word))
 }
 
+/// The two names of a card the catalog shows by its English name, with its own in brackets: Leafeon VSTAR
+/// (リーフィアVSTAR). None for other brackets, as an English card's may have.
+fn both_names(title: &str) -> Option<(&str, &str)> {
+    let (english, own) = title.trim().strip_suffix(')')?.rsplit_once(" (")?;
+    (own.chars().any(east_asian) && !english.chars().any(east_asian)).then_some((english, own))
+}
+
+/// Whether a letter is of Japanese, Korean or Chinese writing.
+fn east_asian(c: char) -> bool {
+    let kana = matches!(c, '\u{3041}'..='\u{3096}' | '\u{30A1}'..='\u{30FA}' | '\u{31F0}'..='\u{31FF}' | '\u{FF66}'..='\u{FF9D}');
+    let hangul = matches!(c, '\u{1100}'..='\u{11FF}' | '\u{3131}'..='\u{318E}' | '\u{AC00}'..='\u{D7A3}');
+    let han =
+        matches!(c, '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{323AF}');
+    kana || hangul || han
+}
+
 fn promo(words: &[String]) -> bool {
     words.iter().any(|word| word == "promo" || word == "promos")
 }
@@ -175,7 +201,10 @@ impl Card {
         let all = words(title);
         // A company's grade is no card's number, and no part of its name.
         let graded: Vec<bool> = (0..all.len())
-            .map(|i| grader(all[i]) || (is_grade(all[i]) && all[i.saturating_sub(3)..i].iter().any(|word| grader(word))))
+            .map(|i| {
+                let follows_company = || all[i.saturating_sub(3)..i].iter().any(|word| grader(word));
+                grader(all[i]) || is_joined_grade(all[i]) || (is_grade(all[i]) && follows_company())
+            })
             .collect();
         let (at, _, card) = (0..all.len())
             .filter(|i| !graded[*i])
@@ -237,11 +266,21 @@ impl Card {
         if set.is_some_and(|set| self.contradicts(found, set, sets)) {
             return Match::No;
         }
-        let sure = set.is_some_and(|set| self.says_set(found, set, sets) || (self.size.is_some() && self.size == set.set_size));
-        match (self.may_be(found) || set.is_some_and(|set| self.has_code_of(found, set)), sure) {
+        let says_set = set.is_some_and(|set| self.says_set(found, set, sets));
+        let sure = says_set || set.is_some_and(|set| self.size.is_some() && self.size == set.set_size);
+        // The names the title may give the card by, in whole or in part.
+        let names = match both_names(&found.title) {
+            Some(_) if set.is_some_and(|set| self.has_code_of_another(found, set)) => return Match::No,
+            // An English card may have the same name, number and even size, and its title seldom says it is English.
+            Some((english, own)) if says_set || set.is_some_and(|set| self.says_language_of(set)) => vec![own, english],
+            Some((_, own)) => vec![own],
+            None => vec![found.title.as_str()],
+        };
+        let named = names.iter().any(|name| self.has_name(found, name));
+        match (named || set.is_some_and(|set| self.has_code_of(found, set)), sure) {
             (true, true) => Match::Sure,
             (true, false) => Match::Whole,
-            (false, _) if self.nearly(found) => Match::Near,
+            (false, _) if names.iter().any(|name| self.nearly(found, name)) => Match::Near,
             (false, _) => Match::No,
         }
     }
@@ -263,9 +302,20 @@ impl Card {
         self.year.zip(released).is_some_and(|(said, known)| said.abs_diff(known) <= 1)
     }
 
-    /// Whether the title has all of a result's name, and its number when the result states one.
-    fn may_be(&self, found: &Suggestion) -> bool {
-        has_all(&self.said, &plain(&found.title)) && self.numbered(found)
+    /// Whether the title has all of one of a result's names, and its number when the result states one.
+    fn has_name(&self, found: &Suggestion, name: &str) -> bool {
+        has_all(&self.said, &plain(name)) && self.numbered(found)
+    }
+
+    /// Whether the title says that its card is in a set's language, which is known and not English.
+    fn says_language_of(&self, set: &CardSet) -> bool {
+        self.language.is_some_and(|said| said != "en" && set.language_code.starts_with(said))
+    }
+
+    /// Whether the title has a word that looks like a set's code, as SV4K, and none of a result's set. Whether a set
+    /// has that code is not known here, so this only keeps a card from being offered by one of its two names.
+    fn has_code_of_another(&self, found: &Suggestion, set: &CardSet) -> bool {
+        self.code.is_some() && !self.says_code(found, set)
     }
 
     /// Whether a result has the title's number, or states none. Any other is another card, whatever its set.
@@ -275,11 +325,11 @@ impl Card {
 
     /// Whether a result may be this card although the title leaves out part of its name: few cards share a number
     /// with letters, as GG67. Sets do repeat them, so this is only for a title that no whole name matches.
-    fn nearly(&self, found: &Suggestion) -> bool {
+    fn nearly(&self, found: &Suggestion, name: &str) -> bool {
         stated(found).is_some_and(|number| {
             number.starts_with(|c: char| c.is_ascii_alphabetic())
                 && self.numbers.iter().any(|own| own.eq_ignore_ascii_case(number))
-        }) && plain(&found.title).iter().any(|word| self.names.contains(word))
+        }) && plain(name).iter().any(|word| self.names.contains(word))
     }
 
     /// Whether a result is this card by its set's code and its number. An English name has to be in the title as
@@ -450,6 +500,24 @@ mod tests {
     }
 
     #[test]
+    fn a_companys_name_joined_to_its_grade_is_no_cards_number() {
+        let first = |title: &str| searches(title).first().cloned().unwrap_or_default();
+        let marked = ["#PSA10", "#CGC-10", "CGC10/10", "BGS9.5/10", "#CGC9/10"];
+        for grade in ["CGC10", "cgc10", "CGC-10", "PSA10", "PSA9", "BGS9.5", "TAG10"].into_iter().chain(marked) {
+            assert_eq!(first(&format!("Articuno 144 Japanese 151 {grade}")), "articuno 144", "{grade}");
+            assert_eq!(first(&format!("{grade} Articuno 144 Japanese 151")), "articuno 144", "{grade}");
+        }
+        for title in ["Charizard PSA10", "Charizard #PSA10", "Charizard CGC10/10"] {
+            assert_eq!(searches(title), Vec::<String>::new(), "{title}");
+        }
+        // A set's letters before a number are still the card's.
+        assert_eq!(first("Galarian Moltres SWSH284 CGC10"), "moltres SWSH284");
+        assert_eq!(first("Mewtwo TG30 PSA10"), "mewtwo TG30");
+        assert_eq!(first("Sentomaru ST03-007 CGC10"), "sentomaru ST03-007");
+        assert_eq!(first("Zoroark GG67 ACE10"), "zoroark GG67");
+    }
+
+    #[test]
     fn a_title_without_a_cards_number_is_only_searched_as_it_is() {
         for title in ["", "charizard", "Charizard PSA 10", "1999/2000 Topps Pokemon", "Fire Imp - CGC 9 MINT - Portal"] {
             assert_eq!(searches(title), Vec::<String>::new(), "{title}");
@@ -458,7 +526,8 @@ mod tests {
 
     #[test]
     fn a_result_is_the_titles_card_only_by_its_whole_name_and_number() {
-        let found = |title: &str, name: &str, subtitle: Option<&str>| Card::read(title).unwrap().may_be(&result(name, subtitle));
+        let found =
+            |title: &str, name: &str, subtitle: Option<&str>| Card::read(title).unwrap().has_name(&result(name, subtitle), name);
         assert!(found("1999 Pokemon Base Set Ponyta 60/102 PSA 9", "Ponyta", Some("Base Set #60")));
         assert!(found("Koga’s Beedrill Holo 9/132 Gym Challenge", "Koga's Beedrill", Some("Gym Challenge #9")));
         assert!(found("Okidogi ex #090/064", "Okidogi ex", Some("Shrouded Fable #90")));
@@ -472,8 +541,8 @@ mod tests {
     fn part_of_a_name_is_nearly_the_titles_card_only_with_the_same_lettered_number() {
         let nearly = |title: &str, name: &str, subtitle: &str| {
             let (card, result) = (Card::read(title).unwrap(), result(name, Some(subtitle)));
-            assert!(!card.may_be(&result), "{name}: not the whole name and number");
-            card.nearly(&result)
+            assert!(!card.has_name(&result, name), "{name}: not the whole name and number");
+            card.nearly(&result, name)
         };
         let palkia = "2023 Pokemon Crown Zenith Palkia VSTAR GG67/GG70 Secret PSA 9";
         assert_eq!(searches(palkia).first().map(String::as_str), Some("palkia GG67"));
@@ -655,6 +724,124 @@ mod tests {
         // A grade is no set's code, and nor is the card's own number.
         assert_eq!(searches("Pikachu 58/102 PSA10"), ["pikachu 58"]);
         assert!(!searches("Galarian Moltres SWSH284 CGC 10").contains(&"swsh284 SWSH284".to_owned()));
+    }
+
+    /// Japanese sets, the first with the size of an English one.
+    const JA_151: Known = ("ja", "ポケモンカード151", &["sv2a"], Some(165), Some(2023));
+    const JA_ARCANA: Known = ("ja", "白熱のアルカナ", &["s11a"], Some(68), Some(2022));
+    const JA_ROAR: Known = ("ja", "古代の咆哮", &["sv4k"], Some(66), Some(2023));
+    const JA_E_CARD: Known = ("ja", "基本拡張パック", &["e1"], Some(128), Some(2001));
+    const JA_UNIVERSE: Known = ("ja", "VSTARユニバース", &["s12a"], Some(172), Some(2022));
+
+    #[test]
+    fn a_card_in_another_language_is_found_by_its_english_name_without_its_sets_code() {
+        for (title, name, number, set) in [
+            ("Articuno Master Ball Reverse Holo 144/165 Japanese 151 CGC 10", "Articuno (フリーザー)", "144", JA_151),
+            ("2023 Pokemon Card 151 Japanese Squirtle 170/165 Art Rare PSA 9", "Squirtle (ゼニガメ)", "170", JA_151),
+            ("2022 Pokémon JPN Incandescent Arcana Altaria 075/068 CHR CGC 9", "Altaria (チルタリス)", "075", JA_ARCANA),
+            ("Sandy Shocks AR 073/066 CGC 9 Japanese Ancient Roar Pokémon Card", "Sandy Shocks (スナノケガワ)", "073", JA_ROAR),
+            ("2001 Pokémon JPN Psyduck e-Card 1st Ed #020/128 PSA 8 Base Expansion Pack", "Psyduck (コダック)", "020", JA_E_CARD),
+            (
+                "2022 Japanese Pokemon VSTAR Universe Glaceon VSTAR 211/172 CGC 9",
+                "Glaceon VSTAR (グレイシアVSTAR)",
+                "211",
+                JA_UNIVERSE,
+            ),
+        ] {
+            assert_eq!(means(title, name, number, set, &[]), Match::Sure, "{title}");
+        }
+        // Its own name is enough, and a card without an English name still needs its set's code.
+        assert_eq!(means("フリーザー 144/165 PSA 9", "Articuno (フリーザー)", "144", JA_151, &[]), Match::Sure);
+        assert_eq!(means("Irida 236/172 Japanese", "カイ", "236", JA_UNIVERSE, &[]), Match::No);
+    }
+
+    #[test]
+    fn an_english_name_does_not_count_for_a_card_whose_own_language_is_not_known() {
+        let glaceon = result("Glaceon VSTAR (グレイシアVSTAR)", Some("VSTARユニバース #211"));
+        let bare = CardSet { catalog_item_id: "cat".into(), ..CardSet::default() };
+        // The sets could not be read, they leave this card out, and they do not say its language.
+        for items in [vec![], vec![CardSet { catalog_item_id: "other".into(), ..bare.clone() }], vec![bare]] {
+            let sets = CardSets { items, title_sets: Vec::new() };
+            for title in ["Glaceon VSTAR 211/172 Korean", "Glaceon VSTAR 211/172 Japanese"] {
+                assert_eq!(Card::read(title).unwrap().is(&glaceon, &sets), Match::No, "{title}");
+            }
+            let own = Card::read("グレイシアVSTAR 211/172").unwrap();
+            assert_eq!(own.is(&glaceon, &sets), Match::Whole, "its own name needs no language");
+        }
+    }
+
+    #[test]
+    fn part_of_a_name_counts_by_the_same_rules_as_the_whole() {
+        const GALLERY: Known = ("ja", "ギャラリー", &["s12a"], None, Some(2022));
+        let is = |title: &str| means(title, "Origin Articuno (オリジン フリーザー)", "GG67", GALLERY, &[]);
+        assert_eq!(is("Articuno GG67 Japanese"), Match::Near);
+        assert_eq!(is("フリーザー GG67"), Match::Near, "its own name");
+        assert_eq!(is("Articuno GG67 Japanese SV4K"), Match::No, "another set's code");
+        assert_eq!(is("フリーザー GG67 SV4K"), Match::No);
+        assert_eq!(is("Articuno GG67"), Match::No, "nothing says it is not an English card");
+        // The card's language is not known.
+        let card = result("Origin Articuno (オリジン フリーザー)", Some("ギャラリー #GG67"));
+        let unknown = |title: &str| Card::read(title).unwrap().is(&card, &CardSets::default());
+        assert_eq!(unknown("Articuno GG67 Japanese"), Match::No);
+        assert_eq!(unknown("フリーザー GG67"), Match::Near);
+    }
+
+    #[test]
+    fn a_cards_own_name_is_in_the_last_brackets_and_in_its_languages_writing() {
+        assert_eq!(both_names("Pikachu (Full Art) (ピカチュウ)"), Some(("Pikachu (Full Art)", "ピカチュウ")));
+        assert_eq!(both_names("Leafeon VSTAR (リーフィアVSTAR)"), Some(("Leafeon VSTAR", "リーフィアVSTAR")));
+        assert_eq!(both_names("Pikachu (피카츄)"), Some(("Pikachu", "피카츄")));
+        assert_eq!(both_names("Pikachu (皮卡丘)"), Some(("Pikachu", "皮卡丘")));
+        for title in [
+            "Forest (Full Art)",
+            "Pikachu (ピカチュウ) (Full Art)",
+            "Pikachu (δ)",
+            "Pikachu (Ḁḁ)",
+            "Pikachu (ⴰⴱ)",
+            "Pikachu (Ａ)",
+            "ピカチュウ",
+        ] {
+            assert_eq!(both_names(title), None, "{title}");
+        }
+    }
+
+    #[test]
+    fn a_title_with_the_code_of_another_set_is_not_of_a_card_with_two_names() {
+        let is = |title: &str| means(title, "Articuno (フリーザー)", "144", JA_151, &[]);
+        assert_eq!(is("Articuno 144 Japanese"), Match::Whole);
+        assert_eq!(is("Articuno 144 Japanese SV4K"), Match::No);
+        assert_eq!(is("フリーザー 144 Japanese SV4K"), Match::No);
+        assert_eq!(is("Articuno 144/SV-P Japanese"), Match::No);
+        assert_eq!(is("Articuno 144 Japanese SV2a"), Match::Sure);
+        assert_eq!(is("Articuno 144/165 Japanese CGC10"), Match::Sure, "a grade is no code");
+    }
+
+    #[test]
+    fn an_english_name_alone_does_not_make_a_card_in_another_language_the_titles() {
+        let articuno = |title: &str| means(title, "Articuno (フリーザー)", "144", JA_151, &[]);
+        assert_eq!(articuno("Articuno 144/165 PSA 9"), Match::No, "nothing says it is not the English card of that size");
+        assert_eq!(articuno("Articuno 144/165 English PSA 9"), Match::No);
+        assert_eq!(articuno("Articuno 144/165 Korean PSA 9"), Match::No);
+        assert_eq!(articuno("Articuno 145/165 Japanese PSA 9"), Match::No, "another number");
+        assert_eq!(articuno("Articuno 144/172 Japanese PSA 9"), Match::No, "a set of another size");
+        assert_eq!(articuno("Articuno 144/165 SV4a English PSA 9"), Match::No);
+        assert_eq!(articuno("Zapdos 144/165 Japanese PSA 9"), Match::No, "another name");
+        let vstar = |title: &str| means(title, "Glaceon VSTAR (グレイシアVSTAR)", "211", JA_UNIVERSE, &[]);
+        assert_eq!(vstar("Glaceon V 211/172 Japanese"), Match::No, "only part of the name");
+        // Another set the title names whole.
+        let title = "Articuno 144 Japanese Paradox Rift PSA 9";
+        assert_eq!(means(title, "Articuno (フリーザー)", "144", JA_151, &["Paradox Rift"]), Match::No);
+        // Brackets of an English name are part of it.
+        assert_eq!(means("Forest 144 Japanese", "Forest (Full Art)", "144", JA_151, &[]), Match::No);
+        assert_eq!(means("Pikachu 144 Japanese", "Pikachu (δ Delta Species)", "144", JA_151, &[]), Match::No);
+    }
+
+    #[test]
+    fn one_english_name_and_number_in_two_japanese_sets_stays_for_the_seller_to_choose() {
+        let title = "Articuno 144 Japanese PSA 9";
+        for set in [JA_151, JA_UNIVERSE] {
+            assert_eq!(means(title, "Articuno (フリーザー)", "144", set, &[]), Match::Whole, "{}", set.1);
+        }
     }
 
     #[test]

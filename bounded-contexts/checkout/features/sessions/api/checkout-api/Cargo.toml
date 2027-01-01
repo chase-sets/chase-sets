@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+chase-sets-agent-documents-api = { path = "../../../../../../infrastructure/platform-runtime/native-agent-documents" }
 chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-easypost = { path = "../../../../../../infrastructure/easypost-postage/native" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
@@ -25,6 +26,7 @@ serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
 tokio = { version = "1", features = ["macros", "time"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
+url = "2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt", "test-util"] }

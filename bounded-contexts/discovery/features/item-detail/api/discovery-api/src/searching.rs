@@ -3,6 +3,7 @@
 use crate::{
     NAME, maker,
     meaning::{Asked, Outcome, Told, told},
+    routes::collation,
     search::{Reads, Shared, Unserved, failed, vocabulary},
     signals::{self, Signals, Took},
 };
@@ -42,7 +43,13 @@ pub struct Searching {
 }
 
 impl Searching {
-    pub fn new(hosted: &Hosted, collation: Arc<EnglishOfferCollation>) -> Self {
+    /// The one of this host. What it asks Voyage and what it counts is bounded for all that search.
+    pub fn shared(hosted: &Hosted) -> Arc<Self> {
+        let collation = collation(hosted);
+        hosted.shared(|| Self::new(hosted, collation))
+    }
+
+    fn new(hosted: &Hosted, collation: Arc<EnglishOfferCollation>) -> Self {
         Self {
             shared: Arc::new(Shared::new(collation.clone())),
             collation,
@@ -60,7 +67,8 @@ impl Searching {
         (caller, acting): (Option<&Caller>, Option<&Acting>),
         trace: Option<Trace>,
     ) -> Result<Answer, Failed> {
-        let found = self.find(db, query.raw(), trace.as_ref()).await;
+        let search = || ItemSearch::from_query(query.raw());
+        let found = self.find(db, search, trace.as_ref()).await;
         let context = caller.map(|caller| maker::context(caller, trace));
         let sessions = &Sessions(db.clone());
         let actor = actor(caller, acting);
@@ -68,14 +76,15 @@ impl Searching {
         answer(found)
     }
 
-    async fn find(
+    /// What a search finds, counted and timed.
+    pub async fn find(
         &self,
         db: &Pool,
-        query: &str,
+        search: impl FnOnce() -> ItemSearch,
         trace: Option<&Trace>,
     ) -> Result<SearchResponse, Failed> {
         let begun = Instant::now();
-        let search = ItemSearch::from_query(query);
+        let search = search();
         let normalization = begun.elapsed();
         let (found, seen, waited) = self.retrieve(db, &search).await;
         if let Err(failed) = &found {
@@ -144,7 +153,12 @@ fn actor<'a>(caller: Option<&'a Caller>, acting: Option<&'a Acting>) -> SearchAc
     })
 }
 
-fn answer(mut found: SearchResponse) -> Result<Answer, Failed> {
+fn answer(found: SearchResponse) -> Result<Answer, Failed> {
+    body(found).map(Answer::ok)
+}
+
+/// What the page of a search says.
+pub fn body(mut found: SearchResponse) -> Result<Value, Failed> {
     // They are most of the page, so they are not copied.
     let items = found.take_items();
     let mut body = serde_json::to_value(found).map_err(|_| unread())?;
@@ -155,7 +169,7 @@ fn answer(mut found: SearchResponse) -> Result<Answer, Failed> {
             body[name] = number.into();
         }
     }
-    Ok(Answer::ok(body))
+    Ok(body)
 }
 
 struct Sessions(Pool);

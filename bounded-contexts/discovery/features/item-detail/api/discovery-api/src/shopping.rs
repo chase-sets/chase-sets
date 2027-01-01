@@ -191,7 +191,7 @@ pub async fn diagnostics(db: &Pool, query: &Query) -> Result<Answer, Failed> {
     }
 }
 
-async fn status(db: &Pool, id: &str) -> Result<Option<Value>, Failed> {
+pub async fn status(db: &Pool, id: &str) -> Result<Option<Value>, Failed> {
     read_status(&Reads(db), id).await.map_err(|why| match why {
         StatusReadError::Read(failed) => failed,
         StatusReadError::UnexpectedJob | StatusReadError::UnknownStatus => rows::unread(),

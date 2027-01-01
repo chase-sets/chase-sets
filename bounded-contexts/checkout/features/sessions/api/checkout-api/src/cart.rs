@@ -509,6 +509,11 @@ pub async fn quoted(
     }))))
 }
 
+/// The lines an account's agent sees, which presents no cart of before.
+pub(crate) async fn items(db: &Pool, account: &str) -> Result<Vec<Row>, Failed> {
+    Ok(Cart::read(db, account, None).await?.lines)
+}
+
 /// The cart of nobody's account. One that is not named has nothing in it, and so has one that an
 /// account has claimed.
 pub async fn guest(db: &Pool, owner: Option<String>) -> Result<Answer, Failed> {

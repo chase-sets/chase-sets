@@ -130,6 +130,16 @@ pub async fn reach(commands: &Commands<'_>, id: &str, body: &Value) -> Result<An
     Ok(Answer::ok(done.await?.told(id)))
 }
 
+/// `parseContactMethodId`: the e-mail address a person was made with is named after the person, and every other
+/// contact has an id of its own.
+pub fn contact<'a>(given: &'a str, person: &str) -> Result<&'a str, Answer> {
+    let is_first = js::trim(given).strip_prefix(person) == Some("-primary-email");
+    if is_first {
+        return Ok(js::trim(given));
+    }
+    crate::id(given, "ctm", "contactMethodId")
+}
+
 /// `POST /users/:id/contact-methods/:contactMethodId/verify`
 pub async fn verify(
     commands: &Commands<'_>,
