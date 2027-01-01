@@ -288,7 +288,7 @@ export async function askers(bench: Bench) {
     await stored(bench, "the grants of those who asked");
 
     // A setting that only the other API can read leaves the question to it.
-    await bench.restart({ [forwarding]: "true", CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true" });
+    await bench.restart({ [forwarding]: "true", CATALOG_INTEGRATION_WORKER_MODE: "sometimes" });
     await compare.same("a host that cannot tell what may be imported", 200, (side) => current(grants[side]), {
       relayed: true,
     });

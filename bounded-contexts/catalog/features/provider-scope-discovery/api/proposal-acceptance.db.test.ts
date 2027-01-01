@@ -1096,12 +1096,12 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
         neo1: { seriesId: "neo", officialSetCode: "N1", releaseDate: "2000-12-16" },
         A1: { seriesId: "tcgp", officialSetCode: "A1", releaseDate: "2024-10-30" },
         gym1: new CatalogIntegrationRolloutControlError({
-            allowed: false,
-            capability: "provider-option-query",
-            controls: [],
-            diagnosticCode: "catalog-integration-rollout-control-denied",
-            message: null,
-          }),
+          allowed: false,
+          capability: "provider-option-query",
+          controls: [],
+          diagnosticCode: "catalog-integration-rollout-control-denied",
+          message: null,
+        }),
         ecard1: new Error("TCGdex request failed with 503."),
       };
       const ids = new Map<string, string>();

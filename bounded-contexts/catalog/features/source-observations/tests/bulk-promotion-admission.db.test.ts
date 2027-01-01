@@ -349,10 +349,10 @@ describeDb("bulk promotion admission through real Catalog services", () => {
     });
     const post = (body: unknown) =>
       app.request("/source-observations/bulk-defer/jobs", {
-          method: "POST",
-          body: JSON.stringify(body),
-          headers: { "content-type": "application/json" },
-        });
+        method: "POST",
+        body: JSON.stringify(body),
+        headers: { "content-type": "application/json" },
+      });
     const before = await writes(pool);
     const ids = ["deferral_fixture_unaffected_unit", "deferral_fixture_blocked_unit"];
     await pool.query(
@@ -392,9 +392,9 @@ describeDb("bulk promotion admission through real Catalog services", () => {
 
     const processNext = () =>
       mountedServices.sourceObservations.processNextBulkReviewJob({
-          claimOwnerId: "deferral-fixture",
-          claimTtlMs: 10_000,
-        });
+        claimOwnerId: "deferral-fixture",
+        claimTtlMs: 10_000,
+      });
     const read = (jobId: string) => mountedServices.sourceObservations.getBulkReviewJob(jobId, routeContext);
 
     // The units of a young job may still be on their way. An empty selection has none to wait for.

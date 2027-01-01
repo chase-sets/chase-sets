@@ -149,12 +149,6 @@ export const asked = withScrydex(async (bench, scrydex) => {
   const { start, asks, ask } = overview(bench, scrydex);
   scrydex.answer(well);
   await start();
-  const window = await ask("the window alone", "?provider-send-window=true");
-  bench.compare.note(
-    "the window alone",
-    /^\{"providerSendWindow":\{[^{}]*\}\}$/u.test(window.native.text) ? null : "tells more",
-  );
-  asks("the window alone", never);
   await everyCaller(bench, "catalog.view", [["GET", path, 200]], sameHost);
   asks("every caller", once);
   await bench.compare.same("the other page", 200, bench.at(path.replace("overview", "readiness"), admin), {
@@ -168,9 +162,6 @@ export const asked = withScrydex(async (bench, scrydex) => {
     "?audience=",
     "?audience=full&audience=daily",
     "?%61udience=daily",
-    "?provider-send-window=false",
-    "?provider-send-window=1&provider-send-window=true",
-    "?provider-send-window=true&audience=daily",
   ])
     await ask(query, query);
 });

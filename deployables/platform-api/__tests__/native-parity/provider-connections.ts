@@ -137,7 +137,6 @@ export const leftAlone = withScrydex(async (bench, scrydex) => {
     "a key that is said to be missing": { NATIVE_SCRYDEX_CREDENTIALS: "missing" },
     "a key, and a word that means nothing": { NATIVE_SCRYDEX_CREDENTIALS: "yes" },
     "a key in production": { DEPLOYMENT_ENVIRONMENT: "production" },
-    "a window for requests": { CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true" },
   } as Readonly<Record<string, Readonly<Record<string, string>>>>)) {
     await bench.restart({ ...staging, ...its, ...settings });
     await same(name, { relayed: true });

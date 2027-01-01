@@ -107,8 +107,7 @@ pub trait CountAttemptPorts: CountSelectionReads {
         mode: CountDebitMode<'_, Self::Period>,
     ) -> impl Future<Output = CountDebitClaim>;
 
-    /// One invocation through the host's existing provider-send admission;
-    /// this port must not retry. No implementation is included.
+    /// One invocation; this port must not retry. No implementation is included.
     fn send_once(
         &mut self,
         binding: &CountDebitBinding<'_>,

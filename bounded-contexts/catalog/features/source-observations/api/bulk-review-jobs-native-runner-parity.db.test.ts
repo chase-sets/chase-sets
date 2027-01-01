@@ -344,11 +344,7 @@ it.skipIf(!config)(
         return ids;
       };
 
-      const review = async (
-        action: "reject" | "defer",
-        ids: readonly string[],
-        reason?: string,
-      ) =>
+      const review = async (action: "reject" | "defer", ids: readonly string[], reason?: string) =>
         (
           await services.get(inc)!.sourceObservations.enqueueBulkReviewJob({
             action,
