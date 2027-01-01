@@ -361,7 +361,7 @@ kubectl --namespace chase-sets-platform scale deployments,rollouts \
 
 A release takes a restore-point fork only when it can damage stored data. That is a change to the event store, an upcaster, the database's own Terraform or the restore-point helper; an added statement that drops a table, column, schema, type or sequence, truncates or renames, or changes a column's type or a table's logging; an added `dataStep`; or an `UPDATE` or `DELETE` added to a schema or migration file. It also takes one when its changes cannot be read. Every other release, money code included, relies on PITR. `production-recovery-mode.json` records the decision and the files behind it.
 
-The rules cannot see a backfill in ordinary code or an `INSERT` that overwrites rows. For such a change, dispatch **Platform Deploy** yourself with `force_restore_point=true` and a `recovery_reason`. Automatic releases have no such input, and one may ship the change first, so put the rewrite in a migration's `dataStep` instead whenever you can.
+The rules cannot see a backfill in ordinary code or an `INSERT` that overwrites rows. For such a change, dispatch **Platform Deploy** yourself with `force_restore_point=true` and a `recovery_reason`. Automatic releases have no such input, and one may ship the change first, so write the rewrite as an `UPDATE` in a migration instead whenever you can. A new migration has no `dataStep`: the native bootstrap cannot run one.
 
 Use exactly one source:
 

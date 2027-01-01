@@ -551,8 +551,8 @@ is there, and ends, with 1 when a step fails. Nothing runs it yet.
 `PLATFORM_WORK_SIGNAL_DATABASE_URL` it makes the login and the database named there, in the PostgreSQL at
 `PLATFORM_PREVIEW_POSTGRES_ADMIN_URL`, and gives Discovery's the extensions that its login may not install. Where they are
 there already, the login gets the password of the setting and its database. It waits two minutes for that PostgreSQL to
-start. Without that address it does nothing, and with it it refuses every `DEPLOYMENT_ENVIRONMENT` but `preview`. Nothing
-runs it yet. Unlike the TypeScript it connects with a verified certificate alone, as everything here does.
+start. Without that address it does nothing. With it, it refuses every `DEPLOYMENT_ENVIRONMENT` but `preview`, and `test` for its
+spec. Nothing runs it yet. Unlike the TypeScript it connects with a verified certificate alone, as everything here does.
 
 `native-preview-databases-parity.test.ts` compares it with TypeScript.
 
