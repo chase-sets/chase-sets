@@ -207,9 +207,9 @@ export async function ofCarts(bench: Bench) {
   await level(bench);
 }
 
-/** So many lines, half of them of each of two sellers. */
+/** So many lines, half of them of each of two sellers, and of the first more than one. Lines count, not pieces. */
 const many = (owner: string, count: number) =>
-  Array.from({ length: count }, (_, n) => cartLine(owner, 2_000 + n, n % 2 ? "plain" : "other"));
+  Array.from({ length: count }, (_, n) => cartLine(owner, 2_000 + n, n % 2 ? "plain" : "other", n ? 1 : 3));
 const tooMany = (most: number, count: number) =>
   `One checkout takes up to ${most} different items, and this cart has ${count}. Remove ${count - most} of them, check out, and then buy the rest.`;
 
