@@ -717,7 +717,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "delivered" | "quote_down" | "mismatched" | "wrong_revision" | "missing_switch" => actor(&[]),
             "guest" => actor(&["guest-checkout.manage"]),
             // An account that sees items as a seller and may take offers.
-            "trader" => actor(&["offers.view", "listings.view", "offers.manage"]),
+            "trader" | "trader_agree" => actor(&["offers.view", "listings.view", "offers.manage"]),
             "trader_full" => actor(&["offers.view", "listings.view", "offers.manage", "orders.view"]),
             // A trader of another account, whose listings could fill the item's offers (the
             // seller overlay's matches).
@@ -2729,6 +2729,7 @@ fn sell_payout(session: &str) -> Value {
     let (status, missing) = match session {
         "trader" | "trader_full" | "lister" | "lookout_moved" | "lookout_changed" => ("ready", json!([])),
         "lookout_pending" => ("pending", json!([])),
+        "trader_agree" => ("not-started", json!(["seller-agreement"])),
         "lookout_restricted" => ("restricted", json!(["individual.verification.document"])),
         _ => ("not-started", json!(["external_account", "provider-onboarding", "bank account", "tax.id"])),
     };
@@ -29361,11 +29362,11 @@ async fn agreement_review_posts_only_the_document_shown_and_returns_to_a_known_p
     let (status, headers, _) = pilot.send(post(CONSENTS, "payer", &data, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/account/payments/new?orderIds=ord_pay&afterWrite="));
-    for (key, back) in [
-        ("payments-terms", "funds"),
-        ("terms-of-service", "checkout%3Achk_pay"),
-        ("seller-agreement", "sell-list"),
-        ("seller-agreement", "desk"),
+    for (key, back, session, read) in [
+        ("payments-terms", "funds", "funder_terms", "/api/marketplace/account/wallet-fundings/availability"),
+        ("terms-of-service", "checkout%3Achk_1", "payer", "/api/marketplace/account/checkout/preview-status"),
+        ("seller-agreement", "sell-list", "trader_agree", "/api/identity/consents/agreements"),
+        ("seller-agreement", "desk", "trader_agree", "/api/identity/consents/agreements"),
     ] {
         let form = data.replace("terms-of-service", key).replace("payment%3Aord_pay", back);
         let (status, headers, _) = pilot.send(post(CONSENTS, "payer", &form, false)).await;
@@ -29374,6 +29375,14 @@ async fn agreement_review_posts_only_the_document_shown_and_returns_to_a_known_p
         let params = query(to);
         let receipt = params.get("afterWrite").or_else(|| params.get("after_write")).unwrap();
         assert!(!to.starts_with(CONSENTS) && receipt.contains("identity"), "{to}");
+        let before = pilot.stand.calls.lock().unwrap().len();
+        let (status, _, _) = pilot.send(get(to, Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{to}");
+        let calls = pilot.stand.calls.lock().unwrap();
+        assert!(
+            calls[before..].iter().any(|c| c.path.starts_with(read) && waits_for_source(&c.headers, "identity")),
+            "{to} did not carry the agreement to {read}"
+        );
     }
     let (_, headers, _) = pilot.send(post(CONSENTS, "payer", &data.replace("&back=payment%3Aord_pay", ""), false)).await;
     let (_, _, saved) = pilot.send(get(headers[header::LOCATION].to_str().unwrap(), Some("payer"))).await;

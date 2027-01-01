@@ -1329,11 +1329,11 @@ async fn render(
                 _ => ("usd", "0.00"),
             };
             let method = asked_method(&place, &instruments);
-            let mut read = caller.payment_preview(total, currency, credit, &method).await;
+            let mut read = waiting.payment_preview(total, currency, credit, &method).await;
             // A balance that does not cover the order is not offered alone, so the page shows a card's
             // fee, not the balance's.
             if method == "platform-credit" && read.as_ref().is_ok_and(|quote| !balance_covers(quote)) {
-                read = caller.payment_preview(total, currency, credit, "card").await;
+                read = waiting.payment_preview(total, currency, credit, "card").await;
             }
             read.map_err(|error| tracing::warn!("the payment quote could not be read: {error}")).ok()
         }
@@ -1366,7 +1366,7 @@ async fn render(
     let shown = Place { after_write: None, ..place.clone() };
     let mut screen = Screen::new(reads, place, error);
     if !guest && screen.balance_withheld() {
-        screen.review_terms = crate::consents::needs_review(&caller, "terms-of-service").await;
+        screen.review_terms = crate::consents::needs_review(&waiting, "terms-of-service").await;
     }
     screen.ambiguous = matches!(answer, Answer::Ambiguous) || start_ambiguous || held.is_some();
     screen.held = held;
