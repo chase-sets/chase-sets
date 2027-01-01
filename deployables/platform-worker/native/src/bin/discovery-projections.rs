@@ -295,7 +295,8 @@ impl Line for Done {
                 Some(_) => "unnamed-failure",
             };
             let item = item_name(&failed.item);
-            renamed += usize::from(item != failed.item || failed.code.as_deref().unwrap_or("-") != code);
+            renamed +=
+                usize::from(item != failed.item || failed.code.as_deref().unwrap_or("-") != code);
             line.push_str(&format!(" {item}={code}"));
         }
         let mut measured = 0;
