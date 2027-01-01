@@ -409,8 +409,10 @@ question. An API process remembers a key that eBay doesn't have for ten minutes
 and asks again after that. At `limited`, five attempts had already started in
 that minute, either for keys the process had not seen before or for this one
 known key. An attempt counts even if its token request failed. Keys the process
-has seen before don't count toward the limit for new ones. A process knows no
-key right after a restart.
+has seen before don't count toward the limit for new ones. The names of the last
+eight keys that signed a stored notice are in
+`channels_ebay_notification_key_names`, so a new process knows them too and asks
+eBay for the key itself.
 
 Inspect `channels.ebay-deletion.unavailable` and
 `channels.ebay-deletion.incomplete` counts/signals without copying subject data.
