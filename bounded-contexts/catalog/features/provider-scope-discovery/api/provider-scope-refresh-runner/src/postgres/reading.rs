@@ -1,5 +1,5 @@
 //! What a provider lists, all of it read before any is kept (`collectTargetOptions`).
-use super::{CATALOG, READING, Settings, Stop, get};
+use super::{Place, READING, Settings, Stop, get};
 use crate::{
     observation::{Observation, Target},
     options::{self, Key},
@@ -10,7 +10,7 @@ use crate::{
 };
 use chase_sets_projection_runner::{
     js,
-    postgres::{Error, Handler, append::now, steps::Steps},
+    postgres::{Error, Handler, append::now},
 };
 use serde_json::Value;
 use std::{
@@ -77,7 +77,7 @@ pub struct Listing {
 /// Reads what every question asks for. One that cannot be answered fails them all, before
 /// any list is kept.
 pub async fn read(
-    steps: &mut Steps<'_>,
+    place: &mut impl Place,
     settings: &Settings,
     questions: Vec<Question>,
 ) -> Result<Vec<Listing>, Stop> {
@@ -94,8 +94,8 @@ pub async fn read(
             .rollout
             .access(&target.provider_key, &target.unit_key);
         let observations = match access {
-            Access::CacheOnly => stored(steps, &question).await?,
-            _ => asked(steps, &mut lists, &question).await?,
+            Access::CacheOnly => stored(place, &question).await?,
+            _ => asked(place, &mut lists, &question).await?,
         };
         for observation in &observations {
             let identity = observation.identity();
@@ -116,7 +116,7 @@ pub async fn read(
 
 /// Asks a provider for a list and stores its options, which operators pick from too.
 async fn asked(
-    steps: &mut Steps<'_>,
+    place: &mut impl Place,
     lists: &mut Lists<'_>,
     question: &Question,
 ) -> Result<Vec<Observation>, Stop> {
@@ -131,8 +131,8 @@ async fn asked(
         Some((js::stringify(&Value::Array(options)), count, observations))
     });
     let (options, count, observations) = made.await?.ok_or(Error::State)?;
-    steps
-        .on(CATALOG, async |handler: &mut Handler<'_>| {
+    place
+        .on(async |handler: &mut Handler<'_>| {
             let store = handler.prepare(STORE).await?;
             handler
                 .execute(
@@ -158,10 +158,10 @@ async fn asked(
 }
 
 /// The options stored earlier, where a provider may not be asked.
-async fn stored(steps: &mut Steps<'_>, question: &Question) -> Result<Vec<Observation>, Stop> {
+async fn stored(place: &mut impl Place, question: &Question) -> Result<Vec<Observation>, Stop> {
     let (key, at) = (Key::of(question).hash(), now()?);
-    let options = steps
-        .on(CATALOG, async |handler: &mut Handler<'_>| {
+    let options = place
+        .on(async |handler: &mut Handler<'_>| {
             let stored = handler.prepare(STORED).await?;
             let rows = handler.query(&stored, &[&key, &at]).await?;
             rows.first().map(|row| get::<Value>(row, 0)).transpose()

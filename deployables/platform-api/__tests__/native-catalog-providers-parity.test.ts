@@ -11,6 +11,7 @@ const confirms = () => import("./native-parity/catalog-batch-confirms");
 const counts = () => import("./native-parity/catalog-counts");
 const bought = () => import("./native-parity/catalog-counts-acquired");
 const creation = () => import("./native-parity/catalog-creation");
+const refresh = () => import("./native-parity/catalog-refresh");
 
 describeParity(
   "the native host tells how the Catalog's providers stand",
@@ -51,5 +52,8 @@ describeParity(
     "sets of many proposals that TCGdex is late for": async () => (await creation()).creationLate,
     "what providers call the sets of many proposals": async () => (await creation()).creationSettled,
     "sets of many proposals while others make some": async () => (await creation()).creationHeld,
+    "what each provider lists, asked for now": async () => (await refresh()).refreshed,
+    "a provider that lists nothing, or not now": async () => (await refresh()).unrefreshed,
+    "a provider that many ask for at once": async () => (await refresh()).refreshedAtOnce,
   },
 );

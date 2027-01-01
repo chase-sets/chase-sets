@@ -5,7 +5,7 @@ import { historyOf, mappingId, observed, propose, recordOf } from "./catalog-acc
 import { told } from "./catalog-decisions";
 import { providers, well, withScrydex } from "./catalog-readiness";
 import { sides } from "./databases";
-import { startTcgdex, type Reply, type StandIn } from "./scrydex";
+import { startFreeProviders, type Reply, type StandIn } from "./scrydex";
 
 type Row = Readonly<Record<string, unknown>>;
 type Item = Readonly<{ proposalId: string; outcome: string; error?: { code: string } } & Row>;
@@ -31,7 +31,7 @@ const creating = (bench: Bench, scrydex: StandIn, tcgdex: StandIn) => {
   const it = providers(bench, scrydex);
   const start = async (settings: Readonly<Record<string, string>> = {}) => {
     scrydex.answer(well);
-    await it.start({ NATIVE_TCGDEX_BASE_URL: tcgdex.address, ...settings });
+    await it.start({ NATIVE_CATALOG_PROVIDERS_BASE_URL: tcgdex.address, ...settings });
   };
   const asking = (proposalsToMake: unknown) =>
     at(path, admin, { method: "POST", body: { proposals: proposalsToMake } });
@@ -98,7 +98,7 @@ async function prepare({ both }: Creating, { databases }: Bench) {
 
 const withTcgdex = (run: (bench: Bench, it: Creating, tcgdex: StandIn) => Promise<void>) =>
   withScrydex(async (bench, scrydex) => {
-    const tcgdex = await startTcgdex();
+    const tcgdex = await startFreeProviders();
     try {
       const it = creating(bench, scrydex, tcgdex);
       await it.start();
@@ -482,11 +482,9 @@ export const creationHeld = withTcgdex(async (bench, { asking, both, kept, make,
   const times = made.filter(({ outcome }) => outcome === "created").length;
   compare.note("sets that were made once", times === 2 ? null : `were made ${times} times`);
   for (const one of raced) {
-    const { rows } = await databases
-      .on("native", "catalog")
-      .query<{
-        n: number;
-      }>("SELECT count(*)::int AS n FROM event_store_events WHERE stream_id = $1", [historyOf(recordOf(one))]);
+    const { rows } = await databases.on("native", "catalog").query<{
+      n: number;
+    }>("SELECT count(*)::int AS n FROM event_store_events WHERE stream_id = $1", [historyOf(recordOf(one))]);
     compare.note(`events of ${one}`, rows[0]!.n === 2 ? null : `are ${rows[0]!.n}`);
   }
   await compare.alone("the same sets on the other side", "typescript", ask, "front", 200);

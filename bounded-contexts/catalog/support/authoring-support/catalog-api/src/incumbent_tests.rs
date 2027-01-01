@@ -1223,7 +1223,7 @@ fn the_typescript_is_the_one_this_follows() {
             0xbc56_61a4_47a5_42cd,
         ),
         (
-            MAPPING_QUERIES,
+            MAPPING_ROWS,
             "export async function listOtherScopesMappedToProviderSet(",
             "\n}\n",
             0x4733_f71c_f608_cdbf,

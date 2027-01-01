@@ -1,7 +1,8 @@
 # Catalog providers API
 
 The routes of the Catalog that tell how its providers stand, those that plan and store a batch of syncs, quote
-its counts and pay for them, and the one that makes sets of many proposals, for the
+its counts and pay for them, the one that makes sets of many proposals and the one that refreshes what a provider
+lists, for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). They are a crate and a mount
 of their own, because they ask a provider, which none of [the Catalog's other routes](../catalog-api/README.md)
 do.
@@ -24,6 +25,7 @@ named with or without `catalog`.
 | `GET /api/catalog/scope-sync-batches/counts/quote/{quoteId}` | `counts.rs` |
 | `POST /api/catalog/scope-sync-batches/counts/acquire` | `counts/acquire.rs` |
 | `POST /api/catalog/provider-scope-discovery/canonical-scope-record-proposals/create` | `sets.rs` |
+| `POST /api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/run` | `refresh.rs` |
 
 Each `GET` needs `catalog.view`, and each `POST` `catalog.manage`. The attention queue, the workbench and a quote that is
 read again wait for every projection of the Catalog, the others for none. What an import would bring, which the daily page asks for later
@@ -221,6 +223,20 @@ it. Each becomes a Scope Record as
    mapped it, it was matched by its date, its names differ, its set differs, or another set is called the same.
 6. While somebody else makes sets, the answer is 409 `scope_record_proposal_creation_busy`, if nothing was done yet.
 
+**What a provider lists, asked for now.** An operator has one provider asked which series and sets there are. The worker
+does the same on a schedule, and [its lane](../../../features/provider-scope-discovery/api/provider-scope-refresh-runner/README.md)
+has the rules: what is asked, what of it is kept and what is proposed.
+
+1. Only providers that cost nothing and have a schedule are asked here: LorcanaJSON, Lorcast, MTGJSON, Scryfall, TCGdex,
+   YGOJSON and YGOPRODeck. Every other name is handed to the TypeScript API before anything is stored.
+2. It takes the provider's turn, also where the schedule is paused or the turn has not come. So the worker does not ask
+   the same provider meanwhile, and not before the next turn.
+3. The lists have 40 seconds, and nothing more is stored after 60. What was kept until then stays, and the turn is given
+   back, so that the worker goes on.
+4. It goes on when whoever asked has left. No connection is held while a provider is asked.
+5. The body is not read. `failed` is 502, and its `errorMessage` says why, as the schedule's row does. What a provider
+   wrote is in neither.
+
 ## When the TypeScript API answers
 
 These routes are handed over whole, and nothing is asked here, unless all of this holds when the host starts:
@@ -231,7 +247,7 @@ These routes are handed over whole, and nothing is asked here, unless all of thi
 4. Every setting of the rollout controls means something.
 
 `NATIVE_SCRYDEX_ACCOUNT_BASE_URL` is for tests: a plain HTTP address on this machine that is asked instead of
-Scrydex. `NATIVE_TCGDEX_BASE_URL` is the same for TCGdex: what would be asked at `https://host/path` is asked at
+Scrydex. `NATIVE_CATALOG_PROVIDERS_BASE_URL` is the same for TCGdex and the other providers that cost nothing: what would be asked at `https://host/path` is asked at
 `<address>/host/path`. With any other address the routes are handed over.
 
 The host has to have the settings that `EVIDENCE_SETTINGS` of the lane that promotes lists, each as the TypeScript
@@ -272,6 +288,9 @@ In the Catalog's database:
    `SELECT, INSERT, UPDATE` on `event_store_streams` and `event_owner_stream_invalidations`, `SELECT, INSERT` on
    `event_store_events`, `SELECT, UPDATE` on `event_owner_stream_reservations`, and `USAGE` on the sequence
    `event_store_events_global_position_seq`.
+6. To refresh what a provider lists, the same in the event store, `SELECT, INSERT, UPDATE` on
+   `catalog_provider_scope_observations`, `catalog_provider_option_query_cache`, `catalog_scope_record_proposals` and
+   `catalog_provider_refresh_schedule`, and `SELECT` on `catalog_scope_records` and `catalog_reference_record_aliases`.
 
 ## What it promises
 
@@ -317,6 +336,10 @@ These answers differ from those of the TypeScript API:
     while somebody else makes sets.
 18. TCGdex is asked nowhere but below `https://api.tcgdex.net/`, whatever a version in force says. Where its version
     cannot be read from the database, the answer is 500.
+19. Who has a provider refreshed is answered within 60 seconds or not at all. The refresh goes on, and the schedule says
+    what came of it.
+20. A refresh that fails for what the database, a stored profile or an answer that is no list says is told in fixed
+    sentences. The TypeScript API tells the error itself.
 
 ## Proof
 

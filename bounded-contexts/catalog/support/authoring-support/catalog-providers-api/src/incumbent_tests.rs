@@ -34,6 +34,7 @@ const SESSION: &str = include_str!(
     "../../../../features/operator-session/ui/admin-panel/operator-session-admin-types.ts"
 );
 const SCOPES: &str = observations!("read-model/queries.ts");
+const DISCOVERY: &str = include_str!("../../../../features/provider-scope-discovery/api/route.ts");
 const CLIENT: &str = observations!("api/providers/tcgdex-client.ts");
 const SET_FACTS: &str =
     include_str!("../../../../features/provider-scope-discovery/api/proposal-set-facts.ts");
@@ -663,6 +664,13 @@ fn the_typescript_is_the_one_this_follows() {
             "function assertTcgdexOptionListAllowed(",
             "\n}\n",
             0x5e3b_c42d_ea79_84e1,
+        ),
+        // A provider that is refreshed now.
+        (
+            DISCOVERY,
+            "  app.post(\"/refresh-schedule/:providerKey/run\"",
+            "\n  app.get(\"/scope-observations\"",
+            0x1a9b_b8c0_20e4_4b0c,
         ),
         // A batch.
         (

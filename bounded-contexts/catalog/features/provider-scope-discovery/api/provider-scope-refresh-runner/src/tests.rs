@@ -1309,6 +1309,14 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             ),
         ),
         (
+            "a provider refreshed now",
+            section(
+                runtime,
+                "    async runProviderRefreshNow(input) {",
+                "    listRefreshSchedules: async",
+            ),
+        ),
+        (
             "a target's options",
             section(
                 runtime,
@@ -1398,6 +1406,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
         [
             ("a provider's refresh", 6564, 0x3642_38d1_bbf9_8a41),
             ("the providers due", 1458, 0xae3a_be52_95a3_685c),
+            ("a provider refreshed now", 1089, 0x64e1_7a60_4d83_6356),
             ("a target's options", 4462, 0xfb51_a9bf_3b5d_93ef),
             ("what is proposed of them", 874, 0x80e3_3482_54a3_9ffa),
             ("the targets", 5040, 0x35b9_ac6e_45e8_90fd),

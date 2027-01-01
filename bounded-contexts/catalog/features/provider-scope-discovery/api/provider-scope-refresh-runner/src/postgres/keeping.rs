@@ -1,6 +1,6 @@
 //! Keeping what a provider listed, and proposing which scope record each new or changed
 //! option stands for (`upsertProviderScopeObservations`, `proposeMappingsForTarget`).
-use super::{CATALOG, KEEPING, Pass, Stop, get, reading::Listing};
+use super::{Count, KEEPING, Pass, Place, Stop, get, reading::Listing};
 use crate::{
     mapping::{Candidate, Mapping},
     matching::{Matcher, ScopeRecord},
@@ -11,10 +11,10 @@ use crate::{
 };
 use chase_sets_projection_runner::{
     js,
-    postgres::{Error, Handler, job::Write, steps::Steps},
+    postgres::{Error, Handler, job::Write},
 };
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use tokio_postgres::Row;
 
 /// How many options one transaction keeps. An option commits with the mappings it leads
@@ -26,7 +26,7 @@ const BATCH: usize = 25;
 const ATTEMPTS: usize = 3;
 
 /// `upsertProviderScopeObservations` of several options of one target. Returns the ids
-/// of those that are new or changed.
+/// of those that are new or changed, and whether it is new.
 pub(super) const STORE: &str = "WITH listed AS (
          SELECT external_id, label, parents, image_url, metadata, observation_hash
          FROM jsonb_to_recordset($6::text::jsonb) AS listed (
@@ -61,7 +61,7 @@ pub(super) const STORE: &str = "WITH listed AS (
          scanned_at = EXCLUDED.scanned_at,
          updated_at = now()
        )
-       SELECT listed.external_id
+       SELECT listed.external_id, prior.external_id IS NULL
        FROM listed
        LEFT JOIN prior ON prior.external_id = listed.external_id
        WHERE prior.observation_hash IS DISTINCT FROM listed.observation_hash";
@@ -136,10 +136,10 @@ const LAST: &str =
 
 /// Keeps every list, a batch of options at a time, and counts in `kept` what it kept.
 pub async fn keep(
-    steps: &mut Steps<'_>,
+    place: &mut impl Place,
     pass: &Pass,
     listings: &[Listing],
-    kept: &mut i32,
+    kept: &mut Count,
 ) -> Result<(), Stop> {
     for Listing {
         target,
@@ -147,34 +147,43 @@ pub async fn keep(
     } in listings
     {
         for batch in observations.chunks(BATCH) {
-            keep_batch(steps, pass, target, batch).await?;
-            *kept += i32::try_from(batch.len()).map_err(|_| Error::State)?;
+            let (new, proposed) = keep_batch(place, pass, target, batch).await?;
+            kept.options += number(batch.len())?;
+            kept.new += number(new)?;
+            kept.proposed += number(proposed)?;
         }
     }
     Ok(())
 }
 
-/// Keeps a batch, again if the database did not take it, which then kept nothing of it.
+fn number(count: usize) -> Result<i32, Error> {
+    i32::try_from(count).map_err(|_| Error::State)
+}
+
+/// Keeps a batch, again if the database did not take it, which then kept nothing of it. Tells how many of it
+/// nobody had seen before, and how many mappings were proposed.
 async fn keep_batch(
-    steps: &mut Steps<'_>,
+    place: &mut impl Place,
     pass: &Pass,
     target: &Target,
     batch: &[Observation],
-) -> Result<(), Stop> {
+) -> Result<(usize, usize), Stop> {
     let mut attempt = 1;
     loop {
-        if steps.elapsed() >= KEEPING {
+        if place.elapsed() >= KEEPING {
             return Err(Stop::OutOfTime);
         }
-        let written = steps
-            .on(CATALOG, async |handler: &mut Handler<'_>| {
-                let changed = store(handler, pass, batch).await?;
+        let written = place
+            .on(async |handler: &mut Handler<'_>| {
+                let stored = store(handler, pass, batch).await?;
                 let changed: Vec<_> = batch
                     .iter()
-                    .filter(|observation| changed.contains(&observation.external_id))
+                    .filter(|observation| stored.contains_key(&observation.external_id))
                     .collect();
                 let candidates = matched(handler, pass, target, &changed).await?;
-                map(handler, &candidates).await
+                let proposed = map(handler, pass, &candidates).await?;
+                let new = stored.values().filter(|is_new| **is_new).count();
+                Ok((new, proposed))
             })
             .await;
         match written {
@@ -188,9 +197,9 @@ async fn store(
     handler: &Handler<'_>,
     pass: &Pass,
     batch: &[Observation],
-) -> Result<HashSet<String>, Error> {
+) -> Result<HashMap<String, bool>, Error> {
     let Some(of) = batch.first() else {
-        return Ok(HashSet::new());
+        return Ok(HashMap::new());
     };
     let listed = batch.iter().map(|observation| {
         json!({
@@ -219,7 +228,10 @@ async fn store(
             ],
         )
         .await?;
-    changed.iter().map(|row| get(row, 0)).collect()
+    let changed = changed.iter();
+    changed
+        .map(|row| Ok((get(row, 0)?, get(row, 1)?)))
+        .collect()
 }
 
 /// The mappings to propose for the options that are new or changed
@@ -322,10 +334,14 @@ fn kind(row: &Row, at: usize) -> Result<Kind, Error> {
     Kind::named(get(row, at)?).ok_or(Error::State)
 }
 
-/// Records each mapping its stream still allows, in their order.
-async fn map(handler: &mut Handler<'_>, candidates: &[Candidate]) -> Result<(), Error> {
+/// Records each mapping its stream still allows, in their order, and tells how many they were.
+async fn map(
+    handler: &mut Handler<'_>,
+    pass: &Pass,
+    candidates: &[Candidate],
+) -> Result<usize, Error> {
     if candidates.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
     let streams: Vec<_> = candidates.iter().map(Candidate::stream).collect();
     let last = handler.prepare(LAST).await?;
@@ -336,6 +352,7 @@ async fn map(handler: &mut Handler<'_>, candidates: &[Candidate]) -> Result<(), 
         mappings.insert(get(row, 0)?, (mapping, length));
     }
     let mut writes: Vec<Write> = Vec::new();
+    let mut proposed = 0;
     for (stream, candidate) in streams.into_iter().zip(candidates) {
         let (mapping, length) = mappings.entry(stream.clone()).or_default();
         let Some(event) = mapping.propose(candidate) else {
@@ -343,9 +360,7 @@ async fn map(handler: &mut Handler<'_>, candidates: &[Candidate]) -> Result<(), 
         };
         // Appended together, each stream may be named once.
         if writes.iter().any(|write| write.stream == stream) {
-            handler
-                .append_as_system(std::mem::take(&mut writes))
-                .await?;
+            append(handler, pass, std::mem::take(&mut writes)).await?;
         }
         *mapping = after(event.0, event.1.clone())?;
         writes.push(Write {
@@ -354,8 +369,17 @@ async fn map(handler: &mut Handler<'_>, candidates: &[Candidate]) -> Result<(), 
             events: vec![event],
         });
         *length += 1;
+        proposed += 1;
     }
-    handler.append_as_system(writes).await.map(drop)
+    append(handler, pass, writes).await?;
+    Ok(proposed)
+}
+
+async fn append(handler: &mut Handler<'_>, pass: &Pass, writes: Vec<Write>) -> Result<(), Error> {
+    match &pass.context {
+        Some(context) => handler.append_for(context, writes).await.map(drop),
+        None => handler.append_as_system(writes).await.map(drop),
+    }
 }
 
 fn after(kind: &str, payload: Value) -> Result<Mapping, Error> {

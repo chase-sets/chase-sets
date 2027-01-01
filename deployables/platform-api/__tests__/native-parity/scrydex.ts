@@ -28,17 +28,28 @@ export type StandIn = Readonly<{
 export type Scrydex = StandIn;
 
 /** Stands in for Scrydex, whose account the native host asks for below `account/v1`. */
-export const startScrydex = () => standIn("https://api.scrydex.com", "", "/account/v1");
+export const startScrydex = () => standIn(["api.scrydex.com"], "", "/account/v1");
 
-/** Stands in for TCGdex. What is asked there begins with its name on both sides. */
-export const startTcgdex = () => standIn("https://api.tcgdex.net", "/api.tcgdex.net");
+/** Who is asked for lists and sets, and costs nothing. */
+const freeHosts = [
+  "api.tcgdex.net",
+  "mtgjson.com",
+  "lorcanajson.org",
+  "api.lorcast.com",
+  "api.scryfall.com",
+  "db.ygoprodeck.com",
+  "raw.githubusercontent.com",
+];
+
+/** Stands in for the providers that cost nothing. What is asked of one begins with its name on both sides. */
+export const startFreeProviders = () => standIn(freeHosts, "/<host>");
 
 /**
- * Stands in for a provider on this machine, for each side under a path of its own. Nobody asks the provider itself
- * while it does: whatever the TypeScript API asks there comes here, below `place`. The native host is sent to
- * `below`.
+ * Stands in for providers on this machine, for each side under a path of its own. Nobody asks the providers
+ * themselves while it does: whatever the TypeScript API asks there comes here, below `place`, in which `<host>` is
+ * who was asked. The native host is sent to `below`.
  */
-async function standIn(provider: string, place: string, below = ""): Promise<StandIn> {
+async function standIn(hosts: readonly string[], place: string, below = ""): Promise<StandIn> {
   const asked = new Map<string, Asked[]>();
   let reply: Reply | ((path: string) => Reply) = { status: 500, text: "{}" };
   const server = createServer((request, response) => {
@@ -57,10 +68,10 @@ async function standIn(provider: string, place: string, below = ""): Promise<Sta
   const address = (side: Side) => `http://127.0.0.1:${port}/${side}`;
   const { fetch } = globalThis;
   globalThis.fetch = async (input, init) => {
-    const { origin, pathname, search } = new URL(input instanceof Request ? input.url : input);
-    if (origin !== provider) return fetch(input, init);
+    const { host, pathname, search } = new URL(input instanceof Request ? input.url : input);
+    if (!hosts.includes(host)) return fetch(input, init);
     if (input instanceof Request) throw new Error("A provider is asked by its address.");
-    return fetch(`${address("typescript")}${place}${pathname}${search}`, init);
+    return fetch(`${address("typescript")}${place.replace("<host>", host)}${pathname}${search}`, init);
   };
   return {
     address: `${address("native")}${below}`,
