@@ -116,6 +116,8 @@ struct World {
     slow: Cell<Option<(usize, Duration)>>,
     /// What each group needs beside another. Without, one at a time has its turn.
     shares: RefCell<[Option<Share>; 3]>,
+    /// Which of them may have a turn beside another.
+    may: Cell<Beside>,
     running: RefCell<Vec<usize>>,
     log: RefCell<Vec<String>>,
     events: RefCell<Vec<Event>>,
@@ -161,6 +163,7 @@ impl World {
             took: Cell::new(Duration::from_millis(10)),
             slow: Cell::new(None),
             shares: RefCell::default(),
+            may: Cell::new(Beside::Small),
             running: RefCell::default(),
             log: RefCell::default(),
             events: RefCell::default(),
@@ -176,6 +179,13 @@ impl World {
         self.log.take()
     }
 
+    fn fits(&self, i: usize) -> bool {
+        let shares = self.shares.borrow();
+        let running = self.running.borrow();
+        let mut others = running.iter().map(|other| (&shares[i], &shares[*other]));
+        others.all(|pair| !matches!(pair, (Some(ours), Some(theirs)) if !ours.beside(theirs)))
+    }
+
     fn begins(&self, i: usize, what: &str) -> Works<'_> {
         let shares = self.shares.borrow();
         let mut running = self.running.borrow_mut();
@@ -187,8 +197,8 @@ impl World {
                     panic!("two passes at once");
                 };
                 assert!(ours.beside(theirs), "{ours:?} beside {theirs:?}");
-                assert_eq!(what, "run", "only a pass runs beside another");
-                self.note(format!("run {} beside {}", NAMES[i], NAMES[*other]));
+                // A step may begin in the first turn while the second one's pass goes on.
+                self.note(format!("{what} {} beside {}", NAMES[i], NAMES[*other]));
             }
             others => panic!("{} beside {others:?}", NAMES[i]),
         }
@@ -422,6 +432,10 @@ impl Store for World {
 
 impl Host for World {
     async fn run(&self, i: usize) -> RunReply {
+        // As the admission has it: one that needs what the other has waits until that ends.
+        while !self.fits(i) {
+            sleep(Duration::from_millis(10)).await;
+        }
         let works = self.begins(i, "run");
         let slow = self.slow.get().filter(|(group, _)| *group == i);
         sleep(slow.map_or(self.took.get(), |(_, takes)| takes)).await;
@@ -496,7 +510,8 @@ async fn during(world: &World, script: impl AsyncFnOnce(&[Gate])) {
     let gates: Vec<Gate> = (0..3).map(|_| Gate::default()).collect();
     let stop = Notify::new();
     let refs: Vec<&Gate> = gates.iter().collect();
-    let schedule = Schedule::new(&groups, &refs, world, world, Duration::from_secs(1));
+    let (poll, may) = (Duration::from_secs(1), world.may.get());
+    let schedule = Schedule::new(&groups, &refs, world, world, poll, may);
     tokio::join!(schedule.run(stop.notified()), async {
         script(&gates).await;
         stop.notify_one();

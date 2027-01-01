@@ -2526,7 +2526,7 @@ export async function startDiscoveryCategoryNative(
      * Also let the host schedule its groups itself, on what the idle check reads, instead of
      * being asked for each pass. It then admits its own passes, under this worker's owner id.
      */
-    schedule?: HostSchedule & Readonly<{ pollIntervalMs: number; turns: "one" | "small" }>;
+    schedule?: HostSchedule & Readonly<{ pollIntervalMs: number; turns: "one" | "small" | "any" }>;
     /** Called once the host has taken the schedule; what it returns is told how long a group has waited. */
     trackWait?: () => (waitedMs: number) => void;
     /** What the host sends its own log lines by (see nativeHostTelemetry); without it, it sends none. */

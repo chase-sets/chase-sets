@@ -808,6 +808,18 @@
       }
     },
     {
+      "name": "two long turns",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORKER_NATIVE_IDLE_CHECK": "native",
+        "WORKER_NATIVE_SCHEDULER": "native",
+        "WORKER_NATIVE_TURNS": "any"
+      },
+      "changes": {
+        "turns": "any"
+      }
+    },
+    {
       "name": "other turns",
       "env": {
         "DATABASE_URL": "postgres://localhost/all",
@@ -815,7 +827,7 @@
         "WORKER_NATIVE_SCHEDULER": "native",
         "WORKER_NATIVE_TURNS": "Small"
       },
-      "refusal": "WORKER_NATIVE_TURNS must be one or small."
+      "refusal": "WORKER_NATIVE_TURNS must be one, small or any."
     },
     {
       "name": "disputes from a time on",
