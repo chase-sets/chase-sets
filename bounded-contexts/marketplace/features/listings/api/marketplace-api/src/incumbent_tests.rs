@@ -120,6 +120,7 @@ const REPORTS: &str = include_str!("../../../../reports/api/runtime.ts");
 const REPORT: &str = include_str!("../../../../reports/domain/domain.ts");
 const REPORT_POLICY: &str =
     include_str!("../../../../reports/domain/listing-report-auto-unlist-policy.ts");
+const PACE_POLICY: &str = include_str!("../../../domain/bulk-price-update-policy.ts");
 const REPORT_FACT: &str = include_str!("../../../../reports/api/attempt-result.ts");
 const REPORTER: &str = include_str!("../../../../reports/api/reporter.ts");
 const REVIEW_WORDS: &str =
@@ -1969,6 +1970,18 @@ fn the_typescript_is_the_one_this_follows() {
             "const defaultListingReportAutoUnlistPolicyValue",
             "",
             0x0fec_adc9_d8d1_0e3e,
+        ),
+        (
+            PACE_POLICY,
+            "/** The launch values",
+            "",
+            0x86c9_15af_87aa_b333,
+        ),
+        (
+            METRICS_POLICY,
+            "export const MARKETPLACE_SELLER_BEHAVIORAL_METRICS_LAUNCH_POLICY_VALUE",
+            "",
+            0xefdb_1457_3285_5b84,
         ),
         (
             REPORT_FACT,

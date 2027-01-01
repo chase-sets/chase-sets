@@ -168,12 +168,7 @@ export function createEbayOutsideChanges(deps: {
   async function recordEnds(target: Target, gone: readonly Gone[]) {
     const recorded = await deps.ebayConnection
       .withSellerSetupCredential(target, async (tx, envelope) => {
-        const { scope, streamId, head } = await readEbayMatchState(
-          target,
-          tx,
-          envelope.rowId,
-          envelope.tokenGeneration,
-        );
+        const { scope, streamId, head } = await readEbayMatchState(target, tx, envelope.rowId);
         const scan = head?.payload;
         // A check that runs now finds out itself, and would be thrown away by a scan written under it.
         if (!scan || (await readListingCheckState(tx, scope.bindingId)) === "checking") return false;
