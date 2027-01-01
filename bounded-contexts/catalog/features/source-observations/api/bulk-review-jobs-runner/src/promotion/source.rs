@@ -11,6 +11,9 @@ const RECORD: &str = "catalog.source-observation.";
 /// The events that say what the provider sent, or a part of it, whole.
 const PROVIDER_PART: &str = "source-payload-chunk-recorded";
 const EVIDENCE_PART: &str = "normalized-evidence-chunk-recorded";
+/// What a promotion ends with when an import recorded something else since.
+pub const CHANGED_SINCE: &str =
+    "An import changed this source observation while it was being applied. Apply it again.";
 
 /// `SourceObservationState`, as far as a promotion asks for it.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -60,6 +63,21 @@ impl Revision {
 
     pub fn kind(&self) -> &str {
         text(self.facts(), "kind").unwrap_or_default()
+    }
+
+    /// `requireAppliedRevision`: whether this is still what its provider said last.
+    pub fn is_last_of(&self, history: &[Entry]) -> bool {
+        let is_record = |entry: &&Entry| {
+            let kind = entry.kind.strip_prefix(RECORD);
+            matches!(kind, Some("recorded" | "changed" | "refreshed"))
+        };
+        history.iter().rfind(is_record).is_some_and(|last| {
+            let said = |member| text(&last.payload, member).unwrap_or_default();
+            said("sourceRecordHash") == self.hash
+                && js::trim(said("sourceProfileKey")).to_lowercase() == self.profile
+                && js::trim(said("sourceProfileVersion")) == self.profile_version
+                && js::trim(said("sourceMappingFingerprint")) == self.mapping_fingerprint
+        })
     }
 }
 

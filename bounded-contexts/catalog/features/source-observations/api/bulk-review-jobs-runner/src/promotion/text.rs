@@ -232,6 +232,18 @@ fn the_rules_are_the_incumbent_text() {
             0xd223_dfe7_c585_7aa1,
         ),
         (
+            DOMAIN,
+            "function requirePromotable(",
+            "function requireReviewable(",
+            0xc712_fdb1_73d4_5374,
+        ),
+        (
+            REVIEWS,
+            "function revisionOf(",
+            "function failedObservationReview(",
+            0x154e_6ba9_fa2f_07cd,
+        ),
+        (
             ALIASES,
             "function upsertSourceObservationAliasCandidates(",
             "\n}\n",

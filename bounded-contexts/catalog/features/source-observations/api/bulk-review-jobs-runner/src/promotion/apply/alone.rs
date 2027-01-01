@@ -594,7 +594,8 @@ fn set_fingerprint(author: &Author, record: &str) -> String {
 
 /// `PromoteSourceObservation` or `PromoteSourceObservationReference`, unless its row says that it
 /// is promoted already. Of one that is brought up to date it is always
-/// `RecordSourceObservationPromotionPlan` or `RecordSourceObservationReferencePromotionPlan`.
+/// `RecordSourceObservationPromotionPlan` or `RecordSourceObservationReferencePromotionPlan`. None of
+/// them says it of a revision that was not applied.
 async fn say<S: Store>(
     store: &mut S,
     task: &Task,
@@ -624,6 +625,9 @@ async fn say<S: Store>(
     if is_promotion && !["observed", "changed"].contains(&status.as_str()) {
         let words = "Only observed or changed source observations can be promoted.";
         return Err(Refusal::plain(words).into());
+    }
+    if !revision.is_last_of(&history) {
+        return Err(Refusal::plain(source::CHANGED_SINCE).into());
     }
     let kind = match (is_promotion, member == "catalogItemId") {
         (true, true) => "catalog.source-observation.promoted",

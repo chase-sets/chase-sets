@@ -407,8 +407,8 @@ fn a_plan_goes_on_with_its_own_picture() {
     assert_eq!(whole.streams[&stream], expected);
 }
 
-#[test]
-fn a_set_becomes_a_record() {
+/// One that a provider told of a set.
+fn a_set() -> World {
     let mut world = world();
     let mut profile = (*world.versions[0].profile).clone();
     profile["normalizedObservationMapping"]["kind"] = "one-piece-set-reference".into();
@@ -420,6 +420,12 @@ fn a_set_becomes_a_record() {
     });
     world.streams.remove(RECORD);
     record(&mut world, "o1", "recorded", &facts);
+    world
+}
+
+#[test]
+fn a_set_becomes_a_record() {
+    let mut world = a_set();
     let told = run(&mut world);
     let value = json!({
         "observationId": "o1", "status": "promoted", "catalogItemId": null,
@@ -448,6 +454,61 @@ fn a_set_becomes_a_record() {
     let kind = "catalog.source-observation.reference-promotion-plan-recorded";
     assert_eq!(said.kind, kind);
     assert_eq!(said.payload["promotionPlanFingerprint"], fingerprint);
+}
+
+#[test]
+fn a_set_whose_record_changed_since_says_nothing_of_it() {
+    let mut world = a_set();
+    let before = done(world.observation("o1")).unwrap();
+    let mut since = world.streams[RECORD][0].payload.clone();
+    since["sourceRecordHash"] = "h2".into();
+    world.add(RECORD, "catalog.source-observation.recorded", since);
+    // Its row is read once for each step, and once more when a promotion was refused.
+    world.outdated = vec![before.clone(); 9];
+    assert_eq!(refusal(&mut world), source::CHANGED_SINCE);
+    assert_eq!(world.kinds(RECORD), ["recorded", "recorded"]);
+    world.outdated.clear();
+    assert_eq!(run(&mut world).status, "promoted");
+
+    let mut row = before.unwrap();
+    row.row.status = "promoted".into();
+    row.record = Some("ref_set".into());
+    world.outdated = vec![Some(row); 9];
+    let told = reapplied(&mut world, &Choice::Now);
+    assert_eq!(told.reason.as_deref(), Some(source::CHANGED_SINCE));
+    assert_eq!(world.kinds(RECORD).len(), 3);
+}
+
+#[test]
+fn a_revision_is_the_last_one_until_an_import_says_something_else() {
+    let mut world = world();
+    let row = done(world.observation("o1")).unwrap().unwrap().row;
+    let is_last = |world: &World| row.is_last_of(&world.streams[RECORD]);
+    assert!(is_last(&world));
+    run(&mut world);
+    // What a promotion, a review or a part of a record says does not change it.
+    let part = json!({ "observationId": "o1" });
+    let kind = "catalog.source-observation.source-payload-chunk-recorded";
+    world.add(RECORD, kind, part);
+    assert!(is_last(&world));
+    let record = world.streams[RECORD][0].payload.clone();
+    for (member, other) in [
+        ("sourceRecordHash", "h2"),
+        ("sourceProfileKey", "others"),
+        ("sourceProfileVersion", "2"),
+        ("sourceMappingFingerprint", "m2"),
+    ] {
+        let mut since = record.clone();
+        since[member] = other.into();
+        let mut world = world.clone();
+        world.add(RECORD, "catalog.source-observation.changed", since);
+        assert!(!is_last(&world), "{member}");
+    }
+    let mut same = record;
+    same["sourceProfileKey"] = " Cards ".into();
+    world.add(RECORD, "catalog.source-observation.refreshed", same);
+    assert!(is_last(&world));
+    assert!(!row.is_last_of(&[]));
 }
 
 fn reapplied(world: &mut World, choice: &Choice) -> Told {

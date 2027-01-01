@@ -255,6 +255,9 @@ begun is finished with the picture it has.
   that met a database error that passes, is tried again.
 - A record without a member that its kind always has, such as an option of a product that names no
   dimension, is refused with "The command of a plan cannot be read."
+- A record that an import changed while it was applied is not said to be promoted, or brought up to
+  date, by what was applied. Its observation fails with "An import changed this source observation while
+  it was being applied. Apply it again." and stays open. The Item or the set keeps what it was given.
 - A name whose source is of no known category never counts as official.
 - An Item with contents to promote is refused before anything is written. No import records any.
 - A picture is asked for over HTTPS only and as `ChaseSets/1.0`. For every provider a request may

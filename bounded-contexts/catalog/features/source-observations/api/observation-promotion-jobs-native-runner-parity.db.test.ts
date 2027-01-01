@@ -1310,6 +1310,68 @@ it.skipIf(!config)(
             expect(await last(halfway)).toEqual([]);
             await pictured("w-halfway", await submit([halfway], false, picturing));
           },
+
+          async "x: an import that changes a record while it is applied"() {
+            /** Both lanes, when the provider says something else once the first event of these streams is stored. */
+            const since = async (tag: string, job: string, id: string, streams: string) => {
+              await project();
+              const [row] = await all(inc, "SELECT status FROM catalog_source_observations WHERE observation_id=$1", [
+                id,
+              ]);
+              const { normalized, ...record } = await recordOf(id);
+              const said = JSON.stringify({
+                ...record,
+                sourceRecordHash: "since",
+                normalized: { ...normalized, ...("illustrator" in normalized && { illustrator: "Since" }) },
+              });
+              const stream = sourceObservationStreamId(id);
+              const kind = row!.status === "observed" ? "recorded" : "changed";
+              const importing = `IF NEW.stream_id LIKE '${streams}' AND NOT EXISTS
+                  (SELECT 1 FROM event_store_events WHERE event_id='evt_since_${id}') THEN
+                UPDATE event_store_streams SET current_version=current_version+1,updated_at=date_trunc('milliseconds',now())
+                  WHERE stream_id='${stream}';
+                INSERT INTO event_store_events (event_id,stream_id,stream_version,tenant_id,stream_context_name,stream_category,
+                    event_type,payload,occurred_at,recorded_at,performed_by_user_id,for_account_id)
+                  SELECT 'evt_since_${id}',stream_id,stream_version+1,tenant_id,stream_context_name,stream_category,
+                    'catalog.source-observation.${kind}',$said$${said}$said$::jsonb,date_trunc('milliseconds',now()),
+                    date_trunc('milliseconds',now()),performed_by_user_id,for_account_id
+                  FROM event_store_events WHERE stream_id='${stream}' ORDER BY stream_version DESC LIMIT 1;
+                END IF`;
+              const during = async (db: PgTransactionalPool, pass: () => Promise<string>) => {
+                await hinder(importing, [db]);
+                const receipt = await pass();
+                await unhinder([db]);
+                return receipt + " | " + (await unitStates(db, job));
+              };
+              await both(tag, job, {
+                meanwhile: () => during(native, () => worked(() => probe())),
+                theirs: () => during(inc, incumbent),
+              });
+            };
+            const fresh = await pokemon("obs_since_new", "600");
+            await since("x-new", await submit([fresh]), fresh, item(itemOf(fresh)));
+            await both("x-new-after", await submit([fresh]));
+            await pokemon("obs_since_refreshed", "601");
+            await promoted("obs_since_refreshed");
+            const refreshed = await revised("obs_since_refreshed", "601", "Another");
+            await since("x-refreshed", await submit([refreshed]), refreshed, item(itemOf(refreshed)));
+            await both("x-refreshed-after", await submit([refreshed]));
+            // What the import said is what the Item holds now.
+            const applied = await all(
+              native,
+              "SELECT 1 FROM event_store_events WHERE stream_id=$1 AND payload->>'value'='Since'",
+              [item(itemOf(refreshed))],
+            );
+            expect(applied).toHaveLength(1);
+            const reapplied = await pokemon("obs_since_reapplied", "602");
+            await promoted(reapplied);
+            await retitled(itemOf(reapplied));
+            await since("x-reapplied", await reapply([reapplied]), reapplied, item(itemOf(reapplied)));
+            await both("x-reapplied-after", await submit([reapplied]));
+            const set = await setOf("OPSINCE");
+            await since("x-set", await submit([set]), set, "catalog.reference-%");
+            await both("x-set-after", await submit([set]));
+          },
         };
         for (const [name, run] of Object.entries(cases)) {
           await run();
