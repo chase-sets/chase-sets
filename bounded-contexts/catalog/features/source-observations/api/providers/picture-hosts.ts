@@ -12,7 +12,8 @@ const PICTURE_HOSTS: ReadonlyMap<string, readonly string[]> = new Map([
   // The second has the pictures listed in `tcgdex/pokemon-tcg-data-pictures.json`, which TCGdex lacks.
   ["tcgdex", ["assets.tcgdex.net", "images.pokemontcg.io"]],
   ["ygojson", ["ms.yugipedia.com"]],
-  ["ygoprodeck", ["images.ygoprodeck.com"]],
+  // The second has the scans listed in `ygoprodeck/ygojson-pictures.json`, of cards with several artworks.
+  ["ygoprodeck", ["images.ygoprodeck.com", "ms.yugipedia.com"]],
 ]);
 
 /** These hosts append a numeric timestamp to an address so that a changed picture is fetched again. */
