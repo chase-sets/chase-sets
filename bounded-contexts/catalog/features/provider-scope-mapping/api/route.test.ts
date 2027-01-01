@@ -360,7 +360,7 @@ describe("Provider Scope Mapping review route", () => {
 
   it("says that a mapping was replaced and how many Items keep a product id, or that nothing changed", async () => {
     const countItemsWithProductId = vi.fn().mockResolvedValue(125);
-    const send = (commandHandler: ReturnType<typeof vi.fn>) =>
+    const send = (commandHandler: ReturnType<typeof handled>) =>
       buildApp(servicesStub({ commandHandler, countItemsWithProductId })).request("/provider-scope-mappings/propose", {
         method: "POST",
         headers: { "content-type": "application/json" },

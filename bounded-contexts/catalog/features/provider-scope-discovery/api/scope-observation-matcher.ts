@@ -365,7 +365,7 @@ function matchObservation(
 }
 
 /**
- * A provider's own id names one set. A set code may not: providers give a reprint or a whole family of promos
+ * A provider's own id names one set, unless that id is only the set's name. A set code may not: providers give a reprint or a whole family of promos
  * the same one, and a code can belong to another set of ours. So a code counts only when one set of the
  * provider has it and that set's name has every word of ours.
  */
@@ -376,7 +376,8 @@ function isSafeIdentityMatch(
   productDomain: CatalogScopeProductDomain,
   comparesNames: boolean,
 ): boolean {
-  const own = normalizedIdentifierKeys(observation.externalId);
+  const isNameAsId = record.matchNames.includes(normalizeScopeMatchKey(observation.externalId));
+  const own = isNameAsId ? [] : normalizedIdentifierKeys(observation.externalId);
   if (own.some((key) => key && record.identityKeys.includes(key))) return true;
   const codes = new Set(observationSetCodes(observation).flatMap(normalizedIdentifierKeys));
   const shared = current.some(
