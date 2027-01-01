@@ -219,8 +219,7 @@ async function shop() {
     origins,
     engage,
     recover,
-    mayGoOnSale: (inventoryItemId: string, accountId = owner) =>
-      authority.mayGoOnSale({ accountId, inventoryItemId }),
+    mayGoOnSale: (inventoryItemId: string, accountId = owner) => authority.mayGoOnSale({ accountId, inventoryItemId }),
     /** What is on sale here once the job has gone over the cards. */
     onSale: async () => {
       await origins.processCardOrigins();

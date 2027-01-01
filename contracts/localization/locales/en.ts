@@ -8819,6 +8819,7 @@ export const englishTranslations = {
   "marketplace.features.listings.api.route.error.inventoryItemNotFound": "Inventory item not found.",
   "marketplace.features.listings.api.route.error.inventorySnapshotInvalid": "Check the inventory details and try again.",
   "marketplace.features.listings.api.route.error.itemDetailsLoading": "We're still loading this item's details. Nothing was changed. Try again in a few minutes.",
+  "marketplace.features.listings.api.route.error.listedElsewhere": "This card came from one of your eBay listings, and it could sell there too. Move that listing to Chase Sets first, or check your eBay listings if it has ended.",
   "marketplace.features.listings.api.route.error.listingNotFound": "Listing not found.",
   "marketplace.features.listings.api.route.error.orderCapacityInvalid": "Enter a whole number from 1 to 2,147,483,647.",
   "marketplace.features.listings.api.route.error.photoMultipartRequired": "Upload listing photos using the photo form.",

@@ -111,7 +111,7 @@ export function createEbayConnectionRoutes(
   });
   app.post("/missing-cards", async (c) => {
     // It puts paused listings back on sale.
-    if (!c.get("actor").permissions.includes("listings.manage"))
+    if (!["channels.manage", "listings.manage"].every((needed) => c.get("actor").permissions.includes(needed)))
       return c.json({ error: { code: "authorization_forbidden" } }, 403);
     try {
       if (!origins) throw new EbayConnectionError("unavailable");

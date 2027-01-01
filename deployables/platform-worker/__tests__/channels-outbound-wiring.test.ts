@@ -300,6 +300,11 @@ function validChannelsCandidate(
       listingPhotos: vi.fn<ChannelsServices["ebayListingPhotos"]["listingPhotos"]>(),
       processListingPhotos: vi.fn(async () => 0),
     } satisfies ChannelsServices["ebayListingPhotos"],
+    ebayCardOrigins: {
+      missingCards: vi.fn<ChannelsServices["ebayCardOrigins"]["missingCards"]>(),
+      confirmStillHere: vi.fn<ChannelsServices["ebayCardOrigins"]["confirmStillHere"]>(),
+      processCardOrigins: vi.fn(async () => 0),
+    } satisfies ChannelsServices["ebayCardOrigins"],
     ebayOutsideChanges: {
       enabled: false,
       compareListings: vi.fn(async () => 0),
