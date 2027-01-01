@@ -47,7 +47,9 @@ has a key for it, [what asks Stripe](#what-asks-stripe).
    `guest-checkout.manage`.
 2. Everything is of the session's account, except the fee policy, which is the same for everyone.
    Another account's payment is not found.
-3. What confirms a payment with the provider is told only while the payment can be confirmed.
+3. What confirms a payment with the provider is told only while the payment can be confirmed, and never to an agent.
+   An agent is not told either where the provider goes on with a payment (`processor_redirect_url`, and the address in
+   `buyer_action`). The host takes both out of [every answer to an agent](../../../../../../deployables/platform-api/native/README.md#what-a-caller-sees).
 4. The provider's references for a saved method are never told. Checkout is offered only the methods it
    can use, without what the page that manages them shows besides.
 5. Changing the saved methods needs `orders.manage`, also for an agent. To choose or remove one, or to set
@@ -102,8 +104,9 @@ succeed. A payment is a stream of its own, `payments.payment-<id>`. The worker's
    is 409 `payment_creation_in_progress`, or `payment_start_ambiguous` for a new card. The payment stays on record as it
    is, and its orders stay reserved.
 9. No part is paid from a balance: see [what it refuses](#what-it-refuses-and-what-it-keeps).
-10. What fails without a rule of its own is 500, or 409 `payment_start_ambiguous` with a new card, and why is only
-    logged. No log has a card, a token or what Stripe said.
+10. When Stripe fails before it is asked for the payment, which is while it makes the buyer's customer, the answer is
+    400 `validation_failed`, and the orders are free. What else fails without a rule of its own is 500. With a new card
+    both are 409 `payment_start_ambiguous`. Why is only logged. No log has a card, a token or what Stripe said.
 
 ## Changes of saved methods
 
@@ -127,7 +130,9 @@ succeed. A payment is a stream of its own, `payments.payment-<id>`. The worker's
    the request came to. Stripe is not told of it, because the account stays on our page.
 7. What came of a setup is asked by its name at Stripe or by ours. One of another account is `null`, like one
    that saved nothing. The method is saved with what its owner agreed to, in one transaction with what is told
-   of it. What fails without a rule of its own is 500, and why is only logged.
+   of it. When Stripe fails, whether it answers with an error or not at all, that is 400 `validation_failed` in our own
+   words. What else fails without a rule of its own is 500. Why is only logged, without what Stripe said. The
+   TypeScript, here and where a payment is started, answers 500 when Stripe's answer ends early or is no JSON.
 8. A refresh asks Stripe for every method that is not removed, up to eight at once. The TypeScript asks for all
    of them at once. Each is stored in a transaction that reads it again, so one that was removed meanwhile stays
    removed. When Stripe does not answer for one, the others are stored and the request is 500.
@@ -150,12 +155,17 @@ they refuse.
    with the new one.
 2. An id whose payment was started answers with that payment, before the limits or the account are looked at. It has to
    be for the same account, amount, currency, card and quote, or it is 400 `funding_identity_conflict`.
-3. The amount counts against the limit of 30 days from the moment it is reserved. All of an account take turns for
-   that, so requests at once stay within the limit together. It no longer counts once it is sure that no payment came
-   of it.
+3. From the moment it is reserved the amount counts against the limit of 30 days, and against the most an account may
+   hold of added money, beside what its wallet has left of it. A new account has lower limits for one payment and for 30
+   days. All of an account take turns for the reservation, so requests at once stay within the limits together. It no
+   longer counts once it is sure that no payment came of it.
 4. Only the request that recorded first that it would asks Stripe to create the payment, under the key
-   `payments:wallet-funding:<id>:create`. When Stripe does not confirm it, the answer is 201 with the outcome
-   `reconciliation-required`, and the reconciliation finds out. Nothing here asks Stripe to create it again.
+   `payments:wallet-funding:<id>:create`. Before that it looks at the wallet once more, because money may have come back
+   to it. When the amount does not fit any more, the payment ends and Stripe is not asked. So it does, with 400
+   `funding_balance_unavailable`, when the wallet or the reservations cannot be read within five seconds, when the
+   reservation is gone, and when the request recorded more than a minute ago that it would ask. When Stripe does not
+   confirm it, the answer is 201 with the outcome `reconciliation-required`, and the reconciliation finds out. Nothing
+   here asks Stripe to create it again.
 5. `POST …/check` asks Stripe how the payment stands and records it. It has what the card form goes on with only while
    the account may still pay. When Stripe does not answer, the state is `unknown`.
 6. `POST …/refunds` has part or all of a payment paid back. The caller names each refund, and the same name again never
@@ -401,8 +411,11 @@ Whether money can be added is told with the first reason why it cannot:
 3. The Payments Terms, by the events of their activation. While they are in force nobody can add money, because
    nobody can agree to the ones that are published; `incumbent_tests.rs` fails once they can be agreed to. In
    production nobody can while they are not in force either.
-4. The limits in force, or those of the launch, and what the account asked to add in the last 30 days. Limits
-   that cannot be read are `funding_limits_invalid`. The TypeScript API keeps them for up to a second.
+4. The limits in force, or those of the launch. Those of an account (the most it may hold, and the lower ones of a
+   new account) are `funding_account_limits_invalid` when they cannot be read, and those of every payment
+   `funding_limits_invalid`. The TypeScript API keeps the latter for up to a second.
+5. The account's wallet, which has to be read within five seconds: `funding_balance_unavailable`.
+6. What the account asked to add in the last 30 days, and then what it may still hold.
 
 A database that fails and terms with a history that no command writes are 500.
 

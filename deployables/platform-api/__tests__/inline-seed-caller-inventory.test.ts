@@ -6,6 +6,7 @@ import { syncContextProjectionGroups, withSchemaBootstrapLock } from "@chase-set
 import { bootstrapPlatformAdminIdentity } from "@chase-sets/identity/server";
 import { bootstrapPlatformAdminPassword } from "@chase-sets/auth/server";
 import { closePlatformApiPools, createSeedCommandPools } from "../src/database-pools";
+import { recordWorkerStartRows } from "../src/worker-start-rows";
 import { runAdminQaActorFixtures } from "../src/admin-qa-actor-fixtures";
 import { bootstrap, syncBootstrapProjectionGroups } from "../src/bootstrap";
 import { loadBootstrapConfig, type PlatformApiConfig } from "../src/config";
@@ -66,6 +67,7 @@ vi.mock("../src/app", () => ({
 }));
 vi.mock("../src/bootstrap-storage", () => ({ createPlatformBootstrapStoragePorts: vi.fn(() => ({})) }));
 vi.mock("../src/preview-postgres", () => ({ ensurePreviewPostgresDatabases: vi.fn() }));
+vi.mock("../src/worker-start-rows", () => ({ recordWorkerStartRows: vi.fn(async () => undefined) }));
 vi.mock("../src/config", async (original) => ({
   ...(await original<object>()),
   loadBootstrapConfig: vi.fn(() => ({
@@ -345,6 +347,7 @@ describe("inline seed caller inventory (deployable callers)", () => {
     }
     const order = [
       vi.mocked(seedApiHostIfEmpty).mock.invocationCallOrder[0],
+      vi.mocked(recordWorkerStartRows).mock.invocationCallOrder[0],
       vi.mocked(syncContextProjectionGroups).mock.invocationCallOrder[0],
       vi.mocked(bootstrapPlatformAdminIdentity).mock.invocationCallOrder[0],
       vi.mocked(syncContextProjectionGroups).mock.invocationCallOrder[1],

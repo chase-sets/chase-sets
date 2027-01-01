@@ -45,6 +45,16 @@ moves a wallet:
 
 - A label's debit takes it first, from the oldest lot on, and the rest from available
   balance. It leaves what a hold or a refund to the card has set aside.
+- Money that was just added can have to wait before it is spent
+  ([the limits](../../../../../../payments/features/wallet-funding/domain/native-account-limits/README.md)).
+  No new hold takes it. A debit for something already done takes what waits after the
+  available balance that no other hold set aside, and only then goes below zero.
+- A purchase first spends what its own hold set aside, as it was set aside. Payments and
+  Identity are asked when money can be spent only for an amount that no hold covers, and
+  only about lots with money left. While one of them cannot say, all added money waits,
+  and a line on stderr says which did not answer. Nobody is asked while an earlier fact
+  of the page holds Settlement's append lock: the page's facts are then applied again, each in
+  a transaction of its own.
 - A label's credit gives each lot back what the label took from it.
 - A lost card dispute closes its lot to new spending. The next command on that wallet
   that finds nothing set aside in the lot takes the disputed amount back in its own
@@ -57,6 +67,9 @@ moves a wallet:
 to set its money aside, take it, free it or give it back, each once however often it is asked.
 `src/wallet/outside.rs` takes refunds that somebody made at Stripe off a lot, and ends the refund that was held for them
 in the same commit. An operator asks for that through the native API.
+
+`src/wallet/payout.rs` decides what a payout takes: what is sent and then its fee, both or neither, and only from
+available balance that no active hold reserves. The native API stores that with the payout.
 
 `src/wallet/shown.rs` tells an account and an operator what became of that money, lot by lot, for the
 [native API](../../../../payouts/api/settlement-api/README.md). It moves none.
@@ -72,6 +85,9 @@ Settlement.
 ## Grants
 
 - Fulfillment source: SELECT on the event store and its position sequence.
+- Payments: SELECT on `platform_policy_documents` and
+  `payments_wallet_funding_creation_reservations`.
+- Identity: SELECT on `event_store_events`.
 - Settlement target: SELECT, INSERT and UPDATE on
   `settlement_order_fulfillment_sources` and `settlement_marketplace_label_postage`;
   SELECT on `settlement_marketplace_label_postage_activation`; SELECT and INSERT on

@@ -48,6 +48,7 @@ import {
   openMarketplaceListingTermsSession,
   quoteMarketplaceTerms,
   quotePublicStandardMarketplaceTerms,
+  previewListingUnits,
   requoteMarketplaceListingFeeLock,
 } from "../../../support/runtime-support/fee-quotes";
 import type {
@@ -58,6 +59,7 @@ import type {
   MarketplaceListingBatchResult,
   MarketplaceListingFeeLockReportEntry,
   MarketplaceListingFeeHistoryEntry,
+  MarketplaceListingPricePreview,
   MarketplaceListingTermsPreview,
   MarketplacePublicStandardTermsPreview,
 } from "../ui/contracts";
@@ -594,6 +596,10 @@ type MarketplaceListingCoreServices = Readonly<{
   previewListingTerms: (
     params: Readonly<{ accountId: string; priceAmount: string }>,
   ) => Promise<MarketplaceListingTermsPreview>;
+  /** What saving a price on a Listing would give its units, beside today's terms. Refuses what saving would refuse. */
+  previewListingPrice: (
+    params: Readonly<{ accountId: string; listingId: string; priceAmount: string }>,
+  ) => Promise<MarketplaceListingPricePreview>;
   previewPublicStandardListingTerms: (
     params: Readonly<{ priceAmount: string }>,
   ) => Promise<MarketplacePublicStandardTermsPreview>;
@@ -2378,7 +2384,9 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       },
       async (registeredListingIds) => {
         // Checked against the item's own registry inside the append's version guard, so two requests cannot both pass.
-        if (onlyIfUnlisted) await assertStockUnlisted(registeredListingIds, listingId, supply.available_quantity);
+        // The draft Inventory asked for with a new item can come late, when the seller has listed the item themselves.
+        if (onlyIfUnlisted || creationSource === "inventory-new-item-draft")
+          await assertStockUnlisted(registeredListingIds, listingId, onlyIfUnlisted ? supply.available_quantity : 1);
         const quantityCap =
           params.quantityCap ?? (await everythingInStock(registeredListingIds, listingId, supply.available_quantity));
         return { quantityCap, feeLock: quote ? feeLockFromMarketplaceTermsQuote(quantityCap, quote) : null };
@@ -2742,6 +2750,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         shipFromCode: params.shipFromCode,
         shipFromAddress: params.shipFromAddress,
       });
+      const newItem = params.inventoryItemId === inventoryItemIdForDraftRow(params.importRowId);
       const result = await createListingWithSource(
         {
           idempotencyKey: createHash("sha256")
@@ -2758,10 +2767,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         },
         context,
         {
-          creationSource:
-            params.inventoryItemId === inventoryItemIdForDraftRow(params.importRowId)
-              ? "inventory-new-item-draft"
-              : "inventory-import-draft",
+          creationSource: newItem ? "inventory-new-item-draft" : "inventory-import-draft",
         },
       );
       assert(result.feeQuoteFingerprint, "Listing fee quote fingerprint is missing.");
@@ -3008,6 +3014,23 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     },
     previewListingTerms: async (params) => {
       return quoteListingTerms(params.accountId, params.priceAmount);
+    },
+    previewListingPrice: async ({ accountId, listingId, priceAmount }) => {
+      const basis_amount = normalizePriceAmount(priceAmount);
+      const listing = await loadOwnedListingState(listingId, accountId);
+      assertNativeListingCommand(listing);
+      // Every Fee Lock is requoted first: a sold out Listing still has its last ones, and saving the price requotes them.
+      const requoted = previewListingUnits(listing.feeLocks, priceAmount);
+      // The next units of a sold out Listing are all new ones.
+      const listing_units = isListingQuantitySold(listing) ? [] : requoted;
+      try {
+        return { ...(await quoteListingTerms(accountId, priceAmount)), listing_units };
+      } catch (error) {
+        // Today's fee can be above a price that the Listing's own units can have. Only units added now would pay it.
+        if (error instanceof SalesFeeExceedsPriceError && listing_units.length > 0)
+          return { basis_amount, listing_units };
+        throw error;
+      }
     },
     previewPublicStandardListingTerms: async (params) => {
       return quotePublicStandardListingTerms(params.priceAmount);

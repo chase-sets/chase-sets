@@ -1,0 +1,483 @@
+[
+  {
+    "policyKey": "platform-operations.rate-limits",
+    "contextName": "platform-operations",
+    "schemaSummary": "{ incidentMultiplier: number 0.1-10, surfaces: { [surfaceKey]: { max?: integer 1-1000000, windowMs?: integer 1000-86400000, disabled?: boolean } } }",
+    "defaultValue": { "incidentMultiplier": 1, "surfaces": {} }
+  },
+  {
+    "policyKey": "platform-operations.support-deadlines",
+    "contextName": "platform-operations",
+    "schemaSummary": "{ [flowType]: { sellerResponseHours: integer 4-336 or null (structural), supportReviewHours: integer 4-336 } } for every support flow type",
+    "defaultValue": {
+      "product-not-received": { "sellerResponseHours": 48, "supportReviewHours": 24 },
+      "product-not-as-described": { "sellerResponseHours": 48, "supportReviewHours": 24 },
+      "product-damaged": { "sellerResponseHours": 48, "supportReviewHours": 24 },
+      "wrong-product-received": { "sellerResponseHours": 48, "supportReviewHours": 24 },
+      "missing-products": { "sellerResponseHours": 48, "supportReviewHours": 24 },
+      "authenticity-concern": { "sellerResponseHours": 24, "supportReviewHours": 12 },
+      "return-request": { "sellerResponseHours": 48, "supportReviewHours": 24 },
+      "buyer-cancel-request": { "sellerResponseHours": 24, "supportReviewHours": 24 },
+      "seller-cannot-fulfill": { "sellerResponseHours": null, "supportReviewHours": 12 },
+      "refund-status": { "sellerResponseHours": null, "supportReviewHours": 24 },
+      "shipping-label-or-tracking": { "sellerResponseHours": null, "supportReviewHours": 24 },
+      "payment-problem": { "sellerResponseHours": null, "supportReviewHours": 12 }
+    }
+  },
+  {
+    "policyKey": "platform-operations.platform-remedies",
+    "contextName": "platform-operations",
+    "schemaSummary": "{ eligibleReasonCodes, maximumAmountByCapability, maximumPercentageByCapability, splitFundingAllowed, returnRequiredAtOrAboveAmount, allowableRefundTriggers, dualControlAtOrAboveAmount, splitFundingRequiresDualControl, reservationExpiryHours, returnExceptionReasonCodes, escalationReasonCodes }",
+    "defaultValue": {
+      "eligibleReasonCodes": [
+        "insufficient-evidence",
+        "platform-service-failure",
+        "carrier-exception",
+        "customer-protection"
+      ],
+      "maximumAmountByCapability": { "propose": "1000.00", "approve": "250.00", "approveElevated": "5000.00" },
+      "maximumPercentageByCapability": { "propose": 100, "approve": 100, "approveElevated": 100 },
+      "splitFundingAllowed": true,
+      "returnRequiredAtOrAboveAmount": "500.00",
+      "allowableRefundTriggers": ["immediate", "carrier-accepted", "delivered", "facility-intake", "operator-release"],
+      "dualControlAtOrAboveAmount": "500.00",
+      "splitFundingRequiresDualControl": true,
+      "reservationExpiryHours": 24,
+      "returnExceptionReasonCodes": ["unsafe-return", "lost-return", "cost-disproportionate", "documented-exception"],
+      "escalationReasonCodes": [
+        "coverage-rejected",
+        "reservation-expired",
+        "carrier-exception",
+        "refund-failure",
+        "reconciliation-stuck",
+        "policy-exception"
+      ]
+    }
+  },
+  {
+    "policyKey": "platform-operations.seller-compliance-cohort",
+    "contextName": "platform-operations",
+    "schemaSummary": "policy-configured rolling-window seller compliance cohort; nullable until counsel-approved activation",
+    "defaultValue": {
+      "activated": false,
+      "currencyCode": null,
+      "qualifyingTransactionCount": null,
+      "qualifyingGrossCents": null,
+      "disclosureGrossCents": null,
+      "windowMonths": null,
+      "lookbackMonths": null,
+      "comparisonIsInclusive": null,
+      "saleUnit": null,
+      "qualifyingGrossBasis": null,
+      "refundTreatment": null,
+      "postCaptureCancellationTreatment": null,
+      "mixedLineTreatment": null,
+      "unclassifiableTreatment": null,
+      "classificationRules": null
+    }
+  },
+  {
+    "policyKey": "platform-operations.risk-alert-thresholds",
+    "contextName": "platform-operations",
+    "schemaSummary": "{ chargebackLookbackDays, chargebackMinCount, chargebackMinRateBps, newSellerAgeDays, newSellerListingWindowHours, newSellerListingValue24hCents, newSellerListingValueCurrencyCode, reviewWindowHours, review24hCount, medianReviewerAgeDays, youngBuyerAgeDays, youngBuyerSpendWindowHours, youngBuyerSpend24hCents }",
+    "defaultValue": {
+      "chargebackLookbackDays": 30,
+      "chargebackMinCount": 2,
+      "chargebackMinRateBps": 200,
+      "newSellerAgeDays": 30,
+      "newSellerListingWindowHours": 24,
+      "newSellerListingValue24hCents": 250000,
+      "newSellerListingValueCurrencyCode": "USD",
+      "reviewWindowHours": 24,
+      "review24hCount": 5,
+      "medianReviewerAgeDays": 7,
+      "youngBuyerAgeDays": 7,
+      "youngBuyerSpendWindowHours": 24,
+      "youngBuyerSpend24hCents": 200000
+    }
+  },
+  {
+    "policyKey": "payments.wallet-funding-limits",
+    "contextName": "payments",
+    "schemaSummary": "payments.wallet-funding-limits/v1: closed positive decimal limits; rollingWindowDays: 30; allowedCurrencies: usd[]; allowedMethods: card[]",
+    "defaultValue": {
+      "minimumAmount": "5.00",
+      "maximumAmount": "500.00",
+      "rollingThirtyDayMaximumAmount": "2000.00",
+      "rollingWindowDays": 30,
+      "allowedCurrencies": ["usd"],
+      "allowedMethods": ["card"]
+    }
+  },
+  {
+    "policyKey": "payments.wallet-funding-account-limits",
+    "contextName": "payments",
+    "schemaSummary": "payments.wallet-funding-account-limits/v1: maximumBalanceAmount, newAccountMaximumAmount and newAccountRollingThirtyDayMaximumAmount: positive decimals; newAccountDays: 0-365; spendWaitHours.card.newAccount and .established: 0-720; absent members take their defaults",
+    "defaultValue": {
+      "maximumBalanceAmount": "2000.00",
+      "newAccountDays": 30,
+      "newAccountMaximumAmount": "100.00",
+      "newAccountRollingThirtyDayMaximumAmount": "200.00",
+      "spendWaitHours": { "card": { "newAccount": 72, "established": 0 } }
+    }
+  },
+  {
+    "policyKey": "payments.card-authentication",
+    "contextName": "payments",
+    "schemaSummary": "payments.card-authentication/v1: closed; highPaymentAmount and highSellerExposureAmount are positive two-decimal amounts",
+    "defaultValue": { "highPaymentAmount": "250.00", "highSellerExposureAmount": "250.00" }
+  },
+  {
+    "policyKey": "identity.terms-of-service-active-version",
+    "contextName": "identity",
+    "schemaSummary": "{ version: string matching /^v[1-9][0-9]*$/ }",
+    "defaultValue": { "version": "v3" }
+  },
+  {
+    "policyKey": "settlement.clearance-window",
+    "contextName": "settlement",
+    "schemaSummary": "{ baseClearanceDays: integer 0-30, extendedClearanceDays: integer 0-30 (>= base), highValueThresholdAmount: decimal string >= 0 }",
+    "defaultValue": { "baseClearanceDays": 2, "extendedClearanceDays": 7, "highValueThresholdAmount": "250.00" }
+  },
+  {
+    "policyKey": "settlement.staging-proof-credit",
+    "contextName": "settlement",
+    "schemaSummary": "{ enabled: boolean, proofAccountId: AccountId | null }; immutable account pin; staging only",
+    "defaultValue": { "enabled": false, "proofAccountId": null }
+  },
+  {
+    "policyKey": "settlement.payout-bounds",
+    "contextName": "settlement",
+    "schemaSummary": "{ currencyCode: 'usd', minimumAmount: decimal string >= 0, maximumAmount: decimal string >= minimumAmount }",
+    "defaultValue": { "currencyCode": "usd", "minimumAmount": "5.00", "maximumAmount": "10000.00" }
+  },
+  {
+    "policyKey": "settlement.payout-fee",
+    "contextName": "settlement",
+    "schemaSummary": "{ label: non-empty string, percentageBps: integer 0-1000, fixedAmount: USD 0.00-5.00, firstPayoutOfMonthFixedAmount: USD 0.00-5.00 }",
+    "defaultValue": {
+      "label": "Payout fee",
+      "percentageBps": 25,
+      "fixedAmount": "0.25",
+      "firstPayoutOfMonthFixedAmount": "0.00"
+    }
+  },
+  {
+    "policyKey": "settlement.wallet-adjustment-limits",
+    "contextName": "settlement",
+    "schemaSummary": "{ haltNewActions: boolean, perAdjustmentMaxAmount: decimal string >= 0, perAccountWindowMaxAmount: decimal string >= 0, perAccountWindowMaxCount: integer 1-100000, perOperatorWindowMaxAmount: decimal string >= 0, perOperatorWindowMaxCount: integer 1-100000, windowHours: integer 1-720 }",
+    "defaultValue": {
+      "haltNewActions": false,
+      "perAdjustmentMaxAmount": "1000000.00",
+      "perAccountWindowMaxAmount": "2000.00",
+      "perAccountWindowMaxCount": 5,
+      "perOperatorWindowMaxAmount": "10000.00",
+      "perOperatorWindowMaxCount": 20,
+      "windowHours": 24
+    }
+  },
+  {
+    "policyKey": "settlement.wallet-adjustment-controls",
+    "contextName": "settlement",
+    "schemaSummary": "{ highValueCreditThresholdAmount: decimal string >= 0, highValueDebitThresholdAmount: decimal string >= 0, recentAuthMaxAgeMinutes: integer > 0 }",
+    "defaultValue": {
+      "highValueCreditThresholdAmount": "500.00",
+      "highValueDebitThresholdAmount": "500.00",
+      "recentAuthMaxAgeMinutes": 15
+    }
+  },
+  {
+    "policyKey": "settlement.account-linkage-flags",
+    "contextName": "settlement",
+    "schemaSummary": "{ minimumClusterSize: integer 2-1000, sharedInstrumentEnabled: boolean, sharedAddressEnabled: boolean }",
+    "defaultValue": { "minimumClusterSize": 2, "sharedInstrumentEnabled": true, "sharedAddressEnabled": true }
+  },
+  {
+    "policyKey": "commercial-terms.marketplace-sales-fee-schedule",
+    "contextName": "commercial-terms",
+    "schemaSummary": "{ label, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, marketplaceSalesFeeCapAmount, shippingAllowancePercentageBps }",
+    "defaultValue": {
+      "label": "Standard seller terms",
+      "marketplaceSalesFeePercentageBps": 299,
+      "marketplaceSalesFeeFixedAmount": "0.00",
+      "marketplaceSalesFeeCapAmount": "25.00",
+      "shippingAllowancePercentageBps": 500
+    }
+  },
+  {
+    "policyKey": "commercial-terms.checkout-processing-fee",
+    "contextName": "commercial-terms",
+    "schemaSummary": "{ enabledJurisdictions: string[], base: { percentageBps, fixedAmount }, methodAdjustments: [{ paymentMethodCategory, percentageBpsDelta, fixedAmountDelta }] }",
+    "defaultValue": {
+      "enabledJurisdictions": ["US"],
+      "base": { "percentageBps": 290, "fixedAmount": "0.30" },
+      "methodAdjustments": [
+        { "paymentMethodCategory": "card", "percentageBpsDelta": 0, "fixedAmountDelta": "0.00" },
+        { "paymentMethodCategory": "bank-account", "percentageBpsDelta": -240, "fixedAmountDelta": "-0.30" },
+        { "paymentMethodCategory": "platform-credit", "percentageBpsDelta": -290, "fixedAmountDelta": "-0.30" }
+      ]
+    }
+  },
+  {
+    "policyKey": "commercial-terms.authenticity-fee",
+    "contextName": "commercial-terms",
+    "schemaSummary": "{ optInThresholdAmount: string, bands: [{ minOrderValueAmount, category: \"any\", flatAmount, percentageBps, capAmount }] }",
+    "defaultValue": {
+      "optInThresholdAmount": "100.00",
+      "bands": [
+        {
+          "minOrderValueAmount": "0.00",
+          "category": "any",
+          "flatAmount": "8.00",
+          "percentageBps": 200,
+          "capAmount": "50.00"
+        }
+      ]
+    }
+  },
+  {
+    "policyKey": "marketplace.listing-gate",
+    "contextName": "marketplace",
+    "schemaSummary": "{ maxActiveAnonymousListingDrafts: integer 1-1000, anonymousListingDraftTtlDays: integer 1-365, maxListingEvidenceUploadBytes: integer 1-104857600, maxListingEvidenceCount: integer 1-200, maxListingEvidenceTotalBytes: integer 1-1073741824, evidenceGarbageCollectionSafeDelayHours: integer 1-8760 }",
+    "defaultValue": {
+      "maxActiveAnonymousListingDrafts": 20,
+      "anonymousListingDraftTtlDays": 30,
+      "maxListingEvidenceUploadBytes": 10485760,
+      "maxListingEvidenceCount": 24,
+      "maxListingEvidenceTotalBytes": 62914560,
+      "evidenceGarbageCollectionSafeDelayHours": 168
+    }
+  },
+  {
+    "policyKey": "marketplace.offer-payment-consent",
+    "contextName": "marketplace",
+    "schemaSummary": "{ approvedConsentVersion: null or an offer-automatic-charge-v<N> version }",
+    "defaultValue": { "approvedConsentVersion": null }
+  },
+  {
+    "policyKey": "marketplace.seller-behavioral-metrics",
+    "contextName": "marketplace",
+    "schemaSummary": "{ windowDays: integer 7-365, minDisplayOrderCount: integer 1-1000, dispatchWindowHours: integer 1-720, buyerFacingChipsEnabled: boolean }",
+    "defaultValue": {
+      "windowDays": 90,
+      "minDisplayOrderCount": 10,
+      "dispatchWindowHours": 48,
+      "buyerFacingChipsEnabled": false
+    }
+  },
+  {
+    "policyKey": "marketplace.listing-bulk-price-update",
+    "contextName": "marketplace",
+    "schemaSummary": "{ chunkSize: integer 1-500, yieldIntervalMs: integer 0-60000 }",
+    "defaultValue": { "chunkSize": 50, "yieldIntervalMs": 25 }
+  },
+  {
+    "policyKey": "marketplace.listing-report-auto-unlist",
+    "contextName": "marketplace",
+    "schemaSummary": "{ distinctReporterThreshold: integer 2-100, windowDays: integer 1-90 }",
+    "defaultValue": { "distinctReporterThreshold": 3, "windowDays": 7 }
+  },
+  {
+    "policyKey": "pricing.market-stat-hygiene",
+    "contextName": "pricing",
+    "schemaSummary": "{ minimumTradeSample: integer 1-50, lookbackDays: { short: integer 1-365, long: integer 1-365 (>= short) }, outlierTrimPercentile: integer 0-25 (each tail), rollupCloserTrailingWindowDays: integer 1-30 }",
+    "defaultValue": {
+      "minimumTradeSample": 3,
+      "lookbackDays": { "short": 30, "long": 90 },
+      "outlierTrimPercentile": 5,
+      "rollupCloserTrailingWindowDays": 3
+    }
+  },
+  {
+    "policyKey": "pricing.market-analytics-display",
+    "contextName": "pricing",
+    "schemaSummary": "{ showVerifiedMarkers: boolean, publicPageHistoryWindowDays: integer 30-365, publicPageCacheTtlSeconds: integer 60-604800 }",
+    "defaultValue": {
+      "showVerifiedMarkers": true,
+      "publicPageHistoryWindowDays": 180,
+      "publicPageCacheTtlSeconds": 86400
+    }
+  },
+  {
+    "policyKey": "pricing.market-estimate",
+    "contextName": "pricing",
+    "schemaSummary": "{ decayHalfLifeDays: integer 1-365, lookbackDays: integer 1-365, estimatePercentile: integer 1-99, bandLowPercentile: integer 0-99 (<= estimatePercentile), bandHighPercentile: integer 1-100 (>= estimatePercentile), sourceWeights: { platformVerifiedTrade: 0-1, platformTrade: 0-1, externalComp: 0-1 (descending) }, minimumComparableSales: integer 1-50, minimumEffectiveSampleSize: number 1-50 (effective-sample-size gate; optional, default 2), outlierPriceRatio: number 2-1000 (winsorizing outlier guard; optional, default 10), maximumParticipantWeightShare: number >0-1 (buyer cap against post-cap blend total; optional, default 0.3), confidenceSampleSizes: { medium: integer 1-500, high: integer 1-500 (>= medium) }, freshForHours: integer 1-336 }",
+    "defaultValue": {
+      "decayHalfLifeDays": 7,
+      "lookbackDays": 90,
+      "estimatePercentile": 50,
+      "bandLowPercentile": 20,
+      "bandHighPercentile": 80,
+      "sourceWeights": { "platformVerifiedTrade": 1, "platformTrade": 0.7, "externalComp": 0.4 },
+      "minimumComparableSales": 3,
+      "minimumEffectiveSampleSize": 2,
+      "outlierPriceRatio": 10,
+      "maximumParticipantWeightShare": 0.3,
+      "confidenceSampleSizes": { "medium": 8, "high": 20 },
+      "freshForHours": 48
+    }
+  },
+  {
+    "policyKey": "pricing.demand-curve",
+    "contextName": "pricing",
+    "schemaSummary": "Closed demand-curve policy: ordered provider conditions, decay/history/sales cap, horizon, percentiles, sibling reach, Zipf bounds, and freshForHours: integer 1-336 (optional, default 48).",
+    "defaultValue": {
+      "conditionOrder": ["Near Mint", "Lightly Played", "Moderately Played", "Heavily Played", "Damaged"],
+      "decayHalfLifeDays": 7,
+      "historyDays": 90,
+      "salesLimit": 100,
+      "hopelessHorizonDays": 365,
+      "freshForHours": 48,
+      "minimumObservationsPerCondition": 2,
+      "percentiles": [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95],
+      "siblingRatioReachLimit": 25,
+      "zipfExponentBounds": { "minimum": 0, "maximum": 2 }
+    }
+  },
+  {
+    "policyKey": "pricing.economics",
+    "contextName": "pricing",
+    "schemaSummary": "{ seller handling money/bps, cost defaults/coverage, observed hold/turnaround median policy, numeric hurdle }",
+    "defaultValue": {
+      "sellerHandlingRelativeBps": 0,
+      "sellerHandlingFixedPerUnitAmount": "0.30",
+      "sellerHandlingCapPerUnitAmount": null,
+      "costBasisDiscountPerUnitAmount": "0.30",
+      "defaultCostBasisShareOfMarketBps": 7200,
+      "minimumCostBasisCoverageBps": 5000,
+      "defaultObservedHoldDays": 30,
+      "defaultTurnaroundDays": 28,
+      "defaultDailyReturnHurdle": 0.005,
+      "observationWindowDays": 180,
+      "minimumHoldSamples": 5,
+      "minimumTurnaroundSamples": 5,
+      "observationStatistic": "median",
+      "maximumObservationDurationDays": 180
+    }
+  },
+  {
+    "policyKey": "pricing.price-signal",
+    "contextName": "pricing",
+    "schemaSummary": "{ productsPerPass: integer 1-5 }",
+    "defaultValue": { "productsPerPass": 5 }
+  },
+  {
+    "policyKey": "pricing.provider-observation",
+    "contextName": "pricing",
+    "schemaSummary": "{ capturesPerPass: integer 1-5, currency: lowercase ISO alpha-3, freeShippingThreshold: money, secondaryTimeoutMs, listings, sales }",
+    "defaultValue": {
+      "capturesPerPass": 5,
+      "currency": "usd",
+      "freeShippingThreshold": "5.00",
+      "secondaryTimeoutMs": 15000,
+      "listings": {
+        "pageSize": 50,
+        "pageBudget": 10,
+        "deliveredCeiling": "1000.00",
+        "verifiedSellersOnly": true,
+        "excludeOwnSeller": true
+      },
+      "sales": {
+        "pageSize": 25,
+        "pageBudget": 4,
+        "limit": 100,
+        "conditions": [],
+        "languages": [],
+        "variants": [],
+        "listingType": "ListingWithoutPhotos"
+      }
+    }
+  },
+  {
+    "policyKey": "pricing.repricing-engine",
+    "contextName": "pricing",
+    "schemaSummary": "{ productRoundCooldownMinutes: 15-60, pauseResumeStableHours: 1-72, repauseCooldownHours: 0-24, lastSoldFreshForDays: 1-365, shippingBasketHistoryDays: integer 1-365, hardAskOutlierPriceRatio: 2-1000, spiralBreakerRounds: integer 2-10, spiralBreakerFreezeMinutes: 60-1440 }",
+    "defaultValue": {
+      "productRoundCooldownMinutes": 30,
+      "pauseResumeStableHours": 12,
+      "repauseCooldownHours": 1,
+      "lastSoldFreshForDays": 30,
+      "shippingBasketHistoryDays": 90,
+      "hardAskOutlierPriceRatio": 10,
+      "spiralBreakerRounds": 3,
+      "spiralBreakerFreezeMinutes": 120
+    }
+  },
+  {
+    "policyKey": "pricing.repricing-management",
+    "contextName": "pricing",
+    "schemaSummary": "{ floorBindingAlertDays: integer 1-90 (default 7), digestSettleMinutes: integer 1-120 (default 10), digestLagWarnHours: integer 1-48 (default 6) }",
+    "defaultValue": { "floorBindingAlertDays": 7, "digestSettleMinutes": 10, "digestLagWarnHours": 6 }
+  },
+  {
+    "policyKey": "pricing.forecast-ledger",
+    "contextName": "pricing",
+    "schemaSummary": "{ horizonsDays: ascending integers 1-90 (default [14, 21, 28]), graceDays: integer below the shortest horizon (default 2), adoptedForecastKind: Forecast Kind name (default curve), adoptionHorizonDays: one of horizonsDays (default 21), gradeDisclosureMinimumCount: positive safe integer (default 30) }",
+    "defaultValue": {
+      "horizonsDays": [14, 21, 28],
+      "graceDays": 2,
+      "adoptedForecastKind": "curve",
+      "adoptionHorizonDays": 21,
+      "gradeDisclosureMinimumCount": 30
+    }
+  },
+  {
+    "policyKey": "pricing.bulk-reprice-ingestion",
+    "contextName": "pricing",
+    "schemaSummary": "{ enabled: boolean, chunkSize: integer 1-500, yieldIntervalMs: integer 0-60000, maxActiveJobsPerAccount: integer 1, maxRowsPerUpload: integer 1-1000000, createJobRateLimitMax: integer 1-1000, createJobRateLimitWindowMs: integer 1000-86400000 }",
+    "defaultValue": {
+      "enabled": false,
+      "chunkSize": 200,
+      "yieldIntervalMs": 25,
+      "maxActiveJobsPerAccount": 1,
+      "maxRowsPerUpload": 250000,
+      "createJobRateLimitMax": 10,
+      "createJobRateLimitWindowMs": 60000
+    }
+  },
+  {
+    "policyKey": "public-presence.beta-waves",
+    "contextName": "public-presence",
+    "schemaSummary": "{ waves: [{ waveNumber, opensAt, inviteCount, rolloutExposurePercent }], publicLaunchAt, operationsGates }",
+    "defaultValue": {
+      "waves": [
+        { "waveNumber": 1, "opensAt": "2026-07-31T00:00:00.000Z", "inviteCount": 100, "rolloutExposurePercent": 10 },
+        { "waveNumber": 2, "opensAt": "2026-08-07T00:00:00.000Z", "inviteCount": 250, "rolloutExposurePercent": 25 },
+        { "waveNumber": 3, "opensAt": "2026-08-14T00:00:00.000Z", "inviteCount": 500, "rolloutExposurePercent": 50 }
+      ],
+      "publicLaunchAt": "2026-09-01T00:00:00.000Z",
+      "operationsGates": {
+        "maxCheckoutFailureRatePercent": 2,
+        "requireNearRealTimeProjections": true,
+        "requireSupportWithinSoloOperatorCapacity": true
+      }
+    }
+  },
+  {
+    "policyKey": "discovery.query-vocabulary",
+    "contextName": "discovery",
+    "schemaSummary": "{ expansions: { [key: one lowercase search word, at most 32 characters and no digits]: expansion of 1-6 words, each at most 32 characters, at most 200 characters in all }, at most 200 entries }",
+    "defaultValue": {
+      "expansions": {
+        "etb": "elite trainer box",
+        "bb": "booster box",
+        "pkmn": "pokemon",
+        "zard": "charizard",
+        "ygo": "yu-gi-oh"
+      }
+    }
+  },
+  {
+    "policyKey": "ordering.shipping-rates",
+    "contextName": "ordering",
+    "schemaSummary": "{ letterAmount, standardParcelAmount, expeditedParcelAmount, priorityParcelAmount, parcelAdditionalOunceAmount: two-decimal amount 0.00-100.00, parcelIncludedOunces: integer 0-1000 }",
+    "defaultValue": {
+      "letterAmount": "1.49",
+      "standardParcelAmount": "4.99",
+      "expeditedParcelAmount": "7.49",
+      "priorityParcelAmount": "9.99",
+      "parcelIncludedOunces": 4,
+      "parcelAdditionalOunceAmount": "0.32"
+    }
+  }
+]

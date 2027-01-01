@@ -1,9 +1,6 @@
-//! The rarity of a promoted Japanese card whose own record has none, from the English print of the
-//! same artwork. `fillMissingRarity` and `english-print-rarity-source.ts`.
-use super::{
-    super::{Applied, sized},
-    *,
-};
+//! The rarity of a promoted Japanese card that had none: the one its own record states since, or that of
+//! the English print of the same artwork. `fillMissingRarity` and `english-print-rarity-source.ts`.
+use super::{super::Applied, *};
 use crate::promotion::artwork;
 
 const RARITY: &str = "rarity";
@@ -30,7 +27,8 @@ impl<'a> Past<'a> {
         })
     }
 
-    /// `missingRarityField`: the field of a rarity that neither the plan nor a reviewer settled.
+    /// `missingRarityField`: the field of a Japanese TCGdex card's rarity that neither the plan nor a
+    /// reviewer settled.
     fn lacks_rarity(&self) -> Option<String> {
         let path = Value::from(snapshot::path_of(RARITY));
         let is_approved = match &self.snapshot["proposedCatalogItemFacts"][RARITY] {
@@ -39,10 +37,9 @@ impl<'a> Past<'a> {
             _ => true,
         };
         let language = text(&self.snapshot["identity"], "languageCode");
-        let mut members = list(self.snapshot, "membership").iter();
         let is_left = !is_approved
             && language.is_some_and(|language| same(language, "ja"))
-            && members.any(|of| is_filled(text(of, "providerKey"), text(of, "externalKey")))
+            && self.is_told_by_tcgdex()
             && !self.is_reviewed(&path);
         if !is_left {
             return None;
@@ -60,7 +57,7 @@ impl<'a> Past<'a> {
         }
         let mut last = history.iter().rev();
         let last = last.find(|entry| sets(entry, field));
-        let last = last.and_then(|entry| entry.corrects.as_ref());
+        let last = last.and_then(Entry::corrects);
         item.is_open()
             && item.field(field).is_some()
             && last.is_some_and(|last| {
@@ -107,7 +104,17 @@ async fn filled<S: Store>(
     }
 
     let members = members(store, snapshot, |_| false).await?;
-    let authors = current_authors(store, unit, &describing(&members, &[])).await?;
+    // A record that states the card's rarity since can also state another finish of the same card.
+    let refinished = match past.finish() {
+        Some(field) => {
+            let is_corrected = past.wrote_last(&history, &field);
+            finish::refinished(store, unit, snapshot, &members, is_corrected).await?
+        }
+        None => Vec::new(),
+    };
+    let described = described(&members, &refinished);
+    let describing: Vec<_> = described.iter().map(|of| &of.current).collect();
+    let authors = current_authors(store, unit, &describing).await?;
     let mut stated = authors.iter();
     let is_stated = stated.any(|of| past.stated(RARITY, of.revision.facts()).is_some());
     let own = past.corrected(&[(RARITY, field.clone())], &authors).pop();
@@ -142,7 +149,7 @@ async fn filled<S: Store>(
         reuse: &[],
         blueprint: blueprint.unwrap_or_default(),
     };
-    let session = acquired(store, wanted, &author::pinned(&authors)).await?;
+    let session = acquired(store, wanted).await?;
     let target = held(&session)?;
     let baseline = session.evidence.item_history(id);
     let language = text(&snapshot["identity"], "languageCode").unwrap_or_default();
@@ -154,23 +161,14 @@ async fn filled<S: Store>(
         return Ok(false);
     }
     verified(baseline, plan, Expected::Followed)?;
-    let write = Write {
-        stream: session.item_stream(),
-        expected: baseline.len(),
-        events: target.decide(&change.command())?.into_iter().collect(),
-    };
-    sized(&write)?;
-    let fence = Write {
-        events: Vec::new(),
-        ..write.clone()
-    };
-    let fence = session.fenced(vec![fence])?;
-    must::<S>(stored(store, &fence).await?)?;
-    let why = Correction {
+    let by = By::Candidate(Correction {
         candidate: unit.candidate.to_owned(),
         english: english.map(|print| [print.observation, print.external, print.hash]),
-    };
-    must::<S>(store.correct(&write, &why).await?)?;
+    });
+    let event = target.decide(&change.command())?;
+    let writes = session.append(event.map(|event| event.by(by)).into_iter().collect())?;
+    allowed(store, &author::pinned(&authors)).await?;
+    must::<S>(stored(store, &writes).await?)?;
     Ok(true)
 }
 

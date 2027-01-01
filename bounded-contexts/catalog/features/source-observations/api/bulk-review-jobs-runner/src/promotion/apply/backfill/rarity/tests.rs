@@ -32,10 +32,14 @@ fn stored_as(world: &mut World, hash: &str) {
 
 /// A Japanese card without a rarity, and its English set.
 fn world() -> World {
+    world_of("SV1a-078")
+}
+
+fn world_of(card: &str) -> World {
     let mut world = pokemon(Value::Null);
     for history in world.streams.values_mut() {
         let written = history[0].payload.to_string();
-        let written = written.replace("card-1", "SV1a-078");
+        let written = written.replace("card-1", card);
         history[0].payload = serde_json::from_str(&written).unwrap();
     }
     let own = &mut world.streams.get_mut(RECORD).unwrap()[0].payload;
@@ -81,7 +85,7 @@ fn a_promoted_card_gets_the_rarity_of_its_english_print() {
     let (stream, _) = made(&world);
     let last = world.streams[&stream].last().unwrap();
     assert_eq!(last.payload, json!({ "fieldId": FIELD, "value": SETTLED }));
-    let why = last.corrects.as_ref().unwrap();
+    let why = last.corrects().unwrap();
     assert_eq!(
         why.metadata(),
         json!({
@@ -129,7 +133,22 @@ fn its_own_rarity_counts_for_more() {
     }
     let (stream, _) = made(&world);
     let last = world.streams[&stream].last().unwrap();
-    assert_eq!(last.corrects, Some(Correction::of("c1")));
+    assert_eq!(last.corrects(), Some(&Correction::of("c1")));
+}
+
+#[test]
+fn a_rarity_that_its_record_states_since_needs_no_english_print() {
+    let mut world = world_of("S9a-071");
+    assert_eq!(run(&mut world, "job_1").status, "promoted");
+    assert_eq!(rarity(&world), None);
+    assert_eq!(run(&mut world, "job_2").status, SKIPPED);
+    says(&mut world, "h2", "Character Rare".into());
+    assert_eq!(run(&mut world, "job_3").status, "promoted");
+    assert_eq!(rarity(&world), Some("Character Rare".into()));
+    let (stream, _) = made(&world);
+    let last = world.streams[&stream].last().unwrap();
+    assert_eq!(last.corrects(), Some(&Correction::of("c1")));
+    assert_eq!(run(&mut world, "job_4").status, SKIPPED);
 }
 
 #[test]
@@ -175,15 +194,15 @@ fn only_a_rarity_nobody_settled_may_be_missing() {
     let snapshot = |of: &mut Candidate, change: fn(&mut Value)| {
         change(of.snapshot.as_mut().unwrap());
     };
-    let changes: [&dyn Fn(&mut Candidate); 7] = [
+    let mut of_any_set = candidate.clone();
+    snapshot(&mut of_any_set, |of| {
+        of["membership"][0]["externalKey"] = "SV5K-078".into();
+    });
+    assert!(may_lack(unit, &of_any_set));
+    let changes: [&dyn Fn(&mut Candidate); 6] = [
         &|of| of.plan.as_mut().unwrap()["mode"] = Mode::Link.name().into(),
         &|of| of.plan.as_mut().unwrap()["catalogMapping"]["fields"] = json!([]),
         &|of| snapshot(of, |of| of["identity"]["languageCode"] = "en".into()),
-        &|of| {
-            snapshot(of, |of| {
-                of["membership"][0]["externalKey"] = "SV5K-078".into()
-            })
-        },
         &|of| {
             snapshot(of, |of| {
                 of["membership"][0]["providerKey"] = "scrydex".into()
@@ -212,11 +231,10 @@ fn an_item_that_moves_meanwhile_ends_the_try() {
     let note = Entry {
         kind: FIELD_SET.into(),
         payload: json!({ "fieldId": "note", "value": "x" }),
-        corrects: None,
+        by: None,
         at: None,
     };
-    // Its target is looked for again, and what is written after that is not.
-    world.others = vec![Some((stream.clone(), note)), None];
+    world.others = vec![Some((stream.clone(), note))];
     let told = run_with(&mut world, "job_2", &unmade(), 9).unwrap_err();
     assert_eq!(told.words, MOVED);
     assert_eq!(rarity(&world), None);

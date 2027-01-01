@@ -2,7 +2,7 @@
 //! a transaction of its own, so nothing is locked while a picture is made, and what an ended
 //! step wrote is found again by whoever tries the unit next.
 use super::{
-    Correction, Refusal, alike,
+    Refusal, alike,
     approval::{self, Candidate},
     artwork,
     author::{self, Author, Versions, authors},
@@ -40,8 +40,6 @@ mod english;
 
 /// `promotionApplicationVersion`
 pub const VERSION: u64 = 1;
-/// How often a target is looked for again because something about it moved.
-const SEARCHES: usize = 3;
 /// `EVENT_STORE_MAX_PAYLOAD_BYTES`
 const LARGEST: usize = 65_536;
 
@@ -104,13 +102,6 @@ pub trait Store:
     /// Stores all of these, in their order, or nothing and false once one of the streams is at
     /// another version.
     async fn write(&mut self, writes: &[Write]) -> Result<bool, <Self as Store>::Fault>;
-
-    /// The same for events that an applied candidate adds to its Item.
-    async fn correct(
-        &mut self,
-        write: &Write,
-        why: &Correction,
-    ) -> Result<bool, <Self as Store>::Fault>;
 
     /// The card of an observation, while this is the record that is stored of it.
     async fn tcgdex_card(
@@ -210,7 +201,7 @@ pub struct Prepared {
     order: Option<Order>,
 }
 
-/// A plan that is kept, and the hold on its target.
+/// A plan that an earlier release kept before it wrote the Item, and the hold on its target.
 #[derive(Debug, Clone)]
 pub struct Bound {
     candidate: Candidate,
@@ -531,12 +522,13 @@ async fn prepared<S: Store>(
     };
     // Looking for a set waits for every append in progress, and one of them may wait for a stream
     // that the bindings of the target lock.
-    let mut rests_on = Vec::new();
+    let mut guards = Vec::new();
     for author in authors {
-        rests_on.extend(material(store, author, scope).await?.1);
+        let versions = rests_on(store, author, scope, &references.target).await?;
+        guards.extend(versions.ok_or_else(Failed::<S>::moved)?);
     }
-    let mut session = acquired(store, target, &profiles).await?;
-    for (stream, version) in rests_on {
+    let mut session = acquired(store, target).await?;
+    for (stream, version) in guards {
         session.guard(&stream, version)?;
     }
     let target = held(&session)?;
@@ -606,6 +598,18 @@ async fn material<S: Store>(
     Ok((found.await?, hierarchy.versions))
 }
 
+/// `guardPromotionMaterial`: the versions that the choice of this record rests on. None if a
+/// promotion would choose another one now, and has to plan again.
+async fn rests_on<S: Store>(
+    store: &mut S,
+    author: &Author,
+    scope: &str,
+    chosen: &str,
+) -> Result<Option<HashMap<String, usize>>, Failed<S>> {
+    let (found, versions) = material(store, author, scope).await?;
+    Ok((chosen.is_empty() || found == chosen).then_some(versions))
+}
+
 /// The Item a promotion has hold of.
 fn held(session: &Session) -> Result<&Item, Refusal> {
     let item = session.evidence.items.get(&session.target);
@@ -616,25 +620,13 @@ fn held(session: &Session) -> Result<&Item, Refusal> {
 async fn acquired<S: Store>(
     store: &mut S,
     wanted: target::Wanted<'_>,
-    profiles: &[Pinned],
 ) -> Result<Session, Failed<S>> {
-    let mut is_allowed = false;
-    for _ in 0..SEARCHES {
-        store.ready().await?;
-        let (keys, targets) = (wanted.keys()?, wanted.targets());
-        let evidence = discovery::discover(store, keys, &targets).await?;
-        let target = wanted.select(&evidence)?;
-        let operation = store.operation().await?;
-        let (mut session, writes) = Session::open(evidence, target, operation)?;
-        if !is_allowed {
-            allowed(store, profiles).await?;
-            is_allowed = true;
-        }
-        if fenced(store, &mut session, writes).await? {
-            return Ok(session);
-        }
-    }
-    Err(Refusal::from("promotion-target-rediscovery-exhausted").into())
+    store.ready().await?;
+    let (keys, targets) = (wanted.keys()?, wanted.targets());
+    let evidence = discovery::discover(store, keys, &targets).await?;
+    let target = wanted.select(&evidence)?;
+    let operation = store.operation().await?;
+    Ok(Session::open(evidence, target, operation)?)
 }
 
 /// `pinnedProfileAuthority`: holds the profiles, once it is sure that each may still promote.
@@ -702,7 +694,8 @@ fn own_references(snapshot: &Value, session: &Session) -> Result<Value, Refusal>
     Ok(own.into())
 }
 
-/// The plan with its picture, the approval it is bound to, and its execution.
+/// The plan with its picture. The approval it is bound to, the plan, the Item's events and the
+/// candidate's word that it is done are one append.
 async fn planned<S: Store>(
     store: &mut S,
     unit: Unit<'_>,
@@ -716,7 +709,7 @@ async fn planned<S: Store>(
         catalog,
         references,
         mode,
-        session,
+        mut session,
         profiles,
         order,
     } = prepared;
@@ -787,34 +780,44 @@ async fn planned<S: Store>(
     let written = candidate.plan(&plan, &now).map_err(Refusal::plain)?;
     candidate = candidate.with(&written)?;
     events.push(written);
-    must::<S>(kept(store, unit, expected, events).await?)?;
-    let plan = candidate.plan.clone().unwrap_or(plan);
-    let bound = Bound {
-        candidate,
-        plan,
-        session,
-        profiles,
-    };
-    execute(store, unit, bound).await
+    let application = approval::application_for(&plan);
+    let written = candidate.apply(&application, &now);
+    let written = written.map_err(Refusal::plain)?;
+    candidate = candidate.with(&written)?;
+    events.push(written);
+    let asked = bound_plan(&plan)?;
+    let writes = session.apply(asked, Some(kept(unit, expected, events)))?;
+    allowed(store, &profiles).await?;
+    must::<S>(stored(store, &writes).await?)?;
+    let told = promoted(&candidate, &application, &plan["assetPlan"]);
+    Ok(follow(unit, candidate, told))
 }
 
-/// Writes these to the candidate's stream.
-async fn kept<S: Store>(
-    store: &mut S,
-    unit: Unit<'_>,
-    expected: usize,
-    events: Vec<approval::Written>,
-) -> Result<bool, Failed<S>> {
-    let events = events.into_iter().map(|(kind, payload)| Written {
-        kind: kind.into(),
-        payload,
-    });
-    let write = Write {
+/// These, for the candidate's stream.
+fn kept(unit: Unit<'_>, expected: usize, events: Vec<approval::Written>) -> Write {
+    let events = events.into_iter();
+    let events = events.map(|(kind, payload)| Written::new(kind, payload));
+    Write {
         stream: format!("{}{}", candidate::STREAM, unit.candidate),
         expected,
         events: events.collect(),
-    };
-    stored(store, &[write]).await
+    }
+}
+
+/// A candidate's plan as its target is asked for it.
+fn bound_plan(plan: &Value) -> Result<session::Plan<'_>, Refusal> {
+    let of = |member| text(plan, member).unwrap_or_default();
+    let written = of("planFingerprint");
+    let fingerprint = written.strip_prefix("sha256:").unwrap_or(written);
+    if !approval::is_sha256(fingerprint) {
+        return Err(Refusal::refused("invalid-plan-fingerprint", written));
+    }
+    Ok(session::Plan {
+        item: of("catalogItemId"),
+        mode: of("mode"),
+        commands: list(plan, "commands"),
+        fingerprint,
+    })
 }
 
 /// `resumeBoundPlan`
@@ -841,7 +844,7 @@ async fn resumed<S: Store>(
         reuse: &[],
         blueprint: blueprint.unwrap_or_default(),
     };
-    let mut session = acquired(store, wanted, &profiles).await?;
+    let mut session = acquired(store, wanted).await?;
     let records = plan["referenceRecordIds"].as_object().into_iter().flatten();
     for (_, record) in records {
         let record = record.as_str().unwrap_or_default();
@@ -916,22 +919,11 @@ async fn execute<S: Store>(store: &mut S, unit: Unit<'_>, bound: Bound) -> Resul
         mut session,
         profiles,
     } = bound;
-    let of = |member| text(&plan, member).unwrap_or_default();
-    if session.target != of("catalogItemId") {
+    if Some(session.target.as_str()) != text(&plan, "catalogItemId") {
         return Err(Refusal::refused("bound-elsewhere", &session.target).into());
     }
-    let written = of("planFingerprint");
-    let fingerprint = written.strip_prefix("sha256:").unwrap_or(written);
-    if !approval::is_sha256(fingerprint) {
-        return Err(Refusal::refused("invalid-plan-fingerprint", written).into());
-    }
-    let commands = list(&plan, "commands");
-    let asked = session::Plan {
-        item: of("catalogItemId"),
-        mode: of("mode"),
-        commands,
-        fingerprint,
-    };
+    let asked = bound_plan(&plan)?;
+    let commands = asked.commands;
     let history = store.stream(&session.item_stream()).await?;
     let (completed, writes) = session.prepare(asked, &history)?;
     allowed(store, &profiles).await?;
@@ -943,7 +935,8 @@ async fn execute<S: Store>(store: &mut S, unit: Unit<'_>, bound: Bound) -> Resul
     let now = store.now()?;
     let written = candidate.apply(&application, &now);
     let written = written.map_err(Refusal::plain)?;
-    if !kept(store, unit, candidate.version, vec![written]).await? {
+    let write = kept(unit, candidate.version, vec![written]);
+    if !stored(store, &[write]).await? {
         // Whoever moved it may have carried out the same plan.
         let now = loaded(store, unit.candidate).await?;
         let is_same = now.application.is_some_and(|now| alike(&now, &application));
@@ -972,7 +965,7 @@ impl Applied {
     }
 }
 
-/// What follows a complete application: a rarity its own record lacks, then its English name. Each
+/// What follows a complete application: a rarity the Item lacks, then its English name. Each
 /// has a step of its own, so a unit that stops before it does it when it is claimed again.
 fn follow(unit: Unit<'_>, candidate: Candidate, told: Told) -> Step {
     let may_lack_rarity = backfill::rarity::may_lack(unit, &candidate);

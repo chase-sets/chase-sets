@@ -1,7 +1,7 @@
 //! The two policies an operator sets here: `rate-limit-policy/api/rate-limit-policy-route.ts` and
 //! `support-requests/api/deadline-policy-route.ts`.
 
-use crate::NAME;
+use crate::{NAME, policy_values, remedy_policy};
 use chase_sets_api_mounts::{Answer, coerce};
 use chase_sets_event_store::Pool;
 use chase_sets_platform_public_rate_limit_window as limits;
@@ -9,6 +9,7 @@ use chase_sets_platform_support_deadline_window as deadlines;
 use chase_sets_policy_documents::{
     self as documents, Definition, Maker, Stop,
     body::{Fields, NO_TEXT},
+    governed::{Governed, decoded},
     reads::{self, Policy as _, Wrong},
 };
 use serde_json::{Map, Number, Value, json};
@@ -73,6 +74,28 @@ impl reads::Policy for Policy {
         }
     }
 }
+
+/// Every policy of Platform Operations whose values can be judged here, as an operator sets it at the policy
+/// console.
+pub static GOVERNED: &[Governed] = &[
+    Governed {
+        key: limits::POLICY_KEY,
+        source: documents::SOURCE,
+        decode: |value| decoded(Policy::Limits, value),
+    },
+    Governed {
+        key: deadlines::POLICY_KEY,
+        source: documents::SOURCE,
+        decode: |value| decoded(Policy::Deadlines, value),
+    },
+    Governed {
+        key: remedy_policy::KEY,
+        source: documents::SOURCE,
+        decode: remedy_policy::judged,
+    },
+    policy_values::ALERTS,
+    policy_values::COHORT,
+];
 
 /// The hours of each kind of case. The public read of the policy tells beside them how long after
 /// the delivery a case may be opened, which is no part of it.

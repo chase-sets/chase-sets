@@ -71,7 +71,11 @@ import {
   registeredMagicProfile,
   registeredMagicProfiles,
 } from "../../tests/magic-provider-role-fixture";
-import type { CatalogProviderIntegrationProfileVersionRecord } from "../provider-integration-profiles";
+import {
+  requireCatalogProviderSourceObservationMappingContract,
+  tcgdexPokemonTcgProviderProfile,
+  type CatalogProviderIntegrationProfileVersionRecord,
+} from "../provider-integration-profiles";
 import {
   catalogProviderIntegrationProfileVersions,
   catalogProviderProfileVersionIngestionUnitKey,
@@ -92,6 +96,7 @@ import {
 } from "./catalog-merge-candidate-application";
 import {
   normalizeCatalogProviderSourceObservation,
+  requireCatalogProviderSourceObservation,
   type CatalogProviderSourceObservationInput,
 } from "./provider-source-observation-normalizer";
 
@@ -2622,6 +2627,54 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(fixture.itemEvents()).toHaveLength(before + 2);
     });
 
+    describe("and that had no rarity when it was approved", () => {
+      const japanese = (normalized: JsonObject, revision: string) => {
+        const { observation, version } = card({ languageCode: "ja", expansionId: "SV7", ...normalized }, revision);
+        return { version, observation: { ...observation, externalKey: "SV7-094", languageCode: "ja" } };
+      };
+      const rated = { ...foil, rarity: "ACE SPEC Rare" };
+      async function arrangeUnrated() {
+        const fixture = await arrange([japanese({ rarity: null }, "1")], null, undefined, {
+          identity: { ...reviewSnapshot().identity, languageCode: "ja" },
+          proposedCatalogItemFacts: { name: "Fury Sliver" },
+        });
+        await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+        expect(rarityOf(fixture.item())).toBeUndefined();
+        return fixture;
+      }
+
+      it("gets both from one import, and nothing the second time", async () => {
+        const fixture = await arrangeUnrated();
+        fixture.recordObservation(japanese(rated, "2").observation);
+        await expect(fixture.apply("job_synthetic_rated")).resolves.toMatchObject({ status: "promoted" });
+        expect(variantValues(fixture.item())).toEqual(["Standard Set Foil"]);
+        expect(rarityOf(fixture.item())).toBe("ACE SPEC Rare");
+        const before = fixture.itemEvents().length;
+        await expect(fixture.apply("job_synthetic_rated_again")).resolves.toMatchObject({
+          status: "skipped-not-eligible",
+        });
+        expect(fixture.itemEvents()).toHaveLength(before);
+      });
+
+      it("gets the rarity when an earlier promotion already corrected the finish", async () => {
+        const fixture = await arrangeUnrated();
+        fixture.recordObservation(japanese({ ...foil, rarity: null }, "2").observation);
+        await expect(fixture.apply("job_synthetic_foil")).resolves.toMatchObject({ status: "promoted" });
+        expect(rarityOf(fixture.item())).toBeUndefined();
+        fixture.recordObservation(japanese(rated, "3").observation);
+        await expect(fixture.apply("job_synthetic_rated")).resolves.toMatchObject({ status: "promoted" });
+        expect(rarityOf(fixture.item())).toBe("ACE SPEC Rare");
+      });
+    });
+
+    it("gets a corrected name together with its printed finish", async () => {
+      const fixture = await arrangeApplied();
+      fixture.recordObservation(card({ ...foil, name: "Fury Sliver LV.X" }, "2").observation);
+      await expect(fixture.apply("job_synthetic_both")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().title).toEqual({ defaultLocale: "en", values: { en: "Fury Sliver LV.X" } });
+      expect(variantValues(fixture.item())).toEqual(["Standard Set Foil"]);
+    });
+
     it("goes back to the approved finish when the provider corrects it again, and out once more", async () => {
       const fixture = await arrangeApplied();
       const stated = [
@@ -3252,6 +3305,183 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(fixture.item().fieldValues.map(({ value }) => value)).toEqual(
         expect.arrayContaining([localized(printedName), "land"]),
       );
+    });
+  });
+
+  describe("a Pokemon card whose name TCGdex corrects after promotion", () => {
+    const localized = (en: string) => ({ defaultLocale: "en" as const, values: { en } });
+    const card = (name: string, revision = "1") => {
+      const base = member("tcgdex", "pokemon-card", "", {
+        name,
+        rarity: "Rare Holo LV.X",
+        cardVariantKey: "holofoil",
+        cardVariantLabel: "Standard Set Foil",
+        cardVariantSourceKey: "holo",
+        variants: { holo: true },
+      });
+      return {
+        ...base,
+        observation: { ...base.observation, sourceRecordHash: `${base.observation.sourceRecordHash}-${revision}` },
+      };
+    };
+    const nameOf = (item: CatalogItemState) =>
+      item.fieldValues.find(({ value }) => JSON.stringify(value).includes("Empoleon"))?.value;
+    async function arrangeNamed(overrides: Partial<CatalogMergeCandidateReviewSnapshot> = {}) {
+      const fixture = await arrange([card("Empoleon")], null, undefined, {
+        proposedCatalogItemFacts: { name: "Empoleon", rarity: "Rare Holo LV.X" },
+        ...overrides,
+      });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().title).toEqual(localized("Empoleon"));
+      return fixture;
+    }
+
+    it("gets the corrected name as its title, its card name and the words it is shown by, once", async () => {
+      const fixture = await arrangeNamed();
+      const plan = fixture.plan();
+      const before = fixture.itemEvents().length;
+      fixture.recordObservation(card("Empoleon LV.X", "2").observation);
+
+      await expect(fixture.apply("job_synthetic_name")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().title).toEqual(localized("Empoleon LV.X"));
+      expect(nameOf(fixture.item())).toEqual(localized("Empoleon LV.X"));
+      const written = fixture.itemEvents().slice(before);
+      expect(written.map(({ type }) => type)).toEqual(
+        ["metadata-revised", "field-value-set", "display-identity-resolved"].map(
+          (name) => `catalog.catalog-item.${name}`,
+        ),
+      );
+      expect(written.at(-1)!.data).toMatchObject({ title: "Empoleon LV.X" });
+      expect(fixture.plan()).toEqual(plan);
+
+      await expect(fixture.apply("job_synthetic_name_again")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.itemEvents()).toHaveLength(before + 3);
+
+      fixture.recordObservation(card("Empoleon LV. X", "3").observation);
+      await expect(fixture.apply("job_synthetic_second_name")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().title).toEqual(localized("Empoleon LV. X"));
+
+      // The provider goes back to the approved name.
+      fixture.recordObservation(card("Empoleon", "4").observation);
+      await expect(fixture.apply("job_synthetic_first_name")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().title).toEqual(localized("Empoleon"));
+      expect(nameOf(fixture.item())).toEqual(localized("Empoleon"));
+      await expect(fixture.apply("job_synthetic_first_name_again")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+    });
+
+    it("gets it from an import of the unchanged TCGdex record, once the correction is released", async () => {
+      const source = {
+        id: "dp1-120",
+        localId: "120",
+        name: "Empoleon",
+        category: "Pokemon",
+        rarity: "Rare Holo LV.X",
+        set: { id: "dp1", name: "Diamond & Pearl" },
+        variants: { holo: true },
+      };
+      const imported = async () => {
+        const { fetchTcgdexSetObservationPayloads } = await import("../providers/tcgdex-client");
+        const [payload] = await fetchTcgdexSetObservationPayloads({
+          profile: tcgdexPokemonTcgProviderProfile,
+          languageCode: "en",
+          setId: "dp1",
+          fetch: async (url) =>
+            Response.json(String(url).includes("/cards/") ? source : { ...source.set, cards: [source] }),
+        });
+        return requireCatalogProviderSourceObservation({
+          contract: requireCatalogProviderSourceObservationMappingContract("tcgdex"),
+          payload: payload!.payload,
+          observedAt: payload!.observedAt,
+        });
+      };
+      vi.resetModules();
+      vi.doMock("../providers/tcgdex/card-corrections", async (original) => ({
+        ...(await original<Record<string, unknown>>()),
+        correctTcgdexCard: (uncorrected: unknown) => uncorrected,
+      }));
+      const before = await imported();
+      vi.doUnmock("../providers/tcgdex/card-corrections");
+      vi.resetModules();
+      const after = await imported();
+      expect(after.sourcePayload).toEqual(before.sourcePayload);
+
+      const recorded = (observation: typeof before) => {
+        const base = card(String(observation.normalized.name));
+        return {
+          ...base,
+          observation: { ...base.observation, sourceRecordHash: observation.sourceRecordHash },
+        };
+      };
+      const fixture = await arrange([recorded(before)], null, undefined, {
+        proposedCatalogItemFacts: { name: "Empoleon", rarity: "Rare Holo LV.X" },
+      });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      fixture.recordObservation(recorded(after).observation);
+      await expect(fixture.apply("job_synthetic_release")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().title).toEqual(localized("Empoleon LV.X"));
+    });
+
+    it.each(["title", "card name"])("keeps a %s an operator set", async (edited) => {
+      const fixture = await arrangeNamed();
+      const own = localized("Empoleon Level X");
+      const { fieldId } = fixture.item().fieldValues.find(({ value }) => JSON.stringify(value).includes("Empoleon"))!;
+      fixture.recordItem(
+        decideCatalogItem(
+          fixture.item(),
+          edited === "title"
+            ? { type: "ReviseCatalogItemMetadata", title: own }
+            : { type: "SetCatalogItemFieldValue", fieldId, value: own },
+        ),
+      );
+      const before = fixture.item();
+      fixture.recordObservation(card("Empoleon LV.X", "2").observation);
+      await expect(fixture.apply("job_synthetic_name")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.item()).toEqual(before);
+    });
+
+    it.each(["title", "card name"])("keeps a %s an operator set after a correction", async (edited) => {
+      const fixture = await arrangeNamed();
+      fixture.recordObservation(card("Empoleon LV.X", "2").observation);
+      await expect(fixture.apply("job_synthetic_name")).resolves.toMatchObject({ status: "promoted" });
+      const own = localized("Empoleon Level X");
+      const { fieldId } = fixture.item().fieldValues.find(({ value }) => JSON.stringify(value).includes("Empoleon"))!;
+      fixture.recordItem(
+        decideCatalogItem(
+          fixture.item(),
+          edited === "title"
+            ? { type: "ReviseCatalogItemMetadata", title: own }
+            : { type: "SetCatalogItemFieldValue", fieldId, value: own },
+        ),
+      );
+      const before = fixture.item();
+      fixture.recordObservation(card("Empoleon", "3").observation);
+      await expect(fixture.apply("job_synthetic_back")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.item()).toEqual(before);
+    });
+
+    it("keeps a name the reviewer chose, which the record never had", async () => {
+      const { observation } = card("Empoleon");
+      const fixture = await arrangeNamed({
+        fieldProvenance: [
+          {
+            fieldPath: "catalogItem.name",
+            value: "Empoleon",
+            observationId: observation.observationId,
+            providerKey: "tcgdex",
+            sourceProfileKey: observation.sourceProfileKey,
+            sourceProfileVersion: observation.sourceProfileVersion,
+            confidence: "manual",
+            evidence: {},
+          },
+        ],
+      });
+      fixture.recordObservation(card("Empoleon LV.X", "2").observation);
+      await expect(fixture.apply("job_synthetic_name")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.item().title).toEqual(localized("Empoleon"));
     });
   });
 

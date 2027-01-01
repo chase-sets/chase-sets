@@ -95,9 +95,10 @@ describe("createIdentityWalletFundingEligibilityResolver", () => {
         state.active ? activeSnapshot(authorityKey, "v999") : registeredNeverActivatedSnapshot(authorityKey),
       );
       const pool = fakePool(status, state.accepted);
-      const resolver = createIdentityWalletFundingEligibilityResolver(pool);
+      const resolver = createIdentityWalletFundingEligibilityResolver(pool, async () => "2026-01-01T00:00:00.000Z");
 
       expect(await resolver.resolve(accountId)).toEqual({
+        accountCreatedAt: "2026-01-01T00:00:00.000Z",
         goodStanding: status === "active",
         paymentsTerms: state.paymentsTerms,
       });

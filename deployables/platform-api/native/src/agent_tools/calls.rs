@@ -23,7 +23,8 @@ use chase_sets_event_store::{Pool, Trace, room};
 use chase_sets_identity_api::OPERATOR_UNKNOWN;
 use chase_sets_projection_runner::js::stringify;
 use corten::http::Method;
-use serde_json::{Map, Value, json};
+use serde::Deserialize;
+use serde_json::{Map, Value, json, value::RawValue};
 use std::{collections::HashMap, sync::Arc};
 
 /// What the contexts offer.
@@ -59,6 +60,9 @@ const INTERNAL: &str = "Internal server error.";
 const INTERNAL_REASON: &str = "internal-error";
 /// What is kept of a call that was answered from what an earlier one with its key came to.
 const AGAIN: &str = "idempotency-replay";
+/// What is said of a provider's failure where a tool has no better words: `describeMcpFailure`.
+const PROVIDER: &str = "An outside provider couldn't complete this request. Try again later.";
+const PROVIDER_REASON: &str = "provider-error";
 /// All that is kept of a change that its context did not make, which tells its caller more.
 const NOT_MADE: &str = "owner-command-failed";
 const NO_KEY: &str = "Owner-authoritative tools require a canonical UUIDv4 idempotency key.";
@@ -91,6 +95,10 @@ impl Here {
                 .collect(),
             streams: streams.cloned(),
         }
+    }
+
+    pub fn streams(&self) -> Option<Streams> {
+        self.streams.clone()
     }
 
     fn answers(&self, tool: &Tool) -> bool {
@@ -190,7 +198,7 @@ impl Calls {
             identity: hosted.database(crate::config::IDENTITY),
             natives,
             audit: Audit::new(streams.clone()),
-            kept: Kept(streams.clone()),
+            kept: Kept(streams.database().clone()),
             places: Places {
                 streams,
                 most: most.expect("the host does not start with others"),
@@ -311,20 +319,27 @@ impl Calls {
             .then(|| Key::new(&offer.name, &call.arguments, call.caller.as_ref()));
         let answers_once = call.tool.answers_once;
         if let Some(key) = &key {
-            match self.kept.reserve(key).await? {
-                Found::Free => {}
-                Found::Answered(told) if answers_once && kept::succeeded(&told) => {
-                    call.is_repeat = true;
-                }
-                Found::Answered(told) => {
-                    keep(Outcome::Allowed, Some(AGAIN.into()), None);
-                    return Ok(Some(told));
-                }
+            let refused = match self.kept.reserve(key).await? {
+                Found::Free => None,
+                Found::Answered(answer) => match result_in(&answer) {
+                    Some(result) if answers_once && kept::succeeded(&result) => {
+                        call.is_repeat = true;
+                        None
+                    }
+                    Some(result) => {
+                        keep(Outcome::Allowed, Some(AGAIN.into()), None);
+                        return Ok(Some(Told::Result(result)));
+                    }
+                    None => Some(kept::UNKNOWN),
+                },
                 Found::InProgress => return Ok(Some(Told::refusal(kept::IN_PROGRESS))),
-                Found::Refused(why) => {
-                    keep(Outcome::Denied, Some(why.into()), None);
-                    return Ok(Some(Told::refusal(why)));
-                }
+                Found::Conflict => Some(kept::OTHER_ARGUMENTS),
+                Found::Unknown => Some(kept::UNKNOWN),
+                Found::TooOld => Some(kept::TOO_OLD),
+            };
+            if let Some(why) = refused {
+                keep(Outcome::Denied, Some(why.into()), None);
+                return Ok(Some(Told::refusal(why)));
             }
         }
         // What a repetition comes to changes nothing about its key.
@@ -338,6 +353,7 @@ impl Calls {
             actor: calling.asker.map(|asker| asker.caller.user_id.as_str()),
             grant: (calling.asker).and_then(|asker| asker.acting.grant_id.as_deref()),
             address: calling.address,
+            ..Principal::default()
         };
         let taken = match self.places.take(offer.kind, principal).await {
             Ok(taken) => taken,
@@ -355,7 +371,8 @@ impl Calls {
             if let (Some(key), true, Told::Result(told)) = (&key, ended.is_known, &ended.told) {
                 let is_good_once = answers_once && ended.outcome == Outcome::Allowed;
                 let told = if is_good_once { &*kept::NOT_KEPT } else { told };
-                self.kept.complete(&offer.name, key, told).await;
+                let answer = format!(r#"{{"jsonrpc":"2.0","id":null,"result":{told}}}"#);
+                self.kept.complete(&offer.name, key, &answer).await;
             }
             keep(ended.outcome, ended.reason.clone(), None);
         }
@@ -425,25 +442,9 @@ impl Calls {
                 ..
             }) => {
                 let html = html.as_deref().unwrap_or_default();
-                let addresses = Addresses::new(calling.origin, &self.pictures);
-                let origins = if *is_cards {
-                    addresses.origins()
-                } else {
-                    vec![]
-                };
-                let text = if *is_cards {
-                    with_origins(html, &origins)
-                } else {
-                    html.to_owned()
-                };
-                let mut content = content(WIDGET, text);
-                let csp = json!({ "connectDomains": [], "resourceDomains": origins });
-                let meta = json!({
-                    "ui": { "csp": csp, "prefersBorder": true },
-                    "openai/widgetDescription": description,
-                });
-                content.insert("_meta".into(), meta);
-                ended(Ok(content.into()), contents, failure, None).await
+                let addresses = is_cards.then(|| Addresses::new(calling.origin, &self.pictures));
+                let page = page(uri, html, description, addresses);
+                ended(Ok(page), contents, failure, None).await
             }
             None => {
                 let call = self.for_context(offer, named, caller, calling);
@@ -487,8 +488,19 @@ impl Calls {
     }
 }
 
+/// What a call came to, in the answer that was kept of it.
+fn result_in(answer: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Answer<'a> {
+        #[serde(borrow)]
+        result: &'a RawValue,
+    }
+    let answer: Answer<'_> = serde_json::from_str(answer).ok()?;
+    Some(answer.result.get().to_owned())
+}
+
 fn logged<T>(offer: &Offer, ran: Result<T, Stopped>) -> Result<T, Stopped> {
-    if let Err(Stopped::Failed(why)) = &ran {
+    if let Err(Stopped::Failed(why) | Stopped::Provider(_, why)) = &ran {
         tracing::error!(
             r#type = "platform-api.native.failed",
             step = "tool",
@@ -505,6 +517,7 @@ fn described(stopped: Stopped) -> (String, String) {
     match stopped {
         Stopped::Told(words) => (words.clone(), words),
         Stopped::Failed(_) | Stopped::Relayed => (INTERNAL.into(), INTERNAL_REASON.into()),
+        Stopped::Provider(words, _) => (words.unwrap_or(PROVIDER).into(), PROVIDER_REASON.into()),
     }
 }
 
@@ -604,7 +617,8 @@ async fn ended(
             is_known: true,
         },
         Err(stopped) => {
-            let is_known = matches!(stopped, Stopped::Told(_));
+            // `isInternalFailure`: only a failure here leaves open what was done.
+            let is_known = !matches!(stopped, Stopped::Failed(_) | Stopped::Relayed);
             let (words, reason) = described(stopped);
             let (words, reason) = match keeper {
                 None => (words, reason),
@@ -622,7 +636,26 @@ async fn ended(
     }))
 }
 
-/// `mcpWidgetResourceContent`: the widget with the origins its links and pictures may have.
+/// `mcpWidgetResourceContent`. `addresses` are those of the shop, for a widget that links to items.
+pub fn page(uri: &str, html: &str, description: &str, addresses: Option<Addresses>) -> Value {
+    let origins = addresses.map(Addresses::origins);
+    let text = match &origins {
+        Some(origins) => with_origins(html, origins),
+        None => html.to_owned(),
+    };
+    let csp = json!({ "connectDomains": [], "resourceDomains": origins.unwrap_or_default() });
+    json!({
+        "uri": uri,
+        "mimeType": WIDGET,
+        "text": text,
+        "_meta": {
+            "ui": { "csp": csp, "prefersBorder": true },
+            "openai/widgetDescription": description,
+        },
+    })
+}
+
+/// The widget with the origins its links and pictures may have.
 fn with_origins(html: &str, origins: &[String]) -> String {
     let origins = coerce::encode_uri_component(&stringify(&json!(origins)));
     let named = ORIGINS
@@ -664,16 +697,29 @@ mod tests {
             (failed, INTERNAL, INTERNAL_REASON),
             // Nobody knows here whether it has left nothing.
             (Stopped::Relayed, INTERNAL, INTERNAL_REASON),
+            (
+                Stopped::Provider(None, Failed("status 500".into())),
+                PROVIDER,
+                PROVIDER_REASON,
+            ),
+            (
+                Stopped::Provider(Some("Start again."), Failed("status 500".into())),
+                "Start again.",
+                PROVIDER_REASON,
+            ),
         ] {
-            let is_told = matches!(stopped, Stopped::Told(_));
+            let is_known = !matches!(stopped, Stopped::Failed(_) | Stopped::Relayed);
             let again = || match &stopped {
                 Stopped::Told(words) => Stopped::Told(words.clone()),
                 Stopped::Failed(Failed(why)) => Stopped::Failed(Failed(why.clone())),
                 Stopped::Relayed => Stopped::Relayed,
+                Stopped::Provider(words, Failed(why)) => {
+                    Stopped::Provider(*words, Failed(why.clone()))
+                }
             };
             // Whoever may have changed something by a key the host keeps is told where that leaves them.
             let unsure = format!("{words} {}", kept::UNKNOWN);
-            let of_platform = if is_told { words } else { &unsure };
+            let of_platform = if is_known { words } else { &unsure };
             for (keeper, words, reason) in [
                 (None, words, reason),
                 (Some(Keeper::Owner), words, NOT_MADE),
@@ -684,7 +730,7 @@ mod tests {
                 assert_eq!(ran.told, Told::refusal(words));
                 assert_eq!(
                     (ran.outcome, ran.reason.as_deref(), ran.is_known),
-                    (Outcome::Failed, Some(reason), is_told)
+                    (Outcome::Failed, Some(reason), is_known)
                 );
             }
         }

@@ -10,6 +10,8 @@ use chase_sets_event_store::Session;
 use serde_json::{Map, Value, json};
 
 pub const RUN: &str = "SELECT * FROM channel_sync_runs WHERE run_id=$1";
+/// The one of a reservation, which nobody else changes meanwhile.
+pub const OF: &str = "SELECT * FROM channel_sync_runs WHERE reservation_id=$1 FOR UPDATE";
 
 /// What an answer says of each row of a run, in its order.
 const MEMBER: [&str; 23] = [
@@ -82,12 +84,24 @@ fn member(mut stored: Value) -> Result<Value, Failed> {
 
 impl Run {
     pub async fn read(session: &mut Session, id: &str) -> Result<Option<Self>, Failed> {
-        let Some(row) = one(session, id).await? else {
-            return Ok(None);
-        };
+        match one(session, RUN, id).await? {
+            Some(row) => Self::whole(session, row).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// `readChannelSyncRunByReservation`
+    pub async fn of(session: &mut Session, reservation: &str) -> Result<Option<Self>, Failed> {
+        match one(session, OF, reservation).await? {
+            Some(row) => Self::whole(session, row).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn whole(session: &mut Session, row: Row) -> Result<Self, Failed> {
         // Every row of it: the statement tells them in parts.
         let most = i32::MAX.to_string();
-        let said = [id, "-1", &most].map(Said::from);
+        let said = [text(&row, "run_id")?, "-1", &most].map(Said::from);
         let stored = read_on(session, READ_MEMBERS_SQL, &Said::all(&said)).await?;
         let (mut digest, mut members) = (MemberDigest::default(), Vec::new());
         for row in stored {
@@ -97,16 +111,16 @@ impl Run {
             members.push(member);
         }
         let (_, digest) = digest.finish();
-        Ok(Some(Self {
+        Ok(Self {
             row,
             members,
             digest,
-        }))
+        })
     }
 
     /// The same run with what was stored of it since. Its rows never change.
     pub async fn again(self, session: &mut Session) -> Result<Self, Failed> {
-        let row = one(session, self.text("run_id")?).await?;
+        let row = one(session, RUN, self.text("run_id")?).await?;
         let row = row.ok_or_else(|| Failed("a run is gone".into()))?;
         Ok(Self { row, ..self })
     }
@@ -209,8 +223,8 @@ impl Run {
     }
 }
 
-async fn one(session: &mut Session, id: &str) -> Result<Option<Row>, Failed> {
-    let found = read_on(session, RUN, &Said::all(&[id.into()])).await?;
+async fn one(session: &mut Session, sql: &str, id: &str) -> Result<Option<Row>, Failed> {
+    let found = read_on(session, sql, &Said::all(&[id.into()])).await?;
     Ok(found.into_iter().next())
 }
 

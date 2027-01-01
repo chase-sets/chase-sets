@@ -161,6 +161,9 @@ pub enum Stopped {
     /// Only the TypeScript API can answer, which is asked instead. This is for tools that change nothing: a change,
     /// or a call that sent something that may be stored, has failed here.
     Relayed,
+    /// A provider failed. The caller is told these words, or that it did where there are none, and only the log says how.
+    /// What is logged has none of the provider's own words, which can hold a secret or a buyer's details.
+    Provider(Option<&'static str>, Failed),
 }
 
 impl Stopped {

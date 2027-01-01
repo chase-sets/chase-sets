@@ -15,20 +15,26 @@ mod local_files;
 mod native;
 mod observe;
 pub mod ownership;
+pub mod policy_console;
 mod realtime;
 pub mod relay;
 pub mod schema_look;
+pub mod seed;
 pub mod streams;
 pub mod wakes;
 
 use chase_sets_api_mounts::Context;
+use chase_sets_platform_control_api::health;
 use corten::{App, Routes};
 use native::Native;
 use observe::Observed;
 use relay::Relay;
-use std::io;
+use std::{io, time::Duration};
 use streams::Streams;
 use tokio::net::TcpListener;
+
+/// Shorter than the three seconds the chart lets Kubernetes wait.
+const READY_WITHIN: Duration = Duration::from_millis(2_500);
 
 /// Every context this build can answer. Which of them it does answer is configuration.
 pub static CONTEXTS: &[&Context] = &[
@@ -40,6 +46,7 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_catalog_api::CONTEXT,
     &chase_sets_catalog_promotions_api::CONTEXT,
     &chase_sets_catalog_providers_api::CONTEXT,
+    &chase_sets_channels_api::connector::CONTEXT,
     &chase_sets_channels_api::CONTEXT,
     &chase_sets_checkout_api::CONTEXT,
     &chase_sets_collections_api::CONTEXT,
@@ -59,6 +66,7 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_platform_control_api::CONTEXT,
     &chase_sets_platform_control_api::health::CONTEXT,
     &chase_sets_platform_operations_api::CONTEXT,
+    &policy_console::CONTEXT,
     &chase_sets_pricing_api::CONTEXT,
     &chase_sets_public_presence_api::CONTEXT,
     &realtime::CONTEXT,
@@ -110,7 +118,17 @@ fn built(config: config::Config, native: Native) -> (App, Option<Streams>) {
     if let Some(stripe) = config.stripe {
         chase_sets_stripe::keep(stripe);
     }
-    let app = App::new(Routes::new());
+    let asked = native.clone();
+    let app = App::new(Routes::new())
+        .ready(move || {
+            let asked = asked.clone();
+            async move { asked.is_ready().await }
+        })
+        .ready_within(READY_WITHIN)
+        .task("health", |signal| async move {
+            signal.aborted().await;
+            health::stop();
+        });
     let streams = native.streams();
     let app = match streams.clone() {
         Some(streams) => app.task("streams", |signal| async move {
@@ -123,8 +141,10 @@ fn built(config: config::Config, native: Native) -> (App, Option<Streams>) {
         .api(|api| native::routes::api(api).errors(errors::shape))
         .api(|api| native::well_known::api(api).errors(errors::shape))
         .api(|api| native::agents::api(api).errors(errors::shape))
-        .api(|api| native::agent_access::api(api).errors(errors::shape))
-        .api(|api| native::agent_shop::api(api).errors(errors::shape))
+        .api(|api| native::shopping::api(api).errors(errors::shape))
+        .api(|api| native::assets::api(api).errors(errors::shape))
+        .api(|api| native::photos::api(api).errors(errors::shape))
+        .api(|api| native::extension::api(api).errors(errors::shape))
         .api(|api| {
             let slow = native::slow::api(api).errors(errors::shape);
             slow.deadline(native::SLOWLY)

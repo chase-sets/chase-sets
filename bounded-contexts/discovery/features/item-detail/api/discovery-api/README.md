@@ -1,6 +1,6 @@
 # Discovery API
 
-Twenty reads of items, sets, listings, sellers and categories, of an account's own lists, and of
+Twenty-two reads of items, sets, listings, sellers and categories, of an account's own lists, and of
 what goes to Google Shopping, and nine changes, of Product Alerts and of Google Shopping's jobs, under
 `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
@@ -21,6 +21,7 @@ words mean.
 | `GET /items/suggest`                        | `search.rs`     |
 | `GET /items/bulk-cart-preview`              | `search.rs`     |
 | `GET /items/card-variants`                  | `printings.rs`  |
+| `GET /items/cards/sets`                     | `card_sets.rs`  |
 | `GET /items/{id}/similar`                   | `similar.rs`    |
 | `GET /items/{id}`                           | `items.rs`      |
 | `GET /items/{id}/seller-overlay`            | `items.rs`      |
@@ -54,7 +55,6 @@ the seven other contexts that share the prefix, and these of Discovery.
    may have the key, and would find more.
 3. `/items/suggest` while `DISCOVERY_SUGGESTION_READER_ORIGIN` is set. The TypeScript API then asks
    the reader at that address.
-4. `/items/cards/sets`, always: it has no handler here yet.
 
 ## How a search is answered
 
@@ -100,7 +100,9 @@ knows who asks. It follows `support/ucp-support/catalog.ts`.
    run `support/ucp-support/native-currencies.test.ts` with `--update=all`. In CI a difference fails.
 5. A link or a picture is told only where it is at the origin the caller used, over HTTPS, or at one of
    `CATALOG_ASSET_PUBLIC_BASE_URL` and `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`.
-6. `agents/tools.rs` holds what the host's mount
+6. A checkout an agent begins asks for one Listing: whose card it is of and how many there still are. It has to be active,
+   with a price, and its seller active and selling.
+7. `agents/tools.rs` holds what the host's mount
    [`agent-tools`](../../../../../../deployables/platform-api/native/README.md#what-agents-find) offers of this context at
    `/mcp`: the search, an item and a feed of products for everybody, and for operators a job of Google Shopping, its
    rows, and three syncs that only look at what they would send.

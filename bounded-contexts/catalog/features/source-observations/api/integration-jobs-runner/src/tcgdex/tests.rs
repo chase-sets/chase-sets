@@ -1,4 +1,4 @@
-use super::*;
+use super::{variants::Place, *};
 use crate::{
     job::Scope,
     normalize::{Contract, Observation},
@@ -63,11 +63,29 @@ fn plan() -> Plan {
     Plan::read(CARDS, &BTreeMap::from(values), &profile()).unwrap()
 }
 
+/// An English set that does not state how many cards it has.
+fn of(set: &str) -> Place<'_> {
+    Place {
+        set,
+        language: "en",
+        printed: None,
+    }
+}
+
 /// Each variant a card is recorded as, with what it is linked to. The first is marked with a star.
 fn read(set: &str, card: &Value) -> Vec<String> {
-    let card = variants::corrected(card, set).unwrap();
+    read_in(set, "en", card)
+}
+
+/// The same of a card in another language.
+fn read_in(set: &str, language: &str, card: &Value) -> Vec<String> {
+    let place = Place {
+        language,
+        ..of(set)
+    };
+    let card = variants::corrected(card, place).unwrap();
     let printed = variants::printed(&profile(), &card);
-    let references = references::by_variant(&profile(), &card, &printed, "en");
+    let references = references::by_variant(&profile(), &card, &printed, language);
     let told = printed.iter().zip(references).map(|(variant, references)| {
         let keys = references.iter().map(|(of, key)| format!(" {of} {key}"));
         let star = if variant.is_primary { "*" } else { "" };
@@ -208,7 +226,7 @@ fn ball_patterns_are_not_the_plain_reverse_foil() {
 fn the_word_none_is_no_rarity() {
     let rarity = |set: &str, number: Value, about: Value| {
         let card = json!({ "localId": number, "rarity": "None", "set": about, "name": "A" });
-        let card = variants::corrected(&card, set).unwrap();
+        let card = variants::corrected(&card, self::of(set)).unwrap();
         let members: Vec<_> = card.as_object().unwrap().keys().cloned().collect();
         assert_eq!(
             members.contains(&"rarity".into()),
@@ -250,7 +268,68 @@ fn the_word_none_is_no_rarity() {
         Some("Promo".into())
     );
     let known = json!({ "localId": "1", "rarity": "none" });
-    assert_eq!(variants::corrected(&known, "sv1").unwrap(), known);
+    assert_eq!(variants::corrected(&known, self::of("sv1")).unwrap(), known);
+}
+
+#[test]
+fn a_japanese_card_tcgdex_has_no_rarity_for_has_the_printed_one() {
+    let read = |set: &str, language: &str, number: &str, stated: Option<Value>| {
+        let about = json!({ "cardCount": { "official": 100 } });
+        let mut card = json!({ "localId": number, "set": about, "name": "A" });
+        if let Some(stated) = stated {
+            card["rarity"] = stated;
+        }
+        let place = Place {
+            language,
+            ..of(set)
+        };
+        let card = variants::corrected(&card, place).unwrap();
+        card.get("rarity").cloned()
+    };
+    for (set, number, rarity) in [
+        ("S9", "013", "Triple Rare"),
+        ("S9", "101", "Ultra Rare"),
+        ("S9", "124", "Hyper rare"),
+        ("S9", "127", "Secret Rare"),
+        ("S9a", "026", "Radiant Rare"),
+        ("S9a", "071", "Character Rare"),
+        ("S9a", "084", "Character Super Rare"),
+        ("S12", "122", "Hyper rare"),
+        ("SV2P", "083", "Illustration rare"),
+        ("SV2P", "084", "Ultra Rare"),
+        ("SV5a", "055", "ACE SPEC Rare"),
+        ("SV7", "103", "Illustration rare"),
+        ("SV7", "135", "Hyper rare"),
+        ("SV8", "95", "ACE SPEC Rare"),
+        ("SV8a", "187", "ACE SPEC Rare"),
+        ("SV8a", "207", "Special illustration rare"),
+    ] {
+        for stated in [
+            None,
+            Some("None".into()),
+            Some("".into()),
+            Some(Value::Null),
+        ] {
+            let told = read(set, "JA", number, stated);
+            assert_eq!(told, Some(rarity.into()), "{set} {number}");
+        }
+    }
+    let unmarked = Some("No rarity mark".into());
+    for (set, language, number, stated, told) in [
+        ("S9a", "ja", "071", Some("Rare"), Some("Rare".into())),
+        ("S9", "ja", "012", None, None),
+        ("S9", "ja", "012", Some("None"), unmarked),
+        ("S9", "ja", "128", Some("None"), None),
+        ("S9", "ja", "000", None, None),
+        ("S9", "ja", "13a", None, None),
+        ("S9", "ja", "012", Some(""), Some("".into())),
+        ("S9a", "zh-tw", "071", None, None),
+        ("s9a", "ja", "071", None, None),
+        ("SV8a", "ja", "238", None, None),
+    ] {
+        let read = read(set, language, number, stated.map(Value::from));
+        assert_eq!(read, told, "{set} {language} {number}");
+    }
 }
 
 #[test]
@@ -267,11 +346,14 @@ fn what_tcgdex_records_wrongly_is_put_right() {
     assert_eq!(read("xy4", &foils), prints);
     // Prices by edition say nothing of a finish.
     let editions = generated(sold(7, &["unlimited-holofoil"]));
-    assert_eq!(variants::corrected(&editions, "ecard1").unwrap(), editions);
+    assert_eq!(
+        variants::corrected(&editions, of("ecard1")).unwrap(),
+        editions
+    );
     // Nor do prices that name no product, and this is a common card.
     let mut unsold = generated(json!({ "tcgplayer": { "holofoil": { "lowPrice": 1 } } }));
     (unsold["localId"], unsold["rarity"]) = ("1".into(), "Common".into());
-    assert_eq!(variants::corrected(&unsold, "xy4").unwrap(), unsold);
+    assert_eq!(variants::corrected(&unsold, of("xy4")).unwrap(), unsold);
 
     let promo =
         json!({ "variants": ordinary, "rarity": "Rare", "pricing": sold(8, &["holofoil"]) });
@@ -280,7 +362,7 @@ fn what_tcgdex_records_wrongly_is_put_right() {
         ["Standard Set Foil* tcgplayer product:8"]
     );
     assert_eq!(
-        variants::corrected(&promo, "smp").unwrap()["rarity"],
+        variants::corrected(&promo, of("smp")).unwrap()["rarity"],
         "Promo"
     );
 
@@ -297,7 +379,7 @@ fn what_tcgdex_records_wrongly_is_put_right() {
         json!({ "variants_detailed": 1 }),
         json!({ "variants_detailed": [1] }),
     ] {
-        assert_eq!(variants::corrected(&unread, "sv1"), None);
+        assert_eq!(variants::corrected(&unread, of("sv1")), None);
     }
 }
 
@@ -353,6 +435,246 @@ fn a_card_tcgdex_knows_no_version_of_has_the_finish_it_was_printed_in() {
     let radiant = |number| read("bw11", &card(number, "a", "Common", &known));
     assert_eq!(radiant("RC4"), FOIL);
     assert_eq!(radiant("RC1"), STANDARD);
+}
+
+#[test]
+fn a_japanese_holo_that_tcgdex_marks_as_ordinary_is_a_foil() {
+    const STANDARD: &[&str] = &["Standard Set*"];
+    const FOIL: &[&str] = &["Standard Set Foil*"];
+    let card = |number: &str, count: u32| {
+        json!({
+            "localId": number, "name": "A card", "rarity": "None",
+            "set": { "cardCount": { "official": count } },
+            "variants": { "holo": false, "normal": true, "reverse": false },
+            "variants_detailed": [{ "type": "normal" }],
+        })
+    };
+    for (set, language, number, count, printed) in [
+        ("S12a", "ja", "048", 172, FOIL),
+        ("S12a", "JA", "048", 172, FOIL),
+        ("S12a", "ja", "047", 172, STANDARD),
+        ("S12a", "ja", "048a", 172, STANDARD),
+        ("S12a", "th", "048", 172, STANDARD),
+        ("s12a", "ja", "048", 172, STANDARD),
+        ("S8b", "ja", "003", 184, FOIL),
+        ("S8b", "ja", "154", 184, FOIL),
+        ("S8b", "ja", "001", 184, STANDARD),
+        ("SM12a", "ja", "006", 173, FOIL),
+        ("SM8b", "ja", "110", 150, FOIL),
+        ("SV8a", "ja", "100", 187, FOIL),
+        ("M2a", "ja", "010", 193, FOIL),
+        ("E1", "ja", "103", 128, FOIL),
+        ("E1", "ja", "71", 128, STANDARD),
+    ] {
+        let read = read_in(set, language, &card(number, count));
+        assert_eq!(read, printed, "{set}-{number} in {language}");
+    }
+
+    // Its editions and its reverse foils stay, and a filled-in version is made a foil as well.
+    let place = Place {
+        language: "ja",
+        ..of("SV8a")
+    };
+    let mut holo = card("005", 187);
+    holo["variants"]["reverse"] = true.into();
+    holo["variants_detailed"] = json!([
+        { "type": "normal", "variantId": "generated" }, { "type": "normal", "stamp": ["1st edition"] },
+        { "type": "reverse", "foil": "masterball" }, { "type": "reverse" },
+    ]);
+    let read = variants::corrected(&holo, place).unwrap();
+    let marks = json!({ "holo": true, "normal": false, "reverse": true });
+    assert_eq!(read["variants"], marks);
+    assert_eq!(
+        read["variants_detailed"],
+        json!([
+            { "type": "holo", "variantId": "generated" }, { "type": "holo", "stamp": ["1st edition"] },
+            { "type": "reverse", "foil": "masterball" }, { "type": "reverse" },
+        ])
+    );
+    // What TCGplayer sells it as goes first, and so does a holo that TCGdex knows of.
+    let mut priced = card("005", 187);
+    priced["pricing"] = sold(7, &["normal"]);
+    let printings = read_in("SV8a", "ja", &priced);
+    assert!(printings[0].starts_with("Standard Set*"), "{printings:?}");
+    holo["variants"]["holo"] = true.into();
+    let read = variants::corrected(&holo, place).unwrap();
+    assert_eq!(read["variants"], holo["variants"]);
+}
+
+#[test]
+fn a_card_of_an_asian_set_is_not_ordinary_only_because_tcgdex_marks_it_so() {
+    const STANDARD: &[&str] = &["Standard Set*"];
+    const FOIL: &[&str] = &["Standard Set Foil*"];
+    const UNKNOWN: &[&str] = &["Unclassified Variant - Unknown Finish*"];
+    let marks = json!({ "firstEdition": false, "holo": false, "normal": true, "reverse": false });
+    let known = json!([{ "type": "normal", "size": "standard", "variantId": "endfynwn4n10gzq" }]);
+    let card = |number: &str, name: &str, count: Value| {
+        json!({
+            "localId": number, "name": name, "rarity": "None", "variants": marks,
+            "set": { "cardCount": { "official": count } }, "variants_detailed": known,
+        })
+    };
+    for (set, language, number, name, count, printed) in [
+        ("SV8a", "ja", "142", "Neo Upper Energy", 187, FOIL),
+        ("SV8a", "JA", "142", "Neo Upper Energy", 187, FOIL),
+        ("SV8a", "ja", "188", "A secret card", 187, FOIL),
+        ("SV7", "ja", "094", "An ACE SPEC", 102, FOIL),
+        ("SV7a", "ja", "065", "A secret card", 64, FOIL),
+        ("SV8a", "zh-tw", "142", "Neo Upper Energy", 187, UNKNOWN),
+        ("SV8a", "zh-tw", "188", "A secret card", 187, UNKNOWN),
+        ("SV8a", "ja", "1", "\u{30bf}\u{30de}", 187, STANDARD),
+        ("SV-P", "ja", "197", "A promo", 0, UNKNOWN),
+        ("S-P", "ja", "1", "A promo", 0, UNKNOWN),
+        ("M-P", "ja", "1", "A promo", 0, UNKNOWN),
+        ("SV11W", "ja", "20", "\u{30ec}\u{30b7}ex", 86, UNKNOWN),
+        ("SV11W", "ja", "20", "Example", 86, STANDARD),
+        ("MC", "ja", "743", "Above the count", 742, UNKNOWN),
+        ("MC", "ja", "743a", "Above the count", 742, STANDARD),
+        ("SM7a", "ja", "61", "Above the count", 60, STANDARD),
+        ("SVabc", "ja", "61", "Above the count", 60, STANDARD),
+        ("sv08", "en", "250", "Of an English set", 191, STANDARD),
+    ] {
+        let read = read_in(set, language, &card(number, name, count.into()));
+        assert_eq!(read, printed, "{set}-{number} in {language}");
+    }
+
+    // The set says how many cards it has where the card does not. All of them together say nothing.
+    for (set, number, own, stated, printed) in [
+        ("SV8a", "188", Value::Null, Some(187.0), FOIL),
+        ("SV8a", "188", json!(0), Some(187.0), FOIL),
+        ("SV8a", "188", json!(187), Some(200.0), FOIL),
+        ("SV8a", "101", Value::Null, Some(187.0), STANDARD),
+        ("MF", "41", Value::Null, Some(40.0), UNKNOWN),
+        ("MF", "41", Value::Null, None, STANDARD),
+    ] {
+        let place = Place {
+            set,
+            language: "ja",
+            printed: stated,
+        };
+        let card = card(number, "A card", own);
+        let read = variants::corrected(&card, place).unwrap();
+        let printings = variants::printed(&profile(), &read);
+        let names: Vec<_> = printings
+            .iter()
+            .map(|of| format!("{}{}", of.name, if of.is_primary { "*" } else { "" }))
+            .collect();
+        assert_eq!(names, printed, "{set}-{number}");
+        assert_eq!(read["set"], card["set"]);
+        // Only a card's own count tells whether it was printed without a mark for its rarity. That of a secret
+        // card is listed.
+        let listed = (number == "188").then(|| "Ultra Rare".into());
+        assert_eq!(read.get("rarity"), listed.as_ref());
+    }
+
+    // One foil, whether TCGdex adds a reverse foil to it or filled its version in.
+    let mut both = card("187", "A card", json!(187));
+    both["variants"]["reverse"] = true.into();
+    both["variants_detailed"] = json!([{ "type": "normal" }, { "type": "reverse" }]);
+    assert_eq!(read_in("SV8a", "ja", &both), FOIL);
+    let corrected = variants::corrected(
+        &both,
+        Place {
+            language: "ja",
+            ..of("SV8a")
+        },
+    );
+    assert_eq!(
+        corrected.unwrap()["variants_detailed"],
+        json!([{ "type": "holo" }])
+    );
+    both["localId"] = "1".into();
+    assert_eq!(
+        read_in("SV8a", "ja", &both),
+        ["Standard Set*", "Reverse Foil"]
+    );
+    let mut filled = card("95", "A card", json!(102));
+    filled["variants_detailed"][0]["variantId"] = "generated".into();
+    assert_eq!(read_in("SV8", "ja", &filled), FOIL);
+    filled.as_object_mut().unwrap().remove("variants_detailed");
+    assert_eq!(read_in("SV8", "ja", &filled), FOIL);
+
+    // A foil, or a card with prices, is what those say.
+    let mut priced = card("188", "A card", json!(187));
+    priced["pricing"] = sold(7, &["normal"]);
+    assert_eq!(
+        read_in("SV8a", "ja", &priced),
+        ["Standard Set* tcgplayer product:7"]
+    );
+    let mut foil = card("188", "A card", json!(187));
+    foil["variants"] = json!({ "normal": true, "holo": true });
+    foil["variants_detailed"] = Value::Null;
+    assert_eq!(
+        read_in("SV8a", "zh-tw", &foil),
+        ["Standard Set*", "Standard Set Foil"]
+    );
+}
+
+#[test]
+fn what_tcgdex_has_wrong_of_one_english_card_is_put_right() {
+    let card = |number: &str, name: &str, rarity: &str| {
+        json!({
+            "localId": number, "name": name, "rarity": rarity,
+            "variants": { "normal": true, "reverse": true },
+            "variants_detailed": [{ "type": "normal" }, { "type": "reverse" }],
+        })
+    };
+    for (set, number, name, rarity) in [
+        ("sm2", "124", "Told", "Uncommon"),
+        ("sm2", "130", "Told", "Uncommon"),
+        ("sm3", "116", "Told", "Uncommon"),
+        ("xy10", "111a", "Told", "Ultra Rare"),
+        ("dp1", "120", "Empoleon LV.X", "Rare"),
+        ("dp1", "121", "Infernape LV.X", "Rare"),
+        ("dp1", "122", "Torterra LV.X", "Rare"),
+        // Another card of one of these sets, and the same number of another.
+        ("dp1", "123", "Told", "Rare"),
+        ("sm3", "124", "Told", "Rare"),
+    ] {
+        let sent = card(number, "Told", "Rare");
+        let right = card(number, name, rarity);
+        for language in ["en", "EN"] {
+            let place = Place {
+                language,
+                ..of(set)
+            };
+            assert_eq!(variants::corrected(&sent, place), Some(right.clone()));
+            // What is right already stays.
+            assert_eq!(variants::corrected(&right, place), Some(right.clone()));
+        }
+        // Another language has a name and a rarity of its own.
+        for language in ["fr", "de", "ja"] {
+            let place = Place {
+                language,
+                ..of(set)
+            };
+            assert_eq!(variants::corrected(&sent, place), Some(sent.clone()));
+        }
+    }
+}
+
+#[test]
+fn a_corrected_name_is_recorded_and_what_tcgdex_sent_is_kept() {
+    let set = json!({ "id": "dp1", "name": "Diamond", "cards": [] }).to_string();
+    let set = Set::read(&set).unwrap();
+    let card = json!({
+        "id": "dp1-120", "localId": "120", "name": "Empoleon", "rarity": "Rare",
+        "variants": { "holo": true },
+    });
+    for (language, name) in [("en", "Empoleon LV.X"), ("fr", "Empoleon")] {
+        let plan = Plan {
+            language: language.into(),
+            ..plan()
+        };
+        let payloads = plan.payloads(&profile(), &set, "https://api.tcgdex.net/1", &card);
+        let [told] = payloads.unwrap().try_into().unwrap();
+        assert_eq!(told["catalogHashMaterial"]["normalized"]["name"], name);
+        assert!(
+            told.to_string()
+                .contains(&format!(r#""printedProductName":"{name}""#))
+        );
+        assert_eq!(told["sourcePayload"]["name"], "Empoleon");
+    }
 }
 
 #[test]

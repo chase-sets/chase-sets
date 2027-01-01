@@ -57,6 +57,60 @@ uses available balance only. Prepaid Balance is therefore never paid out and nev
 payout request. Money the account owes (a negative available balance) comes off what a new
 purchase may hold, but stays a debt of available balance.
 
+### Limits and the wait before new money can be spent
+
+Payments decides how much an account may add, because it owns the card payment. Its policy holds
+the numbers, and it asks Settlement, through the `prepaidHoldings` port, what is left of each lot.
+
+- An account may hold at most a set amount of added money. A quote and the start of a payment are
+  refused (`funding_balance_limit_exceeded`) when what is left of every lot, plus every funding
+  started and not yet in the Wallet, plus the new amount, would pass it. The start of a payment
+  decides this twice. It first reserves the amount in one short transaction under the account's
+  lock, with what the request read of the lots before it. Once that reservation is stored, and
+  before the processor is asked for anything, the request reads the lots again and the other started
+  fundings after them. Every start looks after its own reservation is stored, so of two that do not
+  fit together at least the later one sees both, and two payments at once cannot both pass; when
+  they look at the same moment, both may be refused. Money that came back to a lot since the quote
+  is counted, and a funding credited between the two reads counts too much and never too little. A
+  start that no longer fits is closed as never created, its amount is released, and the card is not
+  charged. Each read uses one database connection with no transaction open on another, so Payments
+  and Settlement may share a pool.
+- What an account holds must be known before it can add money. The transaction waits at most five
+  seconds for a lock and five for a statement. The first read of the lots, also for a quote, and the
+  whole second look have five seconds each. A read that fails or takes longer is logged and refuses
+  the request (`funding_balance_unavailable`).
+- A payment is never made for a funding that has ended. The second look requires that the start's own
+  reservation is still counted, and the processor is asked only while the claim to create the payment
+  is at most a minute old. Reconciliation ends a claimed funding without a payment after a day, so a
+  request that stalled for longer finds its claim too old. Both refuse as above.
+- Money that comes back to a lot (a refund that failed, a label that was voided) is never refused, so
+  it can lift an account above the amount. It then adds nothing until it is below it again.
+- An account that is new has lower limits for one payment and for thirty days. Its age counts from
+  the first event of its Identity stream. An account whose age is not known is treated as new.
+- Money added by a new account waits before it can be spent. The account's age when the payment was
+  started decides whether it waits, as it decides the payment's limits, and the wait runs from the
+  recorded capture. Payments may record a capture only when it asks the processor, which can be
+  later than the capture itself: the wait is then longer than the policy says and never shorter. A
+  payment started while the account was new waits even when it is captured after that. A funding
+  whose start is not known waits as for a new account. The policy states the wait per payment method.
+
+The Wallet still decides every spend. It asks Payments, through the `prepaidSpendWait` port, when
+each of its lots can first be spent, and a new Spend Hold takes nothing from a lot that waits. The
+time is an input of that one decision and is not written to the Wallet: no event has a new member,
+and an older image loads every Wallet this one writes. A lot the answer does not name waits, so money
+credited while a purchase is being decided, and all added money where the port is not bound or
+Payments cannot answer, is not spent on a guess. Available balance and active holds work as before
+in that time, and a purchase that asks for no wallet balance reads none of this.
+
+Waiting concerns new holds only. Waiting money is the account's: it is part of Prepaid Balance, counts
+toward the most it may hold, can go back to its card, and is taken back by a lost dispute like any
+other. A hold that is already active is charged as it was placed: what it reserved of each lot and of
+available balance pays for the charge. Only the amount above the hold, and a debit whose hold is
+missing or has ended, is decided afresh. Such a debit is for something that has already happened (a
+charge above its hold, a label charged after its hold expired, the postage of a marketplace label).
+It uses prepaid money that can be spent, then available balance no other hold reserves, and only then
+waiting money, because refusing it would leave the account owing while it has the money.
+
 When a spend is returned (a voided or refunded label), what it took from each lot goes back to that
 lot, and the rest to available balance. Across several partial returns a spend gives back no more prepaid
 money than it took.
@@ -133,8 +187,11 @@ money the platform owes.
 The account's wallet read and its account status also carry `spendable_balance_amount`: the one
 amount a purchase can use. For a Wallet without prepaid money it is the available balance, as
 before. For one with prepaid money the Wallet stream answers it: unreserved prepaid money plus
-available balance, less what holds reserve and less money owed, never below zero. Pages offer that
-amount as one balance and never add balances up themselves. The Money page shows Prepaid Balance
+available balance, less what holds reserve and less money owed, never below zero. Added money that
+still waits is left out of it. For a Wallet with prepaid money both reads also carry
+`prepaid_waiting_amount` and `prepaid_waiting`, with what of each funding waits and when it can be
+spent: an empty list says that nothing waits, and an answer without the list says nothing about it.
+Pages offer the spendable amount as one balance and never add balances up themselves. The Money page shows Prepaid Balance
 as its own line, only for an account that has some.
 
 An operator with `payouts.reconcile` reads two things. `GET /wallet/prepaid/attention` lists,

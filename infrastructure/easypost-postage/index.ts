@@ -156,6 +156,11 @@ const refusedBuyCodes: ReadonlySet<string> = new Set([
   "SHIPMENT.RATE.CARRIER_ACCOUNT_INVALID",
 ]);
 
+/** A code is one word. Anything else in its place could be text, which must not pass for one. */
+function loggableCode(code: string | null) {
+  return code !== null && /^[\w.]{1,80}$/.test(code) ? code : null;
+}
+
 async function parseEasyPostResponse<T>(
   response: Response,
   providerMode: PostageProviderMode,
@@ -170,8 +175,7 @@ async function parseEasyPostResponse<T>(
       providerName: "easypost",
       providerMode,
       nothingBought: response.status < 500 && code !== null && unboughtCodes?.has(code) === true,
-      // A code is one word. Anything else in its place could be text, which must not pass for one.
-      providerCode: code !== null && /^[\w.]{1,80}$/.test(code) ? code : null,
+      providerCode: loggableCode(code),
       httpStatus: response.status,
     });
   }
@@ -555,6 +559,63 @@ export function createEasyPostPostageLabelProvider(
   /** One lookup that never answers must not hold up the job that settles the other labels. */
   const recoveryTimeout = () => AbortSignal.timeout(15_000);
 
+  const shipmentPath = (providerShipmentId: string) => `/shipments/${encodeURIComponent(providerShipmentId)}`;
+
+  /** Jobs store and log this error's message, so it never repeats EasyPost's own text. */
+  const unclearRefund = (httpStatus: number, code: string | null = null) =>
+    new PostageLabelProviderError({
+      kind: "provider",
+      message: `EasyPost did not say how the refund stands (status ${httpStatus}).`,
+      providerName: "easypost",
+      providerMode,
+      providerCode: loggableCode(code),
+      httpStatus,
+    });
+
+  const refusedRefund = async (response: Response) =>
+    unclearRefund(response.status, easyPostErrorCode(await response.json().catch(() => null)));
+
+  /**
+   * How the refund stands by a successful answer about this shipment, or null when it names none. An answer
+   * that cannot be read, is about something else or uses an unknown word throws: it is not "no refund".
+   */
+  async function answeredRefund(response: Response, providerShipmentId: string) {
+    const shipment = (await response.json().catch(() => null)) as EasyPostShipment | null;
+    const refund = shipmentRefund(shipment);
+    if (shipment?.id !== providerShipmentId || (!refund && (shipment.refund_status ?? null) !== null)) {
+      throw unclearRefund(response.status);
+    }
+    return { refund, shipment };
+  }
+
+  const refundFetch = (path: string, method: "GET" | "POST") =>
+    fetchImpl(`${apiBaseUrl}${path}`, {
+      method,
+      headers: { Authorization: authorization, "Content-Type": "application/json" },
+      signal: refundTimeout(),
+    });
+
+  async function readRefund(providerShipmentId: string) {
+    const response = await refundFetch(shipmentPath(providerShipmentId), "GET");
+    if (!response.ok) throw await refusedRefund(response);
+    return (await answeredRefund(response, providerShipmentId)).refund;
+  }
+
+  /** Asks for a label's money back. Throws unless EasyPost accepted the request or clearly refused it. */
+  async function requestRefund(providerShipmentId: string) {
+    const response = await refundFetch(`${shipmentPath(providerShipmentId)}/refund`, "POST");
+    if (response.ok) {
+      return { ...(await answeredRefund(response, providerShipmentId)), httpStatus: response.status };
+    }
+    const refusal = await refusedRefund(response);
+    // A request that arrived twice may be refused although the first one stands.
+    const standing = await readRefund(providerShipmentId);
+    const refund: UspsShipmentRefund | null =
+      standing ?? (response.status === 422 ? { status: "rejected", refundReference: null } : null);
+    if (!refund) throw refusal;
+    return { refund, shipment: null, httpStatus: response.status };
+  }
+
   const liveShipments = options.liveShipments === true;
 
   /** Refuses to quote or buy with a live key where that is not turned on, before EasyPost is asked. */
@@ -791,33 +852,13 @@ export function createEasyPostPostageLabelProvider(
       };
     },
     async refundUspsShipment(request) {
-      const path = `/shipments/${encodeURIComponent(request.providerShipmentId)}`;
-      const read = async () =>
-        shipmentRefund(await easyPostRequest<EasyPostShipment>(path, { method: "GET", signal: refundTimeout() }));
-      const known = await read();
+      const known = await readRefund(request.providerShipmentId);
       if (known) return known;
-      const response = await fetchImpl(`${apiBaseUrl}${path}/refund`, {
-        method: "POST",
-        headers: { Authorization: authorization, "Content-Type": "application/json" },
-        signal: refundTimeout(),
-      });
-      const body = (await response.json().catch(() => null)) as EasyPostShipment | null;
-      if (response.ok) {
-        const asked = shipmentRefund(body);
-        if (asked) return asked;
-      } else {
-        // A request that arrived twice may be refused although the first one stands.
-        const standing = await read();
-        if (standing) return standing;
-        if (response.status === 422) return { status: "rejected", refundReference: null };
-      }
-      throw new PostageLabelProviderError({
-        kind: "provider",
-        message: response.ok ? "EasyPost did not say how the refund stands." : getEasyPostErrorMessage(body),
-        providerName: "easypost",
-        providerMode,
-      });
+      const { refund, httpStatus } = await requestRefund(request.providerShipmentId);
+      if (refund) return refund;
+      throw unclearRefund(httpStatus);
     },
+    readUspsShipmentRefund: (request) => readRefund(request.providerShipmentId),
     async readLabelDocument(request) {
       const refused = (message: string) =>
         new PostageLabelProviderError({ kind: "provider", message, providerName: "easypost", providerMode });
@@ -845,15 +886,13 @@ export function createEasyPostPostageLabelProvider(
       return { contentType, bytes };
     },
     async voidLabel(request) {
-      const refunded = await easyPostRequest<EasyPostShipment>(`/shipments/${request.providerShipmentId}/refund`, {
-        method: "POST",
-      });
-
+      const { refund, shipment } = await requestRefund(request.providerShipmentId);
       return {
         providerName: "easypost",
-        providerMode: refunded.mode ?? providerMode,
-        refundReference: refunded.id,
-        refundStatus: refunded.refund_status ?? "submitted",
+        providerMode: shipment?.mode ?? providerMode,
+        refundReference: refund ? refund.refundReference : request.providerShipmentId,
+        // An accepted request that names no status has been submitted.
+        refundStatus: refund?.status ?? "submitted",
         voidedAt: new Date().toISOString(),
       };
     },

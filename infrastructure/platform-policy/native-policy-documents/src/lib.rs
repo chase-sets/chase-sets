@@ -5,6 +5,8 @@
 
 pub mod body;
 pub mod consent;
+pub mod first;
+pub mod governed;
 #[cfg(test)]
 mod incumbent_tests;
 pub mod instant;
@@ -433,19 +435,19 @@ impl Shown {
         next_id(self.policy, is_active, made + more)
     }
 
-    /// The ids that a document can have which was made since: `unseenDocumentIds`. `changed` is the one that is
-    /// changed itself, at its version. That may be ahead of the one shown, and each version can have moved the
-    /// next id by one.
-    fn unseen(&self, changed: Option<(&str, i64)>) -> Vec<String> {
+    /// The ids that a document can have which was made since: `unseenDocumentIds`. Those of one in force come first,
+    /// and then those of one out of force. `changed` is the one that is changed itself, at its version. That may be
+    /// ahead of the one shown, and each version can have moved the next id by one.
+    fn unseen(&self, changed: Option<(&str, i64)>) -> [Vec<String>; 2] {
         let ahead = changed.map_or(0, |(id, version)| {
             let shown = self.documents.iter().find(|held| held.id == id);
             (version - shown.map_or(0, |held| held.version)).max(0)
         });
-        let ids = [true, false]
-            .into_iter()
-            .flat_map(|is_active| (0..=ahead).map(move |more| self.next_id(is_active, more)));
-        ids.filter(|next| changed.is_none_or(|(id, _)| next != id))
-            .collect()
+        [true, false].map(|is_active| {
+            let ids = (0..=ahead).map(|more| self.next_id(is_active, more));
+            ids.filter(|next| changed.is_none_or(|(id, _)| next != id))
+                .collect()
+        })
     }
 
     /// All but the one that has `id`.
@@ -536,8 +538,8 @@ pub struct Instead<'a> {
     pub with: Option<(&'a str, usize, &'a Change<'a>)>,
 }
 
-/// `replacePolicyDocument` with a document that is in force. All of it is stored, or nothing. The pages can be behind,
-/// so nothing is unless every document they show is still at the version they show, and none was made since.
+/// `replacePolicyDocument`. All of it is stored, or nothing. The pages can be behind, so nothing is unless every
+/// document they show is still at the version they show, and none was made since.
 pub async fn replace(
     db: &Pool,
     policy: Definition,
@@ -551,11 +553,15 @@ pub async fn replace(
         Some(id) => shown.ended(id, change.window)?,
         None => None,
     };
-    shown.has_room(policy, change.window, ends)?;
+    if change.is_active {
+        shown.has_room(policy, change.window, ends)?;
+    }
     let with = instead.with.map(|(id, version, _)| (id, version as i64));
     let unseen = shown.unseen(with);
-    let id = unseen.first().ok_or_else(unknown)?.clone();
-    let mut held: Vec<(String, i64)> = unseen.iter().skip(1).map(|id| (stream(id), 0)).collect();
+    let own = &unseen[usize::from(!change.is_active)];
+    let id = own.first().ok_or_else(unknown)?.clone();
+    let others = unseen.iter().flatten().filter(|other| **other != id);
+    let mut held: Vec<(String, i64)> = others.map(|id| (stream(id), 0)).collect();
     held.extend(shown.streams(with.map(|(id, _)| id)));
 
     let Definition {
@@ -672,7 +678,7 @@ pub async fn change(
             }
             let mut held = shown.streams(Some(id));
             let unseen = shown.unseen(Some((id, version as i64)));
-            held.extend(unseen.iter().map(|next| (stream(next), 0)));
+            held.extend(unseen.iter().flatten().map(|next| (stream(next), 0)));
             let stored = maker.append_beside(db, policy.source, &events, &held);
             stored.await.map_err(overtaken)?;
         }
@@ -834,25 +840,21 @@ mod tests {
             value: None,
         };
         let next = |is_active, made| next_id("a.b", is_active, made);
-        let one = [next(true, 4), next(false, 2)];
+        let one = [vec![next(true, 4)], vec![next(false, 2)]];
         assert_eq!(shown.unseen(None), one);
         for version in [2, 3] {
             assert_eq!(shown.unseen(Some(("pol_1", version))), one, "{version}");
         }
         let three = [
-            next(true, 4),
-            next(true, 5),
-            next(true, 6),
-            next(false, 2),
-            next(false, 3),
-            next(false, 4),
+            vec![next(true, 4), next(true, 5), next(true, 6)],
+            vec![next(false, 2), next(false, 3), next(false, 4)],
         ];
         assert_eq!(shown.unseen(Some(("pol_1", 5))), three);
         // One that no page shows yet has such an id itself, and is ahead by all of its versions.
         let own = next(true, 4);
         assert_eq!(
             shown.unseen(Some((&own, 1))),
-            [next(true, 5), next(false, 2), next(false, 3)]
+            [vec![next(true, 5)], vec![next(false, 2), next(false, 3)]]
         );
     }
 

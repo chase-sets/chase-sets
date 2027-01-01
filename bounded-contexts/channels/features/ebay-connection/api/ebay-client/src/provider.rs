@@ -224,6 +224,10 @@ impl Ebay {
         if reply.elsewhere() || status == 401 {
             return None;
         }
+        // eBay's request limit counts whatever comes with it.
+        if what == Listings::Move && status == 429 {
+            return Some((status, Value::Null));
+        }
         Some((status, reply.json(LISTED).await?))
     }
 

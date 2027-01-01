@@ -148,7 +148,7 @@ async fn settle(
         Err(refusal) => {
             let outcome = refused(claimed.attempts, *refusal);
             let last = matches!(outcome, Outcome::Failed(_));
-            let wait = wait_ms(claimed.attempts).to_string();
+            let wait = wait_ms(claimed.attempts, refusal.code).to_string();
             let refuse = handler.prepare(REFUSE).await?;
             let settled = handler
                 .execute(&refuse, &[id, token, &last, &refusal.code, &wait])

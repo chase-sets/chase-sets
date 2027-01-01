@@ -56,6 +56,8 @@ mod orders;
 mod participants;
 mod parties;
 mod policies;
+pub mod policy_console;
+mod policy_values;
 mod queue;
 mod remedies;
 mod remedy_offers;
@@ -71,6 +73,7 @@ mod whole;
 
 /// What the attention queue, which `platform-control` answers, tells of the work here.
 pub use feedback::list as platform_feedback;
+pub use policies::GOVERNED as POLICIES;
 pub use queue::waiting as waiting_cases;
 pub use reported::list as reported_content;
 pub use routes::{CONTEXT, PROJECTIONS};

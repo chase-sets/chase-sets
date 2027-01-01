@@ -1,5 +1,6 @@
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { createEventStoreError } from "@chase-sets/event-core/event-store";
+import { t } from "../../ui/localization/translator";
 import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
 import type { ReferenceRecordId } from "../../../../ids";
 import type { CatalogRuntimeDeps } from "../../../../support/authoring-support/runtime-support";
@@ -51,7 +52,10 @@ export async function guardPromotionMaterial(input: {
 }): Promise<void> {
   const { targetReferenceRecordId, versions } = await readPromotionMaterial(input);
   if (input.chosenReferenceRecordId && input.chosenReferenceRecordId !== targetReferenceRecordId)
-    throw createEventStoreError("concurrency_conflict", "The set was moved to another Reference Record meanwhile.");
+    throw createEventStoreError(
+      "concurrency_conflict",
+      t("catalog.features.sourceObservations.api.promotion.itemChanged"),
+    );
   for (const [streamId, version] of versions) input.session.guard(streamId, version);
 }
 

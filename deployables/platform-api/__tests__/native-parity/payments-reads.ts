@@ -1,6 +1,7 @@
 import { everyCaller, type Bench } from "./bench";
 import { accounts, id, refusal, type CallerName } from "./callers";
 import type { Answer, Answers, Ask } from "./compare";
+import { sides } from "./databases";
 import { preview, recovery, status } from "./payments-checkout";
 import {
   broken,
@@ -125,6 +126,38 @@ export async function details(bench: Bench) {
       200,
       at(`${single(pages.open)}?readProcessorStatus=${asked}`, "owner"),
     );
+}
+
+/** An agent is not told what confirms a payment, nor where the provider goes on with it. The account's owner is. */
+export async function byAgents({ databases, ...bench }: Bench) {
+  const { compare, at } = bench;
+  const address = "https://hooks.example.test/go/src_parity?client_secret=src_client_secret_parity";
+  for (const side of sides)
+    await databases
+      .on(side, "payments")
+      .query("UPDATE payments_payment_pages SET processor_redirect_url = $1 WHERE payment_id = $2", [
+        address,
+        payment(pages.open),
+      ]);
+  for (const [name, n, isTold] of [
+    ["open", pages.open, true],
+    ["redirected", pages.redirected, true],
+    ["captured", pages.captured, false],
+    ["seen, from its stream alone", streams.seen, true],
+  ] as const) {
+    const { native: whole } = await compare.same(`${name}, by its owner`, 200, at(single(n), "owner"));
+    const { native } = await compare.same(`${name}, by an agent`, 200, at(single(n), "agent that sells"));
+    if (whole.status !== 200 || native.status !== 200) continue;
+    const { processor_client_secret: secret, processor_redirect_url: url, ...rest } = whole.json<Payment>();
+    compare.note(`${name}, by its owner`, ((secret ?? url) !== null) === isTold ? null : "is told another thing");
+    const { processor_client_secret, processor_redirect_url, ...left } = native.json<Payment>();
+    const title = `${name}, by an agent`;
+    compare.note(title, processor_client_secret === null && processor_redirect_url === null ? null : "is told of it");
+    compare.note(title, JSON.stringify(left) === JSON.stringify(rest) ? null : "lacks something else");
+    for (const word of ["client_secret=", "_secret_"])
+      compare.note(title, native.text.includes(word) ? `holds ${word}` : null);
+    await compare.same(`the timeline of ${title}`, n === streams.seen ? 404 : 200, at(timeline(n), "agent that sells"));
+  }
 }
 
 type Timeline = Readonly<{ items: readonly Readonly<{ occurred_at: string; kind: string }>[] }>;

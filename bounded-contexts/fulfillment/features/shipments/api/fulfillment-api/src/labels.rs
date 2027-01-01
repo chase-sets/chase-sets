@@ -386,12 +386,9 @@ impl Maker<'_> {
         };
         let answer = match carrier::void(self.easypost, &request).await {
             Ok(answer) => answer.at(Kind::Void, &now()),
-            Err(lost) => {
-                let code = match lost {
-                    Lost::Unknown(code) => code,
-                    Lost::Unbought(_) | Lost::Uninsured(_) => "carrier-unreadable".into(),
-                };
-                return Err(self.unknown(&claim, &code, "void").await);
+            Err(carrier::Unanswered { code, result }) => {
+                let result = result.to_string();
+                return Err(self.unknown(&claim, &code, "void", Some(&result)).await);
             }
         };
         let or = "Postage label void result requires reconciliation.";
@@ -677,11 +674,11 @@ impl Maker<'_> {
         let (is_ended, words) = match &lost {
             Lost::Unbought(closed) => (self.close(claim, closed).await, &*closed.message),
             Lost::Uninsured(label) => (self.give_back(claim, label).await, UNINSURED_WORDS),
-            Lost::Unknown(code) => return self.unknown(claim, code, "purchase").await,
+            Lost::Unknown(code) => return self.unknown(claim, code, "purchase", None).await,
         };
         match is_ended {
             Ok(true) => Stop::Told(words.to_owned().into()),
-            Ok(false) => self.unknown(claim, "claim-lost", "purchase").await,
+            Ok(false) => self.unknown(claim, "claim-lost", "purchase", None).await,
             Err(stop) => stop,
         }
     }
@@ -715,8 +712,8 @@ impl Maker<'_> {
         }
     }
 
-    /// Leaves to the reconciliation what the carrier may have done.
-    async fn unknown(&self, claim: &Claim, code: &str, act: &str) -> Stop {
+    /// Leaves to the reconciliation what the carrier may have done, with what is known of a void's answer.
+    async fn unknown(&self, claim: &Claim, code: &str, act: &str, result: Option<&str>) -> Stop {
         tracing::warn!(
             operation = claim.id,
             code,
@@ -725,6 +722,7 @@ impl Maker<'_> {
         );
         let to = Move {
             invoked: Some(true),
+            result,
             why: Some(UNKNOWN),
             ..Move::to(AMBIGUOUS)
         };

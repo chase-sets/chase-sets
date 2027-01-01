@@ -345,21 +345,34 @@ export async function unsold(bench: Bench) {
 
 export async function voided(bench: Bench) {
   const { compare } = bench;
-  for (const [name, script, status] of [
+  const both = ["refund", "look"];
+  const unavailable = { error: { code: "SHIPMENT.UNAVAILABLE", message: "2 Market St" } };
+  for (const [name, script, status, asks = ["refund"]] of [
     ["a label", {}, 200],
     ["a label that is refunded at once", { refund: { more: { refund_status: "refunded" } } }, 200],
     ["a label that is not taken back", { refund: { more: { refund_status: "rejected" } } }, 200],
     ["a label nothing is said of", { refund: { more: { refund_status: null } } }, 200],
     ["a label something odd is said of", { refund: { more: { refund_status: "on_hold" } } }, 400],
-    ["a void that is refused", { refund: refused(422) }, 400],
+    ["a label nobody can take back", { refund: { more: { refund_status: "not_applicable" } } }, 200],
+    ["a label of another shipment", { refund: { more: { id: "eps_other" } } }, 400],
+    ["a void that is refused", { refund: refused(422) }, 200, both],
+    [
+      "a void that is refused because one stands",
+      { refund: refused(422), look: { more: { refund_status: "submitted" } } },
+      200,
+      both,
+    ],
+    ["a void that fails", { refund: { status: 503, body: unavailable } }, 400, both],
+    ["a void that is refused about nothing known", { refund: refused(422), look: { body: {} } }, 400, both],
+    ["a void that is refused before a look that fails", { refund: refused(422), look: refused(500) }, 400, both],
     ["a void whose answer is lost", { refund: { hangsUp: true } }, 400],
     ["a void nobody can read", { refund: { body: "[" } }, 400],
-  ] as const satisfies readonly (readonly [string, Script, number])[]) {
+  ] as readonly (readonly [string, Script, number, (readonly string[])?])[]) {
     const n = await sold(bench);
     const request = giveBack(bench, n);
     says(bench, script);
     await compare.same(name, status, request);
-    askedFor(bench, name, ["refund"]);
+    askedFor(bench, name, asks);
     says(bench);
     await again(bench, name, status, request);
     await compare.same(`${name}, with a new key`, 400, giveBack(bench, n));
@@ -720,7 +733,11 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     [
       `(SELECT * FROM ${operations} WHERE operation_kind <> 'orphan-label-void')`,
       "operation_key",
-      "to_jsonb(row) - '{claim_token,claim_expires_at}'::text[] || jsonb_build_object('is_claimed', claim_token IS NOT NULL)",
+      // Where no answer came, each runtime has its own name for that.
+      `to_jsonb(row) - '{claim_token,claim_expires_at}'::text[] || jsonb_build_object('is_claimed', claim_token IS NOT NULL)
+        #- CASE WHEN provider_result_json #>> '{failure,error}' IS NOT NULL
+            AND provider_result_json #>> '{failure,httpStatus}' IS NULL
+          THEN '{provider_result_json,failure,error}'::text[] ELSE '{}'::text[] END`,
     ],
     ["event_store_streams", "stream_id", "to_jsonb(row)"],
     ["event_store_events", "stream_id, stream_version", "to_jsonb(row) - 'global_position'"],

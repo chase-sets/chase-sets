@@ -1121,13 +1121,13 @@ fn the_typescript_is_the_one_this_follows() {
             BOUNDARY,
             "function validateInventoryMutationBody(",
             "\n}\n",
-            0xf888_51c0_d43b_0a41,
+            0x1f95_e520_c356_b42c,
         ),
         (
             BOUNDARY,
             "export function inventoryMutationBoundary(",
             "\n}\n",
-            0x7772_e517_84c4_e33d,
+            0xcb6c_94ba_4047_e5ae,
         ),
         (
             COMMON,
@@ -1784,7 +1784,7 @@ fn the_typescript_is_the_one_this_follows() {
             BOUNDARY,
             "function validateInventoryMutationBody(",
             "\n}\n",
-            0xf888_51c0_d43b_0a41,
+            0x1f95_e520_c356_b42c,
         ),
         (
             INTENTS,
@@ -1916,7 +1916,7 @@ fn the_typescript_is_the_one_this_follows() {
             HOLD_ROUTES,
             "export function inventoryCheckoutReservationRoutes(",
             "",
-            0x6dc6_141d_c226_eff9,
+            0x6442_8e98_feba_79af,
         ),
         (
             HOLD_QUERIES,
@@ -1970,7 +1970,7 @@ fn the_typescript_is_the_one_this_follows() {
             BOUNDARY,
             "  checkout: [",
             "\n  restock:",
-            0x2fb3_d182_fad0_03c6,
+            0x61fa_0c43_74c7_8ba3,
         ),
         (
             INTENTS,
@@ -1982,7 +1982,7 @@ fn the_typescript_is_the_one_this_follows() {
             BUYERS,
             "export function createCheckoutInventoryReservationAuthority(",
             "\n}\n",
-            0x5b90_f314_3c93_c0fd,
+            0x3049_6247_5e0b_561f,
         ),
         (
             SESSIONS,
@@ -2001,7 +2001,7 @@ fn the_typescript_is_the_one_this_follows() {
             CLIENT,
             "async function recoverCheckoutInventoryWrite<",
             "\n}\n",
-            0x2480_da2f_cdfd_610b,
+            0x44f4_b00f_79ea_baa6,
         ),
     ];
     let moved: Vec<String> = pins
@@ -2241,6 +2241,9 @@ fn every_read_is_here() {
     assert_eq!(paths, offered(&["get"]));
 }
 
+/// What the host relays.
+const LEFT: [&str; 1] = ["POST /api/inventory/checkout-reservations/batch"];
+
 /// The same of what changes something, which needs the permission the TypeScript asks for whatever
 /// is no read.
 #[test]
@@ -2257,7 +2260,7 @@ fn every_change_is_here() {
         assert_eq!(rule.access, needed);
         format!("{} {}", rule.method, rule.path)
     });
-    let mut named: Vec<String> = named.collect();
+    let mut named: Vec<String> = named.chain(LEFT.map(str::to_owned)).collect();
     named.sort_unstable();
     assert_eq!(named, offered(&["post", "put", "patch", "delete"]));
 }
