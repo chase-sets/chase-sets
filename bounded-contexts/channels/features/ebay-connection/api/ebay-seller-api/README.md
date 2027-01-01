@@ -53,7 +53,7 @@ In the database of Channels the login needs, besides what every wait needs:
 
 - `SELECT` on `event_store_events`, `event_store_streams`, `channels_ebay_seller_bindings`,
   `channels_ebay_disconnect_records`, `channels_ebay_credential_refresh`, `channels_connection_credentials`,
-  `channels_ebay_setup_selections`, `channels_ebay_sale_links`, `channels_ebay_order_lines`, `channels_ebay_order_reads`,
+  `channels_ebay_seller_setup`, `channels_ebay_sale_links`, `channels_ebay_order_lines`, `channels_ebay_order_reads`,
   `channels_listing_publication_facts`, `channels_ebay_label_runs` and `channels_ebay_listing_labels`.
 - `UPDATE` on `event_store_streams` and `channels_ebay_seller_bindings`, whose rows are locked.
 - `SELECT, UPDATE` on `channels_ebay_oauth_attempts`, `UPDATE` on `channels_ebay_order_lines`,
