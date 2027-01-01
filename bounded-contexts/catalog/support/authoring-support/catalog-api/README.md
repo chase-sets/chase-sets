@@ -211,8 +211,13 @@ Categories. A preview stores nothing. What an agent confirms becomes the job tha
 tells how far it is. A filter of Blueprints or Categories is refused where it matches more than 10,500, and the refusal
 asks for a narrower one or for ids.
 
-The other records, sets, observations and jobs stay with the TypeScript API for
-agents, and so does the tool that takes a promotion's keys from an item.
+Thirteen more in `agents/upkeep.rs` change what a shipped item measures and what a product holds, pause a provider's
+refresh and let it go on, propose and review which set of a provider is which, and stop or repeat work on many sets or
+merge candidates. A mapping is refused by its code, as its route names it.
+
+Seven tools stay with the TypeScript API: what begins or publishes a Reference Record, what takes a promotion's keys
+from an item, and what asks a provider or plans its work, which are a refresh that is run now, sets made from proposals,
+and a batch of sets that is previewed or confirmed.
 
 ## Database access
 

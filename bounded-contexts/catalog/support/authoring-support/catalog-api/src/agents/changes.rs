@@ -12,7 +12,7 @@ use crate::{
     sent, text,
 };
 use chase_sets_api_mounts::{
-    Answer, Body, Commits, Failed, Params,
+    Answer, Body, Caller, Commits, Failed, Params,
     agent_tools::{Running, Runs, Stopped, Tool, ToolCall, Tools},
 };
 use chase_sets_event_store::{Context, Pool};
@@ -124,9 +124,9 @@ const NAMED: [&str; 5] = [
     "externalKey",
 ];
 
-struct Changes {
-    catalog: Pool,
-    marketplace: Pool,
+pub(super) struct Changes {
+    pub catalog: Pool,
+    pub marketplace: Pool,
 }
 
 impl Runs for Changes {
@@ -136,14 +136,9 @@ impl Runs for Changes {
 }
 
 impl Changes {
-    async fn make(&self, call: ToolCall) -> Result<Value, Stopped> {
-        let caller = call.caller.as_ref().ok_or_else(|| told(SIGNED_OUT))?;
-        // The host lets in nobody else.
-        if !call.is_admins() {
-            return Err(told(SIGNED_OUT));
-        }
-        let commits = Commits::default();
-        let commands = &Commands {
+    /// What a caller's commands are carried out with.
+    pub fn commands<'a>(&'a self, caller: &Caller, commits: &'a Commits) -> Commands<'a> {
+        Commands {
             db: &self.catalog,
             requests: &self.marketplace,
             context: Context {
@@ -152,16 +147,24 @@ impl Changes {
                 for_account_id: caller.account_id.clone(),
                 trace: None,
             },
-            commits: &commits,
-        };
+            commits,
+        }
+    }
+
+    async fn make(&self, call: ToolCall) -> Result<Value, Stopped> {
+        let caller = call.caller.as_ref().ok_or_else(|| told(SIGNED_OUT))?;
+        // The host lets in nobody else.
+        if !call.is_admins() {
+            return Err(told(SIGNED_OUT));
+        }
+        let commits = Commits::default();
+        let commands = &self.commands(caller, &commits);
         let id = named(&call)?;
         let params = &params(&call, &id);
         let (method, path) = &call.tool.same_as;
         let rule = (method.as_str(), *path);
         let body = body(call.tool.name, call.arguments, id)?;
-        // The host has read them once and seen that they are not too large.
-        let body = body.to_string();
-        let body = Body::new(async move { Ok(body.into()) });
+        let body = written(&body);
         let done = if rule.1 == items::PUBLISH {
             let done = publishing::publish(commands, params, body).await;
             Some(done.map_err(unpublished)?)
@@ -178,6 +181,12 @@ impl Changes {
         let done = done.ok_or_else(|| Failed("a tool has no command".into()))?;
         Ok(done.body)
     }
+}
+
+/// Arguments as the body of a route. The host has read them once and seen that they are not too large.
+pub(super) fn written(sent: &Value) -> Body {
+    let sent = sent.to_string();
+    Body::new(async move { Ok(sent.into()) })
 }
 
 /// Why an item was not published, with what it lacks.

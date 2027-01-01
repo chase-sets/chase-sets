@@ -618,6 +618,56 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  const action =",
             0xfe95_23a0_7c45_e45b,
         ),
+        // What they do with single records and with work that somebody stops.
+        (
+            CONTENT_AGENTS,
+            "const replace = containerRead.extend(",
+            "\n});\n",
+            0x0420_030f_7f6d_2357,
+        ),
+        (
+            CONTENT_AGENTS,
+            "      \"catalog.replace-product-contents\": ",
+            "",
+            0x6d06_206d_0486_e19e,
+        ),
+        (
+            DISCOVERY_AGENTS,
+            "  const setPaused =",
+            "\n  const listScopeObservations: ",
+            0x5571_682a_c652_067b,
+        ),
+        (
+            MAPPING_AGENTS,
+            "  const propose: McpToolHandler = ",
+            "",
+            0x9c24_8f0a_ba54_6a0b,
+        ),
+        (
+            OBSERVATION_AGENTS,
+            "  const cancelJob: McpToolHandler = ",
+            "",
+            0xcbb2_9804_632f_c99a,
+        ),
+        (
+            MEASURE_AGENTS,
+            "  const write =",
+            "\n  return {",
+            0xf9b2_4ae0_ec56_4713,
+        ),
+        (
+            MEASURE_AGENTS,
+            "      \"catalog.preview-product-measure-profile\": ",
+            "",
+            0xec44_bd4a_f08e_3e19,
+        ),
+        (
+            BATCH_AGENTS,
+            "function required(",
+            "\n}\n",
+            0xd3e1_48de_0309_a8ea,
+        ),
+        (BATCH_AGENTS, "  const action =", "", 0x7bf3_b790_b80a_9658),
         (
             DIMENSIONS,
             "export const decideDimension:",

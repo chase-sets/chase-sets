@@ -32,6 +32,7 @@ pub const OFFERED: &[&Tools] = &[
     &chase_sets_catalog_api::agents::TOOLS,
     &chase_sets_catalog_api::agents::changes::TOOLS,
     &chase_sets_catalog_api::agents::many::TOOLS,
+    &chase_sets_catalog_api::agents::upkeep::TOOLS,
     &chase_sets_checkout_api::agents::TOOLS,
     &chase_sets_identity_api::agents::TOOLS,
     &chase_sets_identity_api::agents::changes::TOOLS,
@@ -802,23 +803,25 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 8] = [
+        const COMPARED: [&str; 9] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-bulk.ts"),
+            include_str!("../../../__tests__/native-parity/agent-catalog-upkeep.ts"),
             include_str!("../../../__tests__/native-parity/agent-identity.ts"),
             include_str!("../../../__tests__/native-parity/agent-identity-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-kept-keys.ts"),
         ];
         /// What only asks, by a route that is sent a body to say what about.
-        const ASKS: [&str; 5] = [
+        const ASKS: [&str; 6] = [
             "catalog.preview-bulk-blueprint-lifecycle",
             "catalog.preview-bulk-catalog-item-edit",
             "catalog.preview-bulk-catalog-item-lifecycle",
             "catalog.preview-bulk-category-lifecycle",
             "catalog.preview-bulk-publish-catalog-items",
+            "catalog.preview-product-measure-profile",
         ];
         let nowhere = std::path::Path::new("nowhere");
         let catalog = Catalog::new(nowhere, Some(&|_| true));
