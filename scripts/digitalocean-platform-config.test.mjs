@@ -5378,42 +5378,28 @@ console.log("db-prod-1");
     );
   });
 
-  it("requires both parallel static proofs before merge or preview when static checks are in scope", () => {
-    const requiredJob = workflowJob(platformPrWorkflow, "pr-required");
-    const sourceCall = workflowRequiredCall(requiredJob, "Static Source Checks");
-    const installedCall = workflowRequiredCall(requiredJob, "Static Checks");
-    const prerequisiteMatch = workflowJobCondition(platformPrWorkflow, "preview-deploy-smoke").match(
-      /\(needs\['change-scope'\]\.outputs\.static_required [^()]+\([^()]+\)\)/,
+  it("requires the static proof before merge or preview when static checks are in scope", () => {
+    const call = workflowRequiredCall(workflowJob(platformPrWorkflow, "pr-required"), "Static Source Checks");
+    const prerequisite = workflowJobCondition(platformPrWorkflow, "preview-deploy-smoke").match(
+      /\(needs\['change-scope'\]\.outputs\.static_required [^()]+\)/,
     );
-    expect(prerequisiteMatch).not.toBeNull();
-    const previewPrerequisite = prerequisiteMatch[0];
+    expect(prerequisite).not.toBeNull();
 
-    const statuses = ["success", "failure", "cancelled", "skipped", ""];
-    for (const source of statuses) {
-      for (const installed of statuses) {
-        const values = {
-          "needs['change-scope'].outputs.static_required": "true",
-          "needs['static-source'].result": source,
-          "needs.static.result": installed,
-        };
-        const passed = source === "success" && installed === "success";
-        expect(
-          evaluateRequiredWorkflowCall(sourceCall, { templateValues: values }) &&
-            evaluateRequiredWorkflowCall(installedCall, { templateValues: values }),
-        ).toBe(passed);
-        expect(evaluateWorkflowBooleanExpression(previewPrerequisite, values)).toBe(passed);
-      }
+    for (const source of ["success", "failure", "cancelled", "skipped", ""]) {
+      const values = {
+        "needs['change-scope'].outputs.static_required": "true",
+        "needs['static-source'].result": source,
+      };
+      expect(evaluateRequiredWorkflowCall(call, { templateValues: values })).toBe(source === "success");
+      expect(evaluateWorkflowBooleanExpression(prerequisite[0], values)).toBe(source === "success");
     }
 
     const outOfScope = {
       "needs['change-scope'].outputs.static_required": "false",
       "needs['static-source'].result": "skipped",
-      "needs.static.result": "skipped",
     };
-    for (const call of [sourceCall, installedCall]) {
-      expect(evaluateRequiredWorkflowCall(call, { templateValues: outOfScope })).toBe(true);
-    }
-    expect(evaluateWorkflowBooleanExpression(previewPrerequisite, outOfScope)).toBe(true);
+    expect(evaluateRequiredWorkflowCall(call, { templateValues: outOfScope })).toBe(true);
+    expect(evaluateWorkflowBooleanExpression(prerequisite[0], outOfScope)).toBe(true);
   });
 
   it("starts Compose from Change Scope alone and leaves PR Required to hold the merge on every check beside it", () => {
@@ -5440,7 +5426,6 @@ console.log("db-prod-1");
     // Compose can now pass while a check beside it fails, so PR Required must need and enforce each one.
     for (const [jobId, name, output] of [
       ["static-source", "Static Source Checks", "static_required"],
-      ["static", "Static Checks", "static_required"],
       ["typecheck", "Typecheck", "typecheck_required"],
       ["unit-tests", "Unit Tests", "unit_tests_required"],
       ["compose-preview-smoke", "Compose Boot Smoke", "compose_preview_smoke_required"],
@@ -5649,8 +5634,7 @@ cat "$GITHUB_OUTPUT"`,
       !cancelled() &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' &&
-      (needs['change-scope'].outputs.static_required != 'true' ||
-       (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&
+      (needs['change-scope'].outputs.static_required != 'true' || needs['static-source'].result == 'success') &&
       (needs['change-scope'].outputs.terraform_preview_plan_required != 'true' ||
        (needs['terraform-preview-plan'].result == 'success' &&
         needs['terraform-staging-plan'].result == 'success' &&
@@ -5662,7 +5646,6 @@ cat "$GITHUB_OUTPUT"`,
     expect(jobs["preview-deploy-smoke"].needs).toEqual([
       "change-scope",
       "static-source",
-      "static",
       "terraform-preview-plan",
       "terraform-staging-plan",
       "terraform-production-plan",
@@ -5732,7 +5715,6 @@ cat "$GITHUB_OUTPUT"`,
     const expectedRequiredCalls = [
       'require_job "Change Scope" "${{ needs[\'change-scope\'].result }}" "${{ needs[\'change-scope\'].outputs.change_scope_required }}"',
       'require_job "Static Source Checks" "${{ needs[\'static-source\'].result }}" "${{ needs[\'change-scope\'].outputs.static_required }}"',
-      'require_job "Static Checks" "${{ needs.static.result }}" "${{ needs[\'change-scope\'].outputs.static_required }}"',
       'require_job "Typecheck" "${{ needs.typecheck.result }}" "${{ needs[\'change-scope\'].outputs.typecheck_required }}"',
       'require_job "Unit Tests" "${{ needs[\'unit-tests\'].result }}" "${{ needs[\'change-scope\'].outputs.unit_tests_required }}"',
       dbCall.line,

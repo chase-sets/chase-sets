@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -25,6 +25,7 @@ import {
   estimatedE2eSuiteDurationSeconds,
 } from "./e2e-suites.mjs";
 import { listWorkspacePackages, repoRoot } from "./lib/repo.mjs";
+import { rustSourceInputs, testOnlyCrateFile } from "./lib/native-crate-test-scope.mjs";
 import { classifyIntegrationRisk, classifyRisk } from "./lib/risk-policy-v1.mjs";
 import { nativeCrateClosure, nativeHostRootCrate } from "./native-host-sources.mjs";
 import { ciGatePlanOutputMap, createCiGatePlan } from "./ci-gate-plan.mjs";
@@ -67,20 +68,18 @@ describe("Platform PR workflow", () => {
       run: "node --import tsx deployables/corten-pilot/scripts/export.mjs --check",
     });
 
-    const boundary = workflow.jobs.static;
-    expect(boundary.needs).toBe("change-scope");
-    expect(boundary.if).toMatch(/^\$\{\{ !cancelled\(\) && /);
-    expect(boundary.if).not.toContain("always()");
+    // The same job checks the generated metadata, for every change that has static checks.
+    expect(source.steps[installIndex + 2]).toEqual({
+      name: "Check generated metadata",
+      if: "matrix.phase == 'checks'",
+      run: "pnpm run verify:metadata",
+    });
     const required = workflow.jobs["pr-required"];
     expect(required.needs).toContain("static-source");
-    expect(required.needs).toContain("static");
     expect(required.if).toBe("always()");
     const requiredJobs = required.steps.find((step) => step.name === "Verify required jobs")?.run;
     expect(requiredJobs).toContain(
       'require_job "Static Source Checks" "${{ needs[\'static-source\'].result }}" "${{ needs[\'change-scope\'].outputs.static_required }}"',
-    );
-    expect(requiredJobs).toContain(
-      'require_job "Static Checks" "${{ needs.static.result }}" "${{ needs[\'change-scope\'].outputs.static_required }}"',
     );
   });
 
@@ -123,7 +122,7 @@ describe("Platform PR workflow", () => {
       install: true,
       "cache-pnpm": "${{ matrix.phase != 'checks' }}",
     });
-    expect(caller(workflow.jobs.static).with).toEqual({ install: true });
+    expect(caller(workflow.jobs.typecheck).with).toEqual({ install: true });
     expect(setup.inputs["cache-pnpm"].default).toBe("true");
     const node = setup.runs.steps.find((step) => step.uses?.startsWith("actions/setup-node@"));
     expect(node.with).toEqual({
@@ -1114,7 +1113,7 @@ describe("change-scope", () => {
     const workspaces = listWorkspacePackages({ repoRoot });
     const scope = classifyChanges({ changedFiles: ["pnpm-lock.yaml"], workspaces, baseDir: repoRoot });
     const on = Object.keys(scope).filter((key) => scope[key] === true);
-    expect(on.sort()).toEqual([...runtimeChange, ...servedInBrowsers].sort());
+    expect(on.sort()).toEqual([...runtimeChange, ...servedInBrowsers, "cortenPilotCheckRequired"].sort());
     expect(scope.affectedWorkspaces).toEqual(workspaces.map(({ name }) => name));
   });
 
@@ -3246,6 +3245,66 @@ describe("change-scope", () => {
     expect(select("infrastructure/event-core-postgres/native/src/lib.rs")).toBe(true);
     expect(select("deployables/corten-pilot/discovery-api/src/lib.rs")).toBe(true);
     expect(select("deployables/corten-pilot/discovery-api/README.md")).toBe(false);
+  });
+
+  it("requires the Corten pilot check for every file outside the pilot that its Rust compiles in", () => {
+    const { posix } = path;
+    const pilot = "deployables/corten-pilot";
+    const filesOf = (directory) =>
+      readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+        if (entry.name === "target" || entry.name === "node_modules") return [];
+        const child = posix.join(directory, entry.name);
+        if (!entry.isDirectory()) return [child];
+        return existsSync(posix.join(child, "Cargo.toml")) ? [] : filesOf(child);
+      });
+    const crates = new Set(
+      readdirSync(pilot)
+        .map((name) => posix.join(pilot, name))
+        .filter((directory) => existsSync(posix.join(directory, "Cargo.toml")))
+        .flatMap((directory) => nativeCrateClosure(repoRoot, directory)),
+    );
+
+    const read = new Set();
+    for (const crate of crates) {
+      const ofPilot = crate.startsWith(`${pilot}/`);
+      if (!ofPilot) read.add(posix.join(crate, "Cargo.toml"));
+      for (const file of filesOf(crate)) {
+        // A crate the pilot depends on brings its library, not its tests and examples.
+        if (!file.endsWith(".rs") || (!ofPilot && testOnlyCrateFile(posix.relative(crate, file)))) continue;
+        read.add(file);
+        const source = readFileSync(file, "utf8");
+        const library = ofPilot ? source : source.split(/^#\[cfg\(test\)\]$/m)[0];
+        for (const input of rustSourceInputs(library)) read.add(posix.join(posix.dirname(file), input));
+      }
+    }
+    const outside = [...read].filter((file) => !file.startsWith(`${pilot}/`)).sort();
+
+    expect(outside).toContain("contracts/catalog-seed/fallback-assets.ts");
+    expect(outside).toContain(
+      "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend/src/item_page.sql",
+    );
+    expect(
+      outside.filter((file) => !classifyChanges({ changedFiles: [file], workspaces: [] }).cortenPilotCheckRequired),
+    ).toEqual([]);
+  });
+
+  it("requires the Corten pilot check for the sources of the exports that are not committed, and for its tools", () => {
+    const select = (file) => classifyChanges({ changedFiles: [file], workspaces: [] }).cortenPilotCheckRequired;
+
+    for (const file of [
+      "packages/design-system/src/styles/styles.css",
+      "packages/design-system/src/brand/chase-sets-logo.tsx",
+      "deployables/corten-pilot/rustfmt.toml",
+      "pnpm-lock.yaml",
+    ])
+      expect(select(file), file).toBe(true);
+    // Static Source Checks compares the committed exports of these with their sources.
+    for (const file of [
+      "packages/design-system/src/icons/index.tsx",
+      "bounded-contexts/public-presence/features/policies/domain/privacy.ts",
+      "package.json",
+    ])
+      expect(select(file), file).toBe(false);
   });
 
   it("requires the Corten pilot check when Catalog's option list changes, whose labels it tests", () => {

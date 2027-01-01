@@ -216,6 +216,9 @@ const sharedScopeFlags = {
   "terraform-observability-plan": "terraformRequired",
 };
 
+// Every gate is a job of its own name, except this one.
+const gateJobs = { static: "static-source" };
+
 function scopeFlag(id) {
   return sharedScopeFlags[id] ?? `${id.replace(/-([a-z0-9])/g, (_, letter) => letter.toUpperCase())}Required`;
 }
@@ -251,8 +254,9 @@ function gateWiringProblems(source, definitions = CI_GATE_DEFINITIONS) {
   const reads = (text, id) => new RegExp(`needs(?:\\['${id}'\\]|\\.${id})\\.result\\b`).test(text);
   const problems = needs.filter((id) => !reads(checks, id)).map((id) => `PR Required never checks the result of ${id}`);
   if (jobs["pr-required"]["continue-on-error"] !== undefined) problems.push("PR Required ignores its own failure");
-  for (const { id, name } of definitions.filter((definition) => definition.id !== "pr-required")) {
-    const output = `${id.replaceAll("-", "_")}_required`;
+  for (const { id: gateId, name } of definitions.filter((definition) => definition.id !== "pr-required")) {
+    const id = gateJobs[gateId] ?? gateId;
+    const output = `${gateId.replaceAll("-", "_")}_required`;
     const fromPlan = `needs['change-scope'].outputs.${output}`;
     const calls = requiredCalls(source).filter(({ required }) => required === `\${{ ${fromPlan} }}`);
     if (!needs.includes(id)) problems.push(`PR Required does not wait for ${id}`);
@@ -1418,6 +1422,7 @@ describe("shared CI gate plan", () => {
       for (const { steps = [] } of [...Object.values(jobs), ...(runs ? [runs] : [])]) {
         steps.forEach((step, index) => {
           if (!/^actions\/cache(\/restore)?@/.test(step.uses ?? "") || !/\/target$/m.test(step.with.path)) return;
+          if (step.with["lookup-only"] === true) return;
           restores.push(file);
           // Only main's own cache build skips it: it saves nothing after a hit, and a miss restores nothing.
           if (file === ".github/workflows/native-discovery-host-cache.yml") {
@@ -1450,7 +1455,9 @@ describe("shared CI gate plan", () => {
       "deployables/corten-pilot/public/src/home.rs",
       "deployables/corten-pilot/Cargo.toml",
       "deployables/corten-pilot/Cargo.lock",
+      "deployables/corten-pilot/rustfmt.toml",
       "deployables/corten-pilot/scripts/export.mjs",
+      "pnpm-lock.yaml",
       ".github/actions/corten-pilot-check/action.yml",
       "bounded-contexts/discovery/context.json",
       "bounded-contexts/new-context/context.json",
@@ -1484,7 +1491,7 @@ describe("shared CI gate plan", () => {
     }
   });
 
-  it("runs Corten Pilot Check only on its scope output, through the same action as the advisory pilot check", () => {
+  it("runs Corten Pilot Check only on its scope output, through the same action as the pilot check on main", () => {
     const job = workflowJob(headWorkflow, "corten-pilot-check").text;
     expect(job).toContain("    name: Corten Pilot Check\n");
     expect(workflowCondition(headWorkflow, "corten-pilot-check")).toBe(
@@ -1498,6 +1505,7 @@ describe("shared CI gate plan", () => {
       expect(text).toContain("      - uses: ./.github/actions/corten-pilot-check\n");
       expect(text).not.toContain("corten check");
       expect(text).not.toContain("cargo install");
+      // The action restores and saves the build; a workflow may only look for it.
       expect(text).not.toContain("actions/cache@");
     }
     const action = readFileSync(".github/actions/corten-pilot-check/action.yml", "utf8");
@@ -1510,19 +1518,6 @@ describe("shared CI gate plan", () => {
     expect(action).toContain('        CARGO_HTTP_TIMEOUT: "30"\n');
     expect(action).toContain('        CARGO_NET_RETRY: "2"\n');
     expect(action).toContain("run: node --import=tsx deployables/corten-pilot/scripts/export.mjs --check");
-    // The advisory check skips pull requests that touch only these pilot-specific inputs.
-    for (const ignored of [
-      "deployables/corten-pilot/admin/**",
-      "deployables/corten-pilot/marketplace/**",
-      "deployables/corten-pilot/platform/**",
-      "deployables/corten-pilot/public/**",
-      "deployables/corten-pilot/Cargo.toml",
-      "deployables/corten-pilot/Cargo.lock",
-      "deployables/corten-pilot/scripts/export.mjs",
-      ".github/actions/corten-pilot-check/**",
-    ]) {
-      expect(pilot).toContain(`      - "${ignored}"\n`);
-    }
     expect(requiredNeeds(headWorkflow)).toContain("corten-pilot-check");
     expect(requiredCalls(headWorkflow)).toContainEqual({
       helper: "require_job",
@@ -1532,96 +1527,28 @@ describe("shared CI gate plan", () => {
     });
   });
 
-  it("skips the advisory Pilot workflow on CI-only PRs but keeps indirect inputs and main coverage", () => {
-    const {
-      pull_request: pr,
-      push,
-      schedule,
-      workflow_dispatch: manual,
-    } = parseYaml(readFileSync(".github/workflows/corten-pilot.yml", "utf8")).on;
-    const ignored = (file) => pr["paths-ignore"].some((pattern) => path.posix.matchesGlob(file, pattern));
-    for (const file of [
-      "scripts/check-structure/issue-creation-type-contract.test.mjs",
-      "scripts/playwright-chromium-install.test.mjs",
-      "scripts/playwright-chromium-install.mjs",
-      "scripts/provider-browser-install-timeout.mjs",
-      ".github/workflows/platform-production.yml",
-    ])
-      expect(ignored(file), file).toBe(true);
-    for (const file of [
-      ".github/workflows/corten-pilot.yml",
-      ".github/actions/setup-pnpm-workspace/action.yml",
-      "scripts/change-scope.mjs",
-      "pnpm-lock.yaml",
-      "contracts/catalog-seed/fallback-assets.ts",
-      "packages/design-system/src/styles/styles.css",
-    ])
-      expect(ignored(file), file).toBe(false);
-    expect(push).toEqual({ branches: ["main", "pilot/corten"], "paths-ignore": ["docs/**", "**/*.md"] });
-    expect(schedule).not.toHaveLength(0);
-    expect(manual).toEqual({});
-  });
-
-  it("skips the advisory Pilot action only after exact PR scope selects the required check", () => {
+  it("leaves pull requests to Platform PR, and checks the pilot on main when its saved build is missing and daily", () => {
     const workflow = parseYaml(readFileSync(".github/workflows/corten-pilot.yml", "utf8"));
-    const steps = workflow.jobs.check.steps;
-    const selector = steps.find(({ id }) => id === "platform-pilot");
-    expect(selector.if).toBe("github.event_name == 'pull_request'");
-    expect(selector["continue-on-error"]).toBe(true);
-    expect(steps.find(({ uses }) => uses === "./.github/actions/corten-pilot-check").if).toBe(
-      "steps.platform-pilot.outputs.required != 'true'",
-    );
-    const script = selector.run.split("\n").slice(1, -2).join("\n");
-    const directory = mkdtempSync(path.join(os.tmpdir(), "pilot-advisory-"));
-    const shallow = path.join(directory, "shallow");
-    const source = path.join(directory, "source");
-    const output = path.join(directory, "output");
-    mkdirSync(source);
-    const git = (cwd, ...args) =>
-      execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-    try {
-      git(source, "init", "-b", "main");
-      git(source, "config", "user.email", "pilot-advisory@example.test");
-      git(source, "config", "user.name", "Pilot Advisory Test");
-      git(source, "commit", "--allow-empty", "-m", "base");
-      const base = git(source, "rev-parse", "HEAD");
-      const cases = [
-        ["mixed", ["deployables/corten-pilot/admin/nav.json", "packages/ui/src/index.ts"], true],
-        ["indirect", ["packages/ui/src/index.ts"], false],
-      ];
-      for (const [name, paths, required] of cases) {
-        git(source, "switch", "-c", name, base);
-        for (const file of paths) {
-          mkdirSync(path.dirname(path.join(source, file)), { recursive: true });
-          writeFileSync(path.join(source, file), "fixture");
-        }
-        git(source, "add", "--all");
-        git(source, "commit", "-m", name);
-        git(source, "switch", "-c", `merge-${name}`, base);
-        git(source, "merge", "--no-ff", "--no-edit", name);
-        const checkout = path.join(shallow, name);
-        git(directory, "clone", "--depth", "2", "--branch", `merge-${name}`, pathToFileURL(source).href, checkout);
-        const head = git(checkout, "rev-parse", "HEAD");
-        const env = {
-          ...process.env,
-          GIT_DIR: path.join(checkout, ".git"),
-          GIT_WORK_TREE: checkout,
-          GITHUB_OUTPUT: output,
-          PR_BASE: base,
-          PR_HEAD: head,
-        };
-        const selected = () => {
-          writeFileSync(output, "");
-          execFileSync(process.execPath, ["--input-type=module"], { env, input: script, encoding: "utf8" });
-          return readFileSync(output, "utf8");
-        };
-        expect(selected(), name).toBe(required ? "required=true\n" : "");
-        env.PR_HEAD = "0".repeat(40);
-        expect(selected(), `${name} unavailable diff`).toBe("");
-      }
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const { push, schedule, workflow_dispatch: manual, ...others } = workflow.on;
+    expect(others).toEqual({});
+    expect(push).toEqual({ branches: ["main"], "paths-ignore": ["docs/**", "**/*.md"] });
+    expect(schedule).toHaveLength(1);
+    expect(manual).toEqual({});
+    // Merges follow each other faster than a cold build finishes, so none may stop it.
+    expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
+
+    const [, lookup, check, ...rest] = workflow.jobs.check.steps;
+    expect(rest).toEqual([]);
+    const action = parseYaml(readFileSync(".github/actions/corten-pilot-check/action.yml", "utf8"));
+    const saved = action.runs.steps.find(({ uses }) => uses?.startsWith("actions/cache@"));
+    expect(lookup).toMatchObject({ id: "saved-build", if: "github.event_name == 'push'" });
+    expect(lookup.uses).toBe(saved.uses.replace("actions/cache@", "actions/cache/restore@"));
+    expect(lookup.with).toEqual({ ...saved.with, "lookup-only": true });
+    // Skipped on the daily and manual runs, the lookup has no output, so they always check.
+    expect(check).toEqual({
+      uses: "./.github/actions/corten-pilot-check",
+      if: "steps.saved-build.outputs.cache-hit != 'true'",
+    });
   });
 
   describe("cleanup-only application preview", () => {
@@ -1763,7 +1690,7 @@ describe("shared CI gate plan", () => {
     }
   });
 
-  it("labels local static evidence after the source job, not the separate Static Checks job", () => {
+  it("labels local static evidence after the source job", () => {
     const scope = classifyChanges({ changedFiles: ["scripts/ci-gate-plan.mjs"] });
     const plan = createCiGatePlan({ mode: "merge-group", scope });
     expect(plan.gates.find(({ id }) => id === "static")).toMatchObject({
@@ -1775,7 +1702,6 @@ describe("shared CI gate plan", () => {
     expect(workflowJob(headWorkflow, "static-source").text).toContain(
       "- phase: checks\n            name: Static Source Checks",
     );
-    expect(workflowJob(headWorkflow, "static").text).toContain("name: Static Checks");
   });
 
   it("runs the TCGplayer boundary guard in static checks before preview deployment", () => {
@@ -1790,17 +1716,14 @@ describe("shared CI gate plan", () => {
     // Compose boots a disposable stack on the runner beside this guard, as the DB and
     // browser jobs do. A preview deployment waits for it, and so does every merge.
     for (const consumer of [preview, required]) {
-      expect(consumer).toContain("      - static-source\n      - static\n");
+      expect(consumer).toContain("      - static-source\n");
     }
-    expect(preview).toContain("needs['static-source'].result == 'success' && needs.static.result == 'success'");
-    for (const [name, job] of [
-      ["Static Source Checks", "needs['static-source']"],
-      ["Static Checks", "needs.static"],
-    ]) {
-      expect(required).toContain(
-        `require_job "${name}" "\${{ ${job}.result }}" "\${{ needs['change-scope'].outputs.static_required }}"`,
-      );
-    }
+    expect(preview).toContain(
+      "(needs['change-scope'].outputs.static_required != 'true' || needs['static-source'].result == 'success')",
+    );
+    expect(required).toContain(
+      `require_job "Static Source Checks" "\${{ needs['static-source'].result }}" "\${{ needs['change-scope'].outputs.static_required }}"`,
+    );
     expect(headWorkflow.indexOf("  static-source:")).toBeLessThan(headWorkflow.indexOf("  preview-deploy-smoke:"));
     expect(rootPackage.scripts["verify:static"]).toContain("pnpm run check:structure");
     expect(rootPackage.scripts["check:structure"]).toBe("node ./scripts/check-structure.mjs");
