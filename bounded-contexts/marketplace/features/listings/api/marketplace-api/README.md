@@ -290,10 +290,10 @@ in Inventory.
     A new listing, a quantity and a publish are also decided again where the COMMIT got no answer in time. The
     listing, read again, then tells whether it was stored. Without an answer to the last try it is 500. So is a
     connection or a query that took too long, at once.
-17. An item goes on sale, or to the buyer of an accepted offer, only where Channels knows of no eBay listing that may
-    still sell it or has sold it. For a listing Channels is asked before its certificate, its price, its evidence
-    and the stock are looked at, and for an offer once there is stock for it. A change of a quantity does not ask.
-    An eBay listing the seller has confirmed, and one that is managed here, hold nothing back.
+17. Whoever publishes a listing or accepts an offer is refused where Channels knows of an eBay listing that may still
+    sell the item or has sold it. To publish, Channels is asked before the certificate, the price, the evidence and
+    the stock are looked at, and for an offer once there is stock for it. A change of a quantity does not ask. An
+    eBay listing the seller has confirmed, and one that is managed here, hold nothing back.
 18. A listing that goes on sale is told first what the policy of evidence asks of it now. That is an append of
     its own, and stays where the listing is not ready. A rule by a Blueprint or a Category is only left out once
     Marketplace has all that Catalog said of the item. Until then nothing is stored, and the seller is told so. A
@@ -484,8 +484,8 @@ It also reads `DATABASE_URL_COMMERCIAL_TERMS`, where its login needs `SELECT` on
 and `platform_policy_documents`, `DATABASE_URL_IDENTITY`, where it needs `SELECT` on `event_store_events`, and
 `DATABASE_URL_PRICING`, where it needs `SELECT` on `pricing_market_price_estimates`, and `DATABASE_URL_INVENTORY`,
 where it needs `SELECT` on `event_store_events` and `event_store_streams`. In `DATABASE_URL_CHANNELS`, which only
-changes ask, it needs `SELECT` on `channels_ebay_card_origins` and `channels_ebay_sale_links`. What it needs in `DATABASE_URL_ORDERING`
-is named by [`native-offer-order-admission`](../../../../../ordering/features/orders/api/native-offer-order-admission/README.md).
+changes ask, it needs `SELECT` on `channels_ebay_card_origins` and `channels_ebay_sale_links`. What it needs in
+`DATABASE_URL_ORDERING` is named by [`native-offer-order-admission`](../../../../../ordering/features/orders/api/native-offer-order-admission/README.md).
 In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELECT` on `platform_control_leases`,
 `platform_worker_heartbeats` and `platform_worker_quiesces`.
 
@@ -663,15 +663,16 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     picture shows another place too is 400 `listing_photo_view_same_picture`, each with the `photoId`.
 37. An offer that cannot be accepted is 409 and says what it was: `offer_not_open` for one that is not open, or whose
     buyer is away or not active, `offer_already_accepted`, `listing_not_eligible` for a listing that is not the
-    seller's, not on sale or of another product, or whose item may sell in an eBay listing, `listing_evidence_incomplete` and
-    `listing_seller_trust_incomplete` for one that lacks what the policy asks for, `listing_item_details_loading`
+    seller's, not on sale or of another product, or whose item may sell in an eBay listing,
+    `listing_evidence_incomplete` and `listing_seller_trust_incomplete` for one that lacks what the policy asks for, `listing_item_details_loading`
     for one whose rules cannot be told before more of its item is known, and `fee_quote_stale`, with the
     terms of now, for a fee the seller has not seen. An offer that follows a policy is `managed_offer_held` where the
     policy asks for nothing now, `managed_offer_refresh_required` where it asks for another price or its price is not
     on record yet, and `managed_offer_conflict` where another change came before. One's own offer, one below its fee, a
     seller who is away and too little in stock are 400 `validation_failed`.
 38. An order without a place is 409 `listing_quantity_reached` or `seller_order_capacity_reached`, with the numbers.
-    Where Ordering or Channels cannot be asked it is 503 `offer_order_admission_unavailable`. Nothing is stored for any of them.
+    Where Ordering or Channels cannot be asked it is 503 `offer_order_admission_unavailable`. Nothing is stored for
+    any of them.
 39. A batch is named by a text of 1 to 512 characters without space around it or control characters, and has 1 to 100
     offers. An acceptance under another one is 400 `validation_failed`, unless that offer was accepted so before, and
     so is one of a listing with a photo whose time of capture cannot be read. Neither is stored or takes a place.
