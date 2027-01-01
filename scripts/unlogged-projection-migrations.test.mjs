@@ -68,6 +68,7 @@ const catalogExclusions = new Map([
   ["catalog_item_display_identities", "FK-coupled to logged table catalog_items"],
   ["catalog_resolved_product_contents", "FK-coupled to logged table catalog_items"],
   ["catalog_resolved_product_measures", "FK-coupled to logged table catalog_items"],
+  ["catalog_item_product_measures", "FK-coupled to logged table catalog_items"],
   ["catalog_product_content_types", "FK-coupled to logged table catalog_resolved_product_contents"],
   ["catalog_product_content_inclusion_policies", "FK-coupled to logged table catalog_resolved_product_contents"],
   [

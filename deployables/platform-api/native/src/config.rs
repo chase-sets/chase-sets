@@ -22,6 +22,7 @@ use chase_sets_event_store::Limits;
 use chase_sets_notifications_api::webhooks;
 use chase_sets_operator_session_api::NAME as OPERATOR_SESSION;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
+use chase_sets_seller_desk_api::NAME as SELLER_DESK;
 use chase_sets_stripe::{
     Stripe, accounts::AccountsApi, is_live_publishable, key_kind, webhooks::Secrets,
 };
@@ -104,7 +105,7 @@ fn database_setting(name: &str) -> String {
 }
 
 /// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 9] = [
+const NO_DATABASE: [&str; 10] = [
     AGENT_AUTHORIZATIONS,
     AGENT_COMMERCE,
     AGENT_DOCUMENTS,
@@ -112,6 +113,7 @@ const NO_DATABASE: [&str; 9] = [
     CATALOG_PROMOTIONS,
     CATALOG_PROVIDERS,
     OPERATOR_SESSION,
+    SELLER_DESK,
     realtime::NAME,
     webhooks::NAME,
 ];
@@ -462,13 +464,6 @@ impl Config {
                     .or_else(|| shared.clone())
                     .ok_or(ConfigRefused::MissingDatabase(own))?;
                 urls.insert(*context, verified(url));
-            }
-            // What a read of this mount waits for is the Catalog's.
-            let mut mounts = ownership.contexts().iter().map(|one| one.mount.name);
-            if mounts.any(|name| name == CATALOG_PROVIDERS)
-                && let Some(url) = urls.get("catalog").cloned()
-            {
-                urls.insert(CATALOG_PROVIDERS, url);
             }
         }
         let mut settings = HashMap::new();
@@ -909,7 +904,7 @@ mod tests {
 
     #[test]
     fn the_mounts_beside_the_catalog_need_its_database_and_no_other_of_their_own() {
-        for (name, databases) in [(CATALOG_PROMOTIONS, 4), (CATALOG_PROVIDERS, 5)] {
+        for (name, databases) in [(CATALOG_PROMOTIONS, 4), (CATALOG_PROVIDERS, 4)] {
             let asked = |setting: &str| {
                 let told = match setting {
                     CONTEXTS => name,
@@ -925,6 +920,54 @@ mod tests {
             let config = Config::from(asked, crate::CONTEXTS).unwrap();
             assert_eq!(config.databases.urls.len(), databases, "{name}");
         }
+    }
+
+    /// A mount that is no context waits for the projections of one, in that context's database.
+    #[test]
+    fn every_read_that_waits_has_the_database_it_waits_in() {
+        let mut beside = Vec::new();
+        for context in crate::CONTEXTS {
+            let mount = context.mount;
+            if mount.rules.iter().all(|rule| rule.waits == Waits::None) {
+                continue;
+            }
+            let var = |name: &str| {
+                let is_needed = |one: &Setting| one.is_needed && one.name == name;
+                let told = match name {
+                    CONTEXTS => mount.name,
+                    _ if context.settings.iter().any(is_needed) => "true",
+                    _ => NATIVE.iter().find(|(key, _)| *key == name)?.1,
+                };
+                Some(told.to_owned())
+            };
+            let config = Config::from(var, crate::CONTEXTS).unwrap();
+            let waits_in: Vec<_> = mount.projections.iter().map(|one| one.context).collect();
+            assert!(
+                waits_in.windows(2).all(|two| two[0] == two[1]),
+                "{} waits in several databases",
+                mount.name
+            );
+            let reactions = mount.rules.iter().filter_map(|rule| match rule.waits {
+                Waits::Through { reaction, .. } => Some(reaction.source),
+                Waits::None | Waits::On(_) | Waits::All => None,
+            });
+            for name in waits_in.iter().copied().chain(reactions) {
+                let is_there = config.databases.urls.contains_key(name);
+                assert!(is_there, "{} waits in {name}", mount.name);
+            }
+            if waits_in.first().is_some_and(|name| *name != mount.name) {
+                beside.push((mount.name, waits_in[0]));
+            }
+        }
+        beside.sort_unstable();
+        assert_eq!(
+            beside,
+            [
+                (CATALOG_PROVIDERS, "catalog"),
+                (chase_sets_platform_control_api::NAME, PLATFORM_OPERATIONS),
+                (SELLER_DESK, "marketplace"),
+            ]
+        );
     }
 
     #[test]
