@@ -1568,7 +1568,7 @@ it.skipIf(!config)(
           return `${events.length} of its events`;
         };
         await scene("refused_late");
-        await held("refused_late", "391", 79);
+        await held("refused_late", "384", 109);
         await pictured(
           "w-refused",
           await submit(),
@@ -1581,7 +1581,7 @@ it.skipIf(!config)(
           reworded: { type: "ReviseCatalogItemMetadata", title: english("Theirs") },
         }).entries()) {
           await scene(label);
-          await held(label, `39${at + 2}`, 83 + at * 6);
+          await held(label, `38${at + 5}`, 113 + at * 14);
           const { catalogItemId } = await picturing.sourceObservations.promoteObservation({
             observationId: "obs_" + label,
             context: others,
