@@ -7,6 +7,8 @@ import {
   parseEbayApplicationKeyAuthorityConfiguration,
   parseEbayOAuthConfiguration,
 } from "@chase-sets/channels/server";
+import type { Side } from "./databases";
+import { shelved, type Told } from "./ebay-shelf";
 
 /** What eBay has of us in a test. Nothing here is a secret of anybody, and eBay itself is never asked. */
 const application = { id: "parity-application", secret: "parity-application-secret", ruName: "parity-runame" };
@@ -86,7 +88,6 @@ const own = keyOf(1);
 const other = keyOf(2);
 const longer = keyOf(3, "P-384");
 
-type Told = Readonly<{ status?: number; body?: unknown; after?: number }>;
 const key = (more: Readonly<Record<string, unknown>> = {}) => ({
   body: { algorithm: "ECDSA", digest: "SHA1", key: own.pem, ...more },
 });
@@ -122,6 +123,8 @@ type Ebay = Readonly<{
 }>;
 /** Of a seller who signs in with a code: their tokens, and who they are at eBay. */
 export const sellerTokens = { access: "parity-access-of-", refresh: "parity-refresh-of-" } as const;
+/** Says which side asks, since the TypeScript API's requests all come this way. */
+const incumbent = "x-parity-incumbent";
 /** With such a code the token is over in a second. */
 export const briefly = "briefly-";
 
@@ -176,13 +179,17 @@ async function start(): Promise<Ebay> {
   const server = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
-    request.on("end", () => {
+    request.on("end", async () => {
       const path = request.url ?? "";
       asked.set(path, (asked.get(path) ?? 0) + 1);
       const { authorization = "", "content-type": type = "", "accept-language": language } = request.headers;
       const sent = Buffer.concat(chunks).toString("utf8");
+      const side: Side = request.headers[incumbent] ? "typescript" : "native";
+      const said = [language, request.headers["content-language"], type].join();
+      const isSeller = authorization.startsWith(`Bearer ${sellerTokens.access}`);
       const told =
         signingIn(path, authorization, sent) ??
+        (isSeller ? await shelved(side, request.method ?? "", path, said, sent) : undefined) ??
         (language === "en-US"
           ? answer(request.method ?? "", path, authorization, type, sent)
           : { status: 400, body: { errors: [{ errorId: 25709 }] } });
@@ -200,7 +207,9 @@ async function start(): Promise<Ebay> {
   globalThis.fetch = (input, init) => {
     const wanted = new URL(input instanceof Request ? input.url : input);
     if (!wanted.hostname.endsWith(".ebay.com")) return outside(input, init);
-    return outside(`${url}${wanted.pathname}${wanted.search}`, init);
+    const headers = new Headers(init?.headers);
+    headers.set(incumbent, "1");
+    return outside(`${url}${wanted.pathname}${wanted.search}`, { ...init, headers });
   };
   return { url, asked, say: (token) => void (said = token) };
 }

@@ -6,6 +6,7 @@ import type { Subject } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
 import { places, seedListedSlabs } from "./ebay-listed-slabs-seed";
 import { seedNewListings } from "./ebay-new-listings-seed";
+import { seedSetups } from "./ebay-setups-seed";
 import { briefly, ebayPorts, ebaySettings, sellerTokens } from "./ebay-notices";
 import { composeTypeScriptApi } from "./hosts";
 
@@ -45,6 +46,11 @@ const kinds = {
   pictured: {},
   /** The one whose listings at eBay are matched to what is here. */
   matched: {},
+  /** Those whose sellers choose what they list with, for the first time and again. */
+  beginning: { then: [], setup: 0 },
+  located: { then: [], setup: 0 },
+  choosing: {},
+  dying: {},
 } as const satisfies Readonly<Record<string, Kind>>;
 export type ConnectionName = keyof typeof kinds;
 export const connectionNames = Object.keys(kinds) as readonly ConnectionName[];
@@ -58,6 +64,8 @@ export const readable: readonly ConnectionName[] = [
   "slabs",
   "pictured",
   "matched",
+  "choosing",
+  "dying",
 ];
 
 /** Their ids, which the seed has given them by the time a case asks. */
@@ -322,6 +330,18 @@ export const ebaySellers: Subject = {
       "SELECT, INSERT, UPDATE ON channels_ebay_stock_runs",
       "SELECT, INSERT, UPDATE, DELETE ON channels_ebay_listing_stock, channels_ebay_listing_photos",
       "INSERT ON channels_ebay_label_runs, channel_order_attention, channels_ebay_new_listings",
+      // What a seller chooses, and what follows from it.
+      "INSERT, UPDATE ON channels_ebay_seller_setup",
+      "UPDATE ON channels_ebay_setup_cycles",
+      "INSERT ON event_store_streams, event_store_events",
+      "USAGE ON SEQUENCE event_store_events_global_position_seq",
+      "SELECT, INSERT, UPDATE ON channel_connection_health, channel_connection_attention",
+      "SELECT, INSERT ON channel_health_observations",
+      "SELECT ON platform_policy_document_history",
+      "UPDATE ON platform_policy_documents",
+      // The grants that end before a connection changes.
+      "SELECT, INSERT ON event_configuration_store_identity, event_configuration_guard_history",
+      "SELECT, INSERT, UPDATE ON event_configuration_journal_heads",
       `SELECT ON event_projection_blocked_streams, event_projection_poison_events, event_projection_recovery_markers,
         event_subscription_applications, event_subscription_checkpoints`,
     ],
@@ -336,8 +356,9 @@ export const ebaySellers: Subject = {
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
     marketplace: [
-      `SELECT ON marketplace_listing_pages, platform_policy_documents, event_store_events,
-        event_configuration_store_identity`,
+      "SELECT ON marketplace_listing_pages, platform_policy_documents, event_store_events",
+      "SELECT, INSERT ON event_configuration_store_identity, event_configuration_guard_history",
+      "SELECT, INSERT, UPDATE ON event_configuration_journal_heads",
       "SELECT, INSERT, UPDATE ON event_store_streams",
       "SELECT, UPDATE ON event_request_terminals",
       "INSERT ON event_store_events",
@@ -394,6 +415,7 @@ export const ebaySellers: Subject = {
         shop("pictured", accounts.owner),
         accounts.stranger,
       );
+      await seedSetups(db, pools.inventory!, shop("choosing", accounts.owner));
       const { callers, tokens } = await seedCallers(pools.auth!, pools.identity!);
       return { callers, secrets: [...tokens, ...states.values(), ...Object.values(sellerTokens)] };
     } finally {

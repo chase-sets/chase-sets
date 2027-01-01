@@ -3,6 +3,7 @@ import { describeParity } from "./native-parity/spec";
 const sellers = () => import("./native-parity/ebay-sellers");
 const listedSlabs = () => import("./native-parity/ebay-listed-slabs");
 const matched = () => import("./native-parity/ebay-listing-matches");
+const setups = () => import("./native-parity/ebay-setups");
 
 describeParity(
   "the native host answers what sellers do with their eBay connection",
@@ -23,6 +24,12 @@ describeParity(
     "photos at eBay for drafts here": async () => (await listedSlabs()).listingPhotos,
     "which listing is which": async () => (await matched()).listingMatches,
     "a check that cannot be kept": async () => (await matched()).failingMatches,
+    "what a seller has at eBay to list with": async () => (await setups()).shownSetups,
+    "what eBay says badly": async () => (await setups()).unreadLists,
+    "choices that are none": async () => (await setups()).refusedSetups,
+    "what a seller chooses": async () => (await setups()).chosenSetups,
+    "places that eBay is told of": async () => (await setups()).madeLocations,
+    "a choice that cannot be kept": async () => (await setups()).failingSetups,
     "failures that are ours": async () => (await sellers()).ours,
     "a host that dies": async () => (await sellers()).struck,
     "a read after a write": async () => (await sellers()).readAfter,
@@ -31,6 +38,7 @@ describeParity(
     "what is to be listed": async () => (await import("./native-parity/ebay-new-listings")).storedNewListings,
     "what became stock": async () => (await listedSlabs()).storedSlabs,
     "which checks are to be made": async () => (await matched()).storedMatches,
+    "what was chosen": async () => (await setups()).storedSetups,
     "everything stored": async () => (await sellers()).stored,
     logs: async () => (await sellers()).logs,
   },
