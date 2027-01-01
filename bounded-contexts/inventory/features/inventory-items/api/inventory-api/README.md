@@ -303,8 +303,9 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
 4. The same attempt again is told the same job as it was when it was made. Its caller asks
    `GET /import-batches/jobs/{jobId}` how far it is.
 5. Everything it refuses is 400 `validation_failed` with a text of its own. Its body is not looked at.
-6. The accepted rows are read and stored as one value, so a file of some thousands of them needs more than
-   a request may hold here. It is then left to the TypeScript API, and nothing of it is stored before.
+6. The database copies the accepted rows itself, and their hash is then taken 250 rows at a time. So a file
+   of any size is put into stock here, and none of it is left to the TypeScript API. What is stored and its
+   hash are the same.
 
 ## How stock is set aside and shared
 
@@ -401,16 +402,13 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
 
 ## Before the TypeScript routes go
 
-Four things are left to them that this host has to do itself first:
+Three things are left to them that this host has to do itself first:
 
 1. A file above the limits of "How a file is sent". The largest request the TypeScript API takes is 18 MiB,
    which is a file of 8 MiB as text in JSON.
-2. The commit of a file whose accepted rows need more than 32 MiB. `inventory_import_commit_inputs` keeps
-   them as one JSON value, which both the route and the import jobs read whole. They have to be kept in
-   pages.
-3. The start from a seller's own record that needs more than that. Its digest is taken of all its rows at
+2. The start from a seller's own record that needs more than that. Its digest is taken of all its rows at
    once, and they are compared with all of the seller's stock.
-4. `POST /checkout-reservations/batch`.
+3. `POST /checkout-reservations/batch`.
 
 ## Database access
 
