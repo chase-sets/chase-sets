@@ -37,7 +37,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_auth_request_actor::Unresolved;
 use chase_sets_auth_request_actor::oauth::{ACCESS_LASTS, CODE_LASTS, Lifetimes, REFRESH_LASTS};
-use chase_sets_event_store::{DbError, Pool, Session, StoreError, now};
+use chase_sets_event_store::{DbError, Pool, Session, StoreError, now, room::Most};
 use http::{HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -117,13 +117,13 @@ pub static CONTEXT: Context = Context {
             Relayed {
                 method: Method::POST,
                 path: INGEST,
-                asked: Some(Asked::Larger(LARGEST_BODY)),
+                asked: Some(Asked::Larger(Most::fixed(LARGEST_BODY))),
             },
             // So is what became of very many changes.
             Relayed {
                 method: Method::POST,
                 path: REPORT,
-                asked: Some(Asked::Larger(LARGEST_BODY)),
+                asked: Some(Asked::Larger(Most::fixed(LARGEST_BODY))),
             },
         ],
         projections: PROJECTIONS,

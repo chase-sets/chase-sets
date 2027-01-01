@@ -21,7 +21,10 @@ use chase_sets_api_mounts::{
     Limit, Limiter, Limits, Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription,
     Waits,
 };
-use chase_sets_event_store::{Pool, room};
+use chase_sets_event_store::{
+    Pool,
+    room::{self, Most},
+};
 use chase_sets_marketplace_public_gallery::{
     Base, CATALOG_BASE, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, PROFILE,
 };
@@ -349,7 +352,7 @@ const fn too_large(path: &'static str) -> Relayed {
     Relayed {
         method: Method::POST,
         path,
-        asked: Some(Asked::Larger(LARGEST_FORM)),
+        asked: Some(Asked::Larger(Most::fixed(LARGEST_FORM))),
     }
 }
 

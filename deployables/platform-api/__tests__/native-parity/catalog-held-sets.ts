@@ -221,9 +221,15 @@ export async function held(bench: Bench) {
   // What this host has no room for is answered by the TypeScript API behind it.
   const relayed = { relayed: true };
   const many = Array.from({ length: 10_001 }, (_, n) => `Else,Held ${n}\n`).join("");
+  const long = `${heading}Magic,Held Shared\nMagic,Held Shared,${"x".repeat(9 << 20)}`;
   await csv("with more sets than are held here", heading + many, 200, relayed);
-  await csv("of 9 MiB", `${heading}Magic,Held Shared\nMagic,Held Shared,${"x".repeat(9 << 20)}`, 200, relayed);
+  await csv("of 9 MiB", long, 200, relayed);
   await csv("of 17 MiB", heading + "x".repeat(17 << 20), 413, relayed);
+
+  await bench.restart({ PLATFORM_API_NATIVE_ANSWERS_MIB: "256" });
+  await csv("with many sets, where there is more memory", heading + many);
+  await csv("of 9 MiB, where there is more memory", long);
+  await csv("of more than 16 MiB, where there is more memory", "x".repeat((16 << 20) + 1), 413);
 
   // One request holds no more than one connection.
   await bench.restart({ DATABASE_POOL_MAX: "1", DATABASE_POOL_CONNECTION_TIMEOUT_MS: "5000" });

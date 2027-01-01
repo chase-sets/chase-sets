@@ -8,7 +8,7 @@ use chase_sets_api_mounts::{
     csv::{self, Lines, Quotes, Style},
     rows::{self, Bind},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, room::Most};
 use chase_sets_projection_runner::js;
 use serde_json::Value;
 
@@ -54,7 +54,10 @@ const PAGE: usize = 500;
 /// How many bytes of ids one export may hold until its end: those of about 33,000 items. More of them at
 /// once would keep the memory of all answers from others for as long as their callers take to read. The
 /// different selections of options, which are read for their columns first, may be as many.
-const HELD: i64 = 1024 * 1024;
+const HELD: Most = Most {
+    usual: 1024 * 1024,
+    ever: usize::MAX,
+};
 
 const PLACES: &str = "SELECT storage_location_id, name FROM inventory_storage_locations \
     WHERE account_id = $1 AND is_archived = false ORDER BY is_archived ASC, name ASC";
@@ -113,7 +116,8 @@ pub async fn template(db: &Pool, account: &str) -> Result<Answer, Failed> {
 
 /// `GET /import-batches/exports/native-csv`
 pub async fn export(db: &Pool, account: &str) -> Result<Answer, Failed> {
-    let of = [Bind::Text(account), Bind::Whole(HELD)];
+    let held = i64::try_from(HELD.here()).unwrap_or(i64::MAX);
+    let of = [Bind::Text(account), Bind::Whole(held)];
     let mut stock = rows::all(db, STOCK, &of).await?;
     let mut stock = stock.pop().ok_or_else(rows::unread)?;
     if stock["fits"] != true {
