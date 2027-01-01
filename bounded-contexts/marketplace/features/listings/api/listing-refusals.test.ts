@@ -183,6 +183,32 @@ describe("Listing refusals a seller can put right", () => {
     expect(await eventStore.readAll()).toEqual(before);
   });
 
+  it.each([
+    ["an id with a character no id has", "lst_1 2", 400, "listing_request_id_invalid"],
+    ["an id that is not text", 7, 400, "listing_request_id_invalid"],
+    ["a listing there is none of", "lst_2", 404, "listing_not_found"],
+  ])("refuses to check a price for %s", async (_case, listingId, status, code) => {
+    expect(await post("/account/listings/preview", { priceAmount: "10.00", listingId })).toMatchObject({
+      status,
+      body: { error: { code } },
+    });
+  });
+
+  it("refuses to check a price that the listing's own sales fee would use up, as saving it is refused", async () => {
+    const { app } = await listingApp(undefined, "0.30");
+    for (const [path, body] of [
+      ["/account/listings/preview", { priceAmount: "0.01", listingId: "lst_1" }],
+      ["/account/listings/lst_1/price", { priceAmount: "0.01", priceCurrencyCode: "USD" }],
+    ] as const) {
+      const response = await app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect([response.status, (await response.json()).error.code]).toEqual([400, "listing_price_below_fee"]);
+    }
+  });
+
   it("still answers a plain 500 when a good price has no fee terms", async () => {
     expect(await post("/account/listings/preview", { priceAmount: "10.00" })).toMatchObject({
       status: 500,

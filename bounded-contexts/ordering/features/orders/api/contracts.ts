@@ -54,6 +54,11 @@ export type CreateCheckoutOrdersRequest = Readonly<{
 
 export type CreateCheckoutOrdersResponse = Readonly<{
   orderIds: string[];
+  /**
+   * The lines these orders hold, in the order they were asked for, and how many copies of each, which can be fewer than
+   * were asked for. Missing when they are not known: then nothing may be taken for ordered.
+   */
+  orderedLines?: readonly Readonly<{ lineKey: string; quantity: number }>[];
   commitPosition?: string;
   commitEventIds?: readonly string[];
   commitPositions?: readonly SourceCommitPosition[];
@@ -67,7 +72,7 @@ export type PreviewCheckoutFulfillmentRequest = Omit<CreateCheckoutOrdersRequest
 export type FindCheckoutOrdersRequest = Pick<CreateCheckoutOrdersRequest, "checkoutSessionId" | "sourceType">;
 
 /** The orders a checkout already became; none while they are still being created. */
-export type FindCheckoutOrdersResponse = Readonly<{ orderIds: string[] }>;
+export type FindCheckoutOrdersResponse = Pick<CreateCheckoutOrdersResponse, "orderIds" | "orderedLines">;
 
 export type CheckoutFulfillmentPreview = Readonly<{
   revision: string;

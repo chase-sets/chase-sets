@@ -4,6 +4,7 @@ import {
   decideCheckoutSession,
   evolveCheckoutSession,
   initialCheckoutSessionState,
+  cartLineIdsLeftOut,
   retainedOrderCartCleanup,
   type CheckoutSessionCommand,
   type CheckoutSessionState,
@@ -70,6 +71,9 @@ const cartReadinessSnapshot = createCartReadinessSnapshot([
     updated_at: "2026-04-29T00:00:00.000Z",
   },
 ]);
+
+/** Lines of one copy that the orders hold in full. */
+const whole = (...lineKeys: string[]) => lineKeys.map((lineKey) => ({ lineKey, quantity: 1 }));
 
 describe("checkout session domain", () => {
   it("refuses a line quantity the checkout page's read model cannot hold", () => {
@@ -459,6 +463,7 @@ describe("union cleanup retained state replay", () => {
     const events = decideCheckoutSession(state, {
       type: "RecordOrdersCreated",
       orderIds: ["ord_1" as never],
+      orderedLines: whole("cli_1"),
       recordedAt: "2026-09-01T01:00:00Z",
     });
     return { state: events.reduce(evolveCheckoutSession, state), events };
@@ -475,7 +480,7 @@ describe("union cleanup retained state replay", () => {
       decideCheckoutSession(legacy, {
         type: "RecordOrdersCreated",
         orderIds: ["ord_other" as never],
-        fulfilledLineKeys: ["cli_other"],
+        orderedLines: whole("cli_other"),
         recordedAt: "later",
       }),
     ).toEqual([]);
@@ -538,6 +543,56 @@ describe("union cleanup retained state replay", () => {
     },
   );
 
+  it.each([
+    {
+      orderedLines: whole("cli_1", "cli_2"),
+      removed: ["cli_1"],
+      partly: [{ lineId: "cli_2", quantity: 1 }],
+      leftOut: ["cli_2"],
+    },
+    { orderedLines: [{ lineKey: "cli_2", quantity: 3 }], removed: ["cli_2"], partly: undefined, leftOut: ["cli_1"] },
+    { orderedLines: [], removed: [], partly: undefined, leftOut: ["cli_1", "cli_2"] },
+    { orderedLines: undefined, removed: undefined, partly: undefined, leftOut: [] },
+  ])("takes $orderedLines out of the cart and names what stayed", ({ orderedLines, removed, partly, leftOut }) => {
+    const state: CheckoutSessionState = {
+      ...started(),
+      shippingAddress,
+      lines: [line, { ...line, cartLineId: "cli_2", quantity: 3 }],
+    };
+    const ordered = decideCheckoutSession(state, {
+      type: "RecordOrdersCreated",
+      orderIds: ["ord_1" as never],
+      orderedLines,
+      recordedAt: "2026-09-01T01:00:00Z",
+    }).reduce(evolveCheckoutSession, state);
+    expect(ordered.orderCartCleanup?.plan.lineIds).toEqual(removed);
+    expect(ordered.orderCartCleanup?.plan.partlyOrderedLines).toEqual(partly);
+    expect(cartLineIdsLeftOut(ordered)).toEqual(leftOut);
+  });
+
+  it.each([
+    [{ lineId: "cli_other", quantity: 1 }],
+    [{ lineId: "cli_1", quantity: 1 }],
+    [{ lineId: "cli_2", quantity: 3 }],
+    [{ lineId: "cli_2", quantity: 0 }],
+  ])("refuses a stored plan whose partly ordered line does not fit its checkout: %j", (partly) => {
+    const state: CheckoutSessionState = {
+      ...started(),
+      shippingAddress,
+      orderIds: ["ord_1" as never],
+      lines: [line, { ...line, cartLineId: "cli_2", quantity: 3 }],
+    };
+    const plan = {
+      buyerAccountId: state.buyerAccountId!,
+      sourceOwnerKeys: [state.buyerAccountId!],
+      lineIds: ["cli_1"],
+      partlyOrderedLines: [partly],
+    };
+    expect(() => retainedOrderCartCleanup({ ...state, orderCartCleanup: { status: "pending", plan } })).toThrow(
+      "Invalid retained cart cleanup plan.",
+    );
+  });
+
   it("retains deduplicated immutable intent and explicit pending/complete day-after states", () => {
     const { state } = pending();
     expect(state.orderCartCleanup).toEqual({
@@ -552,7 +607,7 @@ describe("union cleanup retained state replay", () => {
       decideCheckoutSession(state, {
         type: "RecordOrdersCreated",
         orderIds: ["ord_other" as never],
-        fulfilledLineKeys: ["other"],
+        orderedLines: whole("other"),
         recordedAt: "later",
       }),
     ).toEqual([]);
@@ -813,7 +868,12 @@ describe("last recorded quote", () => {
         recordedAt: at(1),
       },
       { type: "SetShippingAddress", shippingAddress, selectedAt: at(2) },
-      { type: "RecordOrdersCreated", orderIds: ["ord_cart" as never], recordedAt: at(3) },
+      {
+        type: "RecordOrdersCreated",
+        orderIds: ["ord_cart" as never],
+        orderedLines: [],
+        recordedAt: at(3),
+      },
       { type: "CompleteOrderCartCleanup", completedAt: at(4) },
     ] satisfies CheckoutSessionCommand[]) {
       cart = apply(cart, command);

@@ -50,6 +50,7 @@ const others: Readonly<Record<string, (launch: Row) => Row>> = {
     splitFundingAllowed: 1,
   }),
   "payments.wallet-funding-limits": (launch) => ({ ...launch, minimumAmount: "6.00" }),
+  "payments.card-authentication": (launch) => ({ ...launch, highPaymentAmount: "99999999.99" }),
   "settlement.clearance-window": () => ({
     baseClearanceDays: "3",
     extendedClearanceDays: [8],
@@ -70,6 +71,12 @@ const others: Readonly<Record<string, (launch: Row) => Row>> = {
     ...more,
     highValueCreditThresholdAmount: 5,
     recentAuthMaxAgeMinutes: "0x10",
+  }),
+  "settlement.account-linkage-flags": (launch) => ({
+    ...launch,
+    ...more,
+    minimumClusterSize: " 0x10 ",
+    sharedAddressEnabled: false,
   }),
   "commercial-terms.marketplace-sales-fee-schedule": (launch) => ({
     ...launch,

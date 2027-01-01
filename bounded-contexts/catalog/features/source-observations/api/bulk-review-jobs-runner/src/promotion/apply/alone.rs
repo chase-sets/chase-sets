@@ -2,8 +2,7 @@
 //! promoted one up to date: `promoteObservationIds` and `reapplyObservationIds` of
 //! `source-observation-promotion-reapply-runtime.ts`.
 use super::{
-    Failed, Fault, Session, Step, Store, Told, carried_out, held, material, provided, reserved,
-    stored,
+    Failed, Fault, Session, Step, Store, Told, held, must, provided, reserved, rests_on, stored,
 };
 use crate::{
     Event, Unread, observation as records,
@@ -362,7 +361,7 @@ async fn referred<S: Store>(store: &mut S, mut placed: Placed) -> Result<Step<Re
         Err(Pause::Wrote) => return Ok(Step::Next(Box::new(Rest::Placed(placed)))),
         Err(Pause::Busy) => return Ok(Step::Busy),
     };
-    let (_, versions) = material(store, &placed.author, "").await?;
+    let versions = rests_on(store, &placed.author, "", &resolved.target).await?;
     for (stream, version) in versions {
         placed.session.guard(&stream, version)?;
     }
@@ -535,17 +534,15 @@ async fn finished<S: Store>(
     }
     let item = session.target.clone();
     reserved(store, &item, &plan.commands).await?;
-    let history = store.stream(&session.item_stream()).await?;
     let asked = session::Plan {
         item: &item,
         mode: mode.name(),
         commands: &plan.commands,
         fingerprint: &plan.fingerprint,
     };
-    let (completed, writes) = session.prepare(asked, &history)?;
+    let writes = session.apply(asked, None)?;
     authority.check(store, revision).await?;
-    let left = &plan.commands[completed..];
-    carried_out(store, &mut session, writes, history, left).await?;
+    must::<S>(stored(store, &writes).await?)?;
     aliases::promote(store, &revision.id, &item, &resolved.by_type).await?;
     let became = ("catalogItemId", item.as_str());
     say(store, unit.task, &author, became, &plan.fingerprint).await?;

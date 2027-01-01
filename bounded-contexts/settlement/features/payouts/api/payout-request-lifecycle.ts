@@ -1,7 +1,7 @@
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import { applyEvents } from "@chase-sets/event-core/domain";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isPgCommitOutcomeUnknown, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { deriveDisplayReferenceOrRaw } from "@chase-sets/primitives/display-reference";
 import { sumMoneyAmounts } from "@chase-sets/primitives/money";
 import { createId } from "@chase-sets/primitives/typed-ids";
@@ -31,7 +31,6 @@ import {
 import {
   getPayout,
   findPayoutRequestIdempotency,
-  releaseUncommittedPayoutRequestIdempotency,
   reservePayoutRequestIdempotency,
   getAccountPayoutRiskSummary,
   listSettlementProviderIdempotencyKeys,
@@ -44,6 +43,7 @@ import {
 } from "../read-model/queries";
 import { buildPayoutAvailability, buildPayoutSummary } from "../read-model/payout-summary";
 import { getAccountActiveSpendHoldAmount, getAccountActiveSupportHoldAmount } from "../../wallets/read-model/queries";
+import { PAYOUT_BALANCE_RESERVED_MESSAGE } from "../../wallets/domain/domain";
 import type { PayoutReadinessServices } from "../../payout-readiness/api/runtime";
 import { decidePayout, evolvePayout, payoutMonthStreamId, planPayoutMonthRequest } from "../domain/domain";
 import {
@@ -53,10 +53,13 @@ import {
   payoutAmounts,
   payoutDebitLedgerEntryId,
   payoutFeeDebitLedgerEntryId,
+  PayoutRequestUnconfirmedError,
+  loggablePayoutFailure,
   providerErrorMessage,
   requirePayoutSnapshot,
   type PayoutPrimitives,
 } from "./payout-primitives";
+import { PayoutRequestKeyLostError } from "./payout-request-commit";
 import type {
   PayoutCommandSnapshot,
   PayoutDestinationFrictionPolicy,
@@ -95,6 +98,12 @@ class PayoutRequestRejectedBeforeAppend extends Error {
     this.name = "PayoutRequestRejectedBeforeAppend";
   }
 }
+
+/** How often, and for how long in all, a request asks whether the payout it tried to store is there. */
+const UNANSWERED_APPEND_LOOKS = 5;
+const UNANSWERED_APPEND_DEADLINE_MS = 5_000;
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function payoutReadinessIsStale(updatedAt: string | null) {
   if (!updatedAt) {
@@ -209,6 +218,20 @@ async function resolvePayoutFeePolicy(
   };
 }
 
+type PayoutRequestLifecycle = Pick<
+  PayoutServices,
+  | "listPayouts"
+  | "getPayoutSummary"
+  | "getPayout"
+  | "getPayoutQuickAmounts"
+  | "getPayoutMoneyTimeline"
+  | "previewPayoutRequest"
+  | "requestPayout"
+  | "markPayoutInTransit"
+  | "completePayout"
+  | "failPayout"
+>;
+
 /**
  * Payout request lifecycle: request preview and commit, wallet net/fee
  * debits, provider transfer and payout submission, operator state commands,
@@ -223,7 +246,8 @@ export function createPayoutRequestLifecycle(
     | "moneyMovementGateway"
     | "policies"
     | "payoutDestinationFrictionPolicy"
-    | "payoutPostingFault"
+    | "requestCommit"
+    | "afterPayoutCommitted"
   >,
   primitives: Pick<
     PayoutPrimitives,
@@ -240,19 +264,7 @@ export function createPayoutRequestLifecycle(
     | "activePayoutBaselineIds"
     | "failPayoutAndReverseWallet"
   >,
-): Pick<
-  PayoutServices,
-  | "listPayouts"
-  | "getPayoutSummary"
-  | "getPayout"
-  | "getPayoutQuickAmounts"
-  | "getPayoutMoneyTimeline"
-  | "previewPayoutRequest"
-  | "requestPayout"
-  | "markPayoutInTransit"
-  | "completePayout"
-  | "failPayout"
-> {
+): PayoutRequestLifecycle {
   const {
     commandHandler,
     repository,
@@ -273,13 +285,32 @@ export function createPayoutRequestLifecycle(
   // aggregate (strongly consistent — never the lagging read model). A reservation
   // is written immediately before the RequestPayout append, so in the rare window
   // where a concurrent duplicate reads the reservation before the winner's event
-  // is visible, retry briefly rather than fabricate a snapshot; we never debited
-  // on this path, so a transient throw is safe and the client's retry replays.
+  // is visible, retry briefly rather than fabricate a snapshot. A payout that is
+  // still not there may yet come, so that is no refusal, whatever the amount: a
+  // client that took it for one would ask again under a new key.
   async function replayReservedPayout(
     payoutId: string,
     requestedAmount: string,
     reservedAmount: string,
   ): Promise<{ payoutId: PayoutId; version: number; payout: PayoutCommandSnapshot }> {
+    const load = async () => {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const loaded = await repository.load(`settlement.payout-${payoutId}`);
+        if (loaded.state.payoutId) {
+          return {
+            payoutId: payoutId as PayoutId,
+            version: loaded.version,
+            payout: requirePayoutSnapshot(loaded.state, loaded.version),
+          };
+        }
+        await pause(25);
+      }
+      throw new PayoutRequestUnconfirmedError();
+    };
+    const stored = await load().catch((error: unknown) => {
+      // Whatever kept the payout from being read, it may be there.
+      throw error instanceof PayoutRequestUnconfirmedError ? error : new PayoutRequestUnconfirmedError(error);
+    });
     let amountsMatch = false;
     try {
       amountsMatch = compareMoney(reservedAmount, requestedAmount) === 0;
@@ -289,18 +320,7 @@ export function createPayoutRequestLifecycle(
     if (!amountsMatch) {
       throw new SettlementDomainError("This idempotency key was already used for a different payout amount.");
     }
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      const loaded = await repository.load(`settlement.payout-${payoutId}`);
-      if (loaded.state.payoutId) {
-        return {
-          payoutId: payoutId as PayoutId,
-          version: loaded.version,
-          payout: requirePayoutSnapshot(loaded.state, loaded.version),
-        };
-      }
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    throw new SettlementDomainError("Payout request is still being created; retry the request shortly.");
+    return stored;
   }
 
   async function refreshPayoutReadinessWhenStalenessIsOnlyBlocker(
@@ -321,6 +341,60 @@ export function createPayoutRequestLifecycle(
     );
   }
 
+  function requireRequestCommit() {
+    if (!deps.requestCommit) throw new Error("A payout request with an idempotency key needs its commit port.");
+    return deps.requestCommit;
+  }
+
+  /**
+   * What became of a payout whose append failed without saying that nothing was stored: the payout, or null once
+   * it cannot be stored any more. The guard decides that. It locks the payout's stream, so it waits for an append
+   * that still holds it, and it passes only while the stream is empty.
+   */
+  async function settleUnansweredAppend(payoutId: PayoutId, context: EventStoreContext) {
+    const appendToStreams = requireAtomicPayoutAppend();
+    const streamId = `settlement.payout-${payoutId}`;
+    let late = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = async () => {
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          const { state, version } = await repository.load(streamId);
+          if (state.payoutId) {
+            return { payoutId, version, payout: requirePayoutSnapshot(state, version) };
+          }
+          await appendToStreams([{ streamId, expectedVersion: version, context, events: [] }]);
+          return null;
+        } catch (error) {
+          if (late || attempt === UNANSWERED_APPEND_LOOKS) {
+            throw error;
+          }
+          await pause(50 * 2 ** attempt);
+        }
+      }
+    };
+    try {
+      return await Promise.race([
+        look(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            late = true;
+            reject(new Error("No answer in time."));
+          }, UNANSWERED_APPEND_DEADLINE_MS);
+        }),
+      ]);
+    } catch (error) {
+      throw new PayoutRequestUnconfirmedError(error);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Records the payout and takes its money from the wallet in one commit. The wallet decides the debits from
+   * its own stream, so a spend hold placed after the request read the balance refuses the request here, and
+   * then no payout, no debit and no fee is recorded.
+   */
   async function commitPayoutRequest(
     params: Readonly<{
       payoutId: PayoutId;
@@ -332,10 +406,14 @@ export function createPayoutRequestLifecycle(
       notificationEmail?: string | null;
       requestedAt: string;
       feePolicy: ResolvedPayoutFeePolicy;
+      idempotencyKey: string | null;
     }>,
     context: EventStoreContext,
   ) {
-    const appendToStreams = requireAtomicPayoutAppend();
+    const { accountId, payoutId, idempotencyKey } = params;
+    const appendToStreams: ReturnType<typeof requireAtomicPayoutAppend> = idempotencyKey
+      ? (inputs) => requireRequestCommit().append({ accountId, idempotencyKey, payoutId }, inputs)
+      : requireAtomicPayoutAppend();
     const payoutStreamId = `settlement.payout-${params.payoutId}`;
     const monthStreamId = payoutMonthStreamId(params.accountId, params.requestedAt);
 
@@ -343,7 +421,10 @@ export function createPayoutRequestLifecycle(
       const [payout, month] = await Promise.all([
         repository.load(payoutStreamId),
         payoutMonthRepository.load(monthStreamId),
-      ]);
+      ]).catch((error: unknown) => {
+        // No earlier round stored anything, or this one would not have begun.
+        throw new PayoutRequestRejectedBeforeAppend(error);
+      });
       if (payout.state.payoutId) {
         return {
           payoutId: params.payoutId,
@@ -353,6 +434,7 @@ export function createPayoutRequestLifecycle(
       }
       let monthPlan;
       let payoutEvents;
+      let walletDebits;
       try {
         const baselineActivePayoutIds = month.state.initialized
           ? []
@@ -379,6 +461,33 @@ export function createPayoutRequestLifecycle(
           notificationEmail: params.notificationEmail ?? null,
           requestedAt: params.requestedAt,
         });
+        walletDebits = await deps.wallets.planPayoutDebits(
+          {
+            accountId: params.accountId,
+            payoutId: params.payoutId,
+            debits: [
+              {
+                ledgerEntryId: payoutDebitLedgerEntryId(params.payoutId),
+                kind: "payout",
+                amount: quote.netAmount,
+                description: params.note ?? `Payout ${deriveDisplayReferenceOrRaw(params.payoutId)}`,
+              },
+              ...(compareMoney(quote.feeAmount, "0.00") > 0
+                ? [
+                    {
+                      ledgerEntryId: payoutFeeDebitLedgerEntryId(params.payoutId),
+                      kind: "fee" as const,
+                      amount: quote.feeAmount,
+                      description: `Payout fee for ${deriveDisplayReferenceOrRaw(params.payoutId)}`,
+                    },
+                  ]
+                : []),
+            ],
+            currencyCode: params.currencyCode,
+            postedAt: params.requestedAt,
+          },
+          context,
+        );
       } catch (error) {
         throw new PayoutRequestRejectedBeforeAppend(error);
       }
@@ -397,6 +506,7 @@ export function createPayoutRequestLifecycle(
             context,
             events: payoutEvents.map(payoutCodec.encode),
           },
+          walletDebits,
         ]);
         recordCommittedEvents(
           stored.flatMap((result) => result.storedEvents),
@@ -409,15 +519,54 @@ export function createPayoutRequestLifecycle(
           payout: requirePayoutSnapshot(nextState, payout.version + payoutEvents.length),
         };
       } catch (error) {
-        if (!isConcurrencyConflict(error) || attempt === 4) {
-          throw error;
+        if (error instanceof PayoutRequestKeyLostError) throw error;
+        const conflict = isConcurrencyConflict(error);
+        // The store also calls a lost connection a conflict, and then the payout can be stored all the same.
+        if (!conflict || isPgCommitOutcomeUnknown(error)) {
+          const stored = await settleUnansweredAppend(params.payoutId, context);
+          if (stored) {
+            return stored;
+          }
+        }
+        // Nothing is stored, and no append is left that could store it.
+        if (!conflict || attempt === 4) {
+          throw new PayoutRequestRejectedBeforeAppend(
+            new SettlementDomainError(
+              "Your payout wasn't requested, and nothing was taken from your balance. Try again.",
+            ),
+          );
         }
       }
     }
     throw new SettlementDomainError("Payout month selection did not converge.");
   }
 
-  return {
+  /**
+   * Answers a payout request. Only a SettlementDomainError is a refusal, and it is given only after looking once
+   * more for a payout the same key made while this request was checked: that payout can be why this one was refused.
+   * Anything else, such as a read the database did not answer, says nothing about whether a payout exists.
+   * A refusal gives the key back, so a duplicate that arrives after it is a new request and may be paid.
+   */
+  const requestPayout: PayoutServices["requestPayout"] = async (params, context) => {
+    try {
+      return await lifecycle.requestPayout(params, context);
+    } catch (error) {
+      if (error instanceof PayoutRequestUnconfirmedError) throw error;
+      const isKeyLost = error instanceof PayoutRequestKeyLostError;
+      if (!isKeyLost && !(error instanceof SettlementDomainError)) throw new PayoutRequestUnconfirmedError(error);
+      const idempotencyKey = normalizePayoutIdempotencyKey(params.idempotencyKey);
+      if (!idempotencyKey) throw error;
+      const existing = await findPayoutRequestIdempotency(deps.db, params.accountId, idempotencyKey).catch(
+        (unread: unknown) => {
+          throw new PayoutRequestUnconfirmedError(unread);
+        },
+      );
+      if (!existing) throw isKeyLost ? new PayoutRequestUnconfirmedError(error) : error;
+      return await replayReservedPayout(existing.payout_id, params.amount, existing.requested_amount);
+    }
+  };
+
+  const lifecycle: PayoutRequestLifecycle = {
     listPayouts: (params) => listPayouts(deps.db, params),
     async getPayoutSummary({ accountId, canRequestPayouts, evaluatedAt = new Date().toISOString() }) {
       const [rows, wallet, readiness, risk] = await Promise.all([
@@ -832,7 +981,7 @@ export function createPayoutRequestLifecycle(
         throw new SettlementDomainError("Open support requests must be resolved before requesting this payout.");
       }
       if (compareMoney(activeSpendHoldAmount, "0.00") > 0 && compareMoney(payoutAvailableBalanceAmount, amount) < 0) {
-        throw new SettlementDomainError("Wallet balance is reserved for an in-flight checkout and is not yet payable.");
+        throw new SettlementDomainError(PAYOUT_BALANCE_RESERVED_MESSAGE);
       }
       if (compareMoney(payoutAvailableBalanceAmount, amount) < 0) {
         throw new SettlementDomainError("Available balance is too low for this payout.");
@@ -868,9 +1017,9 @@ export function createPayoutRequestLifecycle(
       }
       const payoutId = createId("pyo") as PayoutId;
       if (idempotencyKey) {
-        // Claim the key before the payout stream is created and the wallet is
-        // debited. If a concurrent duplicate already won the claim, abandon this
-        // freshly minted (still-uncreated, undebited) payoutId and replay theirs.
+        // Claim the key before the payout is recorded and its money taken. If a concurrent
+        // duplicate already won the claim, abandon this freshly minted (still-uncreated,
+        // undebited) payoutId and replay theirs.
         const reservation = await reservePayoutRequestIdempotency(deps.db, {
           accountId: params.accountId,
           idempotencyKey,
@@ -896,95 +1045,45 @@ export function createPayoutRequestLifecycle(
             notificationEmail: params.notificationEmail ?? null,
             requestedAt,
             feePolicy: payoutFeePolicy,
+            idempotencyKey,
           },
           context,
         );
       } catch (error) {
-        if (idempotencyKey && error instanceof PayoutRequestRejectedBeforeAppend) {
-          await releaseUncommittedPayoutRequestIdempotency(deps.db, {
-            accountId: params.accountId,
-            idempotencyKey,
-            payoutId,
-          });
-          throw error.rejection;
+        if (!(error instanceof PayoutRequestRejectedBeforeAppend)) {
+          throw error;
         }
-        throw error;
+        if (
+          idempotencyKey &&
+          !(await requireRequestCommit().release({ accountId: params.accountId, idempotencyKey, payoutId }))
+        ) {
+          // Only a request that gave its key back can say that no payout will come of it.
+          throw new PayoutRequestKeyLostError();
+        }
+        throw error.rejection;
       }
       const { fee_amount: feeAmount, net_amount: netAmount } = commandSnapshot.payout;
-      await recordOperation({
-        kind: "payout-requested",
-        accountId: params.accountId,
-        payoutId,
-        amount,
-        requestedAmount: amount,
-        feeAmount,
-        netAmount,
-        currencyCode,
-      });
-
+      let attempt: Awaited<ReturnType<typeof claimProviderAttempt>> = null;
       try {
-        await deps.wallets.postEntry(
-          {
-            accountId: params.accountId,
-            ledgerEntryId: payoutDebitLedgerEntryId(payoutId),
-            kind: "payout",
-            direction: "debit",
-            amount: netAmount,
-            currencyCode,
-            fundsStatus: "available",
-            payoutId,
-            description: params.note ?? `Payout ${deriveDisplayReferenceOrRaw(payoutId)}`,
-            postedAt: requestedAt,
-          },
-          context,
-        );
-        await deps.payoutPostingFault?.("after-net-debit");
-        if (compareMoney(feeAmount, "0.00") > 0) {
-          await deps.wallets.postEntry(
-            {
-              accountId: params.accountId,
-              ledgerEntryId: payoutFeeDebitLedgerEntryId(payoutId),
-              kind: "fee",
-              direction: "debit",
-              amount: feeAmount,
-              currencyCode,
-              fundsStatus: "available",
-              payoutId,
-              description: `Payout fee for ${deriveDisplayReferenceOrRaw(payoutId)}`,
-              postedAt: requestedAt,
-            },
-            context,
-          );
-        }
-      } catch (error) {
-        const failureMessage = providerErrorMessage(error, "Payout wallet debit failed.");
-        const failedSnapshot = await failPayoutAndReverseWallet(
-          {
-            payoutId,
-            accountId: params.accountId,
-            failureReason: "Payout was not sent.",
-            providerStatus: "failed",
-            providerFailureMessage: failureMessage,
-            netAmount,
-            feeAmount,
-            currencyCode,
-          },
-          context,
-        );
-        return {
+        await recordOperation({
+          kind: "payout-requested",
+          accountId: params.accountId,
           payoutId,
-          version: failedSnapshot.version,
-          payout: failedSnapshot.payout,
-        };
-      }
+          amount,
+          requestedAmount: amount,
+          feeAmount,
+          netAmount,
+          currencyCode,
+        });
 
-      // One caller at a time sends a payout to the provider. If this request stalled so long that reconciliation
-      // holds the payout now, reconciliation finishes it.
-      const attempt = await claimProviderAttempt(payoutId);
-      if (!attempt) {
-        return commandSnapshot;
-      }
-      try {
+        await deps.afterPayoutCommitted?.();
+
+        // One caller at a time sends a payout to the provider. If this request stalled so long that reconciliation
+        // holds the payout now, reconciliation finishes it.
+        attempt = await claimProviderAttempt(payoutId);
+        if (!attempt) {
+          return commandSnapshot;
+        }
         // If this request stalled, reconciliation may have closed the payout or already sent it.
         // A refund always records the failure first.
         const current = await repository.load(`settlement.payout-${payoutId}`);
@@ -1256,8 +1355,15 @@ export function createPayoutRequestLifecycle(
         }
 
         return commandSnapshot;
+      } catch (error) {
+        // The payout is stored and its money is taken, so an error would read as a refusal. Reconciliation finishes it.
+        console.error("[settlement] a requested payout was left to reconciliation", {
+          payoutId,
+          ...loggablePayoutFailure(error),
+        });
+        return commandSnapshot;
       } finally {
-        await attempt.release();
+        await attempt?.release();
       }
     },
     async markPayoutInTransit(params, context) {
@@ -1299,4 +1405,6 @@ export function createPayoutRequestLifecycle(
     },
     failPayout: failPayoutAndReverseWallet,
   };
+
+  return { ...lifecycle, requestPayout };
 }
