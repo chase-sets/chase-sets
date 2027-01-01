@@ -50,7 +50,11 @@ FROM checkout_sell_list_line_pages
 WHERE seller_account_id = $1
   AND line_type = 'selected-offer'";
 
-const CHANGED: &str = "checkout_confirmation_changed";
+/// When a seller's readiness is looked at: before they confirm, or as they do.
+pub(crate) const READINESS: &str = "readiness";
+pub(crate) const PRE_CONFIRM: &str = "pre-confirm";
+
+pub(crate) const CHANGED: &str = "checkout_confirmation_changed";
 pub(crate) const STALE: &str = "Sell List readiness snapshot is stale.";
 pub(crate) const NOT_THE_SAME: &str = "Sell List confirmation changed.";
 pub(crate) const TOO_LONG: &str = "This Sell List is too long to check out at once. Remove some lines or lower their quantities and try again.";
@@ -59,7 +63,7 @@ pub(crate) const UNRESOLVED: &str = "Sell List readiness must be resolved before
 
 /// Why there is nothing to tell a seller but this.
 #[derive(Debug, PartialEq)]
-enum Stop {
+pub(crate) enum Stop {
     Told(Answer),
     Failed(Failed),
 }
@@ -86,7 +90,7 @@ impl From<session_state::Stop> for Stop {
 }
 
 /// `writeError`
-fn refused(code: &str, message: &str) -> Stop {
+pub(crate) fn refused(code: &str, message: &str) -> Stop {
     let status = match code {
         CHANGED => StatusCode::CONFLICT,
         _ => StatusCode::BAD_REQUEST,
@@ -98,7 +102,7 @@ fn stale() -> Stop {
     refused("checkout_readiness_stale", STALE)
 }
 
-fn changed() -> Stop {
+pub(crate) fn changed() -> Stop {
     refused(CHANGED, NOT_THE_SAME)
 }
 
@@ -119,10 +123,10 @@ impl Offers for Seller<'_> {
 }
 
 /// What a list is judged by, and how.
-struct Assessed {
-    lines: Vec<Line>,
-    snapshot: Snapshot,
-    evidence: Value,
+pub(crate) struct Assessed {
+    pub lines: Vec<Line>,
+    pub snapshot: Snapshot,
+    pub evidence: Value,
     review: Option<Reviewed>,
     estimate: Value,
     payout: Option<Value>,
@@ -172,14 +176,16 @@ impl Asked {
 }
 
 /// `String(value)`
-fn worded(value: &Value) -> Result<String, Failed> {
+pub(crate) fn worded(value: &Value) -> Result<String, Failed> {
     coerce::string(value).ok_or_else(|| Failed("a value cannot be made a text".into()))
 }
 
 /// What a guest is told, whose body can decide and choose but names no review.
 pub async fn guest(seller: &Seller<'_>, body: Option<&Value>) -> Result<Answer, Failed> {
     let (decisions, choices) = (decisions(body), Choices::told(body));
-    let assessed = seller.assessed(&decisions, &choices, None, None).await;
+    let assessed = seller
+        .assessed(&decisions, &choices, (READINESS, None), None)
+        .await;
     let readiness = assessed?.snapshot.told;
     let (lines, _) = sell_list::lines(seller.db, seller.id).await?;
     let offers = seller.reviewer().standard_offers(&lines).await?;
@@ -235,11 +241,11 @@ impl Seller<'_> {
     }
 
     /// `assessSeller`. A preparation keeps what the offers paid, and only their photos are looked at again.
-    async fn assessed(
+    pub(crate) async fn assessed(
         &self,
         decisions: &Value,
         choices: &Choices,
-        confirmation: Option<&str>,
+        (moment, confirmation): (&str, Option<&str>),
         preparation: Option<&Value>,
     ) -> Result<Assessed, Failed> {
         let reviewer = self.reviewer();
@@ -266,7 +272,7 @@ impl Seller<'_> {
         };
         let times: Vec<&Value> = lines.iter().map(|line| &line.row["updated_at"]).collect();
         let owner_reads = json!({
-            "moment": "readiness",
+            "moment": moment,
             "confirmationId": confirmation,
             "owner": reads.owner,
             "risk": reads.risk,
@@ -278,9 +284,11 @@ impl Seller<'_> {
         });
         let paid = payout.as_ref();
         let review_now = review.as_ref();
-        let evidence = list_seller::evidence(&reads, paid, &estimate, &lines, review_now, &judged)?;
+        let mut evidence =
+            list_seller::evidence(&reads, paid, &estimate, &lines, review_now, &judged)?;
         let mut snapshot = list_readiness::snapshot(&lines, decisions, Some(&evidence))?;
-        snapshot.told["ownerReads"] = owner_reads;
+        snapshot.told["ownerReads"] = owner_reads.clone();
+        evidence["ownerReads"] = owner_reads;
         Ok(Assessed {
             lines,
             snapshot,
@@ -297,7 +305,7 @@ impl Seller<'_> {
         let plan = list_plan::plan(&lines, selections, self).await?;
         let decisions = list_plan::decisions(&plan)?;
         let nothing = Choices::default();
-        let assessed = self.assessed(&decisions, &nothing, None, None);
+        let assessed = self.assessed(&decisions, &nothing, (READINESS, None), None);
         let assessed = assessed.await?;
         let judged = list_readiness::snapshot(&lines, &decisions, None)?;
         if judged.revision() != assessed.snapshot.revision() {
@@ -352,7 +360,7 @@ impl Seller<'_> {
             }
             None => {
                 let nothing = Choices::default();
-                let assessed = self.assessed(&kept["decisions"], &nothing, None, None);
+                let assessed = self.assessed(&kept["decisions"], &nothing, (READINESS, None), None);
                 let assessed = assessed.await?;
                 let now = &assessed.snapshot;
                 if *now.id() != kept["assessedSnapshotId"] || *now.revision() != *revision {
@@ -408,7 +416,12 @@ impl Seller<'_> {
             }
         }
         let (decisions, choices) = (&asked.decisions, &asked.choices);
-        let assessed = self.assessed(decisions, choices, confirmation, preparation.as_ref());
+        let assessed = self.assessed(
+            decisions,
+            choices,
+            (READINESS, confirmation),
+            preparation.as_ref(),
+        );
         let assessed = assessed.await?;
         if let Some(prepared) = preparation {
             let is_so = prepared["requestHash"] == asked.hash()
@@ -424,7 +437,7 @@ impl Seller<'_> {
         };
         self.is_as_listed(&list.list, &assessed.lines).await?;
         let nothing = Choices::default();
-        let now = self.assessed(decisions, &nothing, None, None);
+        let now = self.assessed(decisions, &nothing, (READINESS, None), None);
         if *now.await?.snapshot.id() != kept["assessedSnapshotId"] {
             return Err(stale());
         }
@@ -587,7 +600,7 @@ impl Seller<'_> {
     }
 
     /// `read` of `handoff-preparation.ts`
-    async fn preparation(&self, id: &str) -> Result<Option<Value>, Stop> {
+    pub(crate) async fn preparation(&self, id: &str) -> Result<Option<Value>, Stop> {
         let kept = self
             .kept(&self.stream(PREPARATION_STREAM, id), PREPARED)
             .await;

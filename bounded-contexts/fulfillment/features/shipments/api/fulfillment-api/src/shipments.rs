@@ -364,7 +364,12 @@ pub async fn page(db: &Pool, side: Side, account: &str, query: &Query) -> Result
 }
 
 /// A shipment with all that is told of it, if it is one of this side of the account.
-async fn detail(db: &Pool, side: Side, account: &str, id: &str) -> Result<Option<Row>, Failed> {
+pub(crate) async fn detail(
+    db: &Pool,
+    side: Side,
+    account: &str,
+    id: &str,
+) -> Result<Option<Row>, Failed> {
     let one = match side {
         Side::Buyer => ONE_BOUGHT,
         Side::Seller => ONE_SOLD,

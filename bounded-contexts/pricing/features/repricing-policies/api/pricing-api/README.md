@@ -118,6 +118,12 @@ and the route from the row that a projection keeps.
    and its end need `listings.manage` instead. All of it is of the caller's account. Another account's
    recommendation, upload or policy is not found.
 
+Agents read the recommendations of one card at `/mcp` (`src/agents.rs`): with the tool `pricing.recommend-price`, or at
+`chase-sets://pricing/catalog-items/{catalogItemId}/recommendations`, which tells the first ten. The
+[host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who may, and answers them only
+while the list of an account's recommendations is native. `pricing.explain-signals` has no route here and is left to the
+TypeScript API.
+
 ## Database access
 
 The host reads `DATABASE_URL_PRICING`, besides what every context needs. Its login needs `SELECT` on:
@@ -352,6 +358,7 @@ What that means for its caller:
 
 `deployables/platform-api/__tests__/native-pricing-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
-compares the status, headers and body of each answer. It is run like the one for
+compares the status, headers and body of each answer. `native-agent-pricing-parity.test.ts` does so for what agents
+read, and compares what is kept of each call. It is run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.

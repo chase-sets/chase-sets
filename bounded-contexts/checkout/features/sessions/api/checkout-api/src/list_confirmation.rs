@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 
 pub(crate) const NOT_FOUND: &str = "Sell List confirmation not found.";
+pub(crate) const INCOMPLETE: &str = "Sell List confirmation history is incomplete.";
 
 /// What a confirmation always says, and what a newer one says besides.
 const SAID: [&str; 8] = [
@@ -29,6 +30,7 @@ const SAID: [&str; 8] = [
     "handoffSummary",
 ];
 const HASHES: [&str; 2] = ["requestHash", "resultHash"];
+const EVIDENCE: [&str; 3] = ["readinessEvidence", "sellerEvidence", "handoffSummary"];
 
 pub async fn read(db: &Pool, seller: &str, id: &str) -> Result<Option<Row>, Failed> {
     let history = {
@@ -39,36 +41,84 @@ pub async fn read(db: &Pool, seller: &str, id: &str) -> Result<Option<Row>, Fail
 }
 
 fn told(history: &[Stored], seller: &str, id: &str) -> Result<Option<Row>, Failed> {
-    let unread = || Failed("a Sell List's history cannot be read".into());
-    List::of(history).ok_or_else(unread)?;
-    let is_it = |event: &&Stored| event.kind == CONFIRMED && event.payload["confirmationId"] == id;
-    let mut found = history.iter().enumerate().filter(|(_, event)| is_it(event));
-    let Some((at, event)) = found.next() else {
-        return Ok(None);
-    };
-    let before = List::of(&history[..at]).ok_or_else(unread)?;
-    let data = event.payload.as_object().ok_or_else(unread)?;
-    let of = |name: &str| data.get(name).unwrap_or(&Value::Null);
-    let is_so = found.next().is_none()
-        && of("sellerAccountId") == seller
-        && before.seller.as_deref() == Some(seller)
-        && is_untouched(data)
-        && is_allowed(&before, data).unwrap_or(false)
-        && is_ready(of("sellerEvidence")).unwrap_or(false);
-    if !is_so {
-        return Err(Failed("a Sell List's confirmation has changed".into()));
+    match found(history, seller, id, None) {
+        Found::Nothing => Ok(None),
+        Found::Confirmed(event) => Ok(row(seller, id, &event.payload).as_object().cloned()),
+        Found::Changed | Found::Incomplete => {
+            Err(Failed("a Sell List's confirmation has changed".into()))
+        }
+        Found::Unread => Err(unread()),
     }
-    let row = json!({
-        "seller_account_id": seller,
-        "confirmation_id": id,
-        "confirmed_at": of("confirmedAt"),
-        "readiness_evidence": of("readinessEvidence"),
-        "seller_evidence": of("sellerEvidence"),
-        "handoff_summary": of("handoffSummary"),
-    });
-    Ok(row.as_object().cloned())
 }
 
+pub(crate) fn unread() -> Failed {
+    Failed("a Sell List's history cannot be read".into())
+}
+
+/// What a list's events say of a confirmation.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Found<'a> {
+    Nothing,
+    Confirmed(&'a Stored),
+    /// It is of another request, or there are two.
+    Changed,
+    /// It is not what the list allowed, or not what was stored.
+    Incomplete,
+    Unread,
+}
+
+/// `readConfirmation`. With the hash of a request it is one only if that request made it.
+pub(crate) fn found<'a>(
+    history: &'a [Stored],
+    seller: &str,
+    id: &str,
+    request: Option<&str>,
+) -> Found<'a> {
+    if List::of(history).is_none() {
+        return Found::Unread;
+    }
+    let is_it = |event: &&Stored| event.kind == CONFIRMED && event.payload["confirmationId"] == id;
+    let mut all = history.iter().enumerate().filter(|(_, event)| is_it(event));
+    let Some((at, event)) = all.next() else {
+        return Found::Nothing;
+    };
+    let (Some(before), Some(data)) = (List::of(&history[..at]), event.payload.as_object()) else {
+        return Found::Unread;
+    };
+    if !is_untouched(data) {
+        return Found::Incomplete;
+    }
+    let of = |name: &str| data.get(name).unwrap_or(&Value::Null);
+    let is_the_one = all.next().is_none()
+        && of("sellerAccountId") == seller
+        && ["completedLineIds", "remainingLineQuantities"]
+            .iter()
+            .all(|name| of(name).is_array())
+        && EVIDENCE.iter().all(|name| says(data.get(*name)))
+        && request.is_none_or(|request| of("requestHash") == request);
+    if !is_the_one {
+        return Found::Changed;
+    }
+    let is_so = before.seller.as_deref() == Some(seller)
+        && is_allowed(&before, data).unwrap_or(false)
+        && is_ready(of("sellerEvidence")).unwrap_or(false);
+    match is_so {
+        true => Found::Confirmed(event),
+        false => Found::Incomplete,
+    }
+}
+
+/// `buildConfirmationRow`
+pub(crate) fn row(seller: &str, id: &str, data: &Value) -> Value {
+    json!({
+        "seller_account_id": seller,
+        "confirmation_id": id,
+        "confirmed_at": data["confirmedAt"],
+        "readiness_evidence": data["readinessEvidence"],
+        "seller_evidence": data["sellerEvidence"],
+        "handoff_summary": data["handoffSummary"],
+    })
+}
 /// Whether a confirmation that names its request still has the hash it was stored with.
 fn is_untouched(data: &Row) -> bool {
     if !says(data.get("requestHash")) {
@@ -96,9 +146,7 @@ fn is_allowed(before: &List, data: &Row) -> Option<bool> {
         && HASHES
             .iter()
             .all(|name| data.get(*name).is_none_or(|hash| says(Some(hash))))
-        && ["readinessEvidence", "sellerEvidence", "handoffSummary"]
-            .iter()
-            .all(|name| says(data.get(*name)));
+        && EVIDENCE.iter().all(|name| says(data.get(*name)));
     let is_text = |name: &str| {
         let text = data.get(name).and_then(Value::as_str);
         text.is_some_and(|text| !text.is_empty() && js::trim(text) == text)

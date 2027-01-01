@@ -134,6 +134,14 @@ pass. That does not count, and the next pass finds the sets. A pass that ends be
 as in a picture after a very slow first step, leaves the claim to run out. The next claim begins the
 unit once more, and the tenth that ends like this fails it.
 
+The promotion or the update of one observation ends by comparing what it applied with what the record
+says now. If an import has recorded something else since, the unit fails with "An import changed this
+source observation while it was being applied. Apply it again." The observation stays open, and its
+Item or set keeps what it was given. The next promotion refreshes an Item that was made, all of it, by a plan from
+before the record changed. An Item that has only a part of that plan is refused. A record has changed
+when the hash of its content, its profile, the version of that or its mapping is another. One that
+only has a newer date from its provider is the same, and the plan is completed.
+
 A candidate that is applied already gets what its Item still lacks, as a picture or a card's
 variant, and the facts that its records state differently now, unless somebody set or reviewed them.
 A picture is only looked for while the Item has none, not even one by its address alone, and never
