@@ -77,7 +77,8 @@ export async function listResolvedProductMeasuresByProductIds(db: PgQueryable, p
   if (!productIds.length) return [];
   // An item's one row lists its products, each with the place of its measure among the item's different measures
   // and its selected options. The item's id is what a product's id has before its first "::". A product the row
-  // does not list has no measure, so an emptied row reads as no row.
+  // does not list has no measure, so an emptied row reads as no row. OFFSET 0 keeps each lookup a step of its own,
+  // so the row's products and measures are unpacked once for a product, not once for each use of the result.
   const result = await db.query<Pick<CatalogResolvedProductMeasureRow, "product_id" | "measure_snapshot">>(
     `SELECT requested.product_id,
             CASE WHEN jsonb_typeof(shared.measure) = 'object'
@@ -88,8 +89,8 @@ export async function listResolvedProductMeasuresByProductIds(db: PgQueryable, p
      FROM (SELECT DISTINCT unnest($1::text[]) AS product_id) AS requested
      JOIN catalog_item_product_measures AS kept
        ON kept.catalog_item_id = split_part(requested.product_id, '::', 1)
-     CROSS JOIN LATERAL (SELECT kept.products -> requested.product_id AS product) AS listed
-     CROSS JOIN LATERAL (SELECT kept.measures -> (listed.product ->> 0)::int AS measure) AS shared
+     CROSS JOIN LATERAL (SELECT kept.products -> requested.product_id AS product OFFSET 0) AS listed
+     CROSS JOIN LATERAL (SELECT kept.measures -> (listed.product ->> 0)::int AS measure OFFSET 0) AS shared
      WHERE listed.product IS NOT NULL`,
     [productIds],
   );

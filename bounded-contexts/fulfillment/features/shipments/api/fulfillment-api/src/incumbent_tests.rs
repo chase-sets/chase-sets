@@ -1993,7 +1993,7 @@ fn the_typescript_is_the_one_this_follows() {
             KNOWN_MEASURES,
             "export async function listResolvedProductMeasuresByProductIds(",
             "\n}\n",
-            0xad91_b30f_16fd_e6cf,
+            0x4ad0_7cbe_181a_04a1,
         ),
         (
             PLANNED_FROM,

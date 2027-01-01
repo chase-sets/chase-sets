@@ -73,8 +73,8 @@ const MEASURES: &str = "SELECT requested.product_id, \
     FROM (SELECT DISTINCT unnest($1::text[]) AS product_id) AS requested \
     JOIN catalog_item_product_measures AS kept \
     ON kept.catalog_item_id = split_part(requested.product_id, '::', 1) \
-    CROSS JOIN LATERAL (SELECT kept.products -> requested.product_id AS product) AS listed \
-    CROSS JOIN LATERAL (SELECT kept.measures -> (listed.product ->> 0)::int AS measure) AS shared \
+    CROSS JOIN LATERAL (SELECT kept.products -> requested.product_id AS product OFFSET 0) AS listed \
+    CROSS JOIN LATERAL (SELECT kept.measures -> (listed.product ->> 0)::int AS measure OFFSET 0) AS shared \
     WHERE listed.product IS NOT NULL";
 /// `getStorageLocation` of each location. A blank account asks for any.
 const ORIGINS: &str = "SELECT storage_location_id, ship_from_address FROM inventory_storage_locations \

@@ -214,7 +214,7 @@ fn the_rules_are_the_incumbent_text() {
             ),
             "export async function listResolvedProductMeasuresByProductIds",
             "\n}\n",
-            0xad91_b30f_16fd_e6cf,
+            0x4ad0_7cbe_181a_04a1,
         ),
         (
             include_str!(
