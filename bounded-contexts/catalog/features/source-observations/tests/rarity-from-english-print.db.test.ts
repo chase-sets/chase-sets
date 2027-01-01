@@ -206,6 +206,27 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
     await expect(publish(known)).resolves.toMatchObject({ state: { status: "active" } });
   }, 60_000);
 
+  it("fills a draft of a set no English print is known for with the rarity its own record states since", async () => {
+    const { id, cards } = sets.ja;
+    sets.ja.id = "S9a";
+    sets.ja.cards = plainCards.map((card) => ({ ...card, id: card.id.replace("SV8a", "S9a") }));
+    await pool.query("UPDATE catalog_provider_scope_mappings SET set_id = 'S9a' WHERE mapping_id = 'mapping_ja'");
+    try {
+      await importSet("ja");
+      expect(await promoteAll()).toMatchObject({ promoted: 2, failed: 0 });
+      const known = await itemOf("307");
+      await expect(publish(known)).rejects.toMatchObject({ missingFieldIds: ["fld_seed_rarity"] });
+
+      sets.ja.cards = sets.ja.cards.map((card, index) => (index === 0 ? { ...card, rarity: "Character Rare" } : card));
+      await importSet("ja");
+      expect(await promoteAll()).toMatchObject({ promoted: 1, skippedNotEligible: 1, failed: 0 });
+      await expect(publish(known)).resolves.toMatchObject({ state: { status: "active" } });
+      expect(await promoteAll()).toMatchObject({ promoted: 0, skippedNotEligible: 2, failed: 0 });
+    } finally {
+      Object.assign(sets.ja, { id, cards });
+    }
+  }, 60_000);
+
   /** What Catalog keeps of the card and its English name, in the order it was stored. */
   async function storedOf(streamId: string) {
     const { rows } = await pool.query<{ event_type: string; payload: Record<string, unknown> }>(

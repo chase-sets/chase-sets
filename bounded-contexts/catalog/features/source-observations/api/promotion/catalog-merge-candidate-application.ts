@@ -1337,8 +1337,9 @@ async function backfillAppliedCandidateItem(
 }
 
 /**
- * TCGdex gives no rarity for many Japanese art rares. Give the Item the one the English print of the same
- * artwork has, after its bound plan is complete, so the plan stays only what the approved evidence says.
+ * TCGdex gave no rarity for many Japanese cards. Give the Item the one its record states since, or else the one
+ * the English print of the same artwork has, after its bound plan is complete, so the plan stays only what the
+ * approved evidence says.
  *
  * Only a rarity nobody has set or cleared is filled. The card's own rarity always wins, and replaces a
  * filled one once TCGdex adds it. The event names the English observation it came from.
@@ -1361,7 +1362,7 @@ async function fillMissingRarity(
   }
 }
 
-/** The rarity Field of a card English prints can fill, or null when the plan or a reviewer settled its rarity. */
+/** The rarity Field of a Japanese TCGdex card, or null when the plan or a reviewer settled its rarity. */
 function missingRarityField(
   snapshot: CatalogMergeCandidateReviewSnapshot,
   plan: CatalogMergeCandidatePromotionPlan,
@@ -1372,7 +1373,7 @@ function missingRarityField(
     plan.mode === "link-existing" ||
     !Array.isArray(plan.catalogMapping.fields) ||
     !sameLanguage("ja", snapshot.identity.languageCode) ||
-    !snapshot.membership.some(isFilledFromEnglish) ||
+    !snapshot.membership.some(({ providerKey }) => sameKey(providerKey, "tcgdex")) ||
     approvedFact(snapshot.proposedCatalogItemFacts, "rarity") !== null ||
     isReviewed(fieldPath, snapshot, resolvedConflicts)
   )
