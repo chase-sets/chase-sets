@@ -231,7 +231,7 @@ const cortenPilotCheckPatterns = [
   /^infrastructure\/event-core-postgres\/native\/src\/.*\.rs$/,
   /^deployables\/corten-pilot\/(?:Cargo\.(?:toml|lock)|rustfmt\.toml)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
-  /^\.github\/actions\/corten-pilot-check\//,
+  /^\.github\/actions\/(?:corten-pilot-check|setup-pnpm-workspace)\//,
   // The marketplace and public tests draw every state this contract lists.
   /^packages\/design-system\/ROUTE_VISUAL_CONTRACT\.json$/,
   boundedContextManifest,

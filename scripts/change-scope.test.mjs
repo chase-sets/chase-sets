@@ -3296,6 +3296,7 @@ describe("change-scope", () => {
       "packages/design-system/src/brand/chase-sets-logo.tsx",
       "deployables/corten-pilot/rustfmt.toml",
       "pnpm-lock.yaml",
+      ".github/actions/setup-pnpm-workspace/action.yml",
     ])
       expect(select(file), file).toBe(true);
     // Static Source Checks compares the committed exports of these with their sources.
