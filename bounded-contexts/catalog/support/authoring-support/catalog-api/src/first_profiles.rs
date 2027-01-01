@@ -20,7 +20,7 @@ use std::{
 
 /// `catalogProviderIntegrationProfileVersions`, as the rows they are stored in.
 static IN_CODE: LazyLock<Vec<Map<String, Value>>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("first-profiles.json")).expect("the versions are JSON")
+    serde_json::from_str(include_str!("first/profiles.json")).expect("the versions are JSON")
 });
 
 /// The others of a provider that are active. The event of how one is read says nothing of this end.

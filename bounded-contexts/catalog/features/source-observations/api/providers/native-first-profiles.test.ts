@@ -24,9 +24,9 @@ it("gives the native bootstrap the profile versions of the registry", async () =
       (version) => "authoringAudit" in version || "migrationEvidence" in version,
     ),
   ).toEqual([]);
-  await expect(`${JSON.stringify(rows, null, 2)}\n`).toMatchFileSnapshot(
+  await expect(`[${rows.map((row) => `\n${JSON.stringify(row)}`).join(",")}\n]\n`).toMatchFileSnapshot(
     fileURLToPath(
-      new URL("../../../../support/authoring-support/catalog-api/src/first-profiles.json", import.meta.url),
+      new URL("../../../../support/authoring-support/catalog-api/src/first/profiles.json", import.meta.url),
     ),
   );
 });

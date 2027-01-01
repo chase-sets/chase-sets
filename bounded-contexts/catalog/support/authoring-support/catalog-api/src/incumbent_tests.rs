@@ -2288,6 +2288,30 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             PROFILE_STORE,
+            "function isAdminAuthoredProfileVersion(",
+            "async function upsertProfileVersion(",
+            0x838a_6f33_8e6d_9f6c,
+        ),
+        (
+            PROFILE_STORE,
+            "async function assertSeededActiveProfileVersions(",
+            "// Several profiles of one provider",
+            0x2564_46f9_4a72_c3e9,
+        ),
+        (
+            PROFILE_STORE,
+            "async function getActiveProfileVersion(",
+            "export async function lockActive",
+            0x4029_65d1_ea7a_017f,
+        ),
+        (
+            PROFILE_RULES,
+            "export function selectActiveCatalogProviderProfileVersion(",
+            "\n}\n",
+            0x6fe0_ae2e_4ef5_25e1,
+        ),
+        (
+            PROFILE_STORE,
             "async function upsertProfileVersion(",
             "async function assertSeededActiveProfileVersions(",
             0xbce4_9e1e_45ce_96a2,
