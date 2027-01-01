@@ -76,7 +76,8 @@ describe("Corten admin staging deployment", () => {
       // Then for naming the production branch in full when it reads the restore point's marker.
       // Then for reading the topic that email delivery notices come from.
       // Then for dropping step conditions on a value that only Deploy Staging can set.
-      "deploy-production": "7fb0b890761d257488f4ed930227b33f576cc8b36cf49f025de2c0a5b168ee0d",
+      // Then for checking that a new worker serves every projection group that only the native host runs.
+      "deploy-production": "a487a968832e67dddc739a8989c6ae9e4910724d173e8c158035280e2689e4bb",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       // Then for skipping superseded releases instead of closing incidents nothing opens.
