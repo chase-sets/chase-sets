@@ -16,13 +16,17 @@ import {
   type CatalogItemCommand,
   type CatalogItemEvent,
 } from "../../catalog-items/domain/domain";
-import { loadCatalogItemPromotionProfile } from "../api/source-observation-promotion-execution";
+import {
+  loadCatalogItemPromotionProfile,
+  requireSourceObservationMappingContract,
+} from "../api/source-observation-promotion-execution";
 import { guardPromotionMaterial } from "../api/promotion/promotion-material-guards";
+import { normalizeCatalogProviderSourceObservation } from "../api/promotion/provider-source-observation-normalizer";
 import { sourceObservationTargetId } from "../api/promotion/promotion-target-identity";
 import { sourceObservationStreamId } from "../api/source-observation-stream-identity";
-import { magicObservation } from "./magic-provider-role-fixture";
 import { usePromotionPictures } from "./promotion-picture-fixture";
 import { usePromotionTargetExclusionFixture } from "./promotion-target-exclusion-fixture";
+import scryfallCard from "../api/__fixtures__/scryfall-card-print/normal.json";
 import tcgdexCard from "../api/__fixtures__/tcgdex/normal.json";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -411,39 +415,50 @@ describeDb("promotion target exclusion through real Catalog services", () => {
     });
   });
 
-  describe("a repeated promotion before the Item's row has caught up", () => {
+  describe("a card reapplied before its Item's row has caught up", () => {
     const { files, storage, serve } = usePromotionPictures();
-    const own = magicObservation("scryfall-card-print");
-    const promoteCard = () =>
-      createCatalogServices(pool, { catalogAssetStorage: storage }).sourceObservations.promoteObservation({
-        observationId: own.observationId,
-        context,
-      });
+    const withPictures = () => createCatalogServices(pool, { catalogAssetStorage: storage }).sourceObservations;
     const projectObservations = () =>
       drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
 
-    async function firstPromotion() {
-      const normalized = {
-        ...own.normalized,
-        imageUrls: ["https://cards.scryfall.io/normal/front/0/0/0000579f-7b35-4ed3-b44c-db2a538066fe.jpg"],
-      } as typeof own.normalized;
+    async function promotedCard() {
+      const version = (await services.providerIntegrationProfiles.listProfileVersions("scryfall")).find(
+        ({ profileKey, profileVersion }) =>
+          profileKey === "mtg-card-print-reference-data" && profileVersion === "2026.06.19",
+      );
+      const { observation } = normalizeCatalogProviderSourceObservation({
+        contract: requireSourceObservationMappingContract(version!),
+        payload: { ...scryfallCard, card: { ...scryfallCard.card, rarity: "uncommon" } },
+        observedAt: "2026-10-27T00:00:00.000Z",
+      });
+      const { observationId } = observation!;
       await services.sourceObservations.commandHandler({
-        streamId: sourceObservationStreamId(own.observationId),
-        command: { type: "RecordSourceObservation", ...own, normalized },
+        streamId: sourceObservationStreamId(observationId),
+        command: { type: "RecordSourceObservation", ...observation! },
         context,
       });
       await projectObservations();
-      const { catalogItemId } = await promoteCard();
+      const { catalogItemId } = await withPictures().promoteObservation({ observationId, context });
       await projectObservations();
-      return catalogItemId!;
+      return { observationId, catalogItemId: catalogItemId! };
+    }
+
+    /** Unlike another promotion, this says when it failed. */
+    async function reapply(observationId: string) {
+      const { outcomes } = await withPictures().reapplyObservations({
+        observationIds: [observationId],
+        reapplyProfileMode: "original-source-profile",
+        context,
+      });
+      expect(outcomes).toEqual([expect.objectContaining({ status: "reapplied", reason: null })]);
+      await projectObservations();
     }
 
     async function shownPicture(catalogItemId: string) {
-      const last = (await itemHistory(catalogItemId)).findLast(
+      const given = (await itemHistory(catalogItemId)).filter(
         ({ eventType }) => eventType === "catalog.catalog-item.product-asset-sets-set",
       );
-      const [picture] = (last!.payload as { productAssetSets: ProductAssetSet[] }).productAssetSets;
-      return picture!;
+      return (given.at(-1)!.payload as { productAssetSets: ProductAssetSet[] }).productAssetSets[0]!;
     }
 
     async function rowNamesSource(catalogItemId: string, sourceHash: string) {
@@ -456,7 +471,7 @@ describeDb("promotion target exclusion through real Catalog services", () => {
 
     it("keeps a picture whose source a later release stored as it was received", async () => {
       await serve("#884422");
-      const catalogItemId = await firstPromotion();
+      const { observationId, catalogItemId } = await promotedCard();
       const received = new Uint8Array(await (await fetch("https://synthetic.invalid")).arrayBuffer());
       const asReceived = {
         ...(await shownPicture(catalogItemId)),
@@ -470,7 +485,7 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       expect(await rowNamesSource(catalogItemId, asReceived.sourceHash)).toBe(false);
 
       files.clear();
-      await expect(promoteCard()).resolves.toMatchObject({ catalogItemId });
+      await reapply(observationId);
 
       expect([...files]).toEqual([]);
       expect(await shownPicture(catalogItemId)).toEqual(asReceived);
@@ -478,15 +493,16 @@ describeDb("promotion target exclusion through real Catalog services", () => {
 
     it("keeps a picture whose source was encoded", async () => {
       await serve("#884422");
-      const catalogItemId = await firstPromotion();
+      const { observationId, catalogItemId } = await promotedCard();
+      const first = await shownPicture(catalogItemId);
       await serve("#224488");
-      await promoteCard();
-      await projectObservations();
+      await reapply(observationId);
       const second = await shownPicture(catalogItemId);
+      expect(second.sourceHash).not.toBe(first.sourceHash);
       expect(await rowNamesSource(catalogItemId, second.sourceHash)).toBe(false);
 
       files.clear();
-      await expect(promoteCard()).resolves.toMatchObject({ catalogItemId });
+      await reapply(observationId);
 
       expect([...files]).toEqual([]);
       expect(await shownPicture(catalogItemId)).toEqual(second);
