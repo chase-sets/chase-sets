@@ -3,7 +3,13 @@
 
 use chase_sets_projection_runner::postgres::{Error, Handler};
 use std::{collections::HashMap, sync::LazyLock};
-use tokio_postgres::Row;
+
+/// A column of a row, as the type it is used as.
+macro_rules! get {
+    ($row:expr, $at:expr) => {
+        $row.try_get($at).map_err(|_| Error::State)
+    };
+}
 
 /// `productKeyPattern`
 const PRODUCT: &str = "^product:[1-9][0-9]{0,15}$";
@@ -187,7 +193,7 @@ pub async fn take(
     let Some(first) = first.first() else {
         return Ok(Vec::new());
     };
-    let (first, card): (String, Option<String>) = (get(first, 0)?, get(first, 1)?);
+    let (first, card): (String, Option<String>) = (get!(first, 0)?, get!(first, 1)?);
     let mut candidate: Option<String> = None;
     if card.is_none() {
         let likely = handler.prepare(&LIKELY).await?;
@@ -196,7 +202,7 @@ pub async fn take(
         let Some(likely) = likely.first() else {
             return Ok(Vec::new());
         };
-        candidate = Some(get(likely, 0)?);
+        candidate = Some(get!(likely, 0)?);
     }
     let (sql, like): (&'static str, _) = match &candidate {
         Some(product) => (&ALIKE, product),
@@ -208,7 +214,7 @@ pub async fn take(
         .await?;
     let mut skus = vec![first];
     for row in &more {
-        skus.push(get(row, 0)?);
+        skus.push(get!(row, 0)?);
     }
     let keys: Vec<String> = skus.iter().map(|sku| format!("sku:{sku}")).collect();
     let take = handler.prepare(TAKE).await?;
@@ -219,7 +225,7 @@ pub async fn take(
     let products = handler.query(&products, &[&keys]).await?;
     let mut known = HashMap::new();
     for row in &products {
-        let (sku, products): (String, Vec<String>) = (get(row, 0)?, get(row, 1)?);
+        let (sku, products): (String, Vec<String>) = (get!(row, 0)?, get!(row, 1)?);
         if let [product] = &products[..]
             && let Some(product) = product_id(product)
         {
@@ -228,21 +234,17 @@ pub async fn take(
     }
     let mut work = Vec::with_capacity(taken.len());
     for row in &taken {
-        let sku: String = get(row, 0)?;
+        let sku: String = get!(row, 0)?;
         let named = known.get(&format!("sku:{sku}"));
         work.push(Work {
             product: candidate.as_ref().or(named).cloned(),
-            evidence: get(row, 1)?,
-            claim: get(row, 2)?,
+            evidence: get!(row, 1)?,
+            claim: get!(row, 2)?,
             sku,
         });
     }
     work.sort_by(|one, other| (one.sku.len(), &one.sku).cmp(&(other.sku.len(), &other.sku)));
     Ok(work)
-}
-
-fn get<'a, T: tokio_postgres::types::FromSql<'a>>(row: &'a Row, at: usize) -> Result<T, Error> {
-    row.try_get(at).map_err(|_| Error::State)
 }
 
 /// `/^product:([1-9]\d{0,15})$/`

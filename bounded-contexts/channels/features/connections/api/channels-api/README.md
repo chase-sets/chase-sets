@@ -343,10 +343,12 @@ What the extension relies on, and so what a change here must keep:
 29. A run ends with the report of its listings: as `staged-applied` where all of it was found in the Staged inventory
     but not put on sale, as `applied` where all of it was found on sale, and as `application-unknown` after any other
     reading, or without one once its lease is over. What was found has to be of as many listings as the run has, or it
-    is 400 `invalid-input`. The receipt keeps the digest of what was found.
-30. A report about an order pull goes on as it came. So does one for a reservation that holds one, the end of a run that
-    was made of an imported file or has anything of one, one about an export or an order that is not stored as it was
-    made, one with a time that not every year has, and one that point 21 would hand on.
+    is 400 `invalid-input`, and every listing has to be told as the run's end says, or it is 503 `unavailable`. The
+    receipt keeps the digest of what was found.
+30. A report about an order pull goes on as it came. So does one for a reservation that holds one, one without its run
+    for a reservation that has a run, the end of a run that was made of an imported file or has anything of one, one
+    about an export or an order that is not stored as it was made, one with a time that not every year has, and one
+    that point 21 would hand on.
 31. Work is only for an extension that waits for its turns, which `X-Channel-Dispatch-Protocol: 1` says, on a
     connection that works, and while its access lasts for 30 seconds longer than the work. Where it does not, the
     answer names `X-Channel-Required-Lease-Ms` and nothing else is looked for.
