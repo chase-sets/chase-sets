@@ -7,14 +7,16 @@ use chase_sets_projection_runner::js;
 use http::StatusCode;
 use std::{borrow::Cow, collections::HashMap};
 
-/// A larger body is left to the TypeScript API, which takes files of up to 16 MiB in a form of 17.
+/// A larger body is left to the TypeScript API, which takes files of up to 16 MiB in a form with
+/// 64 KiB more.
 pub const LARGEST: Most = Most {
     usual: 8 << 20,
-    ever: 17 << 20,
+    ever: MOST_FILE + (64 << 10),
 };
 
 const MOST_ROWS: usize = 100_000;
 const MOST_HEADER: usize = 8_192;
+const MOST_FILE: usize = 16 << 20;
 /// How many sets and how much of their names are held here. A file with more is left to the TypeScript API.
 const MOST_SETS: Most = Most {
     usual: 10_000,
@@ -71,6 +73,11 @@ const FRAMING: Unread = Unread::Refused(
     StatusCode::PAYLOAD_TOO_LARGE,
     "upload-too-large",
     "Held-set upload exceeds the multipart framing limit.",
+);
+const LARGE: Unread = Unread::Refused(
+    StatusCode::PAYLOAD_TOO_LARGE,
+    "upload-too-large",
+    "Held-set export exceeds 16777216 bytes.",
 );
 const ROWS: Unread = Unread::Refused(
     StatusCode::BAD_REQUEST,
@@ -136,7 +143,11 @@ fn content<'a>(content_type: &str, body: &'a [u8]) -> Result<&'a [u8], Unread> {
         }
         rest = &rest[end + 4..];
         let ends = |after: &[u8]| after.starts_with(b"--") || after.starts_with(b"\r\n");
-        let end = find(rest, mark, ends).ok_or(BROKEN)?;
+        let end = find(rest, mark, ends);
+        if end.unwrap_or(rest.len()) > MOST_FILE {
+            return Err(LARGE);
+        }
+        let end = end.ok_or(BROKEN)?;
         let (content, after) = (&rest[..end], &rest[end + mark.len()..]);
         match after.strip_prefix(b"--") {
             Some(b"" | b"\r\n") => return Ok(content),

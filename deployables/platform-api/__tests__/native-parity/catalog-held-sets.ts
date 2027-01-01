@@ -229,6 +229,7 @@ export async function held(bench: Bench) {
   await bench.restart({ PLATFORM_API_NATIVE_ANSWERS_MIB: "256" });
   await csv("with many sets, where there is more memory", heading + many);
   await csv("of 9 MiB, where there is more memory", long);
+  await csv("of more than 16 MiB, where there is more memory", "x".repeat((16 << 20) + 1), 413);
 
   // One request holds no more than one connection.
   await bench.restart({ DATABASE_POOL_MAX: "1", DATABASE_POOL_CONNECTION_TIMEOUT_MS: "5000" });

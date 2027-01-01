@@ -190,6 +190,18 @@ fn a_part_says_that_it_is_the_file() {
 }
 
 #[test]
+fn a_file_has_a_size_of_its_own_in_a_form() {
+    let of = |bytes: usize, end: &str| {
+        let body = format!("{}{end}", part(NAMED, &"a".repeat(bytes)));
+        content(KIND, body.as_bytes()).map(<[u8]>::len)
+    };
+    assert_eq!(of(MOST_FILE, "--b--"), Ok(MOST_FILE));
+    assert_eq!(of(MOST_FILE + 1, "--b--"), Err(LARGE));
+    assert_eq!(of(MOST_FILE + 1, ""), Err(LARGE));
+    assert_eq!(of(1, ""), Err(BROKEN));
+}
+
+#[test]
 fn a_form_is_read_to_its_sets() {
     let body = format!(
         "{}--b--\r\n",

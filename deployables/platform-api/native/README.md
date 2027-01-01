@@ -140,8 +140,8 @@ The sizes are constants for the memory the chart gives the host. A host with mor
 the most a read may hold grow with it in the proportions above (16, 32, 16 and 24 of 64); what a small request holds, what is left to
 others, and the room of files and streams stay as they are. The container has to have at least as much again. So do
 the limits of routes that leave what is larger to the TypeScript API (`room::Most`), up to what that API takes. With 256
-this host takes the largest files of Inventory, of Catalog's sets and of Pricing's lists itself, and for Channels' sync by hand
-as much as its policy allows unless that was raised. Other sizes a route states stay as they are.
+this host takes the largest files of Inventory, of Catalog's sets and of Pricing's lists itself, and those of Channels' sync by hand
+up to 32 MiB, the largest of them one at a time. Other sizes a route states stay as they are.
 
 ## How a route moves
 
