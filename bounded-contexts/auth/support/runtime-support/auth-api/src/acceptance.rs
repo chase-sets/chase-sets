@@ -102,12 +102,14 @@ pub struct Input {
     pub external_id: Option<String>,
     /// What they call the passkey.
     pub called: Option<String>,
+    /// What whoever is new agreed to, whatever it is: only Identity says whether it counts.
+    pub agreed: Option<Value>,
 }
 
 impl Input {
     /// `parseJourneyInput`. `key` is the request's `Idempotency-Key`.
     pub fn read(body: &Value, key: Option<&str>) -> Result<Self, Unfit> {
-        const KNOWN: [&str; 9] = [
+        const KNOWN: [&str; 10] = [
             "attemptId",
             "invitationId",
             "token",
@@ -117,6 +119,7 @@ impl Input {
             "webauthnResponse",
             "externalCredentialId",
             "label",
+            "registrationConsent",
         ];
         let attempt = attempt_of(body, key).ok_or(Unfit::Invalid)?.to_owned();
         let said = body.as_object().ok_or(Unfit::Invalid)?;
@@ -149,6 +152,7 @@ impl Input {
             response: text("webauthnResponse", 16_384)?.map(Value::String),
             external_id: some("externalCredentialId")?,
             called,
+            agreed: said.get("registrationConsent").cloned(),
         })
     }
 

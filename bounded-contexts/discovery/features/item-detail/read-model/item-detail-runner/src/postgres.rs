@@ -113,15 +113,28 @@ impl<'h, 'a> Db<'h, 'a> {
         sql: &'static str,
         binds: &[Bind],
     ) -> Result<Vec<Row>, Error> {
+        let stmt = self.planned(sql, binds).await?;
+        self.handler.query(&stmt, &params(binds)).await
+    }
+
+    /// `run` for a write whose answer nobody needs.
+    pub(crate) async fn write(&mut self, sql: &'static str, binds: &[Bind]) -> Result<(), Error> {
+        let stmt = self.planned(sql, binds).await?;
+        self.handler.write(&stmt, &params(binds)).await
+    }
+
+    async fn planned(&mut self, sql: &'static str, binds: &[Bind]) -> Result<Statement, Error> {
         let stmt = self.statement(sql).await?;
         if stmt.params().len() != binds.len() || !stmt.params().iter().all(<Bind as ToSql>::accepts)
         {
             return Err(Error::State);
         }
-        let params: Vec<&(dyn ToSql + Sync)> =
-            binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect();
-        self.handler.query(&stmt, &params).await
+        Ok(stmt)
     }
+}
+
+fn params(binds: &[Bind]) -> Vec<&(dyn ToSql + Sync)> {
+    binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect()
 }
 
 fn ids(rows: &[Row]) -> Result<Vec<String>, Error> {
@@ -283,12 +296,12 @@ async fn write(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         None => None,
     };
     for statement in &planned.statements {
-        db.run(statement.sql, &statement.binds).await?;
+        db.write(statement.sql, &statement.binds).await?;
     }
     if let Some(redirect) = &planned.redirect
         && let Some(previous) = previous.filter(|p| !p.is_empty() && *p != redirect.next_slug)
     {
-        db.run(
+        db.write(
             sql::REDIRECT,
             &[
                 plan::text(redirect.entity_kind),

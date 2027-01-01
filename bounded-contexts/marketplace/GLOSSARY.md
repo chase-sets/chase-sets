@@ -42,7 +42,7 @@ Rollout installs the durable receipt migration and compatible reader/consumer be
 
 ## Inventory Draft Listing Unavailable Diagnostic
 
-An **Inventory Draft Listing Unavailable Diagnostic** is one of the closed, secret-free causes attached to a retryable Inventory Draft Listing consumer result: `listing-rejected`, `unexpected-failure`, `receipt-ledger-not-ready`, or `consumer-unbound`. It describes the retryable boundary without retaining exception messages, causes, identifiers, or payload data. Deterministic message conflicts carry no diagnostic.
+An **Inventory Draft Listing Unavailable Diagnostic** is one of the closed, secret-free causes attached to a retryable Inventory Draft Listing consumer result: `listing-rejected`, `shipping-measure-pending`, `unexpected-failure`, `receipt-ledger-not-ready`, or `consumer-unbound`. It describes the retryable boundary without retaining exception messages, causes, identifiers, or payload data. Deterministic message conflicts carry no diagnostic.
 
 ## Review Opportunity Fact
 

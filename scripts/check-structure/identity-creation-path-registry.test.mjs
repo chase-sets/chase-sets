@@ -148,32 +148,29 @@ describe("identity creation path registry", () => {
     ]);
   });
 
-  it("forwards the fetched, unaffirmed registration consent submission from the marketplace register action", () => {
+  it("forwards the page's registration consent submission, or an unaffirmed one it reads, from the marketplace register action", () => {
     const file = registry.paths.find(({ id }) => id === "marketplace-register-route-action").sites[0].file;
     const text = readFileSync(path.join(repoRoot, file), "utf8");
     const violations = (...replacements) =>
       collectMarketplaceSubmissionViolations(parseMutant(file, text, replacements));
-    const submission = /\n\s*"registrationConsent": \{ "resolution": resolution, "affirmed": false \},/;
-    const missing = ["the registered body must carry one registrationConsent object"];
-    const unread = ["the registered body must be built from the registration consent just read"];
+    const unbound = ["the registered body must carry the page's submission, or the registration consent just read"];
 
     expect(violations()).toEqual([]);
-    // Reading the consent and dropping it keeps the route's fetch order but forwards nothing.
-    expect(violations([submission, ""])).toEqual(missing);
+    // Leaving the submission out, or registering with another one.
+    expect(violations(["Answer::Given(submission).with(body)", "body"])).toEqual(unbound);
     expect(
-      violations([submission, '\n// "registrationConsent": { "resolution": resolution, "affirmed": false },\n']),
-    ).toEqual(missing);
+      violations(["Answer::Given(submission).with(body)", "/* Answer::Given(submission).with(body) */ body"]),
+    ).toEqual(unbound);
+    // Changing what the page sent, or agreeing for somebody who did not.
+    expect(violations(["Some(given) => Ok(given.clone()),", "Some(_) => Ok(json!({})),"])).toEqual(unbound);
     expect(violations(['"affirmed": false', '"affirmed": true'])).toEqual(["affirmed must be false"]);
     expect(violations(['"affirmed": false', '"affirmed": false, "bundleKey": "registration"'])).toEqual([
       "registrationConsent must carry only resolution and affirmed, found affirmed, bundleKey, resolution",
     ]);
-    expect(violations(['"resolution": resolution,', '"resolution": form.resolution,'])).toEqual([
+    expect(violations(['"resolution": resolution,', '"resolution": form.terms,'])).toEqual([
       "resolution must be the registration consent just read",
     ]);
-    expect(violations(['"/api/auth/registration-consent"', '"/api/auth/consents"'])).toEqual(unread);
-    expect(
-      violations(["Ok(resolution) => {", 'Ok(_) => {\nlet resolution = json!({ "bundleKey": "registration" });']),
-    ).toEqual(unread);
+    expect(violations(['"/api/auth/registration-consent"', '"/api/auth/consents"'])).toEqual(unbound);
   });
 
   it("keeps guest checkout start and claim off the registration consent mint and submission", () => {
@@ -638,9 +635,10 @@ function parseMutant(file, text, replacements) {
   return parseSource(file, mutated);
 }
 
-// The register form renders no affirmation control yet, so the form's handler
-// must hand Identity exactly the resolution it just read, unaffirmed. The app's
-// own test pins the body Auth receives; this pins where the resolution is from.
+// The form's handler hands Identity what the page showed with the person's
+// answer, untouched. A form that brings none gets the resolution read here,
+// unaffirmed. The app's own tests pin the bodies Auth receives; this pins where
+// the submission is from.
 function collectMarketplaceSubmissionViolations(source) {
   const registers = landingSelectors["marketplace-register-route-action"][0](source);
   if (registers.length !== 1) return [`expected one register call, found ${registers.length}`];
@@ -648,15 +646,14 @@ function collectMarketplaceSubmissionViolations(source) {
   const built = source.uncommented
     .slice(register.from, register.getStart())
     .match(
-      /match caller\.read::<Value>\("\/api\/auth\/registration-consent", AUTH\)\.await \{\s*Ok\((\w+)\) => \{\s*let body = json!\(\{((?:(?!\}\);)[\s\S])*)\}\);\s*$/,
+      /let (\w+) = match agreement\.given\(\) \{\s*Some\((\w+)\) => Ok\(\2\.clone\(\)\),\s*None => caller\s*\.read::<Value>\("\/api\/auth\/registration-consent", AUTH\)\s*\.await\s*\.map\(\|(\w+)\| json!\(\{([^{}]*)\}\)\),\s*\};\s*match \1 \{\s*Ok\(\1\) => \{?\s*$/,
     );
-  if (!built || !/, body\)$/.test(source.uncommented.slice(register.getStart(), register.end)))
-    return ["the registered body must be built from the registration consent just read"];
-  const [, read, body] = built;
-  const submissions = [...body.matchAll(/"registrationConsent": \{([^{}]*)\}/g)];
-  if (submissions.length !== 1) return ["the registered body must carry one registrationConsent object"];
+  const sent = source.uncommented.slice(register.getStart(), register.end);
+  if (!built || !sent.replace(/\s+/g, " ").endsWith(`, Answer::Given(${built[1]}).with(body))`))
+    return ["the registered body must carry the page's submission, or the registration consent just read"];
+  const [, , , read, unanswered] = built;
   const submission = new Map(
-    [...submissions[0][1].matchAll(/"(\w+)":\s*([^,]+)/g)].map(([, name, expression]) => [name, expression.trim()]),
+    [...unanswered.matchAll(/"(\w+)":\s*([^,]+)/g)].map(([, name, expression]) => [name, expression.trim()]),
   );
   const members = [...submission.keys()].toSorted();
   return [

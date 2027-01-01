@@ -1,12 +1,13 @@
 //! The two policies an operator sets here: `wallets/api/clearance-policy-route.ts` and
 //! `payouts/api/payout-bounds-policy-route.ts`.
 
-use crate::NAME;
+use crate::{NAME, rules::Rules};
 use chase_sets_api_mounts::Answer;
 use chase_sets_event_store::Pool;
 use chase_sets_policy_documents::{
     self as documents, Definition, Maker, Stop,
     body::{Fields, NO_TEXT},
+    governed::{Governed, decoded},
     reads::{self, Policy as _, Wrong},
 };
 use chase_sets_settlement_clearance_window as clearance;
@@ -78,6 +79,38 @@ impl reads::Policy for Policy {
         }
     }
 }
+
+/// Every policy of Settlement whose values can be judged here, as an operator sets it at the policy console.
+pub static GOVERNED: &[Governed] = &[
+    Governed {
+        key: clearance::POLICY_KEY,
+        source: NAME,
+        decode: |value| decoded(Policy::Clearance, value),
+    },
+    Governed {
+        key: Payouts::Bounds.key(),
+        source: NAME,
+        decode: |value| decoded(Policy::Bounds, value),
+    },
+    Governed {
+        key: Payouts::Fee.key(),
+        source: NAME,
+        decode: |value| {
+            let fee = Payouts::Fee.decode(value.clone());
+            fee.map_err(|error| Stop::Refused(error.to_string()))
+        },
+    },
+    Governed {
+        key: "settlement.wallet-adjustment-limits",
+        source: NAME,
+        decode: |value| decoded(Rules::Limits, value),
+    },
+    Governed {
+        key: "settlement.wallet-adjustment-controls",
+        source: NAME,
+        decode: |value| decoded(Rules::Controls, value),
+    },
+];
 
 /// `POST` of a policy without an id, and `PUT` of the document that has one.
 pub async fn change(
