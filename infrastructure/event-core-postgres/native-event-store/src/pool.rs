@@ -238,6 +238,20 @@ pub fn column<'a, T: FromSql<'a>>(row: &'a Row, at: usize) -> Result<T, DbError>
     row.try_get(at).map_err(|_| DbError::Column)
 }
 
+/// Whether a statement can store nothing, by its text: one that begins with `SELECT`, or with `WITH` and
+/// names no change anywhere. One that locks rows or only quotes such a word counts as a change.
+fn only_reads(sql: &str) -> bool {
+    const CHANGES: [&str; 4] = ["INSERT", "UPDATE", "DELETE", "MERGE"];
+    let sql = sql.trim_start();
+    let mut words = sql.split(|letter: char| !(letter.is_ascii_alphanumeric() || letter == '_'));
+    let is_change = |word: &str| {
+        CHANGES
+            .iter()
+            .any(|change| word.eq_ignore_ascii_case(change))
+    };
+    sql.starts_with("SELECT") || sql.starts_with("WITH") && !words.any(is_change)
+}
+
 pub struct Session {
     held: Option<(Connection, OwnedSemaphorePermit)>,
     shared: Arc<Shared>,
@@ -254,10 +268,10 @@ impl Session {
         connection.client.client()
     }
 
-    /// Notes a statement that is stored as soon as it has run. One that begins with `SELECT` stores
-    /// nothing here, and one in a transaction only with its commit.
+    /// Notes a statement that is stored as soon as it has run. One that only reads stores nothing here,
+    /// and one in a transaction only with its commit.
     fn sends(&self, sql: &str) {
-        if self.state == State::Clear && !sql.trim_start().starts_with("SELECT") {
+        if self.state == State::Clear && !only_reads(sql) {
             room::sends();
         }
     }
@@ -524,6 +538,28 @@ mod tests {
         }
         for code in ["23505", "40001", "57014"] {
             assert_eq!(failure(Some(code)), DbError::Refused(code.into()));
+        }
+    }
+
+    #[test]
+    fn a_statement_that_begins_with_a_named_query_stores_something_only_if_it_names_a_change() {
+        for read in [
+            "SELECT 1",
+            "\n  SELECT 1",
+            "WITH line AS (SELECT 1) SELECT updated_at, deleted FROM line",
+            "\n WITH RECURSIVE line AS (SELECT 1) SELECT * FROM line",
+        ] {
+            assert!(only_reads(read), "{read}");
+        }
+        for change in [
+            "INSERT INTO line VALUES (1)",
+            "UPDATE line SET at = 1",
+            "-- SELECT\nDELETE FROM line",
+            "WITH gone AS (DELETE FROM line RETURNING id) SELECT id FROM gone",
+            "WITH line AS (SELECT 1)\ninsert into kept SELECT * FROM line",
+            "WITH line AS (SELECT 1) SELECT * FROM kept FOR UPDATE",
+        ] {
+            assert!(!only_reads(change), "{change}");
         }
     }
 

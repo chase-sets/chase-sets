@@ -853,7 +853,7 @@ pub async fn makes(bytes: usize) -> Result<(), DbError> {
 
 /// Runs one of a request's many steps, whose answer holds little of what it read: the rows are gone
 /// with it, and the request keeps their room for the next. Nothing else of the request may read
-/// meanwhile.
+/// meanwhile, and it is never run inside [`aside`], which would take the same rows off once more.
 pub async fn step<F: Future>(work: F) -> F::Output {
     let Ok(share) = SHARE.try_with(Arc::clone) else {
         return work.await;
