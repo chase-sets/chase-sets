@@ -20,7 +20,8 @@ fn started(more: Value) -> (&'static str, Value) {
         "optimizationGoal": "fewest-shipments", "fulfillmentPreviewRevision": "rev_1",
         "fulfillmentPreviewSnapshot": { "revision": "rev_1" }, "cartReadinessSnapshot": null,
         "presentedAnonymousCartId": "anon_1", "splitGroupHandoff": null, "shippingOption": "standard",
-        "lines": [{ "cartLineId": "cli_1" }, { "cartLineId": "cli_2" }], "createdAt": "T1",
+        "lines": [{ "cartLineId": "cli_1", "quantity": 3 }, { "cartLineId": "cli_2", "quantity": 1 }],
+        "createdAt": "T1",
     });
     let Value::Object(more) = more else {
         panic!("no object")
@@ -147,6 +148,72 @@ fn what_is_left_to_take_out_of_the_carts_has_to_fit_the_session() {
     assert_eq!(told, None);
     let told = refused(&[begun, ordered(None), done]);
     assert_eq!(told, Some(invalid(INVALID_COMPLETION)));
+}
+
+#[test]
+fn a_line_can_be_ordered_in_part() {
+    let told = |partly: Value| {
+        let mut plan = plan();
+        plan["partlyOrderedLines"] = partly;
+        State::of(&history(&[started(json!({})), ordered(Some(plan))]))
+    };
+    let of = |line: &str, quantity: Value| json!({ "lineId": line, "quantity": quantity });
+    for fits in [
+        json!([]),
+        json!([of("cli_1", json!(1))]),
+        json!([of("cli_1", json!(2))]),
+    ] {
+        assert!(told(fits.clone()).is_ok(), "{fits}");
+    }
+    for not in [
+        Value::Null,
+        json!({}),
+        json!([null]),
+        json!([of("cli_1", json!(3))]),
+        json!([of("cli_1", json!(0))]),
+        json!([of("cli_1", json!(1.5))]),
+        json!([of("cli_1", json!("1"))]),
+        json!([of("cli_3", json!(1))]),
+        json!([of("cli_2", json!(1))]),
+        json!([of("cli_1", json!(1)), of("cli_1", json!(1))]),
+    ] {
+        assert_eq!(
+            told(not.clone()).err(),
+            Some(invalid(INVALID_PLAN)),
+            "{not}"
+        );
+    }
+    // Also in the lines that were ordered whole.
+    let twice = json!({
+        "buyerAccountId": "acc_1", "sourceOwnerKeys": ["acc_1", "anon_1"], "lineIds": ["cli_1"],
+        "partlyOrderedLines": [of("cli_1", json!(1))],
+    });
+    let told = State::of(&history(&[started(json!({})), ordered(Some(twice))]));
+    assert_eq!(told.err(), Some(invalid(INVALID_PLAN)));
+}
+
+#[test]
+fn a_session_names_the_lines_that_stayed_in_the_cart() {
+    let told = |plan: Option<Value>| {
+        let state = State::of(&history(&[started(json!({})), ordered(plan)])).unwrap();
+        let row = state.row().unwrap();
+        let last = row.keys().last().unwrap().clone();
+        (last, row.get("cart_line_ids_left_out").cloned())
+    };
+    let of = |lines: Value| {
+        let mut plan = plan();
+        plan["lineIds"] = lines;
+        Some(plan)
+    };
+    let name = "cart_line_ids_left_out".to_owned();
+    assert_eq!(
+        told(of(json!(["cli_2"]))),
+        (name.clone(), Some(json!(["cli_1"])))
+    );
+    assert_eq!(told(of(json!([]))), (name, Some(json!(["cli_1", "cli_2"]))));
+    for plan in [of(json!(["cli_2", "cli_1"])), None] {
+        assert_eq!(told(plan), ("handoff_expires_at".to_owned(), None));
+    }
 }
 
 #[test]
