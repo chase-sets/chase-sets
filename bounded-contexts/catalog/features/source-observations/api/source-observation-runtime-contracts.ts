@@ -161,7 +161,10 @@ export type BulkSourceObservationProgress = Readonly<{
   total: number;
   currentName: string | null;
   status:
-    BulkSourceObservationPromotionOutcome["status"] | BulkSourceObservationReapplyOutcome["status"] | "imported" | null;
+    | BulkSourceObservationPromotionOutcome["status"]
+    | BulkSourceObservationReapplyOutcome["status"]
+    | "imported"
+    | null;
   /** What a running Catalog Merge Candidate job's finished candidates came to; its result says so once it ends. */
   counts?: CatalogMergeCandidateBulkJobCounts;
 }>;
@@ -199,7 +202,8 @@ export type SourceObservationBulkWorkUnitPayload = Readonly<{
 }>;
 
 export type SourceObservationBulkWorkUnitResult =
-  BulkSourceObservationPromotionOutcome | BulkSourceObservationReapplyOutcome;
+  | BulkSourceObservationPromotionOutcome
+  | BulkSourceObservationReapplyOutcome;
 
 export type SourceObservationBulkJob = Readonly<{
   jobId: string;
@@ -587,10 +591,19 @@ export type CatalogSyncRunJobStore = DurableJobStore<
 >;
 
 export type SourceObservationIntegrationJobOperatorStatus =
-  "queued" | "running" | "stale" | "retried" | "partial" | "failed" | "cancelled" | "completed";
+  | "queued"
+  | "running"
+  | "stale"
+  | "retried"
+  | "partial"
+  | "failed"
+  | "cancelled"
+  | "completed";
 
 export type SourceObservationIntegrationJobLifecycleCommandErrorCode =
-  "job_not_found" | "unsupported_action" | "unsupported_state";
+  | "job_not_found"
+  | "unsupported_action"
+  | "unsupported_state";
 
 export class SourceObservationIntegrationJobLifecycleCommandError extends Error {
   public readonly code: SourceObservationIntegrationJobLifecycleCommandErrorCode;
@@ -665,7 +678,15 @@ export type SourceObservationIntegrationJob = Readonly<{
 }>;
 
 export type CatalogSyncRunChildStatus =
-  "queued" | "running" | "completed" | "partial" | "failed" | "cancelled" | "stale" | "retried" | "reused-active-job";
+  | "queued"
+  | "running"
+  | "completed"
+  | "partial"
+  | "failed"
+  | "cancelled"
+  | "stale"
+  | "retried"
+  | "reused-active-job";
 
 export type CatalogSyncRunOperatorStatus = "queued" | "running" | "completed" | "partial" | "failed" | "cancelled";
 
@@ -696,7 +717,10 @@ export type CatalogSyncRunChildJobLink = Readonly<{
   // prior completed job — the "Sync scope on a settled scope is a fast
   // no-op" behavior.
   syncRunLinkState:
-    "attached-to-child-payload" | "reused-active-child-job" | "reused-settled-child-job" | "child-enqueue-failed";
+    | "attached-to-child-payload"
+    | "reused-active-child-job"
+    | "reused-settled-child-job"
+    | "child-enqueue-failed";
   errorMessage: string | null;
 }>;
 

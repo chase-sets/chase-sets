@@ -218,7 +218,8 @@ describe("source observation routes: bulk promotion preview token", () => {
         },
       ];
       const selectScope = (sql: string, values: readonly unknown[]) =>
-        sql.includes("FOR SHARE")
+        // No set is being imported.
+        sql.includes("FOR SHARE") || sql.includes("catalog_scope_sync_batch_units")
           ? []
           : rowsInTable
               .filter((row) => !sql.includes(`normalized->>'${field}'`) || values.includes(row[field]))
