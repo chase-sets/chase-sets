@@ -49,10 +49,6 @@ impl DeferWriter for Writer {
         Ok(self.matched.clone())
     }
 
-    async fn retain_provider_binding(&mut self, job_id: &str) -> Result<(), Self::Error> {
-        self.call("binding", json!(job_id))
-    }
-
     async fn enqueue_parent(&mut self, job: Job<'_>) -> Result<Self::Response, Self::Error> {
         let receipt = job.job_id.to_owned();
         self.call("parent", json!(job))?;

@@ -322,15 +322,14 @@ chose, and each version of a profile that a `reapply` job can go by.
 worker's own runner on two copies of the deployed Catalog schema, for PostgreSQL 18 and 16.
 It compares the events with their contexts, the stream heads, the jobs, their units, what
 their readers were told, the commit wakes and every row of every other table. Its cases
-include each kind of record in each status, every refusal, malformed jobs, provider send
-windows, jobs out of attempts, units whose claims were all lost, jobs without units left to
+include each kind of record in each status, every refusal, malformed jobs, jobs out of attempts, units whose claims were all lost, jobs without units left to
 do, streams that move meanwhile, a cancelled job, a stop, a worker that dies, a claim and a
 lease taken over, database errors that pass and that do not, two lanes at once and a job
 handed over in each direction. Where the two differ on purpose it pins what each stored.
 
 The Catalog role needs:
 
-- SELECT on `catalog_source_observations`, `catalog_provider_send_job_bindings`,
+- SELECT on `catalog_source_observations`,
   `catalog_scope_records`, `event_subscription_checkpoints`,
   `event_projection_recovery_markers`, `event_projection_group_generations`,
   `event_projection_blocked_streams`, `catalog_dimensions`, `catalog_fields`,

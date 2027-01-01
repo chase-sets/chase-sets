@@ -117,10 +117,6 @@ pub trait DeferWriter {
         &mut self,
         scope: &Scope,
     ) -> impl Future<Output = Result<Vec<String>, Self::Error>>;
-    fn retain_provider_binding(
-        &mut self,
-        job_id: &str,
-    ) -> impl Future<Output = Result<(), Self::Error>>;
     fn enqueue_parent(
         &mut self,
         job: Job<'_>,
@@ -174,10 +170,6 @@ pub async fn enqueue<W: DeferWriter>(
     let progress = json!({
         "phase": "queued", "completed": 0, "total": units.len(), "currentName": null, "status": null,
     });
-    writer
-        .retain_provider_binding(&job_id)
-        .await
-        .map_err(EnqueueError::Store)?;
     let result = writer
         .enqueue_parent(Job {
             job_id: &job_id,
@@ -244,10 +236,6 @@ mod tests {
             Ok(self.matches.clone())
         }
 
-        async fn retain_provider_binding(&mut self, job_id: &str) -> Result<(), Self::Error> {
-            self.record("binding", json!(job_id))
-        }
-
         async fn enqueue_parent(&mut self, job: Job<'_>) -> Result<Self::Response, Self::Error> {
             self.record("parent", json!(job))?;
             Ok("public response from owner")
@@ -287,7 +275,6 @@ mod tests {
             json!(writer.calls),
             json!([
                 ["allocate", null],
-                ["binding", "job_owner"],
                 ["parent", {
                     "jobId": "job_owner", "jobKind": "defer", "eventContext": actor,
                     "payload": {
@@ -319,12 +306,11 @@ mod tests {
                 "scope": {"provider": " AP ", "status": "new", "language": "  ", "expansionId": " set_primary ", "setId": "set_shadowed"},
                 "reason": "  wait for review  "
             })), &json!({})).await, Ok("public response from owner"));
-            assert_eq!(writer.calls.len(), 5);
+            assert_eq!(writer.calls.len(), 4);
             assert_eq!(writer.calls[0], json!(["allocate", null]));
             assert_eq!(writer.calls[1], json!(["lookup", scope]));
-            assert_eq!(writer.calls[2], json!(["binding", "job_owner"]));
             assert_eq!(
-                writer.calls[3][1]["payload"],
+                writer.calls[2][1]["payload"],
                 json!({
                     "action": "defer", "selectionMode": "filter", "observationIds": [],
                     "scope": scope, "reason": "wait for review", "profileSnapshot": null,
@@ -332,10 +318,10 @@ mod tests {
                 })
             );
             assert_eq!(
-                writer.calls[3][1]["progress"]["total"],
+                writer.calls[2][1]["progress"]["total"],
                 json!(matches.len())
             );
-            let units = writer.calls[4][1]["units"]
+            let units = writer.calls[3][1]["units"]
                 .as_array()
                 .expect("enqueued units");
             assert_eq!(
@@ -367,7 +353,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failing_owner_step_does_not_return_success_retry_or_enqueue_later_steps() {
-        let steps = ["allocate", "lookup", "binding", "parent", "units"];
+        let steps = ["allocate", "lookup", "parent", "units"];
         for (i, step) in steps.iter().enumerate().skip(1) {
             let mut writer = RecordingWriter {
                 fail_on: Some(step),

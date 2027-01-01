@@ -1,13 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tcgdexPokemonTcgProviderProfile } from "../provider-integration-profiles";
 import { fetchTcgdexExpansionOptions, fetchTcgdexSetObservationPayloads } from "./tcgdex-client";
-import {
-  createProviderSendAdmission,
-  ProviderSendStoppedError,
-  runCatalogProviderWork,
-  runProviderSendRequest,
-  type ProviderSendDebit,
-} from "./provider-send-admission";
 
 const setUrl = "https://api.tcgdex.net/v2/en/sets/neo4";
 const cardUrl = "https://api.tcgdex.net/v2/en/cards/neo4-20";
@@ -182,28 +175,6 @@ describe("TCGdex reads of an import while the provider cannot answer", () => {
     expect(message).toBe("stopped");
     expect(said).toEqual([0, 0, 2_000, 4_000, 6_000]);
     expect(timesOf(cardUrl)).toEqual([0]);
-  });
-
-  it("counts every try as a request and asks no more once the window refuses", async () => {
-    const { fetch, timesOf } = provider({ [cardUrl]: Array.from({ length: 5 }, () => refused(502)) });
-    let sequence = 0;
-    const debit = vi.fn(
-      async (): Promise<ProviderSendDebit> =>
-        ++sequence > 3
-          ? { state: "refused", code: "quota-exhausted" }
-          : { state: "admitted", windowId: "window-1", sequence },
-    );
-    const ledger = { debit, settle: async () => {}, stop: async () => {}, bind: async () => null };
-    const admission = createProviderSendAdmission({ enabled: true, ledger });
-    const { error } = await settled(
-      runCatalogProviderWork(admission, () =>
-        runProviderSendRequest({ provider: "tcgdex", category: "payload" }, () => importSet(fetch)),
-      ),
-    );
-    expect(error).toBeInstanceOf(ProviderSendStoppedError);
-    // The set, the card twice, and the refused one.
-    expect(debit).toHaveBeenCalledTimes(4);
-    expect(timesOf(cardUrl)).toHaveLength(2);
   });
 
   it("asks for an import's list of sets again, and fails with the words of a list", async () => {

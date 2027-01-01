@@ -122,17 +122,6 @@ pub async fn run_bulk_reviews(
     owner: &str,
 ) -> Result<Done, Error> {
     let settings = SETTINGS.get().ok_or(Error::Session)?.clone();
-    run_served(interval_ms, target, control, owner, settings).await
-}
-
-/// The same with the settings given, for the parity fixture.
-pub async fn run_served(
-    interval_ms: i32,
-    target: Endpoint<'_>,
-    control: Endpoint<'_>,
-    owner: &str,
-    settings: Settings,
-) -> Result<Done, Error> {
     let lane = BulkReviews { settings };
     run_lane_fenced(&lane, interval_ms, target, control, owner).await
 }

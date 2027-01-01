@@ -127,16 +127,10 @@ async fn probe(data: Value) -> Option<String> {
         },
     };
     // As a host does.
-    let hosted = data.get("hosted").and_then(Value::as_bool) == Some(true);
-    let ran = if hosted {
-        if !chase_sets_catalog_bulk_review_jobs_runner::postgres::keep(settings) {
-            return Some("settings refused".into());
-        }
-        run_bulk_reviews(interval, target, control, owner).await
-    } else {
-        run_served(interval, target, control, owner, settings).await
-    };
-    Some(match ran {
+    if !chase_sets_catalog_bulk_review_jobs_runner::postgres::keep(settings) {
+        return Some("settings refused".into());
+    }
+    Some(match run_bulk_reviews(interval, target, control, owner).await {
         Ok(done) => receipt(&done),
         Err(Error::Identity) => "identity refused".into(),
         Err(Error::Lease) => "lease lost".into(),

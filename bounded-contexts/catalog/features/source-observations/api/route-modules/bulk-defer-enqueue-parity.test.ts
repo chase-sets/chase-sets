@@ -11,7 +11,7 @@ import { buildApp, context, manageActor, viewOnlyActor } from "./route-test-harn
 type Request = Parameters<SourceObservationRouteServices["enqueueBulkReviewJob"]>[0];
 type Parent = Parameters<SourceObservationBulkReviewJobRuntimeDeps["bulkReviewJobStore"]["enqueue"]>[0];
 type Units = Parameters<SourceObservationBulkReviewJobRuntimeDeps["bulkReviewWorkUnitStore"]["enqueue"]>[0];
-type Step = "lookup" | "binding" | "parent" | "units";
+type Step = "lookup" | "parent" | "units";
 const now = "2026-05-28T00:00:00.000Z";
 const binary = process.env.CATALOG_OBSERVATION_DEFERRAL_PARITY_BINARY;
 const path = "/source-observations/bulk-defer/jobs";
@@ -28,7 +28,6 @@ function fixture(matched: readonly string[] = [], failAt?: Step, actor = manageA
   }
   const runtime = createSourceObservationBulkReviewJobRuntime({
     deps: {
-      providerSendRuntime: {},
       db: {
         query: async (sql: string, args: readonly unknown[]) => {
           if (sql.startsWith("SELECT observation_id FROM catalog_source_observations ")) {
@@ -37,13 +36,6 @@ function fixture(matched: readonly string[] = [], failAt?: Step, actor = manageA
             call("lookup", null);
             return { rows: matched.map((observation_id) => ({ observation_id })) };
           }
-          if (sql.startsWith("INSERT INTO catalog_provider_send_job_bindings ")) {
-            expect(args[0]).toMatch(/^job_/);
-            expect(args.slice(1)).toEqual([null, null, null]);
-            jobId = args[0] as string;
-            call("binding", jobId);
-            return { rows: [] };
-          }
           throw new Error("unexpected statement in deferral fixture");
         },
       },
@@ -51,6 +43,8 @@ function fixture(matched: readonly string[] = [], failAt?: Step, actor = manageA
     promotionReapply: {},
     bulkReviewJobStore: {
       enqueue: async (input: Parent) => {
+        expect(input.jobId).toMatch(/^job_/);
+        jobId = input.jobId;
         call("parent", input);
         return {
           ...input,
@@ -117,41 +111,34 @@ const cases: readonly {
       context: { tenantId: "not_the_actor" },
     },
     matched: [],
-    expected: ["binding", "parent", "units"],
+    expected: ["parent", "units"],
   },
   {
     name: "routed filter keeps the owner's row order",
     body: filter,
     matched: ["obs_z", "obs_a"],
-    expected: ["lookup", "binding", "parent", "units"],
+    expected: ["lookup", "parent", "units"],
   },
   {
     name: "routed filter with zero rows still queues",
     body: filter,
     matched: [],
-    expected: ["lookup", "binding", "parent", "units"],
+    expected: ["lookup", "parent", "units"],
   },
   { name: "lookup failure refuses before writes", body: filter, matched: [], failAt: "lookup", expected: ["lookup"] },
-  {
-    name: "binding failure leaves no parent",
-    body: filter,
-    matched: [],
-    failAt: "binding",
-    expected: ["lookup", "binding"],
-  },
   {
     name: "parent failure leaves no units",
     body: filter,
     matched: [],
     failAt: "parent",
-    expected: ["lookup", "binding", "parent"],
+    expected: ["lookup", "parent"],
   },
   {
     name: "unit failure does not issue success",
     body: filter,
     matched: ["obs_z"],
     failAt: "units",
-    expected: ["lookup", "binding", "parent", "units"],
+    expected: ["lookup", "parent", "units"],
   },
 ];
 

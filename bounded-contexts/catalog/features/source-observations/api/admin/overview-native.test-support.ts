@@ -3,7 +3,6 @@ import type { CountSpend } from "../../../scope-sync-batches/domain/count-acquis
 import { catalogProviderIntegrationProfileVersions } from "../provider-integration-profiles";
 import type { CatalogProviderProfileVersionReview } from "../providers/provider-profile-review";
 import { catalogProviderProfileEditableSectionFingerprints } from "../providers/provider-profile-section-fingerprint";
-import type { loadCatalogIntegrationControlPlaneOverview } from "../route-modules/control-plane-overview-load";
 import type {
   SourceObservationIntegrationJob,
   SourceObservationIntegrationJobOutcome,
@@ -34,7 +33,6 @@ type FixtureInput = OverviewInput & {
   generatedAt: string;
   jobSummaryTemplate: string;
   profileAuditTemplates: typeof profileAuditTemplates;
-  providerSendWindow: Parameters<typeof loadCatalogIntegrationControlPlaneOverview>[1]["providerSendWindow"];
 };
 
 function job(jobId: string, overrides: Partial<SourceObservationIntegrationJob> = {}): SourceObservationIntegrationJob {
@@ -303,7 +301,6 @@ const fixture = (patch: Partial<FixtureInput> = {}): FixtureInput => ({
   jobSummaryTemplate,
   profileAuditTemplates,
   generatedAt,
-  providerSendWindow: { state: "unavailable" },
   ...patch,
 });
 
@@ -370,7 +367,6 @@ export const overviewCases = [
           providerReadinessCases.find(({ name }) => name === "fresh at boundary")!.input,
         ).providerUsage,
       },
-      providerSendWindow: { state: "disabled" },
       countSpend: [
         debit("offset-observation", {
           kind: "sealed",
@@ -429,7 +425,7 @@ export const overviewCases = [
 ];
 
 export function incumbentOverview(input: FixtureInput) {
-  return { ...buildCatalogIntegrationControlPlaneOverview(input), providerSendWindow: input.providerSendWindow };
+  return buildCatalogIntegrationControlPlaneOverview(input);
 }
 
 export function nativeOverviewInput({ profiles, ...input }: FixtureInput) {
