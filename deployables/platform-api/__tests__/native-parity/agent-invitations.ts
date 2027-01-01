@@ -124,7 +124,7 @@ const until = ({ invitationId }: Pick<Invitation, "invitationId">, expiresAt = l
 });
 
 /** The link sent last lets its owner accept, at either host, and leads to the invitation at `site`. */
-async function letsIn(bench: Bench, name: string, of: (side: Side) => string, site = "http://api.test") {
+async function letsIn(bench: Bench, name: string, of: (side: Side) => string, site = "https://shop.example") {
   const tokens = {
     native: await sent(bench, "native", { invitationId: of("native") }),
     typescript: await sent(bench, "typescript", { invitationId: of("typescript") }),
@@ -184,11 +184,16 @@ export async function misfits(bench: Bench) {
   const ended = await waiting(bench, { then: [["cancelled", {}]] });
   for (const [name, tool, given, words] of [
     ["to nowhere", invite, ofNobody[invite], "Account not found."],
-    ["to no account", invite, { ...good, accountId: "" }, "accountId is required."],
-    ["to what is no account", invite, { ...good, accountId: "shop" }, "Expected 'acc_' id prefix."],
+    ["to no account", invite, { ...good, accountId: "" }, "accountId must start with acc_."],
+    ["to what is no account", invite, { ...good, accountId: "shop" }, "accountId must start with acc_."],
     ["of nobody", invite, { ...good, email: " " }, "email is required."],
     ["again: of nobody", inviteAgain, ofNobody[inviteAgain], missing],
-    ["again: of nothing", inviteAgain, { ...ofNobody[inviteAgain], invitationId: "" }, "invitationId is required."],
+    [
+      "again: of nothing",
+      inviteAgain,
+      { ...ofNobody[inviteAgain], invitationId: "" },
+      "invitationId must start with ivt_.",
+    ],
     ["again: until soon", inviteAgain, until(one, "soon"), "expiresAt must be a valid timestamp."],
     ["again: until nothing", inviteAgain, until(one, " "), "expiresAt is required."],
     ["again: one that was cancelled", inviteAgain, until(ended), over],

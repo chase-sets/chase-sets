@@ -268,7 +268,7 @@ fn the_typescript_is_the_one_this_follows() {
             INVITATION_AGENTS,
             "function assignmentAuthority(",
             "\nexport function createInvitationMcpHandlers(",
-            0xd0fa_8b5c_0a3f_4c7d,
+            0xdcf0_6476_81ac_6025,
         ),
         (
             INVITATION_AGENTS,

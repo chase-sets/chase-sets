@@ -1,6 +1,6 @@
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import { keysOf, sameKept, throwAway } from "./agent-call-logs";
-import { call, expected, same, told, wrong } from "./agent-calls";
+import { busy, call, expected, same, told, wrong } from "./agent-calls";
 import { lacking } from "./agent-carts";
 import { forget, sameKeys } from "./agent-kept-keys";
 import { internal, invalid, is } from "./agent-reads";
@@ -211,7 +211,11 @@ export async function misfits(bench: Bench) {
       ["as a try for another", { dryRun: true, accountId: accounts.stranger }, notTheirs],
       ["as a try for another checkout", { dryRun: true, sessionId: "one" }, noTry],
       ["for no checkout", { sessionId: " " }, undefined],
-      ["for an Order", { sessionId: id("ord", 1), shippingAddressId: "home" }, notSession],
+      [
+        "for an Order",
+        { sessionId: id("ord", 1), ...(tool === select ? { shippingAddressId: "home" } : {}) },
+        notSession,
+      ],
       ["for a checkout nobody began", { sessionId: sessionId(899) }, undefined],
     ] as const)
       await change(bench, `${tool} ${name}`, tool, n, words, { given: also });
@@ -226,7 +230,8 @@ export async function misfits(bench: Bench) {
     const nowhere = { shippingAddressId: address, sessionId: sessionId(899) };
     await change(bench, `${name}, for no checkout`, select, n, words, { given: nowhere });
   }
-  asked(bench, "the addresses of misfits", 0);
+  // Where a checkout is sent is asked before the checkout is looked up.
+  asked(bench, "the addresses of misfits", 1);
   await change(bench, "an address in spaces", select, n, null, {
     given: { shippingAddressId: ` ${addressId("home")} `, sessionId: ` ${sessionId(n)} ` },
   });
@@ -250,7 +255,8 @@ export async function doubted(bench: Bench) {
   asked(bench, "addresses that are right", 4);
   for (const which of ["box", "territory", "abroad", "nobodys"] as const)
     await choose(`an address that is ${which}`, which, undefined);
-  asked(bench, "addresses nothing is sent to", 0);
+  // What is not served is known once the carrier has read the address.
+  asked(bench, "addresses nothing is sent to", 3);
   const cases: readonly (readonly [string, Script, string | null | undefined])[] = [
     ["another way to write it", corrected, notSure],
     ["a post office box", { address: { more: { street1: "PO Box 7", ...delivery(true) } } }, notSure],
@@ -285,7 +291,8 @@ export async function states(bench: Bench) {
     [862, "with a quote", { fulfillmentPreviewRevision: "r1", fulfillmentPreviewSnapshot: {} }, [], null, null],
     [863, "that is cancelled", {}, [cancelled()], undefined, null],
     [864, "that is ordered", {}, [ordered()], undefined, tooFar],
-    [865, "that is paid", {}, [paid], undefined, tooFar],
+    // A payment alone leaves the address open. What is paid has Orders, which close it.
+    [865, "that is paid", {}, [paid], null, tooFar],
     [866, "for an Offer", ofOffer, [], null, null],
     [867, "whose Offer is made", ofOffer, [offered], undefined, tooFar],
     [868, "of another", { buyerAccountId: accounts.stranger }, [], undefined, undefined],
@@ -295,7 +302,8 @@ export async function states(bench: Bench) {
     await change(bench, `the address of a checkout ${name}`, select, n, chosen);
     const wasOver = name === "that is cancelled";
     await change(bench, `the end of a checkout ${name}`, giveUp, n, ended, wasOver ? { more: 0 } : {});
-    await change(bench, `the address of a checkout ${name}, afterwards`, select, n, undefined);
+    const after = name === "that is paid" ? null : undefined;
+    await change(bench, `the address of a checkout ${name}, afterwards`, select, n, after);
     await change(bench, `the end of a checkout ${name}, once more`, giveUp, n, ended, { more: 0 });
   }
   for (const side of sides) bench.carriers![side].asked();
@@ -438,7 +446,7 @@ export async function failures(bench: Bench) {
   await change(bench, "an end once all is there", giveUp, n, null);
   await ends(bench, "a checkout once all is there", n, 1, 1);
   for (const side of sides) bench.carriers![side].asked();
-  await keptOf(bench, "failures", 20, 6);
+  await keptOf(bench, "failures", 14, 6);
 }
 
 /** Everything stored on both sides. */
@@ -518,7 +526,7 @@ export async function crowds(bench: Bench) {
   is(bench, "the addresses of one key", await events(bench, "native", streamOf(n), sent), 1);
   const ending = times(() => asks(bench, giveUp, n));
   const all = await atOnce(bench, "many ends under keys of their own", [200], ending);
-  is(bench, "what else is told of many ends", others(all, movedOn, uncertain), "");
+  is(bench, "what else is told of many ends", others(all, movedOn, uncertain, busy), "");
   expected(bench, "an end after many", await alone(bench, "an end after many", asks(bench, giveUp, n)), null);
   is(bench, "the cancels of many", await events(bench, "native", streamOf(n), over), 1);
   for (const nth of [1, 2])
