@@ -313,7 +313,9 @@ Every route inventory entry keeps its exact durable wait or carries an owner-app
 | `identity.account-security-user-fresh-read` | identity | important | exact wait | push-accelerated |
 | `identity.account-team-invitation-fresh-read` | identity | important | exact wait | push-accelerated |
 | `identity.account-team-membership-fresh-read` | identity | important | exact wait | push-accelerated |
+| `identity.agreement-review-after-decision` | identity | important | exact wait | push-accelerated |
 | `identity.consent-withdrawal-fresh-read` | identity | important | exact wait | push-accelerated |
+| `identity.terms-status-after-decision` | identity | critical | exact wait | push-accelerated |
 | `identity.admin-account-detail-fresh-read` | identity | important | exact wait | push-accelerated |
 | `identity.admin-api-key-create-detail-fresh-read` | identity | critical | exact wait | push-accelerated |
 | `identity.admin-api-key-detail-fresh-read` | identity | critical | exact wait | push-accelerated |
@@ -354,7 +356,10 @@ Every route inventory entry keeps its exact durable wait or carries an owner-app
 | `payments.checkout-status-order-input-fresh-read` | payments | critical | exact wait | push-accelerated |
 | `payments.create-to-detail` | payments | critical | exact wait | push-accelerated |
 | `payments.detail-self-refresh` | payments | important | exact wait | push-accelerated |
+| `payments.payments-terms-to-funding-availability` | payments | critical | exact wait | push-accelerated |
 | `payments.terms-accept-to-wallet-status` | payments | critical | exact wait | push-accelerated |
+| `payments.terms-to-checkout-preview` | payments | critical | exact wait | push-accelerated |
+| `payments.terms-to-checkout-recovery` | payments | critical | exact wait | push-accelerated |
 | `platform-operations.platform-feedback-detail-fresh-read` | platform-operations | important | exact wait | push-accelerated |
 | `platform-operations.platform-feedback-list-fresh-read` | platform-operations | important | exact wait | push-accelerated |
 | `platform-operations.reported-content-detail-fresh-read` | platform-operations | important | exact wait | push-accelerated |

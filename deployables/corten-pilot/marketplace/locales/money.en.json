@@ -308,5 +308,5 @@
   "status.amount_exceeds_available_balance": "Enter no more than your available balance.",
   "status.support_hold_active": "Some of this money is on hold until a support request is resolved.",
   "status.payout_release_hold_active": "Money from recent sales is on hold until delivery and our checks are done.",
-  "status.wallet_terms_not_accepted": "Accept the current Terms of Service to use wallet balance as payment."
+  "status.wallet_terms_not_accepted": "A person must agree to the Terms of Service on Your agreements to pay with this balance."
 }

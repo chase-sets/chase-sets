@@ -198,7 +198,7 @@ describe("durable card decline velocity (real Postgres)", () => {
       paymentMethodCategory: "card",
       savedCheckoutInstrumentId: "sci_decline",
     };
-    const status = await replica.payments.getCheckoutStatus(params);
+    const status = await replica.payments.getCheckoutStatus({ ...params, buyerUserId: "usr_1" });
     return replica.payments[recover ? "recoverCheckoutPayment" : "createAccountPayment"](
       { ...params, marketplaceCheckoutFeeQuoteFingerprint: status.marketplace_checkout_fee.quote_fingerprint },
       context,

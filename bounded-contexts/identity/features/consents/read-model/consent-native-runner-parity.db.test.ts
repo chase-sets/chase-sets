@@ -429,8 +429,8 @@ it.skipIf(!config)(
         // a user id, a blank policy key and a numeric version; a padded consent
         // id, a numeric user id and a blank time; a newer consent for the first
         // subject and policy; the older consent's withdrawal, which the
-        // current state no longer holds; a withdrawal and re-recording; an
-        // unknown consent's withdrawal; a fact outside the prefix and another type.
+        // current state no longer holds; a withdrawal that a
+        // repeated recording keeps; an unknown consent's withdrawal; a fact outside the prefix and another type.
         await recorded("con_1", {
           subjectType: "user",
           userId: "usr_1",
@@ -485,7 +485,7 @@ it.skipIf(!config)(
         ).toEqual([
           [" con_4 ", "account", null, "acc_4", "marketing", "legacy", "recorded", null],
           ["con_1", "user", "usr_1", null, "terms", "2026-01", "withdrawn", "2026-12-06 00:00:00+00"],
-          ["con_2", "account", null, "acc_2", "legacy-consent", "legacy", "recorded", null],
+          ["con_2", "account", null, "acc_2", "legacy-consent", "legacy", "withdrawn", "2026-12-07 00:00:00+00"],
           ["con_3", "account", "usr_3", "acc_3", "legacy-consent", "legacy", "recorded", null],
           ["con_5", "user", "usr_1", null, "terms", "2026-06", "recorded", null],
         ]);

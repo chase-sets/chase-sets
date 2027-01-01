@@ -157,9 +157,7 @@ function catalogSyncScope(
   return {
     scopeVersion: "catalog-sync-scope-v2",
     productDomain: firstUnit?.productDomain ?? null,
-    // A set reference unit describes the set and imports no cards. Naming its
-    // form would hide the card units of the same set, so the page names none.
-    productForm: firstUnit && firstUnit.productForm !== "set" ? firstUnit.productForm : null,
+    productForm: catalogSyncProductForm(sourceScopeWorkset.units, firstUnit),
     languageCode: routeScope.languageCode,
     reference,
     label: sourceScopeWorkset.selectedScope.hasConcreteScope
@@ -167,6 +165,30 @@ function catalogSyncScope(
       : sourceScopeWorkset.selectedScope.label,
     hasConcreteScope: sourceScopeWorkset.selectedScope.hasConcreteScope,
   };
+}
+
+// The planner refuses every unit of another form than the scope names. A set
+// reference unit describes the set and imports no cards, so its form would hide
+// the card units. Where a set's import units have several forms, naming one
+// would refuse the others, so the page names none and each keeps its own.
+function catalogSyncProductForm(
+  units: CatalogPrimaryWorkbenchReadModel["sourceScopeWorkset"]["units"],
+  firstUnit: CatalogPrimaryWorkbenchReadModel["sourceScopeWorkset"]["units"][number] | undefined,
+): string | null {
+  if (!firstUnit || firstUnit.productForm === "set") {
+    return null;
+  }
+  const importForms = new Set(
+    units
+      .filter(
+        (unit) =>
+          unit.productDomain === firstUnit.productDomain &&
+          unit.unitKey &&
+          unitKeySegment(unit.unitKey, 3) === "source-observation-import",
+      )
+      .map((unit) => unit.productForm),
+  );
+  return importForms.size > 1 ? null : firstUnit.productForm;
 }
 
 function catalogSyncUnit(

@@ -1768,7 +1768,7 @@ fn the_typescript_is_the_one_this_follows() {
             LISTED_SLABS,
             "export function createListedSlabServices(",
             "",
-            0xfc13_f9e4_4923_86a8,
+            0xdab7_3e25_1681_01fd,
         ),
         (
             DRAFT_DELIVERY,

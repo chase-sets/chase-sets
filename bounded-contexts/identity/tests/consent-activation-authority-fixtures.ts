@@ -21,12 +21,19 @@ import {
 } from "../features/consents/domain/terms-of-service-policy";
 import { createIdentityBootstrapContext } from "../support/runtime-support/bootstrap-context";
 
+export function inactiveAuthorityReader(): RecordingAuthorityReader {
+  return recordingAuthorityReader(
+    Object.fromEntries(
+      Object.values(identityConsentActiveVersionPolicies).map(({ policyKey }) => [
+        policyKey,
+        () => neverActivatedUnregisteredSnapshot(policyKey),
+      ]),
+    ),
+  );
+}
+
 export function registrationConsentBundlesFixture(
-  authority: ConsentActivationAuthorityReader = {
-    read: async () => {
-      throw new Error("Dormant publications must not read authority.");
-    },
-  },
+  authority: ConsentActivationAuthorityReader = inactiveAuthorityReader(),
   publications: ConsentPolicyPublicationCorpus = identityConsentPolicyPublications,
 ): RegistrationConsentBundles {
   const bundles: RegistrationConsentBundles = {

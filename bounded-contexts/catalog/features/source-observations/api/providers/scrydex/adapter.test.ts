@@ -366,6 +366,31 @@ describe("Scrydex usage snapshot boundary", () => {
     await first.adapter.planImport(scope);
     expect(first.fetch).toHaveBeenCalledTimes(3);
   });
+
+  it("reads usage once for the units of one plan, and again for the next plan", async () => {
+    const { adapter, fetch } = usageAdapter({});
+    const units = [
+      SCRYDEX_ONE_PIECE_SET_REFERENCE_DATA_UNIT_KEY,
+      SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+      SCRYDEX_ONE_PIECE_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+    ];
+    const plan = async (round: object) =>
+      Promise.all(
+        units.map((unitKey) =>
+          adapter.planImport(
+            { unitKey, scopeKey: "synthetic", values: { expansionId: "synthetic-op-01", setId: "synthetic-op-01" } },
+            round,
+          ),
+        ),
+      );
+
+    const plans = await plan({});
+    expect(plans.map(({ usageEstimate }) => usageEstimate?.usageCheckState)).toEqual(["checked", "checked", "checked"]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    await plan({});
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
 });
 
 it("maps the documented Scrydex Lorcana card facts in the offline adapter proof", async () => {
@@ -525,7 +550,8 @@ describe("accepted set-name coordinates", () => {
     );
     expect(plans.map((plan) => plan.planKey)).toEqual(scenario.planKeys);
     expect(calls.slice(planningStart).every((url) => new URL(url).pathname === "/account/v1/usage")).toBe(true);
-    expect(calls.slice(planningStart)).toHaveLength(scenario.unitKeys.length * 2);
+    // One read for the whole plan above, and one for each unit planned on its own.
+    expect(calls.slice(planningStart)).toHaveLength(1 + scenario.unitKeys.length);
   });
 
   it.each(["one-piece", "lorcana"] as const)(

@@ -316,6 +316,15 @@ export const contextManifest = {
           ],
         },
         {
+          routePath: "/account/wallet-fundings/availability",
+          methods: ["GET", "HEAD"],
+          dependencies: [
+            { readModelTable: "payments_wallet_funding_pages" },
+            { targetContextName: "identity", readModelTable: "identity_accounts" },
+            { targetContextName: "identity", readModelTable: "identity_consent_current_states" },
+          ],
+        },
+        {
           routePath: "/account/checkout/status",
           methods: ["GET", "HEAD"],
           dependencies: [
@@ -324,8 +333,22 @@ export const contextManifest = {
             },
             {
               targetContextName: "identity",
-              readModelTable: "identity_consent_current_states",
+              readModelTable: "identity_consents",
             },
+          ],
+        },
+        {
+          routePath: "/account/checkout/preview-status",
+          methods: ["GET", "HEAD"],
+          dependencies: [{ targetContextName: "identity", readModelTable: "identity_consents" }],
+        },
+        {
+          routePath: "/account/checkout/recovery",
+          methods: ["GET", "HEAD"],
+          dependencies: [
+            { readModelTable: "payments_order_inputs" },
+            { readModelTable: "payments_payment_pages" },
+            { targetContextName: "identity", readModelTable: "identity_consents" },
           ],
         },
       ],
@@ -368,7 +391,93 @@ export const contextManifest = {
       },
     ],
   },
-  readAfterWriteRouteInventory: payments.readAfterWriteRouteInventory,
+  readAfterWriteRouteInventory: [
+    ...payments.readAfterWriteRouteInventory,
+    {
+      id: "payments.terms-to-checkout-preview",
+      owner: "payments",
+      risk: "critical",
+      freshnessSlo: { flowClass: "critical-customer-handoff", p95Ms: 1000, p99Ms: 2250 },
+      source: {
+        routeId: "account-consents",
+        actions: ["Accept the Terms of Service and return to checkout"],
+        command: "Identity RecordConsent",
+      },
+      destination: {
+        routeId: "buy-checkout-session",
+        apiContextName: "payments",
+        apiRoutePath: "/account/checkout/preview-status",
+        readModelTables: ["identity_consents"],
+        transientRecovery: {
+          kinds: "refreshable-catching-up",
+          behavior:
+            "Checkout forwards the acceptance receipt to the preview. Wait for the payer's Terms before offering balance credit and retry the read if it is behind.",
+        },
+      },
+      proof: {
+        tests: [
+          "deployables/platform-api/__tests__/read-after-write-live-waits.test.ts",
+          "deployables/corten-pilot/marketplace/src/tests.rs: agreement_review_posts_only_the_document_shown_and_returns_to_a_known_page",
+        ],
+      },
+    },
+    {
+      id: "payments.terms-to-checkout-recovery",
+      owner: "payments",
+      risk: "critical",
+      freshnessSlo: { flowClass: "critical-customer-handoff", p95Ms: 1000, p99Ms: 2250 },
+      source: {
+        routeId: "account-consents",
+        actions: ["Accept or withdraw the Terms of Service"],
+        command: "Identity RecordConsent or WithdrawConsent",
+      },
+      destination: {
+        routeId: "account-payment-new",
+        apiContextName: "payments",
+        apiRoutePath: "/account/checkout/recovery",
+        readModelTables: ["payments_order_inputs", "payments_payment_pages", "identity_consents"],
+        transientRecovery: {
+          kinds: "refreshable-catching-up",
+          behavior:
+            "A recovery request carrying the receipt waits for the payer's Terms before returning payment options. Retry the read if it times out, not the payment.",
+        },
+      },
+      proof: {
+        tests: [
+          "bounded-contexts/payments/features/payments/api/route.test.ts",
+          "deployables/platform-api/__tests__/read-after-write-live-waits.test.ts",
+        ],
+      },
+    },
+    {
+      id: "payments.payments-terms-to-funding-availability",
+      owner: "payments",
+      risk: "critical",
+      freshnessSlo: { flowClass: "critical-customer-handoff", p95Ms: 1000, p99Ms: 2250 },
+      source: {
+        routeId: "account-consents",
+        actions: ["Accept the Payments Terms and return to Add funds"],
+        command: "Identity RecordConsent",
+      },
+      destination: {
+        routeId: "account-desk-money",
+        apiContextName: "payments",
+        apiRoutePath: "/account/wallet-fundings/availability",
+        readModelTables: ["payments_wallet_funding_pages", "identity_accounts", "identity_consent_current_states"],
+        transientRecovery: {
+          kinds: "refreshable-catching-up",
+          behavior:
+            "Add funds under Money checks availability with the receipt for the account's Payments Terms. On timeout it offers a fresh read without starting a funding.",
+        },
+      },
+      proof: {
+        tests: [
+          "deployables/platform-api/__tests__/read-after-write-live-waits.test.ts",
+          "deployables/corten-pilot/marketplace/src/tests.rs: agreement_review_keeps_the_checked_shortfall_and_way_back_from_add_funds and agreement_review_posts_only_the_document_shown_and_returns_to_a_known_page",
+        ],
+      },
+    },
+  ],
   mutationConsistencyInventory: [
     {
       id: "payments.wallet-funding-command-snapshots",
