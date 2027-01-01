@@ -165,16 +165,19 @@ pub async fn history(
     session: &mut Session,
     stream: &str,
 ) -> Result<Vec<recovery::Stored>, StoreError> {
-    let read = read_to_head(session, stream, MOST).await?.into_iter();
-    let stored = read.map(|of| recovery::Stored {
+    let read = read_to_head(session, stream, MOST).await?;
+    Ok(read.into_iter().map(stored).collect())
+}
+
+pub fn stored(of: Recorded) -> recovery::Stored {
+    recovery::Stored {
         version: of.event.version,
         kind: of.event.kind,
         payload: of.event.payload,
         tenant: of.tenant_id,
         user: of.event.performed_by_user_id,
         account: of.event.for_account_id,
-    });
-    Ok(stored.collect())
+    }
 }
 
 fn invalid(_: Refused) -> Failed {

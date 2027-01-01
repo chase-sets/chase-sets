@@ -239,7 +239,7 @@ fn the_typescript_is_the_one_this_follows() {
             SCRYDEX,
             "async function fetchScrydexJson(",
             "\n}\n",
-            0x7c20_44f0_1ec1_0021,
+            0x2824_b9f4_b149_a7da,
         ),
         (
             SCRYDEX,
@@ -519,13 +519,13 @@ fn the_typescript_is_the_one_this_follows() {
             BATCH_RUNTIME,
             "  async function resolveConfirmation(",
             "  async function cancel(input: {",
-            0xcb97_360e_efde_2c60,
+            0x7825_2bd5_9190_97f4,
         ),
         (
             BATCH_COUNTS,
             "    reserveBatch: (",
             "",
-            0x972e_e976_62b0_532c,
+            0xd99d_e4a2_a2cc_1f52,
         ),
         (
             BATCH_PLANNER,
@@ -543,7 +543,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCH,
             "export function normalizeScopeSyncBatchSelection(",
             "export function scopeSyncBatchStatusFromUnits(",
-            0xb523_dbf8_7580_4a96,
+            0x940b_3559_b980_a9be,
         ),
         (
             BATCH,

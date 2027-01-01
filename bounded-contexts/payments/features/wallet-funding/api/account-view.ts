@@ -1,4 +1,4 @@
-import type { WalletFundingState } from "../domain/domain";
+import { fundingRefundBefore, type WalletFundingState } from "../domain/domain";
 import {
   refundAttentionRefundId,
   type WalletFundingRefundAttention,
@@ -41,6 +41,7 @@ export function accountRefundAttentionView(attention: WalletFundingRefundAttenti
 }
 
 function accountQuoteView(quote: NonNullable<WalletFundingState["quote"]>) {
+  const before = fundingRefundBefore(quote);
   return {
     fundingId: quote.fundingId,
     accountId: quote.accountId,
@@ -51,6 +52,8 @@ function accountQuoteView(quote: NonNullable<WalletFundingState["quote"]>) {
     quoteFingerprint: quote.quoteFingerprint,
     quotedAt: quote.quotedAt,
     savedInstrumentId: quote.savedInstrumentId,
+    ...(quote.paymentMethodCategory ? { paymentMethodCategory: quote.paymentMethodCategory } : {}),
+    ...(before !== null ? { refundBefore: new Date(before).toISOString() } : {}),
   };
 }
 
@@ -64,6 +67,9 @@ export function accountFundingListView(fundingId: string, state: WalletFundingSt
     fundingId,
     status: state.status,
     paymentStarted: walletFundingPaymentStarted(state),
+    ...(state.bankFailure && !state.capturedAt
+      ? { bankFailure: state.bankFailure, bankFailedAt: state.bankFailedAt }
+      : {}),
     refundedAmount: state.refundedAmount,
     capturedAt: state.capturedAt,
     refundAttention: (state.refundAttention ?? []).map(accountRefundAttentionView),

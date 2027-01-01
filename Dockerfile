@@ -86,13 +86,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     grep -aq "$build" /out/discovery-projections; \
     rm -rf target
 
-# Without its configuration the host exits 1 silently and binds nothing.
+# Without its configuration the host binds nothing, exits 1 and says only that.
 RUN --network=none set -eu; \
     status=0; \
     env -i /out/discovery-projections > /tmp/category-out 2> /tmp/category-err || status="$?"; \
     test "$status" -eq 1; \
     test ! -s /tmp/category-out; \
-    test ! -s /tmp/category-err
+    test "$(cat /tmp/category-err)" = '{"level":"error","type":"native-host.failed","text":"configuration","missed":0}'
 
 FROM rust-toolchain AS picture-maker
 

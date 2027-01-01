@@ -86,7 +86,23 @@ const confirms = (bench: Bench, scrydex: Scrydex) => {
     return { ...body, planFingerprint: own?.planFingerprint };
   };
   const gone = () => it.both(`TRUNCATE ${units}, ${batches}`);
-  return { ...it, askingTo: asking, toldOf: told, confirm, looked, gone };
+  /** Without the batches that came after the first. */
+  const only = async () => {
+    for (const table of [units, batches])
+      await it.both(`DELETE FROM ${table} WHERE batch_id <> (SELECT min(batch_id) FROM ${batches})`);
+  };
+  /** The same confirmation by many at once, which starts one batch. */
+  const byMany = async (name: string, body: unknown) => {
+    const answers = await atOnce(
+      bench,
+      name,
+      [202],
+      Array.from({ length: 6 }, () => asking(body)),
+    );
+    const started = new Set(answers.map((answer) => (answer.status === 202 ? answer.json<Batch>().batchId : "")));
+    compare.note(name, started.size === 1 ? null : `started ${started.size} batches`);
+  };
+  return { ...it, askingTo: asking, toldOf: told, confirm, looked, gone, only, byMany };
 };
 
 /** The imports of a sync, one for each of its two units. */
@@ -118,7 +134,7 @@ async function prepare({ start, add, both, units: every }: ReturnType<typeof con
 
 export const batchConfirms = withScrydex(async (bench, scrydex) => {
   const it = confirms(bench, scrydex);
-  const { add, both, confirm, looked, gone, askingTo, toldOf } = it;
+  const { add, both, confirm, looked, gone, only, byMany, askingTo, toldOf } = it;
   const { compare } = bench;
   scrydex.answer(well);
   await prepare(it);
@@ -129,7 +145,24 @@ export const batchConfirms = withScrydex(async (bench, scrydex) => {
   const both_ = chosen("magic_set", "Upper");
   const magic = await looked("two sets", both_, ready);
   await confirm("two sets", magic);
-  await confirm("two sets, once more", { ...magic, planFingerprint: ` ${magic.planFingerprint} ` });
+  // The same again is told the batch that is under way, also where it would come to something else by now.
+  const repeated = { ...magic, planFingerprint: ` ${magic.planFingerprint} ` };
+  await confirm("two sets, once more", repeated, { stores: false });
+  await both(`UPDATE ${batches} SET status = 'running'`);
+  await confirm("two sets, while they are imported", { ...repeated, ...chosen() }, { stores: false });
+  for (const [member, whose] of [
+    ["forAccountId", "acc_else"],
+    ["performedByUserId", "usr_else"],
+  ]) {
+    await both(`UPDATE ${batches} SET event_context = jsonb_set(event_context, '{audit,${member}}', '"${whose}"')`);
+    await confirm(`two sets that another ${member} has under way`, magic);
+  }
+  await both(`UPDATE ${batches} SET status = 'cancelled'`);
+  await confirm("two sets whose batch was cancelled", magic);
+  await gone();
+  // Only the native host is asked by many, so its batch goes before both are asked again.
+  await byMany("two sets, by many at once", magic);
+  await gone();
   await confirm("another plan", { ...magic, planFingerprint: "0".repeat(64) }, { status: 409 });
   await confirm("other limits than were looked at", { ...magic, budget: { maxScopesPerTurn: 3 } }, { status: 409 });
   await confirm("nothing", { ...(await looked("nothing", chosen())) }, { status: 409 });
@@ -166,10 +199,13 @@ export const batchConfirms = withScrydex(async (bench, scrydex) => {
   ]);
   await confirm("one of whose sets has conflicts", free);
   await both("DELETE FROM catalog_merge_candidates WHERE scope_record_id LIKE 'csr\\_batch\\_%'");
+  await only();
   await ended("k_sync_open");
   await confirm("one whose import goes on", free);
+  await only();
   await ended(null);
   await confirm("one whose sync is gone", free);
+  await only();
   await ended("k_sync");
   await both(
     `UPDATE ${batches} SET event_context = jsonb_set(event_context, '{audit,performedByUserId}', '"usr_else"')`,
@@ -207,14 +243,7 @@ export const batchConfirms = withScrydex(async (bench, scrydex) => {
   );
   await gone();
   const now = { ...(await looked("again, as it is now", { ...both_, importAgain: true }, ready)), previewedAt: later };
-  const answers = await atOnce(
-    bench,
-    "again, by many at once",
-    [202],
-    Array.from({ length: 6 }, () => askingTo(now)),
-  );
-  const started = new Set(answers.map((answer) => (answer.status === 202 ? answer.json<Batch>().batchId : "")));
-  compare.note("again, by many at once", started.size === 1 ? null : `started ${started.size} batches`);
+  await byMany("again, by many at once", now);
   await gone();
 
   // What a request may not be. The TypeScript fails, and this says why.
@@ -304,9 +333,17 @@ export const paidConfirms = withScrydex(async (bench, scrydex) => {
   const counted = await looked("a set that was counted", limited, ready);
   await confirm("a set that was counted", counted);
   await count(700);
-  await confirm("a set that was counted again since", counted, { status: 409 });
+  await confirm("a set that was counted again since, while it is imported", counted, { stores: false });
   const anew = await looked("it, as it is counted now", limited, ready);
-  await confirm("it, as it is counted now", anew);
+  // The set is another batch's until that has ended, and the import that it started too.
+  const ends = (status: string) => both(`UPDATE ${batches} SET status = '${status}', completed_at = now()`);
+  await confirm("it, as it is counted now", anew, { status: 409 });
+  await both(`UPDATE ${batches} SET event_context = jsonb_set(event_context, '{audit,forAccountId}', '"acc_else"')`);
+  await confirm("it, while another operator's batch has it", anew, { status: 409 });
+  await ends("completed");
+  await confirm("a set that was counted again since", counted, { status: 409 });
+  await confirm("it, as it is counted now, once that has ended", anew);
+  await confirm("it, once more", anew, { stores: false });
 
   // A quote that was admitted whole holds its credits until it has used them, has ended or is over.
   const quote = randomUUID();
@@ -321,7 +358,11 @@ export const paidConfirms = withScrydex(async (bench, scrydex) => {
     },
   });
   const [magic, mostly] = [await looked("a set of another provider", chosen("Upper"), ready), "while a quote"];
-  const free = () => both(`DELETE FROM ${history} WHERE quote_id = '${quote}'`);
+  const free = async () => {
+    await both(`DELETE FROM ${history} WHERE quote_id = '${quote}'`);
+    await gone();
+  };
+  await gone();
   await add(history, [allocation(when(-600_000))]);
   await confirm(`${mostly} holds a credit`, anew, { status: 409 });
   await confirm(`${mostly} holds a credit, of another provider`, magic, { status: 409 });

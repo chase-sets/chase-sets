@@ -6,10 +6,25 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
+use chase_sets_policy_documents::{
+    SOURCE, Stop, body::NO_TEXT, governed::Governed, instant::instant,
+};
 use chase_sets_projection_runner::time::{self, Parsed};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub const POLICY: &str = "public-presence.beta-waves";
+
+/// The waves as an operator sets them at the policy console.
+pub static GOVERNED: &[Governed] = &[Governed {
+    key: POLICY,
+    source: SOURCE,
+    decode: |value| {
+        written(value).map_err(|refusal| match refusal {
+            Refusal::Told(words) => Stop::Refused(words),
+            Refusal::Thrown => Stop::refused(NO_TEXT),
+        })
+    },
+}];
 
 const IN_FORCE: &str = "\
 SELECT document_id, value FROM platform_policy_documents \
@@ -41,6 +56,8 @@ pub struct Policy {
     /// The document that says so, if one is in force.
     pub document: Option<String>,
     pub waves: Vec<Wave>,
+    /// `publicLaunchAt`, as `opens` of a wave.
+    launch: Option<i64>,
     pub gates: Gates,
 }
 
@@ -59,6 +76,7 @@ fn at_launch() -> Policy {
             wave(2, 1_786_060_800_000, 250, 25),
             wave(3, 1_786_665_600_000, 500, 50),
         ],
+        launch: Some(1_788_220_800_000),
         gates: Gates {
             failures: 2.0,
             needs_near_real_time: true,
@@ -94,15 +112,23 @@ fn integer(value: Option<&Value>, name: &str, least: i64, most: i64) -> Result<i
     Err(told(refused))
 }
 
-/// When something happens, in milliseconds. None is a time that only V8 can read, which the
-/// TypeScript stores nowhere: it writes every time of a wave as `toISOString` does.
-fn at(value: Option<&Value>, name: &str) -> Result<Option<i64>, Refusal> {
+/// When something happens, in milliseconds. None is a time that only V8 can read, which may be stored and is not
+/// set here.
+fn at(value: Option<&Value>, name: &str, is_set: bool) -> Result<Option<i64>, Refusal> {
     let text = value.and_then(Value::as_str).unwrap_or_default();
     match time::parse(text) {
-        Parsed::Ms(ms) => Ok(Some(ms)),
-        Parsed::Unknown if text.bytes().any(|byte| byte.is_ascii_digit()) => Ok(None),
-        _ => Err(told(format!("{name} must be an ISO timestamp."))),
+        Parsed::Ms(ms) => return Ok(Some(ms)),
+        Parsed::Unknown => (),
+        Parsed::NaN => return Err(no_time(name)),
     }
+    match instant(text) {
+        None if is_set || !text.bytes().any(|byte| byte.is_ascii_digit()) => Err(no_time(name)),
+        known => Ok(known),
+    }
+}
+
+fn no_time(name: &str) -> Refusal {
+    told(format!("{name} must be an ISO timestamp."))
 }
 
 fn is_after(later: Option<i64>, earlier: Option<i64>) -> bool {
@@ -111,8 +137,36 @@ fn is_after(later: Option<i64>, earlier: Option<i64>) -> bool {
         .is_none_or(|(later, earlier)| later > earlier)
 }
 
-/// `decodeBetaWavePolicyValue`, in its order, because the first thing that is wrong is what is told.
+/// A value as the TypeScript decodes it. Its times have to be ones this host can read.
+fn written(value: &Value) -> Result<Value, Refusal> {
+    let policy = read(value, true)?;
+    let time = |at: Option<i64>, name: &str| at.and_then(time::iso).ok_or_else(|| no_time(name));
+    let mut waves = Vec::new();
+    for wave in &policy.waves {
+        waves.push(json!({
+            "waveNumber": wave.number,
+            "opensAt": time(wave.opens, &format!("Wave {} opensAt", wave.number))?,
+            "inviteCount": wave.invites,
+            "rolloutExposurePercent": wave.exposure,
+        }));
+    }
+    Ok(json!({
+        "waves": waves,
+        "publicLaunchAt": time(policy.launch, "Public launch")?,
+        "operationsGates": {
+            "maxCheckoutFailureRatePercent": policy.gates.failures,
+            "requireNearRealTimeProjections": policy.gates.needs_near_real_time,
+            "requireSupportWithinSoloOperatorCapacity": policy.gates.needs_support,
+        },
+    }))
+}
+
 fn decode(value: &Value) -> Result<Policy, Refusal> {
+    read(value, false)
+}
+
+/// `decodeBetaWavePolicyValue`, in its order, because the first thing that is wrong is what is told.
+fn read(value: &Value, is_set: bool) -> Result<Policy, Refusal> {
     let value = value
         .as_object()
         .ok_or_else(|| told("Beta wave policy must be an object."))?;
@@ -136,7 +190,8 @@ fn decode(value: &Value) -> Result<Policy, Refusal> {
                 "Wave rollout exposure must use an analyzed Argo weight (10, 25, or 50).",
             ));
         }
-        let opens = at(wave.get("opensAt"), &format!("Wave {number} opensAt"))?;
+        let name = format!("Wave {number} opensAt");
+        let opens = at(wave.get("opensAt"), &name, is_set)?;
         let name = format!("Wave {number} inviteCount");
         let invites = integer(wave.get("inviteCount"), &name, 1, 100_000)?;
         waves.push(Wave {
@@ -152,7 +207,7 @@ fn decode(value: &Value) -> Result<Policy, Refusal> {
     }
     let gates = value.get("operationsGates").and_then(Value::as_object);
     let gates = gates.ok_or_else(|| told("Beta wave policy operationsGates must be an object."))?;
-    let launch = at(value.get("publicLaunchAt"), "Public launch")?;
+    let launch = at(value.get("publicLaunchAt"), "Public launch", is_set)?;
     if !is_after(launch, waves[2].opens) {
         return Err(told("Public launch must be after wave 3."));
     }
@@ -180,6 +235,7 @@ fn decode(value: &Value) -> Result<Policy, Refusal> {
     Ok(Policy {
         document: None,
         waves,
+        launch,
         gates,
     })
 }
@@ -203,6 +259,7 @@ pub async fn in_force(db: &Pool, now: &str) -> Result<Result<Policy, Refusal>, F
 pub mod tests {
     use super::*;
     use crate::first_policies::launch;
+    use chase_sets_projection_runner::js;
     use serde_json::json;
 
     #[test]
@@ -226,6 +283,35 @@ pub mod tests {
         // A time in a form of its own is taken for one, and compared with nothing.
         stored["waves"][1]["opensAt"] = json!("1 May 1999");
         assert_eq!(decode(&stored).unwrap().waves[1].opens, None);
+    }
+
+    #[test]
+    fn a_policy_is_set_as_the_typescript_writes_it() {
+        assert_eq!(
+            js::stringify(&written(&launch()).unwrap()),
+            js::stringify(&launch())
+        );
+        let mut given = launch();
+        given["more"] = json!(1);
+        given["waves"][0]["waveNumber"] = json!(" 1 ");
+        given["waves"][0]["more"] = json!(1);
+        given["waves"][1]["opensAt"] = json!("2026-08-07");
+        given["waves"][2]["opensAt"] = json!("2026-08-14 02:00+02:00");
+        given["operationsGates"]["maxCheckoutFailureRatePercent"] = json!([2]);
+        assert_eq!(
+            js::stringify(&written(&given).unwrap()),
+            js::stringify(&launch())
+        );
+        // JavaScript takes this for a time. It is written as none here, and read where it is stored.
+        for (at, name) in [
+            ("/waves/2/opensAt", "Wave 3 opensAt"),
+            ("/publicLaunchAt", "Public launch"),
+        ] {
+            let mut given = launch();
+            *given.pointer_mut(at).unwrap() = json!("1 May 2027");
+            assert!(decode(&given).is_ok());
+            assert_eq!(written(&given), Err(no_time(name)));
+        }
     }
 
     #[test]

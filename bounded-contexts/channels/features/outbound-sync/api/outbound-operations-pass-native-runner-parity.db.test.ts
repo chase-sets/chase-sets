@@ -469,6 +469,18 @@ async function kept(side: Side) {
 
 type Probe = (host?: Host) => Promise<string>;
 
+const refusal = /^(\[channels\] eBay(?: refused|'s answer to) [^{]+) (\{.*\})$/u;
+/** What a runtime logged of eBay's refusals, in any order. Only the native lane says that no answer came at all. */
+const refusals = (lines: readonly string[]) =>
+  lines
+    .map((line) => {
+      const [, words, said] = refusal.exec(line) ?? [];
+      if (!words) throw new Error("logged something else");
+      return [words, JSON.parse(said!)] as [string, Record<string, unknown>];
+    })
+    .filter(([, said]) => said.refused || said.status)
+    .sort(([, a], [, b]) => String(a.operationId).localeCompare(String(b.operationId)));
+
 /** The file the managed client trusts under RUNNER_TEMP in CI mode. */
 const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
 
@@ -476,7 +488,7 @@ async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
   passwords: string[],
   ebay: Ebay,
-  work: (probe: Probe, kill: () => void) => Promise<void>,
+  work: (probe: Probe, kill: () => void, logged: () => string[]) => Promise<void>,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "channels-outbound-pass-"));
   try {
@@ -501,6 +513,7 @@ async function withProbe(
         keys: [...keyring.keys].map(([keyId, bytes]) => ({ keyId, keyBase64: bytes.toString("base64") })),
       });
       let running: ChildProcess | undefined;
+      const lines: string[] = [];
       const probe: Probe = async (host = {}) => {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
@@ -511,14 +524,15 @@ async function withProbe(
         });
         running = proc;
         let result = "";
-        let complained = false;
+        let complaints = "";
         proc.stdout.setEncoding("utf8");
         proc.stdout.on("data", (chunk: string) => {
           result += chunk;
           if (result.length > 128) proc.kill();
         });
-        proc.stderr.on("data", () => {
-          complained = true;
+        proc.stderr.setEncoding("utf8");
+        proc.stderr.on("data", (chunk: string) => {
+          complaints += chunk;
         });
         const done = new Promise<boolean>((resolve) => {
           proc.once("error", () => resolve(false));
@@ -543,7 +557,13 @@ async function withProbe(
         if (!(await done)) throw new Error("channels outbound pass runner exited without receipt");
         const receipt: unknown = JSON.parse(result);
         // Counts and fixed codes only: nothing of a seller's or a buyer's.
-        if (complained || typeof receipt !== "string" || !/^(?:[a-z ]+|ran \d+ \d+ \d+)$/u.test(receipt))
+        const said = complaints.split("\n").filter(Boolean);
+        lines.push(...said);
+        if (
+          said.some((line) => !refusal.test(line)) ||
+          typeof receipt !== "string" ||
+          !/^(?:[a-z ]+|ran \d+ \d+ \d+)$/u.test(receipt)
+        )
           throw new Error("invalid runner receipt");
         return receipt;
       };
@@ -551,7 +571,11 @@ async function withProbe(
       await copyFile(cert.caB, fixtureCaPath(dir));
       expect(await probe()).toBe("pass refused");
       await copyFile(cert.caA, fixtureCaPath(dir));
-      await work(probe, () => running?.kill("SIGKILL"));
+      await work(
+        probe,
+        () => running?.kill("SIGKILL"),
+        () => lines.splice(0),
+      );
     } finally {
       await proxy.close();
     }
@@ -961,6 +985,7 @@ it.skipIf(!config)(
           [job],
         );
       const said: string[] = [];
+      const reasons = new Set<string>();
       /** Passes that had nothing to do although the worker is told to run one. */
       const idle: string[] = [];
       const note = (tag: string, ...receipt: string[]) => {
@@ -968,7 +993,9 @@ it.skipIf(!config)(
         console.info(said.at(-1));
       };
 
-      await withProbe(config, passwords, ebay, async (probe, kill) => {
+      const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const warnings = () => warned.mock.calls.splice(0).map((words) => words.join(" "));
+      await withProbe(config, passwords, ebay, async (probe, kill, logged) => {
         // An endpoint it could not trust kept it from asking anything.
         expect(ebay.asked()).toEqual([]);
         // The order of a request's headers says nothing.
@@ -992,16 +1019,21 @@ it.skipIf(!config)(
           const mark = await position(native.channels);
           const waits = (await all(native.channels, outboundWorkWaitingSql)).length > 0;
           const found = ebay.kept();
+          logged();
           const ran = await timed(native, () => happens(native, () => probe(host)));
           // The worker leaves out a pass when nothing waits, so whatever a pass does must have been found.
           const does = !ran.startsWith("ran 0 ");
           expect(waits || !does, tag).toBe(true);
           if (waits && !does) idle.push(tag);
           const asked = ebay.asked();
+          const told = refusals(logged());
           const { offers } = ebay.kept();
           ebay.again(found);
+          warnings();
           const processed = await timed(inc, () => happens(inc, () => incumbent(inc, host)));
           const askedToo = ebay.asked();
+          expect(told, tag).toEqual(refusals(warnings().filter((line) => refusal.test(line))));
+          for (const [words] of told) reasons.add(words);
           note(
             tag,
             ran,
@@ -1131,6 +1163,7 @@ it.skipIf(!config)(
         await pass("e-refused");
         for (const name of ["e-part-later", "e-no-parts"]) ebay.refuses(change(name));
         for (const name of ["e-down", "e-system", "e-page"]) ebay.refuses(read(name));
+        ebay.refuses(change("e-page"), { gives: "<html>" });
         ebay.says({});
         await later();
         await pass("e-again");
@@ -2010,9 +2043,14 @@ it.skipIf(!config)(
         console.info("x and y: clear-ups that fail");
       });
       expect(said).toEqual(RECEIPTS);
+      expect([...reasons].sort()).toEqual([
+        "[channels] eBay refused a change to a listing",
+        "[channels] eBay's answer to a change of a listing could not be read",
+      ]);
       expect(idle).toEqual(IDLE);
     } finally {
       vi.unstubAllGlobals();
+      vi.restoreAllMocks();
       await ebay.close();
       await closeMultiContextTestPools(pools);
     }
@@ -2042,7 +2080,7 @@ const RECEIPTS: readonly string[] = [
   "c-stock-again=ran 1 1 1 | interval completed | read c-thrice, change c-thrice to 7, read c-thrice | processed 1 | c-cap succeeded after 1, c-counted succeeded after 1, c-none delist succeeded after 1, c-once succeeded after 1, c-stock succeeded after 1, c-thrice succeeded after 2, c-unknown succeeded after 1, c-unread succeeded after 1 | ebay sandbox 1 asked 8 well | 1 channel-listing.publication-recorded",
   "d-found=ran 8 8 8 | interval completed | read d-ended, read d-held, read d-other-item, read d-other-number, read d-other-site, read d-auction, read d-out-of-stock, change d-out-of-stock to 10, read d-out-of-stock, read d-missing | processed 8 | d-auction failed after 1 conflict stopped, d-ended failed after 1 not-found stopped, d-held failed after 1 conflict stopped, d-missing failed after 1 not-found stopped, d-other-item failed after 1 conflict stopped, d-other-number failed after 1 conflict stopped, d-other-site failed after 1 conflict stopped, d-out-of-stock succeeded after 1 | ebay sandbox 8 asked 1 well | 8 channel-listing.publication-recorded",
   "e-refused=ran 8 8 8 | interval completed | read e-invalid, change e-invalid at 15.00, read e-part, change e-part at 15.00, read e-part-later, change e-part-later at 15.00, read e-no-parts, change e-no-parts at 15.00, read e-down, read e-system, read e-page, read e-cut-off, change e-cut-off at 15.00 | processed 8 | e-cut-off pending after 1 provider-unavailable in 60s, e-down pending after 1 provider-unavailable in 60s, e-invalid failed after 1 validation stopped, e-no-parts pending after 1 provider-unavailable in 60s, e-page pending after 1 provider-unavailable in 60s, e-part failed after 1 validation stopped, e-part-later pending after 1 provider-unavailable in 60s, e-system pending after 1 provider-unavailable in 60s | ebay sandbox 8 asked 0 well | 2 channel-listing.publication-recorded",
-  "e-again=ran 6 6 6 | interval completed | read e-part-later, change e-part-later at 15.00, read e-no-parts, change e-no-parts at 15.00, read e-down, change e-down at 15.00, read e-system, change e-system at 15.00, read e-page, change e-page at 15.00, read e-cut-off | processed 6 | e-cut-off succeeded after 2, e-down succeeded after 2, e-invalid failed after 1 validation stopped, e-no-parts succeeded after 2, e-page succeeded after 2, e-part failed after 1 validation stopped, e-part-later succeeded after 2, e-system succeeded after 2 | ebay sandbox 6 asked 6 well | 6 channel-listing.publication-recorded",
+  "e-again=ran 6 6 6 | interval completed | read e-part-later, change e-part-later at 15.00, read e-no-parts, change e-no-parts at 15.00, read e-down, change e-down at 15.00, read e-system, change e-system at 15.00, read e-page, change e-page at 15.00, read e-cut-off | processed 6 | e-cut-off succeeded after 2, e-down succeeded after 2, e-invalid failed after 1 validation stopped, e-no-parts succeeded after 2, e-page pending after 2 provider-unavailable in 120s, e-part failed after 1 validation stopped, e-part-later succeeded after 2, e-system succeeded after 2 | ebay sandbox 6 asked 5 well | 5 channel-listing.publication-recorded",
   "f-shown=ran 8 8 8 | interval completed | read f-zero, read f-zero-already, read f-over, read f-missing, read f-ends, read f-stays, read f-gone, read f-other | processed 8 | f-ends succeeded after 1, f-gone succeeded after 1, f-missing succeeded after 1, f-other succeeded after 1, f-over succeeded after 1, f-stays succeeded after 1, f-zero succeeded after 1, f-zero-already succeeded after 1 | ebay sandbox 8 asked 8 well | 8 channel-listing.publication-recorded",
   "f-withdrawn=ran 8 8 8 | interval completed | read f-zero, change f-zero to 0, read f-zero-already, read f-over, read f-missing, read f-ends, change f-ends to 0, end f-ends, read f-stays, change f-stays to 0, end f-stays, read f-gone, change f-gone to 0, end f-gone, read f-other | processed 8 | f-ends succeeded after 1, f-ends delist succeeded after 1, f-gone succeeded after 1, f-gone delist succeeded after 1, f-missing succeeded after 1, f-missing delist succeeded after 1, f-other succeeded after 1 stopped, f-other delist failed after 1 conflict stopped, f-over succeeded after 1, f-over delist succeeded after 1, f-stays succeeded after 1, f-stays delist pending after 1 provider-unavailable in 60s, f-zero succeeded after 1, f-zero delist succeeded after 1, f-zero-already succeeded after 1, f-zero-already delist succeeded after 1 | ebay sandbox 16 asked 14 well | 7 channel-listing.publication-recorded",
   "f-back=ran 1 1 1 | interval completed | read f-zero, change f-zero to 10, read f-zero | processed 1 | f-ends succeeded after 1, f-ends delist succeeded after 1, f-gone succeeded after 1, f-gone delist succeeded after 1, f-missing succeeded after 1, f-missing delist succeeded after 1, f-other succeeded after 1 stopped, f-other delist failed after 1 conflict stopped, f-over succeeded after 1, f-over delist succeeded after 1, f-stays succeeded after 1, f-stays delist pending after 1 provider-unavailable in 60s, f-zero succeeded after 1, f-zero delist succeeded after 1, f-zero succeeded after 1, f-zero-already succeeded after 1, f-zero-already delist succeeded after 1 | ebay sandbox 17 asked 15 well | 1 channel-listing.publication-recorded",

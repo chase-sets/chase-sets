@@ -8,7 +8,7 @@ import {
 } from "../../source-observations/api/providers/scrydex/adapter";
 import { countFingerprint } from "../domain/count-acquisition";
 import { countAccountSlot } from "../read-model/count-store";
-import { BATCHES, JOBS, UNITS, type Waiting } from "./scope-sync-batch-starts-parity.test-support";
+import { BATCHES, JOBS, STATE, UNITS, type Waiting } from "./scope-sync-batch-starts-parity.test-support";
 
 export const HISTORY = "catalog_scope_sync_count_history";
 export const USAGE = "catalog_scope_sync_count_usage_authority";
@@ -35,7 +35,10 @@ const HOUR = 3_600_000;
 const environment = process.env.DEPLOYMENT_ENVIRONMENT?.trim() || process.env.NODE_ENV?.trim() || "runtime";
 const slot = countAccountSlot(environment, "runtime");
 
-/** The starts of a scope whose imports are paid for: what they are planned with, and which limit stops them. */
+/**
+ * The starts of a scope whose imports are paid for: what they are planned with, and which limit stops them. What it
+ * tells puts a batch of such a scope, which may start.
+ */
 export async function paidOf({ inc, turned, gone, placed, batch, scopeOf }: Tools) {
   const when = (ago: number) => new Date(Date.now() - ago).toISOString();
   const [profile] = (await all(
@@ -84,7 +87,7 @@ export async function paidOf({ inc, turned, gone, placed, batch, scopeOf }: Tool
       providerParticipation: { selectedUnitKeys: [PIRATES], requiredUnitKeys: [PIRATES] },
     }),
     providers: ["scrydex"],
-    confirmed: [{ unitKey: PIRATES, estimate: { estimatedRequestCount } }],
+    confirmed: [{ providerKey: "scrydex", unitKey: PIRATES, selected: true, estimate: { estimatedRequestCount } }],
   });
   const may = (scrydex: number, more: JsonObject = {}) => ({
     budget: { creditedProviderRequestLimits: { scrydex }, ...more },
@@ -160,6 +163,19 @@ export async function paidOf({ inc, turned, gone, placed, batch, scopeOf }: Tool
   await inc.query(`UPDATE ${UNITS} SET state='queued',sync_run_id=NULL,claimed_until=NULL`);
   await turned("$-tried-again");
 
+  // A run that another worker left open stands for its start: no other one is stored, and no set is asked for again.
+  await anew();
+  await used(1_000);
+  await batch("went", [scope("scope_op", 2)], may(5));
+  await turned("$-went-on");
+  await inc.query(`UPDATE ${JOBS} SET status='failed',attempt_count=1,started_at=created_at,completed_at=now(),
+      progress=progress||'{"phase":"failed"}' WHERE job_kind='import'`);
+  await inc.query(`UPDATE ${JOBS} SET result=NULL,status='queued',completed_at=NULL,updated_at=created_at,
+      progress='{"phase":"processing","completed":0,"total":1,"currentName":null,"status":null}' WHERE job_kind='catalog-sync-scope'`);
+  await inc.query(`DELETE FROM ${STATE}`);
+  await inc.query(`UPDATE ${UNITS} SET sync_run_id=NULL,claim_owner_id='dead',claimed_until=now()-interval '1 second'`);
+  await turned("$-left-open");
+
   // A provider that was not asked did not fail: the batch goes on until one does.
   await anew();
   await used(1_000);
@@ -221,4 +237,9 @@ export async function paidOf({ inc, turned, gone, placed, batch, scopeOf }: Tool
   await batch("uncounted", [scope("scope_op")], may(5));
   await turned("$-cost-unknown");
   await gone();
+  return async (id: string) => {
+    await anew();
+    await used(1_000);
+    await batch(id, [scope("scope_op", 2)], may(5));
+  };
 }

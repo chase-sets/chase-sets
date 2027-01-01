@@ -5,7 +5,7 @@ pub use chase_sets_projection_runner::postgres::{
     Recovered, Recovery, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
 };
 use chase_sets_projection_runner::{
-    Fact, Replay,
+    Fact, Replay, notes,
     postgres::{self, Handler, Projection},
     recovery::Reset,
 };
@@ -148,7 +148,7 @@ impl Projection for AuthUsers {
                             .map_err(|_| Error::State)?;
                         let signal =
                             conflict_signal(&provider_name, &provider_subject, &owners, &user_id);
-                        eprintln!("social_login_link_conflict {signal}");
+                        notes::warn(format_args!("social_login_link_conflict {signal}"));
                     }
                 }
             }

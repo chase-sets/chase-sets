@@ -143,6 +143,7 @@ export type ScrydexOnePieceProviderAdapterOptions = Readonly<{
   countEnvironment?: string;
   countAccountRevision?: string;
   onUsageObserved?: (snapshot: ProviderUsageSnapshot) => Promise<void>;
+  beforeRequest?: () => Promise<void>;
 }>;
 
 export type ScrydexOnePieceExpansion = Readonly<{
@@ -425,6 +426,7 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
     },
     async *fetchPayloads(plan, fetchOptions) {
       assertScrydexOnePieceUnit(plan.unitKey);
+      const importOptions = { ...options, beforeRequest: fetchOptions?.beforeRequest };
       if (currentProviderSendBinding() && plan.unitKey.includes(":single-card:")) {
         const expansionId = stringValue(plan.scope.values.expansionId ?? plan.scope.values.setId);
         const observation = expansionId ? await readScrydexCardEstimate(plan.scope, expansionId, options) : null;
@@ -445,7 +447,7 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
         );
         const { expansion, sourceUrl } = await fetchScrydexExpansionForSetReference({
           expansionId,
-          options,
+          options: importOptions,
           productDomain,
           productLabel,
         });
@@ -482,8 +484,8 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
             plan.scope.values.cardId,
             `Scrydex ${productLabel} card payload fetch requires cardId.`,
           );
-          const sourceUrl = scrydexUrl(`cards/${encodeURIComponent(cardId)}`, {}, options, productDomain);
-          const value = await fetchScrydexJson(sourceUrl, options);
+          const sourceUrl = scrydexUrl(`cards/${encodeURIComponent(cardId)}`, {}, importOptions, productDomain);
+          const value = await fetchScrydexJson(sourceUrl, importOptions);
           const card = mapScrydexImportCard(value, productDomain, plan.scope);
           for (const record of scrydexCardRecords(
             { ...card, id: card.id ?? cardId },
@@ -516,7 +518,7 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
         const pages = await fetchScrydexPagedJson<ScrydexOnePieceCard>(
           "cards",
           scrydexExpansionCardQuery(productDomain, expansionId),
-          options,
+          importOptions,
           productDomain,
           (pagination) => {
             validatedPagination = pagination;
@@ -556,8 +558,8 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
           plan.scope.values.sealedProductId,
           `Scrydex ${productLabel} sealed-product payload fetch requires sealedProductId.`,
         );
-        const sourceUrl = scrydexUrl(`sealed/${encodeURIComponent(sealedId)}`, {}, options, productDomain);
-        const sealedProduct = sanitizeScrydexSealedProduct(await fetchScrydexJson(sourceUrl, options));
+        const sourceUrl = scrydexUrl(`sealed/${encodeURIComponent(sealedId)}`, {}, importOptions, productDomain);
+        const sealedProduct = sanitizeScrydexSealedProduct(await fetchScrydexJson(sourceUrl, importOptions));
         yield scrydexEnvelope({
           unitKey: plan.unitKey,
           externalKey: `sealed:${requireString(
@@ -587,7 +589,7 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
         expansionId,
         childPath: "sealed",
         query: { page_size: String(scrydexSealedPageSize), select: scrydexSealedSelect },
-        options,
+        options: importOptions,
         productDomain,
         onCompleted: (pagination) => {
           validatedPagination = pagination;
@@ -2108,12 +2110,15 @@ async function fetchScrydexJson(
   category?: "card-force",
 ): Promise<JsonValue> {
   const credentials = requireScrydexCredentials(options);
+  await options.beforeRequest?.();
   const response = await sendCatalogProviderRequest(
     "scrydex",
     options.fetch ?? globalThis.fetch,
     url,
     {
       ...init,
+      // An answer that sends the client elsewhere is a refusal.
+      redirect: "manual",
       headers: {
         Accept: "application/json",
         "X-Api-Key": credentials.apiKey,
@@ -2234,7 +2239,10 @@ function hasScrydexExpansionIdentity(expansion: ScrydexOnePieceExpansion): boole
 }
 
 function isScrydexMissingExpansionDetailError(error: unknown): boolean {
-  return error instanceof ScrydexTransportError && error.diagnosticCode === "provider-request-failed";
+  // A redirect says nothing of whether Scrydex knows the set.
+  return (
+    error instanceof ScrydexTransportError && error.diagnosticCode === "provider-request-failed" && error.status >= 400
+  );
 }
 
 function scrydexExpansionMatchesSelectedValue(expansion: ScrydexOnePieceExpansion, selectedValue: string): boolean {
@@ -2582,22 +2590,21 @@ function absoluteScrydexUrl(
   options: ScrydexOnePieceProviderAdapterOptions,
   productDomain: ScrydexProductDomain = "one-piece",
 ): string {
-  if (currentProviderSendAdmission()?.enabled && currentProviderSendBinding()) {
-    const base = new URL(`${scrydexBaseUrl(options, productDomain).replace(/\/$/, "")}/`);
-    let resolved: URL;
-    try {
-      resolved = new URL(value, base);
-    } catch {
+  const base = new URL(`${scrydexBaseUrl(options, productDomain).replace(/\/$/, "")}/`);
+  const resolved = URL.parse(value, base);
+  if (
+    !resolved ||
+    resolved.protocol !== base.protocol ||
+    resolved.origin !== base.origin ||
+    resolved.username ||
+    resolved.password
+  ) {
+    if (currentProviderSendAdmission()?.enabled && currentProviderSendBinding()) {
       throw new ProviderSendStoppedError("unknown-request");
     }
-    if (resolved.origin !== base.origin) throw new ProviderSendStoppedError("unknown-request");
-    return resolved.toString();
+    throw new Error("Scrydex gave an address for the next page that is not its own.");
   }
-  if (/^https?:\/\//i.test(value)) {
-    return value;
-  }
-  const base = scrydexBaseUrl(options, productDomain).replace(/\/$/, "");
-  return new URL(value, `${base}/`).toString();
+  return resolved.toString();
 }
 
 function requireScrydexCredentials(

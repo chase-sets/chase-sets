@@ -438,6 +438,8 @@ The four texts are the terms of service, the privacy policy, the seller agreemen
 3. Neither a guest nor the system agrees to anything: 403 `consent_shared_principal_forbidden`.
 4. A history of a text that cannot be read is 503 `activation_unavailable`, and one that is too long is 409
    `history_too_long`. Nothing is stored then.
+5. At the policy console an operator sets `identity.terms-of-service-active-version`, which names a version and puts
+   no text in force. `POLICIES` has the rule for it.
 
 ## What an account may do beyond its role
 

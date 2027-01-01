@@ -7,7 +7,10 @@ use chase_sets_channels_ebay::{
     disconnect::{LOCK_ACCOUNT, NAME_ACCOUNT},
     postgres::CHANNELS,
 };
-use chase_sets_projection_runner::postgres::{Error, Handler, steps::Steps};
+use chase_sets_projection_runner::{
+    notes,
+    postgres::{Error, Handler, steps::Steps},
+};
 
 const PROVIDER: &str = "tcgplayer";
 
@@ -93,9 +96,9 @@ async fn report_unread_orders(steps: &mut Steps<'_>, ended: &[String]) -> Result
             .collect::<Result<Vec<_>, Error>>()
     };
     for (connection, orders) in steps.on(CHANNELS, count).await? {
-        eprintln!(
+        notes::warn(format_args!(
             "[channels] an account closure forgets unread TCGplayer orders connection={connection} orders={orders}"
-        );
+        ));
     }
     Ok(())
 }

@@ -247,11 +247,11 @@ Notes:
 
 ## Prepaid Balance
 
-**Prepaid Balance** is money an account added to its Wallet by card. It can be spent on the platform and refunded to the card it came from. It is never paid out to a bank and is never part of available balance. The Wallet stream is its only authority; see [ADR 0035](../../docs/adr/0035-prepaid-balance.md).
+**Prepaid Balance** is money an account added to its Wallet by card or US bank debit. It can be spent on the platform and refunded to the original payment method. It is never paid out as earnings and is never part of available balance. The Wallet stream is its only authority; see [ADR 0035](../../docs/adr/0035-prepaid-balance.md).
 
 Notes:
 
-- A **Prepaid Lot** is the money of one captured Wallet Funding Payment. It is credited with the requested amount, not the card fee, exactly once.
+- A **Prepaid Lot** is the money of one captured Wallet Funding Payment. It is credited with the requested amount, not the processing fee, exactly once.
 - A wallet spend (a Spend Hold, applied balance credit, a channel label charge, marketplace label postage) uses Prepaid Balance first, oldest lot first, then available balance. No other debit uses it.
 - **Spendable balance** is the one amount a purchase can use: unreserved Prepaid Balance plus available balance, less what Spend Holds reserve and less money owed, never below zero. For a Wallet without Prepaid Balance it is the available balance.
 - **Waiting money** is Prepaid Balance that cannot be spent yet, because Payments says its funding has a wait after capture. It is the account's money in every other way, and is left out of the spendable balance until its time.
@@ -260,7 +260,7 @@ Notes:
 - A **Refund Failure Credit** returns to its lot, once, the amount of a committed Wallet Funding Refund that the processor then failed or cancelled. It needs the committed Refund Reservation and the same processor refund the commit named. The Wallet Funding Fee is not returned.
 - A **Refund Exception** records a paid refund that matches no exact open Refund Reservation, or a failed refund that matches no exact committed one. Nothing is debited or credited for it.
 - A **Kept Wallet Funding Fact** is a fact from Payments that arrived while Prepaid Balance was turned off. It is applied to the Wallet, in arrival order, once the setting is on. A kept fact that is **held** is the exception: a paid refund of a funding that was never credited, with that funding's other facts. A held fact is never applied; an operator settles it.
-- A **Prepaid Clawback** takes a lost card dispute's amount back from its lot, then other lots' unreserved money, then available balance. The processor's dispute fee is a separate `fee` debit. Money held or reserved before the dispute was recorded is not taken from under that hold or reservation.
+- A **Prepaid Clawback** takes a lost dispute's amount back from its lot, then other lots' unreserved money, then available balance. The processor's dispute fee is a separate `fee` debit. Money held or reserved before the dispute was recorded is not taken from under that hold or reservation.
 
 ## Support Hold Operator Release
 

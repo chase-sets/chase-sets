@@ -164,6 +164,7 @@ import {
   recordProjectionWakeRelayCatchUp,
   recordProjectionWakeRelayFanOut,
   trackProjectionPasses,
+  trackScheduleWait,
   trackWaitingRefunds,
   type ProjectionWakeIntentOutcomeSignal,
 } from "@chase-sets/observability";
@@ -630,6 +631,8 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   ...(nativeJobs.length > 0 ? { jobs: nativeJobs } : {}),
   // What this worker's settings give that host.
   ...nativeHostParts(config, { ...supportEvidenceCleanupHostPort, ...taxQuoteHostPort }),
+  // How long the host's schedule leaves a group without a turn, for its alert.
+  trackWait: trackScheduleWait,
   // Default off. When native, the host sends its own log lines to the collector this worker uses:
   // why it ended, and what a pass that did not finish ran into.
   ...(config.nativeTelemetry === "native" ? { telemetry: nativeHostTelemetry(process.env) } : {}),
@@ -1402,7 +1405,12 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
       : { mode: "off", ...(config.nativeIdleCheck === "native" ? { fallback: true } : {}) },
     // Likewise: this worker polls the host's groups itself.
     nativeScheduler: nativeSchedule
-      ? { mode: "native", turns: config.nativeTurns, jobs: nativeJobSchedule !== undefined }
+      ? {
+          mode: "native",
+          turns: config.nativeTurns,
+          turning: nativeSchedule.turning(),
+          jobs: nativeJobSchedule !== undefined,
+        }
       : { mode: "off", ...(config.nativeScheduler === "native" ? { fallback: true } : {}) },
     nativeProjectionRecovery: nativeRecoveryHealth.snapshot(),
     projectionWakeControls: {

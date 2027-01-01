@@ -79,14 +79,15 @@ impl Decided {
     /// `classifyListingFailure`: only what surely stored nothing is refused or was overtaken.
     fn failed(id: &str, stop: &Stop) -> Self {
         Self::not(match stop {
-            Stop::Overtaken | Stop::Refused(Refused::Misnamed(Misnamed::Conflict)) => {
+            Stop::Overtaken
+            | Stop::Refused(Refused::Misnamed(Misnamed::Conflict | Misnamed::Unmatched)) => {
                 Outcome::Conflict
             }
             // What waits for a request stores nothing yet, and can once that has ended.
             Stop::Awaited(_) | Stop::Refused(Refused::Misnamed(Misnamed::Incomplete)) => {
                 Outcome::Unknown
             }
-            Stop::Refused(_) | Stop::Told(_) => Outcome::Error,
+            Stop::Refused(_) | Stop::Because(..) | Stop::Told(_) => Outcome::Error,
             Stop::Failed(Failed(why)) => {
                 tracing::warn!(
                     r#type = "marketplace.listing-batch.unsettled",

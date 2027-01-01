@@ -14,11 +14,11 @@ A **Payment** is the external charge workflow associated with one or more orders
 
 ## Wallet Funding
 
-**Wallet Funding** is the card-to-prepaid funding capability, separate from order Payments and Settlement's internal balance accounting.
+**Wallet Funding** is the card or US bank debit funding capability, separate from order Payments and Settlement's internal balance accounting.
 
 ## Wallet Funding Payment
 
-A **Wallet Funding Payment** is a platform-held card charge with no orders. Its gross charge is the requested prepaid amount plus its Wallet Funding Fee. Payments owns the charge; Settlement owns the resulting Prepaid Balance.
+A **Wallet Funding Payment** is a platform-held card charge or US bank debit with no orders. Its gross charge is the requested prepaid amount plus its Wallet Funding Fee. Payments owns the charge; Settlement owns the resulting Prepaid Balance.
 
 ## Wallet Funding Account Limits
 
@@ -26,11 +26,11 @@ The **Wallet Funding Account Limits** are what an account may add given what it 
 
 ## Wallet Funding Fee
 
-The **Wallet Funding Fee** is the non-refundable processing fee quoted from the checkout card fee policy and charged on top of the requested prepaid amount.
+The **Wallet Funding Fee** is the non-refundable processing fee quoted from the checkout fee policy for that method and charged on top of the requested prepaid amount.
 
 ## Wallet Funding Refund
 
-A **Wallet Funding Refund** returns an exact reserved amount of unspent prepaid money to the original card, subject to processor acceptance. Pending or unknown provider outcomes retain their reservation and require reconciliation, not expiry or another refund attempt.
+A **Wallet Funding Refund** returns an exact reserved amount of unspent prepaid money to the original card or US bank account, subject to processor acceptance. Pending or unknown provider outcomes retain their reservation and require reconciliation, not expiry or another refund attempt.
 
 ## Refund Creation Refusal
 
@@ -38,7 +38,7 @@ A **Refund Creation Refusal** is the processor's answer that it will never make 
 
 ## Wallet Funding Refund Failure
 
-A **Wallet Funding Refund Failure** is a Wallet Funding Refund that the processor reported as paid and then failed or cancelled, so the money did not reach the card. Payments publishes it once per refund, after the refund's own fact. Settlement then returns the refunded amount to the Prepaid Balance once. The Wallet Funding Fee is not returned.
+A **Wallet Funding Refund Failure** is a Wallet Funding Refund that the processor reported as paid and then failed or cancelled, so the money did not reach the original payment method. Payments publishes it once per refund, after the refund's own fact. Settlement then returns the refunded amount to the Prepaid Balance once. The Wallet Funding Fee is not returned.
 
 ## Refund Reservation
 
@@ -299,4 +299,4 @@ Notes:
 
 ## Wallet Funding Dispute
 
-A **Wallet Funding Dispute** is a card dispute on a Wallet Funding Payment. Payments records it as opened, won or lost, with the disputed amount and the processor's dispute fee. Only a lost dispute moves money: Settlement takes the disputed amount and the fee back from the account. Payments records what the processor reports, and also asks it once a day, so a dispute whose report never arrives is still recorded.
+A **Wallet Funding Dispute** is a card dispute or a bank return after payment succeeded on a Wallet Funding Payment. A bank return is a final loss. Payments records a dispute as opened, won or lost, with the disputed amount and the processor's dispute fee. Only a lost dispute moves money: Settlement takes the disputed amount and the fee back from the account. Payments records what the processor reports, and also asks it once a day, so a dispute whose report never arrives is still recorded.

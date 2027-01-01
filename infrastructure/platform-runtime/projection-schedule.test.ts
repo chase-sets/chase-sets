@@ -97,7 +97,7 @@ describe("the schedule", () => {
   function scheduling(
     hold: SchedulePort["hold"] = async () => () => {},
     attest: SchedulePort["attest"] = async () => LINE,
-    turns?: "small",
+    turns?: "small" | "any",
   ) {
     vi.useFakeTimers({ now: 0 });
     const connections: {
@@ -125,7 +125,13 @@ describe("the schedule", () => {
         return { ended, stop: () => void told.push("stop"), kill: () => (told.push("kill"), end()) };
       },
     };
-    const input = { onRan: vi.fn(), onRefused: vi.fn(), onUnread: vi.fn(), onConnection: vi.fn() };
+    const input = {
+      onRan: vi.fn(),
+      onRefused: vi.fn(),
+      onUnread: vi.fn(),
+      onLooked: vi.fn(),
+      onConnection: vi.fn(),
+    };
     const schedule = createNativeProjectionSchedule({
       port,
       fingerprint: LINE,
@@ -223,11 +229,22 @@ describe("the schedule", () => {
     say({ event: "unread", contexts: ["ordering"] });
     for (let i = 0; i < 20; i++) {
       await vi.advanceTimersByTimeAsync(30_000);
-      say({ event: "looked" });
+      say({ event: "looked", waitedMs: 0 });
     }
     expect(one.onStatus).toHaveBeenCalledTimes(21);
     // One of its sources went unread, so what was last told of it no longer holds.
     expect(two.onStatus).toHaveBeenCalledTimes(10);
+  });
+
+  it("passes on how long a group has waited, and hangs up on a look that does not say", async () => {
+    const { connections, say, onLooked } = await started();
+    say({ event: "looked", waitedMs: 0 });
+    say({ event: "looked", waitedMs: 1_500 });
+    expect(onLooked.mock.calls).toEqual([[0], [1_500]]);
+    expect(connections[0]!.told).toEqual([]);
+    say({ event: "looked" });
+    expect(onLooked).toHaveBeenCalledTimes(2);
+    expect(connections[0]!.told).toEqual(["kill"]);
   });
 
   it("hangs up on a host that has gone silent, reports the group it was at and connects again", async () => {
@@ -266,11 +283,24 @@ describe("the schedule", () => {
     expect(one.onFailure).toHaveBeenCalledTimes(1);
   });
 
-  it("lets the host give a second turn only when told to", () => {
-    const { schedule, connections, reports } = scheduling(undefined, undefined, "small");
+  it.each(["small", "any"] as const)("lets the host give a second turn only when told to: %s", (turns) => {
+    const { schedule, connections, reports } = scheduling(undefined, undefined, turns);
     schedule.pump("one", { dispatch: dispatch("p"), ...reports() });
     schedule.start();
-    expect(JSON.parse(connections[0]!.lines.at(-1)!)).toEqual({ start: { pollMs: 250, turns: "small" } });
+    expect(JSON.parse(connections[0]!.lines.at(-1)!)).toEqual({ start: { pollMs: 250, turns } });
+  });
+
+  it("names the groups whose turns are under way", async () => {
+    const { schedule, connections, say } = await started();
+    expect(schedule.turning()).toEqual([]);
+    say({ event: "turn", group: "two", over: false });
+    say({ event: "turn", group: "one", over: false });
+    expect(schedule.turning()).toEqual(["two", "one"]);
+    say({ event: "turn", group: "two", over: true });
+    expect(schedule.turning()).toEqual(["one"]);
+    connections[0]!.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(schedule.turning()).toEqual([]);
   });
 
   it("connects ever less often to a host that does not answer, then at once again", async () => {
@@ -363,7 +393,7 @@ describe("the schedule", () => {
     // Its own reads are not known yet.
     expect(schedule.unverified()).toBeUndefined();
     say({ event: "unread", contexts: ["discovery"] });
-    say({ event: "looked" });
+    say({ event: "looked", waitedMs: 0 });
     expect(schedule.unverified()).toEqual({
       contexts: ["ordering", "catalog", "discovery"],
       misconfigured: ["catalog"],
@@ -382,7 +412,7 @@ describe("the schedule", () => {
     connections[1]!.say("started");
     connections[1]!.say({ event: "refused", contexts: ["catalog"], misconfigured: ["catalog"] });
     connections[1]!.say({ event: "unread", contexts: ["catalog"] });
-    connections[1]!.say({ event: "looked" });
+    connections[1]!.say({ event: "looked", waitedMs: 0 });
     expect(schedule.unverified()).toEqual(none);
   });
 

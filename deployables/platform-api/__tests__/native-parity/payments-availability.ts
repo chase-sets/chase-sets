@@ -127,7 +127,11 @@ async function limits(bench: Bench) {
     ["for a week", { rollingWindowDays: 7 }, invalid],
     ["for a window in words", { rollingWindowDays: "30" }, invalid],
     ["for euros", { allowedCurrencies: ["eur"] }, invalid],
-    ["for two methods", { allowedMethods: ["card", "card"] }, invalid],
+    ["for both methods", { allowedMethods: ["card", "bank-account"] }, "500.00 of 2000.00"],
+    ["for bank accounts alone", { allowedMethods: ["bank-account"] }, "500.00 of 2000.00"],
+    ["for one method twice", { allowedMethods: ["card", "card"] }, invalid],
+    ["for three methods", { allowedMethods: ["card", "bank-account", "card"] }, invalid],
+    ["for a method nobody knows", { allowedMethods: ["card", "link"] }, invalid],
     ["with more", { note: 1 }, invalid],
   ] as const satisfies readonly (readonly [string, Line, string])[]) {
     await everywhere(bench, "payments", "UPDATE platform_policy_documents SET value = $2 WHERE document_id = $1", [
@@ -202,7 +206,7 @@ async function held(bench: Bench) {
     const all = native.json<Line>();
     expected(bench, name, native, () => Object.fromEntries(Object.keys(told).map((key) => [key, all[key]])), told);
   };
-  const waits = (card: number) => ({ spendWaitHours: { card } });
+  const waits = (card: number, bank: number) => ({ spendWaitHours: { card, "bank-account": bank } });
 
   for (const [name, since, right] of [
     ["nobody knows", null, isNew],
@@ -220,7 +224,7 @@ async function held(bench: Bench) {
     maximumBalanceAmount: "2000.00",
     balanceRemainingAmount: "2000.00",
     newAccount: { until, maximumAmount: "100.00", rollingThirtyDayMaximumAmount: "200.00" },
-    ...waits(72),
+    ...waits(72, 72),
   });
   for (const [name, limits, right] of [
     ["nothing said", {}, isNew],
@@ -248,6 +252,7 @@ async function held(bench: Bench) {
     ["a wait of no kind", { spendWaitHours: { bank: {} } }, null],
     ["a wait for nobody", { spendWaitHours: { card: { others: 1 } } }, null],
     ["too long a wait", { spendWaitHours: { card: { newAccount: 721 } } }, null],
+    ["too long a wait for a bank", { spendWaitHours: { "bank-account": { established: 721 } } }, null],
     ["a list", [], null],
     ["something nobody knows", { more: 1 }, null],
   ] as readonly (readonly [string, JsonObject, string | null])[]) {
@@ -255,14 +260,16 @@ async function held(bench: Bench) {
     await is(bench, `for an account with ${name}`, right ?? "funding_account_limits_invalid");
   }
   await allowing(bench, { spendWaitHours: { card: { newAccount: 1, established: 2 } } });
-  await beside("a new account with a short wait", isNew, waits(1));
+  await beside("a new account with a short wait", isNew, waits(1, 72));
   await knownSince(bench, account, ago(60 * day));
   await beside("an account of long standing", open, {
     maximumBalanceAmount: "2000.00",
     balanceRemainingAmount: "2000.00",
     newAccount: null,
-    ...waits(2),
+    ...waits(2, 0),
   });
+  await allowing(bench, { spendWaitHours: { "bank-account": { newAccount: 4, established: 3 } } });
+  await beside("an account of long standing that waits for its bank", open, waits(0, 3));
   await allowing(bench, null);
 
   const written = async (events: readonly WalletEvent[]) => {
