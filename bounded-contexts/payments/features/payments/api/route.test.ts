@@ -1487,6 +1487,7 @@ describe("payments routes", () => {
     });
     expect(services.getCheckoutRecoveryOptions).toHaveBeenCalledWith({
       accountId: "acc_buyer",
+      buyerUserId: "usr_1",
       orderIds: ["ord_1"],
       currencyCode: "usd",
       requestedBalanceCreditAmount: null,
