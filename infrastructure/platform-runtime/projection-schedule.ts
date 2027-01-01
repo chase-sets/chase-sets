@@ -83,8 +83,11 @@ export function createNativeProjectionSchedule(
     /** What the host must attest to be asked. */
     fingerprint: string;
     pollIntervalMs: number;
-    /** `small`: a group with little to do may have its turn beside another's; `one` at a time by default. */
-    turns?: "one" | "small";
+    /**
+     * `small`: a group with little to do may have its turn beside another's. `any`: or one with much to
+     * do. `one` at a time by default.
+     */
+    turns?: "one" | "small" | "any";
     /** Every pass the host ran, including those this worker asked for itself. */
     onRan?: (group: string, run: NativeScheduleRun) => void;
     /**
@@ -95,6 +98,11 @@ export function createNativeProjectionSchedule(
     onRefused?: (contexts: readonly string[], misconfigured: readonly string[]) => void;
     /** The contexts the host's schedule cannot read, whenever they change. */
     onUnread?: (contexts: readonly string[]) => void;
+    /**
+     * The host has looked at its groups again: the longest that one with something to do has gone
+     * without a turn.
+     */
+    onLooked?: (waitedMs: number) => void;
     /**
      * A schedule started, or ended without having been told to, or the host refused it: for `group`,
      * when one of those it was given is not as the host runs it.
@@ -186,6 +194,8 @@ export function createNativeProjectionSchedule(
     };
     switch (event.event) {
       case "looked":
+        if (!Number.isFinite(event.waitedMs)) throw new Error("Unknown schedule wait.");
+        tell(() => input.onLooked?.(event.waitedMs as number));
         // The host looks at every group each time, so what it told of them still holds.
         for (const group of groups.values())
           if (group.observed && !group.contexts.some((name) => unread.includes(name)))
@@ -390,6 +400,8 @@ export function createNativeProjectionSchedule(
         contexts: [...new Set([...unverified, ...unseen])],
         misconfigured: misconfigured.filter((name) => unverified!.has(name)),
       },
+    /** The groups whose turn is under way, the one that began first in front. */
+    turning: () => [...turning.keys()],
     stop,
   });
 }

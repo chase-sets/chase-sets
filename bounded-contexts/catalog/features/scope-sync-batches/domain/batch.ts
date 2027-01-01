@@ -332,6 +332,17 @@ export class ScopeSyncBatchBlockedPreviewError extends Error {
   }
 }
 
+/** Each batch has its own credit limit, so a set is asked from a paid provider by one batch at a time. */
+export class ScopeSyncBatchOverlapError extends Error {
+  readonly code = "scope_sync_batch_overlap";
+  constructor(readonly batchId: string) {
+    super(
+      `Scope Sync Batch ${batchId} is still importing one of these sets from Scrydex. Wait until it has finished, or cancel it first.`,
+    );
+    this.name = "ScopeSyncBatchOverlapError";
+  }
+}
+
 export function scopeSyncBatchStatusFromUnits(states: readonly ScopeSyncBatchUnitState[]): ScopeSyncBatchStatus {
   if (states.length === 0) return "completed";
   if (states.some((state) => state === "running")) return "running";

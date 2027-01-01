@@ -545,7 +545,9 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     is 404. A reapplication, a sync, and an import from TCGplayer that no browser does, are 409
     `unsupported_action`, though such an import can still be cancelled. What has ended cannot be
     cancelled, what ended without a failure cannot be repeated, and only what has not ended can be
-    resumed: 409 `unsupported_state`. The body is not read.
+    resumed: 409 `unsupported_state`. An import from Scrydex that would have to wait for a worker again is
+    409 `credit_limit_required`: its requests cost credits, and only a batch has a limit of them. The body is
+    not read.
 78. A repeated import keeps the outcomes that did not fail. One whose worker is lost goes on where it was,
     whether it is repeated or resumed.
 79. What the browser extension is asked for has a request beside its job. Cancelling closes the request,
@@ -563,10 +565,16 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     that failed for as many of its sets as its budget allows. A set that was not imported for want of a
     provider's credits does not count.
 83. Cancelling a batch first cancels the imports of its sets that are under way, each as in 77, and then
-    the sets that have not ended and the batch, in one transaction. An import that cannot be cancelled does
-    not keep the batch from it. Resuming queues the sets that were cancelled, and a retry queues one that
-    failed or was cancelled. A batch or a set that is in another state is told as it is. The body is not
-    read.
+    the sets that have not ended and the batch, in one transaction, and after that what the batch still
+    imports from Scrydex. An import that cannot be cancelled does not keep the batch from it. Resuming queues
+    the sets that were cancelled, and a retry queues one that failed or was cancelled. A batch or a set that
+    is in another state is told as it is. The body is not read.
+
+    A set is imported from Scrydex by one batch at a time. While another one that holds the same unit of a
+    set has not ended, or an import it started has not, resuming and trying the set again are 409
+    `scope_sync_batch_overlap` with its `batchId`, whoever started it, and nothing changes. Each of the
+    three takes the lock of the credits (`catalog-count:<account>`, as the workers do), the batch and its
+    sets, in this order. The account is that of `DEPLOYMENT_ENVIRONMENT`, or else of `NODE_ENV`.
 84. Planning, confirming and counting stay with TypeScript. `counts` is the id of no batch, so it is 404
     here.
 85. What providers have of a set is told by provider. One it is to be read from is there even when nothing

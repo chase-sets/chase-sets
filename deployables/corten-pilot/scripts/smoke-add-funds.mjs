@@ -160,6 +160,18 @@ async function pages(width, theme) {
   await main.getByRole("textbox", { name: "Amount to add" }).press("Enter");
   await expect(main.getByRole("heading", { name: "Check before you pay" })).toBeVisible();
   await check(page, "review", theme);
+  await expect(main.getByRole("button", { name: "Continue to bank payment" })).toHaveCount(0);
+  await as(context, "funder_bank");
+  await visit(page, add + "?amount=50.00");
+  await expect(main.getByText("$50.26")).toBeVisible();
+  await main.getByRole("button", { name: "Continue to bank payment" }).click();
+  await expect(main.getByRole("heading", { name: "Pay from a US bank account" })).toBeVisible();
+  await expect(main.getByText("Stripe’s payment fields load here")).toBeVisible();
+  await visit(page, add + "/wfp_processing");
+  await expect(main.getByText(/Allow up to 4 business days/)).toBeVisible();
+  await expect(main.locator("[data-payment-confirm]")).toHaveCount(0);
+  await check(page, "bank-processing", theme);
+  await as(context, "funder");
   for (const [id, title] of [
     ["ready", "Pay by card"],
     ["declined", "Pay by card"],
@@ -213,7 +225,7 @@ async function withdraw(width, theme) {
   await as(context, "funder_history");
   await visit(page, "/account/desk/money");
   await check(page, "money-prepaid", theme);
-  await main.getByRole("link", { name: "Withdraw to card" }).click();
+  await main.getByRole("link", { name: "Withdraw added money" }).click();
   await page.waitForURL((url) => url.pathname === withdrawing);
   await expect(main.getByText("Checking with the processor. $6.00 is on hold.")).toBeVisible();
   await check(page, "withdraw", theme);
@@ -224,7 +236,7 @@ async function withdraw(width, theme) {
   await main.getByRole("button", { name: "Withdraw $30.00" }).click();
   await expect(main.getByText("We requested $30.00 in refunds")).toBeVisible();
   await expect(main.locator("[data-withdraw-answer]")).toBeFocused();
-  await expect(main.getByText("Refund submitted to your card")).toHaveCount(1);
+  await expect(main.getByText("Refund submitted", { exact: true })).toHaveCount(1);
   await expect(main.getByText("You have nothing to withdraw right now")).toBeVisible();
 
   for (const [session, says] of [

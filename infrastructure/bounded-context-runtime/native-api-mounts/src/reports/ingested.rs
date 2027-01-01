@@ -23,6 +23,46 @@ pub struct Ingested<'a> {
     pub cause: Option<&'static str>,
 }
 
+/// What is counted of one delivery.
+#[derive(Clone, Copy, Debug)]
+pub struct Counted {
+    pub endpoint: &'static str,
+    /// The kind of failure, or "none".
+    pub class: &'static str,
+    pub outcome: &'static str,
+    pub status: i64,
+    /// Whether the provider is to send it again.
+    pub is_retryable: bool,
+}
+
+impl Counted {
+    pub fn record(self) {
+        self.of("none".to_owned(), "none");
+    }
+
+    fn of(self, kind: String, invariant: &'static str) {
+        static INGESTED: OnceLock<Counter<u64>> = OnceLock::new();
+        let ingested = INGESTED.get_or_init(|| {
+            global::meter("@chase-sets/observability")
+                .u64_counter("chase_sets_stripe_webhook_ingestion_total")
+                .build()
+        });
+        let retryable = if self.is_retryable { "true" } else { "false" };
+        ingested.add(
+            1,
+            &[
+                KeyValue::new("endpoint", self.endpoint),
+                KeyValue::new("failure_class", self.class),
+                KeyValue::new("outcome", self.outcome),
+                KeyValue::new("status_code", self.status),
+                KeyValue::new("retryable", retryable),
+                KeyValue::new("event_kind", kind),
+                KeyValue::new("invariant_code", invariant),
+            ],
+        );
+    }
+}
+
 impl<'a> Ingested<'a> {
     /// One that ended with `class`.
     pub fn classed(
@@ -43,7 +83,6 @@ impl<'a> Ingested<'a> {
     }
 
     pub fn record(self) {
-        static INGESTED: OnceLock<Counter<u64>> = OnceLock::new();
         let status = if self.is_refused { 400 } else { 200 };
         let outcome = match self {
             Self {
@@ -55,24 +94,14 @@ impl<'a> Ingested<'a> {
             _ => "processed",
         };
         let class = self.class.map_or("none", Class::name);
-        let ingested = INGESTED.get_or_init(|| {
-            global::meter("@chase-sets/observability")
-                .u64_counter("chase_sets_stripe_webhook_ingestion_total")
-                .build()
-        });
-        let retryable = if self.is_refused { "true" } else { "false" };
-        ingested.add(
-            1,
-            &[
-                KeyValue::new("endpoint", self.endpoint),
-                KeyValue::new("failure_class", class),
-                KeyValue::new("outcome", outcome),
-                KeyValue::new("status_code", status),
-                KeyValue::new("retryable", retryable),
-                KeyValue::new("event_kind", label(self.kind)),
-                KeyValue::new("invariant_code", self.invariant.unwrap_or("none")),
-            ],
-        );
+        let counted = Counted {
+            endpoint: self.endpoint,
+            class,
+            outcome,
+            status,
+            is_retryable: self.is_refused,
+        };
+        counted.of(label(self.kind), self.invariant.unwrap_or("none"));
         macro_rules! log {
             ($level:ident, $words:literal) => {
                 tracing::$level!(

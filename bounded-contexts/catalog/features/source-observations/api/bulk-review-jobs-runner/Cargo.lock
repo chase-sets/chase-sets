@@ -93,6 +93,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "catalog-scope-sync-count-quote"
+version = "0.1.0"
+dependencies = [
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "catalog-source-observation-list"
 version = "0.1.0"
 dependencies = [
@@ -204,6 +214,7 @@ name = "chase-sets-catalog-api"
 version = "0.1.0"
 dependencies = [
  "catalog-observation-bulk-review-status",
+ "catalog-scope-sync-count-quote",
  "catalog-source-observation-list",
  "catalog-source-observation-run-status",
  "chase-sets-api-mounts",

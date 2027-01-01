@@ -2,6 +2,7 @@ import { withPgTransaction, type PgTransactionalPool, type PgQueryable } from "@
 import { fundingRule, type WalletFundingId, type WalletFundingQuote, type WalletFundingState } from "../domain/domain";
 import { addMoney, compareMoney, subtractMoney } from "../../../support/runtime-support/common";
 import type { WalletFundingLimits } from "../api/limits-policy";
+import type { WalletFundingMethod } from "../domain/account-limits";
 import { balanceUnavailable, lookAtBalance, type PrepaidHolding } from "../api/prepaid-holdings";
 
 /** What one more funding must fit under, with the holdings as they were when the request looked. */
@@ -14,12 +15,16 @@ export type WalletFundingAllowance = Readonly<{
 /** The longest one statement of a start, or its wait for the account's lock, may take. */
 const RESERVATION_TIMEOUT = "5000ms";
 
-/** How much more an account can add inside the rolling limit; never below zero. */
+/** A bank debit still on its way cannot age out of the limit. A late projection only holds room longer. */
 export async function walletFundingRemainingAmount(db: PgQueryable, accountId: string, limits: WalletFundingLimits) {
   const total = await db.query<{ amount: string }>(
     `SELECT COALESCE(sum(requested_amount), 0)::text AS amount
-      FROM payments_wallet_funding_creation_reservations WHERE account_id = $1 AND NOT released
-      AND created_at > now() - ($2::text || ' days')::interval`,
+      FROM payments_wallet_funding_creation_reservations c WHERE c.account_id = $1 AND NOT c.released
+      AND (c.created_at > now() - ($2::text || ' days')::interval
+        OR (c.payment_method_category = 'bank-account' AND NOT EXISTS (
+          SELECT 1 FROM payments_wallet_funding_pages p
+          WHERE p.funding_id = c.funding_id AND p.state->>'capturedAt' IS NOT NULL
+        )))`,
     [accountId, limits.rollingWindowDays],
   );
   const used = total.rows[0]?.amount ?? "0.00";
@@ -71,16 +76,26 @@ export async function requireWalletFundingRoom(
     "funding_balance_limit_exceeded",
   );
 }
-/** When each funding's payment was started. A funding whose payment never was is left out. */
+export type FundingStart = Readonly<{ startedAt: string; method: WalletFundingMethod }>;
+/** Read the start itself, not a projection that may still be behind the Wallet. */
 export async function walletFundingStartTimes(
   db: PgQueryable,
   fundingIds: readonly string[],
-): Promise<ReadonlyMap<string, string>> {
-  const started = await db.query<{ funding_id: string; created_at: string | Date }>(
-    "SELECT funding_id, created_at FROM payments_wallet_funding_creation_reservations WHERE funding_id = ANY($1::text[])",
+): Promise<ReadonlyMap<string, FundingStart>> {
+  const started = await db.query<{
+    funding_id: string;
+    created_at: string | Date;
+    payment_method_category?: WalletFundingMethod;
+  }>(
+    "SELECT funding_id, created_at, payment_method_category FROM payments_wallet_funding_creation_reservations WHERE funding_id = ANY($1::text[])",
     [fundingIds],
   );
-  return new Map(started.rows.map((row) => [row.funding_id, new Date(row.created_at).toISOString()]));
+  return new Map(
+    started.rows.map((row) => [
+      row.funding_id,
+      { startedAt: new Date(row.created_at).toISOString(), method: row.payment_method_category ?? "card" },
+    ]),
+  );
 }
 /**
  * Counts a funding against its account's limits. The account's lock lets one request at a time through,
@@ -124,9 +139,9 @@ async function reserveUnderLock(db: PgQueryable, quote: WalletFundingQuote, allo
   }
   await requireWalletFundingRoom(db, quote.accountId, quote.requestedAmount, allowance);
   await db.query(
-    `INSERT INTO payments_wallet_funding_creation_reservations (funding_id, account_id, requested_amount, created_at)
-      VALUES ($1,$2,$3,now())`,
-    [quote.fundingId, quote.accountId, quote.requestedAmount],
+    `INSERT INTO payments_wallet_funding_creation_reservations (funding_id, account_id, requested_amount, created_at, payment_method_category)
+      VALUES ($1,$2,$3,now(),$4)`,
+    [quote.fundingId, quote.accountId, quote.requestedAmount, quote.paymentMethodCategory ?? "card"],
   );
 }
 /**
@@ -157,6 +172,13 @@ export async function releaseWalletFundingCreation(db: PgQueryable, fundingId: W
   await db.query("UPDATE payments_wallet_funding_creation_reservations SET released = true WHERE funding_id = $1", [
     fundingId,
   ]);
+}
+/** A late processor answer can disprove a previous finding that no payment was created. */
+export async function restoreWalletFundingCreation(db: PgQueryable, fundingId: WalletFundingId) {
+  await db.query(
+    "UPDATE payments_wallet_funding_creation_reservations SET released = false WHERE funding_id = $1 AND released",
+    [fundingId],
+  );
 }
 /** A card payment can be disputed for up to 540 days, so one that nothing happened to for longer is left alone. */
 const RETURNED_MONEY_CHECK_DAYS = 540;

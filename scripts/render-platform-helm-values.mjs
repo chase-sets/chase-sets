@@ -498,11 +498,13 @@ export const doksProductionNativeProjectionGroups = [
   // The refunds of cancelled orders and support cases. Both only reserve one; `payments.reconciliation` asks Stripe.
   "cancel-refund",
   "support-refund",
+  // What buyers, sellers and operators are told of eight other contexts' facts. It opens ten sessions, the most of all.
+  "notice-facts",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
   // The databases the listed groups read or write that no earlier host entry binds, and Notifications', which the
-  // notification dispatchers, `case-delivery` and `notice-facts` work on. The host opens only what is listed.
+  // notification dispatchers, `case-delivery`, `notice-facts` and `notice-disputes` work on. The host opens only what is listed.
   ...[
     "BOOTSTRAP_DATABASE_URL_INVENTORY",
     "BOOTSTRAP_DATABASE_URL_IDENTITY",
@@ -542,8 +544,16 @@ export const doksStagingNativeProjectionGroups = [
   "channel-sold",
   "label-postage",
   "case-delivery",
-  // What buyers, sellers and operators are told of eight other contexts' facts. It opens ten sessions, the most of all.
-  "notice-facts",
+  // What each context keeps of a payment dispute, and the notices that tell a seller of one.
+  "dispute-holds",
+  "dispute-orders",
+  "dispute-support",
+  "metrics-disputes",
+  "notice-disputes",
+  // The orders of accepted offers, and of the part of a batch whose sale ended early. They know no tax but zero, so a
+  // worker that has to ask a tax provider may not list them.
+  "offer-accept",
+  "offer-batch-end",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [
@@ -595,7 +605,7 @@ export const doksProductionNativeJobs = [
   "channels-live-export-snapshots",
 ];
 // Staging also hands the host the dispatchers that send each context's email, the lane of sellers' price uploads, and
-// five that finish what a request, a reader or a provider's message left open.
+// seven that finish what a request, a reader or a provider's message left open.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs,
   "auth.notification-dispatcher",
@@ -614,6 +624,12 @@ export const doksStagingNativeJobs = [
   "catalog.product-measure-sweep",
   "auth.session-closure-recovery",
   "fulfillment.carrier-event-retry",
+  "ordering.refunded-order-cancellation",
+  "ordering.interrupted-order-release",
+  // Google Shopping's lanes ask Google nothing while the sync is off, as it is there: what is due becomes a dry run.
+  "job:discovery.google-shopping-full-sync-jobs.lane-1",
+  "job:discovery.google-shopping-incremental-sync-jobs.lane-1",
+  "job:discovery.google-shopping-diagnostics-jobs.lane-1",
 ];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
@@ -697,6 +713,8 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // host does not start.
 export const nativeApiContexts = {
   catalog: ["marketplace"],
+  // What a promotion from a provider's record decides, and putting a profile version in force.
+  "catalog-promotions": ["catalog"],
   channels: ["auth", "fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: [
     "ordering",
@@ -720,15 +738,35 @@ export const nativeApiContexts = {
     ...["pricing", "ordering", "fulfillment", "inventory"],
     ...["settlement", "marketplace", "customer-feedback", "payments"],
   ],
+  // The grant an operator pairs the browser extension with.
+  "operator-session": ["catalog"],
   ordering: [
     ...["marketplace", "checkout", "commercial-terms", "inventory"],
     ...["fulfillment", "catalog", "payments", "settlement"],
   ],
   payments: ["commercial-terms", "settlement", "identity", "ordering", "fulfillment"],
+  // How every context's projections stand, and what operators read over several contexts.
+  "platform-control": [
+    ...["auth", "authenticity", "catalog", "channels", "checkout", "collections", "commercial-terms"],
+    ...["customer-feedback", "discovery", "fulfillment", "identity", "inventory", "marketplace", "notifications"],
+    ...["ordering", "payments", "platform-operations", "pricing", "public-presence", "settlement"],
+  ],
   "platform-operations": ["identity", "settlement"],
+  // The policies of every context that has some, as operators read and set them.
+  "policy-console": [
+    ...["platform-operations", "payments", "identity", "settlement", "commercial-terms"],
+    ...["marketplace", "pricing", "public-presence", "discovery", "ordering"],
+  ],
   pricing: ["catalog", "marketplace", "commercial-terms", "authenticity"],
   "public-presence": ["commercial-terms", "settlement", "platform-operations"],
   settlement: ["identity", "payments", "marketplace", "inventory"],
+};
+// Of these, the mounts of the host that are no contexts, with the database they have besides those above.
+export const nativeApiMounts = {
+  "catalog-promotions": [],
+  "operator-session": [],
+  "platform-control": ["control"],
+  "policy-console": [],
 };
 
 // Of these, the databases that only the changes of a context read (`READ_BY_CHANGES` in its crate).
@@ -740,7 +778,7 @@ export const nativeApiReadByChanges = {
 export function nativeApiReads(contexts, except = []) {
   const reads = Object.entries(contexts).flatMap(([context, all]) => {
     const unread = except.includes(`${context}:writes`) ? (nativeApiReadByChanges[context] ?? []) : [];
-    return [context, ...all.filter((name) => !unread.includes(name))];
+    return [...(nativeApiMounts[context] ?? [context]), ...all.filter((name) => !unread.includes(name))];
   });
   // Sessions, permissions and rate limits, whichever context answers.
   return new Set(["auth", "identity", "platform-operations", ...reads]);
@@ -784,13 +822,8 @@ export const nativeApiStagingExcept = [
   "POST /api/channels/connections/{id}/disconnect",
   // Keeps stock for a checkout. It stays with the TypeScript API for now; extending and releasing it are native.
   "POST /api/inventory/checkout-reservations",
-  "catalog:writes",
   "checkout:writes",
-  "fulfillment:writes",
-  "identity:writes",
-  "ordering:writes",
   "payments:writes",
-  "platform-operations:writes",
   "settlement:writes",
 ];
 
@@ -834,6 +867,23 @@ const nativeApiContextSettings = {
     "PLATFORM_INTERNAL_AUTH_SECRET",
   ],
   catalog: ["CATALOG_PROVIDER_SEND_WINDOW_ENABLED"],
+  // What may run. The host tells one that it is not given as one that nobody set.
+  "catalog-promotions": [
+    "CATALOG_INTEGRATION_ACTIVATION_MODE",
+    "CATALOG_INTEGRATION_CONTROL_PLANE_MODE",
+    "CATALOG_INTEGRATION_IMPORTS_DISABLED",
+    "CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED",
+    "CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE",
+    "CATALOG_INTEGRATION_MAGIC_PRODUCTION_SIGNOFF_REFERENCE",
+    "CATALOG_INTEGRATION_ONE_PIECE_PRODUCTION_SIGNOFF_REFERENCE",
+    "CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE",
+    "CATALOG_INTEGRATION_PROMOTION_DISABLED",
+    "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED",
+    "CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP",
+    "CATALOG_INTEGRATION_PROVIDER_OPTION_QUERIES",
+    "CATALOG_INTEGRATION_REAPPLY_DISABLED",
+    "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
+  ],
   // What an order would cost is worked out by Ordering's code, and Marketplace counts by address the offers a
   // confirmed Sell List accepts.
   checkout: [
@@ -859,6 +909,21 @@ const nativeApiContextSettings = {
   // Only its mount `notification-webhooks`, which nothing names yet, reads it.
   notifications: ["SES_EVENT_TOPIC_ARN"],
   marketplace: ["CHASE_SETS_OFFER_LIFECYCLE_OPEN", ...listingPhotoSettings],
+  // What stops imports, so that the extension isn't asked for what they no longer want, and which site a grant is
+  // asked from.
+  "operator-session": [
+    "CATALOG_INTEGRATION_CONTROL_PLANE_MODE",
+    "CATALOG_INTEGRATION_IMPORTS_DISABLED",
+    "CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED",
+    "CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE",
+    "CATALOG_INTEGRATION_MAGIC_PRODUCTION_SIGNOFF_REFERENCE",
+    "CATALOG_INTEGRATION_ONE_PIECE_PRODUCTION_SIGNOFF_REFERENCE",
+    "CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE",
+    "CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP",
+    "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
+    "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
+    "CHASE_SETS_TRUST_FORWARDED_HEADERS",
+  ],
   ordering: ["CHASE_SETS_CHECKOUT_CLOSED", "TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
   payments: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
@@ -900,7 +965,7 @@ function nativeApiSettings(contexts, databases, more, connections) {
     "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
     "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
     ...[...own].sort(),
-    ...[...databases].sort().map(nativeApiDatabase),
+    ...new Set([...databases].sort().map(nativeApiDatabase)),
   ];
 }
 

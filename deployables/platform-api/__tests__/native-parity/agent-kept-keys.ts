@@ -63,8 +63,11 @@ const jobOf = (answers: Answers, side: Side = "native") => jobIn(answers[side])?
 const found = ({ compare }: Bench, name: string, is: unknown, wanted: unknown) =>
   compare.note(name, is === wanted ? null : `is ${String(is)}, not ${String(wanted)}`);
 
-/** What stands under each key is the same on both sides, and is then thrown away. */
-export async function sameKeys(bench: Bench, name: string, least = 1) {
+/**
+ * What stands under each key is the same on both sides, and is then thrown away. Where a call names what each side made
+ * (`isMinted`), its digest is another one on each.
+ */
+export async function sameKeys(bench: Bench, name: string, least = 1, isMinted = false) {
   const { compare, databases } = bench;
   const control = databases.control();
   const on = (side: Side) =>
@@ -73,7 +76,7 @@ export async function sameKeys(bench: Bench, name: string, least = 1) {
   const kept = await compare.rows(
     name,
     on,
-    `SELECT (to_jsonb(kept) - 'updated_at' - 'expires_at' - 'response' || jsonb_build_object(
+    `SELECT (to_jsonb(kept) - 'updated_at' - 'expires_at' - 'response'${isMinted ? " - 'request_hash'" : ""} || jsonb_build_object(
         'lives', expires_at - updated_at, 'refusal', response #> '{result,isError}', 'words',
         CASE WHEN response #> '{result,isError}' IS NOT NULL THEN response #> '{result,content}' END,
         'members', response - 'result', 'told', regexp_replace(

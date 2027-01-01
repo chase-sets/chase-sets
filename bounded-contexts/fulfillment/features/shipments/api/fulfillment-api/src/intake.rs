@@ -43,6 +43,8 @@ pub const NO_PACKAGE: &str = "Unidentified package was not found.";
 pub const NOT_EXPECTED: &str = "Return shipment is not expected at this facility.";
 pub const OVERTAKEN: &str = "Expected stream version does not match current version.";
 
+/// What is told of a key that cannot be used: of none, of a long one and of one with odd characters.
+pub const KEY_WORDS: [&str; 3] = [NO_KEY, LONG_KEY, ODD_KEY];
 pub const NO_KEY: &str = "The correction id is required.";
 pub const LONG_KEY: &str = "The correction id must be 200 characters or fewer.";
 pub const ODD_KEY: &str = "The correction id contains characters that cannot be used.";
@@ -134,7 +136,7 @@ fn change_of(body: &Value, name: &str) -> Result<Option<String>, Failed> {
 fn key(body: &Value) -> Result<String, &'static str> {
     match body.get("correctionId") {
         None | Some(Value::Null) => Ok(create_id("ric")),
-        given => command_key(given, [NO_KEY, LONG_KEY, ODD_KEY]),
+        given => command_key(given, KEY_WORDS),
     }
 }
 
@@ -254,30 +256,33 @@ pub async fn correct(db: &Pool, call: Call) -> Result<Answer, Failed> {
         let status = StatusCode::NOT_FOUND;
         return Ok(Answer::error(status, "not_found", NO_RETURN));
     }
-    let page = found.remove(0);
-    let (id, remedy) = (
-        text(&page, "return_shipment_id")?,
-        text(&page, "remedy_id")?,
-    );
     let key = match key(&body) {
         Ok(key) => key,
         Err(words) => return Ok(returns::invalid(words)),
     };
-    let correction = Correction::read(key, &body)?;
-    let stream = returns::stream(id);
-    let made = async {
-        let events = stored(db, &stream).await?;
-        let of = Return::of(&events)?;
-        let event = correction.decide(&of, remedy, &context.performed_by_user_id, &now())?;
-        let expected = version(&body).unwrap_or(of.version);
-        append(db, &call.commits, &context, &stream, expected, &[event]).await
-    };
-    match made.await {
-        Ok(version) => Ok(Answer::ok(
-            json!({ "returnShipmentId": id, "version": version }),
-        )),
+    match corrected(db, &call.commits, &context, &found.remove(0), key, &body).await {
+        Ok(made) => Ok(Answer::ok(made)),
         Err(stop) => stop.answer("correction_failed", StatusCode::BAD_REQUEST),
     }
+}
+
+/// The correction that a body or a call describes, of the return of this page.
+pub(crate) async fn corrected(
+    db: &Pool,
+    commits: &Commits,
+    context: &Context,
+    page: &Row,
+    key: String,
+    body: &Value,
+) -> Result<Value, Stop> {
+    let (id, remedy) = (text(page, "return_shipment_id")?, text(page, "remedy_id")?);
+    let correction = Correction::read(key, body)?;
+    let stream = returns::stream(id);
+    let of = Return::of(&stored(db, &stream).await?)?;
+    let event = correction.decide(&of, remedy, &context.performed_by_user_id, &now())?;
+    let expected = version(body).unwrap_or(of.version);
+    let version = append(db, commits, context, &stream, expected, &[event]).await?;
+    Ok(json!({ "returnShipmentId": id, "version": version }))
 }
 
 /// A parcel that nobody could name when it arrived.
@@ -360,8 +365,7 @@ pub async fn reconcile(db: &Pool, call: Call) -> Result<Answer, Failed> {
         Err(refused) => return Ok(refused),
     };
     let package = call.params.get("unidentifiedPackageId");
-    let pages = all(db, PACKAGE, &[Bind::Text(package)]).await?;
-    let Some(page) = pages.first() else {
+    let Some(facility) = facility_of(db, package).await? else {
         let status = StatusCode::NOT_FOUND;
         return Ok(Answer::error(status, "not_found", NO_PACKAGE));
     };
@@ -370,33 +374,58 @@ pub async fn reconcile(db: &Pool, call: Call) -> Result<Answer, Failed> {
         .filter(|body| !body.is_null())
         .ok_or_else(thrown)?;
     let named = said_of(&body, "returnShipmentId")?;
-    let found = returns::named(db, &named, text(page, "facility_id")?).await?;
-    let (code, status) = ("reconciliation_conflict", StatusCode::CONFLICT);
-    let [target] = &found[..] else {
-        return Ok(Answer::error(status, code, NOT_EXPECTED));
-    };
-    let id = text(target, "return_shipment_id")?;
-    let reason = said_of(&body, "reason")?;
-    let stream = stream_of(package);
     let made = async {
-        let unnamed = Unnamed::of(&stored(db, &stream).await?)?;
-        let user = &context.performed_by_user_id;
-        match unnamed.decide(id, &reason, user, &now())? {
-            Some(event) => {
-                let version = unnamed.version;
-                append(db, &call.commits, &context, &stream, version, &[event]).await
-            }
-            None => Ok(unnamed.version),
-        }
+        let id = expected_at(db, &named, &facility).await?;
+        let reason = said_of(&body, "reason")?;
+        reconciled(db, &call.commits, &context, package, &id, &reason).await
     };
     match made.await {
-        Ok(version) => Ok(Answer::ok(json!({
-            "unidentifiedPackageId": package,
-            "returnShipmentId": id,
-            "version": version,
-        }))),
-        Err(stop) => stop.answer(code, status),
+        Ok(made) => Ok(Answer::ok(made)),
+        Err(stop) => stop.answer("reconciliation_conflict", StatusCode::CONFLICT),
     }
+}
+
+/// The facility that a parcel without a name arrived at, if it is known.
+pub(crate) async fn facility_of(db: &Pool, package: &str) -> Result<Option<String>, Failed> {
+    let pages = all(db, PACKAGE, &[Bind::Text(package)]).await?;
+    let page = pages.first();
+    page.map(|page| text(page, "facility_id").map(str::to_owned))
+        .transpose()
+}
+
+/// The id of the one return of a facility that this names.
+pub(crate) async fn expected_at(db: &Pool, named: &str, facility: &str) -> Result<String, Stop> {
+    let found = returns::named(db, named, facility).await?;
+    let [target] = &found[..] else {
+        return Err(Stop::Told(NOT_EXPECTED));
+    };
+    Ok(text(target, "return_shipment_id")?.to_owned())
+}
+
+/// Writes down that a parcel is of this return. One that is already is left as it is.
+pub(crate) async fn reconciled(
+    db: &Pool,
+    commits: &Commits,
+    context: &Context,
+    package: &str,
+    id: &str,
+    reason: &str,
+) -> Result<Value, Stop> {
+    let stream = stream_of(package);
+    let unnamed = Unnamed::of(&stored(db, &stream).await?)?;
+    let user = &context.performed_by_user_id;
+    let version = match unnamed.decide(id, reason, user, &now())? {
+        Some(event) => {
+            let version = unnamed.version;
+            append(db, commits, context, &stream, version, &[event]).await?
+        }
+        None => unnamed.version,
+    };
+    Ok(json!({
+        "unidentifiedPackageId": package,
+        "returnShipmentId": id,
+        "version": version,
+    }))
 }
 
 /// The version the stream has with the events.

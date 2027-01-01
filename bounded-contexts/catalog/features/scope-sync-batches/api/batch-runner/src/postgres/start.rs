@@ -466,6 +466,7 @@ impl Fan<'_> {
             "scope": scope,
             "selectedUnits": self.units.iter().map(|unit| &unit.value).collect::<Vec<_>>(),
             "preview": self.plan,
+            "batchId": self.start.purse.batch,
         });
         let id = match begun {
             Some(id) => id,
@@ -564,7 +565,7 @@ impl Fan<'_> {
             let units = self.plan["units"].as_array().into_iter().flatten();
             let mut planned = units.filter(|of| of["unitKey"] == unit.value["unitKey"]);
             let planned = planned.next().ok_or(Error::State)?;
-            let refusal = paid::refusal(handler, self.settings, purse, planned).await?;
+            let refusal = paid::refusal(handler, self.settings, purse, run, planned).await?;
             if let Some(words) = refusal {
                 return Err(fail(words));
             }

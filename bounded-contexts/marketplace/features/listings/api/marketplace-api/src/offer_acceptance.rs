@@ -227,18 +227,18 @@ fn known(id: &str, listing: &str) -> Result<(), Stop> {
 }
 
 /// What a seller asks for.
-#[derive(Debug, PartialEq)]
-struct Asked {
-    id: String,
-    listing: String,
+#[derive(Debug, Default, PartialEq)]
+pub struct Asked {
+    pub id: String,
+    pub listing: String,
     /// Of the fee the seller was shown.
-    fingerprint: Option<String>,
-    name: String,
-    hash: Option<String>,
-    batch: Option<String>,
-    size: Option<f64>,
+    pub fingerprint: Option<String>,
+    pub name: String,
+    pub hash: Option<String>,
+    pub batch: Option<String>,
+    pub size: Option<f64>,
     /// The offers of the batch, each with its listing.
-    offers: Vec<(String, String)>,
+    pub offers: Vec<(String, String)>,
 }
 
 impl Asked {
@@ -341,7 +341,8 @@ pub async fn accept(
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
-    match accepted(market, maker, id, &body).await {
+    let made = async { accepted(market, maker, Asked::read(id, &body)?).await };
+    match made.await {
         Ok(done) => Ok(Answer::new(StatusCode::CREATED, answered(&done))),
         Err(stop) => refused(stop),
     }
@@ -360,9 +361,8 @@ pub async fn stored_of(
 }
 
 /// `acceptOffer`
-async fn accepted(market: Market<'_>, maker: &Maker, id: &str, body: &Value) -> Result<Done, Stop> {
+pub async fn accepted(market: Market<'_>, maker: &Maker, asked: Asked) -> Result<Done, Stop> {
     let (db, seller) = (market.db, maker.account());
-    let asked = Asked::read(id, body)?;
     known(&asked.id, &asked.listing)?;
     let attempt = asked.attempt(seller)?;
     if let Some(first) = earlier(db, maker, &attempt).await? {

@@ -33,6 +33,7 @@ use chase_sets_owner_writes::{Failure, Finished, OwnerWrite, Write, predicate};
 use chase_sets_projection_runner::{Fact, js};
 use http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 const LIMITED: &str = "marketplace.listing.purchase-limits-updated";
 const CERTIFIED: &str = "marketplace.listing.certification-number-set";
@@ -97,6 +98,11 @@ pub enum Refused {
 }
 
 impl Refused {
+    /// The same refusal with its reason. A route says only that it is one, and an agent is told why.
+    pub fn because(self, why: impl Into<Cow<'static, str>>) -> Stop {
+        Stop::Because(self, why.into())
+    }
+
     fn told(self) -> Answer {
         let status = match self {
             Self::SoldOut
@@ -160,6 +166,7 @@ const SOLD_OUT: &str = "Every unit you offered here has sold. Set how many are f
 #[derive(Debug, PartialEq)]
 pub enum Stop {
     Refused(Refused),
+    Because(Refused, Cow<'static, str>),
     /// A refusal that says more than its words.
     Told(Answer),
     /// Another writer was first.
@@ -254,14 +261,15 @@ pub fn changed(made: Result<Answer, Stop>) -> Result<Answer, Failed> {
 pub fn answered(made: Result<Answer, Stop>) -> Result<Answer, Failed> {
     match made {
         Ok(answer) | Err(Stop::Told(answer)) => Ok(answer),
-        Err(Stop::Refused(refused)) => Ok(refused.told()),
+        Err(Stop::Refused(refused) | Stop::Because(refused, _)) => Ok(refused.told()),
         Err(Stop::Overtaken) => Err(StoreError::Conflict.into()),
         Err(Stop::Awaited(why)) => Err(Failed(why.into())),
         Err(Stop::Failed(failed)) => Err(failed),
     }
 }
 
-async fn made(
+/// The same for a body that was read. The events of the change are recorded for its answer.
+pub async fn made(
     db: &Pool,
     maker: &Maker,
     step: Step,
@@ -518,9 +526,10 @@ impl Asked {
         let is_withdrawn = listing.status == Status::Withdrawn;
         match self {
             Self::Price(asked) => {
-                if !listing.native || !previews::is_price(&asked.amount) {
-                    return Err(Refused::Rejected.into());
+                if !listing.native {
+                    return Err(Refused::Rejected.because(price::CHANNEL_ONLY));
                 }
+                priced(&asked.amount)?;
                 // Each unit keeps the terms it was listed at, so the terms in force are not asked.
                 let payload = price::decide(facts, &listing.account, asked, Ok(()));
                 Ok(payload
@@ -553,11 +562,20 @@ impl Asked {
     }
 }
 
+/// `normalizePriceAmount`: whether a price is one.
+pub fn priced(amount: &str) -> Result<(), Stop> {
+    if previews::is_price(amount) {
+        return Ok(());
+    }
+    price::check(amount).map_err(undecided)?;
+    Err(Refused::Rejected.into())
+}
+
 /// Terms nobody can work a price out by fail, and say which account they are of in no answer.
 pub fn undecided(decision: Decision) -> Stop {
     match decision {
         Decision::Refused(words) if words == price::BELOW_FEE => Refused::Fee.into(),
-        Decision::Refused(words) if words != price::TERMS => Refused::Rejected.into(),
+        Decision::Refused(words) if words != price::TERMS => Refused::Rejected.because(words),
         _ => Failed("a listing's change could not be decided".into()).into(),
     }
 }
@@ -586,7 +604,7 @@ fn most(value: Option<&Value>) -> Result<Option<f64>, Failed> {
     Ok(Some(number).filter(|number| number.is_finite()))
 }
 
-const LIMITS: [&str; 3] = [
+pub const LIMITS: [&str; 3] = [
     "maxUnitsPerOrder",
     "maxUnitsPerDay",
     "maxUnitsPerCustomerAccount",
@@ -608,9 +626,26 @@ pub fn number(number: Option<f64>) -> Value {
 
 /// `normalizePurchaseLimits`: whether each is a number of units the listing has, and none is over the next.
 pub fn fit(limits: &Limits, cap: i64) -> bool {
-    let is_one = |limit: &f64| limit.fract() == 0.0 && (1.0..=cap as f64).contains(limit);
-    let given = || limits.iter().flatten();
-    given().all(is_one) && given().is_sorted()
+    misfit(limits, cap).is_none()
+}
+
+/// Why they are none.
+pub fn misfit(limits: &Limits, cap: i64) -> Option<String> {
+    let names = ["order", "day", "customer account"].map(|of| format!("aximum units per {of}"));
+    for (limit, name) in limits.iter().zip(&names) {
+        let Some(limit) = limit else { continue };
+        if limit.fract() != 0.0 || *limit < 1.0 {
+            return Some(format!("M{name} must be a positive whole number."));
+        }
+        if *limit > cap as f64 {
+            return Some(format!("M{name} cannot exceed the listing quantity cap."));
+        }
+    }
+    let over = [(0, 1), (1, 2), (0, 2)].into_iter().find(|(one, next)| {
+        let both = limits[*one].zip(limits[*next]);
+        both.is_some_and(|(one, next)| one > next)
+    });
+    over.map(|(one, next)| format!("M{} cannot exceed m{}.", names[one], names[next]))
 }
 
 /// The limits a listing has now.
@@ -750,6 +785,17 @@ pub mod tests {
         Err(Stop::Refused(Refused::Rejected))
     }
 
+    fn because<T>(why: &'static str) -> Result<T, Stop> {
+        Err(Refused::Rejected.because(why))
+    }
+
+    #[test]
+    fn a_route_says_a_refusal_without_its_reason() {
+        let plain = answered(rejected()).unwrap();
+        assert_eq!(answered(because("A reason.")).unwrap(), plain);
+        assert_eq!(plain.body["error"]["message"], REJECTED);
+    }
+
     #[test]
     fn what_is_wrong_first_is_told_first() {
         let long = "a".repeat(1025);
@@ -812,6 +858,30 @@ pub mod tests {
         ] {
             assert_eq!(fit(&limits, 3), is_fit, "{limits:?}");
         }
+        for (limits, why) in [
+            (
+                [Some(4.0), Some(0.0), None],
+                "Maximum units per order cannot exceed the listing quantity cap.",
+            ),
+            (
+                [Some(3.0), Some(0.5), None],
+                "Maximum units per day must be a positive whole number.",
+            ),
+            (
+                [Some(3.0), Some(2.0), Some(1.0)],
+                "Maximum units per order cannot exceed maximum units per day.",
+            ),
+            (
+                [None, Some(2.0), Some(1.0)],
+                "Maximum units per day cannot exceed maximum units per customer account.",
+            ),
+            (
+                [Some(2.0), None, Some(1.0)],
+                "Maximum units per order cannot exceed maximum units per customer account.",
+            ),
+        ] {
+            assert_eq!(misfit(&limits, 3).as_deref(), Some(why));
+        }
     }
 
     #[test]
@@ -837,9 +907,10 @@ pub mod tests {
         }
         let mut elsewhere = listing::folded(&history(&[], &[]), ID).unwrap().unwrap();
         elsewhere.native = false;
-        for asked in [&asked, &read(Step::Price, costs("9")).unwrap()] {
-            assert_eq!(asked.decide(&[], &elsewhere, &[]), rejected());
-        }
+        assert_eq!(asked.decide(&[], &elsewhere, &[]), rejected());
+        let priced = read(Step::Price, costs("9")).unwrap();
+        let why = price::CHANNEL_ONLY;
+        assert_eq!(priced.decide(&[], &elsewhere, &[]), because(why));
         let gone = history(&[], &[("withdrawn", json!({}))]);
         assert_eq!(decided(&asked, &gone, &[]), rejected());
     }
@@ -854,10 +925,18 @@ pub mod tests {
         assert_eq!(kind, price::UPDATED);
         assert_eq!(data["priceAmount"], "13.50");
         assert_eq!(data["priceCurrencyCode"], "USD");
-        for amount in ["", "ten", "0", "0.00", "-1", "1.005", "10000000000"] {
-            assert_eq!(decided(amount, &[]), rejected(), "{amount}");
+        for amount in ["", "ten", "-1", "1.005", "10000000000"] {
+            let why = "Listing price must use dollars and cents within the supported money range.";
+            assert_eq!(decided(amount, &[]), because(why), "{amount}");
         }
-        assert_eq!(decided("9", &[("withdrawn", json!({}))]), rejected());
+        for amount in ["0", "0.00"] {
+            let why = "Listing price must be greater than zero.";
+            assert_eq!(decided(amount, &[]), because(why), "{amount}");
+        }
+        assert_eq!(
+            decided("9", &[("withdrawn", json!({}))]),
+            because("Withdrawn listings cannot be updated.")
+        );
         // The fee is more than that.
         assert_eq!(decided("0.01", &[]), Err(Refused::Fee.into()));
     }
@@ -907,7 +986,8 @@ pub mod tests {
         let paused = |reason: Value| ("paused", json!({ "reason": reason }));
         let by_seller = Ok(Some((PAUSED, json!({ "reason": "seller" }))));
         let told = |events: &[(&str, Value)]| decided(&Asked::Pause, &history(&[], events), &[]);
-        assert_eq!(told(&[]), rejected());
+        let why = "Only active listings can be paused.";
+        assert_eq!(told(&[]), because(why));
         assert_eq!(told(&[("published", json!({}))]), by_seller);
         assert_eq!(told(&[paused("inventory-capacity".into())]), by_seller);
         for reason in [json!("seller"), Value::Null] {

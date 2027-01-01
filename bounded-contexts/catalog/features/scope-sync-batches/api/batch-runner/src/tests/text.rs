@@ -51,7 +51,7 @@ fn the_rules_are_the_incumbent_text() {
             WORKER,
             "  async function processClaim(",
             "\n  }\n",
-            0x5b1e_4070_1ccd_7656,
+            0x0965_d0dd_c3f4_6022,
         ),
         (
             WORKER,
@@ -75,7 +75,7 @@ fn the_rules_are_the_incumbent_text() {
             STORE,
             "  async function recordTerminal(",
             "\n  }\n",
-            0xed5e_d578_261a_d062,
+            0x9b91_4b2b_9ef3_d03d,
         ),
         (
             STORE,
@@ -123,7 +123,7 @@ fn the_rules_are_the_incumbent_text() {
             STORE,
             "  async function recordRunning(",
             "\n  }\n",
-            0xc90d_fbfb_5155_6f2a,
+            0xd094_1e61_f2b2_7d6c,
         ),
         (
             STORE,
@@ -183,19 +183,19 @@ fn the_rules_are_the_incumbent_text() {
             RUNS,
             "  async function enqueueCatalogSyncRun(",
             "\n  }\n",
-            0x16c9_3f17_2af1_1045,
+            0xaac1_1a43_1670_65fd,
         ),
         (
             RUNS,
             "  async function fanout(",
             "\n  }\n",
-            0xa2c9_4bb0_0e05_8d15,
+            0xdd82_648d_5854_123c,
         ),
         (
             JOBS,
             "  async function enqueueIntegrationJob(",
             "\n  }\n",
-            0xfd3f_5412_536d_a5b0,
+            0xe541_9490_bcab_6589,
         ),
         (
             REQUESTS,
@@ -435,9 +435,9 @@ fn the_rules_are_the_incumbent_text() {
             CREDITS,
             "const costUnknown =",
             "\n/** Whether a stored reason",
-            0x9aa5_f9a6_3d74_0280,
+            0xb1b1_300f_4231_1215,
         ),
-        (CREDITS, "const overLimit =", "\n}\n", 0x66a9_d0ab_7a00_038b),
+        (CREDITS, "const overLimit =", "\n}\n", 0xbc0d_e5c6_e13f_389f),
         (
             STORE,
             "function circuitOpenProviders(",
@@ -452,9 +452,15 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             IMPORTS,
-            "export function readBatchImportRefusal(",
+            "export function storeBatchImport<T>(",
             "\n}\n",
-            0xfd39_e5a2_ac59_4931,
+            0xe90a_27b7_25b2_5dc8,
+        ),
+        (
+            IMPORTS,
+            "async function readBatch(",
+            "\n}\n",
+            0x2ffa_ab5d_997c_d708,
         ),
         (
             RUNS,
@@ -480,7 +486,10 @@ fn the_rules_are_the_incumbent_text() {
 #[cfg(feature = "native-postgres")]
 #[test]
 fn the_words_are_the_incumbents() {
-    use crate::postgres::{CANCELLED, NOT_FOUND};
+    use crate::postgres::{ASKED_ALREADY, CANCELLED, NOT_FOUND};
+    use catalog_source_observation_run_status::import_credits::NOT_CONFIRMED;
+    assert!(IMPORTS.contains(&format!("throw new Error({ASKED_ALREADY:?})")));
+    assert!(CREDITS.contains(&format!("notConfirmed =\n  {NOT_CONFIRMED:?};")));
     assert!(CONTRACTS.contains(&format!(
         "OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE = {CANCELLED:?};"
     )));

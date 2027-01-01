@@ -35,7 +35,7 @@ const conflict = { status: 409 } as const;
 /** Cards, by what is special about each. */
 const cards = { whole: 801, slab: 802, unmeasured: 803 } as const;
 /** Places, by what is special about each. */
-const places = { shop: id("loc", 801), bare: id("loc", 802) } as const;
+export const places = { shop: id("loc", 801), bare: id("loc", 802) } as const;
 const measureOf = (n: number): Row => ({
   catalogItemId: card(n),
   productId: product(n),
@@ -58,7 +58,7 @@ const psa = (more: Row = {}): Row => ({
 const known = new WeakSet<Bench>();
 
 /** The standard terms are in force, nothing is asked of a listing's evidence, and there is something to list. */
-async function begin(bench: Bench, evidence: unknown = null) {
+export async function begin(bench: Bench, evidence: unknown = null) {
   await held(bench, [schedule(1)]);
   await inForce(bench, policyKey, evidence);
   if (known.has(bench)) return;
@@ -93,7 +93,7 @@ const oddItems = ["inv_a b", `inv_${"x".repeat(1_100)}`, "inv_\u{1f409}"] as con
 
 let made = 8_000;
 /** An item of the seller's that Marketplace knows, some of it held. */
-async function stocked({ databases }: Bench, total: number, change: Row = {}, taken = 0): Promise<string> {
+export async function stocked({ databases }: Bench, total: number, change: Row = {}, taken = 0): Promise<string> {
   const [one, hold] = [id("inv", (made += 1)), id("hld", made)];
   for (const side of sides) {
     const db = databases.on(side, context);
@@ -118,12 +118,12 @@ async function stocked({ databases }: Bench, total: number, change: Row = {}, ta
   }
   return (change.item_id as string | undefined) ?? one;
 }
-const ofSlab = (graded: Row = psa()): Row => ({
+export const ofSlab = (graded: Row = psa()): Row => ({
   catalog_catalog_item_id: card(cards.slab),
   product_id: product(cards.slab),
   graded_card: graded,
 });
-const ofUnmeasured = {
+export const ofUnmeasured = {
   catalog_catalog_item_id: card(cards.unmeasured),
   product_id: product(cards.unmeasured),
 } as const;

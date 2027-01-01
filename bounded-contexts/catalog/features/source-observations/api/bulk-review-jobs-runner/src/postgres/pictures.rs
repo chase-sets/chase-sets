@@ -336,13 +336,13 @@ impl Studio {
             let status = status.as_u16();
             let words = format!("{of} request failed with {status} for {address}.");
             let cause = match status {
-                404 => Some(Cause::NotFound),
-                408 | 429 | 500.. => Some(Cause::Passing),
-                _ => None,
+                404 => Cause::NotFound,
+                408 | 429 | 500.. => Cause::Passing,
+                _ => Cause::Invalid,
             };
             return Err(Miss {
                 status: Some(status),
-                cause,
+                cause: Some(cause),
                 ..Miss::told(words)
             });
         }
@@ -360,7 +360,10 @@ impl Studio {
         // Without a type it is taken for what it should be.
         if !is_lorcana && !["", WEBP].contains(&kind.as_str()) {
             let words = format!("TCGdex high quality asset must be image/webp for {address}.");
-            return Err(Miss::told(words));
+            return Err(Miss {
+                cause: Some(Cause::Invalid),
+                ..Miss::told(words)
+            });
         }
         Ok(body)
     }

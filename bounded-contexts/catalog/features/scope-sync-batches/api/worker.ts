@@ -52,7 +52,8 @@ export function createScopeSyncBatchWorker(deps: {
     return processed;
   }
 
-  async function processClaim(claim: ClaimedScopeSyncBatchUnit): Promise<void> {
+  async function processClaim(claimed: ClaimedScopeSyncBatchUnit): Promise<void> {
+    let claim = claimed;
     try {
       const run = claim.syncRunId
         ? await deps.getCatalogSyncRun({ syncRunId: claim.syncRunId, context: claim.context })
@@ -60,6 +61,7 @@ export function createScopeSyncBatchWorker(deps: {
             scope: claim.plan.scope,
             context: claim.context,
             creditLimitBatchId: claim.batchId,
+            ...(claim.attemptCount === undefined ? {} : { creditLimitAttempt: claim.attemptCount }),
             ...(claim.importAgainSince === undefined ? {} : { importAgainSince: claim.importAgainSince }),
             ...(claim.attemptCount === undefined
               ? {}
@@ -72,6 +74,7 @@ export function createScopeSyncBatchWorker(deps: {
       }
       if (!claim.syncRunId) {
         await deps.repository.recordRunning({ claim, syncRunId: run.syncRunId });
+        claim = { ...claim, syncRunId: run.syncRunId };
       }
       if (run.status === "completed") {
         await deps.repository.recordTerminal({ claim, state: "completed", errorMessage: null });
