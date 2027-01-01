@@ -102,3 +102,20 @@ export function createOrderingRefundedOrderRunners({
     }),
   ];
 }
+
+export function createOrderingInterruptedOrderRunners({
+  services,
+  controlPlane,
+  logger,
+}: Pick<WorkerJobInput<unknown>, "services" | "controlPlane" | "logger">): readonly WorkerRunner[] {
+  const orders = (services.ordering as OrderingServices | undefined)?.orders;
+  if (!orders?.releaseInterruptedOrderCreations) return [];
+  return [
+    createScheduledJobRunner("ordering.interrupted-order-release", 60_000, controlPlane, async () => {
+      const result = await orders.releaseInterruptedOrderCreations({}, SYSTEM_CONTEXT);
+      logger.info("Interrupted order creations were checked.", { type: "ordering.interrupted-order-release", result });
+      if (result.failed > 0) throw new Error(`Releasing failed for ${result.failed} interrupted order creation(s).`);
+      return result.released;
+    }),
+  ];
+}
