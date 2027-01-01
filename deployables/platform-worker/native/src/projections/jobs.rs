@@ -43,6 +43,7 @@ use chase_sets_marketplace_review_opportunity_publication_runner::postgres as op
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
 use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
 use chase_sets_marketplace_unlisted_stock_runner::postgres as unlisted_stock;
+use chase_sets_ordering_api::interrupted as interrupted_orders;
 use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
 use chase_sets_payments_api::reconciliation as payments;
 use chase_sets_payments_refund_effect_runner::postgres as refund_effects;
@@ -141,6 +142,7 @@ jobs! {
     "ordering.payment-deadline-sweep" => payment_deadlines::run_payment_deadlines, PaymentDeadlines, FURTHER;
     "ordering.payment-dispute-lost" => payment_deadlines::run_lost_disputes, LostDisputes, FURTHER;
     "ordering.refunded-order-cancellation" => payment_deadlines::run_refunded_orders, RefundedOrders, FURTHER;
+    "ordering.interrupted-order-release" => interrupted_orders::run_interrupted_orders, InterruptedOrders;
     "payments.refund-decisions" => refund_effects::run_refund_decisions, RefundDecisions;
     "payments.reconciliation" => payments::run_payment_reconciliation, PaymentReconciliation, FURTHER;
     "payments.wallet-funding-reconciliation" => wallet_fundings::run_wallet_funding_reconciliation, WalletFundingReconciliation, FURTHER;

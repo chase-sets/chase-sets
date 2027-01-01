@@ -39,6 +39,17 @@ export function signal() {
   });
   return { promise, resolve };
 }
+/** Runs the passes of a listing check, and of the move it makes, until it ends. Returns how many there were. */
+export async function finishListingCheck(
+  db: ReturnType<ReturnType<typeof credentialDatabase>>,
+  matches: { processListingCheck(): Promise<number> },
+) {
+  for (let passes = 0; passes < 50; passes++) {
+    await db.query("UPDATE channels_ebay_listing_checks SET due_at=now() WHERE state='checking' AND lease_id IS NULL");
+    if (!(await matches.processListingCheck())) return passes;
+  }
+  throw new Error("The listing check does not end.");
+}
 export function fixture(suffix: string) {
   const db = credentialDatabase(`ebay_${suffix}`);
   beforeAll(async () => {

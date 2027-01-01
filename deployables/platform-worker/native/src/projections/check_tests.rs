@@ -32,12 +32,11 @@ fn told(held: Vec<Refused>) -> BTreeSet<(String, &'static str)> {
 }
 
 /// What is named whatever the settings say, until it has a native runner.
-const ALWAYS: [(&str, &str); 5] = [
+const ALWAYS: [(&str, &str); 4] = [
     (
         "job:catalog.source-observation-integration-jobs.lane-1",
         "typescript-only",
     ),
-    ("ordering.interrupted-order-release", "typescript-only"),
     ("projection-generation-retention", "typescript-only"),
     ("projection-ledger-compaction", "typescript-only"),
     ("waiting-refunds", "typescript-only"),

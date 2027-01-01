@@ -19,12 +19,11 @@ const LIMIT: Duration = Duration::from_secs(6);
 type Runs = fn(&Settings) -> bool;
 
 /// The jobs that only the TypeScript worker has, and whether these settings let it run them.
-const UNPORTED: [(&str, Runs); 3] = [
+const UNPORTED: [(&str, Runs); 2] = [
     (
         "job:catalog.source-observation-integration-jobs.lane-1",
         |_| true,
     ),
-    ("ordering.interrupted-order-release", |_| true),
     ("channels.listing-recheck", |settings| {
         settings.rechecks_channel_listings
     }),
@@ -104,7 +103,11 @@ pub async fn check(env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
                 let databases = control.into_iter().chain(config.databases());
                 found.extend(unreached("database", databases).await);
                 let control = config.schedule_control().map(|pool| ("control", pool));
-                let pools = config.schedule_contexts().into_iter().flatten();
+                let pools = config.schedule_contexts();
+                if pools.is_none() {
+                    found.push(of("pools", "not-asked"));
+                }
+                let pools = pools.into_iter().flatten();
                 found.extend(unreached("pool", control.into_iter().chain(pools)).await);
             }
             None => found.push(of("host", "configuration")),
