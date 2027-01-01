@@ -38,7 +38,7 @@ impl Confirming<'_> {
             body: Some(&body),
             ..Question::default()
         };
-        let told = self.others.offer.ask(&self.asker, question).await?;
+        let told = self.asked.offer.ask(&self.asker, question).await?;
         let mut receipts = Receipts::default();
         let offer = if told.status.is_success() {
             receipts.add(&Receipts::heard(&told));

@@ -93,7 +93,7 @@ impl Confirming<'_> {
             ],
             ..Question::default()
         };
-        succeeded(self.others.orders.ask(&self.asker, question).await?)
+        succeeded(self.asked.orders.ask(&self.asker, question).await?)
     }
 
     /// `createCheckoutOrdersThroughOrdering`, for the preview the holds were placed for.
@@ -120,7 +120,7 @@ impl Confirming<'_> {
             body: Some(&body),
             ..Question::default()
         };
-        succeeded(self.others.order.ask(&self.asker, question).await?)
+        succeeded(self.asked.order.ask(&self.asker, question).await?)
     }
 
     /// `recordOrdersCreated`

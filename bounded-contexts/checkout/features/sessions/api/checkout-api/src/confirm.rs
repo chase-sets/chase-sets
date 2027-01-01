@@ -12,7 +12,7 @@ pub(crate) mod stock;
 
 use crate::{
     Row,
-    others::{Others, refusal},
+    others::{AskedRoutes, Others, refusal},
     receipts::Receipts,
     session_address::{self, Sent},
     session_change::{Chooser, INVALID, Way},
@@ -130,6 +130,7 @@ pub struct Confirming<'a> {
     pub actor: Actor,
     pub asker: Asker,
     pub others: &'a Others,
+    pub asked: &'a AskedRoutes,
     pub easypost: &'a EasyPost,
     pub signals: &'a Signals,
     /// What the buyer wants to be read after, as the request says.

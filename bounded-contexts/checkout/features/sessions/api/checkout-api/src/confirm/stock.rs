@@ -456,7 +456,7 @@ impl Confirming<'_> {
                 body: Some(&body),
                 ..Question::default()
             };
-            let why = match self.others.hold.ask(&self.asker, question).await {
+            let why = match self.asked.hold.ask(&self.asker, question).await {
                 Ok(told) if told.status.is_success() => Ok(told.body),
                 Ok(told) if is_taken(told.status, &told.body) => return Ok(Came::Taken),
                 Ok(told) if !is_unsure(told.status) => return Err(Halt::heard(told)),
@@ -490,7 +490,7 @@ impl Confirming<'_> {
         };
         let Told {
             status, mut body, ..
-        } = self.others.hold_attempt.ask(&self.asker, question).await?;
+        } = self.asked.hold_attempt.ask(&self.asker, question).await?;
         if status == StatusCode::NOT_FOUND {
             return Ok(None);
         }

@@ -63,7 +63,7 @@ impl Confirming<'_> {
             ..Question::default()
         };
         // Whatever else is said, Payments decides it again when it is asked to start the payment.
-        let told = self.others.payment_start.ask(&self.asker, question).await;
+        let told = self.asked.payment_start.ask(&self.asker, question).await;
         if let Err(Failed(why)) = &told {
             tracing::warn!(
                 r#type = "checkout.payment-start-unread",
@@ -202,12 +202,12 @@ impl Confirming<'_> {
         has_card: bool,
     ) -> Result<Told, Halt> {
         if !status.headers.is_empty() {
-            let told = self.others.payable.ask(&self.asker, status).await?;
+            let told = self.asked.payable.ask(&self.asker, status).await?;
             if !told.status.is_success() {
                 return Ok(told);
             }
         }
-        heard(self.others.payment.ask(&self.asker, start).await, has_card)
+        heard(self.asked.payment.ask(&self.asker, start).await, has_card)
     }
 
     fn body(&self, asked: &Asked<'_>, orders: &[Value], fingerprint: &str) -> Value {
