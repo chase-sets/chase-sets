@@ -39,6 +39,8 @@ export const fulfillment: Subject = {
       "SELECT, INSERT, UPDATE ON event_store_streams",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
+    // For when added money can be spent.
+    payments: ["SELECT ON platform_policy_documents, payments_wallet_funding_creation_reservations"],
     // For what a seller still has to ship or to pick, and where to.
     channels: [
       "SELECT ON channel_fulfillment_orders, channels_connection_facts, channel_order_lines, channels_ebay_order_lines",

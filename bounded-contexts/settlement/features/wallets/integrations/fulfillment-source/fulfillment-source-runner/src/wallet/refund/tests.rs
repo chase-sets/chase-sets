@@ -4,7 +4,7 @@ use crate::{
     tests::{fold, with},
     wallet::{
         OPENED,
-        prepaid::tests::{Stream, at, clawed, funded, lost, opened, placed, posted, refund},
+        prepaid::tests::{Stream, at, clawed, free, funded, lost, opened, placed, posted, refund},
     },
 };
 
@@ -121,7 +121,7 @@ fn a_refund_sets_its_money_aside_once() {
     assert_eq!(answer(&stream, of("wfp_1", 600)), Ok(Ok(id.clone())));
     let conflict = Ok(Err(Refusal::IdentityConflict));
     assert_eq!(answer(&stream, of("wfp_1", 500)), conflict);
-    assert_eq!(fold(&stream.0).unwrap().spendable(), "74.00");
+    assert_eq!(fold(&stream.0).unwrap().spendable(&free()), "74.00");
     // It is still the same refund once it is paid, and over once it is not.
     let paid = stream.and([committed()]);
     assert_eq!(answer(&paid, of("wfp_1", 600)), Ok(Ok(id)));

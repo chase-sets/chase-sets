@@ -569,7 +569,7 @@ Production took this step without `collision-case`, from 173 groups to 200. That
 
 After the handoff, check each group as above, and then check in staging only:
 
-1. Confirm a checkout and pay. Confirming asks Payments every half second until `reserve-outcome` and then `payment-orders` have followed the reservation, and gives up after 24 tries. The order waits for `payment-capture` before it can ship. The release's Buy Now probe shows neither wait, because it stops at the checkout review and creates no order. Confirm that the order has one shipment.
+1. Confirm a checkout and pay. Confirming asks Payments every half second until `reserve-outcome` and then `payment-orders` have followed the reservation, and gives up after 30 seconds. The order waits for `payment-capture` before it can ship. The release's Buy Now probe shows neither wait, because it stops at the checkout review and creates no order. Confirm that the order has one shipment.
 2. Cancel an order that has not shipped, and confirm that its page and its shipment both say so and that its stock is back once.
 3. Open a support request on a delivered order and confirm that Settlement holds the seller's funds once. Resolve it, and confirm that the hold ends once.
 
@@ -636,7 +636,7 @@ The ninth step is ten groups that follow money and sold quantities. Staging list
 | Payments | `cancel-refund` | Ordering | Reserves the refund of a cancelled order that was paid |
 | Payments | `support-refund` | Platform Operations, Fulfillment | Reserves the refund that a support case ended in, less a return label where that applies |
 | Settlement | `hold-release` | Platform Operations, Payments | Ends the hold on a sale once what it waits for has happened, such as a refund that is paid and debited or a dispute the seller won |
-| Settlement | `payment-source` | Payments | Credits sellers for a captured payment, debits them for a refund or a dispute, and records what each order adds to the protection reserve |
+| Settlement | `payment-source` | Payments; asks Identity | Credits sellers for a captured payment, debits them for a refund or a dispute, and records what each order adds to the protection reserve |
 | Settlement | `funding-source` | Payments | Credits added funds to a wallet and takes back refunded or disputed ones |
 | Settlement | `coverage-reserve` | Platform Operations | Reserves the platform coverage a support case asks for, or records why not |
 | Settlement | `coverage-recover` | Inventory | Posts the value of a recovered item to the coverage of its remedy |
@@ -684,7 +684,7 @@ The eleventh step is two groups. Staging lists both, and production `policy-pric
 
 Neither calls a provider. Their staging censuses were clean on 2026-12-31: `order-reserve` applied 149 facts and `policy-pricing` 4. On that day each was at an active generation with no blocked stream and no unfinished rebuild. Read these again before an environment lists them.
 
-1. `order-reserve`: Checkout's confirm waits up to about 15 s until the order's stock is held and Payments' copy of the order says so. A host that starts gives every group a turn first, which took about 90 s in staging on 2026-12-31. So `native-group-order.ts` gives `order-reserve` its first turn just before `reserve-outcome`, and that one just before `payment-orders`, whose last write was 17 s after that start. A confirm that meets a start can therefore still be answered `payment_start_pending`, as before this step, because `payment-orders` is native already. It can be sent again.
+1. `order-reserve`: Checkout's confirm waits up to about 30 s until the order's stock is held and Payments' copy of the order says so. A host that starts gives every group a turn first, which took about 90 s in staging on 2026-12-31. So `native-group-order.ts` gives `order-reserve` its first turn just before `reserve-outcome`, and that one just before `payment-orders`, whose last write was 17 s after that start. A confirm that meets a start can therefore still be answered `payment_start_pending`, as before this step, because `payment-orders` is native already. It can be sent again.
 2. `order-reserve`: that reading covers a start only. In steady operation a confirm needs a turn of three native groups one after the other instead of two, each behind the turn that is running, and a large Catalog import makes turns wait longest. So an environment lists the group only while its host gives small groups a second turn, and before production lists it, time confirms in staging, or count the `payment_start_pending` answers, at rest and during an import. The stored facts show part of it without placing an order: the time from `ordering.order.created` to `ordering.order.reservation-confirmed`. With `order-reserve` on TypeScript it was 3 to 8 s for the five orders staging got from 2026-12-26 to 2026-12-30.
 3. `order-reserve`: the read of an item's holds goes over every hold event of the tenant and may take 5 seconds at most. Staging had 187 such events and the read took 10 ms. Time it on the environment's largest tenant.
 
@@ -697,7 +697,7 @@ The twelfth step is three groups, and only staging lists them. It needs no bindi
 | Target | Group | Sources beyond the target | What it does |
 | --- | --- | --- | --- |
 | Marketplace | `channel-sold` | Inventory | Takes what TCGplayer and eBay sell from the quantity a seller typed, and gives the units back when the channel cancels the sale |
-| Settlement | `label-postage` | Fulfillment | Debits a label's postage from the seller's wallet once and credits it back when the label is refunded. Also keeps where each order's shipments stand (`settlement_order_fulfillment_sources`), and the seller funds job releases a sale's money only after that table says `delivered` |
+| Settlement | `label-postage` | Fulfillment; asks Payments and Identity | Debits a label's postage from the seller's wallet once and credits it back when the label is refunded. Also keeps where each order's shipments stand (`settlement_order_fulfillment_sources`), and the seller funds job releases a sale's money only after that table says `delivered` |
 | Customer Feedback | `case-delivery` | Notifications | Records on a feedback case whether its follow-up or attention report was sent, and what became of a digest |
 
 None of the three calls a provider. Their staging censuses were clean on 2026-12-31: `channel-sold` applied 32 facts and `label-postage` 47, and there was none for `case-delivery`, so that census says nothing about how it follows its first one. On that day each was at an active generation with no blocked stream and no unfinished rebuild. Read these again before an environment lists them.
@@ -869,6 +869,7 @@ It covers the settings, the groups, the jobs and the databases. What starts all 
 | `settings: ...` | The worker's settings are refused, with the variable's name |
 | `database <name>: ...`, `pool <name>: ...` | The database, or the pool it is read through, did not answer (`connect`, `deadline`, `database`) or is not the one its address says (`refused`) |
 | `databases: not-asked` | Another line says why the host does not start, so no database was asked |
+| `pools: not-asked` | The addresses of the pools cannot be made from the settings, so no pool was asked |
 
 Any other reason names what a listed group or job lacks, such as `stripe` or `binding`. A job that the settings switch off is in nobody's way and is not named. The check does not look at tables, functions or the version of a schema.
 
