@@ -117,7 +117,7 @@ these steps:
 3. The Item's events, the approval, the plan, the candidate's application and the end of the unit
    are one transaction. It checks the version of every stream that the plan rests on, and that the
    profiles of its records are still allowed. If a stream moved, or the set of a record would be
-   another one now, nothing is stored and the next attempt plans anew. A profile that was withdrawn
+   another one now, nothing of the plan is stored and the next attempt plans anew. A profile that was withdrawn
    fails the unit, which keeps no plan either.
 
 A step locks the streams it decided on with one statement, in the order of their names, and gives
