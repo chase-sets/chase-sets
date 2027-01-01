@@ -1,6 +1,7 @@
 import { describeParity } from "./native-parity/spec";
 
 const sellers = () => import("./native-parity/ebay-sellers");
+const listedSlabs = () => import("./native-parity/ebay-listed-slabs");
 
 describeParity(
   "the native host answers what sellers do with their eBay connection",
@@ -16,11 +17,16 @@ describeParity(
     "what eBay does not have yet": async () => (await import("./native-parity/ebay-new-listings")).newListings,
     "more than are told at once": async () => (await import("./native-parity/ebay-new-listings")).manyNewListings,
     "what cannot be read or kept": async () => (await import("./native-parity/ebay-new-listings")).failingNewListings,
+    "cards at eBay that become stock": async () => (await listedSlabs()).listingStock,
+    "stock that cannot be kept": async () => (await listedSlabs()).failingStock,
+    "photos at eBay for drafts here": async () => (await listedSlabs()).listingPhotos,
     "failures that are ours": async () => (await sellers()).ours,
     "a host that dies": async () => (await sellers()).struck,
     "a read after a write": async () => (await sellers()).readAfter,
     "settings that are missing": async () => (await sellers()).settings,
+    "settings for stock and photos": async () => (await listedSlabs()).listedSlabSettings,
     "what is to be listed": async () => (await import("./native-parity/ebay-new-listings")).storedNewListings,
+    "what became stock": async () => (await listedSlabs()).storedSlabs,
     "everything stored": async () => (await sellers()).stored,
     logs: async () => (await sellers()).logs,
   },

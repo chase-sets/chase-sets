@@ -3,6 +3,7 @@ import { atOnce, type Bench } from "./bench";
 import { strike, trap, type Caught } from "./collections-failures";
 import type { Ask } from "./compare";
 import { sides } from "./databases";
+import { photosOf, stockOf } from "./ebay-listed-slabs";
 import { newListingsOf, wants } from "./ebay-new-listings";
 import { listingOf } from "./ebay-new-listings-seed";
 import { ebaySettings, sellerTokens, type EbaySettings } from "./ebay-notices";
@@ -24,6 +25,8 @@ const answer = (orderId: unknown, outcome: unknown, lineItemId: unknown = "1") =
 /** Every permission a route asks for, one after the other. */
 export async function callers({ compare, fixture, at }: Bench) {
   const order = ["channels.manage", "orders.view", "orders.manage"] as const;
+  const listing = ["channels.view", "channels.manage"] as const;
+  const stock = ["channels.manage", "inventory.manage", "listings.manage"] as const;
   const routes: readonly (readonly [method: string, path: string, needs: readonly Needs[], status: number])[] = [
     ["GET", "/ebay/consent", ["channels.view"], 200],
     ["GET", shown("open"), ["channels.view"], 200],
@@ -33,14 +36,19 @@ export async function callers({ compare, fixture, at }: Bench) {
     ["POST", labelsOf("open"), ["channels.manage"], 409],
     ["GET", newListingsOf("open"), ["channels.view", "channels.manage"], 200],
     ["POST", newListingsOf("open"), ["channels.manage"], 409],
+    ["GET", stockOf("open"), listing, 200],
+    ["POST", stockOf("open"), stock, 409],
+    ["GET", photosOf("open"), listing, 200],
+    ["POST", photosOf("open"), stock, 409],
   ];
+  const theirs = [labelsOf("open"), newListingsOf("open"), stockOf("open")];
   for (const [name, caller] of Object.entries(fixture.callers))
     for (const [method, path, needs, status] of routes)
       for (const verb of method === "GET" ? ["GET", "HEAD"] : [method]) {
         const refused = needs.map((need) => refusal(caller, need)).find((status) => status !== null);
         // The stranger has nothing at the owner's connection.
         const isTheirs = name !== "stranger" && name !== "recovery" && name !== "platform admin";
-        const told = (path === labelsOf("open") || path === newListingsOf("open")) && !isTheirs ? 409 : status;
+        const told = theirs.includes(path) && !isTheirs ? 409 : status;
         const body = verb === "POST" ? { method: verb, body: {} } : { method: verb };
         await compare.same(`${verb} ${path} by ${name}`, refused ?? told, at(path, name as CallerName, body));
       }
@@ -233,7 +241,7 @@ async function bring({ databases }: Bench, name: ConnectionName, row: Readonly<R
 }
 
 export async function labels({ compare, at }: Bench) {
-  const good: readonly ConnectionName[] = ["open", "busy", "read-only", "stopped", "shop"];
+  const good: readonly ConnectionName[] = ["open", "busy", "read-only", "stopped", "shop", "slabs", "pictured"];
   for (const name of connectionNames) {
     await compare.same(`labels of ${name}`, good.includes(name) ? 200 : 409, at(labelsOf(name), "owner"));
     const asks = good.includes(name) && name !== "read-only";
@@ -377,7 +385,8 @@ export async function readAfter(bench: Bench) {
     const { path: to, headers } = fresh.after(bench, path, { channels: position });
     return { ...ask, path: to, headers: { ...headers, ...ask.headers } };
   };
-  const reads = ["/ebay/consent", shown("open"), labelsOf("open"), newListingsOf("shop")];
+  const listed = [stockOf("slabs"), photosOf("pictured")];
+  const reads = ["/ebay/consent", shown("open"), labelsOf("open"), newListingsOf("shop"), ...listed];
   for (const path of reads) await compare.same(`${path} of what was just stored`, 503, after(path));
   await compare.same("an answer after it", 200, after(checked("open"), answer("nobody-knows", "handled")));
   await compare.same("a command after it", 409, after(labelsOf("open"), confirms([])));

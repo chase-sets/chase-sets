@@ -36,7 +36,7 @@ export async function newListings(bench: Bench) {
     const said = `${told.needs}: ${told.ready.count} ready, ${told.waiting.count} waiting, ${told.refused.count} refused, ${told.withoutPhoto} without a photo; ${problems}`;
     compare.note(name, said === expected ? null : `says "${said}"`);
   };
-  const good: readonly ConnectionName[] = ["open", "busy", "read-only", "stopped", "shop"];
+  const good: readonly ConnectionName[] = ["open", "busy", "read-only", "stopped", "shop", "slabs", "pictured"];
   for (const name of connectionNames) {
     await compare.same(`new listings of ${name}`, good.includes(name) ? 200 : 409, asks({}, name));
     if (name !== "shop") await compare.same(`a wish for ${name}`, 409, asks(wants("ready"), name));
@@ -203,11 +203,9 @@ export async function storedNewListings({ compare, databases }: Bench) {
       FROM channels_ebay_new_listings AS told ORDER BY connection_id, listing_id`,
   );
   compare.note("channels_ebay_new_listings", rows >= 140 ? null : `has only ${rows} rows`);
-  const { rows: kept } = await databases
-    .on("native", "channels")
-    .query<{
-      photos: readonly string[];
-    }>("SELECT photos FROM channels_ebay_new_listings WHERE listing_id = $1", [listingOf("raw")]);
+  const { rows: kept } = await databases.on("native", "channels").query<{
+    photos: readonly string[];
+  }>("SELECT photos FROM channels_ebay_new_listings WHERE listing_id = $1", [listingOf("raw")]);
   const key = (n: number, width: number) =>
     `https://photos.example.test/marketplace/listings/lst_raw/pho_${n}/catalog-detail-${width}.webp`;
   const right = JSON.stringify([key(1, 1_200), key(2, 900)]);

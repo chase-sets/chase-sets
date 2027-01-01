@@ -35,6 +35,8 @@ export const ebaySettings = {
   CHANNELS_CREDENTIAL_KEYRING_JSON: keyringOf("old"),
   EBAY_OAUTH_RUNAME: application.ruName,
   EBAY_LISTING_LABELS_ENABLED: "true",
+  EBAY_LISTING_STOCK_ENABLED: "true",
+  EBAY_LISTING_PHOTOS_ENABLED: "true",
 } as const satisfies EbaySettings;
 
 /** As `config.ts` reads them where it is not production. */
@@ -56,6 +58,8 @@ export const ebayPorts = (settings: EbaySettings) => ({
     settings.EBAY_OAUTH_RUNAME,
   ),
   ebayListingLabelsEnabled: settings.EBAY_LISTING_LABELS_ENABLED === "true",
+  ebayListingStockEnabled: settings.EBAY_LISTING_STOCK_ENABLED === "true",
+  ebayListingPhotosEnabled: settings.EBAY_LISTING_PHOTOS_ENABLED === "true",
 });
 export type EbayPorts = ReturnType<typeof ebayPorts>;
 

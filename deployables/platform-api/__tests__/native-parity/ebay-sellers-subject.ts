@@ -4,6 +4,7 @@ import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { Subject } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
+import { places, seedListedSlabs } from "./ebay-listed-slabs-seed";
 import { seedNewListings } from "./ebay-new-listings-seed";
 import { briefly, ebayPorts, ebaySettings, sellerTokens } from "./ebay-notices";
 import { composeTypeScriptApi } from "./hosts";
@@ -38,6 +39,10 @@ const kinds = {
   foreign: { account: "stranger" },
   /** The one whose seller has a shop full of cards here. */
   shop: {},
+  /** The one whose seller makes stock of what eBay has of theirs. */
+  slabs: {},
+  /** The one whose photos at eBay go into drafts here. */
+  pictured: {},
 } as const satisfies Readonly<Record<string, Kind>>;
 export type ConnectionName = keyof typeof kinds;
 export const connectionNames = Object.keys(kinds) as readonly ConnectionName[];
@@ -78,6 +83,11 @@ const choiceOf = (connectionId: string, setupGeneration: number) => ({
     materialFingerprint: fingerprint,
   })),
   locationPairs: [
+    ...places.map((storageLocationId) => ({
+      storageLocationId,
+      merchantLocationKey: `at-${storageLocationId}`,
+      materialFingerprint: fingerprint,
+    })),
     { storageLocationId: "storage-1", merchantLocationKey: "warehouse-1", materialFingerprint: fingerprint },
     { storageLocationId: "storage-3", merchantLocationKey: "warehouse-3", materialFingerprint: fingerprint },
   ],
@@ -277,7 +287,7 @@ const seedLabels = (db: PgTransactionalPool) =>
 export const ebaySellers: Subject = {
   context: "channels",
   mount: "ebay-sellers",
-  others: ["marketplace"],
+  others: ["inventory", "marketplace"],
   hearsEbay: true,
   grants: {
     channels: [
@@ -294,11 +304,30 @@ export const ebaySellers: Subject = {
       `UPDATE ON event_store_streams, channels_ebay_seller_bindings, channels_ebay_oauth_attempts,
         channels_ebay_order_lines, channels_ebay_order_reads, channels_ebay_sale_links, channels_ebay_label_runs,
         channel_order_attention, channels_ebay_new_listings`,
+      "SELECT, INSERT, UPDATE ON channels_ebay_stock_runs",
+      "SELECT, INSERT, UPDATE, DELETE ON channels_ebay_listing_stock, channels_ebay_listing_photos",
       "INSERT ON channels_ebay_label_runs, channel_order_attention, channels_ebay_new_listings",
       `SELECT ON event_projection_blocked_streams, event_projection_poison_events, event_projection_recovery_markers,
         event_subscription_applications, event_subscription_checkpoints`,
     ],
-    marketplace: ["SELECT ON marketplace_listing_pages"],
+    inventory: [
+      `SELECT ON inventory_items, inventory_storage_locations, inventory_catalog_items, event_store_events,
+        event_configuration_store_identity`,
+      `SELECT, INSERT, UPDATE ON inventory_certificate_holders, event_owner_stream_invalidations,
+        event_store_streams`,
+      "SELECT, UPDATE ON event_owner_stream_reservations",
+      "SELECT, INSERT ON inventory_import_draft_listing_outbox",
+      "INSERT ON event_store_events",
+      "USAGE ON SEQUENCE event_store_events_global_position_seq",
+    ],
+    marketplace: [
+      `SELECT ON marketplace_listing_pages, platform_policy_documents, event_store_events,
+        event_configuration_store_identity`,
+      "SELECT, INSERT, UPDATE ON event_store_streams",
+      "SELECT, UPDATE ON event_request_terminals",
+      "INSERT ON event_store_events",
+      "USAGE ON SEQUENCE event_store_events_global_position_seq",
+    ],
   },
   seed: async (urls) => {
     const ebay = ebayPorts(ebaySettings);
@@ -344,6 +373,12 @@ export const ebaySellers: Subject = {
       await seedLabels(db);
       const shop = (name: ConnectionName, accountId: string) => ({ connectionId: connectionOf(name), accountId });
       await seedNewListings(db, pools.marketplace!, shop("shop", accounts.owner), shop("foreign", accounts.stranger));
+      await seedListedSlabs(
+        { channels: db, inventory: pools.inventory!, marketplace: pools.marketplace! },
+        shop("slabs", accounts.owner),
+        shop("pictured", accounts.owner),
+        accounts.stranger,
+      );
       const { callers, tokens } = await seedCallers(pools.auth!, pools.identity!);
       return { callers, secrets: [...tokens, ...states.values(), ...Object.values(sellerTokens)] };
     } finally {
