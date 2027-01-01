@@ -2,7 +2,9 @@
 
 #[cfg(unix)]
 use chase_sets_platform_api::caller::bound;
-use chase_sets_platform_api::{CONTEXTS, config::Config, schema_look, seed, started};
+use chase_sets_platform_api::{
+    CONTEXTS, config::Config, schema_look, seed, started, workers_stopped,
+};
 use std::{env, io, process::ExitCode};
 
 /// The TypeScript API's own default. `PORT` overrides it.
@@ -49,6 +51,12 @@ async fn main() -> ExitCode {
             Some(schema_look::run(arguments, setting, say).await)
         }
         Some((seed::COMMAND, [])) => Some(seed::run(setting, say).await),
+        Some((workers_stopped::COMMAND, arguments)) => {
+            let stop = workers_stopped::Stop::from_signals();
+            return workers_stopped::run(arguments, setting, stop, say)
+                .await
+                .into();
+        }
         // A command that was meant must not become a host.
         Some(_) => {
             eprintln!("The arguments name no command.");

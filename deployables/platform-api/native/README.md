@@ -500,7 +500,37 @@ changes nothing when one is missing. A run that is cut off is finished by the ne
 Of the Catalog, the TypeScript bootstrap alone fills in the measures of items that an earlier release wrote without them.
 `native-seed-parity.test.ts` compares it with TypeScript, each going on with what the other made.
 
-## Before the TypeScript API goes
+## Running a command while no worker does
+
+`chase-sets-platform-api workers-stopped -- <command>` is the third that is no host. It does for the Job that prepares a
+release what [`bootstrap-quiesce.mjs`](../../../infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs) does in the mode
+`helm-hook`, with the same settings. The chart still runs the script.
+
+1. It notes how many replicas each deployment of `CHASE_SETS_QUIESCE_DEPLOYMENTS` runs. One that is not there has no worker,
+   unless `CHASE_SETS_QUIESCE_IGNORE_MISSING_DEPLOYMENTS` is `false`.
+2. It pauses KEDA for it, sets it to none and waits `CHASE_SETS_QUIESCE_TIMEOUT_SECONDS` until nothing runs.
+3. It waits for the rest of that time until no pod is listed, and tells the command in `CHASE_SETS_QUIESCED_DEPLOYMENTS` which
+   deployments have none. A pod that stays is left out there and stops nothing.
+4. It runs the command for at most `CHASE_SETS_BOOTSTRAP_COMMAND_TIMEOUT_SECONDS`, then ends it with everything it started.
+5. It ends with the command's exit code, 124 after too long a time and 143 after a stop. First KEDA goes on, after every
+   one of these ends. A deployment that KEDA does not scale goes back to its count after a failure. After a success the
+   rollout sets the count, or this does with `CHASE_SETS_QUIESCE_RESTORE_ON_SUCCESS`.
+
+It differs from the script in these points:
+
+1. SIGTERM and SIGINT end the command and let the worker come back. The process has to get the signal for that, so a shell
+   in front of it has to `exec` it. A Job that is killed without one leaves the worker stopped until the next Job.
+2. It takes back only what still carries its own `CHASE_SETS_QUIESCE_OWNER`, in one change that Kubernetes makes whole or not
+   at all. Where a newer Job has taken over, or somebody has set another count, that stays.
+3. The count a deployment ran stands in its annotation `chase-sets.com/replicas-before-quiesce` while it is stopped, so the
+   Job after one that was killed gives that count back, and never a higher one.
+4. A deployment goes back to its count also when this fails before the command has begun.
+5. It tries three times to let the worker come back. When that fails after a command that worked, it ends with 1.
+6. It starts the command itself and not through a shell, and waits 10 seconds at most for an answer of Kubernetes. Its lines
+   hold no answer of it. A setting that is no whole number is refused.
+
+It needs no more rights than the script: of KEDA's objects it may only change one, so it reads none. The scenario seed on
+staging runs the script, in a mode that this refuses.
 
 Besides the routes that are left to it, this host needs first:
 

@@ -22,6 +22,7 @@ pub mod schema_look;
 pub mod seed;
 pub mod streams;
 pub mod wakes;
+pub mod workers_stopped;
 
 use chase_sets_api_mounts::Context;
 use chase_sets_platform_control_api::health;

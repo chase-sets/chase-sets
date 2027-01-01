@@ -11,6 +11,8 @@ const AGENT_ANSWERS: &str =
 const AUTH_CONTEXT: &str = include_str!("../../src/middleware/auth-context.ts");
 const OBJECTS: &str = include_str!("../../../../infrastructure/object-storage/index.ts");
 const OBSERVABILITY: &str = include_str!("../../../../infrastructure/observability/index.ts");
+const QUIESCE: &str =
+    include_str!("../../../../infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs");
 const WAKES: &str =
     include_str!("../../../../infrastructure/platform-runtime/source-context-wake-registry.ts");
 
@@ -47,6 +49,22 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            part(QUIESCE, "export function parseQuiesceOptions(", "\n}\n"),
+            0x49ef_8bf9_348a_464d,
+        ),
+        (
+            part(
+                QUIESCE,
+                "export async function runQuiescedBootstrap(",
+                "\n}\n",
+            ),
+            0x39b8_8312_da70_5096,
+        ),
+        (
+            part(QUIESCE, "export function spawnShellCommand(", "\n}\n"),
+            0xdac5_df3c_aacb_28f7,
+        ),
         (
             part(CONFIG, "function loadPlatformAdminConfig(): ", "\n}\n"),
             0x468a_1ec2_11f3_dc91,
