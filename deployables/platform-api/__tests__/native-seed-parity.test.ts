@@ -245,7 +245,7 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     expect(await policiesOf("native")).toEqual(made);
   });
 
-  it("makes none of a policy whose document is stored under another id and not shown yet", async () => {
+  it("makes none of a policy whose document is stored under another id, with empty tables", async () => {
     await forgetPolicies("native");
     await typescriptPolicies("native");
     for (const context of policyContexts)
@@ -261,20 +261,28 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     expect(await policiesOf("native")).toEqual(before);
   });
 
-  it("leaves a policy alone that has a document in force, and makes the others", async () => {
-    const insert = `INSERT INTO platform_policy_documents (document_id, policy_key, context_name, schema_summary, status,
-        value, effective_from, created_at, updated_at)
-      VALUES ('someone-elses', $1, $2, 'any', $3, '{}', '2026-01-01T00:00:00Z', now(), now())`;
+  it("leaves a policy alone of which anything is stored, and makes the others", async () => {
     const fee = "commercial-terms.marketplace-sales-fee-schedule";
-    for (const status of ["active", "retired"])
-      for (const side of sides) {
-        await forgetPolicies(side);
-        await databases.on(side, "commercial-terms").query(insert, [fee, "commercial-terms", status]);
-        if (side === "typescript") await typescriptPolicies(side);
-        else await runs([status === "active" ? 1 : 2, 3, 1]);
-      }
-    expect(await policiesOf("native")).toEqual(await policiesOf("typescript"));
-    expect(counts(await policiesOf("native"))).toEqual(policies);
+    const terms = databases.on("native", "commercial-terms");
+    for (const status of ["active", "inactive"]) {
+      await forgetPolicies("native");
+      await typescriptPolicies("native");
+      await terms.query(
+        `DELETE FROM event_store_streams WHERE stream_id IN
+          (SELECT stream_id FROM event_store_events WHERE payload->>'policyKey' <> $1)`,
+        [fee],
+      );
+      await terms.query("UPDATE event_store_events SET payload = jsonb_set(payload, '{status}', to_jsonb($1::text))", [
+        status,
+      ]);
+      await runs([1, 0, 0]);
+      const { rows } = await terms.query<{ status: string }>(
+        "SELECT payload->>'status' AS status FROM event_store_events WHERE payload->>'policyKey' = $1",
+        [fee],
+      );
+      expect(rows).toEqual([{ status }]);
+      expect(counts(await policiesOf("native"))).toEqual(policies);
+    }
   });
 
   it("makes them once when several begin at the same time", async () => {
