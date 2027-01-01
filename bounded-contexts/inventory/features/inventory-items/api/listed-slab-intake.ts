@@ -48,12 +48,25 @@ export type ListedSlabServices = Readonly<{
   readKnownSlabs: (
     params: Readonly<{ accountId: string; certificationNumbers: readonly string[] }>,
   ) => Promise<readonly CertifiedSlab[]>;
+  /** The item that `addListedSlab` makes of this source, whether or not it did yet. */
+  listedSlabItemId: (slab: Readonly<{ accountId: string; source: string }>) => string;
   /**
    * Adds one item and asks Marketplace for its draft listing, together or not at all. Marketplace makes the draft
    * later and can refuse it. A repeat answers with the same item.
    */
   addListedSlab: (slab: ListedSlab, context: EventStoreContext) => Promise<ListedSlabResult>;
 }>;
+
+/** The same source of the same account always comes to the same item. */
+function listedSlabIds({ accountId, source }: Readonly<{ accountId: string; source: string }>) {
+  const id = createHash("sha256")
+    .update(JSON.stringify([accountId, source]))
+    .digest("hex")
+    .slice(0, 32);
+  const rowId = `imr_slab_${id}`;
+  // Named after its row, so Marketplace knows the item's certificate is this draft's own.
+  return { id, rowId, itemId: inventoryItemIdForDraftRow(rowId) as InventoryItemId };
+}
 
 export function createListedSlabServices(
   deps: Readonly<{
@@ -92,13 +105,7 @@ export function createListedSlabServices(
     // One slab of the account at a time, so the same listing asked for twice at once is one item. The check below
     // reads inventory_items, which can lag; storing the item refuses a certificate another item took moments ago.
     await deps.db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`listed-slabs:${accountId}`]);
-    const id = createHash("sha256")
-      .update(JSON.stringify([accountId, slab.source]))
-      .digest("hex")
-      .slice(0, 32);
-    const rowId = `imr_slab_${id}`;
-    // Named after its row, so Marketplace knows the item's certificate is this draft's own.
-    const itemId = inventoryItemIdForDraftRow(rowId) as InventoryItemId;
+    const { id, rowId, itemId } = listedSlabIds(slab);
     const added = { outcome: "added", itemId, listingId: listingIdForInventoryDraftRow(rowId) } as const;
     const [created, ...changes] = await deps.readItem(itemId);
     if (created) {
@@ -165,6 +172,7 @@ export function createListedSlabServices(
 
   return {
     readKnownSlabs: (params) => findCertifiedSlabs(deps.db, params),
+    listedSlabItemId: (slab) => listedSlabIds(slab).itemId,
     addListedSlab: async (slab, context) => {
       assert(context.audit.forAccountId === slab.accountId, "Inventory mutation is not authorized.");
       assert(namesOneCard(slab.certificationNumber), "A certification number is required.");

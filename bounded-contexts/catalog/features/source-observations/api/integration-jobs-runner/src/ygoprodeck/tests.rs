@@ -152,6 +152,45 @@ fn a_card_is_recorded_once_for_each_print() {
 }
 
 #[test]
+fn a_print_of_a_card_with_several_pictures_has_the_scan_listed_for_it() {
+    let pictures = |card: Value| {
+        let mut card = card;
+        card["id"] = 1.into();
+        let card = read(card).unwrap();
+        let told = card.in_set("Starter", "at").unwrap();
+        let urls = told.iter().map(|one| one["imageUrls"][0].as_str());
+        urls.map(|url| url.map(str::to_owned)).collect::<Vec<_>>()
+    };
+    let print = |code: &str, rarity: &str| json!({ "set_name": "Starter", "set_code": code, "set_rarity": rarity });
+    let prints = json!([
+        print(" SDY-006 ", " Ultra Rare "),
+        print("SDY-006", "Common"),
+        print("SDY-999", "Ultra Rare"),
+        print("SDY-006", "New"),
+        { "set_name": "Starter", "set_rarity": "Ultra Rare" },
+    ]);
+    let card = |name: &str, images: Value| json!({ "name": name, "card_sets": prints, "card_images": images });
+    let scan = Some("https://ms.yugipedia.com//8/84/DarkMagician-SDY-NA-UR-1E.png".to_owned());
+    let listed = vec![scan, None, None, None];
+    for images in [
+        json!([{ "image_url": "a" }, { "image_url": "b" }]),
+        json!([{ "image_url": "a" }, {}]),
+    ] {
+        assert_eq!(pictures(card(" Dark Magician ", images)), listed);
+    }
+    let two = json!([{ "image_url": "a" }, { "image_url": "b" }]);
+    assert_eq!(pictures(card("Vorse Raider", two)), vec![None; 4]);
+    let one = json!([{ "image_url": "a" }, { "image_url": " a" }]);
+    assert_eq!(
+        pictures(card("Dark Magician", one)),
+        vec![Some("a".to_owned()); 4]
+    );
+    for none in [json!([]), json!([{}, {}])] {
+        assert_eq!(pictures(card("Dark Magician", none)), vec![None; 4]);
+    }
+}
+
+#[test]
 fn a_card_without_prints_or_with_several_pictures_says_so() {
     let pictures = |images: Value| {
         let card = read(json!({ "id": "1", "card_sets": null, "card_images": images })).unwrap();

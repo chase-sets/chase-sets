@@ -951,6 +951,7 @@ dependencies = [
  "sha2",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

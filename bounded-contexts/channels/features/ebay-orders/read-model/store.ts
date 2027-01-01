@@ -3,6 +3,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { CommittedExternalChannelSalePayload } from "@chase-sets/event-core/public-event-payloads";
 import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import { reconcileOrderAttention } from "../../connection-attention/read-model/order-contributions";
+import { recordOriginSales, rememberCardsOfConnection } from "../../ebay-card-origins/read-model/store";
 import { openEbayOrderSql } from "../../order-fulfillment-observations/read-model/schema";
 import {
   ebayOrderReading,
@@ -116,6 +117,7 @@ export async function forgetEbayOrders(db: PgQueryable, connectionId: string) {
   const unfinished = rows[0];
   if (unfinished && (unfinished.openOrders || unfinished.unrecordedSales))
     console.warn("[channels] a disconnect forgets unfinished eBay orders", { connectionId, ...unfinished });
+  await rememberCardsOfConnection(db, connectionId);
   for (const table of ["channels_ebay_order_lines", "channels_ebay_sale_links", "channel_order_attention"])
     await db.query(`DELETE FROM ${table} WHERE connection_id=$1`, [connectionId]);
   // Orders already handed to shipping keep their identity but are no longer work to do here.
@@ -236,13 +238,18 @@ const lineKey = (line: Readonly<{ orderId: string; lineItemId: string }>) =>
 
 /**
  * Applies what eBay reported. Only lines that sold managed stock, or a card added from its eBay listing, are kept, with
- * what their whole order came to.
+ * what their whole order came to. Any sale of a listing that a card here was added from says that the card sold.
  */
 export async function saveEbayOrders(db: PgQueryable, job: EbayOrderReadJob, orders: readonly EbayReadOrder[]) {
   await holdEbayOrderRead(db, job);
   // The daily re-read can find one order by both its dates. The later answer counts, and each line counts once.
   const found = new Map(orders.flatMap((order) => order.lines).map((line) => [lineKey(line), line]));
   const observed = await nameSoldCards(db, job, [...found.values()]);
+  await recordOriginSales(
+    db,
+    job.bindingId,
+    observed.filter((line) => !line.cancelled),
+  );
   const counted = await findCountedCards(db, job, observed);
   const links = (
     await db.query<{ listing_id: string; variation: string; counted_from: Date; sales_from: Date }>(

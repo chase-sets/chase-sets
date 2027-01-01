@@ -5,17 +5,17 @@
 //! claims the ids of the account, the person and the membership, in one transaction with all three. Whoever asks
 //! again is told those, and what is missing of them is made up for.
 //!
-//! No policy has to be agreed to here: neither that a registration asks for is published for that yet. What says so
-//! is pinned in `incumbent_tests.rs`, so this cannot go on unseen once one is. Whoever agreed to one all the same is
-//! not registered.
+//! What they agreed to is claimed and recorded with them, as long as that is what has to be agreed to at that moment.
+//! Whoever was not asked is registered only while nothing has to be.
 
 use crate::{
-    NAME, Row, changes, closing,
+    NAME, Row, activation, changes, closing,
     commands::{Commands, Ended, Told, refused},
+    consents::{Consent, FOR_USER},
     members::{self, Member, OWNER},
     names,
     owners::{Account, Owner, User, event},
-    registration_consent::{self, Agreed},
+    registration_consent::{self, Agreed, Required},
     shapes,
     user_commands::{self, Sort},
 };
@@ -25,13 +25,15 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::{
     Append, AppendIdentified, DbError, Expected, Identified, NewEvent, Pool, Session, StoreError,
-    append_all, append_identified, create_id, now, read_stream,
+    Stored, append_all, append_identified, create_id, now, read_stream,
 };
 use chase_sets_owner_writes::Failure;
+use chase_sets_policy_documents::agreements::Guard;
 use chase_sets_projection_runner::{js, time};
 use http::StatusCode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 const CLAIMED: &str = "identity.registration-operation.claimed";
 const COMPLETED: &str = "identity.registration.completed";
@@ -84,7 +86,7 @@ pub struct Registered {
 }
 
 /// Who somebody new says they are, and what they agreed to.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Named<'a> {
     /// What everybody sees of them. Without one it is the address or the number.
     pub name: &'a str,
@@ -121,6 +123,39 @@ struct Participants {
     user: String,
     membership: String,
     name: String,
+    agreed: Vec<Given>,
+}
+
+/// One text they agreed to: `RegistrationOperationConsent`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Given {
+    id: String,
+    policy: String,
+    version: String,
+}
+
+impl Participants {
+    /// `registrationOperationConsentBundleAgrees`
+    fn agreed_to(&self, shown: &[[String; 2]]) -> bool {
+        let each = self
+            .agreed
+            .iter()
+            .map(|given| [&given.policy, &given.version]);
+        each.eq(shown.iter().map(|[key, version]| [key, version]))
+    }
+}
+
+impl Given {
+    /// Each of them, before it is claimed.
+    fn all(shown: &[[String; 2]]) -> Vec<Self> {
+        let each = shown.iter().cloned();
+        each.map(|[policy, version]| Self {
+            id: create_id("cns"),
+            policy,
+            version,
+        })
+        .collect()
+    }
 }
 
 /// Whom the registration of an address claimed, if anybody has begun one.
@@ -138,6 +173,8 @@ struct Found {
     account: (Account, i64),
     user: (User, i64),
     membership: (Member, i64),
+    /// Of each text they agreed to, in that order.
+    agreed: Vec<(Consent, i64)>,
 }
 
 /// What has to be stored of a registration.
@@ -146,6 +183,15 @@ struct Plan {
     account: Vec<NewEvent>,
     user: Vec<NewEvent>,
     membership: Vec<NewEvent>,
+    /// Of each text they agreed to, in that order.
+    agreed: Vec<Vec<NewEvent>>,
+}
+
+impl Plan {
+    fn is_empty(&self) -> bool {
+        let own = [&self.account, &self.user, &self.membership];
+        own.into_iter().chain(&self.agreed).all(Vec::is_empty)
+    }
 }
 
 fn conflict(code: &str, why: &str) -> Ended {
@@ -211,7 +257,7 @@ impl Operation {
         }
     }
 
-    /// `parseRegistrationOperationClaim` and `registrationOperationConsentBundleAgrees`
+    /// `parseRegistrationOperationClaim`
     fn claim(&self, told: &Value) -> Result<Participants, Ended> {
         let text = |name: &str| {
             let text = told[name].as_str();
@@ -222,7 +268,25 @@ impl Operation {
             let id = text(name)?;
             is_id(&id, prefix).then_some(id).ok_or_else(disagrees)
         };
-        let consents = told["consents"].as_array().ok_or_else(disagrees)?;
+        let agreed = told["consents"].as_array().ok_or_else(disagrees)?;
+        let agreed = agreed.iter().map(|given| {
+            let [id, policy, version] = ["consentId", "policyKey", "policyVersion"].map(|name| {
+                let text = given[name].as_str();
+                text.filter(|text| !js::trim(text).is_empty())
+                    .map(str::to_owned)
+            });
+            Some(Given {
+                id: id?,
+                policy: policy?,
+                version: version?,
+            })
+        });
+        let agreed: Option<Vec<Given>> = agreed.collect();
+        let agreed = agreed.ok_or_else(disagrees)?;
+        let ids: BTreeSet<&str> = agreed.iter().map(|given| given.id.as_str()).collect();
+        if ids.len() != agreed.len() {
+            return Err(disagrees());
+        }
         let is_of_it = text("operationKeyDigest")? == self.digest
             && text("operationKeyVersion")? == VERSION
             && told["contactType"] == self.sort.name()
@@ -231,19 +295,23 @@ impl Operation {
         if !is_of_it || text("displayNameKey")? != name_key(&name) {
             return Err(disagrees());
         }
-        let participants = Participants {
+        Ok(Participants {
             account: id("accountId", "acc")?,
             user: id("userId", "usr")?,
             membership: id("membershipId", "mbr")?,
             name,
-        };
-        if !consents.is_empty() {
-            return Err(other_consent());
-        }
-        Ok(participants)
+            agreed,
+        })
     }
 
     fn claims(&self, who: &Participants) -> NewEvent {
+        let agreed = who.agreed.iter().map(|given| {
+            json!({
+                "consentId": given.id,
+                "policyKey": given.policy,
+                "policyVersion": given.version,
+            })
+        });
         let claimed = json!({
             "operationKeyDigest": self.digest,
             "operationKeyVersion": VERSION,
@@ -253,7 +321,7 @@ impl Operation {
             "membershipId": who.membership,
             "displayName": who.name,
             "displayNameKey": name_key(&who.name),
-            "consents": [],
+            "consents": agreed.collect::<Vec<_>>(),
             "claimedAt": now(),
         });
         event(CLAIMED, claimed)
@@ -277,17 +345,37 @@ fn is_id(id: &str, prefix: &str) -> bool {
 impl Found {
     /// `planPersonalIdentityRegistration`, as far as it reads.
     async fn of(db: &Pool, who: &Participants) -> Result<Self, Ended> {
-        async fn read<T: Told + Clone>(session: &mut Session, id: &str) -> Result<(T, i64), Ended> {
+        async fn read<T: Told + Clone>(
+            session: &mut Session,
+            id: &str,
+            not_it: fn() -> Ended,
+        ) -> Result<(T, i64), Ended> {
             let history = read_stream(session, &T::KIND.stream(id), usize::MAX).await?;
-            let owner = Owner::of(T::KIND, id, history.iter()).map_err(|_| disagrees())?;
-            let told = T::of(&owner).cloned().ok_or_else(disagrees)?;
+            let owner = Owner::of(T::KIND, id, history.iter()).map_err(|_| not_it())?;
+            let told = T::of(&owner).cloned().ok_or_else(not_it)?;
             Ok((told, history.len() as i64))
         }
         let mut session = db.session().await?;
-        Ok(Self {
-            account: read(&mut session, &who.account).await?,
-            user: read(&mut session, &who.user).await?,
-            membership: read(&mut session, &who.membership).await?,
+        let mut found = Self {
+            account: read(&mut session, &who.account, disagrees).await?,
+            user: read(&mut session, &who.user, disagrees).await?,
+            membership: read(&mut session, &who.membership, disagrees).await?,
+            agreed: Vec::new(),
+        };
+        for given in &who.agreed {
+            let consent = read(&mut session, &given.id, other_consent).await?;
+            found.agreed.push(consent);
+        }
+        Ok(found)
+    }
+
+    /// Whether what is stored of each text is that they agreed to it, and still do.
+    fn agreed_to_it(&self, who: &Participants) -> bool {
+        let mut each = self.agreed.iter().zip(&who.agreed);
+        each.all(|((consent, version), given)| {
+            let of = [who.user.as_str(), &who.account];
+            let text = [given.policy.as_str(), &given.version];
+            *version == 0 || consent.is_given(FOR_USER, of, text)
         })
     }
 
@@ -383,12 +471,20 @@ impl Found {
             });
             plan.membership.push(event(members::GRANTED, granted));
         }
+        let of = [who.user.as_str(), &who.account];
+        for ((_, version), given) in self.agreed.iter().zip(&who.agreed) {
+            let text = [given.policy.as_str(), &given.version];
+            let recorded = || activation::recorded(&given.id, FOR_USER, of, text, &now());
+            plan.agreed
+                .push((*version == 0).then(recorded).into_iter().collect());
+        }
         // What no history may hold is not stored, or nothing more could be decided on this one.
         let mut events = plan
             .account
             .iter()
             .chain(&plan.user)
-            .chain(&plan.membership);
+            .chain(&plan.membership)
+            .chain(plan.agreed.iter().flatten());
         if !events.all(|event| shapes::is_event(event.kind, &event.payload)) {
             return Err(refused("The request holds a text that is too long."));
         }
@@ -406,6 +502,14 @@ pub async fn register(
     founding: Option<i64>,
     kept: Option<&str>,
 ) -> Result<Registered, Ended> {
+    let shown = match named.agreed.shown() {
+        Some(shown) => shown,
+        None => {
+            let mut session = commands.db.session().await?;
+            Required::now(&mut session).await?.lets_go()?;
+            &[]
+        }
+    };
     let operation = Operation::of(sort, value).ok_or_else(|| {
         let code = "registration_operation_contact_required";
         Answer::error(StatusCode::BAD_REQUEST, code, NO_CONTACT)
@@ -420,8 +524,8 @@ pub async fn register(
         tried += 1;
         let claimed = operation.claimed(db).await?;
         let is_claimed = claimed.is_some();
-        // A claim is of what was agreed to as well, and none here is of anything.
-        if is_claimed && !named.agreed.is_nothing() {
+        // A claim is of what was agreed to as well.
+        if claimed.as_ref().is_some_and(|who| !who.agreed_to(shown)) {
             return Err(other_consent());
         }
         if claimed
@@ -435,18 +539,34 @@ pub async fn register(
             user: kept.map_or_else(|| create_id("usr"), str::to_owned),
             membership: create_id("mbr"),
             name: name.to_owned(),
+            agreed: Given::all(shown),
         });
         let found = Found::of(db, &who).await?;
         if !found.agrees(&operation, &who) {
             return Err(disagrees());
         }
+        if !found.agreed_to_it(&who) {
+            return Err(other_consent());
+        }
         let names = [named.given, named.family];
         let plan = found.plan(&operation, (&who, names), founding)?;
-        if !named.agreed.is_nothing() {
-            return Err(registration_consent::superseded().into());
-        }
+        // What is missing is made up for only by what has to be agreed to now.
+        let required = match is_claimed && plan.is_empty() {
+            true => Required::default(),
+            false => {
+                let required = Required::now(&mut db.session().await?).await?;
+                if !required.are(shown) {
+                    return Err(match is_claimed {
+                        true => other_consent(),
+                        false => registration_consent::superseded().into(),
+                    });
+                }
+                required
+            }
+        };
         hold_name(db, &operation, &who).await?;
-        let made = store(commands, (&operation, is_claimed), &who, &found, &plan).await;
+        let of = (&operation, is_claimed);
+        let made = store(commands, of, &who, (&found, &plan), &required.guards).await;
         let why = match made {
             Ok(()) => {
                 return Ok(Registered {
@@ -549,27 +669,31 @@ async fn store(
     commands: &Commands<'_>,
     (operation, is_claimed): (&Operation, bool),
     who: &Participants,
-    found: &Found,
-    plan: &Plan,
+    (found, plan): (&Found, &Plan),
+    guards: &[Guard],
 ) -> Result<(), Lost> {
     let claims = match is_claimed {
         true => vec![],
         false => vec![operation.claims(who)],
     };
-    let streams = [
+    let mut streams = vec![
         operation.stream(),
         Account::KIND.stream(&who.account),
         User::KIND.stream(&who.user),
         Member::KIND.stream(&who.membership),
     ];
-    let writes = [
+    let given = who.agreed.iter();
+    streams.extend(given.map(|given| Consent::KIND.stream(&given.id)));
+    let mut writes = vec![
         (&claims, i64::from(is_claimed)),
         (&plan.account, found.account.1),
         (&plan.user, found.user.1),
         (&plan.membership, found.membership.1),
     ];
+    let agreed = plan.agreed.iter().zip(&found.agreed);
+    writes.extend(agreed.map(|(events, (_, version))| (events, *version)));
     let writes = streams.iter().zip(writes);
-    let writes: Vec<Append<'_>> = writes
+    let mut writes: Vec<Append<'_>> = writes
         .map(|(stream, (events, version))| Append {
             stream,
             expected: Expected::Version(version),
@@ -577,8 +701,15 @@ async fn store(
             events,
         })
         .collect();
+    writes.extend(guards.iter().map(|guard| guard.append(&commands.context)));
     let makes = [found.account.1, found.user.1, found.membership.1].contains(&0);
-    store_with(commands, &who.account, makes, &writes).await?;
+    let tenant = &commands.context.tenant_id;
+    let mut scopes = vec![changes::account_scope(tenant, &who.account)];
+    scopes.extend(who.agreed.iter().map(|given| {
+        let about = ["user", &who.user, &given.policy];
+        changes::consent_scope(tenant, about)
+    }));
+    store_with(commands.db, &scopes, makes, &writes).await?;
     // `appendRegistrationCompleted`
     let told = json!({ "accountId": who.account, "userId": who.user });
     let stream = format!("{NAME}.registration-{}", who.account);
@@ -587,32 +718,38 @@ async fn store(
     Ok(())
 }
 
-/// Stores all of it or nothing, in one transaction that has this account alone. `makes` says whether somebody is
+/// Stores all of it or nothing, in one transaction that has these scopes alone. `makes` says whether somebody is
 /// made by it that others may rest a grant on.
 pub async fn store_with(
-    commands: &Commands<'_>,
-    account: &str,
+    db: &Pool,
+    scopes: &[Value],
     makes: bool,
     writes: &[Append<'_>],
-) -> Result<(), Lost> {
-    let mut session = commands.db.session().await?;
+) -> Result<Vec<Vec<Stored>>, Lost> {
+    let scopes: BTreeSet<String> = scopes.iter().map(js::stringify).collect();
+    let mut session = db.session().await?;
     changes::begin(&mut session).await?;
     let stored = async {
-        let scope = changes::account_scope(&commands.context.tenant_id, account);
-        changes::hold(&mut session, &scope).await?;
+        // Everybody takes them in the same order, so nobody waits for somebody who waits for them.
+        for scope in &scopes {
+            changes::hold_text(&mut session, scope).await?;
+        }
         if makes {
             closing::enroll(&mut session).await?;
         }
-        append_all(&mut session, writes).await?;
-        Ok::<_, Lost>(())
+        Ok::<_, Lost>(append_all(&mut session, writes).await?)
     };
-    if let Err(lost) = stored.await {
-        // A connection that cannot roll back is closed, which does.
-        let _ = session.rollback().await;
-        return Err(lost);
+    match stored.await {
+        Ok(stored) => {
+            session.commit().await?;
+            Ok(stored)
+        }
+        Err(lost) => {
+            // A connection that cannot roll back is closed, which does.
+            let _ = session.rollback().await;
+            Err(lost)
+        }
     }
-    session.commit().await?;
-    Ok(())
 }
 
 /// `appendLifecycleEvent`: says once that something is done. It is done whatever comes of this.
@@ -636,7 +773,6 @@ pub async fn tell(commands: &Commands<'_>, stream: &str, key: &str, event: NewEv
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_event_store::Stored;
 
     fn stored(kind: &str, payload: Value) -> Stored {
         Stored {
@@ -661,6 +797,22 @@ mod tests {
             user: "usr_1".into(),
             membership: "mbr_1".into(),
             name: "Ada".into(),
+            agreed: Vec::new(),
+        }
+    }
+
+    fn who_agreed() -> Participants {
+        let given = |id: &str, policy: &str, version: &str| Given {
+            id: id.into(),
+            policy: policy.into(),
+            version: version.into(),
+        };
+        Participants {
+            agreed: vec![
+                given("cns_1", "terms-of-service", "v3"),
+                given("cns_2", "privacy-policy", "v2"),
+            ],
+            ..who()
         }
     }
 
@@ -694,6 +846,7 @@ mod tests {
             account: told("acc_1", &events(&plan.account)),
             user: told("usr_1", &events(&plan.user)),
             membership: told("mbr_1", &events(&plan.membership)),
+            agreed: Vec::new(),
         }
     }
 
@@ -745,9 +898,69 @@ mod tests {
             other[field] = value;
             assert_eq!(operation.claim(&other), Err(disagrees()), "{field}");
         }
-        let mut agreed = claim.payload.clone();
-        agreed["consents"] = json!([{ "policyKey": "terms" }]);
-        assert_eq!(operation.claim(&agreed), Err(other_consent()));
+    }
+
+    #[test]
+    fn a_claim_says_what_they_agreed_to() {
+        let (operation, who) = (of_phone(), who_agreed());
+        let claim = operation.claims(&who).payload;
+        assert_eq!(
+            claim["consents"].to_string(),
+            r#"[{"consentId":"cns_1","policyKey":"terms-of-service","policyVersion":"v3"},{"consentId":"cns_2","policyKey":"privacy-policy","policyVersion":"v2"}]"#
+        );
+        assert_eq!(operation.claim(&claim), Ok(who.clone()));
+        for (field, value) in [
+            ("consentId", json!("cns_2")),
+            ("consentId", Value::Null),
+            ("policyKey", json!(" ")),
+            ("policyVersion", json!(3)),
+        ] {
+            let mut other = claim.clone();
+            other["consents"][0][field] = value;
+            assert_eq!(operation.claim(&other), Err(disagrees()), "{field}");
+        }
+        let shown = [["terms-of-service", "v3"], ["privacy-policy", "v2"]];
+        let mut shown = shown.map(|text| text.map(str::to_owned));
+        assert!(who.agreed_to(&shown) && !who.agreed_to(&shown[..1]) && !who.agreed_to(&[]));
+        shown.reverse();
+        assert!(!who.agreed_to(&shown));
+    }
+
+    #[test]
+    fn what_they_agreed_to_is_recorded_once_with_them() {
+        let (operation, who) = (of_phone(), who_agreed());
+        let before = Found {
+            agreed: vec![Default::default(), Default::default()],
+            ..Found::default()
+        };
+        assert!(before.agreed_to_it(&who));
+        let first = plan(&before, &operation, &who, None).unwrap();
+        let [terms, privacy] = first.agreed.as_slice() else {
+            panic!("not one of each");
+        };
+        let of = |id: &str, events: &[NewEvent]| {
+            let events = events.iter();
+            let events: Vec<_> = events
+                .map(|event| (event.kind, event.payload.clone()))
+                .collect();
+            told::<Consent>(id, &events)
+        };
+        let after = |second: (Consent, i64)| Found {
+            agreed: vec![of("cns_1", terms), second],
+            ..made(&operation)
+        };
+        let all = after(of("cns_2", privacy));
+        assert!(all.agreed_to_it(&who));
+        assert!(plan(&all, &operation, &who, None).unwrap().is_empty());
+        // One that is missing is made up for.
+        let part = after(Default::default());
+        assert!(part.agreed_to_it(&who));
+        let rest = plan(&part, &operation, &who, None).unwrap();
+        assert!(rest.agreed[0].is_empty() && rest.agreed[1].len() == 1 && !rest.is_empty());
+        // One of another version is none.
+        let mut other = who.clone();
+        other.agreed[1].version = "v3".into();
+        assert!(!all.agreed_to_it(&other));
     }
 
     #[test]
