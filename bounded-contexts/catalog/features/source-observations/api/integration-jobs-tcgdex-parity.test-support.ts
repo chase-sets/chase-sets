@@ -205,6 +205,13 @@ const holos = [
   },
   { ...unrated("49", 172), id: "priced", pricing: sold(630, "normal") },
 ];
+const mirrored = [
+  ...[unrated("135", 173), unrated("006", 173), unrated("011", 173)],
+  { ...unrated("012", 173), rarity: "Rare Holo", variants: marks("holo") },
+  { ...unrated("021", 173), rarity: "Rare Holo", variants: marks("holo") },
+  { ...unrated("135", 173), id: "none", variants: marks() },
+  { ...unrated("014", 173), id: "priced", pricing: sold(640, "normal") },
+];
 const marked: readonly (readonly [set: string, language: string, cards: readonly JsonObject[]])[] = [
   ["dp1", "en", sinnoh],
   ["dp1", "fr", sinnoh],
@@ -214,6 +221,7 @@ const marked: readonly (readonly [set: string, language: string, cards: readonly
   ["MF", "ja", secret],
   ["SV-P", "ja", secret.slice(0, 2)],
   ["S12a", "ja", holos],
+  ["SM12a", "ja", mirrored],
 ];
 
 const numbered = (set: string) => (printed[set] ?? corrected[set]!).map((given, i) => card(`${set}-${i + 1}`, given));
