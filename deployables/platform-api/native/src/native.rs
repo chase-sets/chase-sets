@@ -10,10 +10,10 @@ use crate::{
     streams::{self, Reader, Streams, known},
 };
 use chase_sets_api_mounts::{
-    self as mounts, Access, Answers, Call, Commits, Context, Failed, Hosted, LARGEST_BODY, Limits,
-    Patience, Query, Rule, Unfresh, Unread, Wanted, wait,
+    self as mounts, Access, Answers, Call, Commits, Context, Failed, Granted, Hosted, LARGEST_BODY,
+    Limits, Patience, Query, Rule, Unfresh, Unread, Wanted, wait,
 };
-use chase_sets_auth_request_actor::{Actors, Credentials};
+use chase_sets_auth_request_actor::{Actor, Actors, Credentials, Unresolved};
 use chase_sets_event_store::{
     Pool, Trace,
     room::{self, Full, Held, Kept, Room, SIZES, holds, takes_files, takes_in},
@@ -197,12 +197,13 @@ impl Native {
         };
         let (parts, body) = request.into_parts();
 
-        let actor = match rule.access {
-            Access::Open => None,
+        let (actor, granted) = match rule.access {
+            Access::Open => (None, Vec::new()),
             Access::Optional | Access::SignedIn | Access::Permission(_) | Access::AnyOf(_) => {
                 let credentials = Credentials::of(&parts.headers);
-                match room::looks(actors.resolve(&credentials)).await {
-                    (Ok(actor), _) => actor,
+                let asks = answers.asks_grants(rule);
+                match room::looks(caller_of(actors, &credentials, asks)).await {
+                    (Ok(found), _) => found,
                     (Err(_), true) => return busy(),
                     (Err(why), false) => return failed("caller", &why),
                 }
@@ -268,7 +269,8 @@ impl Native {
                 trace: trace(),
                 commits: commits.clone(),
             };
-            answers.clone().answer_acting(rule, call, acting.clone())
+            let granted = granted.clone();
+            (answers.clone()).answer_granted(rule, call, acting.clone(), granted)
         };
         let has_stored = || !commits.headers().is_empty();
         let (mut sent_body, mut unread_body) = (None, None);
@@ -385,6 +387,26 @@ impl Native {
         }
         response
     }
+}
+
+/// Who sent a request, with what their account was given beside their role where somebody asks for that.
+async fn caller_of(
+    actors: &Actors,
+    credentials: &Credentials,
+    asks_grants: bool,
+) -> Result<(Option<Actor>, Vec<Granted>), Unresolved> {
+    if !asks_grants {
+        return Ok((actors.resolve(credentials).await?, Vec::new()));
+    }
+    let Some(described) = actors.describe(credentials).await? else {
+        return Ok((None, Vec::new()));
+    };
+    let granted = described.capabilities.into_iter().map(|one| Granted {
+        key: one.key,
+        assignment_id: one.assignment_id,
+        version: one.version,
+    });
+    Ok((Some(described.actor), granted.collect()))
 }
 
 /// Each context's database, by the context's name. Those that share a database share its
