@@ -149,7 +149,8 @@ export async function startsOf({ raw, native, control, inc, schemas, role, start
         db,
         `SELECT (to_jsonb(e)-'created_at'-'snapshot')::text AS event,
             (e.snapshot-ARRAY['createdAt','updatedAt','startedAt','completedAt'])::text AS snapshot,
-            ${told("createdAt", "created_at")} AS created,${told("updatedAt", "updated_at")} AS updated,
+            ${told("createdAt", "created_at")} AS created,
+            CASE WHEN e.snapshot->>'status'=j.status THEN ${told("updatedAt", "updated_at")} END AS updated,
             ${told("startedAt", "started_at")} AS started,${told("completedAt", "completed_at")} AS ended,
             e.snapshot->>'updatedAt'=e.snapshot->>'createdAt' AS is_first,e.created_at=j.created_at AS at_once
           FROM ${JOB_EVENTS} e JOIN ${JOBS} j USING (job_id) ORDER BY j.created_at,e.job_id,e.sequence`,
