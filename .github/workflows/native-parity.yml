@@ -1,0 +1,192 @@
+name: Native Parity
+
+# Runs opt-in parity specs of the native API host on hosted runners: each one sends
+# the same requests to the TypeScript API and to the Rust host and compares answers
+# and stored facts. Required checks leave these specs out, because each takes minutes
+# and they only matter to a change of the routes they cover. Everything here is
+# synthetic: every spec gets a PostgreSQL server of its own that ends with the job,
+# and no secret, environment or provider is reachable. Logs of this repository are
+# public, so a branch that must stay private is compared elsewhere. The host is a
+# debug build: it shows what the code answers, not how fast the released image is.
+on:
+  workflow_dispatch:
+    inputs:
+      specs:
+        description: Specs to run, for example "identity-reads checkout" for __tests__/native-identity-reads-parity.test.ts and __tests__/native-checkout-parity.test.ts.
+        required: true
+        type: string
+      postgres:
+        description: PostgreSQL major version. Production runs 16 and staging 18.
+        required: true
+        default: "16"
+        type: choice
+        options:
+          - "16"
+          - "18"
+          - both
+      handled_events:
+        description: Both hosts judge freshness by handled events alone.
+        required: true
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: native-parity-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan The Specs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      runs: ${{ steps.plan.outputs.runs }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Name one run for each spec and PostgreSQL version
+        id: plan
+        env:
+          SPECS: ${{ inputs.specs }}
+          POSTGRES: ${{ inputs.postgres }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { appendFileSync, existsSync } from "node:fs";
+          const specs = [...new Set(process.env.SPECS.split(/[\s,]+/u).filter(Boolean))];
+          if (specs.length === 0 || specs.length > 30) throw new Error("name between 1 and 30 specs");
+          for (const spec of specs) {
+            if (!/^[a-z][a-z0-9-]*$/u.test(spec)) throw new Error("a spec is named in lower case letters, digits and hyphens");
+            const file = `deployables/platform-api/__tests__/native-${spec}-parity.test.ts`;
+            if (spec === "marketplace-listing-photo-files") throw new Error("this spec needs the picture maker, which this workflow does not build");
+            if (!existsSync(file)) throw new Error(`${file} does not exist at this commit`);
+          }
+          const majors = process.env.POSTGRES === "both" ? ["16", "18"] : [process.env.POSTGRES];
+          const runs = specs.flatMap((spec) => majors.map((postgres) => ({ spec, postgres })));
+          appendFileSync(process.env.GITHUB_OUTPUT, `runs=${JSON.stringify(runs)}\n`);
+          NODE
+
+  host:
+    name: Build The Native Host
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: plan
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Build the host
+        env:
+          CARGO_HTTP_TIMEOUT: "30"
+          CARGO_NET_RETRY: "2"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path deployables/platform-api/native/Cargo.toml \
+            --target-dir "$RUNNER_TEMP/native-host" --bin chase-sets-platform-api
+
+      - name: Hand the host to the runs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: native-host
+          path: ${{ runner.temp }}/native-host/debug/chase-sets-platform-api
+          if-no-files-found: error
+          retention-days: 1
+
+  parity:
+    name: ${{ matrix.run.spec }} on PostgreSQL ${{ matrix.run.postgres }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: [plan, host]
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      # Leaves hosted runners for required checks.
+      max-parallel: 6
+      matrix:
+        run: ${{ fromJSON(needs.plan.outputs.runs) }}
+    env:
+      SPEC: ${{ matrix.run.spec }}
+      POSTGRES_MAJOR: ${{ matrix.run.postgres }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: native-host
+          path: ${{ runner.temp }}/native-host
+
+      # The harness refuses any server but one with this name, a fresh password and a fresh marker.
+      - name: Start a PostgreSQL server for this spec
+        env:
+          POSTGRES_16: ghcr.io/chase-sets/ci-mirror-pgvector:pg16@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a
+          POSTGRES_18: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
+        run: |
+          set -euo pipefail
+          cluster=platform_api_native_parity
+          port=25507
+          password="$(openssl rand -hex 32)"
+          marker="$(openssl rand -hex 32)"
+          echo "::add-mask::$password"
+          case "$POSTGRES_MAJOR" in
+            16) image="$POSTGRES_16" ;;
+            18) image="$POSTGRES_18" ;;
+            *) exit 1 ;;
+          esac
+          POSTGRES_PASSWORD="$password" docker run -d --name "$cluster" --network host \
+            -e POSTGRES_USER="$cluster" -e POSTGRES_DB="$cluster" -e POSTGRES_PASSWORD "$image" \
+            -c listen_addresses=127.0.0.1 -c port="$port" -c fsync=off -c max_connections=300 -c max_locks_per_transaction=512
+          for attempt in $(seq 1 60); do
+            if docker exec "$cluster" pg_isready -q -h 127.0.0.1 -p "$port" -U "$cluster" -d "$cluster"; then
+              break
+            fi
+            if [ "$attempt" -eq 60 ]; then
+              docker logs --tail 20 "$cluster"
+              exit 1
+            fi
+            sleep 1
+          done
+          docker exec "$cluster" psql -p "$port" -U "$cluster" -d "$cluster" -v ON_ERROR_STOP=1 -qc \
+            "COMMENT ON DATABASE $cluster IS 'platform-api-native-parity:$marker'"
+          {
+            echo "PLATFORM_API_NATIVE_PARITY_URL=postgresql://$cluster:$password@127.0.0.1:$port/$cluster"
+            echo "PLATFORM_API_NATIVE_PARITY_MARKER=$marker"
+            echo "PLATFORM_API_NATIVE_PARITY_PG_MAJOR=$POSTGRES_MAJOR"
+          } >> "$GITHUB_ENV"
+
+      - name: Compare the two hosts
+        working-directory: deployables/platform-api
+        env:
+          LOG_LEVEL: error
+          PLATFORM_API_NATIVE_PARITY_BINARY: ${{ runner.temp }}/native-host/chase-sets-platform-api
+          PLATFORM_API_NATIVE_PARITY_HANDLED_EVENTS: ${{ inputs.handled_events }}
+        run: |
+          set -euo pipefail
+          chmod +x "$PLATFORM_API_NATIVE_PARITY_BINARY"
+          report="$RUNNER_TEMP/native-parity.json"
+          pnpm exec vitest run "__tests__/native-$SPEC-parity.test.ts" \
+            --reporter=default --reporter=json --outputFile.json="$report"
+          # A spec that skipped itself has compared nothing.
+          node -e '
+            const { numPassedTests, numPendingTests } = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            console.log(`${numPassedTests} passed, ${numPendingTests} skipped`);
+            if (numPendingTests > 0) console.log(`::warning::${numPendingTests} tests were skipped`);
+            if (!(numPassedTests > 0)) process.exit(1);
+          ' "$report"
