@@ -462,8 +462,7 @@ pub struct ReviewOutcome {
 #[serde(rename_all = "camelCase")]
 pub struct ScopePromotion {
     pub promotion: Option<PromotionRun>,
-    /// The promoted cards an import changed since the last finished promotion; none from a Catalog API of the release
-    /// before they were counted.
+    /// The promoted cards that need another promotion; none from a Catalog API of the release before they were counted.
     #[serde(default)]
     pub newer_cards: u64,
 }
@@ -501,7 +500,7 @@ impl PromotionRun {
     }
 }
 
-/// How far the promotion of the scope `id` is and how many of its promoted cards have newer data: none before its first
+/// How far the promotion of the scope `id` is and how many of its promoted cards need another one: none before its first
 /// one, and none when it can't be read, where a page says what it says without it (a Catalog API of the release before
 /// has no such read).
 pub async fn scope_promotion(caller: &Caller<'_>, id: &str) -> ScopePromotion {

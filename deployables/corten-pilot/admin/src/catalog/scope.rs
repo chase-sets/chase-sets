@@ -269,7 +269,7 @@ pub struct Journey {
     pub pending: usize,
     /// The scope's cards; none when the Catalog API does not count them yet.
     pub cards: Option<CandidateCounts>,
-    /// Its promoted cards that an import changed since the last promotion. None while one is queued or running.
+    /// Its promoted cards that need another promotion. None while one is queued or running.
     pub newer: u64,
     pub complete: bool,
     pub promotion: Promotion,
@@ -432,8 +432,8 @@ impl Journey {
         }
     }
 
-    /// An import changed `newer` of its promoted cards, which the Catalog API counts as done: promoting is the next step
-    /// again.
+    /// `newer` of its promoted cards need another promotion, though the Catalog API counts them as done: promoting is the
+    /// next step again.
     fn promote_again(&mut self, newer: u64) {
         self.newer = newer;
         self.complete = false;

@@ -7172,14 +7172,16 @@ async fn a_scopes_page_says_how_its_last_promotion_ended() {
 }
 
 #[tokio::test]
-async fn a_scopes_page_says_that_its_promoted_cards_have_newer_data_and_can_be_promoted_again() {
+async fn a_scopes_page_says_that_its_promoted_cards_can_be_promoted_again() {
     let pilot = Pilot::new().await;
     let promote = r#"data-catalog-merge-candidate-bulk-promote="true""#;
-    let newer = "Promoted cards whose source data changed since the last promotion: 94.";
+    let newer = "Promoted cards to promote again: 94.";
 
-    // Every card was promoted, and an import changed some since.
+    // Every card was promoted, and an import changed some since or the promotion failed for them.
     let (journey, actions) = promotion_parts(&pilot, "scp_newer").await;
-    for words in ["Promote again", "Promoted cards have newer data", newer, "Promoted: 1547 of 1547. To promote again: 94"] {
+    for words in
+        ["Promote again", "Some promoted cards need another promotion", newer, "Promoted: 1547 of 1547. To promote again: 94"]
+    {
         assert!(journey.contains(words), "{words}: {journey}");
     }
     for words in ["This scope is complete", "No candidate is waiting", "Nothing imported yet"] {

@@ -86,9 +86,10 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.noCandidates.description":
     "This scope has no candidates to review or promote. Run an import to bring them in.",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.again.status": "Promote again",
-  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.again.title": "Promoted cards have newer data",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.again.title":
+    "Some promoted cards need another promotion",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.again.cards":
-    "Promoted cards whose source data changed since the last promotion: {count}. Promote all ready brings their items up to date.",
+    "Promoted cards to promote again: {count}. Their source data changed, or the last promotion failed for them. Use Promote all ready.",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.queued.title":
     "This scope is waiting to be promoted",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.promotion.queued.ahead":

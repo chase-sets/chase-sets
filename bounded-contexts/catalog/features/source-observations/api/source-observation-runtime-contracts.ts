@@ -1348,7 +1348,7 @@ export type CatalogScopePromotion = Readonly<{
 
 export type CatalogScopePromotionResponse = Readonly<{
   promotion: CatalogScopePromotion | null;
-  /** The promoted cards an import changed since the last finished promotion. Promoting again updates their Items. */
+  /** The promoted cards an import changed since the last finished promotion, or for which that one failed. */
   newerCards: number;
 }>;
 
