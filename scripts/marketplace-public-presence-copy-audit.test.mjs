@@ -296,7 +296,7 @@ describe("marketplace public presence copy audit: launch mode", () => {
       uncertifiedAgentCommerceClaimMatches: [],
       policyPublicationMetadata: {
         policyKey: "terms-of-service",
-        version: "v2",
+        version: "v3",
         publicationStatus: "published",
         effectiveAt: "2026-09-01T00:00:00.000Z",
       },
@@ -380,7 +380,7 @@ describe("marketplace public presence copy audit: launch mode", () => {
         overrides: { "policy-publication-status": "counsel-review-required" },
         expected: "must be published before launch",
       },
-      { version: "v9", expected: "must expose the exact current v1 policy version" },
+      { version: "v9", expected: "must expose the exact current v2 policy version" },
       { overrides: { "policy-effective-at": "2026-09-01" }, expected: "must expose an effective ISO timestamp" },
       { policyKey: "privacy-policy", expected: "must expose the canonical seller-agreement policy key" },
     ];
@@ -389,7 +389,7 @@ describe("marketplace public presence copy audit: launch mode", () => {
       const bodies = launchPageBodies(launchCorpus);
       bodies["/seller-agreement"] = policyPage(
         testCase.policyKey ?? "seller-agreement",
-        testCase.version ?? "v1",
+        testCase.version ?? "v2",
         LAUNCH_BODY,
         testCase.overrides ?? {},
       );
@@ -671,7 +671,7 @@ describe("marketplace public presence copy audit: pre-verification failure branc
               artifact: {
                 ...entry.artifact,
                 sections: entry.artifact.sections.map((section) =>
-                  section.id === "no-interest"
+                  section.id === "wallet-balance"
                     ? { ...section, draftText: `${section.draftText} Synthetic stable-content drift control.` }
                     : section,
                 ),
