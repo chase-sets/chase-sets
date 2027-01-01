@@ -28,7 +28,7 @@ Not yet. Trading isn't open yet. When it opens, it starts by invitation. You can
 
 ## Where can sellers review fees?
 
-The current [marketplace sales fee schedule](/sales-fees) explains the standard seller fee, per-item cap, and listing-time fee locks. The Founders offer is a draft under review and is not a current discount; the [draft terms](/founders) describe what is proposed. Buyers pay a checkout processing fee, shown before payment: {{policy:checkout-processing-fee.card.bps}} plus {{policy:checkout-processing-fee.card.fixed}} by card, or {{policy:checkout-processing-fee.bank-account.bps}} plus {{policy:checkout-processing-fee.bank-account.fixed}} by bank account. The total can also include shipping, sales tax, and any optional authenticity check the buyer adds.
+The current [marketplace sales fee schedule](/sales-fees) explains the standard seller fee, per-item cap, and listing-time fee locks. The Founders offer is a draft under review and is not a current discount; the [draft terms](/founders) describe what is proposed. Buyers pay a checkout processing fee, shown before payment: {{policy:checkout-processing-fee.card.bps}} plus {{policy:checkout-processing-fee.card.fixed}} by card, or {{policy:checkout-processing-fee.bank-account.bps}} plus {{policy:checkout-processing-fee.bank-account.fixed}} by bank account. The percentage applies to the full amount charged, including the fee itself, and we round the fee up to the next cent. The total can also include shipping, sales tax, and any optional authenticity check the buyer adds.
 
 ## How does shipping work?
 

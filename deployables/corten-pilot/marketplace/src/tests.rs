@@ -13158,7 +13158,7 @@ async fn a_purchase_pending_payment_can_be_paid_or_cancelled() {
     // The order's total has no payment's fee in it, and says so under the total.
     assert!(
         shown.contains(
-            "Total $57.32 This total leaves out the Marketplace Checkout Fee. That fee is charged only on the part of a payment made by card or bank account, and each payment shows it before you confirm."
+            "Total $57.32 This total leaves out the Marketplace Checkout Fee. It applies only to the part you pay by card or bank account. The percentage applies to the full amount charged, including the fee itself, and we round the fee up to the next cent."
         ),
         "{shown}"
     );
@@ -27337,6 +27337,7 @@ async fn starting_a_payment_shows_the_orders_quote_and_wallet_and_continue_start
     // Every method's quote.
     assert!(page.contains("Bank account $6.20 Marketplace Checkout Fee $12.63 less than card Total: $626.20"), "{page}");
     assert!(page.contains("Card $18.83 Marketplace Checkout Fee Total: $638.83"), "{page}");
+    assert!(page.contains("The percentage applies to the full amount charged, including the fee itself"), "{page}");
     // Payments quotes the wallet alone too, which a buyer it cannot pay for is not shown.
     assert!(!page.contains("Wallet balance only $0.00"), "{page}");
     // The form. Payments withholds the wallet until the terms are accepted, so the page says so

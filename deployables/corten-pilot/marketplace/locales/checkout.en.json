@@ -80,7 +80,7 @@
   "page.items": "Items",
   "page.lines": "Lines",
   "page.marketplace.checkout.fee": "Checkout service fee",
-  "page.marketplace.checkout.fee.description": "Passes through payment processing costs and may be reduced by eligible lower-cost payment methods.",
+  "page.marketplace.checkout.fee.description": "The Marketplace Checkout Fee depends on how you pay. The percentage applies to the full amount charged, including the fee itself, and we round the fee up to the next cent.",
   "page.none": "none",
   "page.not.required": "not required",
   "page.order.totals.created": "Order totals created",
