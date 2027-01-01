@@ -403,7 +403,7 @@ impl Imports {
         let snapshot = payload.get("profileSnapshot").filter(|of| !of.is_null());
         let of = snapshot.map_or(provider, |snapshot| text(snapshot, "providerKey"));
         let of = js::trim(of.unwrap_or_default()).to_lowercase();
-        let stored = claim.on(async |held: &mut Held<'_, '_>| versions(held, &of).await);
+        let stored = claim.on(async |held: &mut Held<'_, '_>| versions(&**held, &of).await);
         let stored = stored.await?;
         let chosen = profile::chosen(&stored, &scope, snapshot).map_err(Halt::Fail)?;
         let version = &chosen.version;
