@@ -171,7 +171,8 @@ fn query(asked: &[(&str, &str)]) -> String {
 fn told(answer: Answer, commits: Commits) -> Result<Told, Failed> {
     let unread = |why: &str| Failed(format!("another route answered {why}"));
     let body = match answer.instead {
-        // A caller is sent the same refusal either way.
+        // A caller is sent the same refusal either way. So a route that is asked here and may have stored what it
+        // refuses has to fail instead, as Inventory's checkout reservations do.
         Instead::Nothing | Instead::Unconfirmed => answer.body,
         Instead::Written(text) => {
             serde_json::from_str(&text).map_err(|_| unread("what is no JSON"))?
