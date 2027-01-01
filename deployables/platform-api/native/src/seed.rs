@@ -1,13 +1,13 @@
 //! `chase-sets-platform-api seed`: makes sure of the policies that three contexts begin with, of how this release's
-//! Catalog reads its providers, of what a worker has to find when it starts and of the platform's own administrator,
-//! as the TypeScript bootstrap does. Nothing runs it yet.
+//! Catalog reads its providers, of the sizes its products begin with, of what a worker has to find when it starts and
+//! of the platform's own administrator, as the TypeScript bootstrap does. Nothing runs it yet.
 //!
 //! Whoever runs it holds the bootstrap's lock. The log can be public, so a line never holds what a setting says.
 
 use crate::config::database_setting;
 use chase_sets_api_mounts::Failed;
 use chase_sets_auth_api::platform_admin::set_password;
-use chase_sets_catalog_api::first_profiles as providers;
+use chase_sets_catalog_api::{first_profiles as providers, measures::first as measures};
 use chase_sets_commercial_terms_api::first_policies as terms;
 use chase_sets_event_store::{Limits, Pool};
 use chase_sets_identity_api::platform_admin::{self, Named};
@@ -135,6 +135,9 @@ async fn ensure(
         "{} provider profiles of this release stored",
         loaded.stored
     ));
+    let made = measures::make_sure(&catalog).await;
+    let made = made.map_err(|Failed(why)| format!("the first product measures: {why}"))?;
+    say(&format!("{made} first product measures made"));
 
     if has_workers {
         let known = consumer::make_sure(&marketplace).await;

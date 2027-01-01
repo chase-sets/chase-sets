@@ -8,6 +8,8 @@ import { bootstrapPlatformAdminPassword } from "@chase-sets/auth/server";
 import {
   catalogProviderIntegrationProfileVersions,
   seedCatalogProviderIntegrationProfileVersions,
+  seededProductMeasureProfiles,
+  seedProductMeasureProfiles,
 } from "@chase-sets/catalog/server";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { bootstrapPlatformAdminIdentity, type IdentityServices } from "@chase-sets/identity/server";
@@ -51,6 +53,8 @@ const grants = {
   ],
   marketplace: closing,
   catalog: [
+    ...appending,
+    "SELECT, INSERT, UPDATE ON catalog_product_measure_profiles",
     "SELECT, INSERT, UPDATE ON catalog_provider_integration_profile_versions",
     `SELECT (provider_key, profile_key, profile_version), INSERT, DELETE ON catalog_provider_profile_version_sections,
       catalog_provider_profile_version_section_diagnostics`,
@@ -485,6 +489,90 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     expect(await profilesOf("native")).toEqual(before);
     await changeProfiles(`TRUNCATE ${profiles} CASCADE`);
     await loadProfiles();
+  });
+
+  /** The sizes the Catalog's products begin with: their events, and the rows made of them. */
+  const measuresOf = async (side: Side) => {
+    const catalog = databases.on(side, "catalog");
+    const events = await catalog.query(
+      `SELECT stream_id, stream_version, event_type, payload FROM event_store_events
+        WHERE stream_id LIKE 'catalog.product-measure-profile-%' ORDER BY stream_id, stream_version`,
+    );
+    const rows = await catalog.query<{ row: Record<string, unknown> }>(
+      "SELECT to_jsonb(t) - 'updated_at' AS row FROM catalog_product_measure_profiles t ORDER BY profile_id",
+    );
+    return { events: events.rows, rows: rows.rows.map(({ row }) => row) };
+  };
+  const typescriptMeasures = (side: Side) =>
+    seedProductMeasureProfiles(api[side].runtime.services.catalog as Parameters<typeof seedProductMeasureProfiles>[0]);
+  /** Both bootstraps, each on its own side, and how many the native one made. */
+  async function makeMeasures(made: number) {
+    await typescriptMeasures("typescript");
+    const { isFine, output } = await command({});
+    expect(isFine).toBe(true);
+    expect(output).toContain(`[seed] ${made} first product measures made`);
+    const all = await measuresOf("native");
+    expect(all).toEqual(await measuresOf("typescript"));
+    return all;
+  }
+
+  it("makes each first product measure once, and its row from its events", async () => {
+    for (const side of sides) {
+      await databases.on(side, "catalog").query("TRUNCATE event_store_streams CASCADE");
+      await databases.on(side, "catalog").query("TRUNCATE catalog_product_measure_profiles");
+    }
+    const count = seededProductMeasureProfiles().length;
+    const made = await makeMeasures(count);
+    expect([made.events.length, made.rows.length]).toEqual([count, count]);
+
+    // Another release wrote its own values over the rows, and lost one.
+    for (const side of sides) {
+      await databases
+        .on(side, "catalog")
+        .query("UPDATE catalog_product_measure_profiles SET precedence = 7, name = 'Other'");
+      await databases
+        .on(side, "catalog")
+        .query("DELETE FROM catalog_product_measure_profiles WHERE profile_id = 'pmp_seed_magic_raw_single'");
+    }
+    expect(await makeMeasures(0)).toEqual(made);
+    await typescriptMeasures("native");
+    expect(await measuresOf("native")).toEqual(made);
+  });
+
+  it("makes no product measure whose key another has, and leaves one that was archived", async () => {
+    const mine = "catalog.product-measure-profile-pmp_seed_magic_raw_single";
+    const theirs = "catalog.product-measure-profile-pmp_theirs";
+    for (const side of sides) {
+      const catalog = databases.on(side, "catalog");
+      // An operator's profile has the key of one the environment never had.
+      await catalog.query(
+        "INSERT INTO event_store_streams SELECT $2, current_version, updated_at FROM event_store_streams WHERE stream_id = $1",
+        [mine, theirs],
+      );
+      await catalog.query(
+        `UPDATE event_store_events SET stream_id = $2,
+          payload = jsonb_set(payload, '{profile,profileId}', '"pmp_theirs"') WHERE stream_id = $1`,
+        [mine, theirs],
+      );
+      await catalog.query("DELETE FROM event_store_streams WHERE stream_id = $1", [mine]);
+      await catalog.query(
+        "UPDATE catalog_product_measure_profiles SET profile_id = 'pmp_theirs' WHERE profile_id = 'pmp_seed_magic_raw_single'",
+      );
+      const { productMeasureProfiles } = api[side].runtime.services.catalog as {
+        productMeasureProfiles: { changeProfile: (change: unknown, context: unknown) => Promise<unknown> };
+      };
+      await productMeasureProfiles.changeProfile(
+        {
+          profileId: "pmp_seed_pokemon_raw_single",
+          command: { type: "ArchiveProductMeasureProfile" },
+          acceptedProfileIds: seededProductMeasureProfiles().map(({ profileId }) => profileId),
+        },
+        { tenantId: "tnt_1", audit: { performedByUserId: "usr_1", forAccountId: "acc_1" } },
+      );
+    }
+    const { rows } = await makeMeasures(0);
+    expect(rows.find((row) => row.profile_id === "pmp_seed_pokemon_raw_single")?.status).toBe("archived");
+    expect(rows.find((row) => row.profile_id === "pmp_seed_magic_raw_single")).toBeUndefined();
   });
 
   it("is made once, with the same events and a password both can check", async () => {

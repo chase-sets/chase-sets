@@ -2692,6 +2692,12 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             MEASURE_COMMANDS,
+            "    seedProfiles: (profiles, context) =>",
+            "\nfunction profileCommands(",
+            0x9e2a_16d0_4a05_32ea,
+        ),
+        (
+            MEASURE_COMMANDS,
             "function profileCommands(",
             "",
             0xfe2d_b230_744d_1a9e,
