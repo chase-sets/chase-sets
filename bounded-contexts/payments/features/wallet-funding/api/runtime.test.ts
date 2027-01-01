@@ -98,6 +98,31 @@ function providerResult(
   };
 }
 
+/** Lists the fundings a pool stored and did not release, which a start looks for. All else is the pool's own. */
+function listingReservations(pool: PgTransactionalPool): PgTransactionalPool {
+  const started = new Map<unknown, unknown>();
+  const listing =
+    (rest: PgQueryFunction): PgQueryFunction =>
+    async <Row>(sql: string, values: readonly unknown[] = []) => {
+      const answer = await rest<Row>(sql, values);
+      if (sql.startsWith("INSERT INTO payments_wallet_funding_creation_reservations"))
+        started.set(values[0], values[2]);
+      if (sql.includes("SET released = true")) started.delete(values[0]);
+      if (!sql.startsWith("SELECT funding_id, requested_amount")) return answer;
+      return { rows: [...started].map(([funding_id, amount]) => ({ funding_id, amount })) as Row[] };
+    };
+  return {
+    query: listing(<Row>(sql: string, values?: readonly unknown[]) => pool.query<Row>(sql, values)),
+    connect: async () => {
+      const client = await pool.connect();
+      return {
+        query: listing(<Row>(sql: string, values?: readonly unknown[]) => client.query<Row>(sql, values)),
+        release: () => client.release(),
+      };
+    },
+  };
+}
+
 function harness(options: Partial<WalletFundingRuntimeDeps> = {}) {
   const store = options.eventStore ?? createInMemoryEventStore().eventStore;
   const reservations = new Map<string, PrepaidRefundReservation>();
@@ -156,17 +181,24 @@ function harness(options: Partial<WalletFundingRuntimeDeps> = {}) {
   };
   const runtime = createWalletFundingRuntime({
     eventStore: store,
-    pool,
     processorGateway: gateway,
     prepaidRefundAuthority: authority,
     now: () => new Date(at),
     environment: { DEPLOYMENT_ENVIRONMENT: "test" },
-    walletFundingEligibilityResolver: { resolve: async () => ({ goodStanding: true, paymentsTerms: "not-active" }) },
+    walletFundingEligibilityResolver: {
+      resolve: async () => ({
+        goodStanding: true,
+        accountCreatedAt: "2020-01-01T00:00:00.000Z",
+        paymentsTerms: "not-active",
+      }),
+    },
     prepaidBalanceSwitch: { acceptsFunding: () => true },
+    prepaidHoldings: { read: async () => [] },
     // Funding quotes against the same stated value as `quote` below unless a test wires its own
     // resolver; a test of the unwired case passes the resolver as `undefined`.
     checkoutProcessingFeePolicyResolver: checkoutProcessingFeePolicyResolverFor(quotedCheckoutProcessingFeePolicyValue),
     ...options,
+    pool: listingReservations(options.pool ?? pool),
   });
   const quote = quoteMarketplaceCheckoutFee(
     {
@@ -320,7 +352,9 @@ describe("wallet-funding-eligibility", () => {
     "evaluates the payments-terms result %s",
     async (paymentsTerms) => {
       const h = harness({
-        walletFundingEligibilityResolver: { resolve: async () => ({ goodStanding: true, paymentsTerms }) },
+        walletFundingEligibilityResolver: {
+          resolve: async () => ({ goodStanding: true, accountCreatedAt: "2020-01-01T00:00:00.000Z", paymentsTerms }),
+        },
       });
       const attempt = h.runtime.create({ ...createInput, quoteFingerprint: h.quote.quote_fingerprint }, context);
       if (paymentsTerms === "unaccepted") {
@@ -334,7 +368,9 @@ describe("wallet-funding-eligibility", () => {
   );
   it("refuses suspended accounts and unapproved production", async () => {
     const suspended = harness({
-      walletFundingEligibilityResolver: { resolve: async () => ({ goodStanding: false, paymentsTerms: "accepted" }) },
+      walletFundingEligibilityResolver: {
+        resolve: async () => ({ goodStanding: false, accountCreatedAt: null, paymentsTerms: "accepted" }),
+      },
     });
     await expect(suspended.runtime.create(createInput, context)).rejects.toThrow(
       "funding_account_not_in_good_standing",
@@ -474,7 +510,9 @@ describe("wallet-funding-started-already", () => {
     [
       "the account left good standing",
       {
-        walletFundingEligibilityResolver: { resolve: async () => ({ goodStanding: false, paymentsTerms: "accepted" }) },
+        walletFundingEligibilityResolver: {
+          resolve: async () => ({ goodStanding: false, accountCreatedAt: null, paymentsTerms: "accepted" }),
+        },
       },
     ],
   ])("answers with the paid payment when it is sent again after %s", async (_name, change) => {
@@ -562,6 +600,10 @@ describe("wallet-funding-availability", () => {
       minimumAmount: "5.00",
       maximumAmount: "500.00",
       rollingRemainingAmount: "2000.00",
+      maximumBalanceAmount: "2000.00",
+      balanceRemainingAmount: "2000.00",
+      newAccount: null,
+      spendWaitHours: { card: 0 },
     });
     expect(await harness({ pool: spent("1900.00") }).runtime.availability(identity.accountId)).toMatchObject({
       available: true,
@@ -571,6 +613,10 @@ describe("wallet-funding-availability", () => {
     expect(await harness({ pool: spent("1995.01") }).runtime.availability(identity.accountId)).toEqual({
       available: false,
       reason: "funding_rolling_limit_exceeded",
+      maximumBalanceAmount: "2000.00",
+      balanceRemainingAmount: "2000.00",
+      newAccount: null,
+      spendWaitHours: { card: 0 },
     });
   });
   it("refuses a quote the thirty-day limit would refuse later", async () => {
@@ -589,7 +635,9 @@ describe("wallet-funding-availability", () => {
         PRODUCTION_WALLET_FUNDING_APPROVED: "true",
         PRODUCTION_WALLET_FUNDING_REFERENCE: "synthetic",
       },
-      walletFundingEligibilityResolver: { resolve: async () => ({ goodStanding: true, paymentsTerms }) },
+      walletFundingEligibilityResolver: {
+        resolve: async () => ({ goodStanding: true, accountCreatedAt: "2020-01-01T00:00:00.000Z", paymentsTerms }),
+      },
     });
     expect(await h.runtime.availability(identity.accountId)).toMatchObject(
       reason ? { available: false, reason } : { available: true },

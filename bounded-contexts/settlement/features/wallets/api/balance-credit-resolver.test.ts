@@ -86,6 +86,7 @@ describe("createSettlementBalanceCreditResolver", () => {
     const resolver = createSettlementCheckoutBalanceCreditResolver(
       { ...fakeDbWithAvailableBalance("30.00"), connect },
       termsAcceptanceResolver,
+      undefined,
     );
 
     const result = await resolver.resolveBalanceCredit(input);
@@ -289,6 +290,15 @@ describe("createSettlementBalanceCreditResolver with Prepaid Balance", () => {
       checkpointStore: {} as never,
       db: { query: async () => ({ rows: [] }) } as never,
       prepaidBalanceEnabled: () => true,
+      prepaidSpendWait: {
+        spendableAt: async ({ fundings }) =>
+          new Map(
+            fundings.map((lot) => [
+              lot.fundingId,
+              lot.fundingId === "wfp_2" ? "9999-01-01T00:00:00.000Z" : lot.capturedAt,
+            ]),
+          ),
+      },
     });
     const context = { tenantId: "tnt_test", audit: { performedByUserId: "usr_test", forAccountId: "acc_1" } } as never;
     await wallets.creditPrepaidFunding(
@@ -303,14 +313,27 @@ describe("createSettlementBalanceCreditResolver with Prepaid Balance", () => {
       },
       context,
     );
-    // $10 of the $15 is set aside for a refund to the card. The read model's balance still says $15.
+    // A second $20 still waits before it can be spent, so it is not quoted.
+    await wallets.creditPrepaidFunding(
+      {
+        accountId: input.buyerAccountId,
+        fundingId: "wfp_2",
+        requestedAmount: "20.00",
+        feeAmount: "0.88",
+        grossAmount: "20.88",
+        currencyCode: "usd",
+        capturedAt: "2026-12-02T00:00:00.000Z",
+      },
+      context,
+    );
+    // $10 of the $15 is set aside for a refund to the card. The read model's balance does not say so.
     await wallets.reservePrepaidRefund(
       { accountId: input.buyerAccountId, fundingId: "wfp_1", refundId: "wfr_1", amount: "10.00", currencyCode: "usd" },
       context,
     );
-    const resolver = createSettlementBalanceCreditResolver(prepaidDb({ prepaid: "15.00", available: "0.00" }), {
+    const resolver = createSettlementBalanceCreditResolver(prepaidDb({ prepaid: "35.00", available: "0.00" }), {
       termsAcceptanceResolver: acceptedTerms,
-      loadWalletState: wallets.loadWalletState,
+      getSpendableBalance: wallets.getSpendableBalance,
     });
 
     const result = await resolver.resolveBalanceCredit(input);
@@ -319,14 +342,30 @@ describe("createSettlementBalanceCreditResolver with Prepaid Balance", () => {
     expect(result.remainingExternalAmount).toBe("45.00");
   });
 
+  it("asks the wallet nothing for a purchase that uses none of it", async () => {
+    const db = { query: vi.fn(async () => Promise.reject(new Error("wallet unavailable"))) } as unknown as PgQueryable;
+    const getSpendableBalance = vi.fn(async () => Promise.reject(new Error("policy unavailable")));
+    const resolver = createSettlementBalanceCreditResolver(db, {
+      termsAcceptanceResolver: acceptedTerms,
+      getSpendableBalance,
+    });
+    expect(await resolver.resolveBalanceCredit({ ...input, requestedAmount: "0.00" })).toEqual({
+      requestedAmount: "0.00",
+      appliedAmount: "0.00",
+      remainingExternalAmount: "50.00",
+      blockedReason: null,
+    });
+    expect(getSpendableBalance).not.toHaveBeenCalled();
+  });
+
   it("keeps quoting a wallet without added funds from the read model", async () => {
-    const loadWalletState = vi.fn();
+    const getSpendableBalance = vi.fn();
     const resolver = createSettlementBalanceCreditResolver(prepaidDb({ prepaid: "0.00", available: "30.00" }), {
       termsAcceptanceResolver: acceptedTerms,
-      loadWalletState,
+      getSpendableBalance,
     });
 
     expect((await resolver.resolveBalanceCredit(input)).appliedAmount).toBe("20.00");
-    expect(loadWalletState).not.toHaveBeenCalled();
+    expect(getSpendableBalance).not.toHaveBeenCalled();
   });
 });

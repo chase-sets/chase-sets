@@ -350,7 +350,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "    async creditSellerCapture(params, context) {",
             "Wallet ledger entry posting did not converge.",
-            0x297e_4972_01f3_f613,
+            0x2e4d_6676_3675_8170,
         ),
         (
             RUNTIME,

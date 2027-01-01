@@ -321,6 +321,12 @@ is `passkey_challenge_expired`:
    `for_auth.rs`, on Identity's database, with the events the TypeScript stores by its internal route. No transaction
    of Auth is open meanwhile, so a change holds one connection at a time.
 
+### The platform's own administrator
+
+`platform_admin::set_password` stores the password that the settings have for them, whatever it was. No route leads there;
+the host's command `seed` does. A weak one is refused unless it is the one they have. It needs `INSERT` and
+`UPDATE (user_id, secret_hash, updated_at)` on `identity_password_credentials`, and the `SELECT` that signing in needs.
+
 ## Removing a passkey
 
 1. Items 1, 5 and 10 of the last section hold here too. Whoever signed in more than ten minutes ago is 403

@@ -118,6 +118,7 @@ const MIDDLEWARE: &str =
     include_str!("../../../../../../deployables/platform-api/src/middleware/auth-context.ts");
 const APP: &str = include_str!("../../../../../../deployables/platform-api/src/app.ts");
 const SCHEMA: &str = include_str!("../../schema.ts");
+const ADMINISTRATOR: &str = include_str!("../../production-bootstrap.ts");
 const ALLOWED: &str = include_str!("../../../../../../infrastructure/platform-runtime/auth.ts");
 const LISTS: &str =
     include_str!("../../../../../../infrastructure/event-core-postgres/list-query.ts");
@@ -189,6 +190,12 @@ fn the_typescript_is_the_one_this_follows() {
             "async function upsertMembershipMirror(",
             "\n}\n",
             0x3e50_46c7_e7da_adbd,
+        ),
+        (
+            ADMINISTRATOR,
+            "export async function bootstrapPlatformAdminPassword(",
+            "",
+            0xed96_af65_d7e6_a947,
         ),
         (
             STORE,
@@ -2178,10 +2185,10 @@ fn only_these_tables_are_read() {
             };
             let named = crate_text.iter().filter(|(_, text)| is_named(text));
             let named: BTreeSet<&str> = named.map(|(file, _)| file.as_str()).collect();
-            // A password is compared where somebody signs in with it or changes it, and a passkey in one place, as it is
-            // made in one. Nothing else looks at what is stored of them.
+            // A password is compared where somebody signs in with it or changes it and where a release stores the
+            // administrator's, and a passkey in one place, as it is made in one. Nothing else looks at what is stored of them.
             let allowed = match column {
-                "secret_hash" => &["password_change.rs", "passwords.rs"][..],
+                "secret_hash" => &["password_change.rs", "passwords.rs", "platform_admin.rs"][..],
                 "label" => &["acceptance.rs", "passkey_making.rs"],
                 "public_key" | "sign_count" => &[
                     "passkey_making.rs",

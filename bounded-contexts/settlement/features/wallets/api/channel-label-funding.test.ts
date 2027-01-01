@@ -4,6 +4,7 @@ import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { createChannelLabelFunding } from "./channel-label-funding";
 import { createWalletRuntime } from "./runtime";
+import { noPrepaidSpendWait } from "../tests/prepaid-spend-wait.test-data";
 
 const seller = "acc_seller" as AccountId;
 const context = {
@@ -18,6 +19,7 @@ async function setup(available?: string, now = () => new Date("2026-12-22T10:00:
     checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION, saveCheckpoint: async () => {} },
     db: { query: async () => ({ rows: [] }) } as never,
     prepaidBalanceEnabled: () => true,
+    prepaidSpendWait: noPrepaidSpendWait,
   });
   if (available)
     await wallets.postEntry(
