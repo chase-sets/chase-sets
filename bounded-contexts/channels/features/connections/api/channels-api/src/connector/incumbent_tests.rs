@@ -1,7 +1,9 @@
 //! The TypeScript this module follows. When one of these parts changes, carry the change over, or see that nothing
 //! here depends on it, and then take the hash the failure names.
 
-use super::{AUDIT, AUTH, CONTEXT, basis, claims, grants, history, ingest, pairings, policy, skus};
+use super::{
+    AUDIT, AUTH, CONTEXT, basis, claims, evidence, grants, history, ingest, pairings, policy, skus,
+};
 use crate::{
     history::upload,
     incumbent_tests::{hash, part},
@@ -46,6 +48,16 @@ const HANDOVER: &str = include_str!("../../../../../tcgplayer-orders/read-model/
 const PACKED: &str =
     include_str!("../../../../../order-fulfillment-observations/domain/contracts.ts");
 const ORDERS: &str = include_str!("../../../../../tcgplayer-orders/domain/contracts.ts");
+const EVIDENCE: &str =
+    include_str!("../../../../../connector-feed/domain/seller-market-evidence.ts");
+const RECONCILES: &str =
+    include_str!("../../../../../connector-feed/domain/seller-market-evidence-work.ts");
+const PRICE_PACES: &str =
+    include_str!("../../../../../connector-feed/domain/seller-market-evidence-pace.ts");
+const PRICES: &str =
+    include_str!("../../../../../connector-feed/read-model/seller-market-evidence.ts");
+const OBSERVATIONS: &str =
+    include_str!("../../../../../../../../contracts/tcgplayer-market-observations/index.ts");
 const CANARIES: &str = include_str!("../../../../../outbound-sync/domain/ready-to-ship-canary.ts");
 const CANONICAL: &str = include_str!("../../../../../outbound-sync/domain/validation.ts");
 const INDEX: &str = include_str!("../../../../../../index.ts");
@@ -608,6 +620,126 @@ fn the_typescript_is_the_one_this_follows() {
             "\n",
             0x3f0d_ce7f_4069_9ca8,
         ),
+        (
+            EVIDENCE,
+            "export const sellerMarketEvidenceEventContext",
+            "\n};\n",
+            0xca7c_ea7c_45bc_e535,
+        ),
+        (
+            EVIDENCE,
+            "export const sellerMarketEvidenceLimits",
+            "\n});\n",
+            0x259f_736e_f120_be20,
+        ),
+        (
+            EVIDENCE,
+            "const UUID = ",
+            "\nexport function isSeller",
+            0xea6d_51c8_b843_6fea,
+        ),
+        (
+            EVIDENCE,
+            "export function assertSellerMarketEvidenceSubmission(",
+            whole,
+            0xd426_781f_531c_84bc,
+        ),
+        (
+            EVIDENCE,
+            "export function parseSellerMarketEvidenceBatch(",
+            whole,
+            0x49dc_2b61_5436_a5ee,
+        ),
+        (
+            EVIDENCE,
+            "export function marketProductRead(",
+            whole,
+            0xdcd8_fc07_da13_ae28,
+        ),
+        (
+            EVIDENCE,
+            "export function settleMarketRead(",
+            whole,
+            0xeac5_86bf_8047_0747,
+        ),
+        (
+            EVIDENCE,
+            "export function marketProductChecks(",
+            whole,
+            0xa819_a640_7901_2a38,
+        ),
+        (
+            EVIDENCE,
+            "export function sellerMarketEvidencePayload(",
+            whole,
+            0xaf6a_adc3_d859_d418,
+        ),
+        (
+            EVIDENCE,
+            "export function splitSellerMarketEvidencePayload(",
+            whole,
+            0x0f7d_49a8_36ac_b16d,
+        ),
+        (
+            EVIDENCE,
+            "export function assertSellerMarketEvidenceBounds(",
+            "\nfunction invalid(",
+            0x5066_df38_e027_3709,
+        ),
+        (
+            RECONCILES,
+            "export function sellerMarketEvidenceCoverageReconciles(",
+            whole,
+            0x7861_715f_1dde_aac3,
+        ),
+        (
+            PRICE_PACES,
+            "export function nextMarketRequestAt(",
+            whole,
+            0x5fcb_eb88_db15_32a5,
+        ),
+        (
+            PRICES,
+            "export async function admitSellerMarketEvidence(",
+            whole,
+            0x5940_1dc4_a70d_447b,
+        ),
+        (
+            PRICES,
+            "async function settleMarketReads(",
+            whole,
+            0x0235_5309_e2ae_7c14,
+        ),
+        (
+            PRICES,
+            "async function sellerMarketEvidenceSubject(",
+            whole,
+            0xc226_46ea_d1a7_2947,
+        ),
+        (
+            OBSERVATIONS,
+            "const UUID = ",
+            "\nexport type TcgplayerMarketObservationPhase",
+            0x4309_e5db_bce1_ccf6,
+        ),
+        (
+            OBSERVATIONS,
+            "const REQUEST_KEYS = ",
+            "\nconst PART_KEYS",
+            0xf321_063f_6d22_b112,
+        ),
+        (
+            OBSERVATIONS,
+            "function rec(",
+            "\nfunction pick(",
+            0x1bad_9c9a_976a_b638,
+        ),
+        (
+            OBSERVATIONS,
+            "function integer(",
+            "\nfunction writeEndpoint(",
+            0xfc7f_7183_fd5b_c880,
+        ),
     ];
     for (source, from, to, pin) in pins {
         let found = hash(&part(source, from, to));
@@ -668,6 +800,11 @@ fn a_statement_is_the_typescript_ones() {
         (history::COUNT, ABSORPTIONS),
         (history::KEEP, ABSORPTIONS),
         (history::SOLD, HANDOVER),
+        (evidence::ASKED, PRICES),
+        (evidence::ANSWERED, PRICES),
+        (evidence::SUBJECT, PRICES),
+        (evidence::KNOWN, PRICES),
+        (evidence::REMEMBER, PRICES),
     ];
     for (statement, source) in statements {
         let bare = |text: &str| text.replace('\r', "").replace("::timestamptz", "");
@@ -774,6 +911,47 @@ fn a_bound_is_the_typescript_ones() {
         (HISTORY, "historyPageSize", history::PAGE.to_string()),
         (HISTORIES, "rescanMs", history::PASS_MS.to_string()),
         (SKUS, "skuReadsPerClaim", skus::MOST.to_string()),
+        (
+            EVIDENCE,
+            "sellerMarketEvidenceInboundKind",
+            format!("\"{}\"", evidence::KIND),
+        ),
+        (
+            RECONCILES,
+            "sellerMarketEvidenceClockToleranceMs",
+            evidence::SKEW_MS.to_string(),
+        ),
+        (
+            PRICE_PACES,
+            "marketSalesPageSpacingMs",
+            evidence::SPACING_MS.to_string(),
+        ),
+        (PRICE_PACES, "marketPaceShare", evidence::SHARE.to_string()),
+        (
+            PRICE_PACES,
+            "marketRequestIntervalMs",
+            format!("{} * 60000", evidence::INTERVAL_MS / 60_000),
+        ),
+        (
+            PRICE_PACES,
+            "marketFullReadAfterMs",
+            format!("{} * 86400000", evidence::FULL_MS / 86_400_000),
+        ),
+        (
+            PRICE_PACES,
+            "marketSalesOverlapMs",
+            evidence::OVERLAP_MS.to_string(),
+        ),
+        (
+            OBSERVATIONS,
+            "HISTORY_ROW_CAP",
+            evidence::HISTORIES.to_string(),
+        ),
+        (
+            OBSERVATIONS,
+            "HISTORY_BUCKET_CAP",
+            evidence::BUCKETS.to_string(),
+        ),
         (SKUS, "skuReadCooldownMs", skus::COOLDOWN_MS.to_string()),
         (
             SKUS,
@@ -790,6 +968,22 @@ fn a_bound_is_the_typescript_ones() {
             said.replace('_', "")
         };
         assert_eq!(said, is, "{name}");
+    }
+    for (source, said) in [
+        (
+            PRICE_PACES,
+            format!("salesPages: {} }}", evidence::NEWEST_PAGES),
+        ),
+        (PRICE_PACES, format!("salesPageSize: {},", evidence::PAGE)),
+        (
+            EVIDENCE,
+            format!("providerProductId: {},", evidence::LARGEST_PRODUCT),
+        ),
+        (EVIDENCE, format!("saleQuantity: {},", evidence::MOST_SOLD)),
+        (OBSERVATIONS, format!("ps.length > {})", evidence::PRODUCTS)),
+        (OBSERVATIONS, format!("ids.length > {})", evidence::SKUS)),
+    ] {
+        assert!(source.replace('_', "").contains(&said), "{said}");
     }
 }
 

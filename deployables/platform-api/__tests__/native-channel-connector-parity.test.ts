@@ -8,6 +8,7 @@ const ingests = () => import("./native-parity/connector-ingests");
 const skus = () => import("./native-parity/connector-skus");
 const orders = () => import("./native-parity/connector-orders");
 const sales = () => import("./native-parity/connector-sales");
+const prices = () => import("./native-parity/connector-prices");
 const policy = () => import("./native-parity/connector-policy");
 
 describeParity(
@@ -52,6 +53,11 @@ describeParity(
     "who may not bring what was read": async () => (await sales()).refusals,
     "what was read, which nobody can keep": async () => (await sales()).unanswered,
     "what was read, many times": async () => (await sales()).races,
+    "what cards sell for": async () => (await prices()).priced,
+    "who may not say what cards sell for": async () => (await prices()).refusals,
+    "what cards sell for, which nobody can keep": async () => (await prices()).unanswered,
+    "what cards sell for, many times": async () => (await prices()).races,
+    "what a card sold for long ago": async () => (await prices()).early,
     "every caller": async () => (await limits()).callers,
     "requests nobody understands": async () => (await limits()).refusals,
     "databases that do not answer": async () => (await limits()).unanswered,

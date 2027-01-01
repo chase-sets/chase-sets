@@ -1,10 +1,12 @@
 //! What an extension brings in: orders and exports of TCGplayer, as it has read them. `POST /connections/{id}/ingest`
 //! of `transport-routes.ts`. Each is kept once and as it came, and a worker reads it afterwards. What a SKU
-//! is answers a question of ours ([`skus`]), and so does what was read of the seller's orders ([`history`]). Prices of
-//! the market do so too, and go to the TypeScript API.
+//! is answers a question of ours ([`skus`]), and so does what was read of the seller's orders ([`history`])
+//! and of the market's prices ([`evidence`]).
 
 use super::{
-    ACCEPTED, Connector, Identity, Refusal, claims, finish, grants,
+    ACCEPTED, Connector, Identity, Refusal, claims,
+    evidence::{self, Evidence},
+    finish, grants,
     history::{self, Read},
     policy::bearer,
     skus::{self, Answers},
@@ -25,8 +27,6 @@ const ORDER: &str = "order";
 pub const SHIPPING: &str = "channel-order-fulfillment-observation/v1";
 /// `ConnectorInboundKind`
 const KINDS: [&str; 3] = [ORDER, EXPORT, SHIPPING];
-/// What answers a question of ours, for the TypeScript API.
-const ELSEWHERE: &str = "seller-market-evidence/v1";
 /// `canarySalePullId`: no canary can be asked for any more, so nothing is taken of one.
 const CANARY_PULL: &str = "ready-to-ship-canary:";
 const CANARY_LENGTH: usize = 47;
@@ -70,6 +70,7 @@ enum Sent {
     Brought(Brought),
     Answered(Answers),
     Read(Read),
+    Priced(Evidence),
 }
 
 impl Sent {
@@ -80,7 +81,11 @@ impl Sent {
         };
         let kind = value.get("inboundKind").and_then(Value::as_str);
         match kind {
-            Some(ELSEWHERE) => Self::Left,
+            Some(evidence::KIND) => match Evidence::of(&value, limits.bytes) {
+                None => Self::Refused,
+                Some(sent) if sent.is_early() => Self::Left,
+                Some(sent) => Self::Priced(sent),
+            },
             Some(history::KIND) if history::is_far(&value) => Self::Left,
             Some(history::KIND) => {
                 Read::of(&value, limits.records).map_or(Self::Refused, Self::Read)
@@ -287,6 +292,10 @@ impl Connector {
                 self.read(which, (token, &grant), read, identity).await?;
                 return Ok(true);
             }
+            Sent::Priced(sent) => {
+                self.priced(which, (token, &grant), sent, identity).await?;
+                return Ok(true);
+            }
             Sent::Brought(brought) => brought,
         };
         let mut held = self.hold(which).await?;
@@ -341,7 +350,7 @@ mod tests {
         match sent(value) {
             Sent::Brought(brought) => Some(brought),
             Sent::Refused => None,
-            Sent::Left | Sent::Answered(_) | Sent::Read(_) => {
+            Sent::Left | Sent::Answered(_) | Sent::Read(_) | Sent::Priced(_) => {
                 panic!("no order and no export: {value}")
             }
         }
@@ -354,7 +363,8 @@ mod tests {
         }] });
         assert!(matches!(sent(&answer), Sent::Answered(_)));
         assert_eq!(sent(&json!({ "inboundKind": skus::KIND })), Sent::Refused);
-        assert_eq!(sent(&json!({ "inboundKind": ELSEWHERE })), Sent::Left);
+        let prices = json!({ "inboundKind": evidence::KIND });
+        assert_eq!(sent(&prices), Sent::Refused);
         assert_eq!(
             sent(&json!({ "inboundKind": history::KIND })),
             Sent::Refused

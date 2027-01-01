@@ -353,7 +353,6 @@ export async function relayed(bench: Bench) {
       400,
       { inboundKind: "order-history/v1", result: { order: { soldAt: "9999-12-31T23:00:00-05:00" } } },
     ],
-    ["prices without a seller", 400, { inboundKind: "seller-market-evidence/v1" }],
     ["half of JSON", 400, "{"],
     ["nothing", 400, ""],
     ["half a pair", 400, '{"inboundKind":"order","externalReference":"\\ud800"}'],

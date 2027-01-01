@@ -36,6 +36,9 @@ export const connector: Subject = {
       "SELECT, INSERT, UPDATE ON channel_order_history, channel_tcgplayer_seller_bindings",
       "SELECT, INSERT ON channel_order_history_revisions, channel_order_observations",
       "SELECT ON channel_order_absorption",
+      // What it was asked about prices, and what is remembered of each card.
+      "SELECT, UPDATE ON channel_seller_market_evidence_requests",
+      "SELECT, INSERT, UPDATE ON channel_seller_market_evidence_subjects, channel_seller_market_evidence_products",
       // What an extension was asked about SKUs, which its answer takes away.
       "SELECT, DELETE ON channel_connector_sku_read_claims",
       "SELECT, INSERT ON event_store_events",

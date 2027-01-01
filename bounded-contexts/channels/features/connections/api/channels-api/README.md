@@ -227,7 +227,7 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
 | `POST /channel-connector/oauth/revoke` | `connector/pairings.rs` |
 | `GET /channel-connector/oauth/tcgplayer-staged-import-dispatch-policy` | `connector/policy.rs` and `connector/basis.rs` |
 | `POST /channel-connector/oauth/connections/{id}/claim`, without work | `connector/claims.rs` |
-| `POST /channel-connector/oauth/connections/{id}/ingest`, of orders, exports, SKUs and the history of orders up to 1 MiB | `connector/ingest.rs`, `connector/skus.rs` and `connector/history.rs` |
+| `POST /channel-connector/oauth/connections/{id}/ingest`, up to 1 MiB | `connector/ingest.rs`, `connector/skus.rs`, `connector/history.rs` and `connector/evidence.rs` |
 
 What the extension relies on, and so what a change here must keep:
 
@@ -292,9 +292,19 @@ What the extension relies on, and so what a change here must keep:
 17. An order becomes a sale where the seller wants that, by the time it was sold at, and is told again only once what
     it sold is another. A sale that waits to ship is handed to packing whole, with its address, and how it stands
     after that. A worker reads both afterwards. An order that cannot be packed here holds up no other.
-18. Prices of the market (`seller-market-evidence/v1`) go on as they came, before the connection is held. So does a
-    body of more than 1 MiB or of a length that is not said, one that only JavaScript reads as JSON, and an order
-    that was sold on the last day of the year 9999.
+18. What cards sell for (`seller-market-evidence/v1`) it reads only when asked too, the sales and the listings of a few
+    cards for each request. The answer is one text that repeats what was asked, and is 400 where anything in it is
+    not as agreed, among that a status or a coverage that is no text. It is taken once, from the pairing and the grant
+    that were asked, within the 15 minutes the request lasts. The same answer sent again is 202 and changes nothing;
+    any other is 409. Of another seller's it is only kept that they were signed in, and the answer is 403.
+19. Pricing is told of it by `channels.seller-market-evidence.admitted`, under a name of the connection that only
+    Channels can resolve: in one event, or in as many as hold the cards whole. In the same transaction Channels
+    remembers the newest sale of each card. A read of the newest sales alone tells those from a day before that one
+    on. Where it does not reach back to it, and 90 days after the last full read, the card is read in full again.
+20. After a whole answer the next request waits 20 seconds for each page of sales, and 15 minutes after any other.
+21. A body of more than 1 MiB or of a length that is not said goes on as it came, before the connection is held. So
+    does one that only JavaScript reads as JSON, an order that was sold on the last day of the year 9999, and a
+    sale before the year 1000. A card whose newest remembered sale is that old is 503 here.
 
 A pairing goes through both runtimes as it likes, since neither keeps anything of it in memory:
 
@@ -341,7 +351,9 @@ one of them is out of its bounds no tokens and no code of a grant are given, and
    `channel_order_history_scans`, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `channel_order_history_members`,
    `SELECT`, `INSERT` and `UPDATE` on `channel_order_history`, `channel_tcgplayer_seller_bindings` and
    `channel_tcgplayer_seller_binding_accounts`, `SELECT` and `INSERT` on `channel_order_history_revisions` and
-   `channel_order_observations`, and `SELECT` on `channel_order_absorption`.
+   `channel_order_observations`, and `SELECT` on `channel_order_absorption`. For the prices of the market it needs
+   `SELECT` and `UPDATE` on `channel_seller_market_evidence_requests`, and `SELECT`, `INSERT` and `UPDATE` on
+   `channel_seller_market_evidence_subjects` and `channel_seller_market_evidence_products`.
 2. In Auth, `SELECT` and `INSERT` on `auth_connector_clients`, `SELECT`, `INSERT` and `UPDATE` on
    `auth_connector_grants`, and `SELECT` on `auth_first_contact_proofs`. While Channels' locks are held these
    statements have no limit of their own. The transaction in Channels is ended when it has been idle for

@@ -380,7 +380,7 @@ impl Detail {
 }
 
 /// `/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/`
-fn is_lease(text: &str) -> bool {
+pub fn is_lease(text: &str) -> bool {
     text.len() == 36
         && text.bytes().enumerate().all(|(at, byte)| match at {
             8 | 13 | 18 | 23 => byte == b'-',
@@ -742,13 +742,7 @@ async fn settle(db: &mut Session, of: Scope<'_>, read: Read) -> Result<(), Refus
     let at = now();
     let lock = js::stringify(&json!(["channels.order-absorption", of.connection]));
     db.query(LOCK, &Said::all(&[(&*lock).into()])).await?;
-    let account = [Said::from(of.account)];
-    db.execute(upload::SELLER, &Said::all(&account)).await?;
-    let seller = read_on(db, upload::CLOSED, &Said::all(&account)).await?;
-    let is_closed = seller.first().and_then(|row| row["closed"].as_bool());
-    if is_closed.ok_or_else(rows::unread)? {
-        return Err(Refusal::NotAllowed);
-    }
+    opens(db, of.account).await?;
     let asked = [of.connection, of.account, of.pairing, &lease, &at].map(Said::from);
     let scan = read_on(db, SCAN, &Said::all(&asked)).await?;
     let was = Scan::of(scan.first().ok_or(Refusal::Conflict)?)?;
@@ -757,11 +751,8 @@ async fn settle(db: &mut Session, of: Scope<'_>, read: Read) -> Result<(), Refus
         return Err(Refusal::Conflict);
     }
     if let Some(seller) = told.seller() {
-        let is = [of.connection, of.account, seller, &at].map(Said::from);
-        let bound = read_on(db, SELLER, &Said::all(&is)).await?;
-        let bound = bound.first().ok_or_else(rows::unread)?;
         // That another seller is signed in is kept, and nothing of theirs is.
-        if text(bound, "seller_digest")? != seller {
+        if !binds(db, of, seller, &at).await? {
             told = Told::WrongSeller;
         }
     }
@@ -779,6 +770,30 @@ async fn settle(db: &mut Session, of: Scope<'_>, read: Read) -> Result<(), Refus
     turn.end(&told, goes_on).await
 }
 
+/// `lockTcgplayerSellerAccount`: nothing is taken for an account that closes, and none closes meanwhile.
+pub async fn opens(db: &mut Session, account: &str) -> Result<(), Refusal> {
+    let account = [Said::from(account)];
+    db.execute(upload::SELLER, &Said::all(&account)).await?;
+    let seller = read_on(db, upload::CLOSED, &Said::all(&account)).await?;
+    let is_closed = seller.first().and_then(|row| row["closed"].as_bool());
+    match is_closed.ok_or_else(rows::unread)? {
+        true => Err(Refusal::NotAllowed),
+        false => Ok(()),
+    }
+}
+
+/// `bindTcgplayerSeller`: whether the connection is this seller's, as it is from the first read on.
+pub async fn binds(
+    db: &mut Session,
+    of: Scope<'_>,
+    seller: &str,
+    at: &str,
+) -> Result<bool, Refusal> {
+    let is = [of.connection, of.account, seller, at].map(Said::from);
+    let bound = read_on(db, SELLER, &Said::all(&is)).await?;
+    let bound = bound.first().ok_or_else(rows::unread)?;
+    Ok(text(bound, "seller_digest")? == seller)
+}
 impl Connector {
     /// Takes what an extension has read of a seller's orders.
     pub async fn read(
