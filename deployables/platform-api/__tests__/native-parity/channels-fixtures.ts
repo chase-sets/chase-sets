@@ -152,6 +152,14 @@ const facts = pages.map(({ connection_id, account_id, provider_key, environment,
   connection_stream_version: last_stream_version,
 }));
 
+/** The connections of the owner and of others, with all that waits on them. */
+export async function seedConnections(db: PgTransactionalPool) {
+  const own = { channel_connections: pages, channels_connection_facts: facts };
+  for (const rows of [own, listings.rows, ebay.rows, orders.rows, attention.rows])
+    for (const [table, all] of Object.entries<readonly Row[]>(rows))
+      for (const row of all) await insert(db, table, row);
+}
+
 export async function seedChannels(urls: ContextUrls): Promise<Fixture> {
   const api = composeTypeScriptApi(urls);
   try {
@@ -160,10 +168,9 @@ export async function seedChannels(urls: ContextUrls): Promise<Fixture> {
     for (const [n, events] of Object.entries(told)) await append(db, Number(n), events);
     for (const [source, count] of Object.entries({ ...noted, channels: later }) as [keyof typeof noted, number][])
       await noteEvents(api.pools[source], source, count);
-    const own = { channel_connections: pages, channels_connection_facts: facts };
-    for (const rows of [own, listings.rows, ebay.rows, orders.rows, attention.rows, earnings.rows])
-      for (const [table, all] of Object.entries<readonly Row[]>(rows))
-        for (const row of all) await insert(db, table, row);
+    await seedConnections(db);
+    for (const [table, all] of Object.entries<readonly Row[]>(earnings.rows))
+      for (const row of all) await insert(db, table, row);
     await earnings.seedElsewhere(api.pools);
     return { callers, secrets: [...tokens, credential, words, "Rúnir"] };
   } finally {
