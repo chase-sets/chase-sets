@@ -543,15 +543,6 @@ export function createGuestSellListRoutes(
     return c.json(await services.loadGuestCompositeReview(requireAnonymousSellListId(c)));
   });
 
-  app.get("/sell-list/offer-reviews", async (c) => {
-    const ownerId = requireAnonymousSellListId(c);
-    if (!ownerId) {
-      return c.json({ offerReviews: [] });
-    }
-
-    return c.json({ offerReviews: await services.loadGuestOfferReviews(ownerId) });
-  });
-
   app.post("/sell-list/readiness", async (c) => {
     const ownerId = requireAnonymousSellListId(c);
     if (!ownerId) {
