@@ -2,15 +2,16 @@
 use super::{BATCH, STREAMS, TRIES, Turn, at, listed, versions};
 use crate::candidates::{
     MATCHED, Row, STREAM,
-    matching::{Mapping, Units, candidates},
+    matching::{Finishes, Mapping, Units, candidates},
     plan::{
         Evidence, Import, Linked, Loaded, Plan, Refresh, Stop, Write, reason, scope_of, without,
     },
+    references::References,
     stored::{Candidate, observation},
 };
 use crate::record;
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::{
-    Entry, Refusal, item,
+    Correction, Entry, Refusal, item,
     source::{self, Revision},
     text,
 };
@@ -31,6 +32,8 @@ use std::{
 
 /// How many streams are read at once.
 const PAGE: usize = 50;
+/// How often Items are linked again that changed meanwhile.
+const LINKS: usize = 5;
 
 /// `listAcceptedProviderScopeMappingsForProviders`
 const MAPPINGS: &str = "SELECT provider_key, unit_key, scope_record_id, product_line_id,
@@ -89,26 +92,26 @@ async fn prepare(
     let at = now()?;
     let own: Vec<&Row> = recorded.iter().collect();
     let (units, mappings) = places(claim, &own).await?;
-    let (first, unplaced) = candidates(&own, &units, &mappings, &at);
+    let (first, unplaced) = candidates(&own, &units, &mappings, &Finishes::new(), &at);
     let imported: HashSet<&str> = own.iter().map(|row| row.id.as_str()).collect();
-    let left_out = without(imported.len(), &unplaced);
     let scopes: HashSet<String> = first
         .iter()
         .map(|one| scope_of(&one.snapshot).to_owned())
         .collect();
     if scopes.is_empty() {
-        return Ok((Plan::default(), left_out));
+        return Ok((Plan::default(), without(imported.len(), &unplaced)));
     }
     let mut loaded = Loaded::default();
     let mut wanted: BTreeSet<String> = scoped(claim, &scopes).await?.into_iter().collect();
     wanted.extend(first.into_iter().map(|one| one.id));
-    let (all, batch) = loop {
+    let (all, finishes, batch, mut unplaced) = loop {
         load(claim, &mut loaded, wanted.iter()).await?;
         let mut all = members(claim, &loaded, &scopes).await?;
         all.extend(recorded.iter().map(|row| (row.id.clone(), row.clone())));
         let of: Vec<&Row> = all.values().collect();
         let (units, mappings) = places(claim, &of).await?;
-        let (batch, _) = candidates(&of, &units, &mappings, &at);
+        let finishes = loaded.held_finishes(&scopes, &all);
+        let (batch, unplaced) = candidates(&of, &units, &mappings, &finishes, &at);
         if !batch
             .iter()
             .all(|one| scopes.contains(scope_of(&one.snapshot)))
@@ -119,9 +122,11 @@ async fn prepare(
         let unloaded = batch.iter().filter(|one| loaded.of(&one.id).is_none());
         wanted = unloaded.map(|one| one.id.clone()).collect();
         if wanted.is_empty() {
-            break (all, batch);
+            break (all, finishes, batch, unplaced);
         }
     };
+    unplaced.retain(|id, _| imported.contains(id.as_str()));
+    let left_out = without(imported.len(), &unplaced);
     let mut evidence = Evidence::new();
     loop {
         let import = Import {
@@ -129,6 +134,7 @@ async fn prepare(
             scopes: &scopes,
             rows: &all,
             evidence: &evidence,
+            finishes: &finishes,
             now: &at,
         };
         match import.plan(batch.clone()) {
@@ -251,10 +257,11 @@ async fn histories(
         if usize::try_from(version) != Ok(history.len() + 1) {
             return Err(Error::Handler);
         }
+        let corrected: Option<String> = at(&row, 4)?;
         history.push(Entry {
             kind: at(&row, 2)?,
             payload: at(&row, 3)?,
-            corrects: None,
+            corrects: corrected.as_deref().map(Correction::of),
         });
     }
     Ok(histories)
@@ -458,20 +465,21 @@ async fn append(held: &mut Held<'_, '_>, context: &Context, writes: &[Write]) ->
 }
 
 /// `linkReviewedCatalogItemReferences` of each Item: the references its candidates' reviewers have
-/// not seen yet.
+/// not seen yet, and those of the finish it was corrected to. An Item can change after its candidate
+/// was compared, so what depends on its finish is told from the version the links are written at.
 async fn link(
     claim: &mut Claim<'_, '_>,
     turn: &Turn<'_>,
     refreshes: &[Refresh],
 ) -> Result<Linked, Halt> {
-    let mut by_item: Vec<(&str, Vec<&Value>)> = Vec::new();
+    let mut by_item: Vec<(&str, Vec<&References>)> = Vec::new();
     let mut places: HashMap<&str, usize> = HashMap::new();
     for Refresh { item, references } in refreshes {
         let place = *places.entry(item).or_insert_with(|| {
             by_item.push((item, Vec::new()));
             by_item.len() - 1
         });
-        by_item[place].1.extend(references);
+        by_item[place].1.push(references);
     }
     let mut linked = Linked::default();
     for items in by_item.chunks(BATCH) {
@@ -481,7 +489,7 @@ async fn link(
             tries += 1;
             let link = async |held: &mut Held<'_, '_>| linked_of(held, &turn.context, items).await;
             match claim.on(link).await {
-                Err(Halt::Error(Error::Database)) if tries < TRIES && turn.pace.may_try_again() => {
+                Err(Halt::Error(Error::Database)) if tries < LINKS && turn.pace.may_try_again() => {
                 }
                 done => break done?,
             }
@@ -499,29 +507,31 @@ async fn link(
 async fn linked_of(
     held: &mut Held<'_, '_>,
     context: &Context,
-    items: &[(&str, Vec<&Value>)],
+    items: &[(&str, Vec<&References>)],
 ) -> Result<Linked, Halt> {
     let names = items.iter().map(|(id, _)| format!("{}{id}", item::STREAM));
     let names: Vec<String> = names.collect();
     let mut histories = histories(held, &names).await?;
     let (mut linked, mut writes) = (Linked::default(), Vec::new());
-    for (name, (_, references)) in names.iter().zip(items) {
+    for (name, (_, wanted)) in names.iter().zip(items) {
         let history = histories.remove(name).unwrap_or_default();
         let mut item = item::Item::read(&history).map_err(|_| Halt::from(Error::Handler))?;
         let mut events = Vec::new();
-        for reference in references {
-            let command = json!({
-                "type": "LinkExternalCatalogItemReference",
-                "providerKey": reference["providerKey"],
-                "externalKey": reference["externalKey"],
-            });
-            match item.take(&command) {
-                Ok(Some(written)) => {
-                    linked.linked += 1;
-                    events.push(written);
+        for references in wanted {
+            for reference in references.for_item(&item, &history) {
+                let command = json!({
+                    "type": "LinkExternalCatalogItemReference",
+                    "providerKey": reference["providerKey"],
+                    "externalKey": reference["externalKey"],
+                });
+                match item.take(&command) {
+                    Ok(Some(written)) => {
+                        linked.linked += 1;
+                        events.push(written);
+                    }
+                    Ok(None) => linked.already += 1,
+                    Err(_) => linked.refused += 1,
                 }
-                Ok(None) => linked.already += 1,
-                Err(_) => linked.refused += 1,
             }
         }
         if !events.is_empty() {

@@ -350,8 +350,8 @@ pub struct ConnectionScreen {
     pub locations: Option<Vec<SetupLocation>>,
     /// What a write was refused for.
     pub error: Option<String>,
-    /// The manual sync panel; `None` when its read failed.
-    pub manual: Option<ManualSyncPanel>,
+    /// The manual sync panel of a TCGplayer connection, the only one that has it.
+    pub manual: Option<Result<ManualSyncPanel, ApiError>>,
     pub coverage: Option<Result<MarketCoverage, ApiError>>,
     pub said: ManualSaid,
     /// The automatic-sales switch, for a seller who may see orders on an active or paused
@@ -596,9 +596,15 @@ async fn render_connection_with(
             }
         }
     };
+    let manual = async {
+        if connection.provider_key != "tcgplayer" {
+            return None;
+        }
+        let read = caller.manual_sync(id).await;
+        Some(read.inspect_err(|read| tracing::warn!("a connection's manual sync read failed: {read}")))
+    };
     let (manual, coverage, stock, sales, pairing, locations, sync_waits, differences) =
-        tokio::join!(caller.manual_sync(id), coverage, stock, sales, pairing, locations, sync_waits, differences);
-    let manual = manual.map_err(|read| tracing::warn!("a connection's manual sync read failed: {read}")).ok();
+        tokio::join!(manual, coverage, stock, sales, pairing, locations, sync_waits, differences);
     let sales = sales.map(|read| SalesPanel::of(viewer, id, read, sales_refused));
     let pairing = pairing.map(|read| PairingPanel {
         id: id.to_owned(),
