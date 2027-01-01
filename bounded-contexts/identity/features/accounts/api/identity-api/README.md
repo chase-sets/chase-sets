@@ -567,7 +567,7 @@ Auth keeps of it.
    stored with the person, in the same transaction, and only while the same versions are in force as when they were
    asked for. A claim keeps what was agreed to, so that what is missing can be made up for. Where something has to be
    agreed to and was not, it is `registration_consent_affirmation_required`. Another list than the one that is asked for
-   now is `registration_consent_superseded`. Whoever registers by a page sends the list back that
+   now is `registration_consent_expired`, with the `reason` `superseded`. Whoever registers by a page sends the list back that
    `registration_consent.rs` signed for it, an empty one too: with HMAC-SHA256, by the key of the
    setting `REGISTRATION_CONSENT_SIGNING_SECRET`, or one made of `PLATFORM_INTERNAL_AUTH_SECRET` as the TypeScript
    API makes it. Auth's routes hand both over. It is compared with every key we have,

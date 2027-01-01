@@ -994,7 +994,7 @@ mod tests {
     #[test]
     fn only_what_identity_says_of_a_name_or_a_consent_is_told() {
         let of = |status, code: &str| not_registered(Answer::error(status, code, "why"));
-        for code in ["text_unsafe_link", "registration_consent_superseded"] {
+        for code in ["text_unsafe_link", "registration_consent_expired"] {
             assert!(matches!(
                 of(StatusCode::BAD_REQUEST, code),
                 Stop::Refused(_)
