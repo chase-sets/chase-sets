@@ -200,8 +200,8 @@ besides, and the jobs about a set in one list, those under way before those that
 in the words of the tool. Whether somebody operates the platform the host asks of Identity before each call
 ([What agents find](../../../../../deployables/platform-api/native/README.md#what-agents-find)).
 
-They change single Categories, Blueprints and items the same way, with 33 tools in `agents/changes.rs`. Each ends in the
-command of its route. Arguments that do not fit are refused before that, in the words and the order of its `mcp.ts`.
+They change single Categories, Blueprints, Reference Records and items the same way, with 35 tools in
+`agents/changes.rs`. Each ends in the command of its route. Arguments that do not fit are refused before that, in the words and the order of its `mcp.ts`.
 The refusal to publish an item says what the item lacks. The host keeps the keys of these calls
 ([What agents find](../../../../../deployables/platform-api/native/README.md#what-agents-find), 7). A text that holds the
 character NUL, which PostgreSQL cannot store, is refused, while the TypeScript API answers that something failed.
@@ -215,10 +215,8 @@ Thirteen more in `agents/upkeep.rs` change what a shipped item measures and what
 refresh and let it go on, propose and review which set of a provider is which, and stop or repeat work on many sets or
 merge candidates. A mapping is refused by its code, as its route names it.
 
-Seven tools stay with the TypeScript API: what begins or publishes a Reference Record, what takes a promotion's keys
-from an item, and what asks a provider or plans its work, which are a refresh that is run now, sets made from proposals,
-and a batch of sets that is previewed or confirmed. The two of a Reference Record are only not written yet: this host
-answers their routes.
+Five tools stay with the TypeScript API: what takes a promotion's keys from an item, and what asks a provider or plans its
+work, which are a refresh that is run now, sets made from proposals, and a batch of sets that is previewed or confirmed.
 
 ## Database access
 

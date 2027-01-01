@@ -572,6 +572,18 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             RECORD_AGENTS,
+            "function required(",
+            "\n}\n",
+            0xd3e1_48de_0309_a8ea,
+        ),
+        (
+            RECORD_AGENTS,
+            "  const create: McpToolHandler = ",
+            "\n  const list: McpToolHandler = ",
+            0xef34_4ff9_bba5_bda7,
+        ),
+        (
+            RECORD_AGENTS,
             "  const list: McpToolHandler = ",
             "",
             0xf9c5_2d97_dae8_a288,

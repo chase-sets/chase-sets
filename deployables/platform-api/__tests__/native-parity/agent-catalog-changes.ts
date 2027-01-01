@@ -26,6 +26,7 @@ import {
   inGoodCondition,
   item,
   option,
+  referenceRecord,
   words,
 } from "./catalog-fixtures";
 import { decide, putIn } from "./catalog-items";
@@ -49,6 +50,8 @@ const sentences = {
   "catalog.publish-blueprint": "Publish Blueprint.",
   "catalog.deprecate-blueprint": "Deprecate Blueprint.",
   "catalog.archive-blueprint": "Archive Blueprint.",
+  "catalog.create-reference-record": "Create Reference Record.",
+  "catalog.publish-reference-record": "Publish Reference Record.",
   "catalog.create-item": "Create Catalog Item.",
   "catalog.revise-item-metadata": "Revise Catalog Item Metadata.",
   "catalog.assign-blueprint": "Assign Blueprint.",
@@ -77,6 +80,7 @@ const text = (en: string, more: Readonly<Record<string, unknown>> = {}) => ({
 const about = { name: text("Agents'"), description: text(words) };
 const oneCategory = { categoryId: category.missing };
 const oneBlueprint = { blueprintId: blueprint.missing };
+const oneRecord = { referenceRecordId: referenceRecord.missing };
 const oneItem = { catalogItemId: item.missing };
 const reference = { ...oneItem, providerKey: "agents", externalKey: "1" };
 const picture = { url: "https://pictures.example/a.png", alt: "A", usage: "permanent", variants: {} };
@@ -98,6 +102,8 @@ const ofNothing: Readonly<Record<Change, Row>> = {
   "catalog.publish-blueprint": oneBlueprint,
   "catalog.deprecate-blueprint": oneBlueprint,
   "catalog.archive-blueprint": oneBlueprint,
+  "catalog.create-reference-record": { ...oneRecord, ...about, typeKey: "artist", key: "agents" },
+  "catalog.publish-reference-record": oneRecord,
   "catalog.create-item": { ...oneItem, title: text("Agents'") },
   "catalog.revise-item-metadata": { ...oneItem, title: text("Agents'"), subtitle: null },
   "catalog.assign-blueprint": { ...oneItem, blueprintId: blueprint.active },
@@ -157,13 +163,15 @@ export async function misfits(bench: Bench) {
     if (!tool.startsWith("catalog.create-")) await change(bench, `${tool} of nothing`, tool, fits, null);
     const [name, one] = Object.entries(fits)[0] as [string, string];
     const kind = one.slice(0, 3);
+    // Only this one asks first whether it was given any.
+    const isNeeded = (odd: string) => tool === "catalog.publish-reference-record" && odd.trim() === "";
     for (const odd of ["", " ", "nothing", field.active, one.toUpperCase()])
       await change(
         bench,
         `${tool} of ${JSON.stringify(odd)}`,
         tool,
         { ...fits, [name]: odd },
-        `${name} must start with ${kind}_.`,
+        isNeeded(odd) ? `${name} is required.` : `${name} must start with ${kind}_.`,
       );
   }
 
@@ -277,6 +285,39 @@ export async function blueprints(bench: Bench) {
   await change(bench, "fields of what is put away", setFields, { ...made, fieldRules: [] }, null);
   await sameKept(bench, "what was kept of blueprints", 20);
   await sameKeys(bench, "the keys of blueprints", 10);
+}
+
+export async function records(bench: Bench) {
+  const made = { referenceRecordId: id("ref", 700) };
+  const next = following(bench, made);
+  const [create, publish] = ["catalog.create-reference-record", "catalog.publish-reference-record"] as const;
+  const names = {
+    typeKey: " artist ",
+    key: " agents ",
+    name: text(" Agents' ", { ja: "\u4ee3\u7406", "no such": " " }),
+  };
+  const attributes = { code: " 1 ", "a.b": null, deep: { list: [1.5, true] } };
+  const relationships = [
+    { relationshipType: "part-of", referenceId: referenceRecord.draft },
+    { relationshipType: "follows", referenceId: `${referenceRecord.old} ` },
+  ];
+  const all = { ...names, description: text(words), attributes, relationships };
+  await next("a record", create, { ...all, referenceRecordId: ` ${made.referenceRecordId}\n` });
+  await change(bench, "a record, once more", create, { ...made, ...all }, null);
+  const other = { referenceRecordId: id("ref", 701) };
+  for (const [name, given] of [
+    ["without a key", { key: " " }],
+    ["without a type", { typeKey: " " }],
+    ["without a name", { name: { defaultLocale: "en", values: {} } }],
+    ["with a key another set has", { typeKey: "set", key: "base" }],
+  ] as const)
+    await change(bench, `a record ${name}`, create, { ...other, ...all, ...given }, null);
+  await next("a record in use", publish, { referenceRecordId: `${made.referenceRecordId} ` }, "active");
+  await change(bench, "a record in use, once more", publish, made, null);
+  await change(bench, "a record put away, in use", publish, { referenceRecordId: referenceRecord.archived }, null);
+  await following(bench, other)("a record of little", create, { typeKey: "artist", key: "b", name: text("B") });
+  await sameKept(bench, "what was kept of records", 9);
+  await sameKeys(bench, "the keys of records", 9);
 }
 
 export async function items(bench: Bench) {
