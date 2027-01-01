@@ -21,8 +21,8 @@ export function createProviderReadPatience(stillThere: () => void | Promise<void
 export type ProviderRead<T> = Readonly<{ response: Response; body: T | null }>;
 
 /**
- * Reads again, at most three times, where the provider could not answer just now or the connection dropped. Each try
- * is a request of its own to the send admission. Any other answer or error is the caller's at once, and so is the last.
+ * Reads again, at most three times, where the provider could not answer just now or the connection dropped. Any other
+ * answer or error is the caller's at once, and so is the last.
  */
 export async function readProviderPatiently<T>(
   read: () => Promise<ProviderRead<T>>,
