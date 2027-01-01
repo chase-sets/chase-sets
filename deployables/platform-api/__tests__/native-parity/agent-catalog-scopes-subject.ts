@@ -6,6 +6,7 @@ export const agentCatalogScopes: Subject = {
   ...catalogProviders,
   mount: "agent-tools",
   native: "agent-tools,catalog-providers",
+  hasStreams: true,
   keepsCalls: true,
   grants: {
     ...catalogProviders.grants,
