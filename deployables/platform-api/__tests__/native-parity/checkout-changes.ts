@@ -368,9 +368,10 @@ export async function relayed(bench: Bench) {
   const { compare, at } = bench;
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
+  await compare.same("a list that is confirmed by nobody", 401, at(`${list}/confirm`, "nobody", post));
+  const address = "/account/checkout-sessions/chk_1/shipping-address";
+  await compare.same("where a session of nobody is sent", 401, at(address, "nobody", post));
   for (const [name, status, ask] of [
-    ["a list that is confirmed", 401, at(`${list}/confirm`, "nobody", post)],
-    ["where a session is sent", 401, at("/account/checkout-sessions/chk_1/shipping-address", "nobody", post)],
     ["a session that is confirmed", 401, at("/account/checkout-sessions/chk_1/confirm", "nobody", post)],
     ["a path with a slash at its end", 404, at(`${methods}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
