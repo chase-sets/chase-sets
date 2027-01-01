@@ -4,7 +4,7 @@
 //! `backfillAppliedCandidateItem`.
 use super::{
     super::{
-        Correction, Entry, Refusal, alike,
+        By, Correction, Entry, Refusal, alike,
         approval::Candidate,
         author::{self, Author, VARIANT_KINDS},
         facts,
@@ -17,7 +17,7 @@ use super::{
         plan::{self, Mode, card_back, localized},
         profile::{Pinned, known, same},
         reference::{Hierarchy, is_unresolvable},
-        session::{Session, Write},
+        session::Session,
         snapshot, source, target, text,
     },
     Expected, Failed, Fault, Member, Rest, Step, Store, Told, Unit, acquired, allowed, authors_of,
@@ -352,7 +352,7 @@ async fn look<S: Store>(
         reuse: &[],
         blueprint: blueprint.unwrap_or_default(),
     };
-    let session = acquired(store, wanted, &pins).await?;
+    let session = acquired(store, wanted).await?;
     let target = held(&session)?;
     if target.blueprint() != blueprint || !target::same_language(target, language) {
         return Ok(None);
@@ -516,30 +516,12 @@ async fn added<S: Store>(
         told.value["diagnosticCode"] = pictures::DIAGNOSTIC.into();
         return Ok(told);
     }
-    let stream = session.item_stream();
-    let first = Write {
-        stream: stream.clone(),
-        expected: baseline.len(),
-        events,
-    };
-    let expected = baseline.len() + first.events.len();
-    let corrected = Write {
-        stream,
-        expected,
-        events: corrected,
-    };
-    super::sized(&corrected)?;
+    let by = || By::Candidate(Correction::of(unit.candidate));
+    events.extend(corrected.into_iter().map(|event| event.by(by())));
+    let writes = session.append(events)?;
     // A profile may have been withdrawn while the picture was made.
     allowed(store, &profiles).await?;
-    let writes = session.fenced(vec![first])?;
     must::<S>(stored(store, &writes).await?)?;
-    if !corrected.events.is_empty() {
-        must::<S>(
-            store
-                .correct(&corrected, &Correction::of(unit.candidate))
-                .await?,
-        )?;
-    }
     let none = Value::Null;
     let application = candidate.application.as_ref().unwrap_or(&none);
     Ok(promoted(&candidate, application, &assets))
@@ -762,7 +744,7 @@ impl Past<'_> {
     /// `isCorrectedBy`: whether a correction of this candidate wrote the field last.
     fn wrote_last(&self, history: &[Entry], field: &str) -> bool {
         let last = history.iter().rev().find(|entry| sets(entry, field));
-        let own = last.and_then(|entry| entry.corrects.as_ref());
+        let own = last.and_then(Entry::corrects);
         own.is_some_and(|own| own.candidate == self.unit.candidate)
     }
 
