@@ -310,7 +310,8 @@ async function hasStoredPolicyDocument(eventStore: EventStore, policyKey: string
       streamPrefixes: [POLICY_DOCUMENT_STREAM_PREFIX],
       limit: EVENT_STORE_READ_PAGE_SIZE_MAX,
     });
-    if (created.some(({ payload }) => (payload as Readonly<{ policyKey?: unknown }>).policyKey === policyKey)) return true;
+    if (created.some(({ payload }) => (payload as Readonly<{ policyKey?: unknown }>).policyKey === policyKey))
+      return true;
     if (created.length < EVENT_STORE_READ_PAGE_SIZE_MAX) return false;
     afterGlobalPosition = created.at(-1)!.globalPosition;
   }

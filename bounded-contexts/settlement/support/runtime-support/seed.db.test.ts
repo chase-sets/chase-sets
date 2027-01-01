@@ -16,7 +16,11 @@ if (!adminDatabaseUrl && process.env.CI) {
   throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
 }
 const describeDb = adminDatabaseUrl ? describe : describe.skip;
-const policyDefinitions = [settlementClearancePolicy, settlementPayoutBoundsPolicy, settlementPayoutFeePolicy] as unknown as readonly PolicyDefinition<unknown>[];
+const policyDefinitions = [
+  settlementClearancePolicy,
+  settlementPayoutBoundsPolicy,
+  settlementPayoutFeePolicy,
+] as unknown as readonly PolicyDefinition<unknown>[];
 const bootstrap = (pool: IsolatedPostgresTestSchema["pool"]) =>
   seedSettlementDatabase(pool, undefined, { enabledDataProfiles: ["critical-bootstrap"], environmentName: "test" });
 const context = {

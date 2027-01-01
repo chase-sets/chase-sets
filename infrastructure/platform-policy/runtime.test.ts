@@ -953,7 +953,10 @@ describe("the first policy document", () => {
     await runtime.createFirstPolicyDocument(gracePeriodPolicy, firstParams, context);
 
     expect(stored(allEvents.slice(1))).toEqual([
-      ["created", expect.objectContaining({ policyKey: gracePeriodPolicy.policyKey, ...firstParams, status: "active" })],
+      [
+        "created",
+        expect.objectContaining({ policyKey: gracePeriodPolicy.policyKey, ...firstParams, status: "active" }),
+      ],
     ]);
     expect(queryLog).toHaveLength(0);
   });

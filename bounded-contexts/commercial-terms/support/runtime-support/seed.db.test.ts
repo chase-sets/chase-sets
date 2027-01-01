@@ -16,9 +16,15 @@ if (!adminDatabaseUrl && process.env.CI) {
   throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
 }
 const describeDb = adminDatabaseUrl ? describe : describe.skip;
-const policyDefinitions = [marketplaceSalesFeeSchedulePolicy, checkoutProcessingFeePolicy] as unknown as readonly PolicyDefinition<unknown>[];
+const policyDefinitions = [
+  marketplaceSalesFeeSchedulePolicy,
+  checkoutProcessingFeePolicy,
+] as unknown as readonly PolicyDefinition<unknown>[];
 const bootstrap = (pool: IsolatedPostgresTestSchema["pool"]) =>
-  seedCommercialTermsDatabase(pool, undefined, { enabledDataProfiles: ["critical-bootstrap"], environmentName: "test" });
+  seedCommercialTermsDatabase(pool, undefined, {
+    enabledDataProfiles: ["critical-bootstrap"],
+    environmentName: "test",
+  });
 const context = {
   tenantId: "tnt_first_policies" as never,
   audit: { performedByUserId: "usr_operator" as never, forAccountId: "acc_operator" as never },
