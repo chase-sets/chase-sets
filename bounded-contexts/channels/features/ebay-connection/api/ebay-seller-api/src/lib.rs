@@ -485,7 +485,8 @@ mod tests {
 
     #[test]
     fn what_asks_ebay_for_long_has_the_time_for_it() {
-        let slow: Vec<_> = Sellers::mount()
+        let slow: Vec<_> = CONTEXT
+            .mount
             .rules
             .iter()
             .filter(|rule| asks_long(rule))
