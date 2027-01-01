@@ -231,6 +231,7 @@ again, to either host, goes on from there and does nothing twice.
    it is taken for this one. That ends it: nothing is held, ordered or paid.
 4. Stock is held at Inventory, one hold for all the units of a line, under an attempt that follows from the
    checkout, the line and the hold before it. The holds are stored on the checkout even if one of them failed.
+   Where nobody knows what became of one, its attempt is looked up, and one line of several is asked for once more.
    Where somebody else has the stock it is 409 `checkout_reservation_unavailable`, with the lines. Holds that were
    made for an earlier quote and that nobody heard of are asked for before the new quote takes its place.
 5. Ordering makes the orders from what the preview says and the holds. If an earlier confirmation already has holds,
@@ -407,7 +408,8 @@ READMEs list, even where the environment does not name them:
 24. Who confirms a Sell List is looked up once, as for any request here. The TypeScript asks Marketplace over HTTP,
     where they are looked up for each step, so a session that ends meanwhile stops the steps that are left there.
 25. A confirmation has the 60 seconds of a slow route. After that its buyer is told 503, while the confirmation goes
-    on to its end. Sent again it is told what became of it, or that the payment is in progress.
+    on to its end. Sent again it is told what became of it, or that the payment is in progress. A host that is told to stop
+    gives it 30 seconds, and sent again it goes on from there.
 26. What the payment has to be read after is taken from the header `Chase-Sets-Read-After-Write`. The TypeScript
     route also reads it from the query of the request.
 27. Who confirms is looked up once, with what they may do. The TypeScript route looks it up again for each of the

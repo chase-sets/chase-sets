@@ -388,6 +388,55 @@ export async function stock(bench: Bench) {
   await refused(bench, "what is held for another", 400, "validation_failed", confirm(bench, late));
 }
 
+/** Of a cart's stock Inventory cannot store some of the holds it is asked for. One of them is asked for once more, and
+ * a second one ends the confirmation with what is held until then. */
+export async function lost(bench: Bench) {
+  const { compare, databases } = bench;
+  await ready(bench);
+  says(bench);
+  stripeOf(bench).answers([], makes());
+  const held = () => kindsOf(bench, "inventory", "inventory.hold.placed");
+  for (const [name, asks, status, code, holds] of [
+    ["a hold that is lost", [1], 409, required, 2],
+    ["two holds that are lost", [1, 3], 400, "validation_failed", 1],
+  ] as const) {
+    await fill(bench, accounts.stranger, [
+      cartLine(accounts.stranger, 614, "plain"),
+      cartLine(accounts.stranger, 615, "other"),
+    ]);
+    const source = await judge(bench, "stranger");
+    const { typescript } = await compare.same(`a cart, ${name}`, 201, begin(bench, { source }));
+    await bench.sync();
+    await level(bench);
+    const ask = confirm(bench, typescript.json<Begun>().session_id, usual, "stranger");
+    const before = await held();
+    for (const side of sides)
+      await databases.on(side, "inventory").query(
+        `CREATE SEQUENCE parity_asked;
+          CREATE FUNCTION parity_lost() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+            IF nextval('parity_asked') = ANY (ARRAY[${asks.join()}]) THEN RAISE EXCEPTION 'parity'; END IF;
+            RETURN NEW;
+          END $$;
+          CREATE TRIGGER parity_lost BEFORE INSERT ON event_store_events FOR EACH ROW
+            WHEN (NEW.event_type = 'inventory.hold.placed') EXECUTE FUNCTION parity_lost()`,
+      );
+    try {
+      await refused(bench, name, status, code, ask);
+    } finally {
+      for (const side of sides)
+        await databases
+          .on(side, "inventory")
+          .query(
+            "DROP TRIGGER parity_lost ON event_store_events; DROP FUNCTION parity_lost(); DROP SEQUENCE parity_asked",
+          );
+    }
+    expected(bench, `the stock held, ${name}`, (await held()) - before, holds);
+    await level(bench);
+    await refused(bench, `after ${name}`, 409, required, ask);
+    expected(bench, `the stock held after ${name}`, (await held()) - before, 2);
+  }
+}
+
 /** An Offer goes to Marketplace, and nothing is held, ordered or paid. */
 export async function offers(bench: Bench) {
   const { compare, databases } = bench;
