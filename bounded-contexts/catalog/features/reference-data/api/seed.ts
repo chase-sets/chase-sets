@@ -158,7 +158,7 @@ const seriesIds = catalogSeedIds.referenceRecords.series;
 const expansionIds = catalogSeedIds.referenceRecords.expansions;
 const setIds = catalogSeedIds.referenceRecords.sets;
 
-const referenceRecords: readonly ReferenceRecordDef[] = [
+export const referenceRecords: readonly ReferenceRecordDef[] = [
   {
     referenceRecordId: manufacturerId,
     typeKey: "manufacturer",
@@ -416,7 +416,7 @@ export const onePieceReferenceRecordSeeds = referenceRecords.filter(
  * duplicate is deprecated through the Reference Record lifecycle, which keeps
  * its history and every Catalog Item and mapping that references it.
  */
-const duplicateReferenceRecords = [
+export const duplicateReferenceRecords = [
   {
     referenceRecordId: "ref_tcgdex_expansion_sv08" as ReferenceRecordId,
     canonicalReferenceRecordId: expansionIds.surgingSparks,

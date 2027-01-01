@@ -33,17 +33,26 @@ const COMPLETE: &str = "UPDATE inventory_mutation_attempts SET status = 'succeed
             AND fingerprint_version = 1 AND intent_hash = $7 AND receipt_version = 1 AND status = 'accepted'";
 
 /// The hold streams `loadInventoryStockHolds` folds, in one read rather than a
-/// page at a time. Its predicate keeps the incumbent's text, so the planner can
+/// page at a time. Its parts keep the incumbent's text, so the planner can
 /// use the same indexes.
-const CANDIDATES: &str = "SELECT DISTINCT stream_id FROM event_store_events
+const CANDIDATES: &str = "SELECT stream_id FROM event_store_events
          WHERE tenant_id = $1 AND stream_context_name = 'inventory'
            AND stream_category = 'inventory.hold'
-           AND (payload ->> 'itemId' = $3 OR
-             NOT EXISTS (SELECT 1 FROM event_store_events AS placement
-               WHERE placement.stream_id = event_store_events.stream_id
-                 AND placement.event_type = 'inventory.hold.placed') OR
-             (payload ->> 'accountId' = $2 AND event_type = 'inventory.hold.placed'
-               AND NOT (payload ? 'itemId')))
+           AND payload ->> 'itemId' = $3
+         UNION
+         SELECT stream_id FROM event_store_events
+         WHERE tenant_id = $1 AND stream_context_name = 'inventory'
+           AND stream_category = 'inventory.hold'
+           AND payload ->> 'accountId' = $2 AND event_type = 'inventory.hold.placed'
+           AND NOT (payload ? 'itemId')
+         UNION
+         SELECT stream_id FROM event_store_events
+         WHERE tenant_id = $1 AND stream_context_name = 'inventory'
+           AND stream_category = 'inventory.hold'
+           AND event_type <> 'inventory.hold.placed'
+           AND NOT EXISTS (SELECT 1 FROM event_store_events AS placement
+             WHERE placement.stream_id = event_store_events.stream_id
+               AND placement.event_type = 'inventory.hold.placed')
          ORDER BY stream_id";
 /// Whole histories, each with its stream's version as of the same snapshot.
 const HISTORIES: &str = "SELECT event.stream_id, event.stream_version, stream.current_version, event.event_type, event.payload, event.metadata, event.tenant_id = $2, event.tenant_id, event.for_account_id,

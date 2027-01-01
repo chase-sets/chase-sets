@@ -9,6 +9,7 @@ use chase_sets_projection_runner::{Cascades, Fact, Replay, time};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
+pub mod command;
 pub mod operation;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
