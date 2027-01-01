@@ -641,7 +641,13 @@ describe("the card unit a set's own page is offered", () => {
   const chosenUnitKey = SCRYDEX_ONE_PIECE_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY;
 
   async function planned(
-    input: Readonly<{ offer?: boolean; excluded?: readonly string[]; isMapped?: boolean; isStopped?: boolean }>,
+    input: Readonly<{
+      offer?: boolean;
+      excluded?: readonly string[];
+      isMapped?: boolean;
+      isStopped?: boolean;
+      language?: string;
+    }>,
   ) {
     const planImport = vi.fn(fakePlanImport(1));
     const tcgplayer = realTcgplayerAdapter();
@@ -649,6 +655,7 @@ describe("the card unit a set's own page is offered", () => {
       scope: {
         scopeVersion: "catalog-sync-scope-v2",
         productDomain: "one-piece",
+        languageCode: input.language ?? "en",
         reference: { kind: "set", scopeRecordId },
         providerParticipation: { selectedUnitKeys: [chosenUnitKey], excludedUnitKeys: input.excluded ?? [] },
       },
@@ -661,6 +668,7 @@ describe("the card unit a set's own page is offered", () => {
           providerKey: "tcgplayer",
           unitKey: cardUnitKey,
           setName: "Romance Dawn",
+          languageCode: "en",
           sealedCoordinates:
             input.isMapped === false ? null : { productLineId: 68, setNameId: 3188, searchName: "Romance Dawn" },
         }),
@@ -694,6 +702,7 @@ describe("the card unit a set's own page is offered", () => {
     ["nobody asks for it", { offer: false }],
     ["the scope excludes it", { excluded: [cardUnitKey] }],
     ["its set is not known", { isMapped: false }],
+    ["the mapping is of another language", { language: "ja" }],
   ])("is left out when %s", async (_case, input) => {
     expect((await planned(input)).unitKeys).toEqual([chosenUnitKey]);
   });
