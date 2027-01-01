@@ -1449,7 +1449,11 @@ describe("Discovery category host configuration", () => {
           ? ["marketplace"]
           : name === "channel-order"
             ? ["ordering", "catalog", "inventory"]
-            : [],
+            : name === "label-postage"
+              ? ["payments", "identity"]
+              : name === "payment-source"
+                ? ["identity"]
+                : [],
       );
       const runners = graph(targetContextName).runners.filter((r) => r.projectionName === projectionName);
       expect(runners).toHaveLength(1);
@@ -1569,7 +1573,7 @@ describe("Discovery category host configuration", () => {
 
   it("tells the host whether this worker holds added funds only with the group that works by it", () => {
     const contexts = Object.fromEntries(
-      ["payments", "settlement"].map((c) => [c, url(`cs_production_${c}`, `chase_sets_production_${c}`)]),
+      ["payments", "settlement", "identity"].map((c) => [c, url(`cs_production_${c}`, `chase_sets_production_${c}`)]),
     );
     const environment = (name: NativeSharedGroupName, prepaidBalance?: boolean) => {
       const env = categoryHostEnvironment(

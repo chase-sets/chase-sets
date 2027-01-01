@@ -166,7 +166,7 @@ jobs! {
     "fulfillment.return-label-purchase-reconciliation" => return_labels::run_purchase_reconciliation, PurchaseReconciliation;
     "fulfillment.support-return-labels" => return_labels::run_support_labels, SupportLabels;
     "fulfillment.postage-label-void-reconciliation" => postage::run_label_voids, LabelVoids, FURTHER;
-    "fulfillment.channel-label-purchase-reconciliation" => postage::run_label_purchases, LabelPurchases, FURTHER;
+    "fulfillment.channel-label-purchase-reconciliation" => postage::run_label_purchases, LabelPurchases, CHARGING;
     "fulfillment.postage-operation-reconciliation" => postage::run_postage_operations, PostageOperations;
     "fulfillment.carrier-event-retry" => carrier_events::run_carrier_event_retry, CarrierEventRetry;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;

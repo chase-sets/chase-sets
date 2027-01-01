@@ -331,6 +331,18 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
                     />
                 }
             </dl>
+            for waiting in wallet.prepaid_waiting.iter().flatten() {
+                let amount = money(t, &waiting.amount, currency);
+                <p class={(Muted, Under)}>
+                    {match &waiting.available_at {
+                        Some(at) => p.money_waiting(crate::text::pilot::MoneyWaiting { amount: &amount, at: &clock.moment(at) }).to_string(),
+                        None => p.money_waiting_unknown(&amount).to_string(),
+                    }}
+                </p>
+            }
+            if let Some(funding) = &screen.funding {
+                <super::add_funds_page::FundingLimits p={p} clock={clock} standing={funding} />
+            }
             <p class={(Muted, Under)}>
                 <a class={More} href={&on_public("/help/selling/getting-paid")}>{p.money_how_paid()}</a>
             </p>

@@ -3,7 +3,7 @@
 
 use crate::{
     NAME,
-    availability::{self, Rules},
+    availability::{self, Rules, Sources},
     changes::{Changer, grant},
     checkout::Checkout,
     chosen, fees,
@@ -492,6 +492,7 @@ impl Routes {
         let checkout = Checkout {
             payments: db,
             settlement: &self.settlement,
+            identity: &self.identity,
             terms: &self.terms,
             account,
         };
@@ -511,7 +512,14 @@ impl Routes {
             }
             TIMELINE => payments::timeline(db, account, id).await,
             FUNDINGS => funding::list(db, account).await,
-            AVAILABILITY => availability::read(db, &self.identity, &self.funding, account).await,
+            AVAILABILITY => {
+                let sources = Sources {
+                    payments: db,
+                    settlement: &self.settlement,
+                    identity: &self.identity,
+                };
+                availability::read(sources, &self.funding, account).await
+            }
             FUNDING => funding::single(db, account, call.params.get("fundingId")).await,
             _ => Err(unhandled()),
         }
