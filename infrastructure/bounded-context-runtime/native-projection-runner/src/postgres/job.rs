@@ -24,6 +24,11 @@ pub(super) const ENROL: &str = "INSERT INTO platform_scheduled_runners (runner_n
 const CLAIM: &str = "UPDATE platform_scheduled_runners SET interval_ms = $2::integer, last_started_at = now(), next_run_at = now() + ($2::integer::text || ' milliseconds')::interval, updated_at = now() WHERE runner_name = $1 AND next_run_at <= now()";
 const COMPLETE: &str = "UPDATE platform_scheduled_runners SET last_completed_at = now(), updated_at = now() WHERE runner_name = $1";
 
+/// $2 is how far apart two runs stay, in milliseconds. One that never started is due at once.
+const BRING_FORWARD: &str = "UPDATE platform_scheduled_runners SET next_run_at = greatest(now(), last_started_at + $2::integer * interval '1 millisecond'), updated_at = now() WHERE runner_name = $1 AND next_run_at > greatest(now(), last_started_at + $2::integer * interval '1 millisecond')";
+/// A run that cannot be brought forward in this time stays due when it was.
+const BRINGING: Duration = Duration::from_secs(3);
+
 /// What a job is called and how long it may take.
 #[derive(Debug, Clone, Copy)]
 pub struct Schedule {
@@ -208,6 +213,26 @@ pub(super) async fn complete(control: &Client, name: &str) -> Result<(), Error> 
         .await
         .map(|_| ())
         .map_err(|_| Error::Lease)
+}
+
+/// Makes the scheduled runner `name`, in either runtime, due at once, or as soon as
+/// `apart` has passed since it last started. A run that is due earlier stays so. For a
+/// pass that has left that job something to do, once it has ended: this opens a control
+/// session of its own. Whether the next run moved.
+pub async fn bring_forward(
+    control: Endpoint<'_>,
+    name: &str,
+    apart: Duration,
+) -> Result<bool, Error> {
+    let apart = i32::try_from(apart.as_millis()).map_err(|_| Error::State)?;
+    let work = async {
+        let control = Session::open(control).await?;
+        let client = control.db.client();
+        let moved = client.execute(BRING_FORWARD, &[&name, &apart]).await;
+        moved.map_err(|_| Error::Lease)
+    };
+    let moved = tokio::time::timeout(BRINGING, work).await;
+    Ok(moved.map_err(|_| Error::Lease)?? != 0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

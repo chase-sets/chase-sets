@@ -8,6 +8,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import {
+  AFFIRMED_REGISTRATION_CONSENT_SUBMISSION,
   SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION,
   withRegistrationConsentResolution,
 } from "./registration-consent-test-support";
@@ -226,7 +227,7 @@ describe("passkey route security", () => {
     return Object.assign(new Error("synthetic Identity failure"), { status, body });
   }
 
-  async function requestWithIdentityError(status: number, body: unknown) {
+  async function requestWithIdentityError(status: number, body: unknown, registrationConsent?: unknown) {
     const services = createServices();
     vi.mocked(services.db.query).mockResolvedValueOnce({
       rows: [
@@ -242,7 +243,10 @@ describe("passkey route security", () => {
       ],
     });
     mockCreateIdentityAuthRequestClient.mockReturnValue({
-      createPersonalIdentity: vi.fn(async () => {
+      createPersonalIdentity: vi.fn(async (params: { registrationConsent: unknown }) => {
+        expect(params.registrationConsent).toEqual(
+          registrationConsent ?? SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION,
+        );
         throw identityError(status, body);
       }),
       readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
@@ -258,10 +262,18 @@ describe("passkey route security", () => {
         externalCredentialId: "external_credential",
         label: "Passkey",
         webauthnResponse: registrationResponse,
+        registrationConsent,
       }),
     });
     return response;
   }
+
+  it("hands on the answer the page brought", async () => {
+    const error = consentRejections[1];
+    const response = await requestWithIdentityError(400, { error }, AFFIRMED_REGISTRATION_CONSENT_SUBMISSION);
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error });
+  });
 
   it.each(consentRejections)("relays the recognized $code rejection body unchanged", async (rejection) => {
     const response = await requestWithIdentityError(400, { error: rejection });

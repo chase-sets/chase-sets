@@ -168,6 +168,12 @@ pub(crate) const DESCRIBED: &str = "SELECT
      LEFT JOIN marketplace_catalog_items AS catalog_item
        ON catalog_item.catalog_item_id = item.catalog_catalog_item_id
      WHERE item.item_id = $1";
+/// Whether one of these listings is there and was not removed.
+pub(crate) const LISTED: &str = "SELECT EXISTS (SELECT 1 FROM unnest($1::text[]) AS other(stream_id)
+     WHERE EXISTS (SELECT 1 FROM event_store_events AS event
+         WHERE event.stream_id = other.stream_id AND event.event_type = 'marketplace.listing.created')
+       AND NOT EXISTS (SELECT 1 FROM event_store_events AS event
+         WHERE event.stream_id = other.stream_id AND event.event_type = 'marketplace.listing.withdrawn'))";
 /// An account's history, as Identity's own repository loads it.
 const HISTORY: &str = "SELECT event_type, payload FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version";
 
@@ -345,7 +351,7 @@ async fn create(
     let row = supplied(handler, message).await?;
     let described = describe(handler, &snapshot.inventory_item_id).await?;
     if !matches!(described.measure, Value::Object(_) | Value::Array(_)) {
-        return Err(Refused::Rejected.into());
+        return Err(Refused::Unmeasured.into());
     }
 
     let resolved = now()?;
@@ -524,6 +530,20 @@ pub async fn identified(handler: &Handler<'_>, account: &str) -> Result<Option<A
     Ok(draft::seller(&history).unwrap_or_default())
 }
 
+/// The draft of an item its own row made can come late, when its seller has listed the
+/// item themselves. The append's version guard covers the registry this was read from.
+async fn unlisted(handler: &Handler<'_>, ids: impl Iterator<Item = &String>) -> Result<(), Fault> {
+    let others: Vec<_> = ids.map(|id| format!("{}{id}", listing::STREAM)).collect();
+    if others.is_empty() {
+        return Ok(());
+    }
+    let listed = rows(handler, LISTED, &[&others]).await?;
+    if column::<bool>(listed.first().ok_or(Error::State)?, 0)? {
+        return Err(Refused::Rejected.into());
+    }
+    Ok(())
+}
+
 /// The version of the item's registry and the listings it has to be told of,
 /// this one among them.
 async fn registry(
@@ -541,6 +561,10 @@ async fn registry(
         }
     }
     let mut ids = listing::listings(ids).map_err(|_| Refused::Failed)?;
+    if draft::made(&message.snapshot) {
+        let others = known.iter().chain(&ids);
+        unlisted(handler, others.filter(|id| **id != message.listing)).await?;
+    }
     ids.retain(|id| !known.contains(id));
     Ok((history.last().map_or(0, |event| event.version), ids))
 }

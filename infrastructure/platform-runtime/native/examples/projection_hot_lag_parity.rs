@@ -1,6 +1,6 @@
 use std::io;
 
-use chase_sets_platform_runtime::{WakeTimestampSource, attribute_projection_hot_lag};
+use chase_sets_platform_runtime::attribute_projection_hot_lag;
 use serde_json::Value;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -12,11 +12,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let timestamp_source = match input["timestampSource"].as_str() {
-        Some("live-worker") => WakeTimestampSource::LiveWorker,
-        Some("serialized-snapshot") => WakeTimestampSource::SerializedSnapshot,
-        _ => return Err("missing or invalid wake timestamp source".into()),
-    };
     println!(
         "{}",
         attribute_projection_hot_lag(
@@ -24,7 +19,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &input["workerStatus"],
             &input["projectionStatus"],
             outcomes,
-            timestamp_source,
         )
     );
     Ok(())

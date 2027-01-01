@@ -38,7 +38,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0x3383_99bb_d2be_5ca3
+            0xd273_df37_1ba1_9941
         ),
         whole!("promotion/", "operator-picture.ts", 0xb408_1734_a3fb_dd5f),
         whole!(
@@ -84,7 +84,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-material-guards.ts",
-            0xa3bb_611d_8839_9ce2
+            0x3837_6082_ccd2_0675
         ),
         whole!(
             "promotion/",
@@ -109,7 +109,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-target-exclusion.ts",
-            0xb1dd_8e88_75ee_2a4d
+            0xf22f_3fb8_7363_5149
         ),
         whole!(
             "promotion/",
@@ -223,7 +223,7 @@ fn the_rules_are_the_incumbent_text() {
             EXECUTION,
             "function createCatalogDraftFromObservation(",
             "export function requireSourceObservationMappingContract(",
-            0xab80_11ed_8916_6c37,
+            0xb8f7_80e9_e84e_fe6b,
         ),
         (
             DOMAIN,

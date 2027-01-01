@@ -4,7 +4,7 @@
 use crate::{NAME, changes, documents};
 use chase_sets_api_mounts::{Answer, Body, Failed, coerce};
 use chase_sets_event_store::{Pool, now};
-use chase_sets_policy_documents::{Change, Definition, Maker, Stop, body};
+use chase_sets_policy_documents::{Change, Definition, Maker, Stop, body, governed::Governed};
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
@@ -20,8 +20,17 @@ pub const POLICY: Definition = Definition {
     schema: "{ maxActiveAnonymousListingDrafts: integer 1-1000, anonymousListingDraftTtlDays: integer 1-365, maxListingEvidenceUploadBytes: integer 1-104857600, maxListingEvidenceCount: integer 1-200, maxListingEvidenceTotalBytes: integer 1-1073741824, evidenceGarbageCollectionSafeDelayHours: integer 1-8760 }",
 };
 
+/// As an operator sets it at the policy console.
+pub const GOVERNED: Governed = Governed {
+    key: KEY,
+    source: NAME,
+    decode: judged,
+};
+
 struct Limit {
     name: &'static str,
+    /// What a refusal calls it.
+    words: &'static str,
     most: i64,
     /// What the TypeScript is compiled with.
     usual: i64,
@@ -29,9 +38,16 @@ struct Limit {
     may_be_absent: bool,
 }
 
-const fn limit(name: &'static str, most: i64, usual: i64, may_be_absent: bool) -> Limit {
+const fn limit(
+    name: &'static str,
+    words: &'static str,
+    most: i64,
+    usual: i64,
+    may_be_absent: bool,
+) -> Limit {
     Limit {
         name,
+        words,
         most,
         usual,
         may_be_absent,
@@ -42,23 +58,44 @@ const MEBIBYTE: i64 = 1024 * 1024;
 
 /// `MarketplaceListingGatePolicyValue`, in its order.
 const LIMITS: [Limit; 6] = [
-    limit("maxActiveAnonymousListingDrafts", 1_000, 20, false),
-    limit("anonymousListingDraftTtlDays", 365, 30, false),
+    limit(
+        "maxActiveAnonymousListingDrafts",
+        "Maximum active anonymous listing drafts",
+        1_000,
+        20,
+        false,
+    ),
+    limit(
+        "anonymousListingDraftTtlDays",
+        "Anonymous listing draft TTL in days",
+        365,
+        30,
+        false,
+    ),
     limit(
         "maxListingEvidenceUploadBytes",
+        "Maximum listing photo upload size in bytes",
         100 * MEBIBYTE,
         10 * MEBIBYTE,
         false,
     ),
-    limit("maxListingEvidenceCount", 200, 24, true),
+    limit(
+        "maxListingEvidenceCount",
+        "Maximum listing photo count",
+        200,
+        24,
+        true,
+    ),
     limit(
         "maxListingEvidenceTotalBytes",
+        "Maximum listing photo total bytes",
         1_024 * MEBIBYTE,
         60 * MEBIBYTE,
         true,
     ),
     limit(
         "evidenceGarbageCollectionSafeDelayHours",
+        "Evidence garbage-collection safe delay hours",
         8_760,
         24 * 7,
         true,
@@ -208,17 +245,32 @@ impl Limit {
     }
 }
 
-/// `decodeMarketplaceListingGatePolicyValue`
+/// A stored value as a policy. One that is none cannot be read.
 fn decoded(stored: &Value) -> Result<Value, Failed> {
-    let stored = stored.as_object().ok_or_else(documents::unread)?;
+    judged(stored).map_err(|_| documents::unread())
+}
+
+/// `decodeMarketplaceListingGatePolicyValue`
+fn judged(stored: &Value) -> Result<Value, Stop> {
+    let stored = stored
+        .as_object()
+        .ok_or_else(|| Stop::refused("Marketplace listing-gate policy value must be an object."))?;
     let mut value = Map::new();
     for limit in &LIMITS {
         let said = match stored.get(limit.name) {
             None | Some(Value::Null) if limit.may_be_absent => limit.usual as f64,
-            said => said.and_then(coerce::number).unwrap_or(f64::NAN),
+            None => f64::NAN,
+            Some(said) => coerce::number(said).ok_or_else(|| Stop::refused(body::NO_TEXT))?,
         };
-        let said = limit.whole(said).ok_or_else(documents::unread)?;
-        value.insert(limit.name.to_owned(), said.into());
+        let Limit { words, most, .. } = limit;
+        let whole = limit.whole(said).ok_or_else(|| {
+            Stop::Refused(if said.fract() == 0.0 && said > 0.0 {
+                format!("{words} cannot exceed {most}.")
+            } else {
+                format!("{words} must be a positive whole number.")
+            })
+        })?;
+        value.insert(limit.name.to_owned(), whole.into());
     }
     Ok(value.into())
 }
@@ -301,6 +353,47 @@ mod tests {
         }
         for stored in [json!({}), json!([]), Value::Null] {
             assert!(decoded(&stored).is_err(), "{stored}");
+        }
+    }
+
+    #[test]
+    fn the_first_limit_that_is_passed_is_named() {
+        let told = |name: &str, value: Value| {
+            let mut stored = stored();
+            stored[name] = value;
+            match judged(&stored).unwrap_err() {
+                Stop::Refused(words) => words,
+                other => panic!("{other:?}"),
+            }
+        };
+        for (name, value, words) in [
+            (
+                "maxActiveAnonymousListingDrafts",
+                json!(1_001),
+                "Maximum active anonymous listing drafts cannot exceed 1000.",
+            ),
+            (
+                "maxActiveAnonymousListingDrafts",
+                Value::Null,
+                "Maximum active anonymous listing drafts must be a positive whole number.",
+            ),
+            (
+                "anonymousListingDraftTtlDays",
+                json!("Infinity"),
+                "Anonymous listing draft TTL in days must be a positive whole number.",
+            ),
+            (
+                "maxListingEvidenceTotalBytes",
+                json!(1.5),
+                "Maximum listing photo total bytes must be a positive whole number.",
+            ),
+            (
+                "maxListingEvidenceCount",
+                json!({ "valueOf": 1, "toString": 1 }),
+                body::NO_TEXT,
+            ),
+        ] {
+            assert_eq!(told(name, value), words, "{name}");
         }
     }
 }
