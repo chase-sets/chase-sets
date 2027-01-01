@@ -1015,6 +1015,53 @@ describe("holding many lines at a time", () => {
     vi.restoreAllMocks();
   });
 
+  it("records what a request held whose answers were both lost", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let lines: readonly Asked[] = [];
+    answering((asked) => {
+      lines = asked;
+      throw new TypeError("fetch failed");
+    });
+    mockReadAttempt.mockImplementation(async (attemptId: string) => {
+      const line = lines.find((asked) => asked.mutationAttemptId === attemptId)!;
+      if (line.lineKey === "cli_1") return null;
+      return { family: "hold-create", result: held(line).reservation };
+    });
+
+    const result = await holdRecordedPreview(cart(3));
+
+    expect(result.reservations.map((hold) => hold.lineKey)).toEqual(["cli_0", "cli_2"]);
+    expect(result.unavailableLines).toEqual([]);
+    expect(result.failure).toBeDefined();
+    vi.restoreAllMocks();
+  });
+
+  it("asks once more for a line Inventory could not tell about, and never calls it refused", async () => {
+    const unknown = ([first, ...rest]: readonly Asked[]) => [
+      held(first!),
+      ...rest.map((_line, n) => ({ outcome: n === 0 ? "unconfirmed" : "not-tried" })),
+    ];
+    const asked = answering(unknown, (lines) => lines.map((line) => held(line)));
+    const found = await holdRecordedPreview(cart(3));
+    expect(asked).toEqual([
+      ["cli_0", "cli_1", "cli_2"],
+      ["cli_1", "cli_2"],
+    ]);
+    expect(found.reservations).toHaveLength(3);
+    expect(found.failure).toBeUndefined();
+
+    const again = answering(unknown, ([first, ...rest]) => [
+      { outcome: "unconfirmed" },
+      ...[first, ...rest].slice(1).map(() => ({ outcome: "not-tried" })),
+    ]);
+    mockReadAttempt.mockResolvedValue(null);
+    const lost = await holdRecordedPreview(cart(3));
+    expect(again).toHaveLength(2);
+    expect(lost.reservations.map((hold) => hold.lineKey)).toEqual(["cli_0"]);
+    expect(lost.unavailableLines).toEqual([]);
+    expect(lost.failure).toBeDefined();
+  });
+
   it("does not ask forever when Inventory tries nothing", async () => {
     const asked = answering((lines) => lines.map(() => ({ outcome: "not-tried" })));
 

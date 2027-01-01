@@ -8,9 +8,9 @@ export type InventoryCheckoutLineAuthority = (
     quantity: number;
     operation?: "create" | "extend" | "release";
   }>,
-) => Readonly<{ accountId: string; canMutate?: boolean }> | null;
+) => Promise<Readonly<{ accountId: string; canMutate?: boolean }> | null>;
 
-/** Reads a checkout once and answers for its lines, or null when it is not the caller's. */
+/** Opens a checkout to answer for its lines as it is when each is asked for, or null when it is not the caller's. */
 export type InventoryCheckoutReservationAuthority = (
   input: Readonly<{ checkoutSessionId: string; context: EventStoreContext }>,
 ) => Promise<InventoryCheckoutLineAuthority | null>;

@@ -31,7 +31,7 @@ function buildApp(holds: InventoryHoldServices, actor?: InventoryActor) {
   app.route("/holds", inventoryHoldRoutes(holds));
   app.route(
     "/checkout-reservations",
-    inventoryCheckoutReservationRoutes(holds, async ({ checkoutSessionId }) => ({ inventoryItemId, lineKey }) => {
+    inventoryCheckoutReservationRoutes(holds, async ({ checkoutSessionId }) => async ({ inventoryItemId, lineKey }) => {
       if (!["chk_1", "chk_own"].includes(checkoutSessionId) || inventoryItemId !== "inv_1") return null;
       return { accountId: lineKey === "cli_1" ? "acc_inventory" : "acc_seller" };
     }),
@@ -427,12 +427,12 @@ describe("a batch of checkout reservations", () => {
   });
 
   it.each([
-    ["a line that fails", line(2, { lineKey: "line_bad" }), 409],
+    ["a line Inventory refuses for itself", line(2, { lineKey: "line_bad" }), 409],
     ["a line that is not this checkout's", line(2, { inventoryItemId: "inv_other" }), 404],
   ])("starts no line after %s", async (_name, second, status) => {
     const { results, tried } = await batch(
       ({ sourceRef }) => {
-        if (sourceRef.lineKey === "line_bad") throw new Error("The database is away.");
+        if (sourceRef.lineKey === "line_bad") throw new InventoryDomainError("Holds need a quantity.");
       },
       [line(1), second, line(3)],
     );
@@ -443,6 +443,34 @@ describe("a batch of checkout reservations", () => {
       ["not-tried", undefined],
     ]);
     expect(tried).not.toContain("line_3");
+  });
+
+  it("does not call a line refused when the write may be stored, in a batch or alone", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { results, tried } = await batch(
+      ({ sourceRef }) => {
+        if (sourceRef.lineKey === "line_2") throw new Error("Connection terminated unexpectedly");
+      },
+      [line(1), line(2), line(3)],
+    );
+    expect(results.map((result) => result.outcome)).toEqual(["held", "unconfirmed", "not-tried"]);
+    expect(tried).toEqual(["line_1", "line_2"]);
+
+    const services = {
+      ...checkoutServices().services,
+      getHold: async () => null,
+      expireDueCheckoutHolds: async () => [],
+      createHold: async () => {
+        throw new Error("Connection terminated unexpectedly");
+      },
+    } as unknown as InventoryHoldServices;
+    const { mutationAttemptId: _attempt, ...alone } = line(1);
+    const single = await buildApp(services, buyer).request("/checkout-reservations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ checkoutSessionId: "chk_own", ...alone }),
+    });
+    expect(single.status).toBe(500);
   });
 
   it("starts no line once ten seconds are over, but always tries the first", async () => {

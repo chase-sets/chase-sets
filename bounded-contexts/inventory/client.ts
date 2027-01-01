@@ -27,9 +27,12 @@ export type InventoryApiClientOptions = Readonly<{
   mutationAttemptId?: string;
 }>;
 
-/** What became of one line of a batch: its hold, Inventory's refusal as an error, or nothing yet. */
+/** What became of one line of a batch: its hold, Inventory's refusal as an error, not known, or nothing yet. */
 export type CheckoutReservationAnswer = Readonly<
-  { outcome: "held"; reservation: unknown } | { outcome: "refused"; error: Error } | { outcome: "not-tried" }
+  | { outcome: "held"; reservation: unknown }
+  | { outcome: "refused"; error: Error }
+  | { outcome: "unconfirmed" }
+  | { outcome: "not-tried" }
 >;
 
 async function parseJsonResponse<T>(response: Response): Promise<T> {

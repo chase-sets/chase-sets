@@ -171,7 +171,7 @@ export function inventoryCheckoutReservationRoutes(
     const expiresAt = checkoutReservationExpiresAt(now);
 
     try {
-      const authorized = (await readAuthority())?.({ lineKey, inventoryItemId, quantity });
+      const authorized = await (await readAuthority())?.({ lineKey, inventoryItemId, quantity });
       if (!authorized || authorized.accountId !== sellerAccountId)
         return { status: 404, body: { error: { code: "checkout_reservation_unavailable" } } } as const;
       const context = withInventoryMutationTargetAccount(caller, authorized.accountId);
@@ -273,12 +273,14 @@ export function inventoryCheckoutReservationRoutes(
         : await work();
       return { status: 201, body: result } as const;
     } catch (error) {
+      // Only Inventory's own rules refuse. After any other failure the hold may be stored all the same.
+      if (!(error instanceof InventoryDomainError)) throw error;
       return {
         status: 409,
         body: {
           error: {
             code:
-              error instanceof Error && error.message.includes("available quantity")
+              error.message.includes("available quantity")
                 ? "checkout_reservation_unavailable"
                 : "validation_failed",
             message: t("inventory.checkoutReservation.unavailable"),
@@ -319,7 +321,15 @@ export function inventoryCheckoutReservationRoutes(
         results.push({ outcome: "not-tried" });
         continue;
       }
-      const answer = await reserve(checkoutSessionId, line, attempt, readAuthority);
+      let answer: Awaited<ReturnType<typeof reserve>>;
+      try {
+        answer = await reserve(checkoutSessionId, line, attempt, readAuthority);
+      } catch (error) {
+        console.error("Inventory could not tell whether a checkout line is held:", error);
+        results.push({ outcome: "unconfirmed" });
+        stopped = true;
+        continue;
+      }
       if (answer.status === 201) {
         results.push({ outcome: "held", reservation: answer.body });
         continue;
@@ -348,7 +358,7 @@ export function inventoryCheckoutReservationRoutes(
         checkoutSessionId: body.checkoutSessionId,
         context: c.get("context"),
       });
-      const authorized = checkout?.({
+      const authorized = await checkout?.({
         lineKey: existing.source_ref && "lineKey" in existing.source_ref ? existing.source_ref.lineKey : "",
         inventoryItemId: existing.item_id,
         quantity: existing.quantity,
@@ -410,7 +420,7 @@ export function inventoryCheckoutReservationRoutes(
         checkoutSessionId: body.checkoutSessionId,
         context: c.get("context"),
       });
-      const authorized = checkout?.({
+      const authorized = await checkout?.({
         lineKey: existing.source_ref && "lineKey" in existing.source_ref ? existing.source_ref.lineKey : "",
         inventoryItemId: existing.item_id,
         quantity: existing.quantity,

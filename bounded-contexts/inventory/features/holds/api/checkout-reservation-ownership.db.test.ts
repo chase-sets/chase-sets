@@ -54,7 +54,7 @@ describeDb("checkout reservation ownership through real Inventory HTTP and Postg
     services = inventoryModule.createServices(pool, {
       checkoutReservationAuthority: async ({ checkoutSessionId }) => {
         checkoutReads += 1;
-        return ({ inventoryItemId }) =>
+        return async ({ inventoryItemId }) =>
           checkoutSessionId === "chk_own" && inventoryItemId === "inv_1" ? { accountId: "acc_seller" } : null;
       },
     });

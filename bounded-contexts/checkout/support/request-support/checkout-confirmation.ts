@@ -534,6 +534,7 @@ async function placeCheckoutHolds(
         continue;
       }
       console.error("Checkout could not confirm its stock holds with Inventory:", error);
+      await findHoldsWithoutAnswer(request, sessionId, asked, held);
       return { held, unavailable, failure: { error: checkoutStockUnconfirmed() } };
     }
 
@@ -555,7 +556,11 @@ async function placeCheckoutHolds(
       } else if (answer?.outcome === "refused") {
         if (checkoutReservationIsUnavailable(answer.error)) unavailable.add(hold.line);
         else failure ??= { error: answer.error };
+      } else if (answer?.outcome === "unconfirmed" && !mayRepeat) {
+        await findHoldsWithoutAnswer(request, sessionId, [hold], held);
+        failure ??= { error: checkoutStockUnconfirmed() };
       } else {
+        if (answer?.outcome === "unconfirmed") mayRepeat = false;
         askAgain.push(hold);
       }
     }
@@ -563,6 +568,28 @@ async function placeCheckoutHolds(
     pending = [...askAgain, ...pending.slice(asked.length)];
   }
   return { held, unavailable };
+}
+
+/** Adds what Inventory stored for these lines to `held`, so that cancelling the checkout releases it. */
+async function findHoldsWithoutAnswer(
+  request: Request,
+  sessionId: string,
+  asked: readonly PendingCheckoutHold[],
+  held: Map<CheckoutHoldLine, CheckoutInventoryReservation>,
+) {
+  for (const { line, follows } of asked) {
+    const mutationAttemptId = checkoutHoldAttemptId(sessionId, line, follows);
+    const inventoryApi = createInventoryRequestApiClient(request, { mutationAttemptId });
+    try {
+      const receipt = await inventoryApi.getMutationAttempt(mutationAttemptId);
+      if (receipt?.family !== "hold-create") continue;
+      const hold = receipt.result as CheckoutInventoryReservation;
+      if (reservationIsUsable(hold, Date.now())) held.set(line, hold);
+    } catch {
+      // Inventory still does not answer. What it holds ends by itself.
+      return;
+    }
+  }
 }
 
 /**

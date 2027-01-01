@@ -15,41 +15,44 @@ import {
 } from "../domain/domain";
 import { checkoutHoldLines } from "../domain/fulfillment-preview";
 
-/** Lets Inventory hold what this checkout's own events name, for the checkout's own buyer. One read answers for every line. */
+/**
+ * Lets Inventory hold what this checkout's own events name, for the checkout's own buyer. Its history is read once;
+ * every further line reads only what was added since, so a checkout that was cancelled meanwhile holds no more.
+ */
 export function createCheckoutInventoryReservationAuthority(pool: PgTransactionalPool) {
   const eventStore = createPostgresEventStore({ pool });
   return async (input: Readonly<{ checkoutSessionId: string; context: EventStoreContext }>) => {
-    const events = await readCompleteStream(eventStore, { streamId: `checkout.session-${input.checkoutSessionId}` });
-    if (!input.context.audit.performedByUserId || events.some((event) => event.tenantId !== input.context.tenantId))
-      return null;
-    const retainedStates = events.reduce<CheckoutSessionState[]>((states, event) => {
-      states.push(
-        evolveCheckoutSession(states.at(-1) ?? initialCheckoutSessionState, {
-          type: event.eventType,
-          data: event.payload,
-        } as CheckoutSessionEvent),
-      );
-      return states;
-    }, []);
-    const state = retainedStates.at(-1);
-    if (
-      !state ||
-      state.sessionId !== input.checkoutSessionId ||
-      state.buyerAccountId !== input.context.audit.forAccountId
-    )
-      return null;
-    const lines = retainedStates.flatMap((retained) => [
-      ...(retained.fulfillmentPreviewSnapshot ? checkoutHoldLines(retained.fulfillmentPreviewSnapshot) : []),
-      ...retained.checkoutReservations,
-    ]);
-    return (
+    const { audit, tenantId } = input.context;
+    const lines: Pick<CheckoutSessionState["checkoutReservations"][number], "lineKey" | "sellerAccountId" | "inventoryItemId" | "quantity">[] = [];
+    let state: CheckoutSessionState = initialCheckoutSessionState;
+    let version = 0;
+    let isOwn = Boolean(audit.performedByUserId);
+    const follow = async () => {
+      const added = await readCompleteStream(eventStore, {
+        streamId: `checkout.session-${input.checkoutSessionId}`,
+        fromVersion: version + 1,
+      });
+      for (const event of added) {
+        state = evolveCheckoutSession(state, { type: event.eventType, data: event.payload } as CheckoutSessionEvent);
+        version = event.streamVersion;
+        if (event.tenantId !== tenantId) isOwn = false;
+        if (state.fulfillmentPreviewSnapshot) lines.push(...checkoutHoldLines(state.fulfillmentPreviewSnapshot));
+        lines.push(...state.checkoutReservations);
+      }
+      return isOwn && state.sessionId === input.checkoutSessionId && state.buyerAccountId === audit.forAccountId;
+    };
+    if (!(await follow())) return null;
+    let isJustRead = true;
+    return async (
       asked: Readonly<{
         lineKey: string;
         inventoryItemId: string;
         quantity: number;
         operation?: "create" | "extend" | "release";
       }>,
-    ): Readonly<{ accountId: string; canMutate: boolean }> | null => {
+    ): Promise<Readonly<{ accountId: string; canMutate: boolean }> | null> => {
+      if (!isJustRead && !(await follow())) return null;
+      isJustRead = false;
       const matches = lines.filter(
         (line) =>
           line.lineKey === asked.lineKey &&
