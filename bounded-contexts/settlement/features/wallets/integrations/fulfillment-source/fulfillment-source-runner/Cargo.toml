@@ -8,6 +8,8 @@ publish = false
 native-postgres = ["chase-sets-projection-runner/native-postgres", "dep:tokio-postgres", "dep:bytes", "dep:tokio", "dep:url"]
 
 [dependencies]
+# When money added by card can be spent.
+chase-sets-payments-account-limits = { path = "../../../../../../payments/features/wallet-funding/domain/native-account-limits" }
 chase-sets-projection-runner = { path = "../../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 # JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
 serde_json = { version = "1", features = ["float_roundtrip"] }

@@ -57,6 +57,35 @@ describe("the stock client Checkout calls", () => {
     expect(sent(fetch)).toEqual({ url: `${API}/checkout-reservations`, method: "POST", body, attempt: ATTEMPT });
   });
 
+  it("reserves many lines in one request and hands over each refusal as the error one line would get", async () => {
+    const body = { checkoutSessionId: "chk_1", lines: [{ lineKey: "cli_1", mutationAttemptId: ATTEMPT }] };
+    const refusal = { error: { code: "checkout_reservation_unavailable", message: "None left." } };
+    const results = [
+      { outcome: "held", reservation },
+      { outcome: "refused", status: 409, body: refusal },
+      { outcome: "not-tried" },
+    ];
+    const fetch = answering(() => Response.json({ results }));
+    const request = new Request("https://app.test/checkout/chk_1", { headers: { cookie: "chase_sets_session=tok_1" } });
+
+    const answers = await createInventoryRequestApiClient(request).createCheckoutReservations(body);
+
+    expect(answers).toEqual([results[0], { outcome: "refused", error: expect.any(Error) }, results[2]]);
+    expect(answers[1]).toMatchObject({ error: { status: 409, body: refusal, message: "None left." } });
+    expect(sent(fetch)).toEqual({ url: `${API}/checkout-reservations/batch`, method: "POST", body, attempt: null });
+  });
+
+  it("stops waiting for Inventory after thirty seconds", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const fetch = answering(() => Response.json(reservation));
+
+    await client().createCheckoutReservation({});
+
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(30_000);
+    expect(fetch.mock.calls[0]![1]?.signal).toBe(timeout.mock.results[0]!.value);
+    timeout.mockRestore();
+  });
+
   it("releases a reservation under the caller's attempt", async () => {
     const body = { checkoutSessionId: "chk_1", lineKey: "cli_1" };
     const fetch = answering(() => Response.json({ ...reservation, status: "released" }));
