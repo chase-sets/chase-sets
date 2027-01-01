@@ -5,6 +5,8 @@ use crate::{attempt::listing_id, engine as commands, outside, stock};
 const CAPACITY_TS: &str = include_str!("../../../../domain/inventory-listing-capacity.ts");
 const ORIGINS_TS: &str =
     include_str!("../../../../../../../channels/features/ebay-card-origins/read-model/store.ts");
+const ORIGINS_SCHEMA_TS: &str =
+    include_str!("../../../../../../../channels/features/ebay-card-origins/read-model/schema.ts");
 const ADDED_TS: &str =
     include_str!("../../../../../../../channels/features/ebay-orders/read-model/added-cards.ts");
 const OUTSIDE_TS: &str =
@@ -134,9 +136,10 @@ fn between<'a>(text: &'a str, from: &str, to: &str) -> &'a str {
 /// What keeps an item that was added from an eBay listing off sale is Channels' own statement.
 #[test]
 fn an_item_listed_elsewhere_is_found_by_the_incumbent_statement() {
-    let [origins, added] = [ORIGINS_TS, ADDED_TS].map(|text| text.replace('\r', ""));
+    let [origins, schema, added] =
+        [ORIGINS_TS, ORIGINS_SCHEMA_TS, ADDED_TS].map(|text| text.replace('\r', ""));
     let added = between(&added, "export const addedCardVariation = \"", "\";");
-    let managed = between(&origins, "const managedSql = `", "`;");
+    let managed = between(&schema, "const managedSql = `", "`;");
     let managed = managed.replace("${addedCardVariation}", added);
     let settled = between(&origins, "const settledSql = `", "`;");
     let settled = settled.replace("${managedSql}", &managed);

@@ -960,6 +960,11 @@ const nativeApiFundingSettings = (...lists) => {
   return lists.flatMap((list) => runtimeValues[list].map(({ name }) => name));
 };
 
+// The digest of the connector drill's secret, for the host that makes Auth's changes in staging. No other environment
+// has it, and no host starts with it elsewhere. Until then the sign-in stays with the TypeScript API.
+export const nativeApiDrillSettings = (contexts, except) =>
+  "auth" in contexts && !except.includes("auth:writes") ? ["CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256"] : [];
+
 // The connections the host keeps to each database in staging and production, instead of as many as the TypeScript
 // API. The limit of PgBouncer's clients is not known, so what production's host can open in all does not grow
 // without a decision (scripts/platform-helm-native-api-host.test.mjs). Staging goes first with fewer, to show
@@ -1041,7 +1046,10 @@ export function nativeApiHostOf(contexts, { except = [], more = [], connections 
 export const nativeApiPreviewHost = nativeApiHostOf(nativeApiPreviewContexts);
 export const nativeApiStagingHost = nativeApiHostOf(nativeApiContexts, {
   except: nativeApiStagingExcept,
-  more: nativeApiFundingSettings("stagingPrepaidBalanceEnv"),
+  more: [
+    ...nativeApiFundingSettings("stagingPrepaidBalanceEnv"),
+    ...nativeApiDrillSettings(nativeApiContexts, nativeApiStagingExcept),
+  ],
   connections: nativeApiStagingConnections,
 });
 export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, {
