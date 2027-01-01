@@ -333,12 +333,6 @@
       "requiresAuth": false
     }
   ],
-  "anonymousRoutes": [
-    {
-      "routePath": "/api/identity/api-keys/resolve",
-      "methods": ["POST"]
-    }
-  ],
   "mcpCapabilities": {
     "tools": [
       {
@@ -1219,16 +1213,15 @@
       "surfaces": [
         "api-route:bounded-contexts/identity/features/api-keys/api/route.ts:POST /",
         "api-route:bounded-contexts/identity/features/api-keys/api/route.ts:POST /:id/rotate",
-        "api-route:bounded-contexts/identity/api.ts:POST /api-keys/resolve",
         "api-route:bounded-contexts/identity/features/api-keys/api/route.ts:POST /:id/revoke"
       ],
       "visibleDestination": {
-        "description": "API-key creation, rotation, resolution, and revocation return command-local key ids, versions, statuses, secret prefixes, one-time secrets, or lookup results from the same Identity write request without depending on an API-key read-model refresh."
+        "description": "API-key creation, rotation, and revocation return command-local key ids, versions, statuses, secret prefixes, or one-time secrets from the same Identity write request without depending on an API-key read-model refresh."
       },
       "proof": {
-        "authoritativeResponse": "API-key handlers return commandHandler result.version/result.state.status and the scoped secret or lookup fields produced or verified in the same request; resolve also returns the RecordApiKeyUse command version/status.",
+        "authoritativeResponse": "API-key handlers return commandHandler result.version/result.state.status and the scoped secret fields produced in the same request.",
         "tests": [
-          "bounded-contexts/identity/tests/api-mutation-snapshots.test.ts proves API-key create, rotate, resolve, and revoke writes return committed secret, lookup, and status receipts."
+          "bounded-contexts/identity/tests/api-mutation-snapshots.test.ts proves API-key create, rotate, and revoke writes return committed secret and status receipts."
         ]
       }
     },

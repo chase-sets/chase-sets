@@ -2145,13 +2145,13 @@ fn the_typescript_is_the_one_this_follows() {
             KEY_STORE,
             "export async function upsertApiKeySecret(",
             "",
-            0x2a08_a2ad_ffa5_62c3,
+            0xbd58_627e_d661_2ba1,
         ),
         (
             KEY_ADAPTERS,
             "export function createIdentitySecretAdapters(",
             "",
-            0x299a_c610_27a4_3c72,
+            0xf1e9_1e64_6a92_0ab3,
         ),
         (
             DIGESTS,
@@ -2323,11 +2323,10 @@ fn the_typescript_is_the_one_this_follows() {
 const BASE: &str = "/api/identity";
 const PUBLIC: &str = "/api/public/identity";
 
-/// Between services, or whose key a secret is.
-const LEFT: [&str; 20] = [
+/// Between services.
+const LEFT: [&str; 19] = [
     "GET /api/identity/internal/auth/registration-consent",
     "GET /api/identity/internal/auth/users/{id}/contact-proof",
-    "POST /api/identity/api-keys/resolve",
     "POST /api/identity/internal/auth/guest-accounts",
     "POST /api/identity/internal/auth/guest-accounts/{id}/claim",
     "POST /api/identity/internal/auth/invitations/{id}/accept",

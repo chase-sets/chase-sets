@@ -85,7 +85,6 @@ The host relays the rest:
 2. An address that is added or changed, where the host has no `EASYPOST_API_KEY`. What came of it is answered here.
 3. `PUT /api/identity/preferences` with a language or a time zone that is not in the lists of
    `preference_changes.rs`, whole and before anything is stored.
-4. `POST /api/identity/api-keys/resolve`.
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as left.
 Another fails when a table gains a column, until somebody says whether it is told. A third holds that a change
