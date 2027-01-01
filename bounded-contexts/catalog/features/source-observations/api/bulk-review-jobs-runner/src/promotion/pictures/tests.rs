@@ -176,6 +176,7 @@ fn only_a_picture_of_a_kept_kind_may_be_missing() {
         at: "2026-01-01T00:00:00.000Z".into(),
         held: vec![json!({ "sourceHash": "old" })],
         is_owned,
+        is_worked_out: false,
     };
     let failed = Err("not-found".into());
     let told = planned(&order(true), &failed).unwrap().unwrap();
@@ -215,10 +216,42 @@ fn a_card_goes_without_a_picture_that_tcgdex_does_not_have() {
         planned(&order, &Err(Unmade { words, cause }))
     };
     assert_eq!(ended(Some(Cause::NotFound)), Ok(Some(without())));
-    for cause in [None, Some(Cause::Passing)] {
+    for cause in [None, Some(Cause::Passing), Some(Cause::Invalid)] {
         let told = ended(cause).unwrap_err();
         assert_eq!(told.words, "asset-processing-failed: Words.");
     }
+}
+
+#[test]
+fn an_address_is_worked_out_only_where_the_record_names_no_picture() {
+    let of = |kind: &str, folder: &str, payload: Value| {
+        let base = format!("https://assets.tcgdex.net/en/{folder}/1");
+        let mut author = by("tcgdex", json!({ "kind": kind, "imageBaseUrl": base }));
+        author.revision.payload = payload;
+        let revision = author.revision;
+        (may_be_worked_out(&revision), is_worked_out(&revision))
+    };
+    let unnamed = || json!({ "localId": "1" });
+    for (_, folder) in UNNAMED {
+        assert_eq!(of("pokemon-card", folder, unnamed()), (true, true));
+    }
+    for image in [json!(null), json!("")] {
+        let payload = json!({ "localId": null, "image": image });
+        assert_eq!(of("pokemon-card", "me/mep", payload), (true, true));
+    }
+    let named = json!({ "localId": "1", "image": "https://assets.tcgdex.net/en/me/mep/1" });
+    for payload in [named, json!({ "id": "mep-1" }), json!([1]), Value::Null] {
+        assert_eq!(of("pokemon-card", "me/mep", payload), (true, false));
+    }
+    for folder in ["me/mep2", "sv/sv1", "swsh/swsh12.55"] {
+        assert_eq!(of("pokemon-card", folder, unnamed()), (false, false));
+    }
+    let other = of("one-piece-card-print", "me/mep", unnamed());
+    assert_eq!(other, (false, false));
+    assert_eq!(folder_of_set("svp"), Some("sv/svp"));
+    assert_eq!(folder_of_set("SM12a"), Some("SM/SM12a"));
+    assert_eq!(folder_of_set("E1"), None);
+    assert_eq!(folder_of_set("sv1"), None);
 }
 
 #[test]
