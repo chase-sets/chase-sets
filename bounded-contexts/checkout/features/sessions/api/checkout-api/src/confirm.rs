@@ -42,9 +42,10 @@ const REJECTED: &str = "payment_creation_rejected";
 const NOT_READY: [&str; 2] = ["order_input_not_ready", "order_not_payment_ready"];
 /// What a wait for a projection ends with.
 const HELD: &str = "projection_freshness_timeout";
-/// How often a confirmation has its session at the same time: as it is, with what it comes to, and as another context
-/// is asked about it.
-const COPIES: usize = 3;
+/// How often a confirmation has its session from one step to the next: as it is, and with what it comes to.
+const KEPT: usize = 2;
+/// How often its largest step has it besides, which reads the session's events and its carts.
+const IN_A_STEP: usize = 4;
 /// How an Offer a checkout ended in is told of.
 const OFFER_TAKEN: &str = "purchase-intent-submitted";
 
@@ -175,14 +176,17 @@ impl Confirming<'_> {
         let Some(mut session) = reading.await? else {
             return Ok(Answer::error(StatusCode::NOT_FOUND, "not_found", NOT_FOUND));
         };
-        // Once something is stored nobody else can confirm it, so there has to be room for all of it now.
-        let room = room::makes(COPIES * room::cost_of_fields(&session));
-        room.await.map_err(Failed::from)?;
+        // Once something is stored nobody else can confirm it, so there has to be room for all of it now. What a
+        // step needs is taken and counted for no longer, so each finds it again.
+        let cost = room::cost_of_fields(&session);
+        let all = step(room::makes((KEPT + IN_A_STEP) * cost)).await;
+        all.map_err(Failed::from)?;
+        room::makes(KEPT * cost).await.map_err(Failed::from)?;
         self.may_confirm(asked, &session)?;
         let is_ordered = has_orders(&session);
-        if (is_ordered || says(session.get("payment_id")))
-            && asked.is_another(&session, &self.state().await?)
-        {
+        let may_differ = is_ordered || says(session.get("payment_id"));
+        let differs = async || Ok::<_, Halt>(asked.is_another(&session, &self.state().await?));
+        if may_differ && step(differs()).await? {
             let mut told = conflict("checkout_confirmation_changed", ANOTHER);
             told.body["session"] = session.into();
             return Ok(told);
@@ -439,13 +443,10 @@ impl Confirming<'_> {
         Ok(step(preview).await?)
     }
 
-    /// The session as its events have it.
+    /// The session as its events have it. It counts for as long as the step does that reads it.
     async fn state(&self) -> Result<State, Halt> {
-        let reading = async {
-            let mut db = self.who.db.session().await.map_err(Failed::from)?;
-            self.who.state(&mut db).await
-        };
-        Ok(step(reading).await?.0)
+        let mut db = self.who.db.session().await.map_err(Failed::from)?;
+        Ok(self.who.state(&mut db).await?.0)
     }
 
     fn stale(&self, session: &Row) -> Answer {

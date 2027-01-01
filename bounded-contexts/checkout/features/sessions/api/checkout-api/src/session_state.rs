@@ -348,7 +348,7 @@ impl State {
 
     /// What is still to be taken out of the carts, if that was not done yet: the carts, and each line with the
     /// copies of it that were ordered. Only of a session whose plan was found to fit ([`State::retained`]).
-    pub fn unswept(&self) -> Option<Unswept<'_>> {
+    pub fn unswept(&self) -> Option<Unswept> {
         let cleanup = self.0.get(CLEANUP)?;
         if cleanup["status"] == "complete" {
             return None;
@@ -367,8 +367,14 @@ impl State {
         let partly = all("partlyOrderedLines");
         let partly = partly.filter_map(|one| Some((one["lineId"].as_str()?, &one["quantity"])));
         Some(Unswept {
-            carts: all("sourceOwnerKeys").filter_map(Value::as_str).collect(),
-            lines: whole.chain(partly).collect(),
+            carts: all("sourceOwnerKeys")
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            lines: whole
+                .chain(partly)
+                .map(|(line, copies): (&str, &Value)| (line.to_owned(), copies.clone()))
+                .collect(),
         })
     }
 
@@ -427,10 +433,10 @@ impl State {
 
 /// What an ordered cart still has to lose.
 #[derive(Debug)]
-pub struct Unswept<'a> {
-    pub carts: Vec<&'a str>,
+pub struct Unswept {
+    pub carts: Vec<String>,
     /// Each line, and how many copies of it were ordered.
-    pub lines: Vec<(&'a str, &'a Value)>,
+    pub lines: Vec<(String, Value)>,
 }
 
 /// Each column of a session's page, and what a session calls it.

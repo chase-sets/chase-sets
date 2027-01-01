@@ -125,19 +125,22 @@ impl Confirming<'_> {
 
     /// `recordOrdersCreated`
     pub(super) async fn record_orders(&self, made: &Made<'_>) -> Result<(Row, Receipts), Halt> {
-        let state = self.state().await?;
-        if !state.list("orderIds")?.is_empty() {
-            return self.sweep().await;
-        }
-        self.is_ready(&state).await?;
-        let decide = |state: &State| decided(state, made, &now());
-        // It can have been stored and its answer lost, so what is told is what is there.
-        if let Err(stop) = self.who.change(decide).await {
-            let mut known = Receipts::default();
-            if let Ok((_, there)) = self.stored().await {
-                known = there;
+        let has_none = async {
+            let state = self.state().await?;
+            let has_none = state.list("orderIds")?.is_empty();
+            if has_none {
+                self.is_ready(&state).await?;
             }
-            return Err(self.unfinished(stop.into(), known));
+            Ok::<_, Halt>(has_none)
+        };
+        if step(has_none).await? {
+            let decide = |state: &State| decided(state, made, &now());
+            let recorded = step(async { self.who.change(decide).await.map(drop) }).await;
+            // It can have been stored and its answer lost, so what is told is what is there.
+            if let Err(stop) = recorded {
+                let known = step(self.known()).await.unwrap_or_default();
+                return Err(self.unfinished(stop.into(), known));
+            }
         }
         self.sweep().await
     }
@@ -150,7 +153,7 @@ impl Confirming<'_> {
             Ok(session) => Ok((session, known)),
             Err(halt) => {
                 // The last of it can have been stored and its answer lost.
-                if let Ok((_, there)) = self.stored().await {
+                if let Ok(there) = step(self.known()).await {
                     known = there;
                 }
                 Err(self.unfinished(halt, known))
@@ -159,30 +162,45 @@ impl Confirming<'_> {
     }
 
     async fn swept(&self, known: &mut Receipts) -> Result<Row, Halt> {
-        let (state, there) = self.stored().await?;
+        // Only what is left to do is kept while the carts are read, and not the session.
+        let left = async {
+            let (state, there) = self.stored().await?;
+            let swept = match state.unswept() {
+                Some(left) => Err(left),
+                None => Ok(state.row()?),
+            };
+            Ok::<_, Halt>((swept, there))
+        };
+        let (swept, there) = step(left).await?;
         *known = there;
-        let Some(Unswept { carts, lines }) = state.unswept() else {
-            return Ok(state.row()?);
+        let Unswept { carts, lines } = match swept {
+            Ok(session) => return Ok(session),
+            Err(left) => left,
         };
         // A line leaves the buyer's cart, those the buyer has claimed and the one it came from at once. One of
         // them that somebody else has claimed is refused, and that is told.
         for (line, copies) in lines {
             // Each reads the carts anew, and a cart can have 250 lines.
-            step(self.take_out(&carts, line, copies)).await?;
+            step(self.take_out(&carts, &line, &copies)).await?;
         }
         let decide = |state: &State| completed(state, &now());
-        let (session, _) = self.who.change(decide).await?;
-        *known = self.stored().await?.1;
+        let (session, _) = step(self.who.change(decide)).await?;
+        *known = step(self.known()).await?;
         Ok(session)
     }
 
+    /// Where the events of the session and of its orders are.
+    async fn known(&self) -> Result<Receipts, Halt> {
+        Ok(self.stored().await?.1)
+    }
+
     /// `applyOrderCartCleanupAttempt`: the ordered copies of one line. The same change however often it is asked.
-    async fn take_out(&self, carts: &[&str], line: &str, copies: &Value) -> Result<(), Halt> {
+    async fn take_out(&self, carts: &[String], line: &str, copies: &Value) -> Result<(), Halt> {
         let who = &self.who;
         let command = Command::TakeOut {
             line: line.to_owned(),
             copies: copies.as_f64().unwrap_or(f64::NAN),
-            carts: carts.iter().map(|cart| (*cart).to_owned()).collect(),
+            carts: carts.to_vec(),
         };
         let write = Write {
             kind: SWEEP,
@@ -518,7 +536,8 @@ mod tests {
             .take("checkout.session.orders-created", data.as_object().unwrap())
             .unwrap();
         let unswept = after.unswept().unwrap();
-        assert_eq!(unswept.lines, [("cli_1", &json!(2)), ("cli_2", &json!(2))]);
+        let left = ["cli_1", "cli_2"].map(|line| (line.to_owned(), json!(2)));
+        assert_eq!(unswept.lines, left);
         assert!(decided(&after, &made(json!([])), "T9").unwrap().is_none());
         let event = completed(&after, "T10").unwrap().unwrap();
         assert_eq!(

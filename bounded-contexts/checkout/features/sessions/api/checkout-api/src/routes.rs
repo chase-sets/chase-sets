@@ -325,6 +325,7 @@ pub static CONTEXT: Context = Context {
         "payments",
         "control",
         "auth",
+        "catalog",
     ],
     settings: &[
         Setting {

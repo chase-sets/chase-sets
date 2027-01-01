@@ -686,6 +686,7 @@ export const nativeApiContexts = {
     "payments",
     "control",
     "auth",
+    "catalog",
   ],
   collections: ["catalog", "pricing"],
   "commercial-terms": [],
