@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,8 @@ import {
   createLinkedPlatformAuthorizationStore,
   type RevocationActivationProof,
 } from "@chase-sets/identity/server";
+import { apiContextRegistry } from "../src/context-registry";
+import { exportSchema } from "../src/schema-export";
 import { parityConfig } from "./native-parity/config";
 import { createDatabases, type Databases } from "./native-parity/databases";
 
@@ -184,6 +186,25 @@ describe.skipIf(!config)("what a release asks of agents' revocations, told by bo
       expect(native).toEqual({ code: 0, output: '{"supportVersion":1}\n', complaint: [] });
       expect(typescript.output).toBe(native.output);
     }
+  });
+
+  it("reports the same of sign-ins that end together, and nothing when it is asked wrongly", async () => {
+    const script = "report-session-generation-capability";
+    const directory = await mkdtemp(join(tmpdir(), "native-capability-"));
+    cleanups.push(() => rm(directory, { recursive: true, force: true }));
+    const file = join(directory, "schema.json");
+    await writeFile(file, exportSchema({ contexts: apiContextRegistry }));
+    const pod = { CHASE_SETS_IMPLEMENTATION_SHA: "a".repeat(40), CHASE_SETS_DEPLOYMENT_INSTANCE: "parity-1" };
+    const empty = { CHASE_SETS_IMPLEMENTATION_SHA: "", CHASE_SETS_DEPLOYMENT_INSTANCE: "" };
+    for (const env of [pod, empty, {}]) {
+      const typescript = await told(process.execPath, ["--import", "tsx", `scripts/${script}.mts`], [], env);
+      const native = await told(config?.binary ?? "", [script, file], [], env);
+      expect(native).toEqual(typescript);
+      expect([native.code, native.complaint]).toEqual([0, []]);
+      expect(native.output).toContain('"20261102_auth_session_generation"');
+    }
+    const native = await told(config?.binary ?? "", [script], [], pod);
+    expect(native).toEqual({ code: 1, output: "", complaint: ["revocation_activation_arguments_invalid"] });
   });
 
   it("is dormant until somebody turns it on", async () => {

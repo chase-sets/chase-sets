@@ -2,7 +2,8 @@
 //! `route.ts`, over the clients that ask them there.
 
 use crate::{session_change::INVALID, session_state::Stop};
-use chase_sets_api_mounts::{Answer, Failed, Hosted};
+use chase_sets_api_mounts::{Answer, AskedRoute, Context, Failed, Hosted};
+use chase_sets_auth_api::for_checkout::Contacts;
 use chase_sets_fulfillment_api::for_checkout::Setups;
 use chase_sets_inventory_api::for_checkout::Holds;
 use chase_sets_marketplace_api::for_checkout::{Quotes, Sales};
@@ -10,8 +11,17 @@ use chase_sets_ordering_api::for_checkout::Previews;
 use chase_sets_payments_api::for_checkout::Fees;
 use chase_sets_projection_runner::js;
 use chase_sets_settlement_api::for_checkout::Risks;
-use http::StatusCode;
+use http::{Method, StatusCode};
 use serde_json::Value;
+
+/// Every context whose routes are asked while a buyer confirms. What each of them reads and is set with, Checkout
+/// names as its own.
+pub const ASKED: [&Context; 4] = [
+    &chase_sets_inventory_api::CONTEXT,
+    &chase_sets_ordering_api::CONTEXT,
+    &chase_sets_marketplace_api::CONTEXT,
+    &chase_sets_payments_api::CONTEXT,
+];
 
 /// The codes a buyer hears as they were said. Any other refusal is one of Checkout's own.
 const HEARD: [&str; 7] = [
@@ -36,6 +46,26 @@ pub struct Others {
     pub sales: Sales,
 }
 
+/// What only a confirmation asks. An agent's checkout asks `Others` and never confirms, so its mount needs none of
+/// the databases and settings behind these.
+pub struct AskedRoutes {
+    pub contacts: Contacts,
+    /// Where stock is held, for one line or for several, and what became of a try at it.
+    pub hold: AskedRoute,
+    pub hold_all: AskedRoute,
+    pub hold_attempt: AskedRoute,
+    /// The orders a checkout became already, and where they are made.
+    pub orders: AskedRoute,
+    pub order: AskedRoute,
+    /// Where an Offer is submitted.
+    pub offer: AskedRoute,
+    /// Whether orders can be paid for, and where their payment starts.
+    pub payable: AskedRoute,
+    pub payment: AskedRoute,
+    /// How far the payment of a checkout has come.
+    pub payment_start: AskedRoute,
+}
+
 impl Others {
     /// # Panics
     /// When the host lacks a database the context reads, as [`Hosted::database`] says.
@@ -52,26 +82,58 @@ impl Others {
     }
 }
 
+impl AskedRoutes {
+    /// # Panics
+    /// As [`Others::new`] does, for what each of [`ASKED`] reads.
+    pub fn new(hosted: &Hosted) -> Self {
+        let [inventory, ordering, marketplace, payments] = ASKED;
+        let read = |context, path| AskedRoute::new(hosted, context, &Method::GET, path);
+        let change = |context, path| AskedRoute::new(hosted, context, &Method::POST, path);
+        Self {
+            contacts: Contacts::new(hosted),
+            hold: change(inventory, "/api/inventory/checkout-reservations"),
+            hold_all: change(inventory, "/api/inventory/checkout-reservations/batch"),
+            hold_attempt: read(inventory, "/api/inventory/mutation-attempts/{id}"),
+            orders: read(
+                ordering,
+                "/api/marketplace/account/purchases/checkout/orders",
+            ),
+            order: change(ordering, "/api/marketplace/account/purchases/checkout"),
+            offer: change(marketplace, "/api/marketplace/account/offers/submitted"),
+            payable: read(payments, "/api/marketplace/account/checkout/status"),
+            payment: change(payments, "/api/marketplace/account/payments"),
+            payment_start: read(
+                payments,
+                "/api/marketplace/account/checkout/payment-start/{sessionId}",
+            ),
+        }
+    }
+}
+
 /// What another context answered, or its refusal under the code it has here. One that answered nothing of use has
 /// failed, and its buyer is not told what it said.
 pub fn heard(answer: Answer) -> Result<Value, Stop> {
     if answer.status.is_success() {
         return Ok(answer.body);
     }
-    let error = answer.body.get("error").filter(|error| error.is_object());
+    Err(refusal(answer.status, &answer.body))
+}
+
+/// What an answer that is none means for whoever asked.
+pub fn refusal(status: StatusCode, body: &Value) -> Stop {
+    let error = body.get("error").filter(|error| error.is_object());
     let said = |name: &str| error.and_then(|error| error.get(name));
     let code = said("code").and_then(Value::as_str);
     let code = HEARD.into_iter().find(|heard| code == Some(heard));
-    let status = answer.status;
     let is_refused = status.is_client_error() && status != StatusCode::REQUEST_TIMEOUT;
-    let is_told = answer.body.is_object() || answer.body.is_array();
+    let is_told = body.is_object() || body.is_array();
     if !is_told || !is_refused && code.is_none() {
-        return Err(Failed(format!("another context answered {status}")).into());
+        return Failed(format!("another context answered {status}")).into();
     }
     let message = said("message").and_then(Value::as_str);
     let message = message.filter(|message| !js::trim(message).is_empty());
     let message = message.unwrap_or(WORDLESS).to_owned();
-    Err(Stop::refused(code.unwrap_or(INVALID), message))
+    Stop::refused(code.unwrap_or(INVALID), message)
 }
 
 #[cfg(test)]

@@ -1,7 +1,8 @@
 use super::*;
-use chase_sets_platform_runtime::WorkerLeaseRow;
+use crate::leased::Pace;
+use chase_sets_platform_runtime::{RunnerStatusBindings, WorkerLeaseRow, WorkerLeaseStore};
 use chase_sets_projection_schedule::{
-    Cause,
+    Cause, Failure,
     operations::{Called, Failed, Operation},
 };
 use serde_json::{Value, json};
@@ -9,20 +10,21 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashSet, VecDeque},
 };
+use tokio::time::{Instant, sleep};
 
 /// The control plane in memory, and a host whose calls all take as long.
 #[derive(Default)]
-struct Fake {
+pub(crate) struct Fake {
     due: RefCell<VecDeque<Operation>>,
     unreadable: Cell<bool>,
     looks: RefCell<Vec<u64>>,
     fails: Cell<bool>,
     takes: Cell<Duration>,
-    elsewhere: RefCell<HashSet<String>>,
-    held: RefCell<Vec<String>>,
+    pub(crate) elsewhere: RefCell<HashSet<String>>,
+    pub(crate) held: RefCell<Vec<String>>,
     /// No renewal of a lease is accepted any more.
-    loses: Cell<bool>,
-    lines: RefCell<Vec<(String, &'static str, Option<String>)>>,
+    pub(crate) loses: Cell<bool>,
+    pub(crate) lines: RefCell<Vec<(String, &'static str, Option<String>)>>,
     given_back: RefCell<Vec<Failed>>,
 }
 
@@ -158,10 +160,17 @@ impl Groups for Fake {
 async fn served(fake: &Fake, count: usize, seconds: u64) -> Vec<(String, Worked)> {
     let store = Requests(fake, Instant::now());
     let runners = Runners {
-        board: fake,
+        leased: Leased {
+            board: fake,
+            owner: "worker-1",
+            pace: Pace {
+                poll: Duration::from_secs(1),
+                ttl_ms: 30_000,
+                renew_ms: 10_000,
+            },
+        },
         store: &store,
         groups: fake,
-        owner: "worker-1",
         limits: Limits {
             claim: Duration::from_secs(120),
             renew: Duration::from_secs(30),
@@ -171,11 +180,6 @@ async fn served(fake: &Fake, count: usize, seconds: u64) -> Vec<(String, Worked)
             first_wait: Duration::from_secs(30),
             longest_wait: Duration::from_secs(600),
             patience: Duration::from_secs(15),
-        },
-        pace: Pace {
-            poll: Duration::from_secs(1),
-            ttl_ms: 30_000,
-            renew_ms: 10_000,
         },
     };
     let stop = watch::Sender::new(false);

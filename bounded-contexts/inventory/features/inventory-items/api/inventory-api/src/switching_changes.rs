@@ -5,10 +5,10 @@
 //! Neither changes any stock. What is refused stores nothing.
 
 use crate::{
-    Row, column, digest, is_uuid,
+    Row, column, digest, hex, is_uuid,
     ledger::{self, Chunk, Refusal, written},
     mutations::{LOCK, NAMED, text as bind},
-    switching::{all, records, told},
+    switching::{Long, all, records, told},
     text, uncached,
 };
 use chase_sets_api_mounts::{Answer, Body, Call, Failed, coerce, instant, rows};
@@ -16,6 +16,7 @@ use chase_sets_event_store::{DbError, Param, Pool, Session, Type, now};
 use chase_sets_projection_runner::time;
 use http::StatusCode;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
 /// How many bytes a file may have.
@@ -410,6 +411,38 @@ fn ms(at: &str) -> Result<i64, Failed> {
     }
 }
 
+/// The digest of every row of a record, as the JSON of a list of them has it.
+async fn digest_of(db: &mut Session, of: &[Param<'_>]) -> Result<String, Failed> {
+    let facts = Long::open(db, "switching_facts", FACTS, of).await?;
+    let mut digest = Digested::default();
+    let take = |digest: &mut Digested, row: Row| {
+        digest.row(&row);
+        Ok(())
+    };
+    facts.each(db, &mut digest, take, |_| 0).await?;
+    facts.close(db).await?;
+    Ok(digest.end())
+}
+
+#[derive(Default)]
+struct Digested {
+    digest: Sha256,
+    has_rows: bool,
+}
+
+impl Digested {
+    fn row(&mut self, row: &Row) {
+        self.digest.update(if self.has_rows { "," } else { "[" });
+        self.digest.update(written(row));
+        self.has_rows = true;
+    }
+
+    fn end(mut self) -> String {
+        self.digest.update(if self.has_rows { "]" } else { "[]" });
+        hex(&self.digest.finalize())
+    }
+}
+
 /// `activateCutoverBaseline`
 async fn begin(db: &mut Session, account: &str, asked: Asked) -> Result<Value, Stop> {
     let refused = |reason: &str| not_begun(reason, &json!([]));
@@ -459,8 +492,7 @@ async fn begin(db: &mut Session, account: &str, asked: Asked) -> Result<Value, S
     if ms(&now())? - dated > DAY {
         return Err(refused("run-stale"));
     }
-    let facts = all(db, FACTS, &[owner.clone(), bind(&run)]).await?;
-    let digest = apart(move || digest(&written(&facts))).await?;
+    let digest = digest_of(db, &[owner.clone(), bind(&run)]).await?;
     let stopped_at = asked.stopped_at.unwrap_or_else(now);
     if !instant::is_iso(&stopped_at) {
         return Err(refused("old-writer-not-stopped"));
@@ -500,6 +532,22 @@ mod tests {
         assert_eq!(part.digest, digest(&written(&part.chunk)));
         let broken = Part::read(b"a,\xff\n1,2\n").map(|_| ()).unwrap_err();
         assert_eq!((broken.row, broken.reason), (1, "header"));
+    }
+
+    #[test]
+    fn a_record_has_the_digest_of_the_list_of_its_rows() {
+        let rows = [
+            json!({ "kind": "stock", "facts": { "id": "1" } }),
+            json!({}),
+        ];
+        for count in 0..=rows.len() {
+            let rows = &rows[..count];
+            let mut digested = Digested::default();
+            for row in rows {
+                digested.row(row.as_object().unwrap());
+            }
+            assert_eq!(digested.end(), digest(&written(&rows)));
+        }
     }
 
     #[test]

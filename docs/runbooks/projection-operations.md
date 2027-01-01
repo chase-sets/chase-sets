@@ -913,7 +913,7 @@ Crash recovery of the unlogged search tables (see "Rebuild" above) needs no hand
 
 `/usr/local/bin/chase-sets-discovery-projections --check`, run in the worker's image with the worker's environment, says what would stop that worker from running without Node. It starts nothing and writes nothing. It opens one session at a time, one for each database and one for each pool, and asks only who it is logged in as and where. It prints one line for each thing in the way, as `<part>: <reason>`, and fails; with nothing in the way it prints nothing and succeeds. It names only variables and parts that it knows, and never repeats what a variable holds.
 
-It covers the settings, the groups, the jobs, the care of the projections' own tables (`projection-ledger-compaction`, `projection-generation-retention`), the watch over refunds that wait (`waiting-refunds`), and the databases. The program that starts all of it without Node is not built yet, nor are its own wake-up by notifications and most of its metrics, and the check does not say so.
+It covers the settings, the groups, the jobs and the databases. What starts all of it without Node is the next section. Most of its metrics are not built yet, and the check does not say so. Nor does it try the addresses at which the worker listens for commits (`WORKER_LISTENER_DATABASE_URL_*`), since the worker does without them. With a `CHASE_SETS_PUBLIC_ORIGIN` that is no origin the TypeScript worker does not start; this one starts, and only the waitlist emails stall.
 
 | Reason | What it means |
 | --- | --- |
@@ -928,6 +928,20 @@ It covers the settings, the groups, the jobs, the care of the projections' own t
 | `pools: not-asked` | The addresses of the pools cannot be made from the settings, so no pool was asked |
 
 Any other reason names what a listed group or job lacks, such as `stripe` or `binding`. A job that the settings switch off is in nobody's way and is not named. The check does not look at tables, functions or the version of a schema.
+
+### The Worker Without Node
+
+`/usr/local/bin/chase-sets-discovery-projections --worker` is the whole worker in one process, with the worker's own variables. No environment runs it yet. It does not start while the check above has a line to print: it writes each line to its log and ends. Otherwise it does what the TypeScript worker does around its native host. It applies no schema and writes none of the rows that a worker needs at its start: the release's bootstrap Job does both, so that Job has to have run.
+
+1. It runs the host in its own process and starts both schedules, that of the groups and that of the jobs, whatever `WORKER_NATIVE_JOB_SCHEDULE` says.
+2. It works off what operators ask for (rebuild, context rebuild, blocked-stream retry).
+3. It runs `projection-ledger-compaction` and `projection-generation-retention`, and exports `chase_sets_payments_refund_waiting_seconds` and the gauges of each projection group that the alerts below read, by the same names and labels. `chase_sets_projection_event_to_turn_ms` has `wake="told"` and begins when the commit was made.
+4. It serves `/health/live`, `/health/ready` and the two status routes on `PORT`, and writes the worker's heartbeat.
+5. Under the lease of the [wake relay](../architecture/projection-wake-relay.md) it listens for commits, and its schedule looks at the source at once. It stores no wakes, since the schedule finds every event by itself within about a second. Once a minute it moves the relay's cursors on, so that a TypeScript worker that takes over does not read everything since then again. `projection-wake-relay.listener.disconnected` in the log says that it does not hear of a source, and it tries again after 1 s, later after up to a minute. `WORKER_PROJECTION_WAKE_RELAY_ENABLED=false` turns all of this off.
+
+Its leases, runner rows and operations have the names that the TypeScript worker uses, and its own name has the same form, so the two can run side by side, and either takes over from the other. A lease that a killed worker leaves behind is free once it has expired (`WORKER_LEASE_TTL_MS`, 30 s by default; 90 s for the admission of the native passes, 120 s for a claimed operation).
+
+Where a pass ends without anybody knowing what became of it, or a schedule ends unasked or has told nothing for two minutes (which it otherwise does every 30 seconds; `native-schedule.silent` in the log), nothing in the process goes on. It drains, writes `platform-worker.restarting` with the pause, and then begins anew in the same container and with the same name. So it can take again at once the leases that the worker itself holds, such as the admission; those of a group or job, and the claims of a job's lane or of an operation, it gets when they were given back or have run out. The pause is 1 s and doubles to at most 60 s; it starts again at 1 s after a run of five minutes. Meanwhile `/health/live` answers and `/health/ready` says what it last knew. Beside the TypeScript worker only the native host restarts; here the groups, jobs, operations and table care all pause together. Look at the log when `platform-worker.restarting` comes more than once within five minutes. A SIGTERM ends the worker during the pause too. Only in the moment in which the new program takes the place of the old one can it be lost; the worker then goes on until the pod's grace period is over. Only a crash, such as a panic (`native-host.panicked`), ends the container, and the kubelet starts that again with pauses of its own.
 
 ## Ledger Maintenance
 

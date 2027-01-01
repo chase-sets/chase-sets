@@ -474,8 +474,8 @@ jobs:
   build-image:
     name: Build Release Image
     runs-on: ubuntu-latest
-    # Up to 10 minutes of waiting for a native host, and 30 for the build.
-    timeout-minutes: 40
+    # Up to 15 minutes of waiting for a native host, and 30 for the build.
+    timeout-minutes: 45
     # Runs beside the deployment contract preflight, which Deploy Staging waits for.
     needs: resolve-release
     if: needs.resolve-release.outputs.deployment_required == 'true'
@@ -510,11 +510,11 @@ jobs:
       - name: Look for native hosts main compiled
         id: native_hosts
         # A recovery builds nothing. If this step fails or refuses a host, the build compiles that host. A host it
-        # accepts is final: the build and its boot smoke do not fall back to compiling. While main still compiles a
-        # host with these inputs, the script waits for it, for up to 10 minutes.
+        # accepts is final: the build and its boot smoke do not fall back to compiling. While a host with these inputs
+        # still compiles, the script waits for it, for up to 15 minutes.
         if: inputs.staging_recovery_only != true
         continue-on-error: true
-        timeout-minutes: 13
+        timeout-minutes: 18
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}

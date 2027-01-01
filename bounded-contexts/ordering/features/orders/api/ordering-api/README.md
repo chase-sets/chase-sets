@@ -35,9 +35,9 @@ asks another service.
 | `POST /admin/postage-policies/{id}/retire` | `postage_changes.rs` |
 
 All of Ordering's routes are here. The host relays every other request under `/api/marketplace`. A test reads
-the TypeScript routes and fails when one is missing. A confirm that names an evidence window, in
-`x-evidence-window-id` or `x-evidence-window-sub-invocation`, is relayed too, and the TypeScript refuses it.
-Fulfillment's `/account/sales/shipments` and
+the TypeScript routes and fails when one is missing. Nothing opens evidence windows any more, so a confirm that
+names one, in `x-evidence-window-id` or `x-evidence-window-sub-invocation`, is refused with 409
+`evidence-window-source-failed`, also where the header is empty. Fulfillment's `/account/sales/shipments` and
 `/account/sales/channel-shipping-preferences` are relayed by name, because `/account/sales/{id}`
 would take them. Where Fulfillment is enabled and has the route, it answers.
 

@@ -38,6 +38,7 @@ describe("staging eBay receipt actor configuration threading", () => {
         name: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
         secret: true,
         secretKey: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
+        optional: true,
       },
     ]);
     expect(stagingOverlay.components["platform-api"].env).toEqual(stagingApiEnv);
