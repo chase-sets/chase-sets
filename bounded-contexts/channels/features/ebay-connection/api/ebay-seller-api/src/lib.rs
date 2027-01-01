@@ -1,26 +1,31 @@
-//! What a seller does with their eBay connection: the routes of `ebay-connection/api/route.ts` that ask eBay nothing,
-//! for the platform API's native host. README.md lists them, and those left to the TypeScript.
+//! What a seller does with their eBay connection: the routes of `ebay-connection/api/route.ts`, for the platform
+//! API's native host. README.md lists them, and those left to the TypeScript.
 
+mod connecting;
 mod connection;
 #[cfg(test)]
 mod incumbent_tests;
 mod labels;
 mod listings;
+mod matches;
 mod photos;
 mod sales;
 mod settings;
+mod setup;
+mod setup_lists;
 mod signing_in;
 mod stock;
 
 pub use settings::Settings;
 
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Body, Call, Caller, Commits, Context, Failed, Hosted,
-    Mount, Refusals, Rule, Setting, Waits, coerce,
+    Access, Answer, Answering, Answers, Body, Call, Caller, Commits, Context as Mounted, Failed,
+    Hosted, Mount, Refusals, Rule, Setting, Waits, coerce,
 };
+use chase_sets_channels_api::for_ebay::Stop as Unopened;
 use chase_sets_channels_ebay::{
     Custody,
-    postgres::{Credential, Ungranted, granted},
+    postgres::{Credential, Grant, Ungranted, granted},
 };
 use chase_sets_channels_ebay_listing_check_runner::{
     Refusal,
@@ -29,10 +34,10 @@ use chase_sets_channels_ebay_listing_check_runner::{
         state::{Standing, standing},
     },
 };
-use chase_sets_event_store::{Client, Pool, Trace, room::changes_only_databases};
-use chase_sets_inventory_api::for_ebay::Slabs;
+use chase_sets_event_store::{Client, Pool, Session, Trace, room::changes_only_databases};
+use chase_sets_inventory_api::for_ebay::{Places, Slabs};
 use chase_sets_marketplace_public_gallery::{self as gallery, Base};
-use chase_sets_projection_runner::postgres::{Error, Handler};
+use chase_sets_projection_runner::postgres::{Audit, Error, Handler, append::Context};
 use chrono::{DateTime, Utc};
 use http::{HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
@@ -47,13 +52,17 @@ const INVENTORY: &str = Slabs::READS[0];
 const MARKETPLACE: &str = Slabs::READS[1];
 
 const CONSENT: &str = "/api/channels/ebay/consent";
+const START: &str = "/api/channels/ebay/start";
+const CALLBACK: &str = "/api/channels/ebay/callback";
 const DECLINED: &str = "/api/channels/ebay/declined";
 const CONNECTION: &str = "/api/channels/ebay/connections/{id}";
 const CHECKED: &str = "/api/channels/ebay/connections/{id}/orders/checked";
 const LABELS: &str = "/api/channels/ebay/connections/{id}/listing-labels";
+const MATCHES: &str = "/api/channels/ebay/connections/{id}/listing-matches";
 const LISTINGS: &str = "/api/channels/ebay/connections/{id}/new-listings";
 const STOCK: &str = "/api/channels/ebay/connections/{id}/listing-stock";
 const PHOTOS: &str = "/api/channels/ebay/connections/{id}/listing-photos";
+const SETUP: &str = "/api/channels/ebay/connections/{id}/setup";
 
 const VIEW: &str = "channels.view";
 const MANAGE: &str = "channels.manage";
@@ -81,22 +90,28 @@ const fn optional(name: &'static str) -> Setting {
     }
 }
 
-pub static CONTEXT: Context = Context {
+pub static CONTEXT: Mounted = Mounted {
     mount: &Mount {
         name: NAME,
         rules: &[
             rule(Method::GET, CONSENT, VIEW, Waits::All),
             rule(Method::GET, CONNECTION, VIEW, Waits::All),
+            rule(Method::GET, MATCHES, VIEW, Waits::All),
             rule(Method::GET, LISTINGS, VIEW, Waits::All),
             rule(Method::GET, STOCK, VIEW, Waits::All),
             rule(Method::GET, PHOTOS, VIEW, Waits::All),
             rule(Method::GET, LABELS, VIEW, Waits::All),
+            rule(Method::GET, SETUP, VIEW, Waits::All),
+            rule(Method::POST, START, MANAGE, Waits::None),
+            rule(Method::POST, CALLBACK, MANAGE, Waits::None),
             rule(Method::POST, DECLINED, MANAGE, Waits::None),
             rule(Method::POST, CHECKED, MANAGE, Waits::None),
+            rule(Method::POST, MATCHES, MANAGE, Waits::None),
             rule(Method::POST, LISTINGS, MANAGE, Waits::None),
             rule(Method::POST, STOCK, MANAGE, Waits::None),
             rule(Method::POST, PHOTOS, MANAGE, Waits::None),
             rule(Method::POST, LABELS, MANAGE, Waits::None),
+            rule(Method::POST, SETUP, MANAGE, Waits::None),
         ],
         relayed: &[],
         projections: chase_sets_channels_api::PROJECTIONS,
@@ -109,6 +124,7 @@ pub static CONTEXT: Context = Context {
         optional(settings::PRODUCTION),
         optional(settings::ENVIRONMENT),
         optional(settings::KEYRING),
+        optional(settings::STAND_IN),
         optional(settings::LABELS),
         optional(settings::STOCK),
         optional(settings::PHOTOS),
@@ -138,6 +154,8 @@ impl From<Failed> for Stop {
 
 const UNAVAILABLE: Stop = Stop::Refused("unavailable");
 const INVALID: Stop = Stop::Refused("invalid-request");
+/// The connection, or what was allowed for it, is no longer what the seller goes by.
+const STALE: &str = "stale-authorization";
 
 struct Sellers {
     channels: Pool,
@@ -146,6 +164,8 @@ struct Sellers {
     photos: Option<Base>,
     /// The graded cards in stock.
     slabs: Slabs,
+    /// Where a seller keeps them.
+    places: Places,
     custody: Arc<Custody>,
     settings: settings::Rest,
 }
@@ -161,6 +181,7 @@ impl Sellers {
             marketplace: hosted.database(MARKETPLACE),
             photos: Base::configured(|name| hosted.setting(name)),
             slabs: Slabs::new(hosted),
+            places: Places::new(hosted),
             custody: Arc::new(settings.custody),
             settings: settings.rest,
         }
@@ -179,13 +200,15 @@ impl Sellers {
         let of = Of {
             account: caller.account_id.clone(),
             connection: match rule.path {
-                DECLINED => String::new(),
+                START | CALLBACK | DECLINED => String::new(),
                 _ => call.params.get("id").to_owned(),
             },
         };
         let told = match (rule.path, &rule.method) {
             (CONNECTION, _) => connection::shown(self, of, caller.may(sales::VIEW)).await?,
+            (SETUP, &Method::GET) => setup::shown(self, of).await?,
             (LABELS, &Method::GET) if caller.may(MANAGE) => labels::shown(self, of).await?,
+            (MATCHES, &Method::GET) if caller.may(MANAGE) => matches::shown(self, of).await?,
             (LISTINGS, &Method::GET) if caller.may(MANAGE) => listings::shown(self, of).await?,
             (STOCK, &Method::GET) if caller.may(MANAGE) => stock::shown(self, of).await?,
             (PHOTOS, &Method::GET) if caller.may(MANAGE) => {
@@ -198,6 +221,19 @@ impl Sellers {
             (LABELS, &Method::POST) => {
                 let sent = sent(call.body).await?;
                 labels::changed(self, of, &caller, &sent).await?
+            }
+            (MATCHES | SETUP | CALLBACK, &Method::POST) => {
+                let by = By {
+                    caller: &caller,
+                    trace: call.trace,
+                    commits: &call.commits,
+                };
+                let sent = sent(call.body).await?;
+                match rule.path {
+                    MATCHES => matches::changed(self, of, &by, &sent).await?,
+                    CALLBACK => connecting::called_back(self, of.account, &by, &sent).await?,
+                    _ => setup::changed(self, of, &by, &sent).await?,
+                }
             }
             (LISTINGS, &Method::POST) => {
                 let sent = sent(call.body).await?;
@@ -214,6 +250,10 @@ impl Sellers {
                     STOCK => stock::changed(self, of, &by, &sent).await?,
                     _ => photos::changed(self, of, &by, &sent).await?,
                 }
+            }
+            (START, _) => {
+                let sent = sent(call.body).await?;
+                signing_in::started(self, of.account, &sent).await?
             }
             (DECLINED, _) => {
                 let sent = sent(call.body).await?;
@@ -247,6 +287,46 @@ impl By<'_> {
     fn authority(&self) -> Value {
         json!({ "tenantId": self.caller.tenant_id, "userId": self.caller.user_id })
     }
+
+    /// What an event of this request says of who made it.
+    fn made(&self, account: &str) -> Context {
+        let trace = self.trace.as_ref();
+        Context {
+            audit: Audit {
+                performed_by_user_id: self.caller.user_id.clone(),
+                for_account_id: account.to_owned(),
+                tenant_id: self.caller.tenant_id.clone(),
+            },
+            trace_id: trace.map(|trace| trace.trace_id.clone()),
+            span_id: trace.and_then(|trace| trace.span_id.clone()),
+            parent_span_id: trace.and_then(|trace| trace.parent_span_id.clone()),
+            trace_state: trace.and_then(|trace| trace.trace_state.clone()),
+        }
+    }
+
+    /// What the worker's events will say of who asked.
+    fn context(&self, account: &str) -> Value {
+        let user = &self.caller.user_id;
+        let audit = json!({ "performedByUserId": user, "forAccountId": account });
+        json!({ "tenantId": self.caller.tenant_id, "audit": audit })
+    }
+
+    /// The same with the trace of this request, as the renewals of a credential keep it.
+    fn traced(&self, account: &str) -> Value {
+        let mut context = self.context(account);
+        if let Some(trace) = &self.trace {
+            let said = [
+                ("traceId", Some(&trace.trace_id)),
+                ("spanId", trace.span_id.as_ref()),
+                ("parentSpanId", trace.parent_span_id.as_ref()),
+                ("traceState", trace.trace_state.as_ref()),
+            ];
+            let said = said.into_iter();
+            let said = said.filter_map(|(name, value)| Some((name.to_owned(), json!(value?))));
+            context["trace"] = Value::Object(said.collect());
+        }
+        context
+    }
 }
 
 /// What a body says. One that this host reads no JSON in is left to the TypeScript API.
@@ -277,7 +357,7 @@ type Done<T> = Result<Result<T, &'static str>, Error>;
 async fn within<T, F>(db: &Pool, work: F) -> Result<T, Stop>
 where
     T: Send + 'static,
-    F: AsyncFnOnce(&Handler<'_>) -> Done<T> + Send + 'static,
+    F: AsyncFnOnce(&mut Handler<'_>) -> Done<T> + Send + 'static,
 {
     inside(db, CHANNELS, work).await
 }
@@ -286,21 +366,54 @@ where
 async fn inside<T, F>(db: &Pool, context: &'static str, work: F) -> Result<T, Stop>
 where
     T: Send + 'static,
-    F: AsyncFnOnce(&Handler<'_>) -> Done<T> + Send + 'static,
+    F: AsyncFnOnce(&mut Handler<'_>) -> Done<T> + Send + 'static,
 {
     let failed = |why| Stop::Failed(Failed::from(why));
-    let wakes = db.wakes().is_some();
     let mut session = db.session().await.map_err(failed)?;
     session.begin().await.map_err(failed)?;
+    finished(session, context, db.wakes().is_some(), work).await
+}
+
+/// Why a change of a connection could not be begun.
+fn fence_failed(why: Unopened) -> Stop {
+    match why {
+        Unopened::Pending => Stop::Refused("connection-change-pending"),
+        Unopened::Conflict | Unopened::Failed => UNAVAILABLE,
+    }
+}
+
+/// Does the rest of a transaction that was begun.
+async fn finished<T, F>(
+    session: Session,
+    context: &'static str,
+    wakes: bool,
+    work: F,
+) -> Result<T, Stop>
+where
+    T: Send + 'static,
+    F: AsyncFnOnce(&mut Handler<'_>) -> Done<T> + Send + 'static,
+{
+    let failed = |why| Stop::Failed(Failed::from(why));
     let lent = async move |client: &Client, awaited: &dyn Fn() -> bool| {
-        let handler = Handler::for_request(client, awaited, context, wakes);
-        work(&handler).await
+        let mut handler = Handler::for_request(client, awaited, context, wakes);
+        work(&mut handler).await
     };
     let (mut session, done) = session.lend(lent).await.map_err(failed)?;
     let done = done.map_err(|error| Failed(format!("a statement failed: {error:?}")))?;
     let done = done.map_err(Stop::Refused)?;
     session.commit().await.map_err(failed)?;
     Ok(done)
+}
+
+/// What eBay can be asked with for this seller (`withSellerSetupCredential`). Their binding stays locked until
+/// the transaction ends.
+async fn granted_to(handler: &Handler<'_>, custody: &Custody, of: &Of) -> Done<Grant> {
+    let granted = granted(handler, custody, &of.account, &of.connection).await?;
+    Ok(granted.map_err(|why| match why {
+        Ungranted::Here => "unavailable",
+        Ungranted::Missing => STALE,
+        Ungranted::NotCurrent => "credential-not-current",
+    }))
 }
 
 /// The seller's current credential, which opens, and what they chose for eBay, whose rows stay locked
@@ -310,11 +423,9 @@ async fn chosen(handler: &Handler<'_>, custody: &Custody, of: &Of) -> Done<(Cred
         account,
         connection,
     } = of;
-    let credential = match granted(handler, custody, account, connection).await? {
+    let credential = match granted_to(handler, custody, of).await? {
         Ok(granted) => granted.credential,
-        Err(Ungranted::Here) => return Ok(Err("unavailable")),
-        Err(Ungranted::Missing) => return Ok(Err("stale-authorization")),
-        Err(Ungranted::NotCurrent) => return Ok(Err("credential-not-current")),
+        Err(why) => return Ok(Err(why)),
     };
     match standing(handler, &credential, account, connection).await {
         Ok(standing) => Ok(Ok((credential, standing))),
@@ -331,7 +442,17 @@ fn now() -> DateTime<Utc> {
     DateTime::from_timestamp_millis(now.timestamp_millis()).unwrap_or(now)
 }
 
+/// Whether a request may ask eBay for longer than an answer usually takes. One that is cut off then would leave a
+/// sign-in's code used up, or locations at eBay without the choice they were made for.
+fn asks_long(rule: &Rule) -> bool {
+    rule.method == Method::POST && matches!(rule.path, SETUP | CALLBACK)
+}
+
 impl Answers for Sellers {
+    fn is_slow(&self, rule: &Rule) -> bool {
+        asks_long(rule)
+    }
+
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         Box::pin(async move {
             changes_only_databases();
@@ -361,6 +482,21 @@ impl Answers for Sellers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_asks_ebay_for_long_has_the_time_for_it() {
+        let slow: Vec<_> = CONTEXT
+            .mount
+            .rules
+            .iter()
+            .filter(|rule| asks_long(rule))
+            .collect();
+        let slow: Vec<_> = slow.iter().map(|rule| (&rule.method, rule.path)).collect();
+        assert_eq!(slow, [(&Method::POST, CALLBACK), (&Method::POST, SETUP)]);
+        // A slow answer may take 60 seconds, and the databases need some of them too.
+        let saving = setup::LISTING + setup::MAKING + setup::SAVING;
+        assert!(saving.as_secs() + 8 <= 60);
+    }
 
     #[test]
     fn a_body_has_exactly_its_members() {

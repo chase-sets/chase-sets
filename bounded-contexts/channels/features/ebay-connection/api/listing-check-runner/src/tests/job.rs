@@ -4,6 +4,7 @@ use crate::{
     matching::Scope,
     postgres::{
         ListingChecks,
+        asking::{self, Intent, Limit, Used, deferred},
         budget::{self, SETTLE, SPEND, Spent, spent},
         check::{
             self, BEGIN_MOVE, INTERRUPT, LEAST, LOOKS, MOVED, MOVING, READ, SAVE, SAVE_MOVE,
@@ -112,6 +113,94 @@ fn calls_are_reserved_and_spent_as_the_incumbent_does() {
     assert_eq!(spent(1967, 33, (47, 119), 12), None);
     assert_eq!(spent(1967, 33, (48, 119), 12), Some(Spent::Seller));
     assert_eq!(spent(1968, 33, (12, 372), 12), Some(Spent::App));
+}
+
+#[test]
+fn a_check_is_asked_for_with_the_incumbents_statements() {
+    let text = |sql: &str| sql.replace("$6::text::uuid", "$6");
+    found(
+        CHECKS_TS,
+        &[
+            &asking::STANDS.replace("::text FROM", " FROM"),
+            &text(asking::ASK),
+            asking::TOLD,
+            asking::GOES_ON,
+            "return rows[0]?.moving === false;",
+            "(row.account_id === target.accountId && (row.state !== \"checking\" || row.fence !== fence) && (request.action.intent === \"scan\" || row.state === \"complete\"));",
+            "if (starts && census) { const { intent } = request.action; const reserved = await reserveListingCensus(db, bindingId, intent, census, mayWait, checksKept(intent)); if (\"deferred\" in reserved) return reserved;",
+            "if (starts && row?.census_reservation) await settleListingCensus(db, row.census_reservation);",
+            "if (reservation) await settleListingCensus(db, reservation);",
+            "const row = rows[0]; if (request && !row?.same) throw new EbaySetupError(\"generation-conflict\"); if (!row) return null; if (!row.current) return row.state === \"complete\" ? null : { state: \"failed\", checked: row.checked, total: row.total, reason: \"generation-conflict\" }; if (row.result) return row.result; if (row.state !== \"checking\") throw new EbaySetupError(\"incomplete\");",
+            "...(move && !move.looks ? { moving: { done: move.moved.length + move.refused.length + move.unclear.length, of: move.listings.length, }, } : {}),",
+        ],
+    );
+    let reserve = asking::RESERVE
+        .replace("$3", "$4")
+        .replace("$2", "$3")
+        .replace("$1", "$2")
+        .replace("gen_random_uuid()", "$1")
+        .replace(" RETURNING reservation_id::text", "");
+    found(
+        BUDGET_TS,
+        &[
+            asking::USED,
+            asking::AFTER_SCAN,
+            asking::AFTER_CHECKS,
+            &asking::AFTER_CALLS.replace("$2::bigint", "$2"),
+            &reserve,
+            "[limits.windowSeconds, callsToExpire]",
+            "[bindingId, limits.windowSeconds, kept, day.calls, day.longChecks, day.checks]",
+            "const callsToExpire = usage.appCalls + limits.callsPerCheck - limits.appCallsPerDay; return { reason, at: await nextCensusAt(db, bindingId, reason, limits, kept, callsToExpire) };",
+            "const waits = mayWait && deferred === \"seller-cooldown\"; if (deferred && !waits) {",
+            "managementAvailable: censusDeferral(usage, \"manage\", limits) === null,",
+            "waitSeconds: waits ? Math.ceil(limits.cooldownSeconds - usage.sinceScanSeconds!) : 0 };",
+        ],
+    );
+}
+
+#[test]
+fn a_sellers_last_checks_of_the_day_finish_what_was_begun() {
+    found(
+        LEGACY_TS,
+        &[
+            "cooldownSeconds: 120, sellerChecksPerDay: 24, appCallsPerDay: 2000,",
+            "return intent === \"manage\" ? 0 : intent === \"adopt\" ? 1 : 2;",
+            "if (intent === \"scan\" && usage.sinceScanSeconds !== null && usage.sinceScanSeconds < limits.cooldownSeconds) return \"seller-cooldown\"; return null;",
+        ],
+    );
+    let of = |app_calls, checks, calls, since_scan| Used {
+        app_calls,
+        checks,
+        calls,
+        since_scan,
+    };
+    let said = |used: Used| {
+        let all = [Intent::Scan, Intent::Review, Intent::Adopt, Intent::Manage];
+        let leaves = [2, 2, 1, 0];
+        let said = all
+            .iter()
+            .zip(leaves)
+            .map(|(intent, leaves)| deferred(&used, *intent, leaves).map_or("", Limit::as_str));
+        said.collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(said(of(1967, 0, 0, None)), "   ");
+    assert_eq!(said(of(1968, 0, 0, Some(1.0))), ["app-daily"; 4].join(" "));
+    assert_eq!(said(of(0, 1, 33, Some(119.9))), "seller-cooldown   ");
+    assert_eq!(said(of(0, 1, 33, Some(120.0))), "   ");
+    // Ten calls for each of the 24, less the worst case of those that are left for later.
+    assert_eq!(said(of(0, 93, 173, None)), "   ");
+    assert_eq!(said(of(0, 94, 173, None)), "seller-daily seller-daily  ");
+    assert_eq!(
+        said(of(0, 95, 173, None)),
+        "seller-daily seller-daily seller-daily "
+    );
+    assert_eq!(said(of(0, 96, 173, None)), ["seller-daily"; 4].join(" "));
+    assert_eq!(said(of(0, 22, 174, None)), "seller-daily seller-daily  ");
+    assert_eq!(
+        said(of(0, 23, 207, None)),
+        "seller-daily seller-daily seller-daily "
+    );
+    assert_eq!(said(of(0, 24, 240, None)), ["seller-daily"; 4].join(" "));
 }
 
 #[test]

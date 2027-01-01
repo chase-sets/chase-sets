@@ -204,7 +204,7 @@ export async function openBench(
       ...shared,
       ...stripe?.settings,
       ...carriers?.native.settings,
-      ...(ebay && { ...heard, EBAY_KEYS_STAND_IN_ORIGIN: ebay.url }),
+      ...(ebay && { ...heard, EBAY_KEYS_STAND_IN_ORIGIN: ebay.url, EBAY_STAND_IN_ORIGIN: ebay.url }),
       READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only),
     });
     const contexts = [
