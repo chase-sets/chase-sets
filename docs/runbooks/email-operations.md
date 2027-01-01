@@ -110,7 +110,7 @@ Roll out in this order:
 
 1. Leave the postal address empty. That keeps these emails off.
 2. Deploy, and wait until the schema, every `platform-api` pod, the public site and every `platform-worker` pod, its native runners included, are on a release with these rules. Read the pods as described in [Beta Wave Exposure](./beta-wave-exposure.md); a finished deploy workflow is not enough.
-3. Open `/unsubscribe` on the public site and check that it answers.
+3. Open `/unsubscribe?key=check` on the public site. It shows the button, and pressing it says that the link does not work. Anything else means the site or the API is not ready.
 4. Set the postal address.
 
 Clearing the address stops only workers that know these rules. **An older worker still sends these emails.** It reads neither the address nor anyone's choice, queues them for each new signup, and sends what is waiting, all without a link or an address. So:
