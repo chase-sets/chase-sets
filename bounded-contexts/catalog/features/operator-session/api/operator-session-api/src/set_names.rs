@@ -1,7 +1,7 @@
 //! The names of a line's sets that an operator saw at TCGplayer, as their browser extension sends them:
 //! `createTcgplayerSetNameObservationPost` of `set-name-observations.ts`. Nothing here asks TCGplayer.
 
-mod contract;
+pub(crate) mod contract;
 
 use crate::{
     CATALOG, OperatorSession, Refused, grants,
@@ -53,7 +53,7 @@ impl OperatorSession {
             Some(id) if is_uuid(&id) => Some((id, self.environment(&call)?)),
             Some(_) => return Err(refused("invalid-observation-request")),
         };
-        let body = sent(call.body).await?;
+        let body = sent(call.body, contract::LARGEST).await?;
         let text = std::str::from_utf8(&body).map_err(|_| refused("invalid-body"))?;
         // An answer is compared as it came, so nothing of it is dropped, and with a mark it is no JSON.
         let bare = text.strip_prefix('\u{feff}').filter(|_| request.is_none());
@@ -216,9 +216,9 @@ fn receipt(kept: Kept) -> Value {
     })
 }
 
-/// `readBody`, with the codes of this route.
-async fn sent(body: Body) -> Result<Vec<u8>, Refused> {
-    let read = tokio::time::timeout(PATIENCE, body.read_up_to(contract::LARGEST)).await;
+/// `readBody`, with the codes of what the extension saw.
+pub(crate) async fn sent(body: Body, most: usize) -> Result<Vec<u8>, Refused> {
+    let read = tokio::time::timeout(PATIENCE, body.read_up_to(most)).await;
     let (status, code) = match read {
         Ok(Ok(sent)) => return Ok(sent.to_vec()),
         // No room to read a body at all is the host's to tell.
@@ -234,13 +234,13 @@ async fn sent(body: Body) -> Result<Vec<u8>, Refused> {
     Err(Refused::told(status, code))
 }
 
-fn sha256(text: &[u8]) -> String {
+pub(crate) fn sha256(text: &[u8]) -> String {
     let digest = Sha256::digest(text);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// In small letters, as the requests have theirs.
-fn is_uuid(text: &str) -> bool {
+pub(crate) fn is_uuid(text: &str) -> bool {
     text.len() == 36
         && text.bytes().enumerate().all(|(at, byte)| match at {
             8 | 13 | 18 | 23 => byte == b'-',

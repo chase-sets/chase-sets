@@ -145,7 +145,7 @@ fn is_released(given: &str) -> bool {
     offset == "Z" || is_offset && number(offset, 1..3) <= 23 && number(offset, 4..6) <= 59
 }
 
-fn is_millisecond(given: &str) -> bool {
+pub(crate) fn is_millisecond(given: &str) -> bool {
     let parts = given.split_at_checked(19);
     parts.is_some_and(|(local, rest)| is_local(local) && has_form(rest, ".000Z"))
 }

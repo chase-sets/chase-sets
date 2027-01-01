@@ -524,7 +524,6 @@ export async function relayed(bench: Bench) {
   for (const [method, path] of [
     ["PUT", `/observation-batches/${batch}/parts/0`],
     ["POST", `/observation-batches/${batch}/complete`],
-    ["POST", "/catalog-observations/tcgplayer-sealed-products"],
   ] as const) {
     const ask: Ask = { method, path: `${own}${path}`, headers, body: {} };
     const { typescript, native } = await compare.ask(ask);

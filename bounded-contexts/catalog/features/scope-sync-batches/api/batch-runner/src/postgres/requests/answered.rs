@@ -1,8 +1,8 @@
 //! What the extension answers to a request for the names of a line's sets: `answer` of
 //! `source-observation-set-name-requests.ts`. What it saw is kept by whoever calls, between the two.
 use super::{
-    Closed, Wanted, close,
-    current::{JOB, LIVE, is_wanted},
+    Closed, Detail, Wanted, close,
+    current::{JOB, LIVE, wanted},
     failed, job, outcome, transition,
 };
 use crate::postgres::{Settings, start::at};
@@ -11,12 +11,12 @@ use serde_json::Value;
 use tokio_postgres::types::ToSql;
 
 /// A request, by the id it was given with last, to the grant and the environment it was given to.
-const GIVEN: &str = "SELECT job_id, generation, product_line_id, closed_at IS NOT NULL,
+pub(super) const GIVEN: &str = "SELECT job_id, generation, product_line_id, closed_at IS NOT NULL,
          answer_digest, receipt, coalesce(attempt_until > clock_timestamp(), false)
      FROM catalog_set_name_requests
      WHERE request_id = $1::text::uuid AND grant_id = $2 AND environment = $3
      FOR UPDATE";
-const SETTLE: &str = "UPDATE catalog_set_name_requests
+pub(super) const SETTLE: &str = "UPDATE catalog_set_name_requests
      SET closed_at = clock_timestamp(), answer_digest = $3, receipt = $4
      WHERE job_id = $1 AND generation = $2";
 
@@ -96,7 +96,7 @@ pub async fn take(handler: &Handler<'_>, settings: &Settings, sent: &Sent) -> Re
     if sent.line.is_some_and(|sent| sent != line) {
         return Ok(Taken::OtherLine);
     }
-    if !is_wanted(handler, settings, &payload).await? {
+    if wanted(handler, settings, &payload).await?.is_none() {
         let of = (sent.request.as_str(), job.as_str(), generation);
         let closed = close(handler, of, "extension-request-stale", "recheck-refused").await?;
         return Ok(Taken::Stale(closed));
@@ -132,9 +132,11 @@ pub async fn settle(
     let binds: [&(dyn ToSql + Sync); 4] = [id, generation, digest, receipt];
     handler.run(SETTLE, &binds).await?;
     match brought {
-        Brought::Nothing(code) => failed(handler, id, code, "extension-reported")
-            .await
-            .map(Some),
+        Brought::Nothing(code) => {
+            let detail = Detail::default();
+            let closed = failed(handler, id, code, "extension-reported", detail).await?;
+            Ok(Some(closed))
+        }
         Brought::Options(observed) => {
             let result = job::result(1, &[outcome("imported", observed, None)]);
             let progress = job::progress((1, 1), None, Some("imported"), "completed");

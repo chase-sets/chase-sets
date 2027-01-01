@@ -18,9 +18,10 @@ export const operatorSession: Subject = {
         catalog_provider_integration_profile_versions, event_store_streams`,
       "SELECT, INSERT ON event_store_events",
       // What the extension saw, and what is proposed of it.
-      "INSERT ON catalog_provider_scope_observations, event_store_streams",
+      "INSERT ON catalog_provider_scope_observations, catalog_sealed_request_parts, event_store_streams",
       "SELECT, INSERT, UPDATE ON catalog_provider_refresh_schedule, catalog_scope_record_proposals",
-      "SELECT ON catalog_reference_record_aliases",
+      `SELECT ON catalog_reference_record_aliases, catalog_merge_candidates, catalog_items,
+        catalog_external_catalog_item_references`,
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
     identity: ["SELECT ON event_store_events"],

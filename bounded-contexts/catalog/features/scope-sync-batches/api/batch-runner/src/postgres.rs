@@ -29,8 +29,9 @@ mod start;
 use paid::Purse;
 use requests::{Advanced, advance};
 pub use requests::{
-    Closed, answered,
+    Closed, Detail, answered,
     current::{Current, current},
+    products,
 };
 use start::{Start, Started, at, start};
 
