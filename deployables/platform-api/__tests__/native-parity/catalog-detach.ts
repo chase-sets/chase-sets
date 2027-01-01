@@ -10,7 +10,7 @@ type Key = Readonly<{ level: "item" | "product"; providerKey: string; externalKe
 type Told = readonly [kind: string, payload: JsonObject];
 type Binding = Readonly<{ to?: string; version?: 1 | 2; execution?: JsonObject; since?: readonly Told[] }>;
 
-const detach = (itemId: string) => `/items/${itemId}/detach-promotion-target-references`;
+export const detach = (itemId: string) => `/items/${itemId}/detach-promotion-target-references`;
 export const made = (n: number) => id("cat", 960 + n);
 export const card = (externalKey: string, providerKey = "tcgplayer"): Key => ({
   level: "item",

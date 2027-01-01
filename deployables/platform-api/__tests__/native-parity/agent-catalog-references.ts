@@ -16,7 +16,7 @@ import { minted, throughMemberships } from "./agent-operators";
 import { atOnce, type Bench } from "./bench";
 import { accounts } from "./callers";
 import { heldStream, inTurn, tables } from "./catalog-changes";
-import { card, counted, holding, made, sku } from "./catalog-detach";
+import { card, counted, detach as route, holding, made, sku } from "./catalog-detach";
 import { item } from "./catalog-fixtures";
 import { sides } from "./databases";
 import { events } from "./identity-attempts";
@@ -171,19 +171,20 @@ export async function unread(bench: Bench) {
   await take(bench, "one that is counted by something unknown", from(24, card("product:25")), "refused");
 }
 
-/** Of two keys that take the same at once, the later one is told to look again. */
+/** An agent that takes what somebody takes at the same time, and is the later one, is told to look again. */
 export async function overtaken(bench: Bench) {
   const key = card("product:30");
   await holding(bench, made(30), [key]);
   await counted(bench, key, made(30));
   const before = await events(bench, "native", "catalog");
-  const ask = () => asks(detach, from(30, key), operator(bench))("native");
-  await inTurn(bench, "two keys at once", heldStream(`catalog.item-${made(30)}`), [
-    ["back", 200, ask()],
-    ["front", 200, ask()],
+  // Both sides ask at once for the same operator, who has places for two agents.
+  const somebody = bench.at(route(made(30)), "owner", { method: "POST", body: { references: [key] } });
+  await inTurn(bench, "two at once", heldStream(`catalog.item-${made(30)}`), [
+    ["back", 200, somebody],
+    ["front", 200, asks(detach, from(30, key), operator(bench))("native")],
   ]);
-  found(bench, "the events of two keys", (await events(bench, "native", "catalog")) - before, 2);
-  await sameKeys(bench, "the keys of two at once", 2);
+  found(bench, "the events of two at once", (await events(bench, "native", "catalog")) - before, 2);
+  await sameKeys(bench, "the keys of two at once", 1);
 }
 
 /** Without what it searches by it says so. Where it cannot store, nobody knows what came of it. */
