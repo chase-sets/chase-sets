@@ -81,6 +81,9 @@ const storedJobKinds: readonly string[] = [
   legacyPromotionJobKind,
   "merge-candidate-defer",
 ];
+const promotionJobKinds: readonly string[] = [catalogMergeCandidatePromotionApplicationJobKind, legacyPromotionJobKind];
+// What a lane still claims while promotions wait for their readers. Never empty, which would claim every kind.
+const jobKindsWhilePromotionsWait = storedJobKinds.filter((kind) => !promotionJobKinds.includes(kind));
 
 function storedJobKindsFor(kind: CatalogMergeCandidateBulkJobKind | null | undefined): readonly string[] {
   if (kind === "merge-candidate-promote")
@@ -216,13 +219,14 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
       claimTtlMs: input.claimTtlMs,
       workflowMaxActiveClaims: input.workflowMaxActiveClaims ?? 1,
       jobMaxActiveClaims: input.jobMaxActiveClaims ?? 1,
-      jobKinds: storedJobKinds,
+      jobKinds: (await input.promotionReaderWait?.holds()) ? jobKindsWhilePromotionsWait : storedJobKinds,
       laneName: input.laneName ?? null,
     });
     if (!claimResult.claim) {
       return reconcileTerminalCatalogMergeCandidateBulkJobs();
     }
     const claim = claimResult.claim;
+    if (promotionJobKinds.includes(claim.job.jobKind)) input.promotionReaderWait?.claimed();
     const { job, malformed } = readClaimableCatalogMergeCandidateBulkJob(claim.job);
     const candidateId = claim.unit.payload.candidateId;
     const context = claim.job.eventContext;

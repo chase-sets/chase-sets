@@ -1,5 +1,6 @@
 import {
   composeWorkerJobs,
+  createProjectionReaderLagReader,
   type WorkerJobInput,
   type WorkerJobRegistry,
 } from "@chase-sets/platform-runtime/worker-jobs";
@@ -16,6 +17,13 @@ import type { PlatformWorkerConfig } from "./config";
 type PlatformWorkerJobInput = WorkerJobInput<PlatformWorkerConfig> &
   Readonly<{ ports: GoogleShoppingWorkerPorts & Readonly<Record<string, unknown>> }>;
 
+// What a bulk promotion's cards are shown by: the admin item list, search and the item pages.
+const catalogPromotionReaders = [
+  { targetContextName: "catalog", projectionName: "catalog-admin-catalog-item-projection" },
+  { targetContextName: "discovery", projectionName: "discovery-search-item-projection" },
+  { targetContextName: "discovery", projectionName: "discovery-item-detail-projection" },
+] as const;
+
 export function createPlatformWorkerJobComposition(
   input: PlatformWorkerJobInput,
   retention: Pick<Parameters<typeof createInfrastructureScheduledRunners>[0], "workSignalCleanup" | "retentionSweep">,
@@ -31,6 +39,11 @@ export function createPlatformWorkerJobComposition(
       ports: {
         ...input.ports,
         revokeAgentGrantPaymentInstruments,
+        readCatalogPromotionReaderLag: createProjectionReaderLagReader(
+          input.runtime,
+          "catalog",
+          catalogPromotionReaders,
+        ),
         ...createOrderPaymentDeadlineWorkerPorts(input.services),
       },
     },

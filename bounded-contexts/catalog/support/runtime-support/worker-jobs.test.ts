@@ -500,6 +500,44 @@ describe("source observation bulk job lane", () => {
     expect(processNext).toHaveBeenCalledTimes(6);
   });
 
+  it("gives every lane the one wait for the readers, made from what the host reads", async () => {
+    const readCatalogPromotionReaderLag = vi.fn(async () => [
+      { targetContextName: "discovery", projectionName: "search", eventsBehind: 1_001n },
+    ]);
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const waits: unknown[] = [];
+    const processNext = vi.fn(async (input: { promotionReaderWait?: unknown }) => {
+      waits.push(input.promotionReaderWait);
+      return 0;
+    });
+    const lanes = catalog.workerJobFactories
+      .createCatalogBulkJobRunners({
+        services: { catalog: { sourceObservations: { processNextBulkReviewJob: processNext } } },
+        config: { workerId: "worker-1", leaseTtlMs: 30_000, sourceObservationBulkJobLaneCount: 2 },
+        ports: { readCatalogPromotionReaderLag },
+        logger,
+      } as unknown as Input)
+      .filter((candidate) => candidate.name.includes("source-observation-bulk-jobs"));
+
+    for (const lane of lanes) await lane.runOnce(context(new AbortController().signal));
+
+    expect(waits).toHaveLength(2);
+    expect(waits[0]).toBe(waits[1]);
+    const wait = waits[0] as { claimed(): void; holds(): Promise<boolean> };
+    expect(readCatalogPromotionReaderLag).not.toHaveBeenCalled();
+    wait.claimed();
+    expect(await wait.holds()).toBe(true);
+    expect(logger.info).toHaveBeenCalledOnce();
+  });
+
+  it("waits for no reader where the host reads none", async () => {
+    const processNext = vi.fn(async (_input: { promotionReaderWait?: unknown }) => 0);
+
+    await lane(processNext).runOnce(context(new AbortController().signal));
+
+    expect(processNext.mock.calls[0]![0].promotionReaderWait).toBeUndefined();
+  });
+
   it("asks once when there is nothing to do", async () => {
     const processNext = vi.fn(async () => 0);
 

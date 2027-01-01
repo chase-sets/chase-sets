@@ -3,6 +3,10 @@ import { refreshProjectionGroupStatuses } from "@chase-sets/bounded-context-runt
 import { createDurableJobLaneRunners } from "@chase-sets/platform-runtime/worker-jobs";
 import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
 import type { AliasRecomputeHealth } from "../../features/alias-equivalence/read-model/alias-recompute";
+import {
+  createPromotionReaderWait,
+  type ReadPromotionReaderLag,
+} from "../../features/source-observations/api/promotion/promotion-reader-wait";
 import { DISPLAY_IDENTITY_SOURCE_PROJECTIONS } from "../../features/catalog-items/read-model/display-identity";
 import type { CatalogServices } from "../authoring-support/services";
 
@@ -323,7 +327,12 @@ const SOURCE_OBSERVATION_BULK_PASS_MS = 2_000;
 export function createCatalogBulkJobRunners({
   services,
   config: input,
-}: Pick<WorkerJobInput<CreateCatalogBulkJobRunnersConfig>, "services" | "config">): readonly WorkerRunner[] {
+  ports,
+  logger,
+}: Pick<
+  WorkerJobInput<CreateCatalogBulkJobRunnersConfig>,
+  "services" | "config" | "ports" | "logger"
+>): readonly WorkerRunner[] {
   const catalog = services.catalog as CatalogServices | undefined;
   const processNextBulkReviewJob = catalog?.sourceObservations?.processNextBulkReviewJob;
   const processNextIntegrationJob = catalog?.sourceObservations?.processNextIntegrationJob;
@@ -336,6 +345,12 @@ export function createCatalogBulkJobRunners({
   const runners: WorkerRunner[] = [];
 
   if (processNextBulkReviewJob) {
+    // One for all lanes of this process. The host says how far the readers are behind, since
+    // search and the item pages are another context's.
+    const readReaderLag = ports?.readCatalogPromotionReaderLag as ReadPromotionReaderLag | undefined;
+    const promotionReaderWait = readReaderLag
+      ? createPromotionReaderWait({ readLag: readReaderLag, logger })
+      : undefined;
     runners.push(
       ...createDurableJobLaneRunners({
         workflowName: "catalog.source-observation-bulk-jobs",
@@ -355,6 +370,7 @@ export function createCatalogBulkJobRunners({
               workflowMaxActiveClaims: input.sourceObservationBulkJobWorkflowMaxActiveClaims,
               jobMaxActiveClaims: input.sourceObservationBulkJobMaxActiveClaimsPerJob,
               laneName: lane.laneName,
+              promotionReaderWait,
               signal,
               throwIfLeaseLost: lane.runnerContext?.throwIfLeaseLost,
             });
