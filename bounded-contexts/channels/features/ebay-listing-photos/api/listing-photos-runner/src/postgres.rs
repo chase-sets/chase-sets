@@ -21,7 +21,7 @@ use std::{
 
 pub(crate) mod bring;
 pub(crate) mod fetch;
-pub(crate) mod slabs;
+pub mod slabs;
 pub(crate) mod store;
 
 /// The database a pass works in beside Channels' own, for the drafts and their photos.
