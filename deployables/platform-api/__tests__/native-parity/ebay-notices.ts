@@ -100,6 +100,8 @@ const keys: Readonly<Record<string, Told>> = {
   "of-another": key({ key: other.pem }),
   longer: key({ key: longer.pem }),
   missing: { status: 404, body: { errors: [] } },
+  unreadable: { status: 400, body: { errors: [] } },
+  forbidden: { status: 403, body: { errors: [] } },
   broken: { status: 500, body: "broken" },
   moved: { status: 302, body: key().body },
   "not-modified": { status: 304 },
