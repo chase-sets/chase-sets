@@ -53,10 +53,11 @@ const WAITS: &str = "SELECT NOT EXISTS (
          SELECT 1 FROM inventory_import_connector_shadows AS newer
          WHERE newer.account_id = $1 AND newer.connection_id = $2 AND newer.export_sequence > $3::bigint)
        AND NOT EXISTS (SELECT 1 FROM inventory_import_batch_jobs WHERE job_id = $4)";
-/// The hash covers the location, so what was staged for another one is staged again.
+/// The hash covers the location and how a row is stored, so what was staged for another
+/// location, or by a release that stores rows otherwise, is staged again.
 const MOVED: &str = "DELETE FROM inventory_import_batch_job_inputs
      WHERE input_id = $1 AND account_id = $2 AND snapshot_version = 1
-       AND default_storage_location_id IS DISTINCT FROM $3";
+       AND snapshot_hash IS DISTINCT FROM $3";
 /// How many rows are staged. They are in the order of the file, without a gap.
 const REACHED: &str = "SELECT coalesce(max(row_index) + 1, 0)
      FROM inventory_import_snapshot_rows WHERE input_id = $1";
@@ -121,8 +122,9 @@ pub enum Outcome {
 
 /// `ingestConnectorLiveSnapshot`: queues the check of one export and marks the
 /// connection's older ones as replaced, in one transaction under the
-/// connection's lock. Another one after it ends the checks still open of those. The
-/// same export again changes nothing, so an end that is not confirmed is safe to repeat.
+/// connection's lock. Two more after it clear away those whose checks are over and end
+/// the checks still open. The same export again changes nothing, so an end that is not
+/// confirmed is safe to repeat.
 ///
 /// Rows are staged until `until` of the pass. An export of up to `PART` rows is staged in
 /// the transaction that queues it: what is not done by then is `Error::Database`, with
@@ -155,6 +157,21 @@ pub async fn check(
             ingest(handler, export, &identity, staged, until).await
         })
         .await?;
+    // Deleting large checks takes long. Should it fail, or the time be up, the export is
+    // queued all the same and Inventory's periodic import cleanup deletes them.
+    if Instant::now() < until {
+        let cleared = steps
+            .on(INVENTORY, async |handler: &mut Handler<'_>| {
+                lock(handler, export).await?;
+                let of: [&(dyn ToSql + Sync); 3] =
+                    [&Some(export.account), &Some(export.connection), &REMOVED];
+                execute(handler, SHADOWS, &of).await
+            })
+            .await;
+        if let Err(error @ (Error::Lease | Error::Drain)) = cleared {
+            return Err(error);
+        }
+    }
     // It waits for the row a worker is storing, which may wait for a marker the first holds.
     steps
         .on(INVENTORY, async |handler: &mut Handler<'_>| {
@@ -225,7 +242,7 @@ async fn stage_part(
     if !waits(handler, export, identity).await? {
         return Ok(None);
     }
-    let of: [&(dyn ToSql + Sync); 3] = [&identity.input, &export.account, &staged.location];
+    let of: [&(dyn ToSql + Sync); 3] = [&identity.input, &export.account, &staged.hash];
     execute(handler, MOVED, &of).await?;
     if !head(handler, export, identity, staged).await? {
         return Ok(None);
@@ -289,17 +306,14 @@ async fn ingest(
     execute(handler, SUPERSEDE, &[&account, &connection]).await?;
     let marked = rows(handler, MARKED, &[&identity.batch, &account]).await?;
     let superseded = marked.first().map_or(Ok(true), |row| get(row, 0))?;
-    let outcome = if superseded {
+    Ok(if superseded {
         Outcome::Superseded
     } else if let Err(refusal) = queue(handler, export, identity, staged, until).await? {
         execute(handler, REFUSE, &[&identity.batch, &account, &refusal]).await?;
         Outcome::Refused(refusal)
     } else {
         Outcome::Queued
-    };
-    let of: [&(dyn ToSql + Sync); 3] = [&Some(account), &Some(connection), &REMOVED];
-    execute(handler, SHADOWS, &of).await?;
-    Ok(outcome)
+    })
 }
 
 /// `enqueueCreateBatchJob`. The inner error is what Inventory says of an export it
