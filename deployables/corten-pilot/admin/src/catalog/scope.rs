@@ -488,7 +488,8 @@ async fn screen(caller: &Caller<'_>, id: &str, cursor: Option<&str>, query: &str
     }
     let coverage = coverage.inspect_err(|error| tracing::warn!("a scope's coverage could not be read: {error}")).ok();
     let editions = language_editions.map(|review| review.editions.into_iter().map(Edition::from).collect());
-    let workspace = workspace.map(|workspace| crate::catalog::daily::DailyScreen { promotion: promotion.clone(), importing, ..workspace });
+    let workspace =
+        workspace.map(|workspace| crate::catalog::daily::DailyScreen { promotion: promotion.clone(), importing, ..workspace });
     let mut journey = Journey::from(overview);
     if promotion.as_ref().is_some_and(PromotionRun::is_open) {
         journey.promote();
