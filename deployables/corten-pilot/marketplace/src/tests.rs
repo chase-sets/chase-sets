@@ -30180,7 +30180,7 @@ async fn withdrawing_asks_for_every_unspent_payment_once_past_the_first_page() {
         ),
         "{shown}"
     );
-    assert!(html.contains("/payments-terms#prepaid-balance") && html.contains("noindex"), "{html}");
+    assert!(html.contains("/payments-terms#wallet-balance") && html.contains("noindex"), "{html}");
     assert!(shown.contains("Showing 100 of 130, refunds in progress first."), "{shown}");
     assert_eq!(prefix_read_count(&pilot, LOTS), 2);
 
@@ -38938,6 +38938,8 @@ async fn an_ebay_setup_that_stopped_working_says_what_is_wrong_and_opens_the_for
     // The seller desk's "Connection setup" item opens the connection, which leads to the setup.
     let (_, _, html) = pilot.send(get("/account/channels/conn_ebay", Some("channeler"))).await;
     assert_eq!(hrefs(&html, "eBay setup"), ["/account/channels/ebay?connectionId=conn_ebay"]);
+    // The manual sync is TCGplayer's alone, whether or not it can be read.
+    assert!(!text(&html).contains("TCGplayer sync") && !html.contains("manual-sync"), "{html}");
 }
 
 #[tokio::test]

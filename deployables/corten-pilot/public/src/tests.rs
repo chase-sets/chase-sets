@@ -1013,39 +1013,56 @@ async fn a_policy_page_draws_its_document_and_says_it_is_not_in_effect() {
     assert!(!page.contains("chase-sets:policy-effective-at"), "{page}");
     assert!(page.contains(r#"data-policy-publication-status="not-in-effect" data-policy-effective-at="""#), "{page}");
     assert_eq!(page.matches("<h1").count(), 1, "{page}");
-    assert!(page.contains(">Terms of service</h1>"), "{page}");
+    assert!(page.contains(">Chase Sets Terms of Service</h1>"), "{page}");
     // The terms' own words; Print waits for the script.
     assert!(page.contains("This version isn&#39;t in effect yet"), "{page}");
-    assert!(page.contains("It applies to you only once it takes effect and you accept it."), "{page}");
+    assert!(page.contains("It applies to you only once it takes effect and, if it is a contract, you accept it."), "{page}");
     assert!(page.contains(r#"role="alert""#), "{page}");
     assert!(page.contains(r#"type="button" hidden"#) && page.contains(">Print terms</button>"), "{page}");
     assert!(
         page.contains("/scripts/home.js") && !page.contains("policy_page"),
         "Print's handlers are in the shell's script: {page}"
     );
-    assert!(page.contains("Version v2") && page.contains("Not in effect yet") && page.contains("Locale en"), "{page}");
+    assert!(page.contains("Version v3") && page.contains("Not in effect yet") && page.contains("Locale en"), "{page}");
     // The contents link each section, whose heading carries the id; an approved section has no badge.
-    assert!(page.contains(r##"<a href="#wallet-nature-custody-interest">Wallet nature, custody, and interest</a>"##), "{page}");
-    assert!(page.contains(r#"aria-labelledby="wallet-nature-custody-interest""#), "{page}");
-    assert!(page.contains(r#"id="wallet-nature-custody-interest">Wallet nature, custody, and interest</h2>"#), "{page}");
+    assert!(page.contains(r##"<a href="#wallet-and-payouts">10. Your wallet and payouts</a>"##), "{page}");
+    assert!(page.contains(r#"aria-labelledby="wallet-and-payouts""#), "{page}");
+    assert!(page.contains(r#"id="wallet-and-payouts">10. Your wallet and payouts</h2>"#), "{page}");
     assert!(!page.contains("Counsel-approved") && !page.contains("Effective date pending"), "{page}");
-    // A mention of a sibling document links to its page here; an unresolved claim says what the
-    // registry says.
-    assert!(page.contains(r#"<a href="/seller-agreement">chasesets.com/seller-agreement</a>"#), "{page}");
-    assert!(page.contains("Whether Wallet balances are treated as a bank deposit"), "{page}");
+    // The text refers to its sections by number, and each clause carries its own.
+    assert!(page.contains("10.1</span> <strong>What the wallet is.</strong> Your Chase Sets wallet is a record"), "{page}");
+    assert!(page.contains("<li>break the law, or list or sell a prohibited item;</li>"), "{page}");
+    assert!(page.contains(r#"<a href="/sales-fees">fee schedule</a>"#), "{page}");
+    assert!(!page.contains("**") && !page.contains("](https"), "no mark is left in the text: {page}");
+    // No lawyer has reviewed this text, and nothing on the page may say or suggest it.
+    assert!(!page.to_lowercase().contains("counsel"), "{page}");
     // The shell: the promo bar, and the footer's links, all here now.
     assert_eq!(page.matches("data-promo=").count(), 2, "{page}");
     assert!(page.contains(r#"<li><a href="/privacy">"#), "{page}");
     assert!(page.contains(r#"<li><a href="/help">"#), "{page}");
     assert!(page.contains(r#"<li><a href="/contact">"#), "{page}");
 
-    // Another document: the corpus's words, and out of search while counsel reviews it.
+    // Another approved document: also not in effect, and out of search until it is.
     let (status, _, page) = site.get("/seller-agreement", None).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(r#"<meta name="robots" content="noindex, nofollow""#), "{page}");
+    assert!(page.contains(r#"<meta name="chase-sets:policy-publication-status" content="not-in-effect""#), "{page}");
+    assert!(page.contains("This version isn&#39;t in effect yet") && page.contains("Version v2"), "{page}");
+    assert!(page.contains(">Print document</button>") && page.contains("Chase Sets Seller Agreement"), "{page}");
+
+    // A draft nobody approved says so.
+    let (status, _, page) = site.get("/authenticity-terms", None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains(r#"<meta name="robots" content="noindex, nofollow""#), "{page}");
     assert!(page.contains("Counsel review required before this document takes effect"), "{page}");
     assert!(page.contains(r#"content="counsel-review-required""#), "{page}");
-    assert!(page.contains(">Print document</button>") && page.contains("Seller agreement"), "{page}");
+
+    // The privacy notice's tables keep their columns' names for a screen reader and, on a phone, for the eye.
+    let (_, _, page) = site.get("/privacy", None).await;
+    assert!(page.contains(r#"<th scope="col" role="columnheader">Purpose</th>"#), "{page}");
+    assert!(page.contains(r#"<th scope="row" role="rowheader">Signing in</th>"#), "{page}");
+    assert!(page.contains(r#"aria-hidden="true">What is stored</span>"#), "{page}");
+    assert!(!page.contains("noindex"), "{page}");
 
     // The founders' terms are shared: indexable, with the founders' social card.
     let (_, _, page) = site.get("/founders", None).await;

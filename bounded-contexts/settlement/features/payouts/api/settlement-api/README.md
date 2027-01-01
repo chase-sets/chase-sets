@@ -160,6 +160,9 @@ In `DATABASE_URL_IDENTITY` it needs `SELECT` on `identity_user_memberships`, `ev
 With a key for Stripe it also needs `SELECT` on `identity_accounts` there, for the closed accounts of
 `/money-health`, and on `identity_users`, for where a seller is reached.
 
+In `DATABASE_URL_MARKETPLACE` and `DATABASE_URL_INVENTORY` it needs, for the waits, `SELECT` on
+`event_store_events` and `USAGE` on `event_store_events_global_position_seq`.
+
 For the changes it also needs `SELECT` on `event_store_streams`, `INSERT` on that and on
 `event_store_events`, `UPDATE` on `event_store_streams`, and `USAGE` on the sequence
 `event_store_events_global_position_seq`. A run needs `INSERT` on

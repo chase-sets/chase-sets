@@ -226,7 +226,7 @@ impl Work {
 }
 
 /// The `EventStoreContext` a job keeps, for the events its worker appends.
-fn context(caller: &Caller, trace: Option<&Trace>) -> Value {
+pub fn context(caller: &Caller, trace: Option<&Trace>) -> Value {
     let trace = trace.into_iter().flat_map(|trace| {
         [
             ("traceId", Some(&trace.trace_id)),
