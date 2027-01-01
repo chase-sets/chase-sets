@@ -10,6 +10,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_catalog_api::requests::Unit;
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::Controls;
+use chase_sets_catalog_sync_scope_planner::{Blocker, gates::Readiness};
 use chase_sets_event_store::Pool;
 use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
@@ -130,6 +131,101 @@ pub fn check(versions: &[Version]) -> Result<(), Failed> {
     in_force(versions)?;
     let mut stored = versions.iter().filter(|one| one.provider == TCGPLAYER);
     stored.try_for_each(|version| version.descriptor().map(drop))
+}
+
+/// How a unit stands while it is planned: `getCredentialReadiness` and `getTransportDiagnostics` of its
+/// provider's adapter. An adapter tells of all its units at once. None where Scrydex has to be asked first, and
+/// where there is no answer without the TypeScript.
+pub fn standing(
+    (of, unit): (&str, &str),
+    versions: &[Version],
+    usage: Option<&Usage>,
+) -> Option<Readiness> {
+    let known = KNOWN.units.iter().find(|known| provider(known) == of)?;
+    Some(match of {
+        TCGDEX => match in_force(versions) {
+            Ok(version) => stands(&of_tcgdex(known, version).ok()?, unit),
+            Err(_) => unverified(unit),
+        },
+        SCRYDEX => stands(&of_scrydex(known, usage?), unit),
+        _ => stands(known, unit),
+    })
+}
+
+/// How a unit stands whose adapter fails.
+fn unverified(unit: &str) -> Readiness {
+    Readiness {
+        credentials: vec![json!({
+            "unitKey": unit,
+            "requirement": "unknown",
+            "sourceKind": "unknown",
+            "state": "unknown",
+            "importBlocking": true,
+            "diagnosticCode": "credential-readiness-unavailable",
+        })],
+        transport: vec![json!({
+            "unitKey": unit,
+            "code": "transport-diagnostics-unavailable",
+            "severity": "error",
+            "retryAfterSeconds": null,
+        })],
+        blockers: vec![
+            Blocker::new(
+                "provider-credential-not-ready",
+                "Provider credential readiness could not be verified.",
+                "Restore provider credential readiness evidence before confirming this sync.",
+            ),
+            Blocker::new(
+                "provider-transport-blocked",
+                "Provider transport diagnostics could not be verified.",
+                "Restore provider transport evidence before confirming this sync.",
+            ),
+        ],
+    }
+}
+
+/// `appendProviderReadinessBlockers`
+fn stands(unit: &Value, key: &str) -> Readiness {
+    let of = |name: &str| {
+        let all = unit[name].as_array().into_iter().flatten();
+        all.filter(|one| one["unitKey"].as_str().is_none_or(|of| of == key))
+    };
+    let says = |one: &Value| one["message"].as_str().unwrap_or_default().to_owned();
+    let is_asked = provider(unit) == SCRYDEX;
+    let mut told = Readiness::default();
+    for one in of("credentialReadiness") {
+        told.credentials.push(json!({
+            "unitKey": one["unitKey"],
+            "requirement": one["requirement"],
+            "sourceKind": if is_asked { "environment-secret" } else { "none" },
+            "state": one["state"],
+            "importBlocking": one["importBlocking"],
+            "diagnosticCode": one["diagnosticCode"],
+        }));
+        if one["importBlocking"] == true {
+            told.blockers.push(Blocker::new(
+                "provider-credential-not-ready",
+                says(one),
+                "Restore provider credential readiness before confirming this sync.",
+            ));
+        }
+    }
+    for one in of("transportDiagnostics") {
+        told.transport.push(json!({
+            "unitKey": one["unitKey"],
+            "code": one["code"],
+            "severity": one["severity"],
+            "retryAfterSeconds": one["retryAfterSeconds"],
+        }));
+        if one["severity"] == "error" {
+            told.blockers.push(Blocker::new(
+                "provider-transport-blocked",
+                says(one),
+                "Clear the provider transport blocker before confirming this sync.",
+            ));
+        }
+    }
+    told
 }
 
 /// The whole document. `since` is when the settings were read.

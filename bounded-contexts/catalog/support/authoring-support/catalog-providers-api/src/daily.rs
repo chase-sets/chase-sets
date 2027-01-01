@@ -188,7 +188,8 @@ async fn plan(asking: &Asking, scope: &Value) -> Option<(Value, Vec<String>)> {
     Some((plan, limited))
 }
 
-struct Connection(Mutex<Session>);
+/// One connection, for the statements of the worker.
+pub struct Connection(pub Mutex<Session>);
 
 impl Reads for Connection {
     async fn read(

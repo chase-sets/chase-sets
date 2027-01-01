@@ -857,6 +857,18 @@ describe("MCP service catalog", () => {
     ).toBe(true);
   });
 
+  it("takes the idempotency key in every tool that requires one", () => {
+    const withoutKey = flattenMcpTools()
+      .filter(
+        (tool) =>
+          tool.guardrails.idempotencyKey === "required" &&
+          (!tool.inputSchema.properties.idempotencyKey || !tool.inputSchema.required?.includes("idempotencyKey")),
+      )
+      .map((tool) => tool.name);
+
+    expect(withoutKey).toEqual([]);
+  });
+
   it("declares a boolean confirmed input for every tool that requires confirmation", () => {
     const toolsWithoutBooleanConfirmation = flattenMcpTools()
       .filter(

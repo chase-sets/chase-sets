@@ -24,6 +24,7 @@ pub mod dates;
 mod dimensions;
 mod discoveries;
 mod fields;
+mod held;
 mod impact;
 mod import_changes;
 mod import_unit;
@@ -92,9 +93,15 @@ pub mod requests {
             LISTED as ATTENTION_QUEUE, Observed, Window, told as attention_queue, unknown_kind,
         },
         authoring::told as authoring_model,
+        batches::{
+            add as add_batch, completed as completed_batch, importing_again,
+            lock as lock_importing_again,
+        },
         command::not_stored,
         impact::{Scope, Use},
-        imports::{active as active_imports, reapplying, recent as recent_imports},
+        imports::{
+            active as active_imports, reapplying, recent as recent_imports, run as sync_run,
+        },
         item::is_truthy,
         observations::{candidates, list as observations, promotion_outcome},
         profile::{IMPORT, Selector, Unit, Version, stored_mapping},
