@@ -22,6 +22,7 @@ to. Nothing here asks the payment provider.
 | `GET /account/sell-list` | `sell_list.rs` |
 | `GET /account/sell-list/composite-review` | `list_review.rs`, `list_screen.rs` |
 | `POST /account/sell-list/readiness` | `list_checkout.rs`, `list_readiness.rs`, `list_plan.rs` |
+| `POST /account/sell-list/confirm` | `list_confirm.rs`, `list_handoff.rs` |
 | `GET /account/sell-list/payout-readiness` | `sell_list.rs` |
 | `GET /account/sell-list/ship-from-addresses` | `sell_list.rs` |
 | `GET /account/sell-list/offer-matches/{offerId}` | `offer_match.rs` |
@@ -48,8 +49,7 @@ to. Nothing here asks the payment provider.
 | `GET /support/checkout-references/{supportReference}` | `support.rs` |
 
 The two `POST` of `/cart/readiness` ask with a body and change nothing. The host relays the rest:
-the confirmation of a checkout and of a Sell List, and where a checkout is sent if the host has no
-`EASYPOST_API_KEY`.
+the confirmation of a checkout, and where a checkout is sent if the host has no `EASYPOST_API_KEY`.
 
 ## Who may read what
 
@@ -189,6 +189,19 @@ after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they 
     `address_standardization_suggested`, with both. One that nothing can be delivered to is 400. Where EasyPost
     fails, says nothing or cannot be understood, the address is taken as it is and is stored as unchecked. Nothing
     is sent out of the states or to a post office box.
+21. To confirm a Sell List, Marketplace first takes the steps its seller reviewed, line by line: it accepts each
+    offer, and creates and publishes a listing for what no offer takes. Each step is a change of Marketplace's own,
+    asked for the seller, with their permissions and counted against their limits, under a name made of the
+    confirmation and the line. Then one event, `checkout.sell-list.checkout-confirmed`, says what came of them, at the
+    version of the list that was read.
+22. The steps and that event are not one transaction. Where a step is not taken the answer is 409
+    `checkout_handoff_interrupted` and says how each line stands, and nothing is stored of the list. It says why in
+    Marketplace's words where Marketplace refused the step with any, in Checkout's where the seller has to review the
+    sale again, and otherwise in one sentence that is always the same. Whoever confirms the same again, at either host,
+    meets the steps that were taken under their names, and goes on with the next. The same is so where the host ends
+    in between.
+23. A confirmation asks for no payment, payout or label. The order of a sold offer and what follows it are made by
+    the workers.
 
 ## Settings
 
@@ -208,11 +221,17 @@ Neither has to be there.
 TypeScript API reads them. None has to be there. Without the key the TypeScript API is left to say where a checkout is
 sent. The key is in no answer and no log, and neither is an address.
 
+`CHASE_SETS_RATE_LIMITS_DISABLED`, `CHASE_SETS_TRUST_FORWARDED_HEADERS` and what
+[Marketplace](../../../../../marketplace/features/listings/api/marketplace-api/README.md#settings) reads to accept an
+offer: how many offers an account and an address may accept, and which address a request comes from. None has to be
+there. A confirmed Sell List and Marketplace's own route count together.
+
 ## Database access
 
 The host needs `DATABASE_URL_CHECKOUT`, `DATABASE_URL_ORDERING`, `DATABASE_URL_COMMERCIAL_TERMS`,
-`DATABASE_URL_INVENTORY`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_IDENTITY`, `DATABASE_URL_FULFILLMENT`
-and `DATABASE_URL_SETTLEMENT` to start, besides what every context needs. In Checkout its login needs `SELECT` on:
+`DATABASE_URL_INVENTORY`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_IDENTITY`, `DATABASE_URL_FULFILLMENT`,
+`DATABASE_URL_SETTLEMENT` and `DATABASE_URL_PRICING` to start, besides what every context needs. In Checkout its
+login needs `SELECT` on:
 
 1. `checkout_sell_list_line_pages`, `checkout_sell_list_confirmation_pages`,
    `checkout_sell_payout_readiness_pages` and `checkout_ship_from_addresses`.
@@ -244,7 +263,8 @@ access their READMEs list, even where the environment does not name them:
    Inventory and settles in Marketplace.
 4. What a sale to an offer comes to, by
    [Marketplace](../../../../../marketplace/features/listings/api/marketplace-api/README.md#what-checkout-asks),
-   from Commercial Terms and Identity.
+   from Commercial Terms and Identity. For a confirmed Sell List it also accepts offers and creates and publishes
+   listings, with the access to Marketplace, Pricing, Inventory and Ordering that those routes need.
 5. What a seller said of how they ship, and the end of what a guest said of it, by
    [Fulfillment](../../../../../fulfillment/features/shipments/api/fulfillment-api/README.md#what-checkout-asks).
    It writes to Fulfillment.
@@ -317,6 +337,11 @@ access their READMEs list, even where the environment does not name them:
 21. An address that is too long for an event is 400 `payload_too_large` here, and a card bought at once or an Offer
     that is started with too much text is 400 `cart_too_large`. The TypeScript routes say 500.
 22. This host waits 15 seconds for EasyPost to say something of an address, and then takes it as unchecked.
+23. A Sell List that is changed while Marketplace takes its steps is 409 `conflict`, in words of its own here. The
+    TypeScript route says 400 where the change took a line out that was sold. What Marketplace did stays done on
+    both.
+24. Who confirms a Sell List is looked up once, as for any request here. The TypeScript asks Marketplace over HTTP,
+    where they are looked up for each step, so a session that ends meanwhile stops the steps that are left there.
 
 ## Proof
 
@@ -326,7 +351,8 @@ access their READMEs list, even where the environment does not name them:
 `native-checkout-entry-parity.test.ts`, and for what a Sell List
 comes to and how a guest's is taken over `native-checkout-review-parity.test.ts` and
 `native-checkout-list-merge-parity.test.ts`, and for whether it can be confirmed
-`native-checkout-list-readiness-parity.test.ts`, in
+`native-checkout-list-readiness-parity.test.ts`, and for what is sold then
+`native-checkout-list-confirm-parity.test.ts`, in
 `deployables/platform-api/__tests__` send the same requests to the TypeScript API and to this host in
 front of a second one, on two copies of the same databases. They compare the status, headers and body of
 each answer, and what is stored. They are run like the one for

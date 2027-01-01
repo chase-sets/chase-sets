@@ -23,6 +23,9 @@ const MAIN: &str = include_str!("../../../src/main.ts");
 const CONFIG: &str = include_str!("../../../src/config.ts");
 const APP: &str = include_str!("../../../src/app.ts");
 const ACTORS: &str = include_str!("../../../../../contracts/auth-context/index.ts");
+const KEYS: &str = include_str!("../../../../../infrastructure/platform-runtime/idempotency.ts");
+const KEYS_KEPT: &str = include_str!("../../../../../infrastructure/platform-runtime/ucp.ts");
+const COMMAND_KEY: &str = include_str!("../../../../../contracts/primitives/command-key.ts");
 
 /// From the one place where a source says `from` to where it next says `to`, or to its end.
 fn part(source: &str, from: &str, to: &str) -> String {
@@ -174,6 +177,58 @@ fn the_typescript_is_the_one_this_follows() {
             0x6d84_d09b_8000_8b7e,
         ),
         (function(MCP, "callTool("), 0xe176_18de_1580_7057),
+        (
+            part(MCP, "const ANSWER_NOT_KEPT", ";\n"),
+            0x8d80_9cf8_c19f_fe35,
+        ),
+        (function(MCP, "saysItSucceeded("), 0xd601_7577_c211_cc6e),
+        (
+            function(MCP, "idempotencyKeyRefusal("),
+            0x94f8_6974_ef17_aab5,
+        ),
+        (function(MCP, "stableJson("), 0x9bcf_5dc6_8f94_6c8c),
+        (function(MCP, "mcpIdempotencyKey("), 0x1c11_2c63_194d_f0c5),
+        (function(MCP, "mcpToolRequestHash("), 0x282e_0598_ffe4_0625),
+        (
+            part(KEYS, "export const IDEMPOTENCY_IN_PROGRESS_MS", "\n\n"),
+            0x50e2_8ac1_2427_d33d,
+        ),
+        (
+            part(
+                KEYS,
+                "export const IDEMPOTENCY_OUTCOME_UNKNOWN",
+                "\nexport function createMemoryPlatformIdempotencyStore<",
+            ),
+            0x3066_f2ad_719c_d339,
+        ),
+        (
+            part(
+                KEYS_KEPT,
+                "export function createPostgresUcpIdempotencyStore<",
+                "\n  return {\n    get: async",
+            ),
+            0xfa56_b547_d527_4ea8,
+        ),
+        (
+            part(
+                KEYS_KEPT,
+                "      // No expiry: an API that still takes over",
+                "\n    put: async (record)",
+            ),
+            0x5c95_5a66_7ec8_eb47,
+        ),
+        (
+            part(COMMAND_KEY, "export const COMMAND_KEY_MAX_LENGTH", ""),
+            0x5f95_0a37_38a3_e36e,
+        ),
+        (
+            part(
+                MAIN,
+                "      idempotencyStore: createPostgresUcpIdempotencyStore<unknown>(",
+                "\n      }),",
+            ),
+            0x87f0_4bac_b7ab_f1dd,
+        ),
         (
             function(MCP, "readMcpTypedIdArgument<"),
             0x81b4_3243_48fc_d1f6,
