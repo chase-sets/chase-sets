@@ -51,6 +51,7 @@ const ADJUSTMENT_CONTROLS: &str =
     include_str!("../../../../wallets/domain/wallet-adjustment-controls-policy.ts");
 const ADJUSTMENT_LIMITS: &str =
     include_str!("../../../../wallets/domain/wallet-adjustment-limits-policy.ts");
+const LINKAGE: &str = include_str!("../../../../wallets/domain/account-linkage-policy.ts");
 
 const CREDIT_ROUTES: &str = include_str!("../../../../wallets/api/staging-proof-credit-runtime.ts");
 const CLEARANCE_ROUTES: &str = include_str!("../../../../wallets/api/clearance-policy-route.ts");
@@ -343,6 +344,7 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0xffa8_9177_eefc_38fc,
         ),
+        (LINKAGE, "const MIN_CLUSTER_SIZE", "", 0x418a_e111_5b96_073f),
         (
             ADJUSTMENT_LIMITS,
             "export const WALLET_ADJUSTMENT_LIMITS_DEFAULT:",
