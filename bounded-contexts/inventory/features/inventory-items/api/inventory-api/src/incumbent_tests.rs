@@ -1353,7 +1353,7 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0xd9ff_4bb4_2fc3_88d8,
         ),
-        (HISTORY, "const pageSize = 250;", "", 0x7a69_c959_6e34_ce87),
+        (HISTORY, "const pageSize = 250;", "", 0x0984_ff4f_c001_9ac7),
         (
             SNAPSHOT,
             "export async function loadAuthoritativeInventoryStockSnapshot(",
