@@ -962,6 +962,7 @@ describe("the workflows", () => {
     expect(compile.concurrency).toEqual({
       group: "native-release-hosts-${{ matrix.host }}-${{ matrix.digest }}",
       "cancel-in-progress": false,
+      queue: "max",
     });
     const again = compile.steps.findIndex(({ id }) => id === "again");
     for (const step of compile.steps.slice(again + 1)) expect(step.if).toBe("steps.again.outputs.missing != '[]'");
