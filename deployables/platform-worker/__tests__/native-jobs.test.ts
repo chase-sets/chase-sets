@@ -367,7 +367,7 @@ describe("native scheduled jobs", () => {
   it("registers the jobs the host's registry serves, on the contexts each works on", () => {
     const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
     const listed = [
-      ...registry.matchAll(/^ {4}"((?:job:)?[a-z0-9.-]+)" => \w+::\w+, \w+(?:, (?:FURTHER|FEEDBACK))?;$/gmu),
+      ...registry.matchAll(/^ {4}"((?:job:)?[a-z0-9.-]+)" => \w+::\w+, \w+(?:, (?:FURTHER|FEEDBACK|CHARGING))?;$/gmu),
     ].map((match) => match[1]);
     expect(Object.keys(NATIVE_JOBS).sort()).toEqual(listed.sort());
     expect(hostContexts(false, [], [RESTORES, STARTS])).toEqual(["marketplace"]);
@@ -592,7 +592,13 @@ describe("native scheduled jobs", () => {
       const listed = [{ name, intervalMs: 300_000 }];
       const env = categoryHostEnvironment(
         "/tmp/x/host.sock",
-        categoryHostTargets({ ...urls, marketplace, fulfillment, settlement }, false, [], {}, listed),
+        categoryHostTargets(
+          { ...urls, marketplace, fulfillment, settlement, payments: url("payments"), identity: url("identity") },
+          false,
+          [],
+          {},
+          listed,
+        ),
         {},
         undefined,
         undefined,
