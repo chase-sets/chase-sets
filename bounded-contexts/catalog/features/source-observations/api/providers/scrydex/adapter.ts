@@ -1873,12 +1873,7 @@ export async function acquireScrydexPageOneCount(
   if (expected.requestFingerprint !== query.requestFingerprint) throw new Error("Count query changed.");
   const request = scrydexCountRequest(query);
   const url = scrydexUrl(request.path, request.query, options, query.productDomain);
-  const body = await fetchScrydexJson(
-    url,
-    options,
-    { redirect: "manual", signal: AbortSignal.timeout(30_000) },
-    "card-force",
-  );
+  const body = await fetchScrydexJson(url, options, { signal: AbortSignal.timeout(30_000) }, "card-force");
   const value = validateScrydexCountPage(body, 1);
   return { ...value, returnedPage: 1 as const, observedAt: (options.now ?? (() => new Date()))().toISOString() };
 }
@@ -1902,7 +1897,7 @@ async function getScrydexUsageReadiness(
   }
 
   try {
-    const body = await fetchScrydexJson(scrydexAccountUrl("usage", options), options, { redirect: "manual" });
+    const body = await fetchScrydexJson(scrydexAccountUrl("usage", options), options);
     const usage = sanitizeScrydexUsage(body, (options.now ?? (() => new Date()))());
     const creditState = scrydexCreditState(usage);
     return {
@@ -2114,6 +2109,8 @@ async function fetchScrydexJson(
     url,
     {
       ...init,
+      // An answer that sends the client elsewhere is a refusal.
+      redirect: "manual",
       headers: {
         Accept: "application/json",
         "X-Api-Key": credentials.apiKey,
@@ -2582,22 +2579,15 @@ function absoluteScrydexUrl(
   options: ScrydexOnePieceProviderAdapterOptions,
   productDomain: ScrydexProductDomain = "one-piece",
 ): string {
-  if (currentProviderSendAdmission()?.enabled && currentProviderSendBinding()) {
-    const base = new URL(`${scrydexBaseUrl(options, productDomain).replace(/\/$/, "")}/`);
-    let resolved: URL;
-    try {
-      resolved = new URL(value, base);
-    } catch {
+  const base = new URL(`${scrydexBaseUrl(options, productDomain).replace(/\/$/, "")}/`);
+  const resolved = URL.parse(value, base);
+  if (!resolved || resolved.origin !== base.origin || resolved.username || resolved.password) {
+    if (currentProviderSendAdmission()?.enabled && currentProviderSendBinding()) {
       throw new ProviderSendStoppedError("unknown-request");
     }
-    if (resolved.origin !== base.origin) throw new ProviderSendStoppedError("unknown-request");
-    return resolved.toString();
+    throw new Error("Scrydex gave an address for the next page that is not its own.");
   }
-  if (/^https?:\/\//i.test(value)) {
-    return value;
-  }
-  const base = scrydexBaseUrl(options, productDomain).replace(/\/$/, "");
-  return new URL(value, `${base}/`).toString();
+  return resolved.toString();
 }
 
 function requireScrydexCredentials(
