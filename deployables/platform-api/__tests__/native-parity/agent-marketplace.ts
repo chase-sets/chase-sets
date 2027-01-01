@@ -46,7 +46,7 @@ export async function everybody(bench: Bench) {
   const { fixture, compare } = bench;
   const selling = ["listings.view", "listings:read"] as const;
   const offering = ["offers.view", "offers:read"] as const;
-  const rating = ["reputation.view", "account:read"] as const;
+  const standing = ["reputation.view", "account:read"] as const;
   for (const [name, { headers, may }] of Object.entries(fixture.callers)) {
     for (const accountId of [owner, stranger]) {
       const tool = (named: string, more: Row = {}) => call(named, { accountId, ...more }, headers);
@@ -58,10 +58,10 @@ export async function everybody(bench: Bench) {
         ["the offers", offering, tool(listOffers)],
         ["what could be filled", offering, tool(listOffers, { side: "matched" })],
         ["an offer", offering, read(offerAt(accountId, offer(offers.whole)), headers)],
-        ["the reputation", rating, tool(getReputation)],
-        ["the reputation, by its address", rating, read(reputationAt(accountId, recovery), headers)],
-        ["the reviews", rating, tool(listReviews)],
-        ["a review", rating, read(reviewAt(accountId, review(reviews.replied)), headers)],
+        ["the reputation", standing, tool(getReputation)],
+        ["the reputation, by its address", standing, read(reputationAt(accountId, recovery), headers)],
+        ["the reviews", standing, tool(listReviews)],
+        ["a review", standing, read(reviewAt(accountId, review(reviews.replied)), headers)],
       ] as const) {
         const its = `${what} of ${accountId} for ${name}`;
         const status = statusOf(bench, name, permission, scope);
