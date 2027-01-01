@@ -806,23 +806,26 @@ describe("eBay sales", () => {
       expect(shop.recorder).not.toHaveBeenCalled();
     });
 
-    it.each([1, 2])("is not managed because of its order, which is asked about first, with %i in stock", async (stock) => {
-      const shop = await seller([card("card", 10)]);
-      await addCard(shop, minutesAgo(20), stock);
-      await shop.db.query(
-        `INSERT INTO channels_ebay_card_origins(account_id,item_id,binding_id,external_listing_id,added_at)
+    it.each([1, 2])(
+      "is not managed because of its order, which is asked about first, with %i in stock",
+      async (stock) => {
+        const shop = await seller([card("card", 10)]);
+        await addCard(shop, minutesAgo(20), stock);
+        await shop.db.query(
+          `INSERT INTO channels_ebay_card_origins(account_id,item_id,binding_id,external_listing_id,added_at)
          SELECT account_id,'item-b',binding_id,'456',now()-interval '20 minutes' FROM channels_ebay_seller_bindings`,
-      );
-      const missing = async () => (await readMissingCards(shop.db, owner)).cards.map(({ itemId }) => itemId);
-      await shop.service.readDueOrders();
-      expect(shop.recorder).toHaveBeenCalledTimes(stock === 1 ? 1 : 0);
-      expect(await cardMayGoOnSale(shop.db, owner, "item-b")).toBe(false);
-      if (stock === 1) return;
-      expect(await missing()).toEqual([]);
-      // The seller counted the sale, so what became of the copy that is left is the next question.
-      await shop.service.answerOrder(shop.target, answer("card", "handled"));
-      expect(await missing()).toEqual(["item-b"]);
-    });
+        );
+        const missing = async () => (await readMissingCards(shop.db, owner)).cards.map(({ itemId }) => itemId);
+        await shop.service.readDueOrders();
+        expect(shop.recorder).toHaveBeenCalledTimes(stock === 1 ? 1 : 0);
+        expect(await cardMayGoOnSale(shop.db, owner, "item-b")).toBe(false);
+        if (stock === 1) return;
+        expect(await missing()).toEqual([]);
+        // The seller counted the sale, so what became of the copy that is left is the next question.
+        await shop.service.answerOrder(shop.target, answer("card", "handled"));
+        expect(await missing()).toEqual(["item-b"]);
+      },
+    );
 
     it("never says that its eBay listing ended", async () => {
       const shop = await seller([card("card", 10)]);
