@@ -90,10 +90,11 @@ describe("Settlement balance credit production API binding", () => {
     expect(settlementQuery).toHaveBeenCalledWith(expect.stringContaining("FROM settlement_wallet_pages"), [
       buyerAccountId,
     ]);
-    expect(identityQuery).toHaveBeenCalledWith(
-      expect.stringContaining("FROM identity_consents"),
-      ["terms-of-service", credit.buyerUserId, buyerAccountId],
-    );
+    expect(identityQuery).toHaveBeenCalledWith(expect.stringContaining("FROM identity_consents"), [
+      "terms-of-service",
+      credit.buyerUserId,
+      buyerAccountId,
+    ]);
 
     // Independently probe hold authority: the projection has credit, but the wallet stream has none.
     await expect(resolver.placeSpendHold?.({ ...credit, paymentId: "pay_synthetic_wallet" }, context)).resolves.toEqual(
