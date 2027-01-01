@@ -1,7 +1,7 @@
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { everyCaller, type Bench, type Subject } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
-import type { Ask } from "./compare";
+import type { Ask, Commits } from "./compare";
 import type { Side } from "./databases";
 import { ready } from "./settlement-changes";
 import { failed, payout } from "./settlement-fixtures";
@@ -160,12 +160,13 @@ export async function does(
   ask: Ask,
   replies: readonly Reply[],
   expected?: string,
+  commits?: Commits,
 ) {
   const { compare } = bench;
   const stripe = stripeOf(bench);
   await align(bench);
   stripe.answers(replies);
-  const answers = await compare.same(name, status, ask);
+  const answers = await compare.same(name, status, ask, { commits });
   compare.note(name, stripe.difference(replies.length, { twins: compare.twins }));
   compare.note(name, answers.native.text.includes(words) ? "tells what Stripe said" : null);
   await same(bench, name);
@@ -461,8 +462,16 @@ export async function uncharged(bench: Bench) {
 
   const unknown: WalletEvent = wallet.event("nobody-knows", { at: ago(day) } as JsonObject);
   await has(bench, { events: [...earned("500.00"), unknown] });
+  // The native host does not call that a refusal. Neither side stores anything or keeps the key.
   for (const name of ["nobody can read it", "nobody can read it, again"]) {
-    await does(bench, name, 503, pays(bench, ten, "a key"), [plenty]);
+    await align(bench);
+    stripeOf(bench).answers([plenty]);
+    const ask = pays(bench, ten, "a key");
+    await compare.alone(name, "typescript", ask, "front", 400);
+    const { text } = await compare.alone(name, "native", ask, "front", 503);
+    compare.note(name, text.includes("payout_request_unconfirmed") ? null : `says ${text}`);
+    compare.note(name, stripeOf(bench).difference(1, { twins: compare.twins }));
+    await same(bench, name);
     await unstored(bench, name);
   }
 
