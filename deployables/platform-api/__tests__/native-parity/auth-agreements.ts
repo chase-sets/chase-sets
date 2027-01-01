@@ -6,10 +6,11 @@ import * as guests from "./auth-guest-claims";
 import * as links from "./auth-links";
 import { asked, begun, fresh, lose, makes } from "./auth-new-passkeys";
 import { registers, signed, toAgree, type AgreedOf } from "./auth-registering";
-import { committing, given, refused } from "./auth-signing-in";
+import { given, keeping, refused } from "./auth-signing-in";
 import { atOnce, type Bench } from "./bench";
 import type { Ask, Door } from "./compare";
 import { enforce, lift, texts } from "./identity-administration";
+import { align } from "./identity-attempts";
 
 const doors = ["front", "back"] as const satisfies readonly Door[];
 const reason = (text: string) => `"reason":"${text}"`;
@@ -211,20 +212,24 @@ const kept = (value: object) => ({ cookie: `${cookieName}=${encodeURIComponent(J
 /** What they agreed to is stored with them or not at all, and by one of many. At the end nothing is asked for. */
 export async function lost(bench: Bench) {
   const consent = codes.identityEvent("consent.recorded");
-  for (const [name, dies, isStored] of [
-    ["before what they agreed to is stored", consent, false],
-    ["once what they agreed to is stored", committing(consent), true],
+  const mirrored = keeping("auth_identity_accounts");
+  for (const [loss, isStored] of [
+    [["before what they agreed to is stored", "identity", consent, false, consent], false],
+    [["once what they agreed to is stored", "auth", mirrored, false, mirrored], true],
   ] as const) {
+    const [name] = loss;
     await bench.admit({ mode: "open" });
     const [email, own] = [nobodys(), password()];
     const ask = async () => registers(bench, email, { agreed: () => yes(), body: { password: own } });
-    await lose(bench, [name, "identity", dies, isStored, isStored ? null : consent], await ask());
+    await lose(bench, loss, await ask());
     await codes.made(bench, name, email, isStored ? 3 : 0);
     await codes.agreed(bench, name, email, isStored ? 2 : 0);
     await bench.admit({ mode: "open" });
-    if (!isStored) await begun(bench, `${name}, the next one`, await ask());
+    await begun(bench, `${name}, the next one`, await ask());
     await codes.agreed(bench, `${name}, the next one`, email, 2);
   }
+  // What was taken back on one side took other positions there.
+  await align(bench);
   await over(bench);
   await bench.admit();
 }
