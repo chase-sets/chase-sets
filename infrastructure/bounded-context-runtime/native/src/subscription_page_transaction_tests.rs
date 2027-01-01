@@ -63,6 +63,7 @@ struct Target {
     alone_starts: Option<usize>,
     /// The event whose handler leaves its work to the next one, and whether it has.
     leaves: Option<i64>,
+    across: bool,
     leaving: bool,
     owes: bool,
     /// Set for `apply_to_outputs`: the events whose handler appends something.
@@ -255,8 +256,11 @@ impl SubscriptionBatchTarget<Row> for Target {
             .push(event.global_position);
         Ok(())
     }
+    fn leaves_across_streams(&self) -> bool {
+        self.across
+    }
     fn leave_to_next(&mut self, event: &Row, next: &Row) {
-        assert_eq!(event.stream, next.stream);
+        assert!(self.across || event.stream == next.stream);
         self.leaving = self.leaves == Some(event.position);
     }
     fn owes_next(&self) -> bool {
@@ -841,6 +845,38 @@ fn work_left_to_an_event_that_does_not_run_is_done_by_the_one_that_left_it() {
     ready(run(&mut db, 0, rows(1, &["a", "a", "a"]), 3)).unwrap();
     assert_eq!((db.store.writes, db.store.deferred), (vec![1], vec![3]));
     assert!(db.log.iter().any(|s| s == "quarantine 2"));
+}
+
+#[test]
+fn an_event_may_leave_its_work_to_another_stream_that_the_page_applies() {
+    let across = || Target {
+        leaves: Some(1),
+        across: true,
+        page_starts: Some(0),
+        ..Target::default()
+    };
+    let mut db = across();
+    let r = ready(run(&mut db, 0, rows(1, &["a", "b", "a"]), 90)).unwrap();
+    assert_eq!((r.processed, r.last_global_position), (2, 2));
+    assert_eq!(db.store.writes, [2]);
+    // An event of a blocked stream is put aside, so nothing is left to it.
+    let mut db = across();
+    db.blocked.insert("b".into());
+    ready(run(&mut db, 0, rows(1, &["a", "b", "a"]), 90)).unwrap();
+    assert!(!db.log.iter().any(|s| s.starts_with("leave ")));
+    assert!(db.store.writes.starts_with(&[1]));
+    // One that fails for itself, or was applied before, has each do its own.
+    let mut db = Target {
+        page_error: Some("bad"),
+        ..across()
+    };
+    ready(run(&mut db, 0, rows(1, &["a", "b"]), 90)).unwrap();
+    assert_eq!(db.store.writes, [1]);
+    assert!(db.log.iter().any(|s| s == "quarantine 2"));
+    let mut db = across();
+    db.store.applied.insert("2".into());
+    ready(run(&mut db, 0, rows(1, &["a", "b"]), 90)).unwrap();
+    assert_eq!(db.store.writes, [1]);
 }
 
 fn no_failure(db: &Target) -> bool {
