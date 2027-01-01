@@ -1,5 +1,5 @@
-//! Makes the sizes of one picture of the Catalog, or of one photo of a seller's listing, in a
-//! process of its own, so that whatever a picture does to the library that decodes it ends with
+//! Makes the sizes of one picture of the Catalog or of one photo of a seller's listing, or draws
+//! a picture that shows what happened to an order anew, in a process of its own, so that whatever a picture does to the library that decodes it ends with
 //! this process. It asks nobody for anything:
 //! the picture comes on its input and what it was made into goes to its output.
 //!
@@ -12,6 +12,12 @@
 //! For a listing's photo the first line is `{"listing"}` with the most pixels it may have. The
 //! output then begins with the largest copy that is kept, and its sizes follow. With `{"jpeg"}` and
 //! the same number that copy comes back as a JPEG, whose width, height and length the line says.
+//!
+//! With `{"evidence"}` and the type of a picture, and with the most `pixels` and `bytes` it may
+//! have, the picture comes back in the same type with nothing of the file it came in. The line says
+//! its width, height and length, or is `{"refused"}` with the incumbent's word for why not.
+#[cfg(unix)]
+mod evidence;
 #[cfg(unix)]
 mod limits;
 #[cfg(unix)]
