@@ -87,13 +87,31 @@ fn it_begins_anew_later_each_time_that_it_did_not_last() {
     }
 }
 
-#[test]
-fn it_begins_anew_only_when_that_is_due_and_with_its_own_name() {
-    let program = program();
-    assert!(program.again().is_none());
+#[tokio::test]
+async fn it_begins_anew_only_when_that_is_due_and_with_its_own_name() {
+    let (program, asks) = (program(), watch::Sender::new(false));
+    let asked = asks.subscribe();
+    assert!(program.again(&asked, async || {}).await.is_none());
+    assert!(!program.is_due());
     program.again.set(Some(3));
-    let again = program.again().expect("it is due");
+    let again = program.again(&asked, async || {}).await.expect("it is due");
     assert_eq!((again.owner, again.restarts), (program.owner.clone(), 3));
+}
+
+/// The pause is over then, but a request may still have been open, or the last lines under way.
+#[tokio::test]
+async fn it_does_not_begin_anew_when_it_is_asked_to_end_before() {
+    let program = program();
+    program.again.set(Some(1));
+    let asks = watch::Sender::new(false);
+    let last = async || {
+        asks.send_replace(true);
+    };
+    let asked = asks.subscribe();
+    assert!(program.again(&asked, last).await.is_none());
+    let never = async || panic!("there is nothing left to wait for");
+    assert!(program.again(&asked, never).await.is_none());
+    assert!(program.is_due());
 }
 
 #[tokio::test]

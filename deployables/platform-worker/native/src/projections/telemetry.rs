@@ -49,6 +49,18 @@ pub fn start(build: &str, alone: bool) -> Exporting {
     Exporting(telemetry)
 }
 
+/// Sends what is left while the process still listens for signals.
+pub async fn sent(exporting: Option<Exporting>) {
+    let (sent, done) = tokio::sync::oneshot::channel::<()>();
+    let sending = move || {
+        drop(exporting);
+        drop(sent);
+    };
+    if thread::Builder::new().spawn(sending).is_ok() {
+        let _ = done.await;
+    }
+}
+
 /// What a runner says itself, as the TypeScript worker's log has it.
 fn noted(level: notes::Level, said: &str) {
     macro_rules! note {

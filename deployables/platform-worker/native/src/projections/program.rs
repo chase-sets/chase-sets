@@ -82,8 +82,8 @@ pub struct Program {
     again: Cell<Option<u32>>,
 }
 
-/// The program once more in place of this process, which keeps its container, with the same name: what
-/// its lanes had claimed is its own, and nothing that is in memory goes on.
+/// The program once more in place of this process, which keeps its container. Nothing that is in memory
+/// goes on. It has the same name, so the leases that the worker itself holds need not run out first.
 pub struct Again {
     owner: String,
     restarts: u32,
@@ -99,7 +99,12 @@ impl Again {
         };
         let mut next = std::process::Command::new(program);
         next.arg("--worker").env("WORKER_ID", &self.owner);
-        let _ = next.env(RESTARTS, self.restarts.to_string()).exec();
+        let failed = next.env(RESTARTS, self.restarts.to_string()).exec();
+        // Nothing is exported any more.
+        eprintln!(
+            "The platform worker could not begin anew: {}.",
+            failed.kind()
+        );
         ExitCode::FAILURE
     }
 
@@ -177,11 +182,25 @@ impl Program {
         (restarts, pause.min(LONGEST_PAUSE))
     }
 
-    /// What is left to do once `run` has ended, unless it was asked to end.
-    pub fn again(&self) -> Option<Again> {
-        Some(Again {
+    /// Whether `run` has ended in order to begin anew.
+    pub fn is_due(&self) -> bool {
+        self.again.get().is_some()
+    }
+
+    /// What follows then, after `last`, unless it is asked to end until that is done.
+    pub async fn again(
+        &self,
+        asked: &watch::Receiver<bool>,
+        last: impl AsyncFnOnce(),
+    ) -> Option<Again> {
+        let restarts = self.again.get()?;
+        if *asked.borrow() {
+            return None;
+        }
+        last().await;
+        (!*asked.borrow()).then(|| Again {
             owner: self.owner.clone(),
-            restarts: self.again.get()?,
+            restarts,
         })
     }
 

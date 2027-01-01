@@ -2153,17 +2153,18 @@ fn hosting() -> ExitCode {
     // Its exporters keep blocking clients, which start and end outside of the runtime.
     let _exporting = telemetry::start(BUILD, false);
     let stage = Cell::new("configuration");
-    ending(&stage, async |asked| {
+    let done = ending(async |asked| {
         let config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
         host(&stage, config, asked, None).await
-    })
+    });
+    ended(done, &stage)
 }
 
 fn working() -> ExitCode {
-    let exporting = telemetry::start(BUILD, true);
+    let exporting = Cell::new(Some(telemetry::start(BUILD, true)));
     let stage = Cell::new("configuration");
     let again = Cell::new(None);
-    let code = ending(&stage, async |asked| {
+    let done = ending(async |asked| {
         let sockets = program::Sockets::new().map_err(drop)?;
         let env = |name: &str| std::env::var(name).ok();
         let has_file = |path: &str| Path::new(path).is_file();
@@ -2171,27 +2172,36 @@ fn working() -> ExitCode {
         let program = program::Program::read(&env, directory, &has_file);
         let program = program.map_err(|lines| telemetry::missing(&lines))?;
         let hosting = async |config, asked| host(&stage, config, asked, Some(&program)).await;
-        let done = program.run(asked, hosting).await;
-        again.set(program.again());
-        done
+        let done = program.run(asked.clone(), hosting).await;
+        // What it had to tell is sent before another program takes its place.
+        let last = async || {
+            telemetry::ended(done, stage.get());
+            telemetry::sent(exporting.take()).await;
+        };
+        match program.again(&asked, last).await {
+            None if program.is_due() => Ok(()),
+            next => {
+                again.set(next);
+                done
+            }
+        }
     });
-    // What it had to tell is sent before another program takes its place.
-    drop(exporting);
-    again.take().map_or(code, program::Again::begin)
+    match again.take() {
+        Some(again) => again.begin(),
+        None => ended(done, &stage),
+    }
 }
 
-/// Runs the process until it ends or is asked to, and says how it ended.
-fn ending(
-    stage: &Cell<&'static str>,
-    run: impl AsyncFnOnce(watch::Receiver<bool>) -> Result<(), ()>,
-) -> ExitCode {
+/// Runs the process until it ends or is asked to.
+fn ending(run: impl AsyncFnOnce(watch::Receiver<bool>) -> Result<(), ()>) -> Result<(), ()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build();
-    let done = match runtime {
-        Ok(runtime) => runtime.block_on(until_asked(run)),
-        Err(_) => Err(()),
-    };
+    runtime.map_err(drop)?.block_on(until_asked(run))
+}
+
+/// Says how it ended.
+fn ended(done: Result<(), ()>, stage: &Cell<&'static str>) -> ExitCode {
     telemetry::ended(done, stage.get());
     match done {
         Ok(()) => ExitCode::SUCCESS,
