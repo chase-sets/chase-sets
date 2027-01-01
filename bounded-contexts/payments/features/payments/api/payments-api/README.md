@@ -258,7 +258,8 @@ Without either it leaves every report to the TypeScript API.
 9. A payment that failed can still be paid, unless another payment for one of its orders may collect, wallet credit
    was used for it, or some of the money went back already.
 10. A dispute, a review and who bears a charge are stored once for each time Stripe tells something else of them. A
-    warning of a fraud is stored once.
+    warning of a fraud is stored once. A dispute that began as the bank's question can follow a refund of the whole
+    payment. When Stripe says that it withdrew nothing for it, that is stored with it (`fundsWithdrawn: false`).
 11. A saved method is kept with what its buyer agreed to, and others are told of all the account's methods in the
     same transaction. For an agent whose grant was revoked it is stored as removed. Stripe is then asked to detach it,
     once that is on record and under one key for good. When that fails, the reconciliation of payments does it.

@@ -497,7 +497,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "    case \"RecordPaymentDispute\": {",
             "\n    case \"",
-            0x18f5_c56d_fb91_59aa,
+            0xc628_8dd0_8332_d34d,
         ),
         (
             DOMAIN,
@@ -841,7 +841,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "const disputeIsDecided",
             "\n/** The code of a refund that has to wait",
-            0xd53d_5b87_a7c1_8dc6,
+            0x181e_d43f_7292_a2ea,
         ),
         (
             DISPUTES,

@@ -240,6 +240,19 @@ fn a_refund_and_a_dispute_say_how_much_and_why() {
         dispute(created, "needs_response", fees),
         ("created", Some(1_000), None)
     );
+    for (transactions, withdrew) in [
+        (json!([]), Some(false)),
+        (json!([{ "amount": 0 }, { "amount": -0.0 }]), Some(false)),
+        (json!([{ "amount": 0 }, { "amount": -1 }]), Some(true)),
+        (json!([{ "amount": "0" }]), Some(true)),
+        (json!([{}]), Some(true)),
+        (json!(null), None),
+        (json!({}), None),
+    ] {
+        let object = json!({ "id": "dp_1", "balance_transactions": transactions.clone() });
+        let told = told(created, object).dispute.unwrap();
+        assert_eq!(told.withdrew, withdrew, "{transactions}");
+    }
     // Less than nothing is no fee.
     let back = json!([{ "fee": -500, "currency": "usd" }]);
     let object = json!({ "id": "dp_1", "balance_transactions": back });

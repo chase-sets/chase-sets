@@ -4141,6 +4141,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                   disputeLifecycleState: webhookEvent.disputeLifecycleState,
                   disputeReason: webhookEvent.disputeReason,
                   disputeEvidenceDueAt: webhookEvent.disputeEvidenceDueAt,
+                  fundsWithdrawn: webhookEvent.disputeFundsWithdrawn ?? null,
                   amount: webhookEvent.amount ?? null,
                   disputedAt: webhookEvent.occurredAt,
                 },

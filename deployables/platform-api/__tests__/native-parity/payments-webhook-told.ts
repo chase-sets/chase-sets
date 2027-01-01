@@ -1,3 +1,4 @@
+import type { JsonObject } from "@chase-sets/primitives/json";
 import type { Bench } from "./bench";
 import { sides } from "./databases";
 import { payment } from "./payments-fixtures";
@@ -337,6 +338,84 @@ export async function asides(bench: Bench) {
     ["a time nobody lives to see", { evidence_details: { due_by: 1e14 } }, "handler-failure"],
   ] as const satisfies readonly (readonly [string, Row, Outcome])[]) {
     await hears(bench, `a dispute with ${name}`, n, dispute("created", change), outcome);
+  }
+  // What the bank began by asking about can become a dispute after the payment was refunded. Stripe then says that it
+  // took nothing, and only that is recorded.
+  const told = (n: number, message: string, change: JsonObject = {}) =>
+    factsOf(n).fact("-disputed", {
+      orderIds: [namesOf(n).order],
+      buyerAccountId: namesOf(n).account,
+      providerEventId: `evt_${message}_${n}`,
+      providerDisputeId: `dp_parity_${n}`,
+      amount: "15.50",
+      processorStatus: message,
+      disputeStatus: "charge.dispute.created",
+      disputeMessage: message,
+      disputeLifecycleState: "created",
+      disputedAt: then,
+      ...change,
+    });
+  const wanted = (n: number, amount: string) =>
+    factsOf(n).fact("-refund-requested", {
+      refundId: `rfd_parity_${n}`,
+      orderIds: [namesOf(n).order],
+      amount,
+      requestedAt: then,
+    });
+  const asks = "warning_needs_response";
+  const whole = (n: number) => [told(n, asks), factsOf(n).refunded("15.50")];
+  const nothing = [{ amount: 0, fee: 0, currency: "usd" }];
+  const taken = [...nothing, { amount: -1_550, fee: 1_500, currency: "usd" }];
+  for (const [name, history, change, tookNothing] of [
+    ["nothing", whole, { balance_transactions: nothing }, true],
+    ["nothing, without a transaction", whole, { balance_transactions: [] }, true],
+    ["nothing, and is lost", whole, { balance_transactions: nothing, status: "lost" }, true],
+    ["the money", whole, { balance_transactions: taken }, false],
+    ["it does not say what", whole, { balance_transactions: null }, false],
+    ["it does not say how much", whole, {}, false],
+    ["nothing, and only asks", whole, { balance_transactions: nothing, status: "warning_under_review" }, false],
+    ["nothing before a refund", (n) => [told(n, asks)], { balance_transactions: nothing }, false],
+    ["nothing before a refund of all", (n) => [told(n, asks), wanted(n, "15.50")], { balance_transactions: [] }, true],
+    [
+      "nothing before the rest is refunded",
+      (n) => [told(n, asks), factsOf(n).refunded("3.50"), wanted(n, "12.00")],
+      { balance_transactions: [] },
+      true,
+    ],
+    [
+      "nothing before a refund of a part",
+      (n) => [told(n, asks), factsOf(n).refunded("3.50"), wanted(n, "11.99")],
+      { balance_transactions: [] },
+      false,
+    ],
+    ["nothing, and never asked", (n) => [factsOf(n).refunded("15.50")], { balance_transactions: nothing }, false],
+    [
+      "nothing, and asked about another",
+      (n) => [told(n, asks, { providerDisputeId: "dp_else" }), factsOf(n).refunded("15.50")],
+      { balance_transactions: nothing },
+      false,
+    ],
+    [
+      "nothing, and its question came late",
+      (n) => [
+        factsOf(n).refunded("15.50"),
+        told(n, "needs_response", { disputedAt: new Date(Date.parse(then) + 60_000).toISOString() }),
+        told(n, asks),
+      ],
+      { balance_transactions: nothing },
+      true,
+    ],
+  ] as const satisfies readonly (readonly [string, (n: number) => NonNullable<Known["events"]>, Row, boolean])[]) {
+    const label = `a dispute for which Stripe took ${name}`;
+    await begin((n) => ({ events: [factsOf(n).created(), factsOf(n).captured(), ...history(n)] }));
+    await hears(bench, label, n, dispute("updated", change), "taken");
+    const { rows } = await on(bench, sides[1]).query<{ said: boolean | null }>(
+      `SELECT (payload->>'fundsWithdrawn')::boolean AS said FROM event_store_events
+        WHERE stream_id = $1 AND event_type = 'payments.payment-disputed' ORDER BY stream_version DESC LIMIT 1`,
+      [`payments.payment-${payment(n)}`],
+    );
+    const said = rows[0]?.said ?? null;
+    bench.compare.note(label, said === (tookNothing ? false : null) ? null : `is recorded as ${said}`);
   }
   const byCharge = { payment_intent: null };
   await begin();
