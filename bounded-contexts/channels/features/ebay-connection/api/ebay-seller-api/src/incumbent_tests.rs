@@ -12,6 +12,7 @@ const ORDERS: &str = include_str!("../../../../ebay-orders/api/runtime.ts");
 const ORDER_RULES: &str = include_str!("../../../../ebay-orders/domain/orders.ts");
 const REASON: &str = include_str!("../../../../ebay-orders/read-model/check-reason.ts");
 const SALES: &str = include_str!("../../../../ebay-orders/read-model/store.ts");
+const ADDED: &str = include_str!("../../../../ebay-orders/read-model/added-cards.ts");
 const LABELS: &str = include_str!("../../../../ebay-listing-labels/api/runtime.ts");
 const LABEL_RULES: &str = include_str!("../../../../ebay-listing-labels/domain/listing-labels.ts");
 const LABEL_RUNS: &str = include_str!("../../../../ebay-listing-labels/read-model/store.ts");
@@ -141,7 +142,7 @@ fn the_typescript_is_the_one_this_follows() {
             SALES,
             "export async function readEbaySalesStatus(",
             "",
-            0x8ab4_aeba_4bc7_a2c6,
+            0xcb6e_7778_570d_6b65,
         ),
         (
             LABELS,
@@ -291,9 +292,22 @@ fn the_typescript_is_the_one_this_follows() {
 fn the_statements_are_the_typescripts() {
     let reason = part(REASON, "`CASE", "`;").replace("${line}", "line");
     let reason = reason.trim_start_matches('`');
+    assert!(ORDER_RULES.contains("const minute = 60_000;"));
+    assert!(ORDER_RULES.contains("const day = 24 * 60 * minute;"));
+    assert!(ORDER_RULES.contains("addedAskBackMs: day,"));
+    let ask_back = part(ADDED, "const askBackSql = ", "\n");
+    assert_eq!(
+        ask_back,
+        "const askBackSql = `interval '${ebayOrderReading.addedAskBackMs / 1000} seconds'`;"
+    );
+    let added = part(ADDED, "`(SELECT min(stock.updated_at)", "`;")
+        .trim_start_matches('`')
+        .replace("${askBackSql}", "interval '86400 seconds'")
+        .replace("${connection}", "$1");
     let sales = SALES
         .replace('\r', "")
         .replace("${ebayOrderCheckReasonSql(\"line\")}", reason)
+        .replace("${addedCardsCountFromSql(\"$1\")}", &added)
         .replace("${readLinkSql}", "(ended_at IS NULL OR ended_at>now()-interval '2592000 seconds')")
         .replace(
             "${line}",

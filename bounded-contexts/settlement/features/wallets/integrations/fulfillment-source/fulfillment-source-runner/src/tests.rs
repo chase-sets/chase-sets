@@ -294,7 +294,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "    async creditSellerCapture(params, context) {",
             "Wallet ledger entry posting did not converge.",
-            0x2e4d_6676_3675_8170,
+            0x3763_f250_3121_88f7,
         ),
         (
             RUNTIME,
@@ -372,7 +372,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "function hasLedgerEntry(",
             "  switch (command.type) {",
-            0x3b2e_1c68_bd2b_2893,
+            0x18f5_68ec_ba82_a783,
         ),
         (
             DOMAIN,
@@ -384,7 +384,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "    case \"PostLedgerEntry\":",
             "    case \"MarkLedgerEntryAvailable\": {",
-            0xf4b1_ecd7_c7e3_d195,
+            0xc8e6_3da0_93d7_7dd5,
         ),
         (
             DOMAIN,
@@ -402,7 +402,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "export const evolveWallet",
             "",
-            0x239c_ac0e_9742_5120,
+            0x808e_eed9_ec59_d366,
         ),
         (
             PREPAID_TS,
@@ -1380,7 +1380,9 @@ fn a_refund_of_a_whole_sale_takes_its_pending_money_first() {
             }
             wallet::POSTED => {
                 assert!(data.get("prepaidPortions").is_none());
-                format!("post {}", data["amount"]).replace('"', "")
+                let is_pending = data["fundsStatus"] == "pending";
+                let word = if is_pending { "wait" } else { "post" };
+                format!("{word} {}", data["amount"]).replace('"', "")
             }
             wallet::ENTERED => format!("enter {}", data["balanceAmount"]).replace('"', ""),
             wallet::RECOVERED => format!("recover {}", data["balanceAmount"]).replace('"', ""),
@@ -1408,10 +1410,7 @@ fn a_refund_of_a_whole_sale_takes_its_pending_money_first() {
         (format!("{freed} 11.01, enter -0.01"), -1, 500)
     );
     // A cent less leaves something of the sale to wait for.
-    assert_eq!(
-        told(&both, &refund(1099)),
-        ("post 10.99, enter -10.99".into(), -1099, 1600)
-    );
+    assert_eq!(told(&both, &refund(1099)), ("wait 10.99".into(), 0, 501));
     // The refund that completes the earlier ones frees it, and ends the debt they made.
     let part = of_sale("led_r", "refund", "4.00", "available");
     let entered = (wallet::ENTERED, json!({ "enteredAt": AT }));
@@ -1479,14 +1478,137 @@ fn a_refund_of_a_whole_sale_takes_its_pending_money_first() {
         told(&partly, &refund(600)),
         ("free led_a 10.00, free led_p 4.00, post 6.00".into(), 0, 0)
     );
-    assert_eq!(
-        told(&partly, &refund(599)),
-        ("post 5.99, enter -5.99".into(), -599, 600)
-    );
+    assert_eq!(told(&partly, &refund(599)), ("wait 5.99".into(), 0, 1));
     let cleared = [of_sale("led_a", "sale", "10.00", "available"), part];
     assert_eq!(
         told(&cleared, &refund(600)),
         ("free led_p 4.00, post 6.00".into(), 0, 0)
+    );
+}
+
+/// A refund of a part takes its sale's pending money, and other money only for the rest.
+#[test]
+fn a_refund_of_a_part_is_pending_with_its_sale() {
+    let at = json!("2026-12-02T00:00:00.000Z");
+    let refund = |cents| Posting {
+        entry: "led_refund".into(),
+        kind: "refund",
+        cents,
+        payment: Some("pay_1".into()),
+        ..posting(&at)
+    };
+    let told = |history: &[(&'static str, Value)], posting: &Posting<'_>| {
+        let mut wallet = fold(&[&[opened("usd")], history].concat()).unwrap();
+        let events = wallet.post(posting)?;
+        wallet.record(&events).unwrap();
+        let line = |(kind, data): &(&str, Value)| {
+            let text = |name: &str| data.get(name).and_then(Value::as_str).unwrap_or("-");
+            match *kind {
+                wallet::POSTED => {
+                    let own = (&data["orderId"], &data["paymentId"], &data["postedAt"]);
+                    assert_eq!(own, (&json!("ord_1"), &json!("pay_1"), &at));
+                    assert_eq!(text("description"), posting.description.trim());
+                    assert!(data.get("prepaidPortions").is_none());
+                    let (id, amount, funds) = ("ledgerEntryId", "amount", "fundsStatus");
+                    format!("{} {} {}", text(id), text(amount), text(funds))
+                }
+                wallet::ENTERED => format!("enter {}", text("balanceAmount")),
+                wallet::RECOVERED => format!("recover {}", text("balanceAmount")),
+                other => other.into(),
+            }
+        };
+        let lines: Vec<_> = events.iter().map(line).collect();
+        Ok::<_, Stop>((lines.join(", "), wallet.available(), wallet.pending()))
+    };
+    let is = |line: &str, available: i64, pending: i64| Ok((line.to_owned(), available, pending));
+    let own = entry("led_own", "credit", "0.32", json!({}));
+    let sale = of_sale("led_a", "sale", "10.04", "pending");
+    let waits = |id: &str, amount: &str| of_sale(id, "refund", amount, "pending");
+
+    // The seller's other money is not touched, however often a part is refunded.
+    let mut history = vec![own.clone(), sale.clone()];
+    assert_eq!(
+        told(&history, &refund(300)),
+        is("led_refund 3.00 pending", 32, 704)
+    );
+    history.push(waits("led_r1", "3.00"));
+    assert_eq!(
+        told(&history, &refund(400)),
+        is("led_refund 4.00 pending", 32, 304)
+    );
+    // Added money cannot pay a refund either.
+    let added = json!({
+        "accountId": "acc_s", "fundingId": "wfp_1", "requestedAmount": "20.00",
+        "feeAmount": "0.89", "currencyCode": "usd", "capturedAt": AT,
+    });
+    let funded = [&history[..], &[(wallet::prepaid::FUNDED, added)]].concat();
+    assert_eq!(
+        told(&funded, &refund(400)),
+        is("led_refund 4.00 pending", 32, 304)
+    );
+
+    // What was made available before pays what the pending money does not cover.
+    let split = [
+        of_sale("led_a", "sale", "9.00", "available"),
+        of_sale("led_b", "rebate", "1.04", "pending"),
+    ];
+    let parts = "led_refund_pending 1.04 pending, led_refund 1.96 available";
+    assert_eq!(told(&split, &refund(300)), is(parts, 704, 0));
+    assert_eq!(
+        told(&split, &refund(104)),
+        is("led_refund 1.04 pending", 900, 0)
+    );
+    let cent = "led_refund_pending 1.04 pending, led_refund 0.01 available";
+    assert_eq!(told(&split, &refund(105)), is(cent, 899, 0));
+    // Pending refunds that take all of it leave nothing for the next.
+    let taken = [&split[..], &[waits("led_r1", "1.04")]].concat();
+    assert_eq!(
+        told(&taken, &refund(300)),
+        is("led_refund 3.00 available", 600, 0)
+    );
+    let beyond = [&split[..], &[waits("led_r1", "1.05")]].concat();
+    assert_eq!(
+        told(&beyond, &refund(300)),
+        is("led_refund 3.00 available", 600, -1)
+    );
+
+    // Only the rest can enter a debt, and only it can be refused, both parts with it.
+    let spent = [&split[..], &[entry("led_x", "debit", "8.00", json!({}))]].concat();
+    let owing = format!("{parts}, enter -0.96");
+    assert_eq!(told(&spent, &refund(300)), is(&owing, -96, 0));
+    let strict = Posting {
+        overdraw: false,
+        ..refund(300)
+    };
+    assert_eq!(told(&spent, &strict), Err(Stop::Poison));
+    assert_eq!(told(&split, &strict), is(parts, 704, 0));
+    let covered = Posting {
+        overdraw: false,
+        ..refund(1003)
+    };
+    assert_eq!(
+        told(std::slice::from_ref(&sale), &covered),
+        is("led_refund 10.03 pending", 0, 1)
+    );
+
+    // A refund that is there is not posted again, whole or in parts, and no other entry may
+    // have the pending part's name.
+    let again = [&split[..], &[waits("led_refund", "1.00")]].concat();
+    assert_eq!(told(&again, &refund(300)), is("", 900, 4));
+    let named = [&split[..], &[waits("led_refund_pending", "0.50")]].concat();
+    assert_eq!(told(&named, &refund(300)), Err(Stop::Poison));
+
+    // Another order of the same payment pays nothing.
+    let other = entry(
+        "led_c",
+        "credit",
+        "5.00",
+        json!({ "fundsStatus": "pending", "orderId": "ord_2", "paymentId": "pay_1" }),
+    );
+    let sold = of_sale("led_a", "sale", "10.00", "available");
+    assert_eq!(
+        told(&[sold, other], &refund(300)),
+        is("led_refund 3.00 available", 700, 500)
     );
 }
 
@@ -1619,7 +1741,13 @@ fn a_fact_of_a_debit_takes_its_amount_from_what_is_available() {
         );
     }
     for direction in [Value::Null, json!("debit")] {
-        assert_eq!(history(direction, "3.001"), Err(Stop::Poison));
+        for amount in ["3.001", "-3.00", "--3.00", " 3.00"] {
+            assert_eq!(
+                history(direction.clone(), amount),
+                Err(Stop::Poison),
+                "{amount}"
+            );
+        }
     }
 }
 

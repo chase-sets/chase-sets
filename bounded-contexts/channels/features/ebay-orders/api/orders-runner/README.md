@@ -94,7 +94,7 @@ The Channels role needs:
 - SELECT on `channel_connections`, `channels_connection_credentials`,
   `channels_ebay_disconnect_records`, `channels_channel_listing_links`,
   `channels_listing_publication_facts`, `channels_inventory_item_facts`,
-  `channels_inventory_hold_facts`,
+  `channels_inventory_hold_facts`, `channels_ebay_listing_stock`,
   `channel_fulfillment_item_facts`, `channel_order_observations` and
   `channel_fulfillment_observations`;
 - SELECT and UPDATE on `channels_ebay_seller_bindings`, which is only locked,

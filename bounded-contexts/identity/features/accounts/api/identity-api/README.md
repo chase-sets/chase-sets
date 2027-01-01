@@ -154,7 +154,9 @@ invitation that is made, sent again, cancelled or declined; a member's role, end
 tool refuses before its command, it refuses in the order and the words of its `mcp.ts`. The host keeps the key an agent
 sends, so none of the receipts below is written.
 
-1. The two tools that also send an invitation to whoever is asked stay with the TypeScript API, because Auth sends it.
+1. The two tools that also send an invitation to whoever is asked are offered by
+   [Auth](../../../../../auth/support/runtime-support/auth-api/README.md#what-agents-read-and-change), which sends it.
+   What they store is made here.
 2. A text with the character NUL is refused. In the TypeScript it fails when it is stored, and its caller is told that the
    outcome is unknown.
 3. When an invitation ends has to be a time with a zone, as for [the route](#a-command).

@@ -227,11 +227,13 @@ impl Listed {
     }
 }
 
-/// Whatever keeps it from being done is told alike. What nobody knows is no refusal: the checkout then
-/// looks up what became of its attempt.
+/// What Inventory itself refuses is told alike. What nobody knows is no refusal: where another change was
+/// first, took too long or got no answer to its COMMIT, it may be done all the same, and the checkout looks up what
+/// became of its attempt.
 fn declined(stop: Stop, code: &str, message: &str) -> Result<Answer, Failed> {
     match stop {
         Stop::Failed(failed) => Err(failed),
+        Stop::Overtaken(why) | Stop::Unconfirmed(why) => Err(Failed(why.into())),
         _ => Ok(Answer::error(StatusCode::CONFLICT, code, message)),
     }
 }
@@ -284,13 +286,8 @@ pub async fn reserve(dbs: [&Pool; 2], checkout: &Pool, call: Call) -> Result<Ans
     }
 }
 
-/// Only what Inventory itself refuses is told as refused. Where another change was first or took too long, the stock
-/// may be kept all the same.
 fn unkept(stop: Stop) -> Result<Answer, Failed> {
-    match stop {
-        Stop::Overtaken(why) => Err(Failed(why.into())),
-        stop => declined(stop, "validation_failed", NOT_KEPT_TEXT),
-    }
+    declined(stop, "validation_failed", NOT_KEPT_TEXT)
 }
 
 async fn take(work: &mut Work<'_>, of: &Reserving, is_open: bool, at: i64) -> Result<Value, Stop> {
@@ -757,11 +754,7 @@ mod tests {
 
     #[test]
     fn only_what_is_known_not_to_be_done_is_a_refusal() {
-        for stop in [
-            Stop::refused(DIFFERENT),
-            Stop::Reserved(vec![]),
-            Stop::Overtaken(mutations::OVERTAKEN.into()),
-        ] {
+        for stop in [Stop::refused(DIFFERENT), Stop::Reserved(vec![])] {
             let answer = declined(stop, NOT_RELEASED, NOT_RELEASED_TEXT).unwrap();
             assert_eq!(answer.status, StatusCode::CONFLICT);
             assert_eq!(answer.body["error"]["message"], NOT_RELEASED_TEXT);
@@ -775,7 +768,11 @@ mod tests {
             assert_eq!(answer.body["error"]["message"], NOT_KEPT_TEXT);
         }
         for why in [mutations::OVERTAKEN, mutations::TIMED_OUT] {
-            assert!(unkept(Stop::Overtaken(why.into())).is_err());
+            for stop in [Stop::Overtaken, Stop::Unconfirmed] {
+                let stop = || stop(why.into());
+                assert!(declined(stop(), NO_MORE_TIME, NO_MORE_TIME_TEXT).is_err());
+                assert!(unkept(stop()).is_err());
+            }
         }
         assert_eq!(
             missing(NOT_FOUND).body,

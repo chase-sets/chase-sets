@@ -956,6 +956,8 @@ export function createIdleSocket(path: string | (() => string)): IdlePort {
 export type ScheduleRun = Readonly<{
   /** Once the connection has ended, however it did. */
   ended: Promise<void>;
+  /** Tells a groups' schedule that a source was written. It looks there at once, within limits of its own. */
+  look: (sourceContextName: string) => void;
   /** Lets the turn under way finish, after which the host ends the connection. */
   stop: () => void;
   /** Hangs up, which stops the schedule too. */
@@ -992,7 +994,14 @@ export function createScheduleSocket(path: string | (() => string)): SchedulePor
     (fingerprint, lines, onLine) => {
       const text = [`${verb} ${attested(fingerprint)}`, ...lines.map((line) => line + "\n")].join("");
       const connection = conversation(endpoint(), text, onLine);
-      return { ended: connection.ended, stop: () => connection.write("stop\n"), kill: connection.kill };
+      return {
+        ended: connection.ended,
+        look: (sourceContextName) => {
+          if (CONTEXT.test(sourceContextName)) connection.write(`look ${sourceContextName}\n`);
+        },
+        stop: () => connection.write("stop\n"),
+        kill: connection.kill,
+      };
     };
   return {
     attest: async (signal) => {

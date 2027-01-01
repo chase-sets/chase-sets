@@ -14,7 +14,7 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 
 /// For the lease. After that a caller is told to try again.
-const WAIT: Duration = Duration::from_secs(5);
+pub const WAIT: Duration = Duration::from_secs(5);
 /// For the appends in progress once it has the lease. The incumbent renews its lease and waits as
 /// long as they take. The host ends a request after 30 seconds, so a caller is told before that.
 const LOOK: Duration = Duration::from_secs(20);
@@ -66,13 +66,13 @@ impl Reads for Open {
     }
 }
 
-/// Takes the lease until the transaction ends. None if others had it all the time.
-pub async fn lease(db: &Pool) -> Result<Option<Open>, StoreError> {
+/// Takes the lease until the transaction ends. None if others had it for as long as the caller waits.
+pub async fn lease(db: &Pool, wait: Duration) -> Result<Option<Open>, StoreError> {
     let holder = create_id("lse");
     let since = Instant::now();
     let mut pause = PAUSE.0;
     loop {
-        let left = WAIT.saturating_sub(since.elapsed());
+        let left = wait.saturating_sub(since.elapsed());
         if left < Duration::from_millis(1) {
             return Ok(None);
         }
@@ -100,7 +100,7 @@ pub async fn give<R: Record>(
     key: &str,
     decide: impl FnOnce(Option<&R>) -> Result<Event, Refused>,
 ) -> Result<Value, Stop> {
-    let open = lease(commands.db).await?;
+    let open = lease(commands.db, WAIT).await?;
     let mut open = open.ok_or_else(|| Refused(BUSY.into()))?;
     match write(commands, &mut open, (stream, id), key, decide).await {
         Ok((seen, stored)) => {

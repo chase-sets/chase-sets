@@ -56,6 +56,9 @@ pub struct ToolCall {
     pub is_repeat: bool,
     /// The origin the caller used.
     pub origin: String,
+    /// Where the caller is, if the proxy in front says so, for a limit that counts by it. It is not to be logged or
+    /// told.
+    pub address: Option<String>,
     pub trace: Option<Trace>,
 }
 
@@ -185,10 +188,14 @@ impl Stopped {
         }
     }
 
-    /// What a route answers, for an agent, who is refused in the same words. What failed there failed here.
+    /// What a route answers, for an agent, who is refused in the same words. What failed there failed here, and so did
+    /// what may be stored although it was refused: a refusal is kept under the key of its call.
     pub fn of(answer: Answer) -> Result<Value, Self> {
         if answer.status.is_success() {
             return Ok(answer.body);
+        }
+        if answer.is_unconfirmed() {
+            return Err(Failed("nobody knows whether a change was stored".into()).into());
         }
         let words = answer.body["error"]["message"].as_str();
         let words = words.filter(|_| answer.status.is_client_error());
@@ -254,6 +261,7 @@ mod tests {
             is_operators: false,
             is_repeat: false,
             origin: String::new(),
+            address: None,
             trace: None,
         }
     }
@@ -342,7 +350,16 @@ mod tests {
     fn a_refusal_has_the_words_of_its_route() {
         assert_eq!(Stopped::of(Answer::ok(json!([1]))), Ok(json!([1])));
         let refused = Answer::error(StatusCode::NOT_FOUND, "not_found", "Not here.");
-        assert_eq!(Stopped::of(refused), Err(Stopped::told("Not here.")));
+        assert_eq!(
+            Stopped::of(refused.clone()),
+            Err(Stopped::told("Not here."))
+        );
+        let unconfirmed = refused.clone().unconfirmed();
+        assert_eq!(
+            (unconfirmed.status, &unconfirmed.body),
+            (refused.status, &refused.body)
+        );
+        assert!(matches!(Stopped::of(unconfirmed), Err(Stopped::Failed(_))));
         for (status, body) in [
             (StatusCode::CONFLICT, Value::Null),
             (

@@ -165,6 +165,8 @@ export type PlatformWorkerConfig = Readonly<{
   nativeTurns: "one" | "small" | "any";
   /** Whether that schedule also runs the native jobs. */
   nativeJobSchedule: "off" | "native";
+  /** Whether the wake relay tells that schedule of events instead of storing wakes for its groups. */
+  nativeWake: "off" | "native";
   /** Whether the native host sends its own log lines to this worker's collector. */
   nativeTelemetry: "off" | "native";
   /**
@@ -580,6 +582,7 @@ export function loadConfig(): PlatformWorkerConfig {
     nativeScheduler,
     nativeTurns: loadNativeTurns(process.env.WORKER_NATIVE_TURNS, nativeScheduler),
     nativeJobSchedule: loadNativeJobSchedule(process.env.WORKER_NATIVE_JOB_SCHEDULE, nativeScheduler),
+    nativeWake: loadNativeWake(process.env.WORKER_NATIVE_WAKE, nativeScheduler),
     nativeTelemetry: loadNativeTelemetryMode(process.env.WORKER_NATIVE_TELEMETRY, discoveryCategoryHost),
     discoveryCategoryHostUrls: loadDiscoveryCategoryHostUrls(process.env),
     ...optionalDiscoveryLocalHost(loadDiscoveryLocalHost(process.env, deploymentEnvironment)),
@@ -981,6 +984,15 @@ export function loadNativeJobSchedule(value: string | undefined, scheduler: "off
   const mode = value?.trim() || "off";
   if (mode !== "off" && mode !== "native") {
     throw new Error("WORKER_NATIVE_JOB_SCHEDULE must be off or native.");
+  }
+  return scheduler === "native" ? mode : "off";
+}
+
+/** Only the host's own schedule can be told of an event. Without that this has no effect either. */
+export function loadNativeWake(value: string | undefined, scheduler: "off" | "native"): "off" | "native" {
+  const mode = value?.trim() || "off";
+  if (mode !== "off" && mode !== "native") {
+    throw new Error("WORKER_NATIVE_WAKE must be off or native.");
   }
   return scheduler === "native" ? mode : "off";
 }

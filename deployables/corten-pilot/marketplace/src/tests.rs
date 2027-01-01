@@ -30114,7 +30114,7 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
             } else {
                 vec![]
             };
-            let count = 9 + added.len();
+            let count = 11 + added.len();
             let items: Vec<Value> = added.into_iter().chain([
                 entry("led_purchase", "platform-purchase", "debit", "10.00", json!({ "payment_id": "pay_1" })),
                 entry("led_moving", "payout", "debit", "10.00", json!({ "payout_id": "pyo_moving" })),
@@ -30125,6 +30125,10 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
                 entry("led_disputed", "adjustment", "debit", "12.00", json!({ "order_id": "ord_sold", "payment_id": "pay_2" })),
                 entry("led_adj", "adjustment", "credit", "30.00",
                     json!({ "funds_status": "pending", "adjustment_display_reference": "WADJ-1", "posted_at": "2026-10-21T15:00:00.000Z" })),
+                // One partial refund of a sale of which 4.00 was still pending.
+                entry("led_refund", "refund", "debit", "2.00", json!({ "order_id": "ord_sold", "payment_id": "pay_2" })),
+                entry("led_refund_pending", "refund", "debit", "4.00",
+                    json!({ "funds_status": "pending", "order_id": "ord_sold", "payment_id": "pay_2" })),
                 entry("led_sale", "sale", "credit", "56.83", json!({ "order_id": "ord_sold", "posted_at": "2026-10-20T15:00:00.000Z" })),
             ]).collect();
             Json(json!({ "items": items, "total": count, "count": count })).into_response()
@@ -30560,6 +30564,7 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
         "Payment dispute Oct 23, 2026 −$12.00",
         "Payment dispute money returned Oct 23, 2026 +$12.00",
         "Balance correction Pending Oct 21, 2026 +$30.00 See details",
+        "Refund to a buyer Oct 23, 2026 −$2.00 Refund to a buyer From pending money Oct 23, 2026 −$4.00",
         "Sale Oct 20, 2026 +$56.83",
     ] {
         assert!(shown.contains(says), "{says}: {shown}");
@@ -39449,7 +39454,7 @@ async fn ebay_sales_shows_how_far_orders_were_read_and_only_what_the_seller_must
         "Orders to check: 6 These are the latest 5. More appear as you finish them.",
         "Order 11-501",
         "Quantity: 2",
-        "This sold while your listings were being checked",
+        "tell whether your stock already includes this sale",
         "storage location isn",
         "eBay listing Order 11-503",
         "tell which item in your stock this was",

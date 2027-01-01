@@ -329,6 +329,26 @@
       "value": "true"
     }
   ],
+  "productionPrepaidBalanceEnv": [
+    {
+      "name": "SETTLEMENT_PREPAID_BALANCE_ENABLED",
+      "value": "false"
+    }
+  ],
+  "productionWalletFundingEnv": [
+    {
+      "name": "PRODUCTION_WALLET_FUNDING_APPROVED",
+      "value": "false"
+    },
+    {
+      "name": "PRODUCTION_WALLET_FUNDING_REFERENCE",
+      "value": ""
+    },
+    {
+      "name": "PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST",
+      "value": ""
+    }
+  ],
   "productionEnvOverrides": {
     "CHASE_SETS_CHECKOUT_CLOSED": "true",
     "CATALOG_INTEGRATION_ACTIVATION_MODE": "open",
@@ -534,6 +554,10 @@
         },
         {
           "name": "CHASE_SETS_OFFER_LIFECYCLE_OPEN",
+          "value": "false"
+        },
+        {
+          "name": "CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED",
           "value": "false"
         },
         {

@@ -217,8 +217,8 @@ Thirteen more in `agents/upkeep.rs` change what a shipped item measures and what
 refresh and let it go on, propose and review which set of a provider is which, and stop or repeat work on many sets or
 merge candidates. A mapping is refused by its code, as its route names it.
 
-Five tools stay with the TypeScript API: what takes a promotion's keys from an item, and what asks a provider or plans its
-work, which are a refresh that is run now, sets made from proposals, and a batch of sets that is previewed or confirmed.
+The tool that takes references from an item belongs to [the routes of promotions](../catalog-promotions-api/README.md).
+Four stay with the TypeScript API, which ask a provider or plan its work: a refresh that is run now, sets made from proposals, and a batch of sets that is previewed or confirmed.
 
 ## Database access
 
@@ -617,7 +617,8 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     and one of more than 100,000 rows are 400, with what is wrong with it. Nothing of a file is stored or
     logged.
 96. The host leaves a body over 8 MiB to the TypeScript API, which takes files of up to 16 MiB, and so it does
-    with a file that names more than 10,000 sets or has more than 2 MiB of their names.
+    with a file that names more than 10,000 sets or has more than 2 MiB of their names. The three limits grow with
+    the memory of the host.
 97. A set of a file is looked for by its name among the English sets and expansions that were listed for its game,
     without regard to capitals and blanks. It is one of ours when exactly one of them has the name and exactly
     one of our sets was accepted for that. Every other is told with the reason why it is not.

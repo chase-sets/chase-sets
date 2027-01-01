@@ -20,7 +20,7 @@ use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Pool, Session, StoreError, Stored, append,
     append_all, read_stream, read_to_head,
 };
-use chase_sets_owner_writes::{Failure, Status};
+use chase_sets_owner_writes::{Failure, Status, Step};
 use http::StatusCode;
 use serde_json::Value;
 
@@ -43,7 +43,11 @@ pub fn refused(why: &str) -> Ended {
 }
 
 fn conflict(why: &str) -> Ended {
-    Ended::Told(Answer::error(StatusCode::CONFLICT, "conflict", why))
+    Ended::Told(overtaken(why))
+}
+
+fn overtaken(why: &str) -> Answer {
+    Answer::error(StatusCode::CONFLICT, "conflict", why)
 }
 
 impl Ended {
@@ -93,6 +97,9 @@ impl From<Failure> for Ended {
     fn from(failure: Failure) -> Self {
         match failure {
             Failure::Db(error) => error.into(),
+            Failure::TimedOut(Step::Commit) => {
+                Self::Told(overtaken(&failure.to_string()).unconfirmed())
+            }
             failure => conflict(&failure.to_string()),
         }
     }
@@ -443,6 +450,11 @@ mod tests {
         assert_eq!(overtaken, told);
         assert!(Ended::from(StoreError::Conflict).is_overtaken());
         assert!(!Ended::from(Failure::NotClosing).is_overtaken());
+        for (step, is_unconfirmed) in [(Step::Query, false), (Step::Commit, true)] {
+            let answer = Ended::from(Failure::TimedOut(step)).answer().unwrap();
+            assert_eq!(answer.status, StatusCode::CONFLICT);
+            assert_eq!(answer.is_unconfirmed(), is_unconfirmed);
+        }
         let (code, stale) = status(Failure::NotClosing.into()).unwrap();
         assert_eq!(code, 409);
         assert!(stale.contains("Configuration epoch: not CLOSING"));

@@ -6,6 +6,11 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { buildHelmUpgradeArgs, parseArgs } from "./platform-kubernetes-deployment.mjs";
 import { deployRuntimeEnv, ingressPodCidrs } from "./deploy-runtime-env.mjs";
+import {
+  buildPlatformHelmProductionValues,
+  buildPlatformHelmStagingValues,
+  buildPlatformHelmValues,
+} from "./render-platform-helm-values.mjs";
 
 const { jobs } = parse(readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8"));
 const deployStep = (environment) =>
@@ -136,6 +141,21 @@ describe.each(environments)("%s runtime env", (environment) => {
 
     expect(read(environment, {}, { values })).toEqual(unset);
     expect(read(environment, empty, { values })).toEqual(unset);
+  });
+
+  // The chart gives a container only the settings its own list names, so any other value would be dropped unseen.
+  it("collects nothing that no component takes", () => {
+    const build = { staging: buildPlatformHelmStagingValues, production: buildPlatformHelmProductionValues };
+    const base = buildPlatformHelmValues();
+    const components = { ...base.components, ...build[environment]().components };
+    const taken = new Set(
+      Object.entries(components).flatMap(([name, { env }]) =>
+        (env ?? base.components[name]?.env ?? []).map((entry) => entry.name),
+      ),
+    );
+    const collected = Object.keys(read(environment, variables));
+    expect(collected).not.toHaveLength(0);
+    expect(collected.filter((name) => !taken.has(name))).toEqual([]);
   });
 
   const needed = Object.keys(outputs).filter(

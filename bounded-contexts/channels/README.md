@@ -616,6 +616,7 @@ These eBay records stay:
 | `channels_connection_shipped_message_settings` | The seller's message wording for TCGplayer orders, so an eBay connection normally has no row; projected from the same events |
 | Accepted orders, recorded sales, listing links and event history | Orders, stock and the audit trail still depend on them |
 | `channels_ebay_account_deletion_receipts` and completions | eBay's own notices, on their own 30-day expiry |
+| `channels_ebay_notification_key_names` | The names of eBay's own signing keys, of which a process reads the newest eight per environment; nothing about a seller or buyer |
 
 #### TCGplayer
 

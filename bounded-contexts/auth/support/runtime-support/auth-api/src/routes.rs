@@ -11,7 +11,7 @@ use crate::{
     choosing, claiming, companies, current,
     destinations::Site,
     guests::{self, Guests, Token},
-    invitations::{self, Invitations},
+    invitations::{self, After, Invitations},
     links::Links,
     member,
     passkey_making::{self, Adding, Sent},
@@ -46,10 +46,10 @@ use std::{
 
 pub const CURRENT: &str = "/api/auth/session";
 pub const CURRENT_STAFF: &str = "/api/auth/admin/session";
-const SESSIONS: &str = "/api/auth/sessions";
-const SESSION: &str = "/api/auth/sessions/{id}";
-const REVOKE: &str = "/api/auth/sessions/{id}/revoke";
-const SWITCH: &str = "/api/auth/sessions/{id}/switch-account";
+pub const SESSIONS: &str = "/api/auth/sessions";
+pub const SESSION: &str = "/api/auth/sessions/{id}";
+pub const REVOKE: &str = "/api/auth/sessions/{id}/revoke";
+pub const SWITCH: &str = "/api/auth/sessions/{id}/switch-account";
 pub const SIGN_OUT: &str = "/api/auth/sign-out";
 pub const PASSWORD_SIGN_IN: &str = "/api/auth/password-sign-in";
 pub const CHOICES: &str = "/api/auth/account-selection/resolve";
@@ -91,7 +91,7 @@ pub const CONSENT: &str = "/api/auth/registration-consent";
 /// More than any page sends to sign somebody in. What a passkey signed is a few kilobytes.
 const MOST_PROOF: usize = 64 * 1024;
 /// Where Auth looks for the grants of agents.
-const IDENTITY: &str = "identity";
+pub const IDENTITY: &str = "identity";
 /// What says who somebody is.
 const WHO: Waits = Waits::On(&[
     "auth-session-projection",
@@ -726,7 +726,7 @@ impl Routes {
         }
         let asked = (&*self.page(&call)?, &*call.address());
         let by = (&self.requests.admission, self.password.lifetimes);
-        let of = (&call.headers, trace);
+        let of = (After::Named(&call.headers), trace);
         let link = self
             .invitations
             .link((&self.db, &identity), by, of, &body, asked);

@@ -127,7 +127,10 @@ export function createEbayAccountDeletionRoutes({
     }
     try {
       const result = await recordReceipt?.(notice);
-      if (result === "recorded" || result === "duplicate") return respond(200, "received");
+      if (result === "recorded" || result === "duplicate") {
+        await keyAuthority.keepName(signature.kid);
+        return respond(200, "received");
+      }
       if (result === "conflict") return respond(409, "ebay_account_deletion_receipt_conflict");
     } catch {
       /* A failed transaction must never be acknowledged. */

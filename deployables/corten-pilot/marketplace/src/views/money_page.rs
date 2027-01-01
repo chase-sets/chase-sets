@@ -792,7 +792,12 @@ fn EntryRow<'a>(t: MoneyMsg, p: Pilot, clock: Clock, entry: &'a WalletEntry, may
                     <span class={Strong}>{activity(p, entry)}</span>
                     if entry.funds_status == "pending" {
                         <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
-                            {p.money_activity_pending()}
+                            // A refund taken from pending money is paid: only the sale it came out of still waits.
+                            if (entry.kind.as_str(), entry.direction.as_str()) == ("refund", "debit") {
+                                {p.money_activity_from_pending()}
+                            } else {
+                                {p.money_activity_pending()}
+                            }
                         </span>
                     }
                 </p>
