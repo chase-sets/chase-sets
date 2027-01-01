@@ -444,7 +444,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  const createOrdersFromPlan = async (",
             "\n  const buildAcceptedOfferPlan",
-            0xefd6_46ea_8b59_7ff6,
+            0xa214_6049_9844_43d9,
         ),
         (
             RUNTIME,
@@ -492,7 +492,7 @@ fn the_typescript_is_the_one_this_follows() {
             CLAIMS,
             "export async function claimOrderSource(",
             "",
-            0xf9fc_ac00_a365_711b,
+            0xe76c_213c_d1a7_67d5,
         ),
         (
             SUPPLY,
