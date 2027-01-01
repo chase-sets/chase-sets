@@ -27,11 +27,10 @@ pub const LATEST: &str = "WITH latest AS MATERIALIZED ( SELECT job_id, created_a
 
 /// It names nobody, and it is null before the first one.
 pub async fn read(db: &Pool, scope: &str, caller: &Caller) -> Result<Answer, Failed> {
-    let (promoting, later) = (PROMOTING.map(str::to_owned), LATER.map(str::to_owned));
     let binds = [
         Bind::Text(scope),
-        Bind::Texts(&promoting),
-        Bind::Texts(&later),
+        Bind::Texts(&PROMOTING),
+        Bind::Texts(&LATER),
         Bind::Text(STOPPED),
         Bind::Text(&caller.tenant_id),
         Bind::Text(&caller.account_id),
