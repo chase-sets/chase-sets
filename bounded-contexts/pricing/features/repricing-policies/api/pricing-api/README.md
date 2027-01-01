@@ -101,6 +101,10 @@ Pricing Health is told from these parts:
    the [round planner's](../../../repricing-engine/domain/round-planner-native/README.md), and the
    Economics those of the [resolver](../../../economics/api/economics-resolver-native/README.md).
 
+The [seller desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README.md) of
+Marketplace asks `attention.rs` for the same summary. It is told of a halt from the halt's own events,
+and the route from the row that a projection keeps.
+
 ## Who may read what
 
 1. Everything about repricing needs `pricing.view`, and an upload needs `listings.manage`. Whether
@@ -159,7 +163,7 @@ For the changes its login needs besides:
    [closing a configuration](../../../../../../infrastructure/event-core-postgres/native-owner-writes/README.md#database-access)
    needs in the database of the change.
 
-It also reads three databases of other contexts:
+It also reads four databases of other contexts:
 
 1. `DATABASE_URL_MARKETPLACE`, where its login needs `SELECT` on `marketplace_listing_pages`: the names
    of the listings in an activity are Marketplace's own. A change of a policy or of the halt also writes
@@ -169,6 +173,10 @@ It also reads three databases of other contexts:
    category is Catalog's own.
 3. `DATABASE_URL_COMMERCIAL_TERMS`, where its login needs `SELECT` on `commercial_terms_account_pages` and
    `platform_policy_documents`: what a seller is charged is Commercial Terms' own.
+4. `DATABASE_URL_AUTHENTICITY`, where its login needs `SELECT` on `event_store_events` and `USAGE` on
+   `event_store_events_global_position_seq`: the waits look there for the events of a change that Pricing
+   handles. They look the same way into Inventory, Ordering, Fulfillment, Payments, Settlement and Channels, whose
+   databases the host has only where it answers those contexts, or others that read them.
 
 ## What it refuses and what it keeps
 

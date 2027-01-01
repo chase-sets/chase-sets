@@ -199,7 +199,11 @@ impl Native {
 
         let actor = match rule.access {
             Access::Open => None,
-            Access::Optional | Access::SignedIn | Access::Permission(_) | Access::AnyOf(_) => {
+            Access::Optional
+            | Access::SignedIn
+            | Access::Permission(_)
+            | Access::AnyOf(_)
+            | Access::AllOf(_) => {
                 let credentials = Credentials::of(&parts.headers);
                 match room::looks(actors.resolve(&credentials)).await {
                     (Ok(actor), _) => actor,
@@ -687,6 +691,7 @@ mod tests {
             ("collections", None),
             ("identity", Some("identity")),
             ("platform-operations", Some("platform-operations")),
+            ("pricing", None),
         ];
         assert_eq!(announced, BTreeMap::from(expected));
     }
