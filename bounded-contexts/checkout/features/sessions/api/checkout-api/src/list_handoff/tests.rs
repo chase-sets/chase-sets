@@ -308,7 +308,7 @@ async fn nothing_was_sold_only_where_marketplace_refused_before_it_wrote() {
     let elsewhere = of("", false, Some(Unproven::Elsewhere));
     assert_eq!(elsewhere, is(false, "conflict", ELSEWHERE));
     let unread = of(UNWRITTEN[0], true, Some(Unproven::Unread));
-    assert_eq!(unread.0, false);
+    assert!(!unread.0);
     assert_eq!(unread.2, UNCONFIRMED);
 }
 
