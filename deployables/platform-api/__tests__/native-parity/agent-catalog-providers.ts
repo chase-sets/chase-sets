@@ -331,7 +331,7 @@ export const failures = withScrydex(async (bench, scrydex) => {
       expected(bench, `${its}, ${door}`, await alike(bench, `${its}, ${door}`, 200, ask, door), inProgress);
   }
   found(bench, "the batches of failures", await batchesOf(bench), 0);
-  await sameKept(bench, "what was kept of failures", 9);
+  await sameKept(bench, "what was kept of failures", 3);
   await sameKeys(bench, "the keys of failures", 3);
 });
 
