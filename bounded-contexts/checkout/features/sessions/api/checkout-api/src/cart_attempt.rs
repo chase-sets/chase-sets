@@ -31,7 +31,8 @@ const INACTIVE: &str = "Cart lines may only reference active catalog items.";
 const ANOTHER_PRODUCT: &str = "Cart line product id does not match the selected options.";
 /// The longest message a result keeps.
 const LONGEST: usize = 512;
-/// The most lines of carts that are kept from one attempt to the next. More are read anew for each.
+/// The most lines of carts that are kept from one attempt to the next. More are read anew for each. Those kept are in
+/// no count of what a request holds, and by an estimate this many take 1 MB.
 const MOST_KEPT: usize = 1_000;
 
 pub(crate) const ITEM: &str = "\

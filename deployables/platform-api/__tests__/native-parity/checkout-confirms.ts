@@ -755,9 +755,12 @@ export async function carts(bench: Bench) {
     const native = databases.on("native", "checkout");
     const sql = "SELECT max(global_position)::text AS last FROM event_store_events";
     const { last } = (await native.query<{ last: string }>(sql)).rows[0]!;
-    for (const door of ["front", "back"] as const)
-      await working(bench, () => compare.same(`${name}, ${door}`, status, ask, { door }));
-    if (typeof undo === "function") await undo();
+    try {
+      for (const door of ["front", "back"] as const)
+        await working(bench, () => compare.same(`${name}, ${door}`, status, ask, { door }));
+    } finally {
+      if (typeof undo === "function") await undo();
+    }
     await same(bench, name);
 
     const { rows } = await native.query<{ line: string; kept: number }>(
