@@ -26,7 +26,7 @@ pub const MOST: i64 = 4096;
 /// `connectorMaxOperations`
 pub const MOST_ASKED: i64 = 1_000_000;
 /// What one change comes to while it is given out, at most.
-const MEMBER: usize = 16 * 1024;
+const MEMBER: usize = 24 * 1024;
 /// `signInClockAllowanceMs`, and the bounds of when a seller can have been seen signed in.
 pub const SKEW_MS: i64 = 5_000;
 pub const AHEAD_MS: i64 = 60_000;
@@ -298,7 +298,9 @@ impl Connector {
         let waiting = self.looks(compose::WAITING, &of).await?;
         let waiting = count(waiting.first().ok_or_else(rows::unread)?, "waiting")?;
         let waiting = usize::try_from(waiting).unwrap_or(usize::MAX);
-        Ok(room::makes(waiting.saturating_mul(MEMBER)).await.is_ok())
+        Ok(room::sets_aside(waiting.saturating_mul(MEMBER))
+            .await
+            .is_ok())
     }
 
     /// A statement by itself.

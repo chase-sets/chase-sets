@@ -721,6 +721,14 @@ pub async fn makes(bytes: usize) -> Result<(), DbError> {
     share.needs(bytes).await.then_some(()).ok_or(DbError::Lost)
 }
 
+/// Takes room for `bytes` that a request is about to read, so that it finds it there. What is read then
+/// counts as always, and only what is more than `bytes` needs more room.
+pub async fn sets_aside(bytes: usize) -> Result<(), DbError> {
+    makes(bytes).await?;
+    gives_back(bytes);
+    Ok(())
+}
+
 /// Takes room for a request's body of `bytes`, before it is read. False is a body for which there was
 /// no room in time, or never is. Outside a [`Room`] there always is.
 pub async fn takes_in(bytes: usize) -> bool {
@@ -1227,6 +1235,24 @@ mod tests {
         assert!(room.read(|| makes(9 * PIECE), || true).await.is_none());
         let (made, held) = room.write(makes(17 * PIECE)).await;
         assert_eq!(made, Err(DbError::Lost));
+        assert!(held.had_no_room());
+    }
+
+    #[tokio::test]
+    async fn room_that_is_set_aside_is_there_for_what_is_read_next() {
+        let room = room();
+        sets_aside(usize::MAX).await.unwrap();
+        let reads = async {
+            sets_aside(12 * PIECE).await.unwrap();
+            let before = free(&room);
+            (rows(&[5, 6]).await, before == free(&room))
+        };
+        let (read, held) = room.write(reads).await;
+        assert_eq!(read, (true, true));
+        assert_eq!(held.0.used.load(Ordering::Relaxed), 11 * PIECE);
+        drop(held);
+        let (aside, held) = room.write(sets_aside(17 * PIECE)).await;
+        assert_eq!(aside, Err(DbError::Lost));
         assert!(held.had_no_room());
     }
 

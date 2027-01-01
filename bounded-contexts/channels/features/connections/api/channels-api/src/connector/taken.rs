@@ -9,7 +9,7 @@ use crate::{
     holds::Held,
     iso,
     manual::{bind::Said, compose::CUTOVER},
-    millis, read_on, safe, text, told,
+    millis, read_into, read_on, safe, text, told,
 };
 use chase_sets_api_mounts::{
     Failed,
@@ -548,10 +548,12 @@ async fn listings(
     let ids = Said::list(ids.collect());
     let params = [connection, &ids].map(Said::from);
     let (mut listings, mut wanted) = (Listings::new(), Vec::new());
-    for row in read_on(db, LINKED, &Said::all(&params)).await? {
-        let listing = text(&row, "channel_listing_id")?;
-        let external = text(&row, "external_listing_id")?;
-        let Some((key, condition)) = parse(external) else {
+    let linked = |row: Row| {
+        let listing = text(&row, "channel_listing_id")?.to_owned();
+        Ok((listing, text(&row, "external_listing_id")?.to_owned()))
+    };
+    for (listing, external) in read_into(db, LINKED, &Said::all(&params), linked).await? {
+        let Some((key, condition)) = parse(&external) else {
             continue;
         };
         wanted.push(json!({
@@ -559,14 +561,14 @@ async fn listings(
             "external_key": key,
             "condition": condition.unwrap_or_default(),
         }));
-        listings.insert(listing.to_owned(), (external.to_owned(), None));
+        listings.insert(listing, (external, None));
     }
     if wanted.is_empty() {
         return Ok(listings);
     }
     let wanted = Value::Array(wanted).to_string();
     let params = [connection, &wanted].map(Said::from);
-    for row in read_on(db, SEEN, &Said::all(&params)).await? {
+    let seen = |row: Row| {
         let seen = Shown {
             quantity: count(&row, "quantity")?,
             amount: match column(&row, "price")? {
@@ -575,7 +577,10 @@ async fn listings(
             },
             at: millis(text(&row, "at")?)?,
         };
-        if let Some((_, shown)) = listings.get_mut(text(&row, "channel_listing_id")?)
+        Ok((text(&row, "channel_listing_id")?.to_owned(), seen))
+    };
+    for (listing, seen) in read_into(db, SEEN, &Said::all(&params), seen).await? {
+        if let Some((_, shown)) = listings.get_mut(&listing)
             && shown.as_ref().is_none_or(|shown| seen.at >= shown.at)
         {
             *shown = Some(seen);
@@ -657,8 +662,8 @@ async fn waiting(
         &aside,
     ]
     .map(Said::from);
-    let found = read_on(db, WAITING, &Said::all(&params)).await?;
-    found.iter().map(Waiting::read).collect()
+    // A claim may look at thousands that it does not take.
+    read_into(db, WAITING, &Said::all(&params), |row| Waiting::read(&row)).await
 }
 
 /// `markHeldRaises`

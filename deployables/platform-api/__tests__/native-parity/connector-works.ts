@@ -390,7 +390,7 @@ export async function raised(bench: Bench) {
   await alike(bench, "after every quantity that waited");
 }
 
-/** However many quantities have to wait, what may be sent behind them is found. */
+/** However many quantities have to wait, what may be sent behind them is found, here in the last of ten looks. */
 export async function behind(bench: Bench) {
   const of = await ready(bench);
   const [many, last] = await wants(bench, of, [
@@ -412,7 +412,7 @@ export async function behind(bench: Bench) {
     await everywhere(
       bench,
       `INSERT INTO ${table} SELECT (jsonb_populate_record(row, jsonb_build_object(${set}))).*
-        FROM ${table} row, generate_series(1, 1100) n WHERE row.channel_listing_id = $1`,
+        FROM ${table} row, generate_series(1, 9000) n WHERE row.channel_listing_id = $1`,
       [first],
     );
   // Each was seen by an upload of ours that was refused.
