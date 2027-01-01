@@ -591,8 +591,7 @@ inclusion policies and the password) does not count as missing. Whatever becomes
 1. It makes the policies that Commercial Terms (2), Settlement (3) and Public Presence (1) begin with, each where no
    event of that policy is stored. What its pages show does not count: they can be behind. One that was taken out of
    force, or was only drafted, stays out. It does not ask `PLATFORM_DATA_PROFILES`, by which the TypeScript bootstrap
-   leaves the policies out of some environments. Commercial Terms' three schedules of an earlier release stay as they
-   are: the TypeScript bootstrap takes them out of force.
+   leaves the policies out of some environments.
 2. It stores the Catalog's provider profile versions of this release over those that are there, as each release does.
    What an operator wrote stays as it is. Where an operator's version is active, the one of the release is stored as
    deprecated, and the run tells it with the line the

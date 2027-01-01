@@ -85,7 +85,7 @@ fn the_typescript_is_the_one_this_follows() {
             SEED,
             "async function reconcileCriticalCommercialTermsPolicies(",
             "\n}\n",
-            0x9f7c_d42a_625e_f847,
+            0x471e_6be2_2223_20c3,
         ),
         (
             PUBLISHED,
