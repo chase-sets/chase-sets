@@ -5112,6 +5112,7 @@ describe("platform-worker category host wiring", () => {
     expect(parts).toContain(
       '...(config.nativeScheduler==="native"?{schedule:{ownerId:config.workerId,controlUrl:config.discoveryLocalHost?config.discoveryCategoryHostUrls.control:config.controlDatabaseUrl,pollIntervalMs:config.pollIntervalMs,turns:config.nativeTurns,},}:{}),',
     );
+    expect(flat).toContain("trackWait: trackScheduleWait,");
     // A worker whose host has not reached every database it uses is not ready.
     const ready = flat.slice(flat.indexOf('app.get("/health/ready"'));
     expect(ready.indexOf("nativeSchedule.unverified()")).toBeGreaterThan(0);

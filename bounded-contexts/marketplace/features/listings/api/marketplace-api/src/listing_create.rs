@@ -10,7 +10,7 @@ use crate::{
     changes::{Maker, currency, fields, is_closed, text_of},
     commands::{self, Misnamed, Name},
     counted, evidence, listing,
-    listing_changes::{Limits, Refused, Stop, answered, closing, fit, kept, limits, number},
+    listing_changes::{Limits, Refused, Stop, answered, closing, kept, limits, misfit, number},
     listing_snapshot::{self as snapshot, Snapshot},
     listing_state,
     listing_stock::{Shelf, anonymous, cap, lock, quoted},
@@ -27,7 +27,7 @@ use chase_sets_marketplace_inventory_supply_runner::{listing::STREAM, policy};
 use chase_sets_marketplace_listing_command_runner::{
     Creation, Decision, Described, Outcome,
     attempt::{self, Attempt, CREATE},
-    create::{self, CREATED, Supply},
+    create::{self, CREATED, SCOPE, Supply, UNQUOTED},
 };
 use chase_sets_projection_runner::{Fact, js};
 use http::{HeaderMap, StatusCode};
@@ -35,6 +35,9 @@ use serde_json::{Value, json};
 
 /// How often a listing is decided anew because the item's listings changed.
 const TRIES: usize = 5;
+
+/// Why a listing that has the id by now is not the one asked for.
+const CHANGED: &str = "Listing creation identity or publication scope changed.";
 
 const FIELDS: [&str; 13] = [
     "inventoryItemId",
@@ -129,7 +132,8 @@ pub async fn create(
     answered(made(db, of, maker, headers, &body).await)
 }
 
-async fn made(
+/// The same for a body that was read. The events of the change are recorded for its answer.
+pub async fn made(
     db: &Pool,
     of: Sources<'_>,
     maker: &Maker,
@@ -274,8 +278,8 @@ impl Asked {
             Decision::Unknown if !create::is_placed(supply) => Refused::Unplaced.into(),
             why => undecided(why),
         })?;
-        if !fit(&self.limits, cap) {
-            return Err(Refused::Rejected.into());
+        if let Some(why) = misfit(&self.limits, cap) {
+            return Err(Refused::Rejected.because(why));
         }
         payload["purchaseLimits"] = kept(&self.limits);
         if self.cap.is_none() {
@@ -293,12 +297,15 @@ fn typed<'a>(given: Option<&'a Value>, prefix: &str) -> Option<&'a str> {
 
 /// What a listing nobody can make is refused as.
 fn undecided(decision: Decision) -> Stop {
-    let refused = match Outcome::from(decision) {
-        Outcome::Refused("certification-number-invalid") => Refused::Certificate,
-        Outcome::Refused("command-rejected") => Refused::Rejected,
-        _ => return Failed("a new listing could not be decided".into()).into(),
+    let why = match &decision {
+        Decision::Refused(why) => why.clone(),
+        _ => String::new(),
     };
-    refused.into()
+    match Outcome::from(decision) {
+        Outcome::Refused("certification-number-invalid") => Refused::Certificate.because(why),
+        Outcome::Refused("command-rejected") => Refused::Rejected.because(why),
+        _ => Failed("a new listing could not be decided".into()).into(),
+    }
 }
 
 /// What is known of the item, and what a listing of it is asked for now.
@@ -363,11 +370,13 @@ impl New<'_> {
             let answer = self.told(&facts, facts.len() as i64)?;
             let quoted = answer.body["feeQuoteFingerprint"].as_str();
             let is_quoted = quoted.is_some_and(|quoted| !quoted.is_empty());
-            let is_same = listing.native == asked.is_native && (is_quoted || !listing.native);
-            return match is_same {
-                true => Ok(answer),
-                false => Err(Refused::Rejected.into()),
-            };
+            if listing.native != asked.is_native {
+                return Err(Refused::Rejected.because(SCOPE));
+            }
+            if listing.native && !is_quoted {
+                return Err(Refused::Rejected.because(UNQUOTED));
+            }
+            return Ok(answer);
         }
         let known = self.known().await?;
         let mut tries = TRIES;
@@ -483,7 +492,7 @@ impl New<'_> {
             let is_same = listing.account == account && listing.native == asked.is_native;
             return match is_same {
                 true => self.told(&facts, version),
-                false => Err(Refused::Rejected.into()),
+                false => Err(Refused::Rejected.because(CHANGED)),
             };
         }
         let shelf = Shelf::load(self.db, &asked.item, self.id).await?;
@@ -760,46 +769,55 @@ mod tests {
         assert_eq!(made.get("followsStock"), None);
         assert_eq!(made["purchaseLimits"]["maxUnitsPerOrder"], 2);
 
-        let rejected = || Err(Stop::Refused(Refused::Rejected));
-        for units in [0.0, 1.5, -1.0, f64::NAN, 2_147_483_648.0] {
-            assert_eq!(
-                decide(&[("quantityCap", json!(1))], units, &here),
-                rejected()
-            );
+        let rejected = |why: &str| Err(Refused::Rejected.because(why.to_owned()));
+        for units in [0.0, 1.5, -1.0, f64::NAN] {
+            let why = "Listing quantity cap must be a positive whole number.";
+            let told = decide(&[("quantityCap", json!(1))], units, &here);
+            assert_eq!(told, rejected(why));
         }
-        assert_eq!(decide(&capped, 1.0, &here), rejected());
+        let told = decide(&[], 2_147_483_648.0, &here);
+        let why = "Listing quantity cap must be at most 2147483647.";
+        assert_eq!(told, rejected(why));
+        let why = "Maximum units per order cannot exceed the listing quantity cap.";
+        assert_eq!(decide(&capped, 1.0, &here), rejected(why));
 
         let elsewhere = ("publicationScope", json!("channel-only"));
         let one = ("quantityCap", json!(1));
         let card = known(Value::Null, false);
         assert_eq!(
             decide(std::slice::from_ref(&elsewhere), 5.0, &card),
-            rejected()
+            Err(Refused::Rejected.into())
         );
         let made = decide(&[elsewhere.clone(), one.clone()], 1.0, &card).unwrap();
         assert_eq!(
             (&made["publicationScope"], &made["feeLocks"]),
             (&json!("channel-only"), &json!([]))
         );
-        for changed in [
-            ("priceAmount", json!("ten")),
-            ("priceAmount", json!("0")),
-            ("priceAmount", json!("-1")),
-            ("priceCurrencyCode", json!("zzz")),
+        let free = "Price amount must be greater than zero.";
+        let abroad = "Channel-only reference currency must be an ISO-4217 currency.";
+        for (name, value, why) in [
+            ("priceAmount", "ten", free),
+            ("priceAmount", "0", free),
+            ("priceAmount", "-1", free),
+            ("priceCurrencyCode", "zzz", abroad),
         ] {
-            assert_eq!(
-                decide(&[elsewhere.clone(), one.clone(), changed], 1.0, &card),
-                rejected()
-            );
+            let changed = (name, json!(value));
+            let told = decide(&[elsewhere.clone(), one.clone(), changed], 1.0, &card);
+            assert_eq!(told, rejected(why));
         }
         // A graded card on sale elsewhere needs its number, and here a draft of it does not.
         let slab = json!({ "gradingCompany": "PSA", "grade": "10", "certificationNumber": null, "conditionDescriptors": [] });
-        let misfit = || Err(Stop::Refused(Refused::Certificate));
+        let misfit = |why: &str| Err(Refused::Certificate.because(why.to_owned()));
+        let unnumbered = "Graded cards require a certification number.";
         let of = known(slab.clone(), false);
-        assert_eq!(decide(&[elsewhere, one.clone()], 1.0, &of), misfit());
+        assert_eq!(
+            decide(&[elsewhere, one.clone()], 1.0, &of),
+            misfit(unnumbered)
+        );
         assert!(decide(std::slice::from_ref(&one), 1.0, &known(slab.clone(), true)).is_ok());
         let mut numbered = slab;
         numbered["certificationNumber"] = "1".into();
-        assert_eq!(decide(&[one], 1.0, &known(numbered, true)), misfit());
+        let why = "PSA certification numbers must use 8 to 8 digits.";
+        assert_eq!(decide(&[one], 1.0, &known(numbered, true)), misfit(why));
     }
 }
