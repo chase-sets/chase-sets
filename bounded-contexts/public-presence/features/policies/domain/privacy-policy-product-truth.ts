@@ -1,4 +1,5 @@
 import type { PublicPolicyArtifact } from "./policy-artifact";
+import { policyPlainText } from "./policy-markup";
 
 /**
  * The explicit classification registry that sits between the code-shape
@@ -1409,14 +1410,25 @@ export const privacyReservedCharacterizations = [
   },
 ] as const;
 
+/** Everything a reader sees, without the marks: the text the notice opens with, then each section and its title. */
+function operativeTexts(artifact: PublicPolicyArtifact): readonly Readonly<{ place: string; text: string }>[] {
+  return [
+    { place: "the description", text: policyPlainText(artifact.description) },
+    ...artifact.sections.map(({ id, title, draftText }) => ({
+      place: `section '${id}'`,
+      text: `${title}\n${policyPlainText(draftText)}`,
+    })),
+  ];
+}
+
 export function evaluatePrivacyReservedCharacterizations(artifact: PublicPolicyArtifact): readonly string[] {
   const violations: string[] = [];
   for (const reserved of privacyReservedCharacterizations) {
     const needle = reserved.phrase.toLowerCase();
-    for (const section of artifact.sections) {
-      if (section.draftText.toLowerCase().includes(needle)) {
+    for (const { place, text } of operativeTexts(artifact)) {
+      if (text.toLowerCase().includes(needle)) {
         violations.push(
-          `Privacy section '${section.id}' uses the reserved characterization '${reserved.phrase}' in operative copy; ${reserved.reason}.`,
+          `Privacy ${place} uses the reserved characterization '${reserved.phrase}' in operative copy; ${reserved.reason}.`,
         );
       }
     }
@@ -1782,7 +1794,7 @@ export function evaluatePrivacyProductTruthBindings(
       }
       if (
         gap.disclosedBy.length === 0 ||
-        gap.disclosedBy.some((words) => textDisclosesToken(section.draftText, words))
+        gap.disclosedBy.some((words) => textDisclosesToken(policyPlainText(section.draftText), words))
       ) {
         violations.push(
           `binding '${factId}' says section '${gap.sectionId}' leaves out '${gap.openQuestion}', but the text now covers it or nothing would show that it does; require the disclosure instead.`,
@@ -1794,10 +1806,10 @@ export function evaluatePrivacyProductTruthBindings(
       const bare = binding.inventorySubject.endsWith("*")
         ? binding.inventorySubject.slice(0, -1)
         : binding.inventorySubject;
-      for (const section of artifact.sections) {
-        if (textDisclosesToken(section.draftText, bare)) {
+      for (const { place, text } of operativeTexts(artifact)) {
+        if (textDisclosesToken(text, bare)) {
           violations.push(
-            `operator-only subject '${binding.inventorySubject}' appears in the operative copy of section '${section.id}'; it must stay outside the consumer disclosure boundary.`,
+            `operator-only subject '${binding.inventorySubject}' appears in the operative copy of ${place}; it must stay outside the consumer disclosure boundary.`,
           );
         }
       }

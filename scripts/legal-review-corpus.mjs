@@ -175,6 +175,7 @@ export async function loadLegalReviewMembershipAuthorities(options = {}) {
     complianceArticleSlugs: complianceManifestModule.complianceLegalReviewArticleSlugs,
     incorporatedHelpArticleSlugs: complianceManifestModule.incorporatedHelpArticleSlugs,
     helpArticleIncorporations: complianceManifestModule.helpArticleIncorporations,
+    termsIncorporatedComplianceArticles: complianceManifestModule.termsIncorporatedComplianceArticles,
     complianceLocale: complianceManifestModule.complianceLegalReviewLocale,
     dmcaComplianceArticleSlug: complianceManifestModule.dmcaComplianceArticleSlug,
     dmcaUnverifiedRegistrationMarker: complianceManifestModule.dmcaUnverifiedRegistrationMarker,
@@ -845,7 +846,17 @@ function validateHelpArticleIncorporations(authorities, errors) {
     errors.push("Help Article incorporations must name their registered policy sections.");
     return;
   }
-  for (const { policyKey, sectionId, articleSlugs } of incorporations) {
+  const reproduced = authorities.termsIncorporatedComplianceArticles;
+  if (!isPlainObject(reproduced)) {
+    errors.push("The compliance Help Articles that the Terms incorporate must be declared.");
+    return;
+  }
+  for (const incorporation of [...incorporations, reproduced]) {
+    const { policyKey, sectionId, articleSlugs } = incorporation;
+    const [packetSlugs, packetPart] =
+      incorporation === reproduced
+        ? [authorities.complianceArticleSlugs, "articles the packet reproduces"]
+        : [authorities.incorporatedHelpArticleSlugs, "packet summaries"];
     const artifact = authorities.policyRegistry.find(
       (entry) => entry.artifact.metadata.policyKey === policyKey,
     )?.artifact;
@@ -857,9 +868,9 @@ function validateHelpArticleIncorporations(authorities, errors) {
       continue;
     }
     for (const slug of articleSlugs) {
-      if (!(authorities.incorporatedHelpArticleSlugs ?? []).includes(slug)) {
+      if (!(packetSlugs ?? []).includes(slug)) {
         errors.push(
-          `Help Article '${slug}' incorporated by '${policyKey}/${sectionId}' is missing from the packet summaries.`,
+          `Help Article '${slug}' incorporated by '${policyKey}/${sectionId}' is missing from the ${packetPart}.`,
         );
       }
       const article = authorities.helpArticles?.find(

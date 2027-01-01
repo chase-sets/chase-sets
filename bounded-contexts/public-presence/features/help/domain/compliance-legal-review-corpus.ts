@@ -46,8 +46,7 @@ export type ComplianceLegalReviewArticleSlug = (typeof complianceLegalReviewArti
 /**
  * Help Article incorporations by registered policy section. The Terms make
  * every one of these part of the contract; a sibling document links the ones
- * its own subject depends on. The Terms also incorporate three compliance
- * members, which the packet already reproduces in full.
+ * its own subject depends on.
  * The ordered union is summarized, not reproduced, in the packet.
  */
 export const helpArticleIncorporations = [
@@ -80,6 +79,24 @@ export const helpArticleIncorporations = [
     articleSlugs: ["getting-paid", "sales-fees"],
   },
 ] as const;
+
+/**
+ * The compliance members the Terms also make part of the contract. The packet reproduces them in full, so they have no
+ * summary, but the Terms must still name each one.
+ */
+export const termsIncorporatedComplianceArticles = {
+  policyKey: "terms-of-service",
+  sectionId: "agreement-and-incorporated-policies",
+  articleSlugs: [
+    "prohibited-and-restricted-items",
+    "community-guidelines-and-enforcement",
+    "intellectual-property-and-dmca",
+  ],
+} as const satisfies Readonly<{
+  policyKey: string;
+  sectionId: string;
+  articleSlugs: readonly ComplianceLegalReviewArticleSlug[];
+}>;
 
 export const incorporatedHelpArticleSlugs = [
   ...new Set(helpArticleIncorporations.flatMap(({ articleSlugs }) => [...articleSlugs])),

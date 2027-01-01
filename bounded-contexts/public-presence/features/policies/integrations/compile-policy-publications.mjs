@@ -4,7 +4,6 @@ import { registerHooks } from "node:module";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { format } from "prettier";
-import { computePrivacyCitedSourceDigest } from "./privacy-product-truth-inventory.mjs";
 
 // The registry's domain modules use the repo-standard extensionless relative
 // imports, which raw `node --experimental-strip-types` cannot resolve on its
@@ -35,6 +34,7 @@ const fix = isCli && process.argv.includes("--fix");
 
 if (fix && process.argv.includes("--check")) throw new Error("--check is read-only and cannot be combined with --fix.");
 
+const { computePrivacyCitedSourceDigest } = await import("./privacy-product-truth-inventory.mjs");
 const { isConsentActivatable, validatePublicPolicyArtifactStructure } = await import("../domain/policy-artifact.ts");
 const { publicPolicyRegistry } = await import("../domain/policy-registry.ts");
 const { evaluateCanonicalClaimConsistency } = await import("../domain/canonical-claim-guard.ts");

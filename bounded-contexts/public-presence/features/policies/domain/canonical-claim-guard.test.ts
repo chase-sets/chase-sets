@@ -90,22 +90,27 @@ describe("interest on the Chase Sets balance", () => {
     );
   });
 
-  it("keeps every phrase that was forbidden before the owner decided, as a phrase only a declaring section may use", () => {
-    expect(canonicalClaimRegistry["wallet-no-interest"].ownerDecision?.governedPhrases).toEqual(
-      expect.arrayContaining([
-        "do not earn interest",
-        "does not earn interest",
-        "will not earn interest",
-        "no interest is paid",
-        "does not pay interest on your wallet",
-      ]),
-    );
+  it.each([
+    "Your balance comes with FDIC insurance. We pay interest on your balance.",
+    "We insure your balance. Interest is added to your balance each month.",
+  ])("rejects both promises outside a declaring section, in its title and in the opening text: %s", (text) => {
+    const claimIds = (registry: readonly PublicPolicyRegistryEntry[]) =>
+      new Set(evaluateCanonicalClaimConsistency(registry, repoRoot).map(({ claimId }) => claimId));
+    const both = new Set(["wallet-no-interest", "wallet-deposit-and-fdic-posture"]);
+    expect(claimIds(isolatedSyntheticCorpus("synthetic-unrelated-8667", text))).toEqual(both);
+    const artifact = { ...paymentsTermsPolicyArtifact, sections: [balance] };
+    expect(claimIds([{ artifact: { ...artifact, description: text }, requiredSubjectIds: [] }])).toEqual(both);
+    expect(
+      claimIds([{ artifact: { ...artifact, sections: [{ ...balance, title: text }] }, requiredSubjectIds: [] }]),
+    ).toEqual(both);
   });
 
   it.each([
     "We pay interest on nothing, but your balance earns interest after 30 days.",
     "Chase Sets pays you interest on your balance.",
     "Your wallet is an interest-bearing account.",
+    "We pay interest on your balance.",
+    "We pay no interest on it for the first month.",
   ])("rejects a sentence that promises interest, even in the declaring section: %s", (sentence) => {
     const violations = evaluateCanonicalClaimConsistency(
       [
@@ -119,8 +124,10 @@ describe("interest on the Chase Sets balance", () => {
       ],
       repoRoot,
     );
-    expect(violations).toHaveLength(1);
-    expect(violations[0]).toMatchObject({ claimId: "wallet-no-interest", sectionId: "wallet-balance" });
+    expect(violations.some(({ reason }) => reason.includes("a sentence the owner did not approve"))).toBe(true);
+    for (const violation of violations) {
+      expect(violation).toMatchObject({ claimId: "wallet-no-interest", sectionId: "wallet-balance" });
+    }
   });
 });
 
@@ -1249,7 +1256,9 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Authenticity Check opt-in resolution, which the citation named when it was written at 1290-1307, is
   // byte-identical at 1379-1396. Those lines had since drifted onto the checkout preview revision.
   // Repinned when the Terms got their liability cap: this document no longer points at a placeholder there.
-  [citationFencePaths.authenticityTerms]: "d346d82e8e060fddb4c6b4866ce5af9a88b41b3182da34b4ea4a3451832962ef",
+  // Repinned for Terms v3: the liability section says what section 3 of the Terms says about authentication services,
+  // instead of calling the Authenticity Check its sole exception.
+  [citationFencePaths.authenticityTerms]: "5000591fc9ae96b2d34eacc00979b8b50044cda5b03669deb01cab37cd10f716",
   // Includes #7422 revocation, #9499 Inventory recovery storage, #10610 truthful search failure citations, the #9106 Search Interpretation marker in
   // stored search restoration, #9721 byte-identical citation relocations, and the #9034 rollout, notice-email,
   // and Connector Pairing manifest reconciliation; only C1-C7 digits remain normalized.
@@ -1312,7 +1321,7 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
   // Repinned for Terms v3: the exception for an authentication service is now in the marketplace-role section.
-  [citationFencePaths.authenticityTest]: "07bc34b8f350760f426dd0d33772c8009a59a1760dad7cc4404e62af350f3bd6",
+  [citationFencePaths.authenticityTest]: "5735344f94939fa2c35bfad0954f7874ebcc2a3aeb53730fd25fcb1a608f4ca3",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
@@ -1872,12 +1881,9 @@ describe("finite authorized-agent semantic adjudication matrix", () => {
       const registry = withTermsOfServiceSectionOverride(sectionId, {
         draftText: `${termsSectionOf(sectionId).draftText} ${control.draftText}`,
       });
-      expect(
-        evaluateCanonicalClaimConsistency(registry, repoRoot).map((violation) => [
-          violation.sectionId,
-          violation.claimId,
-        ]),
-      ).toEqual(claimIds.map((claimId) => [sectionId, claimId]));
+      const violations = evaluateCanonicalClaimConsistency(registry, repoRoot);
+      expect(new Set(violations.map(({ claimId }) => claimId))).toEqual(new Set(claimIds));
+      for (const violation of violations) expect(violation.sectionId).toBe(sectionId);
     }
   });
 });
@@ -2060,9 +2066,42 @@ describe("authorized-agent boundary claims", () => {
         sectionId,
         withTermsOfServiceSectionOverride(sectionId, { draftText: draftText.replace(before, after) }),
       );
-      expect(violations).toEqual([
-        expect.objectContaining({ claimId, reason: expect.stringContaining("in the words the owner approved") }),
-      ]);
+      expect(violations.some(({ reason }) => reason.includes("in the words the owner approved"))).toBe(true);
+      for (const violation of violations) expect(violation.claimId).toBe(claimId);
+    },
+  );
+
+  it.each([
+    ["wallet-and-payouts", "wallet-deposit-and-fdic-posture", "Your balance comes with FDIC insurance."],
+    ["wallet-and-payouts", "wallet-deposit-and-fdic-posture", "We insure what you keep with us."],
+    ["wallet-and-payouts", "wallet-deposit-and-fdic-posture", "Your wallet works like a bank deposit."],
+    ["wallet-and-payouts", "wallet-deposit-and-fdic-posture", "Chase Sets is a bank."],
+    ["wallet-and-payouts", "wallet-no-interest", "We pay **interest** on your balance."],
+    ["wallet-and-payouts", "wallet-no-interest", "WE PAY NO INTEREST ON IT, EXCEPT ON ADDED MONEY."],
+    [
+      "electronic-agents-and-automated-access",
+      agentResponsibilityClaimId,
+      "You are responsible for everything an agent does, whatever access it has.",
+    ],
+    [
+      "electronic-agents-and-automated-access",
+      agentAccessAndAccountSanctionClaimId,
+      "We may close your account whenever an agent misbehaves.",
+    ],
+  ] as const)(
+    "negative control: %s refuses an added sentence that contradicts %s: %s",
+    (sectionId, claimId, sentence) => {
+      const { draftText } = termsSectionOf(sectionId);
+      expect(violationsIn(sectionId, publicPolicyRegistry)).toEqual([]);
+      for (const separator of [" ", "\n\n"]) {
+        const violations = violationsIn(
+          sectionId,
+          withTermsOfServiceSectionOverride(sectionId, { draftText: `${draftText}${separator}${sentence}` }),
+        );
+        expect(violations).toEqual([
+          expect.objectContaining({ claimId, reason: expect.stringContaining("a sentence the owner did not approve") }),
+        ]);
+      }
     },
   );
 

@@ -62,6 +62,15 @@ export function projectCanonicalClaimReviewCorpus(
   );
 }
 
+/** The sentences a reader sees, in lower case. A line, list item or table cell always ends one. */
+function visibleSentences(source: string): readonly string[] {
+  return policyPlainText(source)
+    .toLowerCase()
+    .split(/\n|(?<=[.!?])\s+/)
+    .map((sentence) => sentence.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
 function citationParts(ref: string): readonly string[] {
   return ref
     .split(";")
@@ -90,7 +99,8 @@ function citationParts(ref: string): readonly string[] {
  *
  * An owner-decided claim may be stated only by a section that declares it, in
  * words the owner approved, in a document the same ruling approved, and it
- * keeps an open question until counsel has reviewed it.
+ * keeps an open question until counsel has reviewed it. In that section every
+ * sentence that touches the claim must be one of the approved ones.
  */
 export function evaluateCanonicalClaimConsistency(
   registry: readonly PublicPolicyRegistryEntry[],
@@ -105,7 +115,7 @@ export function evaluateCanonicalClaimConsistency(
       { id: "description", text: entry.artifact.description, declared: [] as readonly string[] },
       ...entry.artifact.sections.map((section) => ({
         id: section.id,
-        text: section.draftText,
+        text: `${section.title}\n${section.draftText}`,
         declared: (section.reviewManifest.canonicalClaims ?? []).map(({ claimId }): string => claimId),
       })),
     ];
@@ -128,13 +138,13 @@ export function evaluateCanonicalClaimConsistency(
             });
           }
         }
-        for (const phrase of declared.includes(claimId) ? [] : (definition.ownerDecision?.governedPhrases ?? [])) {
-          if (lowered.includes(phrase.toLowerCase())) {
+        for (const term of declared.includes(claimId) ? [] : (definition.ownerDecision?.governedTerms ?? [])) {
+          if (term.test(lowered)) {
             violations.push({
               policyKey,
               sectionId: id,
               claimId,
-              reason: `touches the owner-decided claim '${claimId}' ('${phrase}') without declaring it.`,
+              reason: `touches the owner-decided claim '${claimId}' ('${term.source}') without declaring it.`,
             });
           }
         }
@@ -225,9 +235,27 @@ export function evaluateCanonicalClaimConsistency(
             });
           }
           if (definition.status === "owner-decided") {
-            const text = policyPlainText(section.draftText).toLowerCase();
-            const { approvedStatements = [], reference } = definition.ownerDecision ?? {};
-            if (!approvedStatements.some((statements) => statements.every((statement) => text.includes(statement)))) {
+            const sentences = visibleSentences(`${section.title}\n${section.draftText}`);
+            const {
+              approvedStatements = [],
+              governedTerms = [],
+              sectionTerms = [],
+              reference,
+            } = definition.ownerDecision ?? {};
+            const approved = new Set(approvedStatements.flat());
+            for (const sentence of sentences) {
+              if (!approved.has(sentence) && [...governedTerms, ...sectionTerms].some((term) => term.test(sentence))) {
+                violations.push({
+                  policyKey,
+                  sectionId: section.id,
+                  claimId: claimRef.claimId,
+                  reason: `is owner-decided but this section touches it in a sentence the owner did not approve: '${sentence}'`,
+                });
+              }
+            }
+            if (
+              !approvedStatements.some((statements) => statements.every((statement) => sentences.includes(statement)))
+            ) {
               violations.push({
                 policyKey,
                 sectionId: section.id,

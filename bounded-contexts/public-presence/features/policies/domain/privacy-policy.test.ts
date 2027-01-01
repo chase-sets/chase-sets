@@ -224,6 +224,19 @@ describe("Privacy Policy candidate", () => {
     expect(evaluatePrivacyReservedCharacterizations(reintroduced)).toEqual([
       "Privacy section 'recipients-and-disclosures' uses the reserved characterization 'service provider' in operative copy; the N6 counsel question owns whether any provider is a 'service provider', 'contractor', 'processor', or an independent business.",
     ]);
+    for (const text of ["Our service providers help us.", "Our **service** [providers](https://chasesets.com/help)."]) {
+      for (const [mutant, place] of [
+        [withSection("security", (body) => `${body} ${text}`), "section 'security'"],
+        [
+          { ...privacyPolicyArtifact, description: `${privacyPolicyArtifact.description}\n\n${text}` },
+          "the description",
+        ],
+      ] as const) {
+        expect(evaluatePrivacyReservedCharacterizations(mutant), text).toEqual([
+          expect.stringContaining(`Privacy ${place} uses the reserved characterization 'service provider'`),
+        ]);
+      }
+    }
     const droppedQuestion: PublicPolicyArtifact = {
       ...privacyPolicyArtifact,
       sections: privacyPolicyArtifact.sections.map((section) =>
@@ -358,6 +371,22 @@ describe(
         evaluate(mutant),
         /operator-only subject 'catalog\.primaryWorkbench\.observationSelection\.\*' appears in the operative copy of section 'cookies-and-analytics'/,
       );
+      // The opening text is operative too, and a mark inside the name does not hide it.
+      for (const name of [
+        "catalog.primaryWorkbench.observationSelection.",
+        "catalog.**primaryWorkbench**.observationSelection.",
+        "catalog.[primaryWorkbench](https://chasesets.com/help).observationSelection.",
+      ]) {
+        const sentence = `Operators also keep review selections in ${name} keys.`;
+        expectSoleViolation(
+          evaluate({ ...privacyPolicyArtifact, description: `${privacyPolicyArtifact.description}\n\n${sentence}` }),
+          /operator-only subject 'catalog\.primaryWorkbench\.observationSelection\.\*' appears in the operative copy of the description/,
+        );
+        expectSoleViolation(
+          evaluate(withSection("cookies-and-analytics", (text) => `${text} ${sentence}`)),
+          /appears in the operative copy of section 'cookies-and-analytics'/,
+        );
+      }
     });
 
     it("operator-visibility control: dropping the N9 counsel question hides an operator-only subject", () => {
@@ -691,25 +720,43 @@ describe(
       ]);
     });
 
-    it("keeps the candidate publishable only after counsel approval is separately recorded", () => {
-      const approved: PublicPolicyArtifact = {
-        ...privacyPolicyArtifact,
-        metadata: {
-          ...privacyPolicyArtifact.metadata,
-          publicationStatus: "published",
-          effectiveAt: "2026-09-01T00:00:00.000Z",
-          counselApprovalReference: "LEGAL-PRIVACY-TEST-2026-08-15",
-          rolloutJurisdictionsOrProductLimits: ["Test-only reviewed launch scope."],
-        },
-        sections: privacyPolicyArtifact.sections.map((section) => ({
-          ...section,
-          reviewStatus: "counsel-approved" as const,
-        })),
+    it("is publishable with the owner's approval before general availability or with counsel's, and with neither is not", () => {
+      const published = (
+        reviewStatus: "owner-approved" | "counsel-approved",
+        references: Readonly<{ ownerApprovalReference?: string; counselApprovalReference: string | null }>,
+      ): PublicPolicyArtifact => {
+        const { ownerApprovalReference: _recorded, ...metadata } = privacyPolicyArtifact.metadata;
+        return {
+          ...privacyPolicyArtifact,
+          metadata: {
+            ...metadata,
+            ...references,
+            publicationStatus: "published",
+            effectiveAt: "2026-09-01T00:00:00.000Z",
+            rolloutJurisdictionsOrProductLimits: ["Test-only reviewed launch scope."],
+          },
+          sections: privacyPolicyArtifact.sections.map((section) => ({ ...section, reviewStatus })),
+        };
       };
-      expect(evaluatePublicPolicyPublicationReadiness(approved, requiredPrivacyPolicySubjectIds)).toEqual({
-        ready: true,
-        errors: [],
-      });
+      const owner = "todd-ruling-4388-6115402920";
+      const counsel = "LEGAL-PRIVACY-TEST-2026-08-15";
+      for (const allowed of [
+        published("owner-approved", { ownerApprovalReference: owner, counselApprovalReference: null }),
+        published("counsel-approved", { counselApprovalReference: counsel }),
+      ]) {
+        expect(evaluatePublicPolicyPublicationReadiness(allowed, requiredPrivacyPolicySubjectIds)).toEqual({
+          ready: true,
+          errors: [],
+        });
+      }
+      // Each kind of approval needs its own reference; the other kind's does not stand in for it.
+      for (const refused of [
+        published("owner-approved", { counselApprovalReference: null }),
+        published("owner-approved", { counselApprovalReference: counsel }),
+        published("counsel-approved", { ownerApprovalReference: owner, counselApprovalReference: null }),
+      ]) {
+        expect(evaluatePublicPolicyPublicationReadiness(refused, requiredPrivacyPolicySubjectIds).ready).toBe(false);
+      }
       // The text that ships in this change is approved by the owner only.
       expect(privacyPolicyArtifact.metadata.publicationStatus).toBe("approved-not-in-effect");
       expect(isConsentActivatable(privacyPolicyArtifact, requiredPrivacyPolicySubjectIds)).toBe(false);

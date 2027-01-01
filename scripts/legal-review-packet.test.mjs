@@ -268,6 +268,34 @@ describe("#5695 legal review corpus: closed membership and source authority", ()
     );
   });
 
+  it.each([
+    ["Prohibited and restricted items", "prohibited-and-restricted-items"],
+    ["Community guidelines and enforcement", "community-guidelines-and-enforcement"],
+    ["Intellectual property and DMCA", "intellectual-property-and-dmca"],
+  ])("needs the Terms to name %s, which the packet reproduces and does not summarize", (title, slug) => {
+    const dropped = buildLegalReviewCorpus(
+      mapSection("terms-of-service", TERMS_INCORPORATION_SECTION_ID, (section) => {
+        expect(section.draftText).toContain(title);
+        return { ...section, draftText: section.draftText.replaceAll(title, "another article") };
+      }),
+    );
+    expect(dropped.ok).toBe(false);
+    expect(dropped.errors).toEqual([
+      `Terms of Service subject 'agreement-and-incorporated-policies' does not name incorporated Help Article '${slug}'.`,
+    ]);
+
+    const unreproduced = buildLegalReviewCorpus({
+      ...authorities,
+      complianceArticleSlugs: authorities.complianceArticleSlugs.filter((member) => member !== slug),
+    });
+    expect(unreproduced.ok).toBe(false);
+    expect(unreproduced.errors).toContain(
+      `Help Article '${slug}' incorporated by 'terms-of-service/agreement-and-incorporated-policies' is missing from the articles the packet reproduces.`,
+    );
+    expect(baseline.complianceArticles.map((article) => article.slug)).toContain(slug);
+    expect(baseline.incorporatedHelpArticles.map((article) => article.slug)).not.toContain(slug);
+  });
+
   it("rejects an incorporated reference that is also a reproduced compliance member", () => {
     const overlap = buildLegalReviewCorpus({
       ...authorities,
