@@ -541,7 +541,9 @@ impl EasyPost {
         }
     }
 
-    async fn standing(&self, shipment_id: &str) -> Result<Option<Refund>, Unclear> {
+    /// How a label's refund stands, without asking for one (`readUspsShipmentRefund`). None when EasyPost has no
+    /// refund for it.
+    pub async fn standing(&self, shipment_id: &str) -> Result<Option<Refund>, Unclear> {
         let (status, reply) = self.ask(Method::GET, shipment_id, "").await?;
         if !(200..=299).contains(&status) {
             return Err(Unclear::refused(status, reply.as_ref()));

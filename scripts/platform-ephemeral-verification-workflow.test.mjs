@@ -463,9 +463,7 @@ describe("platform ephemeral verification workflow", () => {
     );
     expect(step(verification, "Wait for verification ingress URLs")).toContain("platform-ingress-wait.mjs");
     expect(step(verification, "Smoke check")).toContain("pnpm run smoke:platform");
-    expect(step(verification, "Run representative commerce state")).toContain(
-      "representative-commerce-state:production",
-    );
+    expect(verification).not.toContain("representative-commerce-state");
     const providers = step(verification, "Delete verification provider webhooks");
     const namespace = step(verification, "Delete verification Kubernetes namespace");
     expect(providers).toContain("if: always() && steps.provider_create.outcome != 'skipped'");

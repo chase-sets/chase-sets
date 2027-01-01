@@ -24,10 +24,14 @@ const changes = [
 ];
 const set: readonly PlatformApiContextName[] = [
   "payments",
+  "identity",
   "settlement",
   "commercial-terms",
   "marketplace",
+  "public-presence",
   "discovery",
+  "pricing",
+  "ordering",
 ];
 
 /** What keeps the documents of each context. Its others may follow contexts that are not part of the test. */

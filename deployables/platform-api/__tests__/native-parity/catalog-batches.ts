@@ -48,6 +48,34 @@ const refused = [
 
 const attached = "attached-to-child-payload";
 const reused = "reused-settled-child-job";
+/** A set with a unit whose requests are paid for, beside one that is free. */
+const paid = (name: string, n: number, state: string, more: Row = {}, unit: Row = {}) => {
+  const paying = { providerKey: "scrydex", unitKey: "scrydex-cards", selected: true, ...unit };
+  const participationPreview = { units: [{ providerKey: "tcgdex", unitKey: "cards", selected: true }, paying] };
+  return set(name, n, state, {
+    plan: { scopeRecordId: `csr_${n}`, participationPreview },
+    provider_keys: "{scrydex,tcgdex}",
+    ...(state === "failed" ? lost : {}),
+    ...more,
+  });
+};
+/** A sync of one of them, and its paid import, which waits. */
+const paying = (name: string, n: number, minute: number, said: Row = {}): readonly Row[] => [
+  sync(
+    `b_${name}`,
+    minute,
+    [link("scrydex-cards", named(`b_${name}_import`), attached)],
+    {},
+    {
+      scope: { productDomain: "pokemon", productForm: "single", reference: { kind: "set", scopeRecordId: `csr_${n}` } },
+      ...said,
+    },
+  ),
+  job(`b_${name}_import`, minute + 1, waits, {
+    scope: { provider: " Scrydex ", language: "en", setId: "sv1", ingestionUnitKey: "scrydex-cards" },
+    syncRunId: named(`b_${name}`),
+  }),
+];
 /** The imports of the sets that are under way, and the syncs that asked for them. */
 export const imports: readonly Row[] = [
   job("b_waits", 1, waits),
@@ -67,6 +95,12 @@ export const imports: readonly Row[] = [
     link("gone", "job_gone", attached),
   ]),
   sync("b_sync_waits", 8, null, { status: "queued" }),
+  ...paying("ended", 52, 30, { batchId: "job_batch_p_ended" }),
+  // A run that was stored before runs said their batch.
+  ...paying("old", 53, 32),
+  ...paying("linked", 54, 34),
+  ...paying("stopped", 55, 36, { batchId: "job_batch_p_stopped" }),
+  ...paying("stopped_one", 56, 38, { batchId: "job_batch_p_stopped_one" }),
 ];
 
 export const stored: readonly Row[] = [
@@ -87,6 +121,22 @@ export const stored: readonly Row[] = [
   ...others.map(([whose, event_context], n) =>
     batch(`of_${whose}`, 10 + n, "running", { event_context: event_context ?? {} }),
   ),
+  // A paid set is imported by one batch at a time, whoever asked for it.
+  batch("p_holder", 20, "running", { event_context: others[0][1] }),
+  batch("p_beside", 50, "cancelled", { completed_at: after(60) }),
+  batch("p_other_unit", 51, "cancelled", { completed_at: after(60) }),
+  batch("p_unselected", 52, "failed"),
+  // These have ended, and an import of theirs has not.
+  batch("p_ended", 21, "cancelled", { completed_at: after(22) }),
+  batch("p_after_ended", 53, "cancelled", { completed_at: after(60) }),
+  batch("p_old", 22, "cancelled", { completed_at: after(23) }),
+  batch("p_after_old", 54, "cancelled", { completed_at: after(60) }),
+  batch("p_linked", 23, "cancelled", { completed_at: after(24) }),
+  batch("p_later", 24, "cancelled", { completed_at: after(60) }),
+  // An import that its set was not linked to yet.
+  batch("p_stopped", 25, "running"),
+  batch("p_after_stopped", 55, "cancelled", { completed_at: after(60) }),
+  batch("p_stopped_one", 26, "running"),
 ];
 export const sets: readonly Row[] = [
   set("open", 3, "queued"),
@@ -109,6 +159,20 @@ export const sets: readonly Row[] = [
   ),
   set("one", 1, "queued"),
   ...others.map(([whose]) => set(`of_${whose}`, 1, "queued")),
+  paid("p_holder", 50, "completed"),
+  paid("p_beside", 50, "cancelled"),
+  paid("p_beside", 51, "failed"),
+  paid("p_other_unit", 50, "cancelled", {}, { unitKey: "scrydex-sealed" }),
+  paid("p_unselected", 50, "failed", {}, { selected: false }),
+  paid("p_ended", 52, "cancelled"),
+  paid("p_after_ended", 52, "cancelled"),
+  paid("p_old", 53, "cancelled"),
+  paid("p_after_old", 53, "cancelled"),
+  paid("p_linked", 54, "cancelled", { sync_run_id: named("b_linked") }),
+  paid("p_later", 54, "cancelled"),
+  paid("p_stopped", 55, "running", claimed),
+  paid("p_after_stopped", 55, "cancelled"),
+  paid("p_stopped_one", 56, "running", claimed),
 ];
 
 type Step = readonly [command: string, status: number, door?: "front" | "back"];
@@ -126,6 +190,20 @@ const changed: readonly (readonly [name: string, ...steps: Step[]])[] = [
   ["of_account", [cancel, 404], [resume, 404], [again(1), 404]],
   ["of_tenant", [cancel, 200], [resume, 200], [again(1), 200]],
   ["nothing", [cancel, 404], [resume, 404], [again(1), 404]],
+  // The set that the other batch holds keeps the whole batch back, and the other set can go on by itself. A
+  // batch that goes on is not resumed again.
+  ["p_beside", [resume, 409], [again(50), 409], [again(51), 200], [again(50), 409], [resume, 200], [cancel, 200]],
+  ["p_beside", [resume, 409, "back"]],
+  ["p_other_unit", [resume, 200]],
+  ["p_unselected", [again(50), 200]],
+  ["p_after_ended", [resume, 409], [again(52), 409, "back"]],
+  ["p_after_old", [resume, 409]],
+  ["p_later", [resume, 409], [again(54), 409]],
+  ["p_after_stopped", [resume, 409]],
+  ["p_stopped", [cancel, 200]],
+  ["p_after_stopped", [resume, 200]],
+  // The one that was stopped waits for the one that went on.
+  ["p_stopped", [resume, 409]],
 ];
 
 /** Sets that are imported together: how far they are, stopped, let go on, and one of them tried again. */
@@ -146,7 +224,7 @@ export async function together(bench: Bench) {
 
   for (const { batch_id } of stored) {
     const name = String(batch_id).slice("job_batch_".length);
-    await ask(about(name), ["of_user", "of_account", "of_nobody"].includes(name) ? 404 : 200);
+    await ask(about(name), ["of_user", "of_account", "of_nobody", "p_holder"].includes(name) ? 404 : 200);
   }
   await ask(`${all}/a%20b`, 404);
 
@@ -159,6 +237,8 @@ export async function together(bench: Bench) {
   for (const rest of [resume, cancel, again(1)]) await ask(about("one", rest), 200, POST);
   await ask(about("open"), 200);
   await ask(about("open", cancel), 200, POST);
+  await ask(about("p_stopped_one", cancel), 200, POST);
+  await ask(about("p_beside", resume), 409, POST);
   await bench.restart();
 
   const of = (side: (typeof sides)[number]) => databases.on(side, "catalog");

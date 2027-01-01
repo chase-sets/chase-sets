@@ -126,9 +126,12 @@ function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]):
   };
 }
 
-async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+/** A pool for each database a deployment has. Their schemas share one here, and Settlement asks the other two inside a transaction. */
+type Pools = Readonly<Record<"admin" | "payments" | "identity", PgTransactionalPool>>;
+
+async function setup(pools: Pools, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
-  await withPgTransaction(raw, async (db) => {
+  await withPgTransaction(pools.admin, async (db) => {
     expect(
       (
         await db.query(
@@ -148,7 +151,10 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
       await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
     }
   });
-  const [source, native, control, identity, inc, otherControl] = schemas.map((schema) => schemaPool(raw, schema)) as [
+  const [source, native, control, identity, inc, otherControl] = schemas.map((schema) => {
+    if (schema === "settlement_payment_source_events") return schemaPool(pools.payments, schema);
+    return schemaPool(schema === "settlement_payment_source_identity" ? pools.identity : pools.admin, schema);
+  }) as [
     PgTransactionalPool,
     PgTransactionalPool,
     PgTransactionalPool,
@@ -405,12 +411,16 @@ it.skipIf(!config)(
   "keeps payments and moves their money natively with the incumbent's rows, appended events, stream heads, wakes, ledger, quarantine, replay and handback",
   async () => {
     if (!config) throw new Error("missing settlement payment source fixture");
-    const pools = createMultiContextTestPools({ admin: config.url.href });
+    const pools = createMultiContextTestPools({
+      admin: config.url.href,
+      payments: config.url.href,
+      identity: config.url.href,
+    });
     const listener = (await pools.admin.connect()) as Awaited<ReturnType<PgTransactionalPool["connect"]>> & {
       on: (event: "notification", listener: (message: { payload?: string }) => void) => void;
     };
     try {
-      const fixture = await setup(pools.admin, config.marker, config.major);
+      const fixture = await setup(pools, config.marker, config.major);
       const { source, native, control, identity, inc, otherControl } = fixture;
 
       // Notifications arrive in commit order, so once a drain's own sentinel
@@ -1855,6 +1865,61 @@ it.skipIf(!config)(
         ]);
         console.info("v: a dispute nothing was withdrawn for takes nothing");
 
+        // Refunds that are still pending with the sale count towards its whole, and are freed
+        // after what is pending of it, also when nothing is any more. A part posts its debit only.
+        const shares = [
+          ["t1", "ta"],
+          ["t2", "tb"],
+          ["t3", "tc"],
+          ["t4", "td"],
+          ["t5", "te"],
+          ["t6", "tf"],
+        ] as const;
+        for (const [id, account] of shares) await sold(id, account);
+        note("t-sold", await probe());
+        await ts();
+        await parity();
+        await stored(wallet("tb"), "settlement.wallet.ledger-entry-available-recorded", {
+          accountId: "acc_tb",
+          ledgerEntryId: "led_sale_pay_t2_ord_t2",
+          amount: "10.00",
+          availableAt: at(4),
+        });
+        await owes("td", "20.00");
+        for (const [id, account] of shares)
+          await posted(account, "part_" + id, {
+            ...{ kind: "refund", direction: "debit", amount: "4.00", fundsStatus: "pending" },
+            ...{ orderId: "ord_" + id, paymentId: "pay_" + id },
+            // One of another order, and one that is no refund, do not count.
+            ...(id === "t5" ? { orderId: "ord_other" } : {}),
+            ...(id === "t6" ? { kind: "adjustment" } : {}),
+          });
+        const completing = await size();
+        for (const id of ["t1", "t2", "t4", "t5"]) await givesBack(id, 600);
+        await givesBack("t3", 500);
+        await givesBack("t6", 1000);
+        note("t", await probe());
+        await ts();
+        for (const db of [native, inc]) await reposition(db);
+        await parity();
+        expect(await moved(completing)).toEqual([
+          "ta" + free + "10.00",
+          "ta" + free + "debit 4.00",
+          "ta ledger-entry-posted debit 6.00",
+          "tb" + free + "debit 4.00",
+          "tb ledger-entry-posted debit 6.00",
+          "td" + free + "10.00",
+          "td" + free + "debit 4.00",
+          "td ledger-entry-posted debit 6.00",
+          "te ledger-entry-posted debit 6.00",
+          "te negative-balance-entered -6.00",
+          "tc ledger-entry-posted debit 5.00",
+          "tc negative-balance-entered -5.00",
+          "tf" + free + "10.00",
+          "tf ledger-entry-posted debit 10.00",
+        ]);
+        console.info("t: refunds that were pending with their sale");
+
         // One whose second seller has a wallet nobody can read, so neither gets anything. It has
         // a pass of its own: the incumbent credits the first seller before it is refused, and
         // that spends a position.
@@ -2014,10 +2079,12 @@ it.skipIf(!config)(
         "z=applied 224 17",
         "z-returned=applied 225 1",
         "v=applied 250 25",
-        "x-unread=applied 254 4",
-        "n=applied 260 6",
-        "n-payments=applied 264 4",
-        "n-identity=applied 266 2",
+        "t-sold=applied 262 12",
+        "t=applied 268 6",
+        "x-unread=applied 272 4",
+        "n=applied 278 6",
+        "n-payments=applied 282 4",
+        "n-identity=applied 284 2",
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'settlement.settlement-payment-input-projection' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

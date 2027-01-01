@@ -915,6 +915,45 @@ describe("#9424 exact sealed expansion estimates", () => {
       }
     },
   );
+
+  it("asks before each page of an import whether it may go on", async () => {
+    const asked: string[] = [];
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/usage")) return Response.json(syntheticUsageBody());
+      const page = Number(url.searchParams.get("page"));
+      asked.push(`page ${page}`);
+      return Response.json({
+        data: [{ id: `synthetic-${page}`, name: "Synthetic sealed" }],
+        page,
+        page_size: 1,
+        total_count: 3,
+        count: 1,
+      });
+    });
+    const subject = createScrydexOnePieceProviderAdapter({
+      fetch,
+      credentials: syntheticCredentials,
+      baseUrl: syntheticBaseUrl,
+      now: () => observedAt,
+    });
+    const plan = await subject.planImport(scope);
+    let allowed = 1;
+    const run = async () => {
+      for await (const _payload of subject.fetchPayloads(plan, {
+        beforeRequest: async () => {
+          asked.push("check");
+          await Promise.resolve();
+          if (allowed-- === 0) throw new Error("This import was cancelled.");
+        },
+      })) {
+        /* nothing is yielded before the last page */
+      }
+    };
+    await expect(run()).rejects.toThrow("This import was cancelled.");
+    expect(asked).toEqual(["check", "page 1", "check"]);
+  });
+
   it.each([1, 2])(
     "fails a sealed import that page %s redirects, also where the set is on the list",
     async (redirected) => {

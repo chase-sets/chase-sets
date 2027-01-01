@@ -143,11 +143,15 @@ if the scopes still come to the same. `src/batch.rs` has the rules, and
    is not kept in the cache, but in the ledger like every other.
 3. A confirmation whose plan has changed since, or that something blocks, is 409 with the preview as it is now.
    Nothing is stored.
-4. The same confirmation again is told the batch of the first one, if that has ended with all it had to do and
-   nothing it asked for can have changed. `importAgain` with `previewedAt` starts another one, once for each preview.
+4. The same confirmation again is told the batch of the first one while that waits or runs, and after it if that
+   has ended with all it had to do and nothing it asked for can have changed. `importAgain` with `previewedAt`
+   starts another one, once for each preview.
 5. A batch is stored under the lock of the ledger, and only while no other work holds the account's credits and
    every count it was planned by is still the one that is kept. Otherwise it is 409 `count-acquisition-refused`.
-6. One batch is planned at a time in each process. Others wait for it, also while it waits for Scrydex.
+6. A set is imported from Scrydex by one batch at a time. While another batch, of any operator, holds the same unit
+   of a set and has not ended, or an import it started has not, it is 409 `scope_sync_batch_overlap` with its
+   `batchId`.
+7. One batch is planned at a time in each process. Others wait for it, also while it waits for Scrydex.
 
 A batch of more than 250 scopes is left to the TypeScript API, before a provider is asked. One for which the host
 has no room is left to it as well, as long as nothing was stored. That may be after the check, so that API may ask
@@ -172,8 +176,7 @@ Scrydex. With any other address the routes are handed over.
 The host has to have the settings that `EVIDENCE_SETTINGS` of the lane that promotes lists, each as the TypeScript
 API has it. One that is missing is told as one that nobody set.
 
-An environment lists `catalog-providers` only together with the release that brings both APIs' shared rule for
-confirming the same batch again.
+An environment lists `catalog-providers` only once its APIs and workers all run a release with point 6.
 
 ## The connections to providers
 

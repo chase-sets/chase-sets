@@ -10,10 +10,10 @@ use crate::{
     streams::{self, Reader, Streams, known},
 };
 use chase_sets_api_mounts::{
-    self as mounts, Access, Answers, Call, Commits, Context, Failed, Hosted, LARGEST_BODY, Limits,
-    Patience, Query, Rule, Unfresh, Unread, Wanted, wait,
+    self as mounts, Access, Answers, Call, Commits, Context, Failed, Granted, Hosted, LARGEST_BODY,
+    Limits, Patience, Query, Rule, Unfresh, Unread, Wanted, wait,
 };
-use chase_sets_auth_request_actor::{Actors, Credentials};
+use chase_sets_auth_request_actor::{Actor, Actors, Credentials, Unresolved};
 use chase_sets_event_store::{
     Pool, Trace,
     room::{self, Full, Held, Kept, Room, holds, takes_files, takes_in},
@@ -219,16 +219,17 @@ impl Native {
         };
         let (parts, body) = request.into_parts();
 
-        let actor = match rule.access {
-            Access::Open => None,
+        let (actor, granted) = match rule.access {
+            Access::Open => (None, Vec::new()),
             Access::Optional
             | Access::SignedIn
             | Access::Permission(_)
             | Access::AnyOf(_)
             | Access::AllOf(_) => {
                 let credentials = Credentials::of(&parts.headers);
-                match room::looks(actors.resolve(&credentials)).await {
-                    (Ok(actor), _) => actor,
+                let asks = answers.asks_grants(rule);
+                match room::looks(caller_of(actors, &credentials, asks)).await {
+                    (Ok(found), _) => found,
                     (Err(_), true) => return busy(),
                     (Err(why), false) => return failed("caller", &why),
                 }
@@ -296,7 +297,8 @@ impl Native {
                 trace: trace(),
                 commits: commits.clone(),
             };
-            answers.clone().answer_acting(rule, call, acting.clone())
+            let granted = granted.clone();
+            (answers.clone()).answer_granted(rule, call, acting.clone(), granted)
         };
         let has_stored = || !commits.headers().is_empty();
         let (mut sent_body, mut unread_body) = (None, None);
@@ -413,6 +415,26 @@ impl Native {
         }
         response
     }
+}
+
+/// Who sent a request, with what their account was given beside their role where somebody asks for that.
+async fn caller_of(
+    actors: &Actors,
+    credentials: &Credentials,
+    asks_grants: bool,
+) -> Result<(Option<Actor>, Vec<Granted>), Unresolved> {
+    if !asks_grants {
+        return Ok((actors.resolve(credentials).await?, Vec::new()));
+    }
+    let Some(described) = actors.describe(credentials).await? else {
+        return Ok((None, Vec::new()));
+    };
+    let granted = described.capabilities.into_iter().map(|one| Granted {
+        key: one.key,
+        assignment_id: one.assignment_id,
+        version: one.version,
+    });
+    Ok((Some(described.actor), granted.collect()))
 }
 
 /// Each context's database, by the context's name. Those that share a database share its
@@ -574,19 +596,19 @@ async fn answer_agent_lists(
     matched(signal, request).await
 }
 
-async fn answer_agent_access(
-    _: Params<agent_access::Rest<'_>>,
+async fn answer_shopping(
+    _: Params<shopping::Rest<'_>>,
     signal: Signal,
     request: Request,
 ) -> Answered {
     matched(signal, request).await
 }
 
-async fn answer_agent_shopping(
-    _: Params<agent_shop::Rest<'_>>,
-    signal: Signal,
-    request: Request,
-) -> Answered {
+async fn answer_assets(_: Params<assets::Rest<'_>>, signal: Signal, request: Request) -> Answered {
+    matched(signal, request).await
+}
+
+async fn answer_photos(_: Params<photos::Rest<'_>>, signal: Signal, request: Request) -> Answered {
     matched(signal, request).await
 }
 
@@ -623,9 +645,9 @@ async fn matched(signal: Signal, mut request: Request) -> Answered {
     Answered(native.answer(owned, signal, request).await)
 }
 
-/// One route for all of them, and others for `/.well-known`, `/mcp`, `/ucp` and `/channel-connector`: Corten's
-/// are types, one for each address, while these are data a context's crate lists and configuration turns
-/// on. The relay has matched the rule.
+/// One route for all of them, and others for `/.well-known`, `/mcp`, `/ucp`, `/channel-connector` and the
+/// files of a local stack: Corten's are types, one for each address, while these are data a context's
+/// crate lists and configuration turns on. The relay has matched the rule.
 #[corten::routes(api = ApiRoot)]
 pub mod routes {
     #[route("/api")]
@@ -676,23 +698,34 @@ pub mod agents {
     }
 }
 
-#[corten::routes(api = AccessRoot)]
-pub mod agent_access {
-    #[route("/ucp/oauth")]
-    pub struct AccessRoot;
+#[corten::routes(api = AssetsRoot)]
+pub mod assets {
+    #[route("/catalog-assets")]
+    pub struct AssetsRoot;
 
-    #[route("/ucp/oauth/{*rest}", any = answer_agent_access)]
+    #[route("/catalog-assets/{*rest}", any = answer_assets)]
     pub struct Rest<'a> {
         pub rest: &'a str,
     }
 }
 
-#[corten::routes(api = Shop)]
-pub mod agent_shop {
-    #[route("/ucp/v1", any = answer_agents)]
-    pub struct Shop;
+#[corten::routes(api = PhotosRoot)]
+pub mod photos {
+    #[route("/marketplace-listing-photos")]
+    pub struct PhotosRoot;
 
-    #[route("/ucp/v1/{*rest}", any = answer_agent_shopping)]
+    #[route("/marketplace-listing-photos/{*rest}", any = answer_photos)]
+    pub struct Rest<'a> {
+        pub rest: &'a str,
+    }
+}
+
+#[corten::routes(api = ShoppingRoot)]
+pub mod shopping {
+    #[route("/ucp")]
+    pub struct ShoppingRoot;
+
+    #[route("/ucp/{*rest}", any = answer_shopping)]
     pub struct Rest<'a> {
         pub rest: &'a str,
     }
