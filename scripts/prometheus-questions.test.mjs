@@ -90,6 +90,45 @@ describe("questions to Prometheus", () => {
     expect(quiet.marked).toEqual([]);
   });
 
+  it("tells how much of the API the native host answers, and what it leaves", async () => {
+    const of = (answer, environment) => asked(answer, environment, "api-relays");
+    const left = (reason, route, count) => [{ reason, method: "GET", route, service_name: "hidden" }, count];
+    const { lines, seen, marked } = await of(
+      (place) =>
+        [
+          [from(nativeApi, 36)],
+          [
+            [{ reason: "not-enabled" }, 500],
+            [{ reason: "excepted" }, 3],
+          ],
+          [
+            left("excepted", "/api/orders/:id/lines", 3),
+            left("not-enabled", "/.well-known/ucp", 480),
+            left("no-rule", "none", 12),
+            left("no-rule", "/api/orders/::error::", 8),
+          ],
+        ][place],
+      "production",
+    );
+    const metric = "chase_sets_api_relayed_requests_total";
+    expect(marked).toEqual([]);
+    expect(lines).toEqual([
+      "What the API's native host leaves to the TypeScript API, pods of the last hour, in production:",
+      "Requests it answered itself since each pod started (chase_sets_http_server_requests_total): platform-api-native 36.",
+      `Requests it left, by reason (${metric}): excepted 3, not-enabled 500.`,
+      `The 50 routes it left most often (${metric}): not-enabled GET /.well-known/ucp 480, no-rule GET none 12, no-rule GET (other) 8, excepted GET /api/orders/:id/lines 3.`,
+      "platform-api-native answered 36 of 539 requests itself (6.7 percent).",
+    ]);
+    for (const { url } of seen) {
+      expect(url.searchParams.get("query")).toContain(
+        '{service_name="platform-api-native",deployment_environment="production"}[1h]',
+      );
+    }
+    expect((await of(() => [])).marked).toEqual([expect.stringMatching(/^::error::No request at all/u)]);
+    const alone = await of((place) => (place === 0 ? [from(nativeApi)] : []));
+    expect(alone.marked).toEqual([expect.stringMatching(/^::warning::platform-api-native left none/u)]);
+  });
+
   it("reads how long reactions held the append lock at either host of the worker", async () => {
     const of = (answer) => asked(answer, "staging", "worker-hosts");
     const { lines, seen } = await of((place) =>
@@ -198,6 +237,8 @@ describe("questions to Prometheus", () => {
   it("asks for the name the native host reports by", () => {
     const main = readFileSync(resolve("deployables/platform-api/native/src/main.rs"), "utf8");
     expect(main).toContain(`chase_sets_observability::init("${nativeApi}"`);
+    const observe = readFileSync(resolve("deployables/platform-api/native/src/observe.rs"), "utf8");
+    for (const { metric } of lists["api-relays"].questions) expect(observe).toContain(`.u64_counter("${metric}")`);
     const worker = readFileSync(resolve("deployables/platform-worker/native/src/projections/telemetry.rs"), "utf8");
     expect(worker).toContain(`const SERVICE: &str = "${nativeWorker}";`);
   });

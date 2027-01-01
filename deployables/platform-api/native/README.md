@@ -195,6 +195,32 @@ There is no data to convert. A name that is not known stops the process at its s
 misspelled hand-back cannot pass for one. An exception for a context that is not named does the same, so
 a context taken out takes its exceptions with it.
 
+### What is left to the TypeScript API
+
+`chase_sets_api_relayed_requests_total` counts every request that goes on to the TypeScript API, with `method`, `route`
+and `reason`. What this host answers itself is counted by `chase_sets_http_server_requests_total`, so the two together are
+all requests but those for its own health. The list `api-relays` of the
+[Prometheus Questions](../../../docs/runbooks/observability.md) workflow asks an environment for both. The log names a
+route once for each method and reason (`platform-api.native.relayed`).
+
+| `reason`       | Why                                                                                      |
+| -------------- | ---------------------------------------------------------------------------------------- |
+| `no-rule`      | No context of this build has a rule for it                                               |
+| `not-enabled`  | Its context is not in `PLATFORM_API_NATIVE_CONTEXTS`                                     |
+| `excepted`     | `PLATFORM_API_NATIVE_EXCEPT` names the route, or all writes of its context               |
+| `setting`      | Another setting, or the lack of one, leaves the route there                              |
+| `asked`        | The context answers the route, but not what this request asks (`Mount::relayed`)         |
+| `handler`      | The handler left it (`Answer::relayed`)                                                  |
+| `no-room`      | It needs more memory than one request may have here                                      |
+| `unclear-path` | Its path could be read in two ways                                                       |
+
+`route` is the template this build lists, with `:id` for each parameter, and never the path that was asked for. Where the
+build lists none it is `none`. The TypeScript API's own count then has the route.
+
+With `PLATFORM_API_RELAYS=refused` the host asks the TypeScript API nothing. What it would relay is answered 501
+`not_native`, with nothing done, and the log names each of them (`platform-api.native.relay-refused`). That is for a stack
+that is to show what is still missing. No environment sets it.
+
 ## Configuration
 
 1. `PLATFORM_API_UPSTREAM`: the TypeScript API, `http://host:port`. Required.
@@ -317,7 +343,9 @@ a context taken out takes its exceptions with it.
    `DEPLOYMENT_ENVIRONMENT` is not `staging`, whichever contexts it answers, nor in staging where it answers the sign-in
    of the connector's drill and the setting is no digest. Without it that sign-in stays with the TypeScript API
    ([README](../../../bounded-contexts/auth/support/runtime-support/auth-api/README.md#the-sign-in-of-the-connectors-drill)).
-21. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+21. `PLATFORM_API_RELAYS`: `refused`, or not set ([above](#what-is-left-to-the-typescript-api)). `PLATFORM_API_UPSTREAM`
+   is required with it too.
+22. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the
