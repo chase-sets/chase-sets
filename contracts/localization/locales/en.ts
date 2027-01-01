@@ -1889,6 +1889,7 @@ export const englishTranslations = {
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.mergeIdentityMismatch": "Exact external reference matched observations with different merge identities.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.multipleExistingCatalogItems": "Matched Source Observations point at more than one existing Catalog Item.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.repeatedExternalCatalogItemReference": "One provider identifier appears on materially different Source Observation identities.",
+  "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.unknownFinish": "Nothing tells which finish this card was printed in.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.warning.imageSourceDiffers": "Provider image URLs differ; keep image choice reviewable before promotion.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.warning.sharedExternalCatalogItemReference": "The provider gives {providerKey} id {externalKey} to more than one card, so it is left off this candidate.",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.credentialReadinessUnavailable": "Provider credential readiness could not be verified.",

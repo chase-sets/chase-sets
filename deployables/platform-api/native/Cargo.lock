@@ -1818,6 +1818,7 @@ dependencies = [
  "chase-sets-public-presence-api",
  "chase-sets-realtime-lease",
  "chase-sets-schema-bootstrap",
+ "chase-sets-seller-desk-api",
  "chase-sets-settlement-api",
  "chase-sets-stripe",
  "corten-run",
@@ -2068,6 +2069,25 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-seller-desk-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-channels-api",
+ "chase-sets-event-store",
+ "chase-sets-fulfillment-api",
+ "chase-sets-inventory-api",
+ "chase-sets-marketplace-api",
+ "chase-sets-pricing-api",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-api",
+ "http",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

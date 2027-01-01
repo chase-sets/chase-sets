@@ -877,6 +877,68 @@ it.skipIf(!config)(
           });
         await pictured("p-later", await submit());
         await pictured("p-later-again", await submit());
+        // TCGdex learns the finish an applied card was printed in. Its Item gets that one, and gives up the products
+        // of the other, unless the card has both, nobody knows the new one or another candidate holds it.
+        await scene("finished");
+        const printedIn = {
+          standard: [{ key: "standard", displayName: "Standard Set", sourceKey: "normal" }, { normal: true }],
+          foil: [{ key: "holofoil", displayName: "Standard Set Foil", sourceKey: "holo" }, { holo: true }],
+          both: [
+            { key: "holofoil", displayName: "Standard Set Foil", sourceKey: "holo" },
+            { normal: true, holo: true },
+          ],
+          unknown: [
+            {
+              ...{ key: "unknown-finish", displayName: "Unclassified Variant - Unknown Finish" },
+              sourceKey: "unknownFinish",
+            },
+            { unknownFinish: true },
+          ],
+        } as const;
+        const inFinish = (
+          id: string,
+          number: string,
+          finish: keyof typeof printedIn,
+          revision: string,
+          rarity = "Common",
+        ) => {
+          const [variant, variants] = printedIn[finish];
+          const products = [id, id + "-" + finish].map((key) => ({
+            providerKey: "tcgplayer",
+            externalKey: "product:" + key,
+          }));
+          return pokemon(id, number, {
+            ...{ variant: { ...variant, parallelSet: false, isPrimaryImage: true }, variants },
+            card: { ...tcgdexCard.card, localId: number, rarity },
+            mergeIdentity: { ...tcgdexCard.mergeIdentity, cardNumber: number, variant: variant.key },
+            catalogHashMaterial: {
+              ...tcgdexCard.catalogHashMaterial,
+              id: "sv01-" + number,
+              variant: variant.key,
+              revision,
+            },
+            externalCatalogItemReferences: products,
+          });
+        };
+        const learned = {
+          foil: ["foil"],
+          "foil and rarer": ["foil", "Rare"],
+          both: ["both"],
+          unknown: ["unknown"],
+          "unknown and rarer": ["unknown", "Rare"],
+          taken: ["foil"],
+        } as const satisfies Record<string, readonly [keyof typeof printedIn, string?]>;
+        for (const [at, label] of Object.keys(learned).entries())
+          await matched(label, [await inFinish("obs_finish_" + at, `40${at}`, "standard", "first")]);
+        await matched("holder", [await inFinish("obs_finish_holder", "405", "foil", "first")]);
+        await submit();
+        await drained(picturing, otherControl);
+        for (const [at, [finish, rarity]] of Object.values(learned).entries())
+          await inFinish("obs_finish_" + at, `40${at}`, finish, "learned", rarity);
+        await pictured("p-finished", await submit());
+        await pictured("p-finished-again", await submit());
+        for (const at of [0, 1]) await inFinish("obs_finish_" + at, `40${at}`, "standard", "back");
+        await pictured("p-finished-back", await submit());
         // One that an operator gave the Item is not replaced, nor is another one asked for.
         await scene("operated");
         const supplied = scryfall("operated.png", { status: 404 });
@@ -1963,6 +2025,15 @@ const RECEIPTS: readonly string[] = [
   "p-later-again=ran 4 4 0 0 | processed 4",
   "p-later-again-says=absent: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; corrected: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; drawn: skipped-not-eligible Catalog Merge Candidate application is already complete.; unavailable: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.",
   "p-later-again-kept=3 asked, 0 kept",
+  "p-finished=ran 7 7 3 0 | processed 7",
+  "p-finished-says=both: skipped-not-eligible Catalog Merge Candidate application is already complete.; foil and rarer: promoted create; foil: promoted create; holder: skipped-not-eligible Catalog Merge Candidate application is already complete.; taken: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown and rarer: promoted create; unknown: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "p-finished-kept=0 asked, 0 kept",
+  "p-finished-again=ran 7 7 0 0 | processed 7",
+  "p-finished-again-says=both: skipped-not-eligible Catalog Merge Candidate application is already complete.; foil and rarer: skipped-not-eligible Catalog Merge Candidate application is already complete.; foil: skipped-not-eligible Catalog Merge Candidate application is already complete.; holder: skipped-not-eligible Catalog Merge Candidate application is already complete.; taken: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown and rarer: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "p-finished-again-kept=0 asked, 0 kept",
+  "p-finished-back=ran 7 7 2 0 | processed 7",
+  "p-finished-back-says=both: skipped-not-eligible Catalog Merge Candidate application is already complete.; foil and rarer: promoted create; foil: promoted create; holder: skipped-not-eligible Catalog Merge Candidate application is already complete.; taken: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown and rarer: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "p-finished-back-kept=0 asked, 0 kept",
   "p-operated=ran 2 2 0 0 | processed 2",
   "p-operated-says=operated magic: skipped-not-eligible Catalog Merge Candidate application is already complete.; operated: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "p-operated-kept=0 asked, 0 kept",

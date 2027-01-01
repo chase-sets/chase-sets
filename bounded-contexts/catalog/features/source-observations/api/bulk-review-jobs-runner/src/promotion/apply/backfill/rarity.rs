@@ -107,7 +107,7 @@ async fn filled<S: Store>(
     }
 
     let members = members(store, snapshot, |_| false).await?;
-    let authors = current_authors(store, unit, &describing(&members)).await?;
+    let authors = current_authors(store, unit, &describing(&members, &[])).await?;
     let mut stated = authors.iter();
     let is_stated = stated.any(|of| past.stated(RARITY, of.revision.facts()).is_some());
     let own = past.corrected(&[(RARITY, field.clone())], &authors).pop();
