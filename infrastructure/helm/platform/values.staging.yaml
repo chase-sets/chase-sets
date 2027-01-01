@@ -232,7 +232,7 @@ components:
           memory: "128Mi"
       env:
         PLATFORM_API_NATIVE_CONTEXTS: "catalog,catalog-promotions,channels,checkout,collections,commercial-terms,customer-feedback,discovery,fulfillment,identity,inventory,marketplace,notifications,operator-session,ordering,payments,platform-control,platform-operations,policy-console,pricing,public-presence,settlement"
-        PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/items,POST /api/marketplace/account/listings/{id}/photos,POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace,GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg,POST /api/marketplace/account/listings/{id}/photos/views,GET /api/channels/connections/{connectionId}/manual-sync,POST /api/channels/connections/{connectionId}/manual-sync/compose,POST /api/channels/connections/{connectionId}/manual-sync/ingest,POST /api/channels/connections/{connectionId}/manual-sync/resume-listings,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/download,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/release,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/verify,POST /api/channels/connections/{id}/activate,POST /api/channels/connections/{id}/disconnect,POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm,POST /api/inventory/checkout-reservations,POST /api/inventory/checkout-reservations/batch,checkout:writes,payments:writes,settlement:writes"
+        PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/items,POST /api/marketplace/account/listings/{id}/photos,POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace,GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg,POST /api/marketplace/account/listings/{id}/photos/views,GET /api/channels/connections/{connectionId}/manual-sync,POST /api/channels/connections/{connectionId}/manual-sync/compose,POST /api/channels/connections/{connectionId}/manual-sync/ingest,POST /api/channels/connections/{connectionId}/manual-sync/resume-listings,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/download,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/release,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/verify,POST /api/channels/connections/{id}/activate,POST /api/channels/connections/{id}/disconnect,POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm,POST /api/inventory/checkout-reservations,POST /api/inventory/checkout-reservations/batch,payments:writes,settlement:writes"
         DATABASE_POOL_MAX: "2"
         REALTIME_STREAM_LIMITER: "memory"
       componentEnv:
@@ -266,6 +266,7 @@ components:
         - "CHASE_SETS_CHECKOUT_CLOSED"
         - "CHASE_SETS_DEPLOYMENT_INSTANCE"
         - "CHASE_SETS_IMPLEMENTATION_SHA"
+        - "CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED"
         - "CHASE_SETS_OFFER_LIFECYCLE_OPEN"
         - "CHASE_SETS_RUNTIME_PROFILE"
         - "CHASE_SETS_TRUST_FORWARDED_HEADERS"
@@ -315,6 +316,8 @@ components:
       - name: "CHASE_SETS_CHECKOUT_CLOSED"
         value: "false"
       - name: "CHASE_SETS_OFFER_LIFECYCLE_OPEN"
+        value: "false"
+      - name: "CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED"
         value: "false"
       - name: "ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS"
         value: ""

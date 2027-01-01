@@ -3,7 +3,7 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state,
+    CONTEXT, agents, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state,
     confirm::{self, offer, orders, payment, stock},
     list_change, list_checkout, list_claims, list_confirm, list_confirmation, list_handoff,
     list_lines, list_review, offer_match, others, payments, readiness, routes, sell_list,
@@ -126,8 +126,10 @@ fn hash(text: &str) -> u64 {
 /// What an agent is told of its cart, in the words it is told them now.
 #[test]
 fn an_agent_is_told_of_its_cart_in_the_same_words() {
-    use crate::agents::tools;
+    use crate::agents::{session_tools, tools};
     for words in [
+        session_tools::NO_ADDRESS,
+        session_tools::NOT_OPEN,
         tools::UNSUPPORTED,
         tools::NO_DRY_RUN,
         tools::NOTHING,
@@ -154,6 +156,24 @@ fn the_typescript_is_the_one_this_follows() {
             "function cartUriParts(",
             "\n  const selectSavedAddress: McpToolHandler",
             0x175f_f249_70e2_9d73,
+        ),
+        (
+            CART_AGENTS,
+            "const selectSavedAddressTool",
+            "\nexport type CheckoutCartMcpServices",
+            0xaae5_bfaf_e3bf_ef13,
+        ),
+        (
+            CART_AGENTS,
+            "function shippingAddressFromSavedAddress(",
+            "\nfunction cartUriParts(",
+            0xdfe4_88e7_b1e0_9a06,
+        ),
+        (
+            CART_AGENTS,
+            "  const selectSavedAddress: McpToolHandler",
+            "\n  const readCartResource: McpResourceHandler",
+            0x6d0c_4480_54c1_3e32,
         ),
         (
             CART_AGENTS,
@@ -2561,6 +2581,7 @@ fn a_caller_reads_the_same_words() {
         (SESSION_DOMAIN, session_start::REGROUPED),
         (SESSION_DOMAIN, session_start::TWICE),
         (SESSION_RUNTIME, session_cancel::TOO_FAR),
+        (SESSION_RUNTIME, agents::session_tools::NOT_CHOSEN),
         (SESSION_DOMAIN, session_cancel::PAID),
         (SESSION_DOMAIN, session_cancel::ORDERED),
         (SESSION_DOMAIN, session_cancel::OFFERED),

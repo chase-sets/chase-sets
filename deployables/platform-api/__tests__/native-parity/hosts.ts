@@ -79,6 +79,8 @@ Object.assign(process.env, consentSettings);
 
 /** What a proxy says the public site is called. */
 export const proxiedHost = "shop.example.test";
+/** What a proxy says that agents called. */
+export const agentsHost = "shop.example";
 /** Where the TypeScript API that answers a request listens. */
 const answering = new AsyncLocalStorage<number>();
 const beyond = globalThis.fetch;
@@ -100,7 +102,7 @@ globalThis.fetch = async (input, init) => {
     });
     return new Response(body, { status });
   }
-  const isOurs = url.host === publicHost || url.host === proxiedHost;
+  const isOurs = [publicHost, proxiedHost, agentsHost].includes(url.host);
   if (port === undefined || !isOurs || input instanceof Request) return beyond(input, init);
   // A page over TLS has the API ask itself over TLS too.
   url.protocol = "http:";

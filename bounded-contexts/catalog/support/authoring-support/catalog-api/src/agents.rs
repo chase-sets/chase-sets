@@ -217,9 +217,12 @@ fn found(row: Option<impl Into<Value>>, missing: &str) -> Result<Value, Stopped>
 }
 
 /// A refusal has the words of its route.
-fn refusal(stop: Stop) -> Stopped {
+pub fn refusal(stop: Stop) -> Stopped {
     match stop {
         Stop::Failed(failed) => failed.into(),
+        Stop::Told(answer) if answer.is_unconfirmed() => {
+            Failed("nobody knows whether a change was stored".into()).into()
+        }
         Stop::Told(Answer { body, .. }) => match body["error"]["message"].as_str() {
             Some(words) => told(words),
             None => Failed("a refusal has no words".into()).into(),
@@ -303,7 +306,7 @@ fn blank(name: &str) -> String {
 }
 
 /// The message of a `ZodError`.
-fn listed(issues: &[Value]) -> String {
+pub fn listed(issues: &[Value]) -> String {
     serde_json::to_string_pretty(issues).unwrap_or_default()
 }
 
@@ -311,6 +314,7 @@ fn listed(issues: &[Value]) -> String {
 mod tests {
     use super::*;
     use crate::Refused;
+    use chase_sets_owner_writes::{Failure, Step};
 
     fn call(name: &str, arguments: Value) -> ToolCall {
         let Value::Object(arguments) = arguments else {
@@ -325,6 +329,7 @@ mod tests {
             is_operators: true,
             is_repeat: false,
             origin: String::new(),
+            address: None,
             trace: None,
         }
     }
@@ -394,8 +399,12 @@ mod tests {
         assert_eq!(found(Some(1), "None."), Ok(json!(1)));
         assert_eq!(found(None::<Value>, "None."), Err(told("None.")));
         assert_eq!(refusal(Refused("No.".into()).into()), told("No."));
-        let failed = refusal(Failed("away".into()).into());
-        assert!(matches!(failed, Stopped::Failed(_)));
+        let unanswered = Failure::TimedOut(Step::Commit);
+        for stop in [Failed("away".into()).into(), unanswered.into()] {
+            assert!(matches!(refusal(stop), Stopped::Failed(_)));
+        }
+        let overtaken = Stop::from(Failure::TimedOut(Step::Query));
+        assert!(matches!(refusal(overtaken), Stopped::Told(_)));
         let named = call(SCOPE, json!({ "scopeRecordId": " \u{feff}" }));
         let refused = required(&named, "scopeRecordId");
         assert_eq!(refused, Err(told("scopeRecordId is required.")));

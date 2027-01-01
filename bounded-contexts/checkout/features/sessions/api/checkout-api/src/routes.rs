@@ -84,12 +84,13 @@ const CONFIRMATION: &str =
     "/api/marketplace/account/checkout-sessions/{sessionId}/payment-confirmation";
 const SESSION: &str = "/api/marketplace/account/checkout-sessions/{sessionId}";
 const SHIPPING: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/shipping-option";
-const DESTINATION: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/shipping-address";
+pub(crate) const DESTINATION: &str =
+    "/api/marketplace/account/checkout-sessions/{sessionId}/shipping-address";
 const AUTHENTICITY: &str =
     "/api/marketplace/account/checkout-sessions/{sessionId}/authenticity-check-opt-in";
 const GOAL: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/optimization-goal";
 const PREVIEW: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/fulfillment-preview";
-const CANCEL: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/cancel";
+pub(crate) const CANCEL: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/cancel";
 const CONFIRM_SESSION: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/confirm";
 /// The change that has Payments ask Stripe. The host answers it when it has an account there, and leaves it to the
 /// TypeScript API otherwise.
@@ -411,7 +412,7 @@ const fn optional(name: &'static str) -> Setting {
 }
 
 /// The account the environment names, or None where it names none that can be used.
-fn account(hosted: &Hosted) -> Option<EasyPost> {
+pub(crate) fn account(hosted: &Hosted) -> Option<EasyPost> {
     let setting = |setting: Setting| hosted.setting(setting.name);
     let mode = Mode::named(setting(EASYPOST_MODE).unwrap_or("test"))?;
     EasyPost::new(setting(EASYPOST_KEY)?, setting(EASYPOST_BASE), mode)

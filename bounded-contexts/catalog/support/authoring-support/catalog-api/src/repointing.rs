@@ -1,7 +1,8 @@
 //! Carries what providers call a proposed set over to the record the proposal was accepted onto:
 //! `repointProposalMappings` of `provider-scope-discovery/api/proposal-acceptance.ts`. Each mapping
 //! is proposed for the record before the one it replaces is retired, so a caller who asks again
-//! after a break finds the old one alive and finishes the rest.
+//! after a break finds the old one alive and finishes the rest. Then, where many are created at once,
+//! accepts those of them that no other set can have: `settleMappings` of `proposal-bulk-creation.ts`.
 
 use crate::{
     NAME, Refused, Stop,
@@ -135,7 +136,17 @@ fn observed(proposed: &Value) -> Option<&str> {
 /// `ownMappingObservation`: sets of a provider that have the same code share a proposal, and each of
 /// them wrote over the one before. This finds the one that has the proposal's own name.
 fn own<'a>(proposed: &'a [Value], name: &str) -> Option<&'a Value> {
-    // The last word on each of the sets.
+    let sets = sets(proposed);
+    if let [only] = sets.as_slice() {
+        return Some(only);
+    }
+    let mut named = sets.into_iter().filter(|one| observed(one) == Some(name));
+    let own = named.next();
+    own.filter(|_| named.next().is_none())
+}
+
+/// The last word on each of the sets that were proposed.
+fn sets(proposed: &[Value]) -> Vec<&Value> {
     let mut sets: Vec<(&str, &Value)> = Vec::new();
     for one in proposed {
         let set = coordinate(one).unwrap_or_default();
@@ -144,12 +155,7 @@ fn own<'a>(proposed: &'a [Value], name: &str) -> Option<&'a Value> {
             None => sets.push((set, one)),
         }
     }
-    if let [(_, only)] = sets.as_slice() {
-        return Some(only);
-    }
-    let mut named = sets.iter().filter(|(_, one)| observed(one) == Some(name));
-    let own = named.next().map(|(_, one)| *one);
-    own.filter(|_| named.next().is_none())
+    sets.into_iter().map(|(_, one)| one).collect()
 }
 
 /// `buildProviderScopeMappingCandidate` for the record a proposal was accepted onto.
@@ -331,6 +337,142 @@ pub async fn repoint(
     Ok(json!({ "repointed": repointed, "conflicts": conflicts, "retained": retained }))
 }
 
+/// `listOtherScopesMappedToProviderSet`
+const SHARING: &str = "SELECT DISTINCT scope_record_id
+     FROM catalog_provider_scope_mappings
+     WHERE provider_key = $1
+       AND unit_key = $2
+       AND COALESCE(set_id, set_name, series_id) = $3
+       AND language_coordinates->>'languageCode' IS NOT DISTINCT FROM $4
+       AND review_status IN ('proposed', 'accepted', 'auto-accepted')
+       AND scope_record_id <> ALL($5)
+     ORDER BY scope_record_id ASC";
+
+/// What became of the mappings of a record that was made of a proposal.
+#[derive(Debug, Default)]
+pub struct Mapped {
+    pub accepted: usize,
+    /// Those that are left to an operator, and why.
+    pub undecided: Vec<Value>,
+    /// Other sets that providers give the same code, so that they have no proposal of their own.
+    pub other_names: Vec<String>,
+}
+
+/// Accepts each mapping that `carried` has and that no other set can have.
+pub async fn settle(
+    commands: &Commands<'_>,
+    proposal: &Proposal,
+    scope: &str,
+    carried: &Value,
+) -> Result<Mapped, Stop> {
+    let actor = format!("user:{}", commands.context.performed_by_user_id);
+    let reason = format!(
+        "Scope Record {scope} was created from the proposal that observed this provider set."
+    );
+    let was = proposal.text("scopeRecordId");
+    let mut mapped = Mapped::default();
+    for unit in carried_units(carried) {
+        let (provider, name) = named(&unit)?;
+        let at = (provider.as_str(), name.as_str());
+        let old = Mapping::on(commands, was, at).await?;
+        let own = own(&old.proposed, proposal.text("name"));
+        for name in others(&old.proposed, own, proposal.text("name")) {
+            if !mapped.other_names.iter().any(|known| known == name) {
+                mapped.other_names.push(name.into());
+            }
+        }
+        let new = Mapping::on(commands, scope, at).await?;
+        let Some(now) = &new.now else { continue };
+        if now.is_accepted() {
+            mapped.accepted += 1;
+            continue;
+        }
+        if now.status != "proposed" {
+            continue;
+        }
+        let sharing = sharing(commands, &unit, &now.proposal, [scope, was]).await?;
+        if let Some(why) = undecided(&now.proposal, proposal, own, &sharing) {
+            mapped.undecided.push(json!({
+                "mappingId": new.id,
+                "providerKey": unit.0,
+                "unitKey": unit.1,
+                "reason": why,
+                "otherScopeRecordIds": sharing,
+            }));
+            continue;
+        }
+        let decision = Decision {
+            intent: Intent::Accept,
+            reason: &reason,
+        };
+        if let Some(event) = decision.on(&MAPPING, Some(now), &actor)? {
+            new.append(commands, event).await?;
+        }
+        mapped.accepted += 1;
+    }
+    Ok(mapped)
+}
+
+/// The units of what [`repoint`] tells, each once.
+fn carried_units(carried: &Value) -> Vec<Unit> {
+    let told = ["repointed", "retained", "conflicts"].into_iter();
+    let told = told.filter_map(|name| carried[name].as_array()).flatten();
+    let mut seen = HashSet::new();
+    let units = told.filter_map(unit);
+    units.filter(|unit| seen.insert(unit.clone())).collect()
+}
+
+/// What the sets are called that are not the proposal's own.
+fn others<'a>(proposed: &'a [Value], own: Option<&Value>, name: &str) -> Vec<&'a str> {
+    let others = sets(proposed).into_iter();
+    let others = others.filter(|one| own.is_none_or(|own| !std::ptr::eq(*one, own)));
+    let names = others.filter_map(observed);
+    names.filter(|other| *other != name).collect()
+}
+
+/// Other records that the same set of a provider may be.
+async fn sharing(
+    commands: &Commands<'_>,
+    (provider, unit): &Unit,
+    proposed: &Value,
+    but: [&str; 2],
+) -> Result<Vec<String>, Stop> {
+    let binds = [
+        Bind::Text(provider),
+        Bind::Text(unit),
+        Bind::Maybe(coordinate(proposed)),
+        Bind::Maybe(proposed["coordinates"]["language"]["languageCode"].as_str()),
+        Bind::Texts(&but),
+    ];
+    let rows = rows::all(commands.db, SHARING, &binds).await?;
+    let ids = rows
+        .iter()
+        .filter_map(|row| row["scope_record_id"].as_str());
+    Ok(ids.map(str::to_owned).collect())
+}
+
+/// `reviewReason`: why only an operator can say what a mapping of a new record is.
+fn undecided(
+    proposed: &Value,
+    proposal: &Proposal,
+    own: Option<&Value>,
+    sharing: &[String],
+) -> Option<&'static str> {
+    if proposed["evidence"][BY] != proposal.id() {
+        return Some("mapped-by-someone-else");
+    }
+    if proposed["evidence"]["matchedBy"] == "release-date-proximity" {
+        return Some("matched-by-release-date");
+    }
+    let Some(own) = own else {
+        return Some("provider-names-differ");
+    };
+    if coordinate(proposed) != coordinate(own) {
+        return Some("provider-set-differs");
+    }
+    (!sharing.is_empty()).then_some("provider-set-used-elsewhere")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,6 +527,91 @@ mod tests {
         // Without a label its coordinate is its name.
         let named = mapped(json!({ "coordinates": { "setName": "A" }, "evidence": {} }));
         assert_eq!(own(&[at_set("1", "B", "high"), named]), exact);
+    }
+
+    #[test]
+    fn what_shares_a_code_with_the_proposal_is_named_once_it_has_another_name() {
+        let names = |proposed: &[Value]| {
+            let own = own(proposed, "A");
+            let others = others(proposed, own, "A").into_iter();
+            others.map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert!(names(&[at_set("1", "B", "high")]).is_empty());
+        let (a, b, c) = (
+            at_set("1", "A", "high"),
+            at_set("2", "B", "high"),
+            at_set("3", "C", "high"),
+        );
+        assert_eq!(names(&[c.clone(), a.clone(), b.clone()]), ["C", "B"]);
+        assert_eq!(names(&[b.clone(), c]), ["B", "C"]);
+        // Nobody says which of two is its own, but the name is no other one.
+        assert_eq!(names(&[a.clone(), at_set("4", "A", "high"), b]), ["B"]);
+    }
+
+    #[test]
+    fn a_unit_that_was_carried_over_is_looked_at_once() {
+        let of = |provider: &str| json!({ "providerKey": provider, "unitKey": "cards" });
+        let carried = json!({
+            "repointed": [of("a"), of("b")], "conflicts": [of("c"), of("a")], "retained": [of("b")],
+        });
+        let units = carried_units(&carried);
+        let providers: Vec<_> = units
+            .iter()
+            .map(|(provider, _)| provider.as_str())
+            .collect();
+        assert_eq!(providers, ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn a_mapping_that_could_be_of_another_set_is_left_to_an_operator() {
+        let proposal = a_proposal(json!({}));
+        let proposed = |set: &str, more: Value| {
+            let mut evidence = json!({ BY: "a" });
+            for (name, value) in more.as_object().unwrap() {
+                evidence[name] = value.clone();
+            }
+            json!({ "coordinates": { "setId": set }, "evidence": evidence })
+        };
+        let own = at_set("1", "Time Spiral", "high");
+        let elsewhere = ["ref_9".to_owned()];
+        for (one, own, sharing, why) in [
+            (proposed("1", json!({})), Some(&own), &[][..], None),
+            (
+                proposed("1", json!({})),
+                Some(&own),
+                &elsewhere[..],
+                Some("provider-set-used-elsewhere"),
+            ),
+            (
+                proposed("2", json!({})),
+                Some(&own),
+                &elsewhere[..],
+                Some("provider-set-differs"),
+            ),
+            (
+                proposed("2", json!({})),
+                None,
+                &elsewhere[..],
+                Some("provider-names-differ"),
+            ),
+            (
+                proposed("2", json!({ "matchedBy": "release-date-proximity" })),
+                None,
+                &elsewhere[..],
+                Some("matched-by-release-date"),
+            ),
+            (
+                proposed(
+                    "1",
+                    json!({ BY: "b", "matchedBy": "release-date-proximity" }),
+                ),
+                Some(&own),
+                &[][..],
+                Some("mapped-by-someone-else"),
+            ),
+        ] {
+            assert_eq!(undecided(&one, &proposal, own, sharing), why, "{one}");
+        }
     }
 
     fn payload(own: &Value, provider: &str) -> Result<Value, String> {

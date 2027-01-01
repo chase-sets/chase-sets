@@ -153,6 +153,7 @@ mod tests {
                 is_operators: false,
                 is_repeat: false,
                 origin: String::new(),
+                address: None,
                 trace: None,
             })
         };

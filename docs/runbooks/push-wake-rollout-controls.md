@@ -49,7 +49,7 @@ Flags not pinned in Helm use the consuming reader's defaults in every environmen
 
 `REALTIME_WAKE_SIGNAL_ENABLED` (SSE wake) is a separate realtime transport control covered by the [Realtime SSE runbook](./realtime-sse.md); production config requires it `true`, so it is not usable as a production kill switch.
 
-`PROJECTION_INLINE_APPLY_ENABLED` remains the inline-apply kill switch required by [ADR 0025](../adr/0025-write-path-inline-projection-apply.md), with the Helm values above; wake-before-wait and readiness notifications remain under the in-flight #2512 rollout. Unset relay tunables use `deployables/platform-worker/src/config.ts` defaults: catch-up batch `100`, standby retry `15000` ms, no-sources retry `60000` ms, failure backoff `5000` ms and maximum backoff `60000` ms.
+`PROJECTION_INLINE_APPLY_ENABLED` remains the inline-apply kill switch required by [ADR 0025](../adr/0025-write-path-inline-projection-apply.md), with the Helm values above. Only the TypeScript API applies a change inline. In staging the native API host makes Checkout's changes, so there the cart waits for the worker whatever the setting is. Wake-before-wait and readiness notifications remain under the in-flight #2512 rollout. Unset relay tunables use `deployables/platform-worker/src/config.ts` defaults: catch-up batch `100`, standby retry `15000` ms, no-sources retry `60000` ms, failure backoff `5000` ms and maximum backoff `60000` ms.
 
 ## Scope Assessment (Honest)
 

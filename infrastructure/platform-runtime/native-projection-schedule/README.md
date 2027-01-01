@@ -63,6 +63,10 @@ A caught-up group costs no statement of its own: the look at its context covers 
 
 Every 30 s or so the host tells the worker that it goes on looking at every context, and with it the longest time that a group with something to do has gone without a turn (`waitedMs`, 0 when none waits). A turn that ended because another worker had the group or the admission does not count as one, and checkpoints that somebody else moved start the time anew. A group that failed, waits for another projection, or whose database does not answer or refuses the host is not counted: each of those is told by itself.
 
+## Told Of An Event
+
+The schedule looks at each context once a second. Whoever knows earlier that an event was stored can say so (`Looks::look_now`), and the schedule then reads at once where that source ends and queues the groups that the event is for. Nothing depends on being told: what is not told is found at the next look. Appends wait for that read, so it comes at most every 100 ms, and after one that took long only after five times as long, though never later than the next look would. A group whose last turn left nothing to do is then asked at once and not only after the second that it otherwise rests. One that failed, or that another worker has, waits as before, and checkpoints that only move past events nobody handles are moved with the next look. The TypeScript worker says so from its wake relay with `WORKER_NATIVE_WAKE=native`.
+
 ## Time Limits
 
 The host gives each of its reads and writes here at most 5 or 10 s, with the wait for its connection. PostgreSQL gets the same limit for each statement, in a transaction of the statement's own, because a pooler accepts no such setting for a connection. A statement that the host gave up, or whose host died, therefore ends on the server too, instead of waiting on for a lock with those it holds. The three messages leave together, so a read still takes one round trip.

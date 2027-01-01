@@ -2019,16 +2019,15 @@ describe("Platform Deploy staging recovery", () => {
       ".github/workflows/platform-pr.yml",
     ]);
 
-    // The compose smoke has no registry access. In platform-pr.yml only this job names the level, and its push refuses it.
+    // The compose smoke has no registry access. In platform-pr.yml only this job names the level, and it can publish nothing.
     const { jobs } = parse(readFileSync(".github/workflows/platform-pr.yml", "utf8"));
     expect(Object.keys(jobs).filter((id) => JSON.stringify(jobs[id]).includes("NATIVE_HOST_OPT_LEVEL"))).toEqual([
       "docker-image",
     ]);
     const { env, steps } = jobs["docker-image"];
     expect(env.NATIVE_HOST_OPT_LEVEL).toBe("0");
-    const pushes = steps.filter((step) => /docker push|--push/.test(step.run ?? ""));
-    expect(pushes).toHaveLength(1);
-    expect(pushes[0].if.split(" && ")).toContain("env.NATIVE_HOST_OPT_LEVEL == ''");
+    expect(steps.filter((step) => /docker push|--push/.test(step.run ?? ""))).toEqual([]);
+    expect(JSON.stringify(jobs["docker-image"])).not.toMatch(/secrets\.|doctl/);
   });
 
   it.each([
@@ -3907,12 +3906,12 @@ describe("DigitalOcean platform configuration", () => {
     for (const step of doctlSteps) expect(step.with?.version).toBe("2.19.0");
   });
 
-  it("pins doctl in PR jobs that inspect DigitalOcean state", () => {
+  it("pins doctl in the one PR job that installs it", () => {
     const workflow = parse(platformPrWorkflow);
     const doctlSteps = Object.values(workflow.jobs)
       .flatMap((job) => job.steps ?? [])
       .filter((step) => String(step.uses ?? "").startsWith("digitalocean/action-doctl@"));
-    expect(doctlSteps.length).toBe(2);
+    expect(doctlSteps.length).toBe(1);
     for (const step of doctlSteps) expect(step.with?.version).toBe("2.19.0");
   });
 
@@ -4970,8 +4969,8 @@ console.log("db-prod-1");
       "BUILD_ROOT_CAUSE_CODE: ${{ needs.build-image.outputs.root_cause_code",
     );
     expect(platformProductionWorkflow).toContain("--phase build-image");
-    expect(platformPrWorkflow).toContain("digitalocean-registry-gc-gate.mjs assert-writable");
-    expect(platformPrWorkflow).toContain('docker push "$image" | tee "$push_output"');
+    // The preview image script asks the gate itself.
+    expect(platformPrWorkflow).not.toContain("docker push");
     expect(platformPrWorkflow).toContain("docker buildx build \\\n            --pull");
     const markerSource = readFileSync(resolve("scripts/production-release-marker.mjs"), "utf8");
     expect(markerSource).toContain("if (io.assertRegistryWritable) await io.assertRegistryWritable();");
