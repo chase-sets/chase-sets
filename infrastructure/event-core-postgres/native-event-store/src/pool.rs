@@ -455,25 +455,36 @@ impl Session {
         E: Send + 'static,
         F: AsyncFnOnce(&tokio_postgres::Client, &dyn Fn() -> bool) -> Result<T, E> + Send + 'static,
     {
-        if self.state != State::Open {
-            return Err(DbError::Refused("25P01".into()));
-        }
         let (gone, awaited) = tokio::sync::oneshot::channel::<()>();
         let runtime = tokio::runtime::Handle::current();
         let lent = tokio::task::spawn_blocking(move || {
-            // A panic in the work leaves it so, and the connection is closed.
-            self.state = State::Busy;
             let is_awaited = || !gone.is_closed();
-            let done = runtime.block_on(work(self.client(), &is_awaited));
-            self.state = match &done {
-                Ok(_) => State::Open,
-                Err(_) => State::Failed,
-            };
-            (self, done)
+            let done = runtime.block_on(self.lend_here(&is_awaited, work));
+            done.map(|done| (self, done))
         });
-        let lent = lent.await.map_err(|_| DbError::Lost);
+        let lent = lent.await.unwrap_or(Err(DbError::Lost));
         drop(awaited);
         lent
+    }
+
+    /// [`Session::lend`] to work that stays on this thread, for a caller that has one of its own and
+    /// whose work borrows.
+    pub async fn lend_here<T, E>(
+        &mut self,
+        is_awaited: &dyn Fn() -> bool,
+        work: impl AsyncFnOnce(&tokio_postgres::Client, &dyn Fn() -> bool) -> Result<T, E>,
+    ) -> Result<Result<T, E>, DbError> {
+        if self.state != State::Open {
+            return Err(DbError::Refused("25P01".into()));
+        }
+        // A panic in the work leaves it so, and the connection is closed.
+        self.state = State::Busy;
+        let done = work(self.client(), is_awaited).await;
+        self.state = match &done {
+            Ok(_) => State::Open,
+            Err(_) => State::Failed,
+        };
+        Ok(done)
     }
 
     pub(crate) fn in_transaction(&self) -> bool {

@@ -29,7 +29,7 @@ const LEFT: &str = "fulfillment.channel-package.dispatched";
 const RETRIED: &str = "fulfillment.channel-package.write-back-retry-queued";
 
 /// `labelSheetPartPackages`: how many of a batch's packages one sheet of labels covers.
-const SHEET_PACKAGES: usize = 100;
+pub const SHEET_PACKAGES: usize = 100;
 /// `labelSheetSizes`
 const SHEET_SIZES: [&str; 2] = ["4x6", "7x3"];
 
@@ -424,6 +424,16 @@ impl Slips<'_> {
     }
 }
 
+/// Whether the label of a package is for a sheet of this size. One the carrier is asked to take back is not,
+/// and neither is one that a later purchase replaces: a sheet printed again never puts it on a box.
+pub fn is_printable(package: &Value, size: &str) -> bool {
+    package["state"] == "bought"
+        && package["void"] != "asking"
+        && package["replaced"] != true
+        && package["replacing"] != true
+        && package["labelSize"] == size
+}
+
 /// `sheets`: what the sheets of labels of a batch print, one of each size and mode for each hundred
 /// packages, so that a part always names the same packages. `is_real` says so of a package's purchase.
 fn sheets(packages: &[Value], is_real: impl Fn(&Value) -> bool) -> Vec<Value> {
@@ -432,12 +442,7 @@ fn sheets(packages: &[Value], is_real: impl Fn(&Value) -> bool) -> Vec<Value> {
         for (mode, is_production) in [("production", true), ("test", false)] {
             for (part, own) in packages.chunks(SHEET_PACKAGES).enumerate() {
                 let is_printed = |package: &Value| {
-                    package["state"] == "bought"
-                        && package["void"] != "asking"
-                        && package["replaced"] != true
-                        && package["replacing"] != true
-                        && package["labelSize"] == size
-                        && is_real(package) == is_production
+                    is_printable(package, size) && is_real(package) == is_production
                 };
                 let own = own.iter().enumerate();
                 let own = own.filter(|(_, package)| is_printed(package));

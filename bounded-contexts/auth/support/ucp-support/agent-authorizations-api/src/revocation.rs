@@ -1,4 +1,4 @@
-//! How far the end of a grant has come. Nothing here ends one.
+//! How far the end of a grant has come, and what names an attempt to end one. `ending.rs` ends them.
 
 use crate::Person;
 use chase_sets_api_mounts::{Answer, Failed};
@@ -16,17 +16,17 @@ use sha2::{Digest, Sha256};
 pub const LOCK: &str =
     "SELECT status, revoked_at, revocation_reason FROM identity_linked_platform_authorizations
        WHERE account_id = $1 AND authorization_id = $2 FOR UPDATE";
-const ADMITTED: &str = "identity.agent-grant-revocation-attempt.admitted";
+pub const ADMITTED: &str = "identity.agent-grant-revocation-attempt.admitted";
 /// `MAX_HISTORY_EVENTS`
-const MOST: usize = 500;
+pub const MOST: usize = 500;
 
 pub fn state(status: StatusCode, state: &str) -> Answer {
     Answer::new(status, json!({ "state": state }))
 }
 
-/// Why nothing is told of an attempt.
+/// Why nothing is told of an attempt, or none is made.
 #[derive(Debug, PartialEq)]
-enum Untold {
+pub enum Untold {
     /// It was made for something else, or its id is none.
     Conflict,
     Unknown,
@@ -44,30 +44,75 @@ impl From<StoreError> for Untold {
     }
 }
 
-/// What a person asked to end, and with which attempt (`RevocationBinding`).
-struct Binding<'a> {
-    person: &'a Person,
-    grant: &'a str,
-    /// In small letters, as its stream and its digest have it.
-    attempt: String,
+/// How somebody showed that they may end a grant.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum By {
+    Session,
+    Token,
 }
 
-impl Binding<'_> {
+impl By {
+    /// Its name, and the reason that is kept.
+    pub const fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Session => ("session", "account_consent_revoked"),
+            Self::Token => ("token", "token_revocation"),
+        }
+    }
+}
+
+/// What somebody asked to end, and with which attempt (`RevocationBinding`).
+pub struct Binding<'a> {
+    pub tenant: &'a str,
+    pub account: &'a str,
+    pub grant: &'a str,
+    pub user: &'a str,
+    /// The session, or the token's hash.
+    pub session: &'a str,
+    pub by: By,
+    /// In small letters, as its stream and its digest have it.
+    pub attempt: String,
+}
+
+impl<'a> Binding<'a> {
+    /// `sessionRevocationBinding`
+    pub fn of(person: &'a Person, grant: &'a str, attempt: &str) -> Self {
+        Self {
+            tenant: &person.who.tenant_id,
+            account: &person.who.account_id,
+            grant,
+            user: &person.who.user_id,
+            session: &person.session,
+            by: By::Session,
+            attempt: attempt.to_ascii_lowercase(),
+        }
+    }
+
+    /// `attemptStream`
+    pub fn stream(&self) -> String {
+        format!("identity.agent-grant-revocation-attempt-{}", self.attempt)
+    }
+
+    /// The payload of the event that says it was made.
+    pub fn made(&self, digest: &str) -> Value {
+        json!({ "bindingDigest": digest, "ownerStream": owner(self.account, self.grant) })
+    }
+
     /// `bindingDigest`, of parts it takes.
-    fn digest(&self) -> Option<String> {
-        let who = &self.person.who;
+    pub fn digest(&self) -> Option<String> {
         let parts = [
-            who.tenant_id.as_str(),
-            who.account_id.as_str(),
+            self.tenant,
+            self.account,
             self.grant,
-            who.user_id.as_str(),
-            self.person.session.as_str(),
+            self.user,
+            self.session,
         ];
         let fits = |part: &&str| (1..=256).contains(&js::length(part));
         if !is_uuid(&self.attempt) || !parts.iter().all(fits) {
             return None;
         }
         let [tenant, account, grant, user, session] = parts;
+        let (by, reason) = self.by.words();
         let bound = json!([
             self.attempt,
             tenant,
@@ -75,8 +120,8 @@ impl Binding<'_> {
             grant,
             user,
             session,
-            "session",
-            "account_consent_revoked",
+            by,
+            reason,
             "revoke",
             1,
         ]);
@@ -85,28 +130,23 @@ impl Binding<'_> {
     }
 
     /// `verifyAttempt`: whether it was made at all. One that was made otherwise is a conflict.
-    fn was_made(&self, history: &[Recorded], digest: &str) -> Result<bool, Untold> {
+    pub fn was_made(&self, history: &[Recorded], digest: &str) -> Result<bool, Untold> {
         let made = match history {
             [] => return Ok(false),
             [made] => made,
             _ => return Err(Untold::Conflict),
         };
-        let who = &self.person.who;
-        let bound = json!({
-            "bindingDigest": digest,
-            "ownerStream": owner(&who.account_id, self.grant),
-        });
         let is_this = made.event.kind == ADMITTED
-            && made.tenant_id == who.tenant_id
-            && made.event.for_account_id == who.account_id
-            && made.event.performed_by_user_id == who.user_id
-            && made.event.payload == bound;
+            && made.tenant_id == self.tenant
+            && made.event.for_account_id == self.account
+            && made.event.performed_by_user_id == self.user
+            && made.event.payload == self.made(digest);
         is_this.then_some(true).ok_or(Untold::Conflict)
     }
 }
 
 /// A UUID of a version there is, in small letters.
-fn is_uuid(text: &str) -> bool {
+pub fn is_uuid(text: &str) -> bool {
     let is_right = |(at, byte): (usize, u8)| match at {
         8 | 13 | 18 | 23 => byte == b'-',
         14 => matches!(byte, b'1'..=b'8'),
@@ -116,12 +156,15 @@ fn is_uuid(text: &str) -> bool {
     text.len() == 36 && text.bytes().enumerate().all(is_right)
 }
 
-fn owner(account: &str, grant: &str) -> String {
+pub fn owner(account: &str, grant: &str) -> String {
     recovery::stream(&recovery::digest(account, grant))
 }
 
 /// A stream as the rules of a revocation read it.
-async fn history(session: &mut Session, stream: &str) -> Result<Vec<recovery::Stored>, StoreError> {
+pub async fn history(
+    session: &mut Session,
+    stream: &str,
+) -> Result<Vec<recovery::Stored>, StoreError> {
     let read = read_to_head(session, stream, MOST).await?.into_iter();
     let stored = read.map(|of| recovery::Stored {
         version: of.event.version,
@@ -134,32 +177,36 @@ async fn history(session: &mut Session, stream: &str) -> Result<Vec<recovery::St
     Ok(stored.collect())
 }
 
+fn invalid(_: Refused) -> Failed {
+    Failed("the history of a revocation is not valid".into())
+}
+
+/// Whether revocations are turned on. They are never turned off again.
+pub async fn is_activated(session: &mut Session) -> Result<bool, Failed> {
+    let release = history(session, RELEASE).await?;
+    recovery::activated(&release).map_err(invalid)
+}
+
 /// Whether the grant's revocation is complete. None as long as revocations are not turned on.
 pub async fn is_complete(
     identity: &Pool,
     account: &str,
     grant: &str,
 ) -> Result<Option<bool>, Failed> {
-    let refused = |_: Refused| Failed("the history of a revocation is not valid".into());
     let mut session = identity.session().await?;
-    let release = history(&mut session, RELEASE).await?;
-    if !recovery::activated(&release).map_err(refused)? {
+    if !is_activated(&mut session).await? {
         return Ok(None);
     }
     let events = history(&mut session, &owner(account, grant)).await?;
-    let of = Revocation::read(&events, account, grant).map_err(refused)?;
+    let of = Revocation::read(&events, account, grant).map_err(invalid)?;
     Ok(Some(of.is_some_and(|of| of.phase == Phase::Completed)))
 }
 
 /// What came of one attempt to end the grant.
 pub async fn told(identity: &Pool, person: &Person, grant: &str, attempt: &str) -> Answer {
-    let binding = Binding {
-        person,
-        grant,
-        attempt: attempt.to_ascii_lowercase(),
-    };
+    let binding = Binding::of(person, grant, attempt);
     match read(identity, &binding).await {
-        Ok(Some(of)) => Answer::ok(receipt(&of, attempt)),
+        Ok(Some(of)) => Answer::ok(receipt(&of, attempt, false)),
         Ok(None) => Answer::ok(json!({ "attempt_id": attempt, "state": "ambiguous" })),
         Err(Untold::Conflict) => state(StatusCode::CONFLICT, "conflict"),
         Err(Untold::Unknown) => state(StatusCode::SERVICE_UNAVAILABLE, "ambiguous"),
@@ -185,17 +232,13 @@ async fn find(
     binding: &Binding<'_>,
     digest: &str,
 ) -> Result<Option<Revocation>, Untold> {
-    let (account, grant) = (&binding.person.who.account_id, binding.grant);
+    let (account, grant) = (binding.account, binding.grant);
     // Held, so that no step of its end is stored in between.
-    let own: [Param<'_>; 2] = [(account, Type::TEXT), (&grant, Type::TEXT)];
+    let own: [Param<'_>; 2] = [(&account, Type::TEXT), (&grant, Type::TEXT)];
     if session.query(LOCK, &own).await?.is_empty() {
         return Ok(None);
     }
-    let attempt = format!(
-        "identity.agent-grant-revocation-attempt-{}",
-        binding.attempt
-    );
-    let made = read_to_head(session, &attempt, MOST).await?;
+    let made = read_to_head(session, &binding.stream(), MOST).await?;
     if !binding.was_made(&made, digest)? {
         return Ok(None);
     }
@@ -204,12 +247,16 @@ async fn find(
 }
 
 /// `revocationReceipt`
-fn receipt(of: &Revocation, attempt: &str) -> Value {
-    let is_complete = of.phase == Phase::Completed;
+pub fn receipt(of: &Revocation, attempt: &str, had_ended: bool) -> Value {
+    let state = match (of.phase == Phase::Completed, had_ended) {
+        (false, _) => "ambiguous",
+        (true, false) => "succeeded",
+        (true, true) => "already-revoked-cleanup-complete",
+    };
     json!({
         "attempt_id": attempt,
         "operation_id": of.operation,
         "phase": of.phase.kind().rsplit('.').next(),
-        "state": if is_complete { "succeeded" } else { "ambiguous" },
+        "state": state,
     })
 }

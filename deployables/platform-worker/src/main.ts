@@ -200,7 +200,7 @@ import {
   placeNativeJobs,
   type NativeJobName,
 } from "./native-jobs";
-import { startsAheadWithWork } from "./early-jobs";
+import { createDueListingSendersRead } from "./listing-senders";
 
 import { runStartupRetry } from "./startup-retry";
 
@@ -1053,12 +1053,26 @@ const isHosted = (runner: WorkerRunner) => hostedJobRunners.includes(runner);
 const runnerGroups = [
   createRunnerGroup("projections", projectionRunners, config.projectionMaxConcurrentRunners),
   createRunnerGroup("operations", projectionOperationRunners, config.projectionOperations.runnerCount),
-  createRunnerGroup(
-    "jobs",
-    jobRunners.jobs.map((runner) => startsAheadWithWork(runner, pools.channels)),
-    config.jobMaxConcurrentRunners,
-  ),
+  createRunnerGroup("jobs", jobRunners.jobs, config.jobMaxConcurrentRunners),
   createRunnerGroup("inventory-jobs", jobRunners["inventory-jobs"], config.inventoryImportBatchJobMaxConcurrentRunners),
+  // A slot no other job can hold: an import can keep the one above for minutes, and a listing
+  // that sold elsewhere has to come down from a seller's other channels meanwhile.
+  createRunnerGroup(
+    "outbound-jobs",
+    jobRunners["outbound-jobs"],
+    1,
+    undefined,
+    undefined,
+    createDueListingSendersRead(
+      pools.channels,
+      jobRunners["outbound-jobs"].map((runner) => runner.name),
+      (error) =>
+        logger.warn("Whether a listing change waits could not be read; its lanes run each poll until it can.", {
+          type: "outbound-jobs.waiting_unread",
+          error,
+        }),
+    ),
+  ),
   createRunnerGroup(
     "dispatch",
     nativeJobSchedule ? jobRunners.dispatch.filter((runner) => !isHosted(runner)) : jobRunners.dispatch,
@@ -1138,7 +1152,9 @@ const runnerLoops = runnerGroups.map((group) => {
     pollIntervalMs: group.pollIntervalMs ?? config.pollIntervalMs,
     dueRunners: group.dueRunners,
     // These lanes finish one unit of a long job per pass, or one slice of it natively.
-    skipIdleWaitAfterWork: ["jobs", "inventory-jobs", APART_NATIVE_JOBS_RUNNER_GROUP].includes(group.name),
+    skipIdleWaitAfterWork: ["jobs", "inventory-jobs", "outbound-jobs", APART_NATIVE_JOBS_RUNNER_GROUP].includes(
+      group.name,
+    ),
     observer,
     onError,
   });

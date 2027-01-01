@@ -22,6 +22,7 @@ import {
   type Databases,
   type Side,
 } from "./databases";
+import { openCallLogs } from "./agent-call-logs";
 import {
   nativeHosts,
   startTypeScriptApi,
@@ -65,6 +66,8 @@ export type Subject = Readonly<{
   seed: (urls: ContextUrls) => Promise<Fixture>;
   /** Whether some of its routes answer with a stream, which every host counts in the platform's own database. */
   hasStreams?: boolean;
+  /** Whether both hosts keep what agents call, which is in the platform's own database too. Needs `hasStreams`. */
+  keepsCalls?: boolean;
   /** The mode of the hosts' account at the carrier, where some routes need one. Each side has a stand-in of its own. */
   carrier?: Mode;
   /** Labels for channel orders are sold with that account though it is no test account. */
@@ -168,7 +171,8 @@ export async function openBench(
   shared: Readonly<Record<string, string>> = {},
 ): Promise<Bench> {
   const { context, control, mount = context, prefix = context, others, projections, grants, seed } = subject;
-  const { native: owned = control ?? mount, hasStreams = false, asksStripe = false, carrier, sellsLive } = subject;
+  const { native: owned = control ?? mount, hasStreams = false, keepsCalls = false } = subject;
+  const { asksStripe = false, carrier, sellsLive } = subject;
   const controlled = control === undefined ? undefined : context;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
@@ -228,6 +232,7 @@ export async function openBench(
       configureDefaultDurableJobStreamLimiter(createDurableJobStreamLimiterFromRealtime(places, limits));
       opened.push(async () => configureDefaultDurableJobStreamLimiter(undefined));
     }
+    const keeps = keepsCalls ? await openCallLogs(databases) : undefined;
     const { callers, secrets } = fixture!;
     const voyage = await startVoyage();
     opened.push(voyage.close);
@@ -254,6 +259,7 @@ export async function openBench(
         accounts,
         admission,
         logins,
+        keeps?.(side),
         carriers?.[side].ports(),
       );
     let alone = await incumbent("typescript", handledEvents);
