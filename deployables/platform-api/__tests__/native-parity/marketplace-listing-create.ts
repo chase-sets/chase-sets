@@ -128,18 +128,20 @@ export const ofUnmeasured = {
   product_id: product(cards.unmeasured),
 } as const;
 
-const post = ({ at }: Bench, body?: unknown, headers: Readonly<Record<string, string>> = {}): Ask => {
+export const post = ({ at }: Bench, body?: unknown, headers: Readonly<Record<string, string>> = {}): Ask => {
   const ask = at(all, seller, { method: "POST", ...(body === undefined ? {} : { body }) });
   return { ...ask, headers: { ...ask.headers, ...headers } };
 };
+/** How a new listing is asked for: as a body, or as a form with its photos. */
+export type Asking = (bench: Bench, body: Row) => Ask;
 /** What is asked for two of an item. */
-const of = (one: string, more: Row = {}): Row =>
+export const of = (one: string, more: Row = {}): Row =>
   named({ inventoryItemId: one, priceAmount: "25.00", priceCurrencyCode: "USD", quantityCap: 2, ...more });
-const draft = (more: Row = {}): Row => ({ version: 1, status: "draft", ...more });
+export const draft = (more: Row = {}): Row => ({ version: 1, status: "draft", ...more });
 /** One listing made at one host, and the same request again at both. */
-const makes = (bench: Bench, name: string, ask: Ask, door: Door = "front", count = 2, right: Row = draft()) =>
+export const makes = (bench: Bench, name: string, ask: Ask, door: Door = "front", count = 2, right: Row = draft()) =>
   settings.changed(bench, name, count, ask, right, door, 201);
-const idOf = ({ native }: Answers) => native.json<{ id: string }>().id;
+export const idOf = ({ native }: Answers) => native.json<{ id: string }>().id;
 
 export async function createCallers(bench: Bench) {
   await begin(bench);
@@ -415,7 +417,7 @@ type Recorded = Readonly<{
   change?: Row;
 }>;
 /** An item only Inventory has, at a place only Inventory has, and what a page shows of it. */
-async function recorded(bench: Bench, one: Recorded = {}) {
+export async function recorded(bench: Bench, one: Recorded = {}) {
   const n = (made += 1);
   const [itemId, storageLocationId] = [id("inv", n), one.at ?? id("loc", n)];
   const { total = 5, holds = [], graded = null, by = account } = one;
@@ -454,7 +456,7 @@ async function recorded(bench: Bench, one: Recorded = {}) {
   };
   return { itemId, shown } as const;
 }
-const seen = (inventorySnapshot: unknown, more: Row = {}): Row => ({
+export const seen = (inventorySnapshot: unknown, more: Row = {}): Row => ({
   ...of("inv_unused", { quantityCap: 1, ...more }),
   inventorySnapshot,
 });
@@ -700,34 +702,8 @@ export async function createPrepared(bench: Bench) {
   await bench.sync();
 }
 
-const boundary = "parity-1";
-const formOf = (fields: Row) => {
-  const parts = Object.entries(fields).map(
-    ([name, value]) => `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${String(value)}\r\n`,
-  );
-  return Buffer.from(`${parts.join("")}--${boundary}--\r\n`);
-};
-/** What comes as a form, with photos or without, is the TypeScript API's, and makes the same listing. */
-export async function formsSent(bench: Bench) {
-  const { compare } = bench;
-  await begin(bench);
-  const body = of(await stocked(bench, 9));
-  const typed = (type: string) => post(bench, formOf(body), { "content-type": `${type}; boundary=${boundary}` });
-  const relayed = { relayed: true } as const;
-  const first = await storing(bench, "a listing sent as a form", 2, () =>
-    compare.same("a listing sent as a form", 201, typed("multipart/form-data"), relayed),
-  );
-  await makes(bench, "the same, not as a form", post(bench, body), "front", 0, draft({ id: idOf(first) }));
-  await storing(bench, "the form again", 0, async () => {
-    await compare.same("the form again", 201, typed("multipart/form-data"), relayed);
-    // In capitals it is none.
-    await refused(bench, "a form in capitals", "validation_failed", typed("Multipart/Form-Data"));
-  });
-  await bench.sync();
-}
-
 /** Requests that rest on a listing that is not there yet are settled before it is. */
-export async function createDecidedOn(bench: Bench) {
+export async function createDecidedOn(bench: Bench, asks: Asking = post) {
   const { compare } = bench;
   await begin(bench);
   const [typescript, native] = await Promise.all(sides.map((side) => own.storeOf(bench, side)));
@@ -736,7 +712,7 @@ export async function createDecidedOn(bench: Bench) {
     const listingIdOverride = `lst_decided_${here}`;
     const request = `a request before a listing, ${here}`;
     const opening = await Promise.all(sides.map((side) => own.decide(bench, side, listingIdOverride, request)));
-    const ask = post(bench, of(await stocked(bench, 9), { listingIdOverride }));
+    const ask = asks(bench, of(await stocked(bench, 9), { listingIdOverride }));
     const lost = `a listing before anyone can say how a request ends, ${here}`;
     await storing(bench, lost, 0, () => compare.same(lost, 500, ask, { door: here }));
     await align(bench);
@@ -748,13 +724,13 @@ export async function createDecidedOn(bench: Bench) {
 }
 
 /** The host dies while a listing is stored, or when all of it is, and a caller leaves before the answer. */
-export async function createBroken(bench: Bench) {
+export async function createBroken(bench: Bench, asks: Asking = post) {
   const { compare } = bench;
   await begin(bench);
   const made = 201;
   const kinds = strikes.deaths("marketplace.listing.created");
   for (const [n, death] of kinds.entries()) {
-    const ask = post(bench, of(await stocked(bench, 9)));
+    const ask = asks(bench, of(await stocked(bench, 9)));
     await strikes.dies(bench, death, ask, 500, made);
     const before = await events(bench);
     const name = `a listing after a death at ${death[0]}`;
@@ -763,7 +739,7 @@ export async function createBroken(bench: Bench) {
     compare.note(name, more === (n === 0 ? 2 : 0) ? null : `stored ${more} events`);
     await align(bench);
   }
-  const left = post(bench, of(await stocked(bench, 9)));
+  const left = asks(bench, of(await stocked(bench, 9)));
   await strikes.leaves(bench, kinds[0][1], left, 2, made);
   await storing(bench, "the listing of a caller who left", 0, () =>
     compare.same("the listing of a caller who left", 201, left, { door: "back" }),
@@ -772,7 +748,7 @@ export async function createBroken(bench: Bench) {
 }
 
 /** Another listing of the item is stored between the read of a new one and its write. */
-export async function createHeldUp(bench: Bench) {
+export async function createHeldUp(bench: Bench, asks: Asking = post) {
   const { compare, databases } = bench;
   await begin(bench);
   const eventType = "marketplace.inventory-listings.registered";
@@ -789,7 +765,7 @@ export async function createHeldUp(bench: Bench) {
         { streamId, expectedVersion: 0, context: contextOf(account), events: [{ eventType, payload }] },
       ] as unknown as Parameters<typeof store.appendToStreamsInTransaction>[1]);
     };
-    const ask = post(bench, of(one, more));
+    const ask = asks(bench, of(one, more));
     await storing(bench, name, 3, () =>
       identity.blocking(
         bench,

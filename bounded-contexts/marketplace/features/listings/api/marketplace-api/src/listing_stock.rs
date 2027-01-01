@@ -17,7 +17,7 @@ use crate::{
     supply, text,
 };
 use chase_sets_api_mounts::{
-    Answer, Body, Failed, coerce, money,
+    Answer, Body, Commits, Failed, coerce, money,
     rows::{self, Bind},
 };
 use chase_sets_commercial_terms_listing_terms::{self as terms, Unquoted};
@@ -189,7 +189,10 @@ impl Change<'_> {
 
     fn repeated(&self, asked: &Asked, last: Stored) -> Answer {
         let answer = self.told(asked, last.version);
-        self.maker.commits.record(NAME, &[last]);
+        // It is named before what this send stored by itself, as in `withMarketplaceAttemptReceipt`.
+        let attempts = Commits::default();
+        attempts.record(NAME, &[last]);
+        self.maker.commits.put_first(&attempts);
         answer
     }
 
