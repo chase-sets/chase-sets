@@ -60,6 +60,7 @@ mod reviews;
 mod revised;
 mod routes;
 mod schedule;
+mod scope_promotion;
 mod scope_states;
 mod scopes;
 mod sent;

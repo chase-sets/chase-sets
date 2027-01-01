@@ -582,6 +582,62 @@ export async function decisions(bench: Bench) {
     for (const path of [active, failed, `${all}/bulk-jobs/job_seen_open`, `${all}/bulk-jobs/job_seen_done/outcome`])
       await compare.same(`${path} by ${caller}`, caller === "owner" ? 403 : 200, at(path, caller));
 
+  // How far the promotion of a set is, whoever started it.
+  const promotion = (scope: string) => `${all}/scopes/${scope}/promotion`;
+  const way = (scope: string, name: string, n: number, more: Row = {}) =>
+    work(`way_${name}`, n, { job_kind: app, payload: { scopeRecordId: `csr_way_${scope}` }, ...more });
+  const queued = { status: "queued", progress: { phase: "queued", completed: 0, total: 4, counts: { failed: 0 } } };
+  const byAnother = { event_context: others[0][1] };
+  await addTo(bench, "catalog_source_observation_bulk_review_jobs", [
+    way("queued", "queued", 101, { ...queued, job_kind: "merge-candidate-promote" }),
+    way("two", "two_own", 103, queued),
+    way("two", "two_other", 102, { ...queued, ...byAnother }),
+    way("two", "two_ended", 104, { status: "completed", result: applied, completed_at: after(105) }),
+    way("running", "running_late", 107, queued),
+    way("running", "running", 106, { progress: { completed: 3, total: 4, counts: { failed: 2 } }, ...byAnother }),
+    way("ended", "ended_first", 108, { status: "completed", result: applied, completed_at: after(120) }),
+    way("ended", "ended", 109, {
+      status: "failed",
+      error_message: "No.",
+      result: { failed: 3 },
+      completed_at: after(110),
+    }),
+    way("done", "done", 110, { status: "completed", result: applied, completed_at: after(111), ...byAnother }),
+    way("stopped", "stopped", 111, cancelled),
+    way("bare", "bare", 112, { progress: {}, event_context: others[2][1] }),
+    way("same", "same_b", 113, queued),
+    way("same", "same_a", 113, { ...queued, event_context: others[1][1] }),
+    way("deferred", "deferred", 114, { ...queued, job_kind: "merge-candidate-defer" }),
+    way("odd", "odd", 115, { progress: { completed: "some", total: 4 } }),
+  ]);
+  for (const [scope, job] of [
+    ["csr_seen", "job_seen_candidate"],
+    ["csr_way_queued", "job_seen_way_queued"],
+    ["csr_way_two", null],
+    ["csr_way_running", null],
+    ["csr_way_ended", "job_seen_way_ended"],
+    ["csr_way_done", null],
+    ["csr_way_stopped", "job_seen_way_stopped"],
+    ["csr_way_bare", null],
+    ["csr_way_same", null],
+    ["csr_way_deferred", undefined],
+    ["%20csr_seen", undefined],
+    ["nothing", undefined],
+  ] as const) {
+    const path = promotion(scope);
+    const { typescript } = await compare.same(path, 200, at(path, admin));
+    const told = (JSON.parse(typescript.text) as { promotion: Row | null }).promotion?.ownJobId;
+    compare.note(`whose promotion of ${scope}`, told === job ? null : `${String(told)}, not ${String(job)}`);
+  }
+  await ask(promotion("csr_way_odd"), 500);
+  for (const caller of [reader, "owner"] as const)
+    await compare.same(
+      `a promotion by ${caller}`,
+      caller === "owner" ? 403 : 200,
+      at(promotion("csr_way_two"), caller),
+    );
+  await onBoth(bench, "DELETE FROM catalog_source_observation_bulk_review_jobs WHERE job_id LIKE 'job_seen_way_%'");
+
   // Many that ended at two moments: a page is followed by the next, and no job is on both.
   await onBoth(
     bench,

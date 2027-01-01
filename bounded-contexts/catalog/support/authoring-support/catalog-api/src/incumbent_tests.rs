@@ -5,8 +5,8 @@
 use crate::{
     CONTEXT, acceptance, agents, aliases, attention, attention_queue, batches, blueprints,
     categories, components, coverage, dimensions, fields, impact, import_changes, imports, items,
-    jobs, mappings, observations, profiles, publishing, references, scopes, table::iso_utc,
-    templates, uses,
+    jobs, mappings, observations, profiles, publishing, references, scope_promotion, scopes,
+    table::iso_utc, templates, uses,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -262,6 +262,9 @@ const EXTENSION_JOBS: &str = include_str!(
 );
 const IMPORT_JOBS: &str = include_str!(
     "../../../../features/source-observations/api/source-observation-integration-job-runtime.ts"
+);
+const SCOPE_PROMOTION: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-scope-promotion.ts"
 );
 const PROFILE_BLOCKING: &str = include_str!(
     "../../../../features/source-observations/read-model/profile-lifecycle-blocking-jobs.ts"
@@ -1735,6 +1738,24 @@ fn the_typescript_is_the_one_this_follows() {
             0xdcae_8ee4_721a_2b2a,
         ),
         (
+            SCOPE_PROMOTION_ROUTES,
+            "  app.get(\"/scopes/:scopeRecordId/promotion\"",
+            "\n  return app;",
+            0xd556_cb1e_1ee3_95b9,
+        ),
+        (
+            SCOPE_PROMOTION,
+            "const promotionKinds =",
+            "\n/**",
+            0x719e_50ce_1268_f8e6,
+        ),
+        (
+            SCOPE_PROMOTION,
+            "    [\n      input.scopeRecordId,",
+            "",
+            0x12fc_e495_43a9_bbf6,
+        ),
+        (
             BULK_JOB_ROUTES,
             "function mergeCandidateBulkJobListFilter(",
             "\n}\n",
@@ -3103,6 +3124,28 @@ fn the_jobs_a_change_of_a_version_would_race_are_counted_as_the_typescript_count
     assert_eq!(sql.replace("${ownJobLimit}", "10"), profiles::RACING);
 }
 
+/// The same for the promotion of a set, with the jobs it looks at.
+#[test]
+fn how_far_the_promotion_of_a_set_is_is_asked_as_the_typescript_asks_it() {
+    let sql = SCOPE_PROMOTION.split('`').nth(3).unwrap();
+    let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(sql, scope_promotion::LATEST);
+    let [promotes, defers, applies] = scope_promotion::LATER;
+    assert_eq!(scope_promotion::PROMOTING, [promotes, applies]);
+    for (source, line) in [
+        (
+            JOB_CONTRACTS,
+            format!("catalogMergeCandidateBulkJobKinds = [\"{promotes}\", \"{defers}\"] as const;"),
+        ),
+        (
+            CANDIDATE_JOBS,
+            format!("catalogMergeCandidatePromotionApplicationJobKind = \"{applies}\";"),
+        ),
+    ] {
+        assert!(source.contains(&line), "{line}");
+    }
+}
+
 const BASE: &str = "/api/catalog";
 
 /// The features whose routes are here: where they are mounted, the function that registers them, and
@@ -3167,10 +3210,9 @@ const OBSERVATION_PARTS: [(&str, &str); 9] = [
     ),
 ];
 
-/// The reads of source observations that are left: how far the promotion of a set is, what asks a
+/// The reads of source observations that are left: what asks a
 /// provider or a setting of the API, and the pages made of all of it.
-const OBSERVATION_READS_LEFT: [&str; 8] = [
-    "/scopes/{scopeRecordId}/promotion",
+const OBSERVATION_READS_LEFT: [&str; 7] = [
     "/integration-options",
     "/integration-control-plane/readiness",
     "/workbench-surfaces/daily/import-preview",

@@ -61,7 +61,7 @@ const DONE: &str = "SELECT unit_id, state, result FROM catalog_source_observatio
 /// A finished unit never opens again, so a higher count is the newer one.
 const COUNT: &str = "UPDATE catalog_source_observation_bulk_review_jobs SET progress = $2::jsonb, result = $3::jsonb, updated_at = now() WHERE job_id = $1 AND status = 'failed' AND error_message = $4 AND ((progress->>'completed')::integer < $5::integer OR coalesce(jsonb_array_length(result->'outcomes'), 0) < $5::integer)";
 /// How a stored job says that an operator stopped it: there is no status for that.
-const STOPPED: &str = "Operator cancelled candidate review job.";
+pub const STOPPED: &str = "Operator cancelled candidate review job.";
 
 fn refused(code: &str, told: &str) -> Stop {
     Stop::Told(Answer::error(StatusCode::BAD_REQUEST, code, told))
