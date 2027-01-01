@@ -159,18 +159,19 @@ describe("staging Buy Now probes", () => {
     expect(result.status).toBe(1);
     expect(outputs()).toContain(`${flow}_failure_reason=no-buyable-item\n`);
     for (const text of [result.stderr, summary()]) {
-      expect(text).toContain('Nothing is for sale on staging for the search "test card".');
+      expect(text).toContain('Nothing can be bought on staging for the search "test card".');
       expect(text).toContain("points to the test data and is not by itself a sign of a broken release");
       expect(text).toContain("its seller has to set a new quantity");
       expect(text).toContain("platform-staging-representative-commerce-state.yml makes listings for recently changed");
       expect(text).toContain("it does not put a sold-out listing back on sale");
+      expect(text).toContain("the projections of Discovery and of Ordering's supply");
     }
   });
 
   it("does not speak of the test item when a flow fails for another reason", () => {
     const result = run({ guest: [1, broken] });
 
-    expect(result.stderr + summary()).not.toContain("Nothing is for sale");
+    expect(result.stderr + summary()).not.toContain("Nothing can be bought");
   });
 
   it("does not count evidence left from an earlier run", () => {
