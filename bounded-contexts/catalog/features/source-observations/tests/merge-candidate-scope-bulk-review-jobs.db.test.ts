@@ -1809,36 +1809,40 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     });
 
     it.each([
-      { moment: "before its first promotion", promotedBefore: false },
-      { moment: "before it is promoted again", promotedBefore: true },
-    ])("writes nothing from a record whose hash alone changed $moment", async ({ promotedBefore }) => {
-      const promote = () => services.sourceObservations.promoteObservation({ observationId: "obs_rehashed", context });
-      const said = await record("obs_rehashed", "246");
-      if (promotedBefore) {
+      { kind: "a new", promotedBefore: false },
+      { kind: "a changed", promotedBefore: true },
+    ])(
+      "writes nothing from an earlier revision of $kind record when only its hash moved",
+      async ({ promotedBefore }) => {
+        const promote = () =>
+          services.sourceObservations.promoteObservation({ observationId: "obs_rehashed", context });
+        let said = await record("obs_rehashed", "246");
+        if (promotedBefore) {
+          await promote();
+          said = await record("obs_rehashed", "246", {}, "Second Illustrator");
+        }
+        // The import is stored, but what the promotion reads is still the earlier revision.
+        await services.sourceObservations.commandHandler({
+          streamId: "catalog.source-observation-obs_rehashed",
+          command: { type: "RecordSourceObservation", ...said, sourceRecordHash: "synthetic-next-hash" },
+          context,
+        });
+        const stored = async () =>
+          (await pool.query<{ count: number }>("SELECT count(*)::integer AS count FROM event_store_events")).rows[0]!
+            .count;
+        const before = await stored();
+        await expect(promote()).rejects.toMatchObject({ code: "concurrency_conflict", message: changedSince });
+        expect(await stored()).toBe(before);
+
+        await project();
         await promote();
         await project();
-      }
-      // The import is stored, but what the promotion reads is still the earlier revision.
-      await services.sourceObservations.commandHandler({
-        streamId: "catalog.source-observation-obs_rehashed",
-        command: { type: "RecordSourceObservation", ...said, sourceRecordHash: "synthetic-next-hash" },
-        context,
-      });
-      const stored = async () =>
-        (await pool.query<{ count: number }>("SELECT count(*)::integer AS count FROM event_store_events")).rows[0]!
-          .count;
-      const before = await stored();
-      await expect(promote()).rejects.toMatchObject({ code: "concurrency_conflict", message: changedSince });
-      expect(await stored()).toBe(before);
-
-      await project();
-      await promote();
-      await project();
-      expect(await observation("obs_rehashed")).toMatchObject({
-        status: "promoted",
-        source_record_hash: "synthetic-next-hash",
-      });
-    });
+        expect(await observation("obs_rehashed")).toMatchObject({
+          status: "promoted",
+          source_record_hash: "synthetic-next-hash",
+        });
+      },
+    );
 
     it("leaves a set open whose record changed, and its next promotion ends it", async () => {
       const set = magicObservation("mtgjson-set");

@@ -84,7 +84,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-material-guards.ts",
-            0x3837_6082_ccd2_0675
+            0x3c36_38e6_6f2b_d456
         ),
         whole!(
             "promotion/",

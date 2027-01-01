@@ -164,7 +164,10 @@ selection and retained inputs on that same client, and calls
 back the entire append, including notifications. Disjoint promotions may hold
 SHARE concurrently. A stream that changed since the target was acquired, another
 card's binding of the same key included, refuses the append with a version
-conflict, and the next attempt plans from what the streams hold then.
+conflict, and the next attempt plans from what the streams hold then. A job
+over merge candidates makes that attempt itself. A record promoted on its own is
+refused, and somebody has to promote it again. It is also refused, before any
+append, when its hash, profile or mapping changed since it was read.
 
 The material authority set is closed:
 
