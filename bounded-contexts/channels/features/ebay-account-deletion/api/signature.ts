@@ -1,9 +1,16 @@
 import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import type { EbayApplicationKeyAuthorityConfiguration } from "../domain/configuration";
 import type { ProviderKeyAuthorityOutcome, ProviderSignatureRefusal } from "@chase-sets/http/provider-errors";
+import { createInMemoryRateLimiter } from "@chase-sets/http/rate-limit";
 
 const EBAY_OAUTH_GRANT_TYPE = "client_credentials";
 const EBAY_OAUTH_SCOPE = "https://api.ebay.com/oauth/api_scope";
+
+const keyLifetimeMs = 3_600_000;
+const refusedLifetimeMs = 600_000;
+const maximumNames = 128;
+/** eBay signs with a few keys, and every question counts toward the application's call limit at eBay. */
+const questionsPerMinute = 5;
 
 export class EbayDeletionBoundaryError extends Error {
   constructor(public readonly status: 408 | 413) {
@@ -118,6 +125,19 @@ export function parseEbayDeletionSignature(
   }
 }
 
+class EbayAuthorityRefusal extends Error {
+  constructor(public readonly status: number) {
+    super("authority_refused");
+  }
+}
+
+/** A map that holds the newest names only. */
+function keep<T>(names: Map<string, T>, name: string, value: T) {
+  names.delete(name);
+  if (names.size >= maximumNames) names.delete(names.keys().next().value!);
+  names.set(name, value);
+}
+
 type EbayNotificationKey = Readonly<{ key: KeyObject; digest: EbaySignatureDigest }>;
 
 export function createEbayDeletionKeyAuthority(
@@ -127,7 +147,12 @@ export function createEbayDeletionKeyAuthority(
 ) {
   let token: { value: string; refreshAt: number } | undefined;
   let tokenFlight: Promise<string> | undefined;
+  /** An expired key stays, because its name is one that eBay knows. */
   const keys = new Map<string, EbayNotificationKey & { expiresAt: number }>();
+  /** Until when eBay is not asked again about a name it did not know. */
+  const refused = new Map<string, number>();
+  /** New names share one limit. Each known name has its own, so new names never use it up. */
+  const questions = createInMemoryRateLimiter({ max: questionsPerMinute, windowMs: 60_000, now });
   const flights = new Map<string, Promise<EbayNotificationKey>>();
   const host = config?.environment === "production" ? "https://api.ebay.com" : "https://api.sandbox.ebay.com";
 
@@ -135,7 +160,7 @@ export function createEbayDeletionKeyAuthority(
     return deadline(async (signal) => {
       const response = await fetcher(host + path, { ...init, signal, redirect: "error" });
       const bytes = await readBody(response.body, signal);
-      if (!response.ok) throw new Error("authority_refused");
+      if (!response.ok) throw new EbayAuthorityRefusal(response.status);
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as Record<string, unknown>;
     });
   }
@@ -147,17 +172,19 @@ export function createEbayDeletionKeyAuthority(
         keyFetch: "not-attempted",
       };
       if (!config) return { status: "unavailable" as const, ...outcomes };
-      let cached = keys.get(signature.kid);
-      if (cached && cached.expiresAt <= now()) {
-        keys.delete(signature.kid);
-        cached = undefined;
-      }
+      const known = keys.get(signature.kid);
+      const cached = known && known.expiresAt > now() ? known : undefined;
       let authority: EbayNotificationKey;
       try {
         if (cached) authority = cached;
         else {
           let flight = flights.get(signature.kid);
           if (!flight) {
+            // Neither says that the notice is false, so eBay is asked to send it again.
+            if ((refused.get(signature.kid) ?? 0) > now())
+              return { status: "unavailable" as const, ...outcomes, keyFetch: "refused" as const };
+            if (questions.check(known ? `known ${signature.kid}` : "unknown").limited)
+              return { status: "unavailable" as const, ...outcomes, keyFetch: "limited" as const };
             flight = (async () => {
               let accessToken = token && token.refreshAt > now() ? token.value : undefined;
               if (!accessToken) {
@@ -198,7 +225,15 @@ export function createEbayDeletionKeyAuthority(
                 {
                   headers: { Authorization: `Bearer ${accessToken}` },
                 },
-              );
+              ).catch((error) => {
+                // eBay answers 404 for a name it does not have and 400 for one it cannot read, which a known name isn't.
+                const status = error instanceof EbayAuthorityRefusal ? error.status : null;
+                if (status === 404 || (status === 400 && !known)) {
+                  keys.delete(signature.kid);
+                  keep(refused, signature.kid, now() + refusedLifetimeMs);
+                }
+                throw error;
+              });
               const digest = normalizeDigest(result.digest);
               if (normalizeAlgorithm(result.algorithm) === null || !digest || typeof result.key !== "string")
                 throw new Error();
@@ -206,8 +241,7 @@ export function createEbayDeletionKeyAuthority(
               const fetched = createPublicKey({ key: der, format: "der", type: "spki" });
               if (fetched.asymmetricKeyType !== "ec") throw new Error();
               outcomes.keyFetch = "succeeded";
-              if (keys.size >= 128) keys.delete(keys.keys().next().value!);
-              keys.set(signature.kid, { key: fetched, digest, expiresAt: now() + 3_600_000 });
+              keep(keys, signature.kid, { key: fetched, digest, expiresAt: now() + keyLifetimeMs });
               return { key: fetched, digest };
             })().finally(() => {
               flights.delete(signature.kid);
@@ -217,7 +251,7 @@ export function createEbayDeletionKeyAuthority(
           authority = await flight;
         }
       } catch (error) {
-        if (error instanceof Error && error.message === "authority_refused") {
+        if (error instanceof EbayAuthorityRefusal) {
           if (outcomes.keyFetch === "unavailable") outcomes.keyFetch = "refused";
           else if (outcomes.tokenMint === "unavailable") outcomes.tokenMint = "refused";
         }

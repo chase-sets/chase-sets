@@ -319,9 +319,6 @@ export type CheckoutSellListServices = Readonly<{
     sellerAccountId: string,
     options?: Readonly<{ includeStandardComparison?: boolean; sellListPath?: string }>,
   ) => ReturnType<typeof loadCheckoutSellListCompositeReview>;
-  loadGuestOfferReviews: (
-    ownerId: string,
-  ) => Promise<Awaited<ReturnType<typeof loadCheckoutGuestSellListOfferReviews>>>;
   loadGuestCompositeReview: (ownerId: string | null) => ReturnType<typeof loadCheckoutGuestSellListCompositeReview>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
@@ -859,10 +856,6 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
         sellListPath: options.sellListPath,
         offerAcceptanceTermsSource: deps.offerAcceptanceTermsSource,
       });
-    },
-    loadGuestOfferReviews: async (ownerId) => {
-      const lines = await listSellListLines(deps.db, ownerId);
-      return loadCheckoutGuestSellListOfferReviews(commercialTermsResolver, lines);
     },
     loadGuestCompositeReview: async (ownerId) => {
       const lines = ownerId ? await listSellListLines(deps.db, ownerId) : [];

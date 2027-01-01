@@ -123,6 +123,14 @@ Rebuy after void must use the original Fulfillment shipment `shipping_plan_snaps
 
 EasyPost can complete USPS refunds asynchronously after the void request. EasyPost's [shipping refund](https://docs.easypost.com/docs/shipments/shipping-refund) and [event](https://docs.easypost.com/docs/events) docs describe USPS refund processing as delayed and `refund.successful` as the Event created when a non-instantaneous refund completes. Fulfillment launch proof therefore needs both the synchronous void result and the later EasyPost refund lifecycle callback. The EasyPost adapter normalizes `refund.*` webhook events, including `refund.successful`, into `refund-status` rows in `fulfillment_postage_provider_events`; the launch gate is not satisfied by `label_refund_status` alone.
 
+`fulfillment.postage-label-void-reconciliation` covers a decision whose callback was missed. Three days after EasyPost accepted the void of a shipment's label, it reads at EasyPost how the refund stands, at most once a day for each void and 20 voids a pass. It never asks for another refund. A decision is applied as the callback would apply it, so the postage is credited once whichever comes first. It is stored in `fulfillment_postage_provider_events` with an id that starts with `refund-check:`; such a row is not callback evidence. `A shipment label's refund needs attention.` names a void with one of these problems:
+
+- `undecided`: EasyPost has the request and has not decided it after 30 days. Ask EasyPost about the shipment.
+- `no-refund-at-carrier`: EasyPost has no refund for the label after 30 days, although it accepted the request. A letter label is one reason. The job does not ask again; decide with EasyPost's answer what the seller is told.
+- `other-postage-account`: the label was bought with another provider account or mode, so this one is not asked. It is named after 30 days. Look the refund up in that account.
+- `not-applied`: EasyPost decided, but the decision could not be applied. `detail` is the `processing_result` of the stored event.
+- `failed`: EasyPost could not be asked or its answer was not clear. The void is looked at again a day later. After three of these a pass ends.
+
 ## Operational Checks
 
 Before enabling a real postage provider in a shared environment:

@@ -391,6 +391,7 @@ function rowsForQuery(connectionString, sql) {
 
   if (connectionString === "postgres://fulfillment-db") {
     if (sql.includes("fulfillment_postage_provider_events")) {
+      expect(sql).toContain("provider_event_id NOT LIKE 'refund-check:%'");
       return [
         {
           provider_name: "easypost",

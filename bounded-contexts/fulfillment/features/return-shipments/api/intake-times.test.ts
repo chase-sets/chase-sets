@@ -46,6 +46,7 @@ async function station() {
   const objects = new Map<string, { body: Uint8Array; contentType: string }>();
   const services = createFulfillmentReturnShipmentRuntime({
     eventStore,
+    unidentifiedPackageEventStore: eventStore,
     db: {
       query: async (sql: string) => ({
         rows: sql.includes("facility_id = $2") ? [{ return_shipment_id: "rsh_01", remedy_id: "rmd_01" }] : [],
