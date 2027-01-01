@@ -20,8 +20,8 @@ A member with a blocked stream stops the members after it, as the incumbent's
 group does.
 
 The worker's native host runs it as group `notice-facts` when
-`WORKER_NATIVE_PROJECTION_GROUPS` lists it, as staging's does. Elsewhere the
-TypeScript incumbent keeps running. The pass, its recovery and the operator's
+`WORKER_NATIVE_PROJECTION_GROUPS` lists it, as staging's and production's do.
+Elsewhere the TypeScript incumbent keeps running. The pass, its recovery and the operator's
 blocked-stream retry go through the shared projection runner. The tests pin the
 mappers, the intents, the handler registration, the case directory, the link
 builder and parser, the display reference, the translator, the outbox enqueue,
@@ -110,6 +110,8 @@ ledger and the quarantine through:
 
 - every branch of each mapper, over the values its members can hold
 - handback in both directions
+- a sent notice whose fact the other runtime applies once more, and a rebuild over
+  one whose row the retention sweep already deleted: neither is sent again
 - a lost marker and an operator rebuild over a sent notification, altered ones,
   a deleted case and another writer's row
 - twelve of the stalls above, each with its handback
