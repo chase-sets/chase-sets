@@ -158,6 +158,10 @@ import {
 import { accountScopedWorkerContext } from "./support/runtime-support/worker-jobs";
 import { ebayReceiptCustomRetention } from "./features/ebay-account-deletion/read-model/retention-policy";
 import { ebayReceiptSchemaSql, ebayReceiptSchemaMigrations } from "./features/ebay-account-deletion/read-model/schema";
+import {
+  createEbayNotificationKeyNames,
+  ebayNotificationKeyNameMigrations,
+} from "./features/ebay-account-deletion/read-model/key-names";
 import { createChannelConnectionRuntime } from "./features/connections/api/runtime";
 import { createConnectionPolicyAuthority } from "./features/connections/api/policy-authority";
 import type {
@@ -384,6 +388,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
   schemaSql: `${platformPolicySchemaSql}\n${channelConnectionSchemaSql}\n${channelCredentialSchemaSql}\n${channelListingCompositionSchemaSql}\n${outboundSyncSchemaSql}\n${tcgplayerCsvSchemaSql}\n${channelHealthSchemaSql}\n${manualSyncSchemaSql}\n${channelReconciliationSchemaSql}\n${channelAttentionSchemaSql}\n${connectorFeedSchemaSql}\n${connectorInboundSchemaSql}\n${tcgplayerOrdersSchemaSql}\n${connectorLivenessSchemaSql}\n${fulfillmentObservationSchemaSql}\n${liveExportSnapshotSchemaSql}\n${ebayReceiptSchemaSql}\n${ebayConnectionSchemaSql}\n${ebaySellerSetupSchemaSql}\n${ebayCredentialRefreshSchemaSql}\n${ebayDeletionConsumerSchemaSql}`,
   schemaMigrations: [
     ...ebayReceiptSchemaMigrations,
+    ...ebayNotificationKeyNameMigrations,
     ...channelConnectionSchemaMigrations,
     ...channelCredentialSchemaMigrations,
     ...ebayConnectionSchemaMigrations,
@@ -742,6 +747,13 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         keyAuthority: createEbayDeletionKeyAuthority(
           ports.ebayAccountDeletionConfiguration?.applicationAuthority ?? null,
           ebayFetch,
+          Date.now,
+          ports.ebayAccountDeletionConfiguration?.applicationAuthority
+            ? createEbayNotificationKeyNames(
+                pool,
+                ports.ebayAccountDeletionConfiguration.applicationAuthority.environment,
+              )
+            : null,
         ),
         recordReceipt: (notice) =>
           withPgTransaction(pool, (tx) => ebayAccountDeletionReceipts.recordEbayAccountDeletionReceipt(tx, notice)),
