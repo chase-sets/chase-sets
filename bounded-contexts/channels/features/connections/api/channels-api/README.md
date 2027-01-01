@@ -364,7 +364,8 @@ What the extension relies on, and so what a change here must keep:
 36. An answer without a reservation says in `X-Channel-Inventory-Hold` what keeps the seller's changes back most, and
     of how many listings, to an extension that can send changes.
 37. Which SKUs to read is asked of Inventory between two transactions of Channels'. Where Inventory fails the claim is
-    answered without any, and a SKU it gave out comes again when its lease of two minutes is over.
+    answered without any, and a SKU it gave out comes again when its lease of two minutes is over. This is not
+    logged here; the TypeScript writes a warning.
 38. A claim of changes for which there is no room in memory goes on as it came. By then only how many wait has been
     counted, and nothing has been changed.
 
