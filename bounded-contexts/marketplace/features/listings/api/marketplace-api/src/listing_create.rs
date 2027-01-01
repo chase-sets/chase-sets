@@ -644,7 +644,7 @@ impl New<'_> {
         // where it certainly does not, once the item as the page showed it was stored.
         let may_name = match &stored {
             Ok(_) => true,
-            Err(Stop::Failed(_)) => !room::left_nothing(),
+            Err(Stop::Unanswered(_) | Stop::Failed(_)) => !room::left_nothing(),
             Err(_) => false,
         };
         if let Some(adding) = adding.filter(|_| may_name) {

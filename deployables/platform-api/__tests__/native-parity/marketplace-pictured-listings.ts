@@ -281,7 +281,7 @@ export async function picturesUnanswered(bench: Bench) {
   const ask = (await withPhoto())(bench, of(await stocked(bench, 9)));
   const name = "a listing with a photo and without an answer";
   await slowly(bench, "marketplace", "marketplace.listing.created", async () => {
-    await keeping(bench, name, files, () => bench.compare.same(name, 500, ask));
+    await keeping(bench, name, files, () => bench.compare.same(name, 201, ask));
   });
   await align(bench);
   await keeping(bench, `${name}, again`, 0, () => makes(bench, `${name}, again`, ask, "front", 0));

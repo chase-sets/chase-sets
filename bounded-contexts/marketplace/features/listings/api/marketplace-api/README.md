@@ -278,7 +278,8 @@ in Inventory.
     withdrawal are what Pricing's requests rest on. Those are settled in the same transaction first
     ([`native-owner-writes`](../../../../../../infrastructure/event-core-postgres/native-owner-writes/README.md)).
     A number of a certificate is judged by the policy of evidence, and decided again, up to five times in all,
-    where another change came before it. A price, limits, a pause and a withdrawal are not.
+    where another change came before it. A price, limits, a pause and a withdrawal are not. What is decided again
+    is so too where the COMMIT got no answer in time. The listing, read again, then tells whether it was stored.
 16. How many units a listing offers, and that it goes on sale, is decided beside the item's other listings and
     what is left of the item (`listing_stock.rs`). The append also names the version of the item's own stream,
     which every such change writes, so of two listings changed at once one is decided again. Units on sale for
