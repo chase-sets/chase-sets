@@ -29300,7 +29300,7 @@ impl Prepaid {
             }
             "funder_empty" => vec![],
             "funder_deadlines" => {
-                vec![lot("expired", 1100, "committed"), lot("recent", 700, "committed"), lot("card", 500, "committed")]
+                vec![lot("card", 500, "committed"), lot("expired", 1100, "committed"), lot("recent", 700, "committed")]
             }
             _ if session == "funder_many" || session.starts_with("funder_pages_") => (0..130)
                 .map(|n| match n {
@@ -30149,7 +30149,7 @@ async fn bank_funding_requires_an_offer_and_a_separate_confirmation_and_waits_fo
     let shown = text(main_of(&html));
     assert!(shown.contains("There wasn’t enough money") && shown.contains("Try adding money again"), "{shown}");
     assert!(!shown.contains("This bank account can’t be used"), "{shown}");
-    let (_, _, closing) = pilot.send(get(&format!("{ADD_FUNDS}/wfp_unknown?confirming=1"), Some("funder_bank"))).await;
+    let (_, _, closing) = pilot.send(get(&format!("{ADD_FUNDS}/wfp_unknown"), Some("funder_bank"))).await;
     let closing = text(main_of(&closing));
     assert!(closing.contains("We’re closing this payment") && !closing.contains("on its way"), "{closing}");
     assert!(text(main_of(&html)).contains("Check bank payment of $50.26") && html.contains("wfp_processing"), "{html}");
@@ -30296,7 +30296,7 @@ async fn withdrawing_leaves_an_expired_bank_payment_out_of_the_offer_and_the_ref
     let (status, _, _) = pilot.send(post(WITHDRAW, session, &format!("amount=12.00&attempt={KEPT_REVIEW}"), false)).await;
     assert_eq!(status, StatusCode::OK);
     let asked = asked_refunds(&pilot);
-    assert_eq!(asked.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["wfp_recent", "wfp_card"]);
+    assert_eq!(asked.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["wfp_card", "wfp_recent"]);
 }
 
 #[tokio::test]
