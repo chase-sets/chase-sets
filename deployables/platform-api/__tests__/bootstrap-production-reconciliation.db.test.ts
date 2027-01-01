@@ -300,7 +300,7 @@ async function ensureRepresentativeProductContentsTestMeasureProfile(
     [
       {
         profileId: "pmp_representative_commerce_resume_test_card",
-        // The key is written into every Product's measureVersion. The 85-Product publication case needs that length to
+        // The key is written into every Product's measureVersion. The 154-Product publication case needs that length to
         // stay larger than one event.
         key: "representative-commerce-resume-test-card-profile",
         name: "Representative commerce resume test card",
@@ -1735,7 +1735,7 @@ describe("platform api bootstrap production reconciliation", () => {
     expect(await measureStreamEvents()).toEqual(settled);
   }
 
-  it("publishes the existing 85-Product bootstrap profile atomically through context and replaces all six consumer tables", async () => {
+  it("publishes the existing 154-Product bootstrap profile atomically through context and replaces all six consumer tables", async () => {
     const runtime = createPlatformApiHost({
       runtimeProfile: "public",
       pools,
@@ -1776,7 +1776,7 @@ describe("platform api bootstrap production reconciliation", () => {
     const payload = publication[0]!.payload;
     expect(Buffer.byteLength(JSON.stringify(payload), "utf8")).toBeGreaterThan(65_536);
     const products = payload.products as unknown as ProductMeasureSnapshot[];
-    expect(products).toHaveLength(85);
+    expect(products).toHaveLength(154);
     await drainWithoutNativeHost(runtime);
     const catalog = await pools.catalog.query<{ measure_snapshot: ProductMeasureSnapshot }>(
       `SELECT (item.measures->(product.value->>0)::int)

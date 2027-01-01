@@ -110,8 +110,9 @@ const titleNames: ReadonlyMap<string, RegExp> = new Map([
 
 /** The grading company of these options, when eBay has no name for it. */
 export function unnamedGrader(options: readonly Readonly<{ dimensionId: string; optionId: string }>[]) {
-  const company = options.find(({ dimensionId }) => dimensionId === gradingCompany.dimensionId)?.optionId;
-  return company !== undefined && titleNames.has(company) ? company : null;
+  const chosen = new Map(options.map(({ dimensionId, optionId }) => [dimensionId, optionId]));
+  const company = chosen.get(gradingCompany.dimensionId) ?? "";
+  return titleNames.has(company) ? company : null;
 }
 
 /** Whether a listing's title names this company, and no other that eBay has no name for. */
