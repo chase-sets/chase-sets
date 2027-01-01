@@ -23,7 +23,7 @@ import { heldStream, inTurn, tables, whileHeld, type Lock } from "./catalog-chan
 import { context, told as tell } from "./catalog-decisions";
 import type { Answers, Door } from "./compare";
 import { sides } from "./databases";
-import { events } from "./identity-attempts";
+import { align, events } from "./identity-attempts";
 import { set, startTcgdex, type Reply, type Tcgdex } from "./tcgdex";
 
 const create = "catalog.create-scopes-from-proposals";
@@ -556,6 +556,7 @@ export const overtaken = withTcgdex(async (bench, tcgdex) => {
   found(bench, its, outcomes(itemsOf({ native: native!, typescript: native! })).join(), code("rejected"));
   found(bench, `${its}: its events`, await events(bench, "native", "catalog"), before);
   await bench.databases.on("typescript", "catalog").query(reject, [rejected]);
+  await align(bench, "catalog");
 
   const name = "renamed meanwhile";
   const renamed = await pokemon(bench, name, { ...more, official_set_code: "OVER 2" });
