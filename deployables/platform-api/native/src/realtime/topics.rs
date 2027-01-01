@@ -99,12 +99,17 @@ pub struct Topics {
     pub readers: Readers,
 }
 
+/// The topics a query names, in their order and each once.
+pub fn named(query: &Query) -> BTreeSet<&str> {
+    let listed = query.all("topics").flat_map(|topics| topics.split(','));
+    let named = query.all("topic").chain(listed).map(js::trim);
+    named.filter(|topic| !topic.is_empty()).collect()
+}
+
 /// The topics a query asks for. None when there is none or too many, when one does not exist or belongs to
 /// the other route, or when the caller may not have it.
 pub fn asked(query: &Query, of_account: bool, caller: Option<&Caller>) -> Option<Topics> {
-    let listed = query.all("topics").flat_map(|topics| topics.split(','));
-    let named = query.all("topic").chain(listed).map(js::trim);
-    let names: BTreeSet<&str> = named.filter(|topic| !topic.is_empty()).collect();
+    let names = named(query);
     if names.is_empty() || names.len() > MOST {
         return None;
     }
