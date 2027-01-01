@@ -189,6 +189,90 @@ fn a_changed_record_changes_its_item() {
 }
 
 #[test]
+fn an_item_of_an_earlier_revision_is_refreshed() {
+    let mut whole = world();
+    run(&mut whole);
+    let (stream, _) = made_of(&whole);
+    // Whoever made it stopped before the observation said so, and its record changed since.
+    whole.streams.get_mut(RECORD).unwrap().truncate(1);
+    let first = whole.streams[RECORD][0].payload.clone();
+    let mut world = whole.clone();
+    recorded(&mut world, secret(&first));
+    let told = run(&mut world);
+    assert_eq!(told.status, "promoted", "{}", told.value);
+    let now = Item::read(&world.streams[&stream]).unwrap();
+    assert_eq!(now.field("id-rarity"), Some(&json!("Secret")));
+    assert_eq!(world.kinds(RECORD), ["recorded", "recorded", "promoted"]);
+
+    // One that has only a part of its plan can be finished by that plan alone.
+    let mut world = whole;
+    world.streams.get_mut(&stream).unwrap().pop();
+    recorded(&mut world, secret(&first));
+    assert_eq!(refusal(&mut world), "promotion-target-resume-conflict");
+}
+
+fn recorded(world: &mut World, payload: Value) {
+    world.add(RECORD, "catalog.source-observation.recorded", payload);
+}
+
+/// What the record says once its provider calls the card another rarity.
+fn secret(first: &Value) -> Value {
+    let mut since = first.clone();
+    since["normalized"]["rarity"] = "Secret".into();
+    since["sourceRecordHash"] = "h2".into();
+    since
+}
+
+/// Somebody edits an Item, which a refresh takes back and the end of its first plan does not.
+fn edit(world: &mut World, stream: &str) -> usize {
+    let mut kinds = world.streams[stream].iter().map(|entry| &entry.kind);
+    let kind = kinds.rfind(|kind| kind.contains("field"));
+    let kind = kind.expect("an Item has fields").clone();
+    let edited = json!({ "fieldId": "id-rarity", "value": "Common" });
+    world.add(stream, &kind, edited);
+    world.streams[stream].len()
+}
+
+#[test]
+fn an_item_of_the_same_revision_is_completed() {
+    let mut whole = world();
+    run(&mut whole);
+    let (stream, _) = made_of(&whole);
+    whole.streams.get_mut(RECORD).unwrap().truncate(1);
+    let first = whole.streams[RECORD][0].payload.clone();
+    // Its provider only dates the same record anew, whatever the import calls that.
+    let mut dated = first.clone();
+    dated["observedAt"] = "2026-02-01T00:00:00.000Z".into();
+    dated["status"] = "observed".into();
+    for kind in ["recorded", "refreshed"] {
+        let mut world = whole.clone();
+        let length = edit(&mut world, &stream);
+        let kind = format!("catalog.source-observation.{kind}");
+        world.add(RECORD, &kind, dated.clone());
+        assert_eq!(run(&mut world).status, "promoted", "{kind}");
+        assert_eq!(world.streams[&stream].len(), length, "{kind}");
+    }
+
+    // A record that changed and went back to what it said before is not the same all along.
+    let mut world = whole;
+    let length = edit(&mut world, &stream);
+    recorded(&mut world, secret(&first));
+    recorded(&mut world, first.clone());
+    assert_eq!(run(&mut world).status, "promoted");
+    assert!(world.streams[&stream].len() > length);
+
+    // One that changed before its plan was bound, and not since, has that plan completed.
+    let mut world = self::world();
+    recorded(&mut world, secret(&first));
+    run(&mut world);
+    world.streams.get_mut(RECORD).unwrap().truncate(2);
+    let (stream, _) = made_of(&world);
+    let length = edit(&mut world, &stream);
+    assert_eq!(run(&mut world).status, "promoted");
+    assert_eq!(world.streams[&stream].len(), length);
+}
+
+#[test]
 fn an_item_that_is_the_same_card_is_joined() {
     let mut world = world();
     run(&mut world);
@@ -407,8 +491,8 @@ fn a_plan_goes_on_with_its_own_picture() {
     assert_eq!(whole.streams[&stream], expected);
 }
 
-#[test]
-fn a_set_becomes_a_record() {
+/// One that a provider told of a set.
+fn a_set() -> World {
     let mut world = world();
     let mut profile = (*world.versions[0].profile).clone();
     profile["normalizedObservationMapping"]["kind"] = "one-piece-set-reference".into();
@@ -420,6 +504,12 @@ fn a_set_becomes_a_record() {
     });
     world.streams.remove(RECORD);
     record(&mut world, "o1", "recorded", &facts);
+    world
+}
+
+#[test]
+fn a_set_becomes_a_record() {
+    let mut world = a_set();
     let told = run(&mut world);
     let value = json!({
         "observationId": "o1", "status": "promoted", "catalogItemId": null,
@@ -448,6 +538,83 @@ fn a_set_becomes_a_record() {
     let kind = "catalog.source-observation.reference-promotion-plan-recorded";
     assert_eq!(said.kind, kind);
     assert_eq!(said.payload["promotionPlanFingerprint"], fingerprint);
+}
+
+#[test]
+fn a_set_whose_record_changed_since_says_nothing_of_it() {
+    let mut world = a_set();
+    let before = done(world.observation("o1")).unwrap();
+    let mut since = world.streams[RECORD][0].payload.clone();
+    since["sourceRecordHash"] = "h2".into();
+    world.add(RECORD, "catalog.source-observation.recorded", since);
+    // Its row is read once for each step, and once more when a promotion was refused.
+    world.outdated = vec![before.clone(); 9];
+    assert_eq!(refusal(&mut world), source::CHANGED_SINCE);
+    assert_eq!(world.kinds(RECORD), ["recorded", "recorded"]);
+    world.outdated.clear();
+    assert_eq!(run(&mut world).status, "promoted");
+
+    let mut row = before.unwrap();
+    row.row.status = "promoted".into();
+    row.record = Some("ref_set".into());
+    world.outdated = vec![Some(row); 9];
+    let told = reapplied(&mut world, &Choice::Now);
+    assert_eq!(told.reason.as_deref(), Some(source::CHANGED_SINCE));
+    assert_eq!(world.kinds(RECORD).len(), 3);
+}
+
+#[test]
+fn a_revision_is_the_last_one_until_an_import_says_something_else() {
+    let mut world = world();
+    let row = done(world.observation("o1")).unwrap().unwrap().row;
+    let is_last = |world: &World| row.is_last_of(&world.streams[RECORD]);
+    assert!(is_last(&world));
+    run(&mut world);
+    // What a promotion, a review or a part of a record says does not change it.
+    let part = json!({ "observationId": "o1" });
+    let kind = "catalog.source-observation.source-payload-chunk-recorded";
+    world.add(RECORD, kind, part);
+    assert!(is_last(&world));
+    let record = world.streams[RECORD][0].payload.clone();
+    for (member, other) in [
+        ("sourceRecordHash", "h2"),
+        ("sourceProfileKey", "others"),
+        ("sourceProfileVersion", "2"),
+        ("sourceMappingFingerprint", "m2"),
+    ] {
+        let mut since = record.clone();
+        since[member] = other.into();
+        let mut world = world.clone();
+        world.add(RECORD, "catalog.source-observation.changed", since);
+        assert!(!is_last(&world), "{member}");
+    }
+    let mut same = record;
+    same["sourceProfileKey"] = " Cards ".into();
+    world.add(RECORD, "catalog.source-observation.refreshed", same);
+    assert!(is_last(&world));
+    assert!(!row.is_last_of(&[]));
+}
+
+#[test]
+fn a_revision_is_another_by_its_content_its_profile_or_its_mapping() {
+    let row = done(world().observation("o1")).unwrap().unwrap().row;
+    let dated = Revision {
+        observed_at: None,
+        status: "changed".into(),
+        ..row.clone()
+    };
+    assert!(row.is_same(&dated));
+    let others: [fn(&mut Revision) -> &mut String; 4] = [
+        |of| &mut of.hash,
+        |of| &mut of.profile,
+        |of| &mut of.profile_version,
+        |of| &mut of.mapping_fingerprint,
+    ];
+    for (at, member) in others.into_iter().enumerate() {
+        let mut other = row.clone();
+        member(&mut other).push('x');
+        assert!(!row.is_same(&other) && !other.is_same(&row), "{at}");
+    }
 }
 
 fn reapplied(world: &mut World, choice: &Choice) -> Told {
@@ -553,6 +720,7 @@ fn a_stream_that_moves_ends_the_try_and_the_next_one_does_it() {
             kind: "catalog.source-observation.deferred".into(),
             payload: json!({ "reviewStatus": "observed" }),
             corrects: None,
+            at: None,
         };
         Some((RECORD.to_owned(), entry))
     };

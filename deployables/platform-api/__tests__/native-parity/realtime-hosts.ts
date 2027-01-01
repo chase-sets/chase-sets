@@ -147,7 +147,7 @@ export async function relayed(bench: Bench) {
     ["REALTIME_CURSOR_SIGNING_SECRET", "parity-secret"],
     ["PLATFORM_CONTROL_DATABASE_URL", ""],
   ] as const) {
-    // Other contexts cannot do without that database.
+    // Marketplace's routes need that database, so the host answers for one context only.
     await bench.restart({ PLATFORM_API_NATIVE_CONTEXTS: "realtime,discovery", [setting]: value });
     const stream = await open(`with ${setting}`, false, publicPath("listing:relayed"));
     stream.leave();

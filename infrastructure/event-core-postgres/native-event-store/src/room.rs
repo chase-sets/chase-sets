@@ -742,6 +742,21 @@ pub async fn makes(bytes: usize) -> Result<(), DbError> {
     share.needs(bytes).await.then_some(()).ok_or(DbError::Lost)
 }
 
+/// Runs one of a request's many steps, whose answer holds little of what it read: the rows are gone
+/// with it, and the request keeps their room for the next. Nothing else of the request may read
+/// meanwhile.
+pub async fn step<F: Future>(work: F) -> F::Output {
+    let Ok(share) = SHARE.try_with(Arc::clone) else {
+        return work.await;
+    };
+    let read = || share.read.lock().unwrap_or_else(PoisonError::into_inner);
+    let before = (share.used.load(Ordering::Relaxed), read().clone());
+    let answer = work.await;
+    share.used.store(before.0, Ordering::Relaxed);
+    *read() = before.1;
+    answer
+}
+
 /// Takes room for a request's body of `bytes`, before it is read. False is a body for which there was
 /// no room in time, or never is. Outside a [`Room`] there always is.
 pub async fn takes_in(bytes: usize) -> bool {
@@ -1191,6 +1206,35 @@ mod tests {
             let used = held.0.used.load(Ordering::Relaxed);
             assert_eq!((used, free(&room)), (0, left), "{bytes}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_step_that_ended_makes_room_for_the_next() {
+        let room = room();
+        let steps = async {
+            // Read again by a step, it is still held by what came before.
+            let mut all = rows(&[1]).await;
+            for n in 0..40 {
+                let first = async { rows(&[1]).await && passing(&format!("{n}"), PIECE).await };
+                all &= step(async { first.await && rows(&[2, 3]).await }).await;
+            }
+            all
+        };
+        let (all, held) = room.write(steps).await;
+        assert!(all);
+        assert_eq!(held.0.used.load(Ordering::Relaxed), PIECE);
+        drop(held);
+        assert_eq!(free(&room), (8, 16));
+        assert_eq!(step(async { 1 }).await, 1, "outside a room");
+    }
+
+    #[tokio::test]
+    async fn a_step_that_finds_no_room_ends_its_write() {
+        let room = room();
+        let steps = async { (step(rows(&[17])).await, step(rows(&[1])).await) };
+        let (stored, held) = room.write(steps).await;
+        assert_eq!(stored, (false, true));
+        assert!(held.had_no_room());
     }
 
     #[tokio::test]

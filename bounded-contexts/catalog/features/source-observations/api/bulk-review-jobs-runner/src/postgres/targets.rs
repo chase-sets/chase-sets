@@ -46,7 +46,8 @@ const STREAM: &str = "SELECT stream_version, event_type,
                   metadata->>'rarityFromEnglishExternalKey',
                   metadata->>'rarityFromEnglishRecordHash'],
             jsonb_typeof(metadata) IS DISTINCT FROM 'object'
-                AND jsonb_typeof(metadata) IS DISTINCT FROM 'null'
+                AND jsonb_typeof(metadata) IS DISTINCT FROM 'null',
+            global_position
      FROM event_store_events
      WHERE stream_id = $1 AND stream_version >= $2
      ORDER BY stream_version
@@ -188,6 +189,7 @@ pub async fn stream<A: Asks>(db: &mut A, stream: &str) -> Result<Vec<Entry>, A::
                     candidate,
                     english: english.and_then(|english| english.try_into().ok()),
                 }),
+                at: Some(get(row, 6)?),
             });
         }
         if (rows.len() as i64) < PAGE {

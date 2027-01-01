@@ -1,7 +1,8 @@
 # Native schema bootstrap
 
-Applies every database's schema without TypeScript. Nothing calls it yet: `deployables/platform-api/src/bootstrap.ts`
-does this in every environment. It is a library, and it follows [schema.ts](../schema.ts) and the control plane's
+Applies every database's schema without TypeScript. Nothing applies one with it yet: `deployables/platform-api/src/bootstrap.ts`
+does this in every environment. In staging and production that bootstrap lets this one look, as
+[below](#looking-only). It is a library, and it follows [schema.ts](../schema.ts) and the control plane's
 [control-plane.ts](../../platform-runtime/control-plane.ts) rule by rule. `src/incumbent_tests.rs` notices when they change.
 
 ## The file
@@ -37,14 +38,33 @@ database. The file has to come from the same commit as the program that reads it
 A migration with a `dataStep` runs TypeScript, which this cannot. Beside it stands `emptyDatabaseStatements`: the SQL that
 leaves an empty database as the step would, its rows included. The export fails without it. New data work belongs in SQL.
 
-1. A database is empty when its ledger has no row and its event store no event. That is decided once, before anything is
-   applied, and kept in the ledger as `begun_in_an_empty_database` until the schema is whole. A first bootstrap that was cut
-   short therefore goes on as it began.
+1. A database is empty when no table in it has a row. One with rows but without a ledger or an event, as an unfinished
+   restore leaves it, is not. That is decided once, before anything is applied, and kept in the ledger as
+   `begun_in_an_empty_database` until the schema is whole. A first bootstrap that was cut short therefore goes on as it began.
 2. In any other database a missing migration of this kind is refused by name before any database is changed. The
    TypeScript bootstrap has to apply it. That includes a first bootstrap that TypeScript began and did not finish.
-3. When an event is stored before the first bootstrap is done, the rest is refused as well.
+3. When an event is stored before the first bootstrap is done, the rest is refused as well. Each of these migrations first
+   locks the event store against new events, waits for one that is being stored, and looks again before it changes
+   anything. The lock ends with the migration's transaction.
 4. Each context needs a database of its own, as in staging and production. In one that several share, the first context's
    rows in the ledger make it not empty for the next, which is then refused at its turn.
+
+## Looking only
+
+`look` says for every database which migrations it lacks, which of those need TypeScript there, and which rows of its
+ledger the file does not have. It goes on after a database that cannot be read.
+
+1. The server refuses every write of its sessions. It takes no advisory lock, and waits at most 5 seconds for a
+   connection, and the server ends a statement after 5. All databases together have 20 seconds, so one whose server
+   falls silent after the connection can use them up; the last line then says how many were asked.
+2. `chase-sets-platform-api schema-look before|after <file>` runs it in the bootstrap Job where
+   `CHASE_SETS_NATIVE_SCHEMA_LOOK` is `true`: once before the TypeScript bootstrap begins, once when it is done. The image
+   has the file at `/usr/local/share/chase-sets/schema.json`, and the bootstrap first compares it with its own modules.
+3. Problems are: a database that cannot be read, a migration that needs TypeScript, one that is missing after the
+   bootstrap, and a file or program that is missing or of another release. None of them stops the bootstrap.
+4. The Job is kept after its success until the next release, or for an hour. The deployment repeats the lines of the look
+   from its log, with a warning when there is a problem or a look did not finish. Where it is switched off
+   the bootstrap says so, and there is no warning.
 
 ## What is different from the TypeScript
 

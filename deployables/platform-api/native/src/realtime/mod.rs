@@ -4,7 +4,6 @@
 //! It belongs to no context. It reads the patches five of them keep, where this host has their databases,
 //! and leaves a page that needs another to the TypeScript API.
 
-pub mod address;
 mod cursor;
 #[cfg(test)]
 mod incumbent_tests;
@@ -15,7 +14,7 @@ mod topics;
 
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Feed, Hosted, Mount, Next, Refusals,
-    Rule, Setting, Waits,
+    Rule, Setting, TRUSTED, Waits, nearest_address,
 };
 use corten::http::{Method, StatusCode};
 use signals::{Opened, PATCH, REQUIRED, Signals};
@@ -26,7 +25,6 @@ use tokio::time::Instant;
 pub const NAME: &str = "realtime";
 pub const ACCOUNT: &str = "/api/realtime/account/events";
 pub const PUBLIC: &str = "/api/realtime/public/events";
-const TRUSTED: &str = "CHASE_SETS_TRUST_FORWARDED_HEADERS";
 
 const fn rule(path: &'static str) -> Rule {
     Rule {
@@ -128,7 +126,7 @@ impl Realtime {
         let key = match caller.filter(|caller| !caller.account_id.is_empty()) {
             Some(caller) => format!("account:{}", caller.account_id),
             None => {
-                let address = address::of(&call, self.is_trusted);
+                let address = nearest_address(&call, self.is_trusted);
                 format!("anonymous:{}", address.as_deref().unwrap_or("unknown"))
             }
         };

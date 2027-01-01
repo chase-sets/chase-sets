@@ -194,6 +194,32 @@ to the active items (`measure_impact.rs`): which Products a Blueprint allows is 
 What a request says is read in the words of the TypeScript schema (`measure_sent.rs`). The workers'
 `catalog.product-measure-sweep` job publishes a new size.
 
+Agents of who operates the platform read some of it at `/mcp` too. `agents.rs` offers 24 tools, after the `mcp.ts`
+of each feature. Each asks what its route asks and reads the same. A few tell it in another way: a Category
+with how many items are in it, a set without the languages there are to choose from, an observation with `syncRunId`
+besides, and the jobs about a set in one list, those under way before those that failed. What is not there is refused
+in the words of the tool. Whether somebody operates the platform the host asks of Identity before each call
+([What agents find](../../../../../deployables/platform-api/native/README.md#what-agents-find)).
+
+They change single Categories, Blueprints, Reference Records and items the same way, with 35 tools in
+`agents/changes.rs`. Each ends in the command of its route, which asks of the relationships of a Reference Record what
+[the routes ask](#what-it-refuses-and-what-it-keeps) (2). Arguments that do not fit are refused before that, in the
+words and the order of its `mcp.ts`. The refusal to publish an item says what the item lacks. The host keeps the keys of
+these calls ([What agents find](../../../../../deployables/platform-api/native/README.md#what-agents-find), 7). A text that holds the
+character NUL, which PostgreSQL cannot store, is refused, while the TypeScript API answers that something failed.
+
+Ten more tools in `agents/many.rs` publish, end or edit many items at once, or publish or end many Blueprints or
+Categories. A preview stores nothing. What an agent confirms becomes the job that the route adds, and `catalog.get-authoring-job`
+tells how far it is. A filter of Blueprints or Categories is refused where it matches more than 10,500, and the refusal
+asks for a narrower one or for ids.
+
+Thirteen more in `agents/upkeep.rs` change what a shipped item measures and what a product holds, pause a provider's
+refresh and let it go on, propose and review which set of a provider is which, and stop or repeat work on many sets or
+merge candidates. A mapping is refused by its code, as its route names it.
+
+Five tools stay with the TypeScript API: what takes a promotion's keys from an item, and what asks a provider or plans its
+work, which are a refresh that is run now, sets made from proposals, and a batch of sets that is previewed or confirmed.
+
 ## Database access
 
 The host reads `DATABASE_URL_CATALOG` and `DATABASE_URL_MARKETPLACE`, besides what every context needs.
