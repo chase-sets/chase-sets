@@ -91,6 +91,7 @@ only while that route is native.
     - The Catalog's part and the Channels' are read each by itself. One that can't be read is `unavailable` and has no
       rows, and the log says why (`provider_connections.source_unavailable`). The TypeScript API logs nothing of it.
     - The connections of sellers and what is known of their health are read in one statement, and not by the hundred.
+      So the part is also `unavailable` where only their health can't be read and there is no connection.
     - A stored time of 24 o'clock, or with more than nine digits after the second, gives no age here.
 
 ## How the API is

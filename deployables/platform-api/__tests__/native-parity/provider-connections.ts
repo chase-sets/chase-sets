@@ -176,6 +176,8 @@ export const unread = withScrydex(async (bench, scrydex) => {
     for (const side of sides) expected(bench, `${name}, ${side}`, states(answers[side]), right);
   };
   const versions = "catalog_provider_integration_profile_versions";
+  // Without one the TypeScript API does not look at the health of any.
+  for (const side of sides) await insert(bench.databases.on(side, "channels"), "channel_connections", connection(1));
   await look("with both", ["available", "available"]);
   asks("with both", once);
   await without(bench, "catalog", versions, () => look("without the Catalog's", ["unavailable", "available"]));
@@ -188,6 +190,7 @@ export const unread = withScrydex(async (bench, scrydex) => {
   await look("no version of TCGdex in force", ["unavailable", "available"]);
   await catalog(`UPDATE ${versions} SET active = true WHERE provider_key = 'tcgdex' AND lifecycle = 'active'`);
   await look("with both again", ["available", "available"]);
+  await both(bench, "channels", "DELETE FROM channel_connections");
 });
 
 const connection = (n: number, more: Readonly<Record<string, unknown>> = {}) => ({
