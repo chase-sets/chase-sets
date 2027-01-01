@@ -17,7 +17,7 @@ describe("connector staging persona verifier threading", () => {
     expect(workflow).toContain(verifier);
     expect(helm).toContain(verifier);
     expect(values.stagingApiEnv).toEqual(
-      expect.arrayContaining([expect.objectContaining({ name: verifier, secret: true })]),
+      expect.arrayContaining([expect.objectContaining({ name: verifier, secret: true, optional: true })]),
     );
     expect(inventory.secrets).not.toContainEqual(
       expect.objectContaining({ name: verifier, scope: expect.arrayContaining(["production"]) }),
@@ -69,5 +69,14 @@ describe("connector staging persona verifier threading", () => {
     );
     const bundle = buildPlatformSecretBundle({ deploymentEnvironment: "staging", env, observabilityEnabled: false });
     expect(bundle.runtimeSecret.data[verifier]).toBe("");
+    // A container starts without the key, but the deploy does not leave it out unsaid.
+    const { [verifier]: _left, ...without } = env;
+    expect(() =>
+      buildPlatformSecretBundle({ deploymentEnvironment: "staging", env: without, observabilityEnabled: false }),
+    ).toThrow(verifier);
+    for (const deploymentEnvironment of ["production", "preview"])
+      expect(collectPlatformSecretKeys(undefined, { deploymentEnvironment, env: { [verifier]: "x" } })).not.toContain(
+        verifier,
+      );
   });
 });

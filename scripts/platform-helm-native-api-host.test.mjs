@@ -9,6 +9,7 @@ import {
   buildPlatformHelmProductionValues,
   buildPlatformHelmStagingValues,
   nativeApiContexts,
+  nativeApiDrillSettings,
   nativeApiHostOf,
   nativeApiPreviewContexts,
   nativeApiPreviewHost,
@@ -422,6 +423,38 @@ describe("the platform API's native host in its pod", () => {
     expect(staging).toBeLessThanOrEqual(Number(env.DATABASE_POOL_MAX));
   });
 
+  // The digest of the secret that the connector's drill signs in with, in staging alone. Without the key in its Secret
+  // a container starts all the same, and has no such sign-in.
+  const drill = "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256";
+  it("has the sign-in of the connector's drill only where staging makes the changes of Auth", () => {
+    const entry = (container) => container.env.filter(({ name }) => name === drill);
+    const secretKeyRef = { name: expect.any(String), key: drill, optional: true };
+    const contexts = { auth: nativeApiPreviewContexts.auth };
+    for (const [except, isGiven] of [
+      [[], true],
+      [["auth:writes"], false],
+    ]) {
+      const more = nativeApiDrillSettings(contexts, except);
+      const values = withApi(buildPlatformHelmStagingValues(), nativeApiHostOf(contexts, { except, more }));
+      const [api, native] = workload(documents(render(values))).spec.template.spec.containers;
+      expect(entry(api)).toEqual([{ name: drill, valueFrom: { secretKeyRef } }]);
+      expect(entry(native)).toEqual(isGiven ? entry(api) : []);
+    }
+    expect(nativeApiDrillSettings(nativeApiProductionContexts, nativeApiProductionExcept)).toEqual([]);
+  });
+
+  it.each([
+    ["production", buildPlatformHelmProductionValues],
+    ["preview", buildPlatformHelmPreviewValues],
+  ])("gives no container in %s the sign-in of the connector's drill", (_environment, build) => {
+    const all = documents(render(build()));
+    const pods = all.map((one) => one?.spec?.template?.spec ?? one?.spec?.jobTemplate?.spec?.template?.spec);
+    const containers = pods.flatMap((pod) => [...(pod?.initContainers ?? []), ...(pod?.containers ?? [])]);
+    const names = containers.map(({ name }) => name);
+    expect(names).toEqual(expect.arrayContaining(["platform-api", "platform-api-native", "platform-worker"]));
+    expect(JSON.stringify(all)).not.toContain(drill);
+  });
+
   const ofOrders = ["CATALOG_ASSET_PUBLIC_BASE_URL", "STRIPE_PUBLISHABLE_KEY"];
   const ofSomeContexts = ["CATALOG_ASSET_PUBLIC_BASE_URL", "DISCOVERY_SEARCH_EMBEDDINGS", "STRIPE_PUBLISHABLE_KEY"];
   it.each([
@@ -472,7 +505,9 @@ describe("the platform API's native host in its pod", () => {
       expect(shared).toEqual(expect.arrayContaining(streams));
       // Some contexts tell a browser the publishable key whether or not Stripe is asked.
       const withheld = [...carrier, ...stripe.filter((name) => !some.includes(name))];
-      const apart = [...streams, ...withheld];
+      // The sign-in of the connector's drill is one of Auth's changes.
+      const ofDrill = nativeApiDrillSettings(answered, except);
+      const apart = [...streams, ...withheld, ...(ofDrill.length > 0 ? [] : [drill])];
       expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !apart.includes(name))));
       expect(native.filter((name) => [...withheld, stripeKey].includes(name))).toEqual([]);
       // Streams stay with the TypeScript API, which counts them in that database.
