@@ -17804,6 +17804,19 @@ fn multipart_fields(headers: &HeaderMap, body: &str) -> Option<Vec<(String, Opti
     )
 }
 
+/// What the previewed listing's own units pay, beside today's fee of 4.50: less than today's for
+/// `lst_active`, more for `lst_draft`, and both for `lst_all`. The others are not told, as an earlier
+/// API does not.
+fn previewed_units(listing: &Value) -> Value {
+    let pays = |count: u64, fee: &str, net: &str| json!({ "unit_count": count, "marketplace_sales_fee_unit_amount": fee, "seller_net_unit_amount": net });
+    match listing.as_str().unwrap_or_default() {
+        "lst_active" => json!([pays(2, "1.20", "10.80")]),
+        "lst_draft" => json!([pays(1, "6.00", "39.00")]),
+        "lst_all" => json!([pays(1, "6.00", "39.00"), pays(3, "4.50", "40.50")]),
+        _ => json!([]),
+    }
+}
+
 /// Create listing's reads and its multipart create, as the stand-in answers them. The seller has
 /// two inventory items in its first page and `inv_late` and `inv_missing` past it; `inv_missing`
 /// is ahead in Marketplace's read, so Inventory does not know it. Only `lister` has its Listing
@@ -17843,11 +17856,20 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
         ("POST", TERMS_PREVIEW) if sent["priceAmount"] == "1.00" => {
             Some(refusal(StatusCode::BAD_REQUEST, "command-rejected", "Listing price is below the marketplace minimum."))
         }
+        // Today's fee is above this price, and the listing's own is not.
+        ("POST", TERMS_PREVIEW) if sent["priceAmount"] == "0.10" => Some(
+            Json(json!({
+                "basis_amount": "0.10",
+                "listing_units": [{ "unit_count": 1, "marketplace_sales_fee_unit_amount": "0.00", "seller_net_unit_amount": "0.10" }],
+            }))
+            .into_response(),
+        ),
         ("POST", TERMS_PREVIEW) => Some(
             Json(json!({
                 "account_type": "individual", "basis_amount": sent["priceAmount"], "marketplace_sales_fee_unit_amount": "4.50",
                 "seller_net_unit_amount": "40.50", "shipping_allowance_percentage_bps": 500, "schedule_id": "fs_1",
                 "fee_quote_fingerprint": "fq_preview",
+                "listing_units": previewed_units(&sent["listingId"]),
             }))
             .into_response(),
         ),
@@ -19545,6 +19567,15 @@ fn seller_listings(method: &Method, path: &str, headers: &HeaderMap, body: &str)
             };
             Json(json!({ "items": items })).into_response()
         }
+        ("POST", "quantity-cap") if sent["quantityCap"] == 77 => (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": { "code": "fee-quote-stale", "message": "Fee quote is stale.", "currentQuote": {
+                "account_type": "individual", "fee_quote_fingerprint": "fq_current", "basis_amount": "399.99",
+                "marketplace_sales_fee_unit_amount": "12.00", "seller_net_unit_amount": "387.99",
+                "shipping_allowance_percentage_bps": 250, "schedule_id": "fs_1",
+            } } })),
+        )
+            .into_response(),
         ("POST", "price") if sent["priceAmount"] == "1.00" => (
             StatusCode::CONFLICT,
             Json(json!({ "error": { "code": "fee-quote-stale", "message": "Fee quote is stale.", "currentQuote": {
@@ -20451,16 +20482,63 @@ async fn preview_fees_is_a_get_of_the_page_and_the_price_form_sends_its_quote() 
         pilot.send(get("/account/listings/lst_active?preview=1&priceAmount=12.00&priceCurrencyCode=USD", Some("lister"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("At $12.00 you get $"), "{page}");
+    // What saving gives: the listing's own fee. Today's is higher, which changes nothing for it.
+    assert!(page.contains("At $12.00 you get $10.80 for each one sold, after a $1.20 sales fee"), "{page}");
+    assert!(!page.contains("keep the sales fee") && !page.contains("$4.50"), "{page}");
     assert!(control(&html, "priceAmount").contains(r#" value="12.00""#), "{html}");
     assert!(html.contains(r#"name="feeQuoteFingerprint" value="fq_preview""#), "{html}");
     let sent: Vec<Call> = pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path == TERMS_PREVIEW).cloned().collect();
-    assert_eq!(serde_json::from_str::<Value>(&sent[0].body).unwrap()["priceAmount"], "12.00");
+    assert_eq!(
+        serde_json::from_str::<Value>(&sent[0].body).unwrap(),
+        json!({ "priceAmount": "12.00", "listingId": "lst_active" })
+    );
     // A preview the API refuses says why.
     let (status, _, html) =
         pilot.send(get("/account/listings/lst_active?preview=1&priceAmount=1.00&priceCurrencyCode=USD", Some("lister"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(text(&html).contains("Listing price is below the marketplace minimum."), "{html}");
+}
+
+#[tokio::test]
+async fn a_price_check_says_what_each_unit_keeps_and_when_todays_fee_is_lower() {
+    let pilot = Pilot::new().await;
+    let keeps = "Units you&#39;ve already listed keep the sales fee they were listed with. \
+                 Today&#39;s sales fee at this price is $4.50, for new listings and units you add.";
+    let (_, _, html) =
+        pilot.send(get("/account/listings/lst_draft?preview=1&priceAmount=45.00&priceCurrencyCode=USD", Some("lister"))).await;
+    let page = text(&html);
+    assert!(page.contains("At $45.00 you get $39.00 for each one sold, after a $6.00 sales fee"), "{page}");
+    assert!(page.contains(keeps), "{page}");
+    // Units listed at different times can pay differently.
+    let (_, _, html) =
+        pilot.send(get("/account/listings/lst_all?preview=1&priceAmount=45.00&priceCurrencyCode=USD", Some("lister"))).await;
+    let page = text(&html);
+    assert!(page.contains("At $45.00, before shipping and order protection, you get:"), "{page}");
+    assert!(page.contains("$39.00 for 1 unit, after a $6.00 sales fee"), "{page}");
+    assert!(page.contains("$40.50 each for 3 units, after a $4.50 sales fee"), "{page}");
+    assert!(page.contains(keeps) && !page.contains("At $45.00 you get"), "{page}");
+    // A price under today's fee is still one the listing can have.
+    let (status, _, html) =
+        pilot.send(get("/account/listings/lst_all?preview=1&priceAmount=0.10&priceCurrencyCode=USD", Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("At $0.10 you get $0.10 for each one sold, after a $0.00 sales fee"), "{page}");
+    assert!(!page.contains("keep the sales fee"), "{page}");
+}
+
+#[tokio::test]
+async fn a_quantity_refused_for_a_new_fee_says_what_the_added_units_pay_and_nothing_about_the_price() {
+    let pilot = Pilot::new().await;
+    let body = format!("intent=update-quantity-cap&quantityCap=77&attempt={}", new_attempt());
+    let (status, _, html) = pilot.send(post("/account/listings/lst_active", "lister", &body, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let page = text(&html);
+    assert!(
+        page.contains("Units you add now: at $399.99 you get $387.99 for each one sold, after a $12.00 sales fee, before shipping and order protection."),
+        "{page}"
+    );
+    assert!(!page.contains("At $399.99 you get"), "{page}");
+    assert!(html.contains(r#"name="feeQuoteFingerprint" value="fq_current""#), "{html}");
 }
 
 #[tokio::test]
