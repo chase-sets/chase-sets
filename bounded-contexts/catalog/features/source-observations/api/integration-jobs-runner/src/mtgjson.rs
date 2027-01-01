@@ -1,5 +1,6 @@
 //! What MTGJSON is asked for, and the records its sets become. `providers/mtgjson/adapter.ts`.
-use crate::{json, normalize::is_truthy, scryfall::finishes};
+use crate::{json, scryfall::finishes};
+use chase_sets_catalog_bulk_review_jobs_runner::promotion::is_truthy;
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json, value::RawValue};
 use std::collections::BTreeMap;

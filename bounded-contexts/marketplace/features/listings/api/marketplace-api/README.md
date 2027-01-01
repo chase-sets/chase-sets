@@ -387,6 +387,40 @@ answers one only while each route it tells of is native.
 
 `marketplace.get-seller-attention-queue` is left to the TypeScript API, because its route is.
 
+## What agents change
+
+`src/agents/changes.rs` answers these tools at `/mcp`. Each ends in the change of the route beside it, and refuses
+before that in the order and the words of its `mcp.ts`. The host looks at who asks, at what they agreed to and at the
+key, and answers a tool only while its route is native.
+
+| Tool                                                       | `POST` under `/api/marketplace`                      |
+| ---------------------------------------------------------- | ---------------------------------------------------- |
+| `marketplace.create-listing`                               | `/account/listings`                                  |
+| `marketplace.update-listing-price`                         | `/account/listings/{listingId}/price`                |
+| `marketplace.publish-listing`                              | `/account/listings/{listingId}/publish`              |
+| `marketplace.unpublish-listing`                            | `/account/listings/{listingId}/pause`                |
+| `marketplace.submit-offer`, `marketplace.counter-offer`    | `/account/offers/submitted`                          |
+| `marketplace.update-offer-price`                           | `/account/offers/submitted/{offerId}/price`, a `PATCH` |
+| `marketplace.accept-offer`                                 | `/account/offers/matches/{offerId}/accept`           |
+| `marketplace.decline-offer`                                | `/account/offers/matches/{offerId}/decline`          |
+| `marketplace.start-unlisted-stock-review`                  | `/account/unlisted-stock`                            |
+| `marketplace.set-unlisted-stock-prices`                    | `/account/unlisted-stock/prices`                     |
+| `marketplace.confirm-unlisted-stock-listings`              | `/account/unlisted-stock/confirm`                    |
+| `marketplace.create-listing-evidence-policy-draft`, and those that roll back, validate, reject and activate one | the same steps of the evidence policy |
+
+1. A listing is changed under the `idempotencyKey` of its call, and an offer under its `attemptId`. Each says with
+   `requestHash` what it asks for, as the page of a seller does. Once the host has forgotten a key, the name still
+   changes nothing a second time.
+2. `confirmed` says that somebody agreed, and is not kept with what was changed.
+3. The `feeQuoteFingerprint` of a listing's price or publication is taken and not looked at.
+4. A refusal that passes by itself says to use a new key: a seller who has all the orders they take, a listing whose
+   units orders have taken, and one whose card is still loading.
+5. A seller without terms is a failure, and so is one Commercial Terms does not know. A place without a whole address is
+   refused in the words of the route.
+6. A change that cannot be stored, because it is too large or has the character NUL, is a failure. A history that cannot
+   be read is told in one sentence, whatever is wrong with it.
+7. An id that is none is told before a hash that does not match.
+
 ## What Checkout asks
 
 The review of a Sell List shows what each offer would pay its seller, and whether the listing has the photos it was
@@ -668,7 +702,7 @@ listings,
 for policies and `native-marketplace-offer-payments-parity.test.ts` for how offers are paid, and
 `native-marketplace-evidence-policies-parity.test.ts` for the steps of an evidence policy. They compare what the
 two sides stored, and end hosts while they store. `native-agent-marketplace-parity.test.ts` asks for what agents read, and
-compares what is kept of each call. All of them are run like the one for
+compares what is kept of each call, and `native-agent-marketplace-changes-parity.test.ts` changes what they may. All of them are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.
 

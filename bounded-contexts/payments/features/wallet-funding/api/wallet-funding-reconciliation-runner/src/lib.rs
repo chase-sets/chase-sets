@@ -4,7 +4,7 @@
 //! the README for its rules.
 use chase_sets_payments_wallet_funding_runner::{
     AUTHORIZED, CANCELLED, CAPTURED, CREATED, FAILED, REFUND_OPERATION_RECORDED,
-    SUBMISSION_CLAIMED, evolve, initial_state,
+    SUBMISSION_CLAIMED, evolve, initial_state, is_bank,
 };
 use chase_sets_projection_runner::{
     Fact,
@@ -59,6 +59,10 @@ pub struct Answer<'a> {
     pub currency: Option<&'a str>,
     /// Whether any of its money went back to the payer.
     pub returned: bool,
+    /// Whether a bank is taking the money now.
+    pub is_processing: bool,
+    /// Stripe's word for why its last attempt failed.
+    pub failure: Option<&'a str>,
 }
 
 impl<'a> Answer<'a> {
@@ -70,7 +74,21 @@ impl<'a> Answer<'a> {
             amount: payment.amount,
             currency: payment.currency.as_deref(),
             returned: payment.returned.is_some(),
+            is_processing: payment.status == PROCESSING,
+            failure: payment.failure_code.as_deref(),
         }
+    }
+}
+
+/// Stripe's word for a payment that a bank is taking the money for.
+const PROCESSING: &str = "processing";
+
+/// `bankFailure`: why a bank refused a debit, in the only words an account is told.
+fn refused_because(code: Option<&str>) -> &'static str {
+    match code {
+        Some("insufficient_funds") => "insufficient-funds",
+        Some("account_closed" | "bank_account_unusable" | "no_account") => "account-unavailable",
+        _ => "debit-refused",
     }
 }
 
@@ -101,6 +119,8 @@ pub struct Funding {
     /// Whether nothing can come of it any more, so that its amount need not count
     /// against its account's limit.
     pub freed: bool,
+    /// Whether something may come of it after all, so that its amount counts again.
+    pub restored: bool,
 }
 
 impl Funding {
@@ -118,6 +138,7 @@ impl Funding {
             claimed_at: None,
             decided: Vec::new(),
             freed: false,
+            restored: false,
         };
         for (kind, payload) in history {
             funding.apply(kind, payload.as_object().ok_or(Refused)?)?;
@@ -169,6 +190,22 @@ impl Funding {
 
     fn status(&self) -> Option<&str> {
         text(&self.state, "status")
+    }
+
+    /// Whether its money comes from a bank account.
+    pub fn is_bank(&self) -> bool {
+        is_bank(&self.state)
+    }
+
+    /// Whether `payment`, as Stripe has it, is to be cancelled: one that can still be paid and is too `late` for that,
+    /// or a debit that failed, which could still be tried again. A debit the bank is working on never is.
+    pub fn is_to_cancel(&self, payment: &Payment, late: bool) -> bool {
+        let is_bank = self.is_bank();
+        match payment.outcome {
+            Outcome::Pending => late && !(is_bank && payment.status == PROCESSING),
+            Outcome::Failed => late || is_bank,
+            _ => false,
+        }
     }
 
     /// Whether somebody set out to create its payment.
@@ -250,7 +287,10 @@ impl Funding {
         at: &str,
     ) -> Result<Option<&'static str>, Refused> {
         self.created(answer.reference)?;
-        let Some(seen) = answer.seen else {
+        // The bank may be at work before Stripe reports it.
+        let is_processing = self.is_bank() && answer.is_processing;
+        let seen = answer.seen.or(is_processing.then_some(Seen::Authorized));
+        let Some(seen) = seen else {
             return Ok(None);
         };
         if seen == Seen::Captured && answer.returned {
@@ -259,18 +299,25 @@ impl Funding {
         if self.is_for_other_money(seen, answer.amount, answer.currency) {
             return Ok(Some("funding-provider-amount-mismatch"));
         }
-        self.saw(seen, at)?;
+        // A failure stands against what was reported late, not against what Stripe has just been asked.
+        if is_processing && self.status() == Some("failed") {
+            self.decide(AUTHORIZED, self.fact(at)?)?;
+            self.restored = true;
+            return Ok(None);
+        }
+        self.saw(seen, answer.failure, at)?;
         Ok(None)
     }
 
-    fn went(&mut self, seen: Seen, at: &str) -> Result<(), Refused> {
+    fn went(&mut self, seen: Seen, failure: Option<&str>, at: &str) -> Result<(), Refused> {
         match seen {
             Seen::Authorized if self.status() == Some("authorized") => Ok(()),
             Seen::Authorized => self.decide(AUTHORIZED, self.fact(at)?),
             Seen::Captured => self.decide(CAPTURED, self.fact(at)?),
-            Seen::Cancelled => self.decide(CANCELLED, self.fact(at)?),
+            Seen::Failed if self.is_bank() => self.fail(refused_because(failure), at),
             Seen::Failed => self.fail("provider_failed", at),
-            Seen::Expired => self.fail("stale_pending", at),
+            Seen::Expired if !self.is_bank() => self.fail("stale_pending", at),
+            Seen::Cancelled | Seen::Expired => self.decide(CANCELLED, self.fact(at)?),
         }
     }
 
