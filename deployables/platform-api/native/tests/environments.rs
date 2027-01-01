@@ -533,6 +533,12 @@ const TOOLS_NOT_IN_PREVIEWS: &[&str] = &[
     "fulfillment.void-label",
     // Without `seller-desk`.
     "marketplace.get-seller-attention-queue",
+    // Without a key of this host's own at Stripe.
+    "payments.confirm-payment-method-setup",
+    "payments.start-payment-method-setup",
+    "settlement.create-payout-onboarding-link",
+    "settlement.refresh-readiness",
+    "settlement.request-payout",
 ];
 
 /// The reads production answers natively, by context. A context's next read reaches production with the
