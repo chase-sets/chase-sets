@@ -11,6 +11,10 @@ const UNAVAILABLE: Refusal = Refusal {
     code: "inventory-draft-unavailable:unexpected-failure",
     permanent: false,
 };
+const UNMEASURED: Refusal = Refusal {
+    code: "inventory-draft-unavailable:shipping-measure-pending",
+    permanent: false,
+};
 const CONFLICT: Refusal = Refusal {
     code: "inventory-draft-conflict:unexpected-failure",
     permanent: true,
@@ -21,11 +25,15 @@ fn the_limits_are_the_incumbents() {
     for limit in [
         "ATTEMPTS_WHEN_REJECTED = 8;",
         "ATTEMPTS_WHEN_UNAVAILABLE = 84;",
-        "code === \"inventory-draft-conflict\" ? 1 : diagnostic === \"listing-rejected\" ? ATTEMPTS_WHEN_REJECTED : ATTEMPTS_WHEN_UNAVAILABLE,",
+        "ATTEMPTS_WHEN_UNMEASURED = 100;",
+        "const unmeasured = diagnostic === \"shipping-measure-pending\";",
+        "code === \"inventory-draft-conflict\" ? 1 : diagnostic === \"listing-rejected\" ? ATTEMPTS_WHEN_REJECTED : unmeasured ? ATTEMPTS_WHEN_UNMEASURED : ATTEMPTS_WHEN_UNAVAILABLE,",
+        "maxBackoffMs: unmeasured ? MAX_UNMEASURED_BACKOFF_MS : MAX_BACKOFF_MS,",
         "const terminal = attempts >= classified.maxAttempts;",
         "CLAIM_TTL_MS = 60_000;",
         "MAX_BACKOFF_MS = 60 * 60 * 1_000;",
-        "Math.min(MAX_BACKOFF_MS, 1_000 * 2 ** Math.max(0, attempts - 1))",
+        "MAX_UNMEASURED_BACKOFF_MS = 24 * MAX_BACKOFF_MS;",
+        "Math.min(maxBackoffMs, 1_000 * 2 ** Math.max(0, attempts - 1))",
     ] {
         assert!(flat(DELIVERY).contains(limit), "{limit}");
     }
@@ -33,10 +41,20 @@ fn the_limits_are_the_incumbents() {
 
 #[test]
 fn each_delivery_waits_twice_as_long_as_the_one_before() {
-    let waits: Vec<i64> = (0..=13).map(|attempts| wait_ms(attempts) / 1000).collect();
-    let doubled = [1, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 3600];
-    assert_eq!(waits, doubled);
-    assert_eq!(wait_ms(i32::MAX), LONGEST_WAIT_MS);
+    let waits = |attempts: std::ops::RangeInclusive<i32>, refusal: Refusal| -> Vec<i64> {
+        attempts
+            .map(|attempts| wait_ms(attempts, refusal.code) / 1000)
+            .collect()
+    };
+    let doubled = [1, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048];
+    assert_eq!(waits(0..=12, UNAVAILABLE), doubled);
+    assert_eq!(waits(0..=12, UNMEASURED), doubled);
+    assert_eq!(waits(13..=14, UNAVAILABLE), [3600, 3600]);
+    let (day, still) = (86_400, [4096, 8192, 16_384, 32_768, 65_536]);
+    assert_eq!(waits(13..=17, UNMEASURED), still);
+    assert_eq!(waits(18..=19, UNMEASURED), [day, day]);
+    assert_eq!(wait_ms(i32::MAX, UNAVAILABLE.code), LONGEST_WAIT_MS);
+    assert_eq!(wait_ms(i32::MAX, UNMEASURED.code), day * 1000);
 }
 
 #[test]
@@ -50,6 +68,8 @@ fn a_message_is_given_up_by_why_it_was_refused() {
         Outcome::Requeued(UNAVAILABLE.code)
     );
     assert_eq!(refused(84, UNAVAILABLE), Outcome::Failed(UNAVAILABLE.code));
+    assert_eq!(refused(99, UNMEASURED), Outcome::Requeued(UNMEASURED.code));
+    assert_eq!(refused(100, UNMEASURED), Outcome::Failed(UNMEASURED.code));
     assert_eq!(refused(1, CONFLICT), Outcome::Failed(CONFLICT.code));
 }
 
