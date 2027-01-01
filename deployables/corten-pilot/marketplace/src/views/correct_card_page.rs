@@ -33,7 +33,7 @@ pub fn CorrectCardPage<'a>(p: Pilot, id: &'a str, card: &'a Correction, answer: 
         "held" => p.correct_card_refused_held(),
         "several" => p.correct_card_refused_several(),
         "none-in-stock" => p.correct_card_refused_none(),
-        _ => p.correct_card_refused_other(),
+        _ => p.correct_card_refused_unable(),
     });
     html! {
         <AccountHeader

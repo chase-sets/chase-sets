@@ -23406,7 +23406,7 @@ fn slab_correction(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
 async fn a_graded_card_s_correction_says_first_what_it_does() {
     let pilot = Pilot::new().await;
     let at = |case: &str| format!("/account/inventory/items/inv_slab_{case}/correct");
-    let (status, _, html) = pilot.send(get(&at("plain"), "slab_lister")).await;
+    let (status, _, html) = pilot.send(get(&at("plain"), Some("slab_lister"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
     for shown in [
@@ -23421,18 +23421,18 @@ async fn a_graded_card_s_correction_says_first_what_it_does() {
     assert!(html.contains(r#"value="chc_cgc|chc_9.5" selected"#) && html.contains(r#"value="chc_cgc|chc_10""#), "{html}");
     assert!(html.contains(r#"value="12345678""#), "{html}");
     assert!(!words.contains("watchers") && !words.contains("Make the draft"), "{words}");
-    let (_, _, html) = pilot.send(get(&at("managed"), "slab_lister")).await;
+    let (_, _, html) = pilot.send(get(&at("managed"), Some("slab_lister"))).await;
     assert!(text(&html).contains("you lose the old one's watchers"), "{html}");
 
     // A card that can't be corrected says why and has no form.
     for (case, why) in [("held", "This card is on hold."), ("old", "It continues as another item.")] {
-        let (_, _, html) = pilot.send(get(&at(case), "slab_lister")).await;
+        let (_, _, html) = pilot.send(get(&at(case), Some("slab_lister"))).await;
         assert!(text(&html).contains(why) && !html.contains(r#"name="choice""#), "{case}: {html}");
     }
-    let (_, _, html) = pilot.send(get(&at("old"), "slab_lister")).await;
+    let (_, _, html) = pilot.send(get(&at("old"), Some("slab_lister"))).await;
     assert!(html.contains(r#"href="/account/inventory/items/inv_slab_new/correct""#), "{html}");
     // Someone who may not change listings only reads it.
-    let (status, _, html) = pilot.send(get(&at("stopped"), "seller")).await;
+    let (status, _, html) = pilot.send(get(&at("stopped"), Some("seller"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!html.contains(r#"name="choice""#) && !text(&html).contains("Make the draft"), "{html}");
 }
@@ -23446,7 +23446,7 @@ async fn a_correction_leads_to_the_corrected_card_or_says_where_it_stands() {
     assert_eq!(headers[header::LOCATION], "/account/inventory/items/inv_slab_new/correct");
     let sent: Value = serde_json::from_str(&pilot.writes()[0].body).unwrap();
     assert_eq!(sent, json!({ "companyOptionId": "chc_cgc", "gradeOptionId": "chc_10", "certificationNumber": "12345678" }));
-    let (_, _, html) = pilot.send(get("/account/inventory/items/inv_slab_new/correct", "slab_lister")).await;
+    let (_, _, html) = pilot.send(get("/account/inventory/items/inv_slab_new/correct", Some("slab_lister"))).await;
     assert!(
         html.contains(r#"href="/account/listings/lst_new""#) && html.contains(r#"href="/account/inventory/items/inv_slab_old""#)
     );
@@ -23482,7 +23482,7 @@ async fn a_correction_leads_to_the_corrected_card_or_says_where_it_stands() {
 async fn a_correction_that_stopped_makes_its_draft_again() {
     let pilot = Pilot::new().await;
     let path = "/account/inventory/items/inv_slab_stopped/correct";
-    let (_, _, html) = pilot.send(get(path, "slab_lister")).await;
+    let (_, _, html) = pilot.send(get(path, Some("slab_lister"))).await;
     assert!(text(&html).contains("The old listing has ended.") && html.contains(r#"value="draft""#), "{html}");
     let (status, headers, _) = pilot.send(post(path, "slab_lister", "intent=draft", false)).await;
     assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, path));
@@ -23499,7 +23499,7 @@ async fn only_a_graded_card_s_page_leads_to_its_correction() {
     for (id, session, leads) in
         [("inv_graded", "slab_lister", true), ("inv_graded", "seller", false), ("inv_1", "slab_lister", false)]
     {
-        let (status, _, html) = pilot.send(get(&format!("/account/inventory/items/{id}"), session)).await;
+        let (status, _, html) = pilot.send(get(&format!("/account/inventory/items/{id}"), Some(session))).await;
         assert_eq!(status, StatusCode::OK, "{html}");
         assert_eq!(html.contains(&format!(r#"href="/account/inventory/items/{id}/correct""#)), leads, "{id} {session}: {html}");
     }

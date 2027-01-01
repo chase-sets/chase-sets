@@ -290,7 +290,15 @@ describeDb("correcting a graded card", () => {
     const held = await add({ certificationNumber: "55555555" });
     await project();
     await services.holds.createHold(
-      { accountId, itemId: held, quantity: 1, purpose: "manual", reason: "Set aside", notes: null } as never,
+      {
+        accountId,
+        itemId: held,
+        quantity: 1,
+        purpose: "manual",
+        reason: "Set aside",
+        notes: null,
+        sourceRef: null,
+      } as never,
       attempt(),
     );
     expect(await correct(held, { certificationNumber: "55555555" })).toMatchObject({ reason: "held" });

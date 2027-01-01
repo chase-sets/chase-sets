@@ -27,21 +27,26 @@ export function inventorySlabCorrectionRoutes(corrections: SlabCorrectionService
   });
 
   // Correcting a card also ends its listings and makes a new draft.
-  app.on("POST", ["/:id/slab-correction", "/:id/slab-correction/draft"], async (c, next) => {
-    if (!c.get("actor").permissions.includes("listings.manage"))
-      return refuse(c, "authorization_forbidden", "Forbidden.", 403);
-    return corrections ? next() : unavailable(c);
-  });
+  const barred = (c: Context<InventoryApiEnv>) =>
+    c.get("actor").permissions.includes("listings.manage")
+      ? null
+      : refuse(c, "authorization_forbidden", "Forbidden.", 403);
 
   app.post("/:id/slab-correction", async (c) => {
+    const refused = barred(c);
+    if (refused) return refused;
+    if (!corrections) return unavailable(c);
     const details = parseDetails(await c.req.json().catch(() => null));
     if (!details) return refuse(c, "validation_failed", t("inventory.slab.correction.invalid"), 400);
-    const result = await corrections!.correctSlab({ ...item(c), ...details }, c.get("context"));
+    const result = await corrections.correctSlab({ ...item(c), ...details }, c.get("context"));
     return result ? c.json(result) : notFound(c);
   });
 
   app.post("/:id/slab-correction/draft", async (c) => {
-    const listing = await corrections!.remakeSlabDraft(item(c), c.get("context"));
+    const refused = barred(c);
+    if (refused) return refused;
+    if (!corrections) return unavailable(c);
+    const listing = await corrections.remakeSlabDraft(item(c), c.get("context"));
     return listing ? c.json(listing) : notFound(c);
   });
 

@@ -551,7 +551,7 @@
     "refused_held": "This card is on hold. Wait until the hold ends, or release it if you added it yourself.",
     "refused_several": "This item has more than one card. Only an item with a single graded card can be corrected.",
     "refused_none": "This card isn't in stock any more, so it can't be corrected.",
-    "refused_other": "This card can't be corrected.",
+    "refused_unable": "This card can't be corrected.",
     "refused_unchanged": "These are the details it has now. Change the company, grade or number first.",
     "refused_card": "Choose a company and grade from the list.",
     "refused_certificate": "Another card in your stock has this certification number. Check the number on the label.",
