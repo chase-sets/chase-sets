@@ -6,7 +6,7 @@ use crate::{
     Acting, Answer, Answers, Body, Call, Caller, Commits, Context, Failed, Hosted, Instead,
     Patience, Query, Rule, Unfresh, coerce, wait,
 };
-use chase_sets_event_store::Trace;
+use chase_sets_event_store::{Trace, room};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use serde_json::Value;
 use std::sync::Arc;
@@ -135,12 +135,13 @@ impl AskedRoute {
             commits: commits.clone(),
         };
         let acting = asker.acting.clone();
-        told(
-            self.answers
-                .clone()
-                .answer_acting(self.rule, call, acting)
-                .await?,
-        )
+        let answers = self.answers.clone();
+        let answering = async move { told(answers.answer_acting(self.rule, call, acting).await?) };
+        let keeps = |told: &Result<Told, Failed>| {
+            told.as_ref()
+                .map_or(0, |told| room::cost_of_value(&told.body))
+        };
+        room::aside(answering, keeps).await
     }
 
     fn path(&self, named: &[&str]) -> Result<String, Failed> {

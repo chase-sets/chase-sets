@@ -15,6 +15,9 @@
 //! What a request made of its rows cannot be seen here, so they count until it is answered. Only a
 //! statement that is sent again counts once: a command that lost a race reads its stream anew.
 //!
+//! What another context is asked for meanwhile is read for that one's answer. Once that is there, only
+//! the answer counts.
+//!
 //! What is made after an answer has begun to go out, such as the next chunk of a file, has a part of
 //! its own. Nobody else can answer that, so it must not wait behind requests that somebody else can.
 //!
@@ -22,6 +25,7 @@
 //! left to the other API with its body unread.
 
 use crate::pool::{DbError, Param};
+use serde_json::{Map, Value};
 use std::{
     collections::HashMap,
     convert::Infallible,
@@ -431,10 +435,78 @@ pub fn changes_elsewhere() {
 
 tokio::task_local! {
     static SHARE: Arc<Share>;
+    static ASIDE: Arc<Aside>;
     static LOOKED_IN_VAIN: AtomicBool;
 }
 
+/// What a request holds for something it was asked for on the way to its own answer.
+#[derive(Debug, Default)]
+struct Aside {
+    used: AtomicUsize,
+    /// As [`Share::read`]. What is read again here may still be there from before.
+    read: Mutex<HashMap<u64, usize>>,
+}
+
+fn counts(used: &AtomicUsize, more: usize, less: usize) -> usize {
+    used.fetch_add(more, Ordering::Relaxed);
+    let before = used.fetch_sub(less, Ordering::Relaxed);
+    before - less
+}
+
+/// Runs `work`, whose rows are gone once it has answered: from then on the request counts for what the
+/// answer costs by `keeps`, and never for more than was read for it.
+pub async fn aside<F: Future>(work: F, keeps: impl FnOnce(&F::Output) -> usize) -> F::Output {
+    let Ok(share) = SHARE.try_with(Arc::clone) else {
+        return work.await;
+    };
+    let aside = Arc::new(Aside::default());
+    let answer = ASIDE.scope(aside.clone(), work).await;
+    let used = aside.used.load(Ordering::Relaxed);
+    let kept = keeps(&answer).min(used);
+    counts(&share.used, 0, used - kept);
+    // This one may have been asked for by another.
+    let _ = ASIDE.try_with(|outer| counts(&outer.used, kept, 0));
+    answer
+}
+
+/// What a value costs, as [`cost_of`] says for its text, without the text.
+pub fn cost_of_value(value: &Value) -> usize {
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) => 0,
+        Value::String(text) => 16 + text.len(),
+        Value::Array(list) => {
+            300 + list
+                .iter()
+                .map(|one| 240 + cost_of_value(one))
+                .sum::<usize>()
+        }
+        Value::Object(fields) => cost_of_fields(fields),
+    }
+}
+
+pub fn cost_of_fields(fields: &Map<String, Value>) -> usize {
+    let each = |(name, one): (&String, &Value)| 256 + name.len() + cost_of_value(one);
+    400 + fields.iter().map(each).sum::<usize>()
+}
+
 impl Share {
+    /// Counts for so much more and so much less, and says what for in all.
+    fn counts(&self, more: usize, less: usize) -> usize {
+        let _ = ASIDE.try_with(|aside| counts(&aside.used, more, less));
+        counts(&self.used, more, less)
+    }
+
+    /// What the larger statements cost that were read for the same answer.
+    fn read<T>(&self, of: impl FnOnce(&mut HashMap<u64, usize>) -> T) -> T {
+        let look = |read: &Mutex<HashMap<u64, usize>>| {
+            of(&mut read.lock().unwrap_or_else(PoisonError::into_inner))
+        };
+        match ASIDE.try_with(Arc::clone) {
+            Ok(aside) => look(&aside.read),
+            Err(_) => look(&self.read),
+        }
+    }
+
     fn left_nothing(&self) -> bool {
         let Course {
             is_only_there,
@@ -463,8 +535,7 @@ impl Share {
 
     /// Counts `bytes` more, and says whether there was room for them now.
     fn takes(&self, bytes: usize) -> bool {
-        let used = self.used.fetch_add(bytes, Ordering::Relaxed) + bytes;
-        self.has(used)
+        self.has(self.counts(bytes, 0))
     }
 
     fn has(&self, used: usize) -> bool {
@@ -610,7 +681,7 @@ fn key(sql: &str, params: &[Param<'_>]) -> u64 {
 
 /// Rows that were counted for `bytes` are gone. The request keeps their room for what it reads next.
 pub(crate) fn gives_back(bytes: usize) {
-    let _ = SHARE.try_with(|share| share.used.fetch_sub(bytes, Ordering::Relaxed));
+    let _ = SHARE.try_with(|share| share.counts(0, bytes));
 }
 
 /// What the request being answered counts for, in MiB.
@@ -646,10 +717,10 @@ impl<'a> Counted<'a> {
             is_short: false,
         };
         if let Some(share) = &counted.share {
-            let mut read = share.read.lock().unwrap_or_else(PoisonError::into_inner);
-            let before = (!read.is_empty()).then(|| read.remove(&key(sql, params)));
+            let before =
+                share.read(|read| (!read.is_empty()).then(|| read.remove(&key(sql, params))));
             if let Some(cost) = before.flatten() {
-                share.used.fetch_sub(cost, Ordering::Relaxed);
+                share.counts(0, cost);
             }
         }
         counted
@@ -675,7 +746,7 @@ impl<'a> Counted<'a> {
             return share.needs(owed).await;
         }
         if self.is_short {
-            share.used.fetch_add(owed, Ordering::Relaxed);
+            share.counts(owed, 0);
         } else if !share.takes(owed) {
             // The rest is read to know how much there is, and to leave the connection clean.
             self.is_short = true;
@@ -698,8 +769,8 @@ impl<'a> Counted<'a> {
         }
         let is_kept = self.cost >= PIECE && self.weight != Weight::PASSING;
         if let Some(share) = self.share.as_ref().filter(|_| is_kept) {
-            let mut read = share.read.lock().unwrap_or_else(PoisonError::into_inner);
-            read.insert(key(self.sql, self.params), self.cost);
+            let cost = self.cost;
+            share.read(|read| read.insert(key(self.sql, self.params), cost));
         }
         Rows::All(self.rows, self.cost)
     }
@@ -1186,6 +1257,45 @@ mod tests {
         let (stored, held) = room.write(both).await;
         assert_eq!(stored, (true, true));
         assert_eq!(held.0.used.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn what_was_read_for_another_answer_goes_when_that_is_there() {
+        let room = room();
+        let used = || SHARE.with(|share| share.used.load(Ordering::Relaxed) / PIECE);
+        let keeps = |pieces: usize| move |_: &bool| pieces * PIECE;
+        let asking = async {
+            assert!(rows(&[3]).await);
+            // More than the request could hold of all of them together.
+            for _ in 0..50 {
+                assert!(aside(rows(&[3]), keeps(0)).await);
+                assert_eq!(used(), 3, "its own rows are still there");
+            }
+            let one_that_asks = async {
+                let all = rows(&[1]).await && aside(rows(&[4]), keeps(2)).await;
+                assert_eq!(used(), 3 + 1 + 2);
+                all
+            };
+            assert!(aside(one_that_asks, keeps(9)).await);
+            assert_eq!(used(), 6, "no more than was read for it");
+            assert!(rows(&[3]).await);
+            assert_eq!(used(), 6, "the same statement as at first");
+            true
+        };
+        let (all, held) = room.write(asking).await;
+        assert!(all && !held.had_no_room());
+        drop(held);
+        assert_eq!(free(&room), (8, 16));
+        assert!(aside(rows(&[99]), keeps(0)).await, "outside of a room");
+    }
+
+    #[test]
+    fn a_value_costs_no_less_than_its_members() {
+        let one = serde_json::json!({ "name": "0123456789", "more": [1, null, { "a": "b" }] });
+        let text = one.to_string();
+        let whole = cost_of(text.as_bytes()).unwrap() - COPIES * text.len();
+        let cost = cost_of_value(&one);
+        assert!((whole..2 * whole).contains(&cost), "{cost} for {whole}");
     }
 
     #[tokio::test]

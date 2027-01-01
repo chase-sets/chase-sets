@@ -2,7 +2,7 @@
 
 use crate::Row;
 use chase_sets_api_mounts::Failed;
-use chase_sets_event_store::Stored;
+use chase_sets_event_store::{Session, Stored, fold_stream, room};
 use serde_json::{Map, Value, json};
 use std::{borrow::Cow, collections::HashSet};
 
@@ -83,6 +83,21 @@ impl State {
             state.take(&event.kind, data)?;
         }
         Ok(state)
+    }
+
+    /// The session of a stream, and where that ends. Each event goes once it is taken: a large cart is in several of
+    /// them.
+    pub async fn read(db: &mut Session, stream: &str) -> Result<(Self, i64), Stop> {
+        let mut state = Self::default();
+        let take =
+            |kind: &str, payload: &Value| state.take(kind, payload.as_object().ok_or_else(unread)?);
+        let version = fold_stream(db, stream, take)
+            .await
+            .map_err(Failed::from)??;
+        room::makes(room::cost_of_fields(&state.0))
+            .await
+            .map_err(Failed::from)?;
+        Ok((state, version))
     }
 
     pub fn take(&mut self, kind: &str, data: &Row) -> Result<(), Stop> {

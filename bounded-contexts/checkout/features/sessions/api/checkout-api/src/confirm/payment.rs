@@ -6,7 +6,7 @@
 
 use super::{
     AMBIGUOUS, Confirming, HELD, Halt, IN_PROGRESS, NOT_READY, REJECTED, Run, asked::Asked,
-    conflict, listed,
+    conflict, listed, step,
 };
 use crate::{
     Row,
@@ -129,7 +129,7 @@ impl Confirming<'_> {
         let id = id.ok_or_else(|| Failed("a payment has no name".into()))?;
         let hash = asked.payment_hash();
         let decide = |state: &State| decided(state, id, Some(&hash), &now());
-        let (session_now, stored) = self.who.change(decide).await?;
+        let (session_now, stored) = step(self.who.change(decide)).await?;
         run.receipts.add(&Receipts::of_stored(&stored));
         self.signals.paying(&session_now, self.actor, true);
         let mut answer = json!({ "payment_id": id });

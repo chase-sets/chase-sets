@@ -105,20 +105,23 @@ impl Chooser<'_> {
 
     /// `loadSessionStateForBuyer`, and where its stream ends.
     pub(crate) async fn state(&self, db: &mut Session) -> Result<(State, i64), Stop> {
-        let (state, history) = self.history(db).await?;
-        Ok((state, history.last().map_or(0, |event| event.version)))
+        let (state, version) = State::read(db, &self.stream()).await?;
+        Ok((self.own(state)?, version))
     }
 
     /// The same with every event that made it what it is.
     pub(crate) async fn history(&self, db: &mut Session) -> Result<(State, Vec<Stored>), Stop> {
         let history = read_stream(db, &self.stream(), usize::MAX).await;
         let history = history.map_err(Failed::from)?;
-        let state = State::of(&history)?;
+        Ok((self.own(State::of(&history)?)?, history))
+    }
+
+    fn own(&self, state: State) -> Result<State, Stop> {
         if !state.is_of(self.session, self.buyer) {
             return Err(invalid(NOT_FOUND));
         }
         state.retained()?;
-        Ok((state, history))
+        Ok(state)
     }
 
     /// `applySessionCommandForBuyer`: what the session is afterwards, and what was stored if anything

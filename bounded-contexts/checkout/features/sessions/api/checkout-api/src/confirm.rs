@@ -24,6 +24,7 @@ use crate::{
 use asked::Asked;
 use chase_sets_api_mounts::{Acting, Answer, Asker, Caller, Failed, Told};
 use chase_sets_easypost::EasyPost;
+use chase_sets_event_store::room;
 use http::StatusCode;
 use orders::Made;
 use serde_json::{Value, json};
@@ -41,6 +42,9 @@ const REJECTED: &str = "payment_creation_rejected";
 const NOT_READY: [&str; 2] = ["order_input_not_ready", "order_not_payment_ready"];
 /// What a wait for a projection ends with.
 const HELD: &str = "projection_freshness_timeout";
+/// How often a confirmation has its session at the same time: as it is, with what it comes to, and as another context
+/// is asked about it.
+const COPIES: usize = 3;
 /// How an Offer a checkout ended in is told of.
 const OFFER_TAKEN: &str = "purchase-intent-submitted";
 
@@ -167,10 +171,13 @@ impl Confirming<'_> {
     ) -> Result<Answer, Halt> {
         self.may_ask(body, asked)?;
         let who = &self.who;
-        let mut session = match sessions::read(who.db, who.buyer, who.session).await? {
-            Some(session) => session,
-            None => return Ok(Answer::error(StatusCode::NOT_FOUND, "not_found", NOT_FOUND)),
+        let reading = step(sessions::read(who.db, who.buyer, who.session));
+        let Some(mut session) = reading.await? else {
+            return Ok(Answer::error(StatusCode::NOT_FOUND, "not_found", NOT_FOUND));
         };
+        // Once something is stored nobody else can confirm it, so there has to be room for all of it now.
+        let room = room::makes(COPIES * room::cost_of_fields(&session));
+        room.await.map_err(Failed::from)?;
         self.may_confirm(asked, &session)?;
         let is_ordered = has_orders(&session);
         if (is_ordered || says(session.get("payment_id")))
@@ -182,18 +189,19 @@ impl Confirming<'_> {
         }
         self.may_pay(&session)?;
         if is_ordered {
-            let (swept, there) = self.sweep().await?;
+            drop(session);
+            let (swept, there) = step(self.sweep()).await?;
             run.receipts.add(&there);
             session = swept;
         }
         if let Some(told) = self.told_again(&session, run) {
             return Ok(told);
         }
-        if is_ordered && let Some(told) = self.started_already(run).await? {
+        if is_ordered && let Some(told) = step(self.started_already(run)).await? {
             return Ok(told);
         }
         if !is_ordered {
-            session = match self.chosen(body, asked, session, run).await? {
+            session = match step(self.chosen(body, asked, session, run)).await? {
                 Ok(session) => session,
                 Err(told) => return Ok(told),
             };
@@ -206,6 +214,7 @@ impl Confirming<'_> {
         }
         let mut written = None;
         if !is_ordered {
+            drop(session);
             (session, written) = self.ordered(asked, run).await?;
         }
         self.paid(asked, session, written, run).await
@@ -334,14 +343,15 @@ impl Confirming<'_> {
         run: &mut Run,
     ) -> Result<(Row, Option<Receipts>), Halt> {
         let who = &self.who;
-        let state = self.ready().await?;
-        let ready = state.row()?;
+        let (mut ready, quote) = {
+            let state = step(self.ready()).await?;
+            (state.row()?, state.quote())
+        };
         if has_orders(&ready) {
-            let (session, there) = self.sweep().await?;
+            let (session, there) = step(self.sweep()).await?;
             run.receipts.add(&there);
             return Ok((session, None));
         }
-        let quote = state.quote();
         let hash = asked.order_hash(&ready);
         let made = |orders, preview: &Value, positions| Made {
             orders,
@@ -360,12 +370,11 @@ impl Confirming<'_> {
             let earlier = self.earlier_orders(&ready).await?;
             if !earlier.is_empty() {
                 let made = made(earlier, &quote, Vec::new());
-                let (session, there) = self.record_orders(&made).await?;
+                let (session, there) = step(self.record_orders(&made)).await?;
                 run.receipts.add(&there);
                 return Ok((session, None));
             }
         }
-        let mut reserving = ready.clone();
         let mut next = self.previewed(&ready).await?;
         if says(Some(&quote)) && next.get("revision") != quote.get("revision") {
             // Only the quote they were placed for leads to holds nobody heard of, so it is asked for them before
@@ -373,24 +382,27 @@ impl Confirming<'_> {
             let unheard = self.unheard(&ready, &quote).await?;
             if !unheard.is_empty() {
                 let all = [stock::holds(&ready), &unheard].concat();
-                let (known, there) = self.record_holds(&all).await?;
+                let (mut known, there) = step(self.record_holds(&all)).await?;
                 run.receipts.add(&there);
-                let known = known.get("checkout_reservations").cloned();
-                reserving.insert("checkout_reservations".into(), known.unwrap_or_default());
-                next = self.previewed(&reserving).await?;
+                let known = known.remove("checkout_reservations");
+                ready.insert("checkout_reservations".into(), known.unwrap_or_default());
+                next = self.previewed(&ready).await?;
             }
         }
+        drop(quote);
         // Inventory holds only what the session's own events name, and the orders are made from the same.
-        let (session, stored) = session_preview::kept_as(who, "", &next).await?;
+        let (session, stored) = step(session_preview::kept_as(who, "", &next)).await?;
         run.receipts.add(&Receipts::of_stored(&stored));
+        drop(stored);
         let seen = asked.revision.filter(|seen| !seen.is_empty());
         if seen.is_some_and(|seen| next["revision"] != *seen) && !asked.is_acknowledged {
             return Err(Halt::Told(self.stale(&session)));
         }
-        let placed = self.held(&reserving, &next).await?;
+        drop(session);
+        let placed = self.held(&ready, &next).await?;
         let holds = [placed.ended, placed.holds.clone()].concat();
         if !holds.is_empty() {
-            let (_, there) = self.record_holds(&holds).await?;
+            let (_, there) = step(self.record_holds(&holds)).await?;
             run.receipts.add(&there);
         }
         // Only now, so that the next confirmation knows the holds this one did place.
@@ -416,20 +428,24 @@ impl Confirming<'_> {
         run.receipts.add(&written);
         let positions = written.from("ordering").positions();
         let made = made(orders::named(&told.body)?, &next, positions);
-        let (session, there) = self.record_orders(&made).await?;
+        drop((ready, next, told));
+        let (session, there) = step(self.record_orders(&made)).await?;
         run.receipts.add(&there);
         Ok((session, Some(written)))
     }
 
     async fn previewed(&self, session: &Row) -> Result<Value, Halt> {
         let preview = session_preview::snapshot(&self.who, self.others, session, None, None);
-        Ok(preview.await?)
+        Ok(step(preview).await?)
     }
 
     /// The session as its events have it.
     async fn state(&self) -> Result<State, Halt> {
-        let mut db = self.who.db.session().await.map_err(Failed::from)?;
-        Ok(self.who.state(&mut db).await?.0)
+        let reading = async {
+            let mut db = self.who.db.session().await.map_err(Failed::from)?;
+            self.who.state(&mut db).await
+        };
+        Ok(step(reading).await?.0)
     }
 
     fn stale(&self, session: &Row) -> Answer {
@@ -491,6 +507,12 @@ impl Confirming<'_> {
         };
         Ok(Answer::error(status, code, &message))
     }
+}
+
+/// One step of a confirmation. What it reads is gone when it is done, and there is room for what it gives since the
+/// confirmation began.
+async fn step<T>(work: impl Future<Output = T>) -> T {
+    room::aside(work, |_| 0).await
 }
 
 fn conflict(code: &str, message: &str) -> Answer {
