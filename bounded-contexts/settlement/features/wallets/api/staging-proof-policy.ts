@@ -37,6 +37,10 @@ export function guardStagingProofPolicy(base: PolicyRuntime): PolicyRuntime {
         context,
       );
     },
+    async createFirstPolicyDocument(definition, params, context) {
+      requireProof(!isProof(definition.policyKey), "proof_policy_write_boundary_required");
+      return base.createFirstPolicyDocument(definition, params, context);
+    },
     async createPolicyDocumentWithId(definition, documentId, params, context) {
       requireProof(documentId !== STAGING_PROOF_DOCUMENT || isProof(definition.policyKey), "proof_policy_invalid");
       if (!isProof(definition.policyKey))

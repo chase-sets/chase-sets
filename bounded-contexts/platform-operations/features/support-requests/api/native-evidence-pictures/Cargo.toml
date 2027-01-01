@@ -1,0 +1,15 @@
+[package]
+name = "chase-sets-support-evidence-pictures"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-object-storage = { path = "../../../../../../infrastructure/object-storage/native" }
+chase-sets-picture-maker = { path = "../../../../../../infrastructure/platform-runtime/native-picture-maker" }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["sync"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "time"] }

@@ -6,14 +6,10 @@ use crate::{
 };
 pub use chase_sets_object_storage::Settings as BucketSettings;
 use chase_sets_object_storage::{Bucket, Public, address};
+use chase_sets_picture_maker::{self as maker, Maker, said};
 use futures_util::future::join_all;
 use serde_json::{Value, json};
-use std::{path::PathBuf, process::Stdio, time::Duration};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    process::Command,
-    time::timeout,
-};
+use std::{path::PathBuf, time::Duration};
 
 /// `DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS`
 pub(crate) const PIXELS: u32 = 25_000_000;
@@ -21,8 +17,6 @@ pub(crate) const PIXELS: u32 = 25_000_000;
 pub(crate) const STORED_PIXELS: u32 = 24_000_000;
 /// `LISTING_PHOTO_JPEG_MAX_BYTES`
 pub const LARGEST_JPEG: usize = 15_000_000;
-/// The most that is made of one photo.
-const MOST: u64 = 32 << 20;
 /// How long the maker may take.
 pub const DRAWING: Duration = Duration::from_secs(20);
 /// `LISTING_PHOTO_CACHE_CONTROL`
@@ -41,8 +35,7 @@ pub struct Settings<'a> {
 
 /// Where photos are made and kept.
 pub struct Studio {
-    maker: PathBuf,
-    library: PathBuf,
+    maker: Maker,
     bucket: Bucket,
     base: String,
 }
@@ -73,6 +66,15 @@ impl Miss {
     }
 }
 
+impl From<maker::Miss> for Miss {
+    fn from(miss: maker::Miss) -> Self {
+        match miss {
+            maker::Miss::Unmade => Self::Unmade,
+            maker::Miss::Slow => Self::Slow,
+        }
+    }
+}
+
 /// The pictures of one photo: the copy that is kept, then its sizes.
 #[derive(Debug, PartialEq)]
 pub struct Drawn {
@@ -95,10 +97,8 @@ impl Studio {
         let is_base = host.is_some_and(|host| {
             !host.is_empty() && !host.contains(|of: char| of.is_whitespace() || "?#@".contains(of))
         });
-        let is_usable = is_base && maker.is_absolute() && library.is_absolute();
-        is_usable.then_some(Self {
-            maker,
-            library,
+        is_base.then_some(Self {
+            maker: Maker::new(maker, library)?,
             bucket: Bucket::new(bucket)?,
             base: public_url.into(),
         })
@@ -107,50 +107,16 @@ impl Studio {
     /// What is made of a photo, or None when it cannot be read or nothing of it is left once
     /// its ground is cut away.
     pub async fn draw(&self, body: &[u8]) -> Result<Option<Drawn>, Miss> {
-        let drawn = self.made(json!({ "listing": PIXELS }), body).await?;
+        let asked = json!({ "listing": PIXELS });
+        let drawn = self.maker.ask(&asked, body, DRAWING).await?;
         read(&drawn, body).ok_or(Miss::Unmade)
     }
 
     /// The copy that is kept of a photo, as a JPEG.
     pub async fn jpeg(&self, kept: &[u8]) -> Result<Vec<u8>, Miss> {
-        let made = self.made(json!({ "jpeg": STORED_PIXELS }), kept).await?;
+        let asked = json!({ "jpeg": STORED_PIXELS });
+        let made = self.maker.ask(&asked, kept, DRAWING).await?;
         read_jpeg(&made).ok_or(Miss::Unmade)
-    }
-
-    async fn made(&self, asked: Value, body: &[u8]) -> Result<Vec<u8>, Miss> {
-        let made = timeout(DRAWING, self.process(&asked, body)).await;
-        made.map_err(|_| Miss::Slow)?.ok_or(Miss::Unmade)
-    }
-
-    /// The maker is given nothing but the photo, and ends with this future.
-    async fn process(&self, asked: &Value, body: &[u8]) -> Option<Vec<u8>> {
-        let mut child = Command::new(&self.maker)
-            .arg(&self.library)
-            .env_clear()
-            .current_dir("/")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .ok()?;
-        let (mut input, output) = child.stdin.take().zip(child.stdout.take())?;
-        let asked = format!("{asked}\n");
-        let give = async move {
-            // It may refuse the photo before it has all of it.
-            let _ = input.write_all(asked.as_bytes()).await;
-            let _ = input.write_all(body).await;
-            let _ = input.shutdown().await;
-        };
-        let take = async move {
-            let mut made = Vec::new();
-            let read = output.take(MOST + 1).read_to_end(&mut made).await;
-            read.ok().map(|_| made)
-        };
-        let ((), made) = tokio::join!(give, take);
-        let made = made.filter(|made| made.len() as u64 <= MOST)?;
-        let ended = child.wait().await.ok()?;
-        ended.success().then_some(made)
     }
 
     /// Keeps each picture under its key and says where it is read. Every upload has ended once
@@ -196,19 +162,15 @@ impl Studio {
 }
 
 /// The JPEG the maker answers with.
-pub(crate) fn read_jpeg(said: &[u8]) -> Option<Vec<u8>> {
-    let at = said.iter().position(|byte| *byte == b'\n')?;
-    let (line, jpeg) = (&said[..at], &said[at + 1..]);
-    let line: Value = serde_json::from_slice(line).ok()?;
+pub(crate) fn read_jpeg(made: &[u8]) -> Option<Vec<u8>> {
+    let (line, jpeg) = said(made)?;
     let length = usize::try_from(line["jpeg"][2].as_u64()?).ok()?;
     (length > 0 && length == jpeg.len()).then(|| jpeg.to_vec())
 }
 
 /// What the maker said of the photo `body`. The outer None is for what it does not say.
-pub(crate) fn read(said: &[u8], body: &[u8]) -> Option<Option<Drawn>> {
-    let at = said.iter().position(|byte| *byte == b'\n')?;
-    let (line, mut rest) = (&said[..at], &said[at + 1..]);
-    let line: Value = serde_json::from_slice(line).ok()?;
+pub(crate) fn read(made: &[u8], body: &[u8]) -> Option<Option<Drawn>> {
+    let (line, mut rest) = said(made)?;
     if line["error"].is_string() {
         return Some(None);
     }

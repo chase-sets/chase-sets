@@ -159,6 +159,11 @@ says whether a fact's successor would write over all it does; the handler then a
   fault is quarantined and no other.
 - Once a page may start no further event, a fact leaves nothing more, so the page still ends.
 
+The parts of a Product Measure Publication use it in all five groups that read them
+(`postgres::measures`). Where its completion is in the same page, a part is checked and not
+staged, and the completion takes the parts from `Handler::left`. Where the page ends between
+them, the parts are staged as TypeScript stages them, so either runtime can go on from there.
+
 The runner never offers it to a reaction or a signalling projection. A projection with
 cascades may offer it for facts that have none. One that visits a cascade site all the same
 ends the page, and each of its facts runs alone.

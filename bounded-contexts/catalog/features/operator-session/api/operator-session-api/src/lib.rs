@@ -1,16 +1,20 @@
-//! The grant an operator pairs the browser extension with: who may make one, which one is there, and how
-//! it ends. README.md lists the routes and the database access they need.
+//! The grant an operator pairs the browser extension with: who may make one, which one is there, how it ends,
+//! what the extension is to look at next, and the names of sets it saw. README.md lists the routes and the database access they need.
 
 mod grants;
 #[cfg(test)]
 mod incumbent_tests;
+mod observer;
+mod requests;
+mod set_names;
 mod turn;
 
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Context, Hosted, Limit, Limiter, Mount,
     PLATFORM_ADMIN, Refusals, Rule, Setting, Waits, origin,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_catalog_scope_sync_batch_runner::postgres::{SETTINGS, Settings};
+use chase_sets_event_store::{Pool, room::changes_only_databases};
 use http::{HeaderValue, Method, StatusCode, header};
 use serde_json::json;
 use std::{
@@ -27,6 +31,10 @@ const IDENTITY: &str = "identity";
 const SESSION: &str = "/api/catalog/operator-session";
 const GRANT: &str = "/api/catalog/operator-session/grant";
 const OWN_GRANT: &str = "/api/public/catalog/operator-session/grant";
+const CURRENT: &str = "/api/public/catalog/operator-session/observation-requests/current";
+
+const SET_NAMES: &str =
+    "/api/public/catalog/operator-session/scope-observations/tcgplayer-set-names";
 
 /// How long ago an operator may have signed in who changes something, in minutes.
 const RECENT: f64 = 10.0;
@@ -54,6 +62,31 @@ const fn operators(method: Method, path: &'static str) -> Rule {
     }
 }
 
+/// The extension calls it, with the grant itself.
+const fn extensions(method: Method, path: &'static str) -> Rule {
+    Rule {
+        method,
+        path,
+        access: Access::Open,
+        refusals: NONE,
+        waits: Waits::None,
+    }
+}
+
+/// The last is what an address is believed by.
+const READ: [Setting; SETTINGS.len() + 1] = {
+    let mut settings = [Setting {
+        name: origin::TRUST_FORWARDED,
+        is_needed: false,
+    }; SETTINGS.len() + 1];
+    let mut at = 0;
+    while at < SETTINGS.len() {
+        settings[at].name = SETTINGS[at];
+        at += 1;
+    }
+    settings
+};
+
 pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
@@ -61,23 +94,15 @@ pub static CONTEXT: Context = Context {
             operators(Method::GET, SESSION),
             operators(Method::DELETE, SESSION),
             operators(Method::POST, GRANT),
-            // The extension calls it, with the grant itself.
-            Rule {
-                method: Method::DELETE,
-                path: OWN_GRANT,
-                access: Access::Open,
-                refusals: NONE,
-                waits: Waits::None,
-            },
+            extensions(Method::DELETE, OWN_GRANT),
+            extensions(Method::GET, CURRENT),
+            extensions(Method::POST, SET_NAMES),
         ],
         relayed: &[],
         projections: &[],
     },
     reads: &[CATALOG],
-    settings: &[Setting {
-        name: origin::TRUST_FORWARDED,
-        is_needed: false,
-    }],
+    settings: &READ,
     answers: |hosted| Arc::new(OperatorSession::new(hosted)),
 };
 
@@ -88,6 +113,9 @@ struct OperatorSession {
     in_all: Limiter,
     of_one: Limiter,
     places: Semaphore,
+    /// By what an import may be asked for. None where a setting cannot be read, or where a request to a
+    /// provider needs a permit: the TypeScript API then answers what the extension asks for and sends.
+    imports: Option<Arc<Settings>>,
 }
 
 /// Why a request was not carried out, as its caller is told.
@@ -137,6 +165,9 @@ impl OperatorSession {
             in_all: Limiter::new("operator-session", IN_ALL),
             of_one: Limiter::new("operator-session-grant", OF_ONE),
             places: Semaphore::new(AT_ONCE),
+            imports: Settings::read(|name| hosted.setting(name).map(str::to_owned))
+                .ok()
+                .map(Arc::new),
         }
     }
 
@@ -163,7 +194,7 @@ impl OperatorSession {
         if rule.method != Method::GET {
             nothing_in(call.body).await?;
         }
-        let mut turn = turn::taken(&self.catalog).await?;
+        let mut turn = turn::taken(&self.catalog, turn::GRANTS).await?;
         let work = async {
             match (rule.path, &rule.method, grant) {
                 (SESSION, &Method::GET, _) => grants::told(&mut turn).await,
@@ -249,6 +280,11 @@ impl Answers for OperatorSession {
         self.answer_acting(rule, call, None)
     }
 
+    /// Whoever asks what to look at next is given it, and nobody else for some minutes.
+    fn stores(&self, rule: &Rule) -> bool {
+        rule.path == CURRENT
+    }
+
     fn answer_acting(
         self: Arc<Self>,
         rule: &'static Rule,
@@ -256,7 +292,15 @@ impl Answers for OperatorSession {
         acting: Option<Acting>,
     ) -> Answering {
         Box::pin(async move {
-            let answered = self.handle(rule, call, acting.as_ref()).await;
+            let answered = match (rule.path, &self.imports) {
+                (CURRENT, Some(imports)) => self.current(call, imports).await,
+                (SET_NAMES, Some(imports)) => self.set_names(call, imports).await,
+                (CURRENT | SET_NAMES, None) => {
+                    changes_only_databases();
+                    return Ok(Answer::relayed());
+                }
+                _ => self.handle(rule, call, acting.as_ref()).await,
+            };
             let mut answer = answered.unwrap_or_else(|Refused(answer)| answer);
             let no_store = HeaderValue::from_static("no-store");
             answer.headers.push((header::CACHE_CONTROL, no_store));

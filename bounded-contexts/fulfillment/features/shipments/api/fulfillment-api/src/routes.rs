@@ -5,7 +5,9 @@ use crate::{
     NAME,
     changes::{self, Step},
     channel_labels::Labels,
-    command_center, evidence, intake, label_check, label_purchase,
+    command_center, evidence,
+    evidence_upload::{self, Keeping},
+    intake, label_check, label_purchase,
     label_review::{self, Carrier},
     labels::{self, Act},
     operator, packages, pick_session,
@@ -19,13 +21,14 @@ use crate::{
     webhook::{self, Secret},
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Call, Caller, Context, Failed, Hosted, Mount,
-    Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
+    Access, Acting, Answer, Answering, Answers, Asked, Call, Caller, Context, Failed, Hosted,
+    Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits, coerce,
 };
 use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_object_storage::Bucket;
 use chase_sets_payments_account_limits::Pools;
+use chase_sets_support_evidence_pictures::{Able, BUCKET_SETTINGS, PICTURE_SETTINGS, bucket};
 use http::{Method, StatusCode};
 use std::sync::Arc;
 
@@ -79,6 +82,7 @@ pub(crate) const INTAKE: &str = "/api/marketplace/operations/return-intake";
 pub(crate) const EXPECTED: &str = "/api/marketplace/operations/return-intake/resolve";
 const COMPLETE: &str = "/api/marketplace/operations/return-intake/{returnShipmentId}/complete";
 const UNNAMED: &str = "/api/marketplace/operations/return-intake/unidentified";
+const PICTURES: &str = "/api/marketplace/operations/return-intake/evidence";
 const PICTURE: &str = "/api/marketplace/operations/return-intake/evidence/{attachmentId}";
 const CORRECTIONS: &str =
     "/api/marketplace/operations/return-intake/{returnShipmentId}/corrections";
@@ -207,6 +211,20 @@ macro_rules! projections {
     };
 }
 
+/// The routes of a facility's pictures that a host with these settings leaves to the TypeScript API: both without
+/// a bucket, and the one that takes a picture without the program that draws it.
+pub fn pictures_left(
+    setting: impl Fn(&str) -> Option<String>,
+) -> impl Iterator<Item = (Method, &'static str)> {
+    let able = Able::of(setting);
+    let routes = [
+        (able.shows, Method::GET, PICTURE),
+        (able.draws, Method::POST, PICTURES),
+    ];
+    let left = routes.into_iter().filter(|(is_able, ..)| !is_able);
+    left.map(|(_, method, path)| (method, path))
+}
+
 pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
@@ -269,6 +287,7 @@ pub static CONTEXT: Context = Context {
             rule(INTAKE, TAKE_IN, INTAKE_WORDS, Waits::All),
             rule(EXPECTED, TAKE_IN, INTAKE_WORDS, Waits::All),
             rule(PICTURE, TAKE_IN, INTAKE_WORDS, Waits::All),
+            intake_change(PICTURES),
             intake_change(COMPLETE),
             intake_change(UNNAMED),
             intake_change(CORRECTIONS),
@@ -282,7 +301,12 @@ pub static CONTEXT: Context = Context {
                 waits: Waits::None,
             },
         ],
-        relayed: &[],
+        // A picture that is larger than this host reads, or may be.
+        relayed: &[Relayed {
+            method: Method::POST,
+            path: PICTURES,
+            asked: Some(Asked::Larger(evidence_upload::LARGEST_FORM)),
+        }],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "fulfillment-shipment-projection": "fulfillment" "v1";
@@ -319,22 +343,25 @@ const EASYPOST_SECRET: Setting = optional("EASYPOST_WEBHOOK_SECRET");
 /// Whether labels for channel orders that cost money are sold here.
 const LIVE_LABELS: Setting = optional("CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED");
 
-/// The account at the carrier, and where a facility's pictures are.
-const SETTINGS: [Setting; 12] = {
-    let [kind, bucket, region, endpoint, key, secret, style] = evidence::SETTINGS;
+/// The account at the carrier, where a facility's pictures are, and what draws them.
+const SETTINGS: [Setting; 14] = {
+    let [kind, bucket, region, endpoint, key, secret, style] = BUCKET_SETTINGS;
+    let [maker, library] = PICTURE_SETTINGS;
     [
         EASYPOST_KEY,
         EASYPOST_MODE,
         EASYPOST_BASE,
         EASYPOST_SECRET,
         LIVE_LABELS,
-        kind,
-        bucket,
-        region,
-        endpoint,
-        key,
-        secret,
-        style,
+        optional(kind),
+        optional(bucket),
+        optional(region),
+        optional(endpoint),
+        optional(key),
+        optional(secret),
+        optional(style),
+        optional(maker),
+        optional(library),
     ]
 };
 
@@ -381,6 +408,8 @@ struct Routes {
     sources: Sources,
     /// Where a facility's pictures are.
     pictures: Option<Bucket>,
+    /// What draws a new one and keeps it, where this host has all of that.
+    keeping: Option<Keeping>,
 }
 
 impl Routes {
@@ -395,12 +424,18 @@ impl Routes {
             settlement: hosted.database(SETTLEMENT),
             payments: hosted.database(PAYMENTS),
             sources: sources(hosted),
-            pictures: evidence::bucket(hosted),
+            pictures: bucket(|name| hosted.setting(name)),
+            keeping: Keeping::new(hosted),
         }
     }
 }
 
 impl Answers for Routes {
+    /// A picture is drawn before it is kept.
+    fn is_slow(&self, rule: &Rule) -> bool {
+        rule.path == PICTURES
+    }
+
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         self.answer_acting(rule, call, None)
     }
@@ -467,6 +502,7 @@ impl Routes {
             CORRECTIONS => return intake::correct(&self.db, call).await,
             COMPLETE => return taking::complete(&self.db, self.pictures.as_ref(), call).await,
             UNNAMED => return taking::record(&self.db, self.pictures.as_ref(), call).await,
+            PICTURES => return evidence_upload::keep(self.keeping.as_ref(), call).await,
             PICTURE => return evidence::picture(&self.db, self.pictures.as_ref(), call).await,
             RECONCILE => return intake::reconcile(&self.db, call).await,
             REPORTS => {
@@ -869,14 +905,14 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         // A bucket nothing is asked of.
-        let settings = evidence::SETTINGS.map(|setting| {
-            let value = match setting.name.rsplit('_').next() {
+        let settings = BUCKET_SETTINGS.map(|name| {
+            let value = match name.rsplit('_').next() {
                 Some("KIND") => "s3",
                 Some("ENDPOINT") => "http://127.0.0.1:9",
                 Some("STYLE") => "true",
                 _ => "any",
             };
-            (setting.name, value.to_owned())
+            (name, value.to_owned())
         });
         let hosted = Hosted::new(
             CONTEXT
@@ -936,8 +972,8 @@ mod tests {
             let code = match rule.path {
                 SUPPORT | SUPPORT_OF => Some((503, "authority-unavailable")),
                 COMPLETE | UNNAMED | CORRECTIONS | RECONCILE | POSTAGE_READY => None,
-                // Without a secret it is left to the TypeScript API, which is not there.
-                REPORTS => Some((502, "")),
+                // Without a secret, or what draws a picture, it is left to the TypeScript API, which is not there.
+                REPORTS | PICTURES => Some((502, "")),
                 BUY_LABEL => Some((400, "label_purchase_failed")),
                 VOID_LABEL => Some((400, "label_void_failed")),
                 _ if rule.method == Method::POST => Some((400, "validation_failed")),

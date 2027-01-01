@@ -663,6 +663,53 @@ export const EARLY_WALLET_HISTORY = [
   }),
 ] as unknown as readonly WalletEvent[];
 
+/** A sale refunded in part while it was pending: the refund is pending too, and both clear together. */
+export const PENDING_REFUND_WALLET_HISTORY = [
+  {
+    type: "settlement.wallet.opened",
+    data: { accountId, currencyCode: "usd", openedAt: "2026-05-01T00:00:00.000Z" },
+  },
+  posted({
+    ledgerEntryId: "led_sale_pay_part_ord_part",
+    kind: "sale",
+    direction: "credit",
+    amount: "10.04",
+    fundsStatus: "pending",
+    orderId: "ord_part",
+    paymentId: "pay_part",
+    postedAt: "2026-05-02T00:00:00.000Z",
+  }),
+  posted({
+    ledgerEntryId: "led_refund_pay_part_ord_part_4",
+    kind: "refund",
+    direction: "debit",
+    amount: "3.00",
+    fundsStatus: "pending",
+    orderId: "ord_part",
+    paymentId: "pay_part",
+    postedAt: "2026-05-03T00:00:00.000Z",
+  }),
+  {
+    type: "settlement.wallet.ledger-entry-available-recorded",
+    data: {
+      accountId,
+      ledgerEntryId: "led_sale_pay_part_ord_part",
+      amount: "10.04",
+      availableAt: "2026-05-09T00:00:00.000Z",
+    },
+  },
+  {
+    type: "settlement.wallet.ledger-entry-available-recorded",
+    data: {
+      accountId,
+      ledgerEntryId: "led_refund_pay_part_ord_part_4",
+      amount: "3.00",
+      availableAt: "2026-05-09T00:00:00.000Z",
+      direction: "debit",
+    },
+  },
+] as unknown as readonly WalletEvent[];
+
 /**
  * Events today's commands never write in this order or this shape, though the fold gives each a result: optional
  * fields that are missing rather than null, repeated and unknown IDs, amounts that differ from the entry or hold

@@ -274,6 +274,7 @@ export async function openBench(
         keeps?.(side),
         carriers?.[side].ports(),
         ebay && ebayPorts(heard),
+        side,
       );
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
