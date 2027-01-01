@@ -41,6 +41,10 @@ or a production charge. Keep all existing production, environment, account and t
 4. Only with approval, first in test mode, add `"bank-account"` to the limits policy's
    `allowedMethods`. Verify a real test-mode mandate, processing across a reconciliation run,
    success, failure, a return after success and a refund before requesting any production opening.
+   Also demonstrate an unauthorized return **after a completed refund** in Stripe test mode
+   before enabling bank funding outside the test. Record the refund and return separately and
+   verify one clawback, any dispute fee and the resulting Wallet balance. If this cannot be
+   demonstrated, leave the method off.
    The Payment Element takes the mandate. Verification is instant-only; there is no manual
    small-deposit step. A debit can take up to four business days. Never credit processing money.
 5. To stop new bank starts, remove only `"bank-account"` from `allowedMethods`. Keep bank-aware
@@ -55,6 +59,13 @@ debits the dispute fee separately. A bank refund goes only to the original payme
 at or after 180 days from its confirmed quote is refused as `funding_bank_refund_expired`; the
 lot stays intact. Refer the person to support, never pay it as earnings. There is no local card
 cutoff. All methods use the same failed-refund release or credit and unresolved-refund holds.
+
+A cleared bank debit can be refunded immediately, even if the account must wait to spend it.
+This is intentional. A later unauthorized return can cost Chase Sets the amount twice. The
+clawback can put available balance below zero after the refund; account limits bound the
+exposure. Do not issue a second manual refund or remove the clawback. Payments gives the
+exclusive cutoff as `refundBefore`. Withdraw excludes passed cutoffs from its offer, not from
+the spendable balance. A failed debit remains on Money for 14 days from `bankFailedAt`.
 
 ### Starting and checking a funding
 

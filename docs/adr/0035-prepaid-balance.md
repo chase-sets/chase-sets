@@ -50,6 +50,13 @@ quote, not the potentially much later observation of capture). An older request 
 to its outcome. A card has no assumed local deadline; the processor decides. In the accounting
 rules below, a refund to the original source is never a payout, even when the source is a bank.
 
+We allow a refund as soon as the debit clears, even during the hold on spending. We accept
+the risk that the bank may later return the debit as unauthorized even after we have refunded
+it. That can cost Chase Sets the same amount twice. The lost-dispute clawback still applies and
+can take the account below zero. The funding limits bound the exposure per account, not the
+time the bank has to return a debit. Before enabling bank funding, verify a return after a
+refund in Stripe test mode, including both movements of money and the resulting Wallet balance.
+
 ### One authority
 
 The Wallet event stream (`settlement.wallet-<accountId>`) is the only authority for Prepaid
