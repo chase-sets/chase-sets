@@ -118,6 +118,11 @@ only a write that has to wait may take some of those. A small answer therefore d
    sale earnings do for the labels they ask for. A row counts once it is there, so a statement that makes
    one large row of many holds it for a moment without room. What a context keeps from one request to the next is
    not counted either: Discovery keeps up to 200 filter counts and what 1,000 searches mean.
+   What a route asks of another one in this process counts while that one works, and then only for what it
+   answered (`room::aside`). Checkout's `POST /account/checkout-sessions/{sessionId}/confirm` goes through a whole
+   checkout in many steps. So it takes room for the checkout itself, several times over, before it stores anything, and
+   each step counts only until it is done. A checkout there is no room for is left to the TypeScript API at that point,
+   and not halfway.
 8. What is made after the head was sent, such as the next chunk of a file, can neither be run again nor
    left to the TypeScript API. It takes room of a fixed size before it begins (`Room::part`), counts
    nothing, and keeps what its chunk needs. A chunk of a file takes 4 MiB while it is made, so up to four are made
