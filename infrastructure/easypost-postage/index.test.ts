@@ -547,6 +547,7 @@ describe("EasyPost postage adapter", () => {
     it.each([401, 404, 429, 503])("is not known after a %i, and says which answer that was", async (status) => {
       await expect(voiding(() => refused(status, "SOME.CODE")).ask()).rejects.toMatchObject({
         name: "postage_provider_error",
+        message: `EasyPost did not say how the refund stands (status ${status}).`,
         httpStatus: status,
         providerCode: "SOME.CODE",
       });
@@ -557,13 +558,18 @@ describe("EasyPost postage adapter", () => {
         () => refused(422),
         () => refused(503, "TRY.LATER"),
       );
-      await expect(ask()).rejects.toMatchObject({ httpStatus: 503, providerCode: "TRY.LATER" });
+      await expect(ask()).rejects.toMatchObject({
+        message: "EasyPost did not say how the refund stands (status 503).",
+        httpStatus: 503,
+        providerCode: "TRY.LATER",
+      });
     });
 
     const unreadable: [string, () => Response][] = [
       ["cannot be read", () => new Response('{"id":"shp_1","refund_st', { status: 200 })],
       ["is about another shipment", () => Response.json({ id: "shp_2" })],
       ["uses an unknown word", () => Response.json({ id: "shp_1", refund_status: "somewhere" })],
+      ["has no word for a status", () => Response.json({ id: "shp_1", refund_status: false })],
     ];
     it.each(unreadable)("is not known when the accepted answer %s", async (_name, answer) => {
       await expect(voiding(answer).ask()).rejects.toMatchObject({ name: "postage_provider_error", httpStatus: 200 });
