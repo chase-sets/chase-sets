@@ -1,8 +1,8 @@
 import { withPgTransaction, type PgTransactionalPool, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { fundingRule, type WalletFundingId, type WalletFundingQuote, type WalletFundingState } from "../domain/domain";
-import { addMoney, compareMoney, PaymentsDomainError, subtractMoney } from "../../../support/runtime-support/common";
+import { addMoney, compareMoney, subtractMoney } from "../../../support/runtime-support/common";
 import type { WalletFundingLimits } from "../api/limits-policy";
-import type { PrepaidHolding } from "../api/prepaid-holdings";
+import { balanceUnavailable, lookAtBalance, type PrepaidHolding } from "../api/prepaid-holdings";
 
 /** What one more funding must fit under, with the holdings as they were when the request looked. */
 export type WalletFundingAllowance = Readonly<{
@@ -13,21 +13,6 @@ export type WalletFundingAllowance = Readonly<{
 
 /** The longest one statement of a start, or its wait for the account's lock, may take. */
 const RESERVATION_TIMEOUT = "5000ms";
-/** The longest a start waits for its second look at the Wallet. */
-const HOLDINGS_DEADLINE_MS = 5_000;
-const balanceUnavailable = () => new PaymentsDomainError("funding_balance_unavailable", "funding_balance_unavailable");
-
-async function withinDeadline<T>(read: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(balanceUnavailable()), HOLDINGS_DEADLINE_MS);
-  });
-  try {
-    return await Promise.race([read, late]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 /** How much more an account can add inside the rolling limit; never below zero. */
 export async function walletFundingRemainingAmount(db: PgQueryable, accountId: string, limits: WalletFundingLimits) {
@@ -46,24 +31,26 @@ export async function walletFundingRemainingAmount(db: PgQueryable, accountId: s
  * How much more an account can add before it holds all it may; never below zero. A funding that was
  * started and not ended counts in full until the Wallet lists it, and then as what is left of it. The
  * holdings must be read before this is: a funding credited in between then counts too much, never
- * too little. `exceptFundingId` leaves out the reservation of the funding that is asking.
+ * too little. With `ownFundingId`, the funding that is asking, its own reservation is not counted but
+ * must be there: one that was released has ended, and its payment must not be made.
  */
 export async function walletFundingBalanceRoom(
   db: PgQueryable,
   accountId: string,
   { holdings, maximumBalanceAmount }: Pick<WalletFundingAllowance, "holdings" | "maximumBalanceAmount">,
-  exceptFundingId: WalletFundingId | null = null,
+  ownFundingId: WalletFundingId | null = null,
 ) {
   const started = await db.query<{ funding_id: string; amount: string }>(
     `SELECT funding_id, requested_amount::text AS amount
       FROM payments_wallet_funding_creation_reservations WHERE account_id = $1 AND NOT released`,
     [accountId],
   );
+  if (ownFundingId && !started.rows.some((row) => row.funding_id === ownFundingId)) throw balanceUnavailable();
   const credited = new Set(holdings.map((holding) => holding.fundingId));
   const held = [
     ...holdings.map((holding) => holding.remainingAmount),
     ...started.rows
-      .filter((row) => !credited.has(row.funding_id) && row.funding_id !== exceptFundingId)
+      .filter((row) => !credited.has(row.funding_id) && row.funding_id !== ownFundingId)
       .map((row) => row.amount),
   ].reduce(addMoney, "0.00");
   return compareMoney(held, maximumBalanceAmount) >= 0 ? "0.00" : subtractMoney(maximumBalanceAmount, held);
@@ -146,7 +133,7 @@ async function reserveUnderLock(db: PgQueryable, quote: WalletFundingQuote, allo
  * Refuses a funding whose reservation is stored when it no longer fits under the most the account may
  * hold: money may have come back to the Wallet since the request first looked. Every funding looks here
  * after its own reservation is stored, so of two that do not fit together the later look sees both, and
- * they never both pass. No connection is held while the Wallet is read.
+ * they never both pass. No connection is held while the Wallet is read, and the whole look is bounded.
  */
 export async function requireReservedFundingStillFits(
   db: PgQueryable,
@@ -154,8 +141,16 @@ export async function requireReservedFundingStillFits(
   maximumBalanceAmount: string,
   readHoldings: () => Promise<readonly PrepaidHolding[]>,
 ) {
-  const holdings = await withinDeadline(readHoldings());
-  const room = await walletFundingBalanceRoom(db, quote.accountId, { holdings, maximumBalanceAmount }, quote.fundingId);
+  const room = await lookAtBalance(
+    async () =>
+      walletFundingBalanceRoom(
+        db,
+        quote.accountId,
+        { holdings: await readHoldings(), maximumBalanceAmount },
+        quote.fundingId,
+      ),
+    quote.fundingId,
+  );
   fundingRule(compareMoney(quote.requestedAmount, room) <= 0, "funding_balance_limit_exceeded");
 }
 export async function releaseWalletFundingCreation(db: PgQueryable, fundingId: WalletFundingId) {
