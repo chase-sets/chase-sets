@@ -2053,7 +2053,8 @@ jobs:
             echo >> "$GITHUB_STEP_SUMMARY"
           }
           tell "the open order limit" 2 /api/marketplace/account/order-capacity
-          tell "notification settings and what was read" 5 /api/notifications/
+          tell "notification settings" 3 /api/notifications/preferences/
+          tell "which notifications were read" 2 /api/notifications/center/
           tell "saved lists" 6 /api/collections/
 
       - name: Promote staging Argo Rollouts

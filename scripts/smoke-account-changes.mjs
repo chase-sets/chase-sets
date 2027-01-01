@@ -7,6 +7,7 @@ import { readEnv } from "./lib/cli-options.mjs";
 const STAGING_MARKETPLACE_ORIGIN = "https://marketplace.staging.chasesets.com";
 const SETTING = "product-alerts";
 const READS = 30;
+const LONGEST_MS = 30_000;
 
 /**
  * Makes the changes, repeats some as somebody does who lost the answer, and reads what they left. It runs on staging
@@ -50,6 +51,10 @@ function asking(baseUrl, { fetchImpl, headers }) {
       method,
       headers: sent,
       ...(body ? { body: JSON.stringify(body) } : {}),
+      // A request that hangs would hold the release, which this never may.
+      signal: AbortSignal.timeout(LONGEST_MS),
+    }).catch(() => {
+      throw new Error(`Expected ${label} to be answered.`);
     });
     const told = await response.json().catch(() => null);
     const code = typeof told?.error?.code === "string" ? told.error.code : "none";

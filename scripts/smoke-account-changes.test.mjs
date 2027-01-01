@@ -32,7 +32,7 @@ async function run({ env = {}, baseUrl = host, account = registered, refuse = ()
     const { pathname } = new URL(url);
     const headers = new Headers(init.headers);
     const body = init.body ? JSON.parse(init.body) : undefined;
-    asked.push({ method: init.method, pathname, headers, body });
+    asked.push({ method: init.method, pathname, headers, body, signal: init.signal });
     const refused = refuse(pathname, init.method);
     if (refused) return answer({ error: { code: refused[1], message: "words nobody should print" } }, refused[0]);
     if (pathname === "/api/notifications/preferences") {
@@ -127,7 +127,7 @@ describe("account change probe", () => {
   it("makes as many changes as the release expects to count", async () => {
     const { asked } = await run();
     const source = workflow("platform-production.yml");
-    for (const prefix of ["/api/notifications/", "/api/collections/"]) {
+    for (const prefix of ["/api/notifications/preferences/", "/api/notifications/center/", "/api/collections/"]) {
       const expected = new RegExp(`tell "[a-z ]+" (\\d+) ${prefix}\n`).exec(source)?.[1];
       expect(changes(asked, prefix)).toHaveLength(Number(expected));
     }
@@ -152,6 +152,17 @@ describe("account change probe", () => {
     const { result, warnings } = await run({ refuse, env: { SMOKE_ACCOUNT_CHANGES: "warn" } });
     expect(result).toEqual({ status: "failed", reason });
     expect(warnings).toEqual([`::warning title=Staging account changes::${reason}`]);
+  });
+
+  it("gives every request a time limit, and only warns when one is not answered", async () => {
+    const refuse = (path) => {
+      if (path.endsWith("/claim")) throw new TypeError("words nobody should print");
+      return null;
+    };
+    const { result, asked } = await run({ refuse, env: { SMOKE_ACCOUNT_CHANGES: "warn" } });
+    const reason = "Expected putting the guest's card on the list to be answered.";
+    expect(result).toEqual({ status: "failed", reason });
+    expect(asked.every(({ signal }) => signal instanceof AbortSignal)).toBe(true);
   });
 
   it("names the test data when nobody sells a card", async () => {
