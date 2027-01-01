@@ -2378,7 +2378,9 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       },
       async (registeredListingIds) => {
         // Checked against the item's own registry inside the append's version guard, so two requests cannot both pass.
-        if (onlyIfUnlisted) await assertStockUnlisted(registeredListingIds, listingId, supply.available_quantity);
+        // The draft Inventory asked for with a new item can come late, when the seller has listed the item themselves.
+        if (onlyIfUnlisted || creationSource === "inventory-new-item-draft")
+          await assertStockUnlisted(registeredListingIds, listingId, onlyIfUnlisted ? supply.available_quantity : 1);
         const quantityCap =
           params.quantityCap ?? (await everythingInStock(registeredListingIds, listingId, supply.available_quantity));
         return { quantityCap, feeLock: quote ? feeLockFromMarketplaceTermsQuote(quantityCap, quote) : null };
@@ -2743,16 +2745,6 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         shipFromAddress: params.shipFromAddress,
       });
       const newItem = params.inventoryItemId === inventoryItemIdForDraftRow(params.importRowId);
-      if (newItem) {
-        // Its draft can come late, and the seller may have listed the item meanwhile. Every Listing of an item its own
-        // row made is in the item's registry.
-        const { state } = await inventoryListingCapacityRepository.load(
-          inventoryListingCapacityStreamId(params.inventoryItemId),
-        );
-        const others = await loadInventoryListings(state.listingIds.filter((id) => id !== params.listingIdOverride));
-        if (others.some((other) => other.state.listingId !== null && other.state.status !== "withdrawn"))
-          throw new MarketplaceListingDomainError("already-listed", "This stock already has a Listing.");
-      }
       const result = await createListingWithSource(
         {
           idempotencyKey: createHash("sha256")

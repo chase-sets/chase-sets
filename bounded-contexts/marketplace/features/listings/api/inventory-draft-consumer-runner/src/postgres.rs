@@ -348,9 +348,6 @@ async fn create(
     let account = &message.authority.account_id;
     let recorded = Recorded::read(recorded.ok_or(Refused::Failed)?)?;
     supply(handler, message, &recorded).await?;
-    if draft::made(snapshot) {
-        unlisted(handler, message, capacity).await?;
-    }
     let row = supplied(handler, message).await?;
     let described = describe(handler, &snapshot.inventory_item_id).await?;
     if !matches!(described.measure, Value::Object(_) | Value::Array(_)) {
@@ -533,21 +530,14 @@ pub async fn identified(handler: &Handler<'_>, account: &str) -> Result<Option<A
     Ok(draft::seller(&history).unwrap_or_default())
 }
 
-/// The draft of an item its own row made can come late, and its seller
-/// may have listed the item meanwhile. Every listing of such an item is in its registry.
-async fn unlisted(handler: &Handler<'_>, message: &Message, capacity: &str) -> Result<(), Fault> {
-    let history = handler.target_stream(capacity).await?;
-    let known = listing::registry(&history, &message.snapshot.inventory_item_id);
-    let mut others = known.map_err(|_| Refused::Failed)?;
-    others.retain(|id| *id != message.listing);
+/// The draft of an item its own row made can come late, when its seller has listed the
+/// item themselves. The append's version guard covers the registry this was read from.
+async fn unlisted(handler: &Handler<'_>, ids: impl Iterator<Item = &String>) -> Result<(), Fault> {
+    let others: Vec<_> = ids.map(|id| format!("{}{id}", listing::STREAM)).collect();
     if others.is_empty() {
         return Ok(());
     }
-    let streams: Vec<_> = others
-        .iter()
-        .map(|id| format!("{}{id}", listing::STREAM))
-        .collect();
-    let listed = rows(handler, LISTED, &[&streams]).await?;
+    let listed = rows(handler, LISTED, &[&others]).await?;
     if column::<bool>(listed.first().ok_or(Error::State)?, 0)? {
         return Err(Refused::Rejected.into());
     }
@@ -571,6 +561,10 @@ async fn registry(
         }
     }
     let mut ids = listing::listings(ids).map_err(|_| Refused::Failed)?;
+    if draft::made(&message.snapshot) {
+        let others = known.iter().chain(&ids);
+        unlisted(handler, others.filter(|id| **id != message.listing)).await?;
+    }
     ids.retain(|id| !known.contains(id));
     Ok((history.last().map_or(0, |event| event.version), ids))
 }
