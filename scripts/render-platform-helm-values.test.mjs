@@ -305,24 +305,25 @@ describe("render platform Helm values", () => {
       }
     }
   });
-  it("holds money added by card as Prepaid Balance on staging's API and worker together, and nowhere else", () => {
+  it.each([
+    ["staging", "true", buildPlatformHelmStagingValues],
+    ["production", "false", buildPlatformHelmProductionValues],
+  ])("tells %s's API and worker together whether added money is held as Prepaid Balance", (_, value, build) => {
     const setting = "SETTLEMENT_PREPAID_BALANCE_ENABLED";
-    const staging = buildPlatformHelmStagingValues({ repoRoot });
+    const values = build({ repoRoot });
     for (const name of ["platform-api", "platform-worker"]) {
       // One entry that no override can turn into another value.
       expect(
-        staging.components[name].env.filter((entry) => entry.name === setting),
+        values.components[name].env.filter((entry) => entry.name === setting),
         name,
-      ).toEqual([{ name: setting, value: "true" }]);
-      expect(staging.components[name].envOverrides ?? {}, name).not.toHaveProperty(setting);
+      ).toEqual([{ name: setting, value }]);
+      expect(values.components[name].envOverrides ?? {}, name).not.toHaveProperty(setting);
     }
-    expect(staging.global?.envOverrides ?? {}).not.toHaveProperty(setting);
-    for (const [name, values] of Object.entries({
-      base: buildPlatformHelmValues({ repoRoot }),
-      production: buildPlatformHelmProductionValues({ repoRoot }),
-      preview: buildPlatformHelmPreviewValues({ repoRoot }),
-    }))
-      expect(JSON.stringify(values), name).not.toContain(setting);
+    expect(values.global?.envOverrides ?? {}).not.toHaveProperty(setting);
+  });
+  it("leaves adding money off in previews", () => {
+    for (const [name, build] of Object.entries({ buildPlatformHelmValues, buildPlatformHelmPreviewValues }))
+      expect(JSON.stringify(build({ repoRoot })), name).not.toMatch(/PREPAID_BALANCE|WALLET_FUNDING/);
   });
   it.each([
     ["staging", "production", buildPlatformHelmStagingValues],
@@ -1029,6 +1030,7 @@ describe("render platform Helm values", () => {
       { name: "EBAY_LISTING_STOCK_ENABLED", value: "true" },
       { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
     ];
+    const prepaidBalance = { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "false" };
     expect(productionWorker.env).toEqual([
       ...baselineWorker.env,
       ...doksWorkerCategoryHostEnv,
@@ -1042,10 +1044,15 @@ describe("render platform Helm values", () => {
       { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
       { name: "WORKER_NATIVE_TURNS", value: "small" },
       ...productionEbayEnv,
+      prepaidBalance,
     ]);
     expect(productionApi.env).toEqual([
       ...buildPlatformHelmValues({ repoRoot }).components["platform-api"].env,
       ...productionEbayEnv,
+      prepaidBalance,
+      { name: "PRODUCTION_WALLET_FUNDING_APPROVED", value: "false" },
+      { name: "PRODUCTION_WALLET_FUNDING_REFERENCE", value: "" },
+      { name: "PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST", value: "" },
     ]);
     // Preview releases keep the picker and the shared groups on the TypeScript runtime.
     const previewWorkerEnv = buildPlatformHelmPreviewValues().components["platform-worker"].env;
@@ -1912,7 +1919,7 @@ spec:
     ).toEqual({
       "platform-api": 136,
       "platform-bootstrap": 61,
-      "platform-worker": 133,
+      "platform-worker": 134,
     });
     const retiredNames = Object.values(values.components).flatMap((component) =>
       component.env.filter(

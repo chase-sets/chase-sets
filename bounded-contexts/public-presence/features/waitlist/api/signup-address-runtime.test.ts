@@ -23,6 +23,8 @@ function runtime(eventStore: EventStore) {
     checkpointStore: {} as never,
     db: { query: vi.fn(async () => ({ rows: [] })) },
     policies: {} as never,
+    publicOrigin: "https://public.example.test",
+    inTransaction: () => Promise.reject(new Error("no choice is made here")),
   });
 }
 

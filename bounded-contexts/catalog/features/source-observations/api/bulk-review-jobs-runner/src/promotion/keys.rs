@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 pub const STREAM: &str = "catalog.promotion-target-";
-const MOST: usize = 2048;
+/// How long a provider's name or what it calls something may be.
+pub const MOST: usize = 2048;
 
 /// `canonicalPromotionReferenceText`
 pub fn canonical(written: &str) -> String {

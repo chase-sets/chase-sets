@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { e2eSuites } from "./e2e-suites.mjs";
 import { collectFiles } from "./lib/files.mjs";
 import { scanPlaywrightArtifactUploads } from "./playwright-artifact-upload-fence.mjs";
 import {
@@ -224,22 +225,23 @@ describe("responsive evidence artifact validation", () => {
     const fence = scanPlaywrightArtifactUploads({ root: repoRoot });
 
     expect(e2eJob).toContain('pnpm run test:e2e:suite "${{ matrix.suite_batch }}"');
-    expect(e2eJob).toMatch(/uses: actions\/checkout@[^\n]+\r?\n\s+with:\r?\n\s+fetch-depth: 2\r?\n/);
-    expect(e2eJob).toContain("id: responsive-evidence-checkout");
-    expect(e2eJob).toContain("RESPONSIVE_EVIDENCE_EVENT_BASE_SHA:");
-    expect(e2eJob).toContain("RESPONSIVE_EVIDENCE_EXECUTED_BASE_SHA:");
-    expect(e2eJob).toContain("RESPONSIVE_EVIDENCE_SOURCE_HEAD_TREE_SHA:");
     expect(e2eJob).toContain("actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a");
-    expect(e2eJob).toContain(
-      "name: responsive-evidence-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}",
-    );
-    expect(e2eJob).toContain("path: artifacts/hosted-responsive-evidence");
     expect(e2eJob).toContain("if-no-files-found: error");
-    expect(e2eJob).toContain("if: steps.responsive-evidence.outputs.publish == 'true'");
     expect(e2eJob).not.toContain("artifacts/playwright/report");
     expect(e2eJob).not.toContain("artifacts/playwright/test-results");
     expect(fence.status).toBe("pass");
     expect(fence.findings).toEqual([]);
+  });
+
+  it("registers no claim for a suite of the E2E job, which publishes no responsive evidence", async () => {
+    const { claims } = JSON.parse(
+      await readFile(
+        path.join(repoRoot, "infrastructure/playwright-evidence/responsive-evidence-manifest.json"),
+        "utf8",
+      ),
+    );
+    expect(claims.length).toBeGreaterThan(0);
+    expect(claims.filter(({ testTitle }) => e2eSuites.some(({ grep }) => testTitle?.includes(grep)))).toEqual([]);
   });
 
   it.each(["expected", "flaky"])(

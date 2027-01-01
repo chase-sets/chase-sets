@@ -83,6 +83,8 @@ pub struct Email<'a> {
     pub criticality: &'a str,
     pub idempotency_key: &'a str,
     pub correlation_id: &'a str,
+    /// Where a mail program can stop this kind of email with one POST.
+    pub unsubscribe_url: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,9 +168,16 @@ impl Ses {
 
     /// Sends one email, trying again only when SES could not be reached or answered
     /// that it was busy or failed. The incumbent also tries again after any other
-    /// error, which can send an email twice.
+    /// error, which can send an email twice. Its reader can stop an email with an
+    /// unsubscribe link at any time, so that one gets a single request and its sender
+    /// asks again before the next.
     pub async fn send(&self, email: &Email<'_>) -> Result<Sent, Error> {
         let body = self.body(email).to_string();
+        let most = if email.unsubscribe_url.is_some() {
+            1
+        } else {
+            ATTEMPTS
+        };
         let started = Instant::now();
         let mut attempts = 1;
         loop {
@@ -187,7 +196,7 @@ impl Ses {
                 Error::Refused(status, _) => status == 429 || status >= 500,
                 Error::NoReply | Error::Unreadable => false,
             };
-            if !again || attempts == ATTEMPTS || started.elapsed() + pause >= RETRY {
+            if !again || attempts == most || started.elapsed() + pause >= RETRY {
                 return Err(error);
             }
             tokio::time::sleep(pause).await;
@@ -258,19 +267,25 @@ impl Ses {
                 destination[name] = json!(addresses);
             }
         }
+        let mut headers = vec![
+            pair("X-ChaseSets-Message-Type", email.message_type),
+            pair("X-ChaseSets-Template-Id", email.template_id),
+            pair("X-ChaseSets-Template-Version", email.template_version),
+            pair("X-ChaseSets-Idempotency-Key", email.idempotency_key),
+            pair("X-ChaseSets-Correlation-Id", email.correlation_id),
+        ];
+        // One-click unsubscribe (RFC 8058).
+        if let Some(url) = email.unsubscribe_url {
+            headers.push(pair("List-Unsubscribe", &format!("<{url}>")));
+            headers.push(pair("List-Unsubscribe-Post", "List-Unsubscribe=One-Click"));
+        }
         json!({
             "FromEmailAddress": self.from,
             "Destination": destination,
             "Content": { "Simple": {
                 "Subject": text(email.subject),
                 "Body": { "Html": text(email.html), "Text": text(email.text) },
-                "Headers": [
-                    pair("X-ChaseSets-Message-Type", email.message_type),
-                    pair("X-ChaseSets-Template-Id", email.template_id),
-                    pair("X-ChaseSets-Template-Version", email.template_version),
-                    pair("X-ChaseSets-Idempotency-Key", email.idempotency_key),
-                    pair("X-ChaseSets-Correlation-Id", email.correlation_id),
-                ],
+                "Headers": headers,
             } },
             "EmailTags": [
                 pair("message_type", email.message_type),

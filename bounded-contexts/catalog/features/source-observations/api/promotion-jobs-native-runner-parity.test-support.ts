@@ -177,7 +177,7 @@ export async function made(
   { answers, ofNative, ofIncumbent }: Awaited<ReturnType<typeof startSides>>,
   start: (input?: ProbeInput) => Pass,
   receipts: string[],
-  { name: laneName, tables, copies, role }: typeof BULK = BULK,
+  { name: laneName, tables, copies, role, pending }: typeof BULK & { pending?: string } = BULK,
 ) {
   await seedCatalogDatabase(inc, undefined, { enabledDataProfiles: ["catalog-integration-bootstrap"] });
   const servicesUnder = (
@@ -374,7 +374,13 @@ export async function made(
       .sort()
       .join("; ");
   const note = (tag: string, ...said: string[]) => receipts.push(`${tag}=${said.join(" | ")}`);
-  const probe = (input?: ProbeInput) => start(input).receipt();
+  /** A pass that does something is one that the worker would have asked for, where the lane says what it asks. */
+  const probe = async (input?: ProbeInput) => {
+    const waited = !pending || (await all(native, pending)).length > 0;
+    const receipt = await start(input).receipt();
+    if (/(?:^|; )ran [1-9]/u.test(receipt)) expect(waited, receipt).toBe(true);
+    return receipt;
+  };
   /** Both lanes over the same copy until they are idle, and that they left the same. */
   const both = async (
     tag: string,

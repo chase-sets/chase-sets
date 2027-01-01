@@ -242,6 +242,7 @@ pub(crate) mod tests {
             acting: None,
             is_operators: false,
             is_repeat: false,
+            address: None,
             origin: String::new(),
             trace: None,
         }

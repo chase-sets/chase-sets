@@ -119,6 +119,7 @@ port task. Where a problem goes:
 | `public/` | The home page, `/` (chasesets.com's waitlist landing) |
 | `public/` | The policy documents, `/terms`, `/privacy`, `/founders`, `/seller-agreement`, `/payments-terms`, `/agent-terms` and `/authenticity-terms` |
 | `public/` | The welcome page, `/welcome` |
+| `public/` | The page of the unsubscribe link in waitlist emails, `/unsubscribe` |
 | `public/` | The help center, `/help`, `/help/{category}` and `/help/{category}/{slug}`, and two of its articles at their own addresses, `/sales-fees` and `/press` |
 | `public/` | The compare pages, `/compare/tcgplayer` and `/compare/ebay`, with the fee calculator, and Contact, `/contact` |
 | `public/` | The developer portal, `/developers`, a guide at `/developers/{slug}`, `/developers/manifest.json` and `/llms.txt` |
