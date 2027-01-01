@@ -59,7 +59,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTE,
             "  app.post(\"/declined\"",
             "  app.get(\"/connections/:id/listing-matches\"",
-            0x1efb_3cb2_671c_6402,
+            0x9dec_5972_bd9c_ab86,
         ),
         (
             ROUTE,
