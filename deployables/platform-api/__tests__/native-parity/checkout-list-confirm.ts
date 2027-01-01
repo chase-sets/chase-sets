@@ -370,6 +370,8 @@ export async function sellOnce(bench: Bench) {
   const { compare } = bench;
   const there = await market(bench);
   const offers = await wanted(bench, there, 6);
+  // No order is open of what was sold before.
+  const settled = () => inOrdering(bench, "UPDATE ordering_offer_order_admissions SET expires_at = now()");
   const doors = ["front", "back"] as const;
   /** Two confirmations of one list with two offers. */
   const two = async (name: string, of: readonly Wanted[]) => {
@@ -379,6 +381,7 @@ export async function sellOnce(bench: Bench) {
     return [await prepare(bench, `slc_${name}-one`, lines), await prepare(bench, `slc_${name}-other`, lines)] as const;
   };
   const stoppedAt = async (name: string, body: unknown, most: number, right: string, door: Door) => {
+    await settled();
     await limitTo(bench, most);
     await stopped(bench, name, body, `${interrupted}: ${right}`, door);
     await limitTo(bench, null);
