@@ -306,7 +306,7 @@ impl Ownership {
             if one.asked.is_none() {
                 return Err(self.elsewhere(method, path));
             }
-            let is_unset = self.unset.contains(&one);
+            let is_unset = self.unset.contains(one);
             left_for = Some(if is_unset { Why::Setting } else { Why::Asked });
         }
         let serves = |route: &&Route| {
