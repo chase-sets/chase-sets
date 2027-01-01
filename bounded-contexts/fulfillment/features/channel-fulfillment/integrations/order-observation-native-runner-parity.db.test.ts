@@ -115,9 +115,16 @@ function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]):
   };
 }
 
-async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+/**
+ * A pool for each database a deployment has. Their schemas share one here, and Fulfillment reads the other contexts
+ * inside its own transaction.
+ */
+const databases = ["source", "admin", "control", "ordering", "catalog", "inventory"] as const;
+type Pools = Readonly<Record<(typeof databases)[number], PgTransactionalPool>>;
+
+async function setup(raw: Pools, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
-  await withPgTransaction(raw, async (db) => {
+  await withPgTransaction(raw.admin, async (db) => {
     expect(
       (
         await db.query(
@@ -137,7 +144,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
       await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
     }
   });
-  const pools = schemas.map((schema) => schemaPool(raw, schema));
+  // The incumbent's target and control plane, the last two, are never used within the native side's.
+  const owners = [...databases, "admin", "control"] as const;
+  const pools = schemas.map((schema, i) => schemaPool(raw[owners[i]!], schema));
   const [source, native, control, ordering, catalog, inventory, inc, otherControl] = pools as [
     PgTransactionalPool,
     PgTransactionalPool,
@@ -154,8 +163,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         payload jsonb NOT NULL,effective_from timestamptz NOT NULL,effective_until timestamptz,activated_at timestamptz,
         updated_at timestamptz NOT NULL DEFAULT now());
         GRANT SELECT ON ordering_postage_policy_pages TO fulfillment_order_observation_ordering_reader`);
-  await catalog.query(`CREATE TABLE catalog_resolved_product_measures (product_id text PRIMARY KEY,measure_snapshot jsonb);
-        GRANT SELECT ON catalog_resolved_product_measures TO fulfillment_order_observation_catalog_reader`);
+  await catalog.query(`CREATE TABLE catalog_item_product_measures (catalog_item_id text PRIMARY KEY,
+        measures jsonb NOT NULL,products jsonb NOT NULL);
+        GRANT SELECT ON catalog_item_product_measures TO fulfillment_order_observation_catalog_reader`);
   await inventory.query(`CREATE TABLE inventory_storage_locations (storage_location_id text PRIMARY KEY,
         account_id text NOT NULL,name text NOT NULL,ship_from_code text NOT NULL,ship_from_address jsonb);
         GRANT SELECT ON inventory_storage_locations TO fulfillment_order_observation_inventory_reader`);
@@ -206,7 +216,18 @@ function planPorts(
     async productMeasureResolver(productIds) {
       if (!productIds.length) return [];
       const { rows } = await catalog.query<{ product_id: string; measure_snapshot: ProductMeasureSnapshot | null }>(
-        "SELECT product_id, measure_snapshot FROM catalog_resolved_product_measures WHERE product_id = ANY($1::text[])",
+        `SELECT requested.product_id,
+                CASE WHEN jsonb_typeof(shared.measure) = 'object'
+                     THEN shared.measure
+                       || jsonb_build_object('productId', requested.product_id, 'selectedOptions', listed.product -> 1)
+                     ELSE nullif(shared.measure, 'null'::jsonb)
+                END AS measure_snapshot
+         FROM (SELECT DISTINCT unnest($1::text[]) AS product_id) AS requested
+         JOIN catalog_item_product_measures AS kept
+           ON kept.catalog_item_id = split_part(requested.product_id, '::', 1)
+         CROSS JOIN LATERAL (SELECT kept.products -> requested.product_id AS product OFFSET 0) AS listed
+         CROSS JOIN LATERAL (SELECT kept.measures -> (listed.product ->> 0)::int AS measure OFFSET 0) AS shared
+         WHERE listed.product IS NOT NULL`,
         [productIds],
       );
       return rows;
@@ -438,12 +459,20 @@ it.skipIf(!config)(
   "records the orders a channel reports natively with the incumbent's appended events, record rows, package plans, stream heads, wakes, ledger, quarantine, replay and handback",
   async () => {
     if (!config) throw new Error("missing fulfillment order observation fixture");
-    const pools = createMultiContextTestPools({ admin: config.url.href });
+    const url = config.url.href;
+    const pools = createMultiContextTestPools({
+      source: url,
+      admin: url,
+      control: url,
+      ordering: url,
+      catalog: url,
+      inventory: url,
+    });
     const listener = (await pools.admin.connect()) as Awaited<ReturnType<PgTransactionalPool["connect"]>> & {
       on: (event: "notification", listener: (message: { payload?: string }) => void) => void;
     };
     try {
-      const fixture = await setup(pools.admin, config.marker, config.major);
+      const fixture = await setup(pools, config.marker, config.major);
       const { source, native, control, ordering, catalog, inventory, inc, otherControl } = fixture;
       const ports = planPorts(ordering, catalog, inventory);
 
@@ -515,9 +544,13 @@ it.skipIf(!config)(
         appendFact(stream, ACCEPTED, { ...accepted, ...order(id), ...data }, eventContext);
       const report = (id: string, status: string, data: object = {}, stream = id, eventContext?: EventStoreContext) =>
         appendFact(stream, STATUS_CHANGED, { ...order(id), status, ...data }, eventContext);
-      const line = (productId: string, quantity: number, data: object = {}) => ({
+      // A Product's id as Catalog makes it: its item's id, "::" and the options it selects.
+      const option = { dimensionId: "dim_condition", optionId: "opt_nm" };
+      const productOf = (name: string) => `ci_${name}::${option.dimensionId}:${option.optionId}`;
+      const line = (name: string, quantity: number, data: object = {}) => ({
         ...accepted.lines[0]!,
-        productId,
+        catalogItemId: "ci_" + name,
+        productId: productOf(name),
         quantity,
         ...data,
       });
@@ -539,24 +572,25 @@ it.skipIf(!config)(
         );
       };
       const noPolicy = () => ordering.query("DELETE FROM ordering_postage_policy_pages");
-      const measure = (productId: string, data: object | null) =>
-        catalog.query("INSERT INTO catalog_resolved_product_measures VALUES ($1,$2::jsonb)", [
-          productId,
-          JSON.stringify(
+      // A product's item has one row: its measures without a product's own id and selected options, and each
+      // product with the place of its measure and its options.
+      const measure = (name: string, data: object | null) =>
+        catalog.query("INSERT INTO catalog_item_product_measures VALUES ($1,$2::jsonb,$3::jsonb)", [
+          "ci_" + name,
+          JSON.stringify([
             data && {
-              productId,
-              catalogItemId: "cat_1",
-              selectedOptions: [],
+              catalogItemId: "ci_" + name,
               unitLengthInches: 3.5,
               unitWidthInches: 2.5,
               unitHeightInches: 0.012,
               unitWeightOunces: 0.07,
               stackBehavior: "stackable",
               physicalFlags: ["bendable"],
-              measureVersion: "m-" + productId,
+              measureVersion: "m-" + name,
               ...data,
             },
-          ),
+          ]),
+          JSON.stringify({ [productOf(name)]: [0, [option]] }),
         ]);
       const location = (id: string, account: string, address: object | null) =>
         inventory.query("INSERT INTO inventory_storage_locations VALUES ($1,$2,'Shelf','A1',$3::jsonb)", [
@@ -633,7 +667,8 @@ it.skipIf(!config)(
         });
         await measure("metal", { unitWeightOunces: 1.005, physicalFlags: ["metal", "bendable"] });
         await measure("json-null", null);
-        await catalog.query("INSERT INTO catalog_resolved_product_measures VALUES ('sql-null',NULL)");
+        // A row that a publication without products emptied: it has no product, so it reads as no row.
+        await catalog.query("INSERT INTO catalog_item_product_measures VALUES ('ci_emptied','[]','{}')");
         await location("loc_1", accepted.accountId, { ...accepted.shipTo, line1: "9 Shelf Ave" });
         await location("loc_2", "acc_other", accepted.shipTo);
         await location("loc_3", accepted.accountId, { ...accepted.shipTo, line2: "Rear", nested: { at: 1e21 } });
@@ -666,7 +701,7 @@ it.skipIf(!config)(
           shipTo: { ...accepted.shipTo, line2: "", phone: "\u2028\u00e9", email: "left@out.example" },
           lines: [line("card", 0.1 + 0.2), line("metal", 1)],
         });
-        const missing = ["metal", "unmeasured", "json-null", "sql-null", "unmeasured"];
+        const missing = ["metal", "unmeasured", "json-null", "emptied", "unmeasured"];
         await accept("missing", {
           ...small,
           lines: missing.map((id, n) => line(id, 1, { storageLocationId: "loc_" + ((n % 4) + 1) })),
@@ -985,7 +1020,7 @@ it.skipIf(!config)(
         await accept("s2", small);
         for (const [db, table] of [
           [ordering, "ordering_postage_policy_pages"],
-          [catalog, "catalog_resolved_product_measures"],
+          [catalog, "catalog_item_product_measures"],
           [inventory, "inventory_storage_locations"],
         ] as const) {
           await rename(db, table, "gone");

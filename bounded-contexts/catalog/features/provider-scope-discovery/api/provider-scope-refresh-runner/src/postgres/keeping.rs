@@ -2,7 +2,7 @@
 //! option stands for (`upsertProviderScopeObservations`, `proposeMappingsForTarget`).
 use super::{CATALOG, KEEPING, Pass, Stop, get, reading::Listing};
 use crate::{
-    mapping::{Candidate, Mapping},
+    mapping::{ACTOR, Candidate, Mapping},
     matching::{Matcher, ScopeRecord},
     observation::{Observation, Target},
     proposal::{Proposal, Proposing, Review},
@@ -14,19 +14,22 @@ use chase_sets_projection_runner::{
     postgres::{Error, Handler, job::Write, steps::Steps},
 };
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use tokio_postgres::Row;
 
 /// How many options one transaction keeps. An option commits with the mappings it leads
 /// to, so one whose mappings were not recorded counts as new again.
 const BATCH: usize = 25;
 
+/// `acc_identity_system`, whoever proposes.
+const ACCOUNT: &str = "acc_identity_system";
+
 /// How often a batch is written in all when the database could not take it, as after a
 /// deadlock with an operator extension's post.
 const ATTEMPTS: usize = 3;
 
 /// `upsertProviderScopeObservations` of several options of one target. Returns the ids
-/// of those that are new or changed.
+/// of those that are new or changed, and whether each is new.
 pub(super) const STORE: &str = "WITH listed AS (
          SELECT external_id, label, parents, image_url, metadata, observation_hash
          FROM jsonb_to_recordset($6::text::jsonb) AS listed (
@@ -61,7 +64,7 @@ pub(super) const STORE: &str = "WITH listed AS (
          scanned_at = EXCLUDED.scanned_at,
          updated_at = now()
        )
-       SELECT listed.external_id
+       SELECT listed.external_id, prior.external_id IS NULL
        FROM listed
        LEFT JOIN prior ON prior.external_id = listed.external_id
        WHERE prior.observation_hash IS DISTINCT FROM listed.observation_hash";
@@ -171,10 +174,12 @@ async fn keep_batch(
                 let changed = store(handler, pass, batch).await?;
                 let changed: Vec<_> = batch
                     .iter()
-                    .filter(|observation| changed.contains(&observation.external_id))
+                    .filter(|observation| changed.contains_key(&observation.external_id))
                     .collect();
-                let candidates = matched(handler, pass, target, &changed).await?;
-                map(handler, &candidates).await
+                let mut matcher = None;
+                let candidates =
+                    matched(handler, &pass.scan, target, &mut matcher, &changed).await?;
+                map(handler, &candidates, &SCHEDULED).await.map(drop)
             })
             .await;
         match written {
@@ -184,13 +189,14 @@ async fn keep_batch(
     }
 }
 
-async fn store(
+/// Keeps options of one target. Says which are new or changed, and of each whether it is new.
+pub(super) async fn store(
     handler: &Handler<'_>,
     pass: &Pass,
     batch: &[Observation],
-) -> Result<HashSet<String>, Error> {
+) -> Result<HashMap<String, bool>, Error> {
     let Some(of) = batch.first() else {
-        return Ok(HashSet::new());
+        return Ok(HashMap::new());
     };
     let listed = batch.iter().map(|observation| {
         json!({
@@ -219,29 +225,35 @@ async fn store(
             ],
         )
         .await?;
-    changed.iter().map(|row| get(row, 0)).collect()
+    let changed = changed.iter().map(|row| Ok((get(row, 0)?, get(row, 1)?)));
+    changed.collect()
 }
 
 /// The mappings to propose for the options that are new or changed
 /// (`matchScopeObservationsToScopeRecords`). One that matches nothing has a scope record
-/// proposed for it.
-async fn matched(
+/// proposed for it. The `matcher` is made for the first of them, and is good for the same
+/// target until the transaction ends.
+pub(super) async fn matched<'a>(
     handler: &Handler<'_>,
-    pass: &Pass,
-    target: &Target,
+    scan: &str,
+    target: &'a Target,
+    matcher: &mut Option<Matcher<'a>>,
     changed: &[&Observation],
 ) -> Result<Vec<Candidate>, Error> {
     // No scope record stands for a language.
     if changed.is_empty() || target.scope.kind(target.domain) == Kind::Language {
         return Ok(Vec::new());
     }
-    let mut matcher = competitors(handler, target).await?;
+    let matcher = match matcher {
+        Some(matcher) => matcher,
+        None => matcher.insert(competitors(handler, target).await?),
+    };
     let mut candidates = Vec::new();
     for observation in changed {
         match matcher.candidates(observation) {
             Some(found) => candidates.extend(found),
             None => {
-                let proposing = Proposing::of(target, observation, &pass.scan);
+                let proposing = Proposing::of(target, observation, scan);
                 let stored = propose(handler, &proposing).await?;
                 candidates.extend(matcher.proposed(observation, &stored));
             }
@@ -322,11 +334,27 @@ fn kind(row: &Row, at: usize) -> Result<Kind, Error> {
     Kind::named(get(row, at)?).ok_or(Error::State)
 }
 
-/// Records each mapping its stream still allows, in their order.
-async fn map(handler: &mut Handler<'_>, candidates: &[Candidate]) -> Result<(), Error> {
+/// Who proposes a mapping: as its event names them, and the user it is stored by.
+pub(super) struct Proposer<'a> {
+    pub actor: &'a str,
+    pub user: &'a str,
+}
+
+const SCHEDULED: Proposer<'_> = Proposer {
+    actor: ACTOR,
+    user: "usr_identity_system",
+};
+
+/// Records each mapping its stream still allows, in their order, and says how many.
+pub(super) async fn map(
+    handler: &mut Handler<'_>,
+    candidates: &[Candidate],
+    by: &Proposer<'_>,
+) -> Result<usize, Error> {
     if candidates.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
+    let mut proposed = 0;
     let streams: Vec<_> = candidates.iter().map(Candidate::stream).collect();
     let last = handler.prepare(LAST).await?;
     let mut mappings: HashMap<String, (Mapping, usize)> = HashMap::new();
@@ -338,14 +366,13 @@ async fn map(handler: &mut Handler<'_>, candidates: &[Candidate]) -> Result<(), 
     let mut writes: Vec<Write> = Vec::new();
     for (stream, candidate) in streams.into_iter().zip(candidates) {
         let (mapping, length) = mappings.entry(stream.clone()).or_default();
-        let Some(event) = mapping.propose(candidate) else {
+        let Some(event) = mapping.propose(candidate, by.actor) else {
             continue;
         };
         // Appended together, each stream may be named once.
         if writes.iter().any(|write| write.stream == stream) {
-            handler
-                .append_as_system(std::mem::take(&mut writes))
-                .await?;
+            let writes = std::mem::take(&mut writes);
+            handler.append_as(by.user, ACCOUNT, writes).await?;
         }
         *mapping = after(event.0, event.1.clone())?;
         writes.push(Write {
@@ -354,8 +381,10 @@ async fn map(handler: &mut Handler<'_>, candidates: &[Candidate]) -> Result<(), 
             events: vec![event],
         });
         *length += 1;
+        proposed += 1;
     }
-    handler.append_as_system(writes).await.map(drop)
+    handler.append_as(by.user, ACCOUNT, writes).await?;
+    Ok(proposed)
 }
 
 fn after(kind: &str, payload: Value) -> Result<Mapping, Error> {

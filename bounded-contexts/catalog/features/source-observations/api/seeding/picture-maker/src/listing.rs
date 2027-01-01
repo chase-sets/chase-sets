@@ -20,7 +20,10 @@ const LONGEST: i32 = 4032;
 const QUALITY: i32 = 95;
 /// `LISTING_PHOTO_JPEG_BACKGROUND` and `LISTING_PHOTO_JPEG_QUALITY`
 const WHITE: [f64; 3] = [255.0; 3];
-const JPEG: Output = Output::Jpeg { quality: 90 };
+const JPEG: Output = Output::Jpeg {
+    quality: 90,
+    whole: false,
+};
 
 fn webp(quality: i32) -> Output {
     Output::Webp {

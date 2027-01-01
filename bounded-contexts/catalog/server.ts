@@ -36,6 +36,8 @@ export {
 } from "./features/source-observations/api/providers/registry";
 // The versions a new database gets, for the parity tests of the native API host.
 export { seedCatalogProviderIntegrationProfileVersions } from "./features/source-observations/api/provider-integration-profile-store";
+export { seedTcgdexCatalogIntegrationProfile } from "./support/authoring-support/seed";
+export { seededProductMeasureProfiles, seedProductMeasureProfiles } from "./features/product-measures/api/seed";
 export type { CatalogProviderIntegrationProfileVersionRecord } from "./features/source-observations/api/providers/profile-types";
 export {
   catalogProviderSourceMappingFingerprint,
