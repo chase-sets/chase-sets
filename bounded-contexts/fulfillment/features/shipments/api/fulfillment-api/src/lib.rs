@@ -10,6 +10,7 @@ mod changes;
 mod channel_labels;
 mod command_center;
 mod evidence;
+mod evidence_upload;
 pub mod for_attention;
 pub mod for_checkout;
 #[cfg(test)]
@@ -51,7 +52,7 @@ mod taking;
 mod unshipped;
 mod webhook;
 
-pub use routes::CONTEXT;
+pub use routes::{CONTEXT, pictures_left};
 
 use chase_sets_api_mounts::{Failed, rows};
 use serde_json::{Map, Value};

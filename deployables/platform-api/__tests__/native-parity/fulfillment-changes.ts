@@ -174,6 +174,7 @@ export async function relayed(bench: Bench) {
     ["a method the path does not have", 404, at(received(1), "owner", { method: "DELETE" })],
   ] as const satisfies readonly (readonly [string, number, Ask])[])
     await compare.same(`relayed: ${name}`, status, ask, relay);
+  await compare.same("sheets of labels", 401, at("/account/sales/channel-postage/labels", "nobody", post));
 
   await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/account/sales/shipments/command-center" });
   await compare.same("handed back", 200, at(commandCenter, "owner"), relay);
