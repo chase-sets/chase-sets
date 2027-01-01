@@ -814,6 +814,8 @@ export const nativeApiStagingExcept = [
   "POST /api/settlement/payouts",
   "POST /api/settlement/payouts/preview",
   ...socialSignInRoutes,
+  // Only who registers asks this, and registering stays with the TypeScript API.
+  "GET /api/auth/registration-consent",
   "auth:writes",
   "checkout:writes",
 ];

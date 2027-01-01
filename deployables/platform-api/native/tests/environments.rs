@@ -798,7 +798,6 @@ fn staging_reads_who_somebody_is_and_signs_nobody_in() {
             "/api/auth/guest-checkout/contact",
             "/api/auth/passkeys",
             "/api/auth/password",
-            "/api/auth/registration-consent",
             "/api/auth/session",
             "/api/auth/sessions",
             "/api/auth/sessions/{id}",
