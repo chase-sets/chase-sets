@@ -9,7 +9,9 @@ import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { isDomainError } from "@chase-sets/platform-runtime/error-handler";
 import { resolveClientAddress, resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
+import { isProviderFailure, loggableProviderFailure } from "@chase-sets/platform-runtime/provider-failure";
 import { isUnhandledVariant } from "@chase-sets/primitives/unhandled-variant";
+import { SETUP_NOT_CONFIRMED } from "./setup-confirmation";
 import { paymentWebhookErrorFromUnknown } from "./webhook-errors";
 import {
   buyerPayment,
@@ -185,9 +187,17 @@ function statedRefusal(error: unknown) {
 
 /**
  * Why a payment was not started, when that was refused on purpose. Another context's refusal is known by its name.
- * Any other failure is thrown on, so the shared handler logs it and its own text never reaches the caller.
+ * A provider that failed gets our own words, because its text is not written for the caller. Any other failure is
+ * thrown on, so the shared handler logs it and its own text never reaches the caller.
  */
 function startRefusal(error: unknown) {
+  if (isProviderFailure(error)) {
+    console.error("A payment could not be started at the provider:", loggableProviderFailure(error));
+    return {
+      code: "validation_failed",
+      message: t("payments.features.payments.api.route.payment.not.started"),
+    };
+  }
   if (
     error instanceof PaymentsDomainError ||
     error instanceof DeferredPaymentNotSent ||
@@ -526,7 +536,11 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
             !(error instanceof ProviderWriteRefused);
           if (errorCode(error) === "payment_start_ambiguous" || (body.confirmationTokenId != null && unexpected)) {
             // The buyer is told only that the payment may be under way, so the cause is kept here.
-            if (unexpected) console.error("Payment start failed without an answer:", error);
+            if (unexpected)
+              console.error(
+                "Payment start failed without an answer:",
+                isProviderFailure(error) ? loggableProviderFailure(error) : error,
+              );
             return c.json(
               {
                 error: {
@@ -713,6 +727,10 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
             : null,
         });
       } catch (error) {
+        if (isProviderFailure(error)) {
+          console.error("A card setup could not be confirmed at the provider:", loggableProviderFailure(error));
+          return c.json({ error: { code: "validation_failed", message: SETUP_NOT_CONFIRMED } }, 400);
+        }
         return c.json({ error: { code: "validation_failed", message: startRefusal(error).message } }, 400);
       }
     })

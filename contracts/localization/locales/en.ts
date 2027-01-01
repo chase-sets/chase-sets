@@ -10217,6 +10217,7 @@ export const englishTranslations = {
   "payments.features.payments.api.route.marketplace.checkout.fee.quote.stale": "Marketplace checkout fee quote is stale.",
   "payments.features.payments.api.route.payment.not.found": "Payment not found.",
   "payments.features.payments.api.route.payment.not.found.2": "Payment not found.",
+  "payments.features.payments.api.route.payment.not.started": "The payment provider couldn't start this payment. Try again in a moment.",
   "payments.features.payments.api.route.request.failed": "Request failed.",
   "payments.features.payments.api.route.saved.payment.method.account.changed": "The signed-in account changed. Reload to manage this account's payment methods.",
   "payments.features.payments.api.route.saved.payment.method.attempt.conflict": "This request was already used for a different payment method change.",
