@@ -11,4 +11,6 @@ describeParity(
     "from 250 sellers": async () => (await large()).from(2),
     "from 250 sellers, without room for them": async () => (await large()).handsOver,
   },
+  // Where a buyer comes back to after paying is the same at either host then.
+  { CHASE_SETS_TRUST_FORWARDED_HEADERS: "true" },
 );
