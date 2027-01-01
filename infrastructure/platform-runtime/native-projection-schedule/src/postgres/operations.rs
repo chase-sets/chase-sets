@@ -272,8 +272,9 @@ async fn told(db: &Session<'_>, sql: &str, params: &[Param<'_>]) -> Result<Vec<R
     }
     let ids: Result<Vec<&str>, Failure> = rows.iter().map(|row| cell(row, 0)).collect();
     let ids = ids?;
-    let said = db.client.query_typed(TELL, &[(&ids, Type::TEXT_ARRAY)]);
-    match said.await.map_err(failure)?.len() == ids.len() {
+    let given: [Param<'_>; 1] = [(&ids, Type::TEXT_ARRAY)];
+    let said = db.client.query_typed(TELL, &given).await;
+    match said.map_err(failure)?.len() == ids.len() {
         true => Ok(rows),
         false => Err(Cause::Refused.into()),
     }
