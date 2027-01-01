@@ -1018,10 +1018,12 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         throw new MarketplaceOfferDomainError("Seller does not have enough active supply to accept this offer.");
       }
       const inventoryItemId = exactListing.inventoryItemId;
-      const elsewhere = await isListedElsewhere(deps, params.sellerAccountId, inventoryItemId).catch((cause: unknown) => {
-        if (!(cause instanceof OutsideListingUnavailableError)) throw cause;
-        throw new MarketplaceOfferAcceptanceReadinessError("offer_order_admission_unavailable", {}, { cause });
-      });
+      const elsewhere = await isListedElsewhere(deps, params.sellerAccountId, inventoryItemId).catch(
+        (cause: unknown) => {
+          if (!(cause instanceof OutsideListingUnavailableError)) throw cause;
+          throw new MarketplaceOfferAcceptanceReadinessError("offer_order_admission_unavailable", {}, { cause });
+        },
+      );
       if (elsewhere)
         throw new MarketplaceOfferAcceptanceReadinessError("listing_not_eligible", { listingId: params.listingId });
       const acceptedAt = new Date().toISOString();
