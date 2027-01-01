@@ -140,11 +140,9 @@ mod tests {
 
     #[test]
     fn a_line_is_asked_for_by_its_own_key_and_what_it_names() {
-        let line = Line {
-            product: " p ".into(),
-            quantity: 1.0,
-            ..Line::default()
-        };
+        let mut line = Line::default();
+        line.product = " p ".into();
+        line.quantity = 1.0;
         assert_eq!(Wanted::of(&line, 3), wanted(" p :3", None, 1.0));
         line.locked = Some("a".into());
         assert_eq!(Wanted::of(&line, 0), wanted(" p :0", Some("a"), 1.0));
