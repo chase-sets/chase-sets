@@ -311,9 +311,10 @@ export async function paid(bench: Bench) {
   await payouts.has(bench);
   const { body } = asks(bench, pay, { reason: "" });
   const reason = "n".repeat(64 * 1_024 - Buffer.byteLength(JSON.stringify(body)) - 4);
-  await pays("too long a reason", [plenty], `${internal} ${unknown}`, { reason });
+  const untaken = "Your payout wasn't requested, and nothing was taken from your balance. Try again.";
+  await pays("too long a reason", [plenty], untaken, { reason });
   await payouts.has(bench);
-  await pays("a reason with a zero", [plenty], `${internal} ${unknown}`, { reason: "a\u0000b" });
+  await pays("a reason with a zero", [plenty], untaken, { reason: "a\u0000b" });
 
   // An agent that was granted it, for the same seller.
   await payouts.has(bench);
