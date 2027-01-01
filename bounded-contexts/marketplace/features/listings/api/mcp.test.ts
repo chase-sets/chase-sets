@@ -122,6 +122,33 @@ describe("marketplace listing MCP handlers", () => {
     expect(fake.publishListing).not.toHaveBeenCalled();
     expect(fake.pauseListing).not.toHaveBeenCalled();
   });
+  it("takes the confirmation the catalog asks for with a new Listing or price", async () => {
+    const fake = services();
+    const { toolHandlers } = createMarketplaceListingMcpHandlers(fake);
+    const call = (tool: string, args: Readonly<Record<string, unknown>>) =>
+      toolHandlers[tool]!({
+        actor,
+        tool: null as never,
+        arguments: {
+          accountId: "acc_1",
+          priceAmount: "20.00",
+          priceCurrencyCode: "USD",
+          idempotencyKey: "listing_mcp_attempt_0001",
+          requestHash: "a".repeat(64),
+          confirmed: true,
+          ...args,
+        },
+        request: new Request("https://api.test/mcp"),
+        protocol: legacyMcpProtocol,
+      });
+
+    await call("marketplace.create-listing", { inventoryItemId: "inv_1", confirmationText: "Create Listing." });
+    await call("marketplace.update-listing-price", { listingId: "lst_1", confirmationText: "Update Listing Price." });
+    expect(fake.createListing).toHaveBeenCalledOnce();
+    expect(fake.updateListingPrice).toHaveBeenCalledOnce();
+    await expect(call("marketplace.create-listing", { inventoryItemId: "inv_1", other: 1 })).rejects.toThrow("'other'");
+  });
+
   it("lists seller listings through the Marketplace listing read model", async () => {
     const fakeServices = services();
     const handlers = createMarketplaceListingMcpHandlers(fakeServices);
@@ -159,16 +186,16 @@ describe("marketplace listing MCP handlers", () => {
         protocol: legacyMcpProtocol,
       });
 
-    for (const status of [undefined, "", "draft", "active", "paused", "withdrawn"]) {
+    for (const status of [undefined, "", "all", "draft", "active", "paused", "withdrawn"]) {
       await list(status);
       expect(fake.listSellerListings).toHaveBeenLastCalledWith(
-        expect.objectContaining({ accountId: "acc_1", status: status || undefined }),
+        expect.objectContaining({ accountId: "acc_1", status: status === "all" ? undefined : status || undefined }),
       );
     }
     for (const status of ["sold", "Draft", 1]) {
-      await expect(list(status)).rejects.toThrow("status must be one of draft, active, paused, withdrawn.");
+      await expect(list(status)).rejects.toThrow("status must be one of draft, active, paused, withdrawn or all.");
     }
-    expect(fake.listSellerListings).toHaveBeenCalledTimes(6);
+    expect(fake.listSellerListings).toHaveBeenCalledTimes(7);
   });
 
   it("returns seller insight reads from current Marketplace read models", async () => {

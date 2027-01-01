@@ -83,10 +83,10 @@ function readOptionalNonNegativeInteger(args: Readonly<Record<string, unknown>>,
 
 function readListingStatus(args: Readonly<Record<string, unknown>>): ListingStatus | undefined {
   const raw = args.status;
-  if (raw === null || raw === undefined || raw === "") return undefined;
+  if (raw === null || raw === undefined || raw === "" || raw === "all") return undefined;
   const status = LISTING_STATUSES.find((known) => known === raw);
   if (!status) {
-    throw new Error(`status must be one of ${LISTING_STATUSES.join(", ")}. Leave it out to list every listing.`);
+    throw new Error(`status must be one of ${LISTING_STATUSES.join(", ")} or all.`);
   }
   return status;
 }
@@ -236,6 +236,7 @@ export function createMarketplaceListingMcpHandlers(
       "idempotencyKey",
       "requestHash",
       "confirmationText",
+      "confirmed",
       "dryRun",
     ]);
     rejectDryRun(args);
@@ -272,6 +273,7 @@ export function createMarketplaceListingMcpHandlers(
       "idempotencyKey",
       "requestHash",
       "confirmationText",
+      "confirmed",
       "dryRun",
     ]);
     rejectDryRun(args);

@@ -5795,8 +5795,8 @@ export const mcpToolCatalog = [
         },
         status: {
           type: "string",
-          description: "Only listings with this status. Leave it out to list every listing.",
-          enum: ["draft", "active", "paused", "withdrawn"],
+          description: "Only listings with this status. Leave it out, or use all, to list every listing.",
+          enum: ["draft", "active", "paused", "withdrawn", "all"],
         },
         limit: {
           type: "integer",
@@ -7052,6 +7052,7 @@ export const mcpToolCatalog = [
         "offerId",
         "priceAmount",
         "priceCurrencyCode",
+        "idempotencyKey",
         "confirmationText",
         "attemptId",
         "requestHash",
@@ -7080,6 +7081,11 @@ export const mcpToolCatalog = [
         priceCurrencyCode: {
           type: "string",
           description: "Buyer-authored three-letter ISO-4217 Offer price currency code.",
+        },
+        idempotencyKey: {
+          type: "string",
+          description:
+            "Stable unique string supplied by the agent host (for example, a UUID). Retried calls must reuse the same key so the action is applied at most once instead of repeating it.",
         },
         confirmationText: {
           type: "string",

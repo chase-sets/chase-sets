@@ -683,11 +683,12 @@ export const marketplaceService = {
         objectSchema(
           {
             accountId: stringProperty("Authenticated account scope."),
-            status: stringProperty("Only listings with this status. Leave it out to list every listing.", [
+            status: stringProperty("Only listings with this status. Leave it out, or use all, to list every listing.", [
               "draft",
               "active",
               "paused",
               "withdrawn",
+              "all",
             ]),
             limit: integerProperty("Maximum listings to return."),
             offset: integerProperty("Result offset."),
@@ -851,9 +852,19 @@ export const marketplaceService = {
             requestHash: stringProperty("SHA-256 of the canonical Marketplace command."),
             priceAmount: stringProperty("Offer unit price in decimal currency format."),
             priceCurrencyCode: stringProperty("Buyer-authored three-letter ISO-4217 Offer price currency code."),
+            idempotencyKey: idempotencyKeyProperty(),
             confirmationText: stringProperty("Exact user or policy confirmation text."),
           },
-          ["accountId", "offerId", "priceAmount", "priceCurrencyCode", "confirmationText", "attemptId", "requestHash"],
+          [
+            "accountId",
+            "offerId",
+            "priceAmount",
+            "priceCurrencyCode",
+            "idempotencyKey",
+            "confirmationText",
+            "attemptId",
+            "requestHash",
+          ],
         ),
         "offer",
         ["Use only when the buyer explicitly authorizes both members of a submitted Offer price."],
