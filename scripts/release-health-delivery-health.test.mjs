@@ -2498,7 +2498,7 @@ describe("ephemeral verification release assurance", () => {
   it("reads the canonical record without rejecting a large sibling payload", () => {
     const archive = buildZip([
       ["ephemeral-verification/ephemeral-verification.json", JSON.stringify(verificationRecord()), 8],
-      ["ephemeral-verification/representative-commerce-state.json", `{"padding":"${"x".repeat(11 * 1024 * 1024)}"}`, 0],
+      ["ephemeral-verification/diagnostics.json", `{"padding":"${"x".repeat(11 * 1024 * 1024)}"}`, 0],
     ]);
     const entries = unzipJsonEntries(archive, {
       include: (name) => name.endsWith("ephemeral-verification.json"),
@@ -2970,7 +2970,7 @@ function verificationRecord(overrides = {}) {
     teardownResult: "success",
     persistentStagingResult: "success",
     persistentStagingRetained: true,
-    workloads: ["representative-commerce-state", "platform-smoke", "stripe-money-smoke"],
+    workloads: ["platform-smoke", "stripe-money-smoke"],
     checkedAt: "2026-07-18T11:20:00.000Z",
     ...overrides,
   };
