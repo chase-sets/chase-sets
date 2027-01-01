@@ -844,7 +844,9 @@ impl Committed {
 async fn is_current(session: &mut Session, id: &str, history: &[Recorded]) -> Result<(), Stop> {
     let recorded = history.first().map(|recorded| &recorded.event.payload);
     let about = recorded.and_then(consents::about).ok_or(Stop::Unknown)?;
-    let told = fences::ask(session, &fences::CURRENT_CONSENT, &about).await?;
+    let account = recorded.and_then(|recorded| recorded["accountId"].as_str());
+    let account = account.ok_or(Stop::Unknown)?;
+    let told = fences::current_consent(session, about, account).await?;
     match told.as_slice() {
         [current] if current == id => Ok(()),
         [_] => Err(Stop::Conflict("current-consent")),

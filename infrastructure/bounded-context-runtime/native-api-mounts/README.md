@@ -108,8 +108,10 @@ About the wait:
    uses `Waits::Through`, which also waits until the projections in `Reaction::readers` have applied
    the events the reaction appended. `Waits::On` must not name a reaction.
 4. `Waits::Through` reads the events of the write from the context that wrote them, so
-   `Context::reads` must name it. All projections of a mount are of one context, and the wait asks
-   that context's database, also for a mount that is no context itself.
+   `Context::reads` must name it.
+   A mount waits in its own context, and one that is no context waits in that of its projections.
+   A projection of another context can stand among them too. Only a read whose `Waits::On` names it
+   waits for it, in that context's database, which `Context::reads` must name.
 5. A write too large to name its events waits until the readers reach the last event the context has.
    Both hosts read that without the append fence.
 6. With `Patience::handled_events_only` a projection has to reach only the last event of the write

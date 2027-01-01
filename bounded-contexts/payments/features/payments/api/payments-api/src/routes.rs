@@ -117,13 +117,13 @@ const UNTOLD: Refusals = Refusals {
     forbidden: None,
 };
 
-const fn of_fundings(path: &'static str) -> Rule {
+const fn of_fundings(path: &'static str, waits: Waits) -> Rule {
     Rule {
         method: Method::GET,
         path,
         access: BUYER,
         refusals: UNTOLD,
-        waits: Waits::All,
+        waits,
     }
 }
 
@@ -166,11 +166,20 @@ const BUYER: Access = Access::Permission("orders.view");
 pub(crate) const BUYER_OR_GUEST: Access = Access::AnyOf(&["orders.view", GUEST]);
 const GUEST: &str = "guest-checkout.manage";
 
-/// Each source a projection reads, with the version its checkpoint carries.
+/// What a person agreed to in an account, as Identity's database says it.
+pub(crate) const AGREED: &str = "identity-consent-projection";
+/// Where each agreement stands now, one row for an account.
+pub(crate) const AGREED_LAST: &str = "identity-consent-current-state-projection";
+/// What an account is, and whether it may be used.
+pub(crate) const ACCOUNTS: &str = "identity-account-projection";
+
+/// Each source a projection reads, with the version its checkpoint carries. One of another context names that.
 macro_rules! projections {
-    ($($name:literal: $($source:literal $version:literal),+;)+) => {
+    (@) => { NAME };
+    (@ $context:ident) => { $context };
+    ($($name:literal $(in $context:ident)?: $($source:literal $version:literal),+;)+) => {
         &[$(Projection {
-            context: NAME,
+            context: projections!(@ $($context)?),
             name: $name,
             subscriptions: &[$(Subscription {
                 source: $source,
@@ -186,15 +195,22 @@ pub static CONTEXT: Context = Context {
         rules: &[
             read(ORDER_INPUTS, BUYER_OR_GUEST, Waits::All),
             read(USABLE_METHODS, BUYER_OR_GUEST, Waits::All),
-            // The TypeScript API waits for what buyers agreed to as well, which `checkout.rs` does not
-            // read.
+            // A buyer who just agreed to the Terms of Service is told what that changes.
             read(
                 STATUS,
                 BUYER_OR_GUEST,
-                Waits::On(&["payments-order-input-projection"]),
+                Waits::On(&["payments-order-input-projection", AGREED]),
             ),
-            read(PREVIEW, BUYER_OR_GUEST, Waits::All),
-            read(RECOVERY, BUYER_OR_GUEST, Waits::All),
+            read(PREVIEW, BUYER_OR_GUEST, Waits::On(&[AGREED])),
+            read(
+                RECOVERY,
+                BUYER_OR_GUEST,
+                Waits::On(&[
+                    "payments-order-input-projection",
+                    "payments-payment-projection",
+                    AGREED,
+                ]),
+            ),
             read(START, BUYER_OR_GUEST, Waits::All),
             read(FEES, BUYER_OR_GUEST, Waits::All),
             read(METHODS, BUYER, Waits::All),
@@ -204,9 +220,13 @@ pub static CONTEXT: Context = Context {
                 Waits::On(&["payments-payment-projection"]),
             ),
             read(TIMELINE, BUYER_OR_GUEST, Waits::All),
-            of_fundings(FUNDINGS),
-            of_fundings(AVAILABILITY),
-            of_fundings(FUNDING),
+            of_fundings(FUNDINGS, Waits::All),
+            // So is one who just agreed to the Payments Terms.
+            of_fundings(
+                AVAILABILITY,
+                Waits::On(&["payments-wallet-funding-projection", ACCOUNTS, AGREED_LAST]),
+            ),
+            of_fundings(FUNDING, Waits::All),
             Rule {
                 method: Method::GET,
                 path: MODE,
@@ -242,6 +262,9 @@ pub static CONTEXT: Context = Context {
         relayed: &[ASKED_OF_STRIPE],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
+            "identity-account-projection" in IDENTITY: "identity" "v1";
+            "identity-consent-projection" in IDENTITY: "identity" "v1";
+            "identity-consent-current-state-projection" in IDENTITY: "identity" "v1";
             "payments-payment-projection": "payments" "v1";
             "payments-payment-transactional-email-projection": "payments" "v1";
             "payments-refund-projection": "payments" "v1";
@@ -426,6 +449,7 @@ impl Routes {
         changes_only_databases();
         let caller = call.signed_in()?;
         let is_guest = caller.may(GUEST);
+        let user = caller.user_id.clone();
         let keys = [format!("account:{}", caller.account_id), call.address()];
         for ((surface, limiter), key) in self.starts.iter().zip(keys) {
             if let Some(seconds) = limiter.limited_as_made(&key) {
@@ -445,6 +469,8 @@ impl Routes {
         }
         let starter = Starter {
             db: &self.payments,
+            identity: &self.identity,
+            user: &user,
             terms: &self.terms,
             stripe: stripe()?,
             declines: self.declines,
@@ -489,13 +515,15 @@ impl Routes {
 
     async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let db = &self.payments;
-        let account = &call.signed_in()?.account_id;
+        let caller = call.signed_in()?;
+        let account = &caller.account_id;
         let id = call.params.get("id");
         let checkout = Checkout {
             payments: db,
             settlement: &self.settlement,
             identity: &self.identity,
             terms: &self.terms,
+            user: &caller.user_id,
             account,
         };
         match rule.path {

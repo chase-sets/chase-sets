@@ -141,7 +141,7 @@ export async function sent({ databases }: Bench, who: Guest, row: Row = {}): Pro
     });
   return one;
 }
-const uses = (bench: Bench, who: GuestOf, { token, payment }: Sent, body: object = {}, more: More = {}) =>
+export const uses = (bench: Bench, who: GuestOf, { token, payment }: Sent, body: object = {}, more: More = {}) =>
   asks(bench, byToken, who, { token, paymentId: payment, ...body }, more);
 export const follows = (bench: Bench, { continuation, payment }: Sent, body: object = {}, more: More = {}) =>
   asks(bench, byLink, null, { continuation, paymentId: payment, ...body }, more);
@@ -155,7 +155,7 @@ async function became({ compare, databases }: Bench, name: string, { tokenId }: 
 }
 type Made = readonly [people: number, owners: number];
 /** How many people Identity has made for an address, and how often it has given the account of a guest. */
-async function gave({ compare, databases }: Bench, name: string, who: Guest, wanted: Made) {
+export async function gave({ compare, databases }: Bench, name: string, who: Guest, wanted: Made) {
   const sql = `SELECT concat_ws(',',
       count(*) FILTER (WHERE event_type = 'identity.user.created' AND payload->>'primaryEmail' = $1),
       count(*) FILTER (WHERE event_type = 'identity.membership.granted' AND payload->>'accountId' = $2
@@ -167,7 +167,7 @@ async function gave({ compare, databases }: Bench, name: string, who: Guest, wan
 
 type Claim = Readonly<{ door?: Door; isFirst?: boolean }>;
 /** Somebody is signed in for the account of the guest, who is none from then on. */
-async function claims(
+export async function claims(
   bench: Bench,
   name: string,
   who: GuestOf,

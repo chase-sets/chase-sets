@@ -30,7 +30,9 @@ import { managingAgent, platformAgent, tell } from "./identity-fixtures";
 import { agreed } from "./identity-reads";
 
 const withdrawn = "identity.consent.withdrawn";
-const projection = "identity-consent-current-state-projection";
+const projection = "identity-consent-projection";
+/** The one that says which consent counts for an account. */
+const shared = "identity-consent-current-state-projection";
 const checkpoint = `${projection}:identity:v1`;
 
 const forbidden = refusedFor("authorization_forbidden");
@@ -59,11 +61,19 @@ type Given = Readonly<{
   account?: string | null;
   policy: string;
   version?: string;
+  at?: string;
 }>;
 
 /** Records one on both sides, as registration does. */
 export async function recorded({ databases }: Bench, one: string, given: Given) {
-  const { sort = "user", user = id("usr", 1), account = accounts.owner, policy, version = "1" } = given;
+  const {
+    sort = "user",
+    user = id("usr", 1),
+    account = accounts.owner,
+    policy,
+    version = "1",
+    at = "2026-12-20T00:00:00.000Z",
+  } = given;
   const payload = {
     consentId: one,
     subjectType: sort,
@@ -71,7 +81,7 @@ export async function recorded({ databases }: Bench, one: string, given: Given) 
     accountId: account,
     policyKey: policy,
     policyVersion: version,
-    recordedAt: "2026-12-20T00:00:00.000Z",
+    recordedAt: at,
   };
   for (const side of sides) await tell(databases.on(side, "identity"), "consent", one, [["recorded", payload]]);
 }
@@ -174,6 +184,8 @@ export async function believed(bench: Bench) {
   await unsure("before the projection was first run");
   await bench.firstRun();
   await doubted(bench, projection, unsure);
+  const ours = withdraw(bench, keyOf("c-none"), consent["for the account"]);
+  await doubted(bench, shared, (name) => same(bench, `the account's consent, ${name}`, 503, ours, unknown));
   const after = await events(bench);
   bench.compare.note("consents nobody can be sure of", after === before ? null : `stored ${after - before}`);
 }
@@ -196,7 +208,8 @@ export async function taken(bench: Bench) {
     ["one nobody gave", 503, withdraw(bench, none, consent.nobody), unknown],
     ["one without a stream", 503, withdraw(bench, none, id("cns", 2)), unknown],
     ["one that counts no more", 409, withdraw(bench, none, consent.first), superseded],
-    ["one that was given in another account", 503, withdraw(bench, none, consent["in another account"]), unknown],
+    ["one that was given in another account", 403, withdraw(bench, none, consent["in another account"]), forbidden],
+    ["one from before there were accounts", 403, withdraw(bench, none, consent["in no account"]), forbidden],
     ["a colleague's", 403, withdraw(bench, none, consent["a colleague's"]), forbidden],
     ["a colleague's for the account", 403, withdraw(bench, none, consent["a colleague's for the account"]), forbidden],
     ["one by a stranger", 403, withdraw(bench, none, consent.second, "stranger"), forbidden],
@@ -214,7 +227,7 @@ export async function taken(bench: Bench) {
       withdraw(bench, none, consent["for the platform"], "platform admin's agent of the catalog only"),
       forbidden,
     ],
-    ["a guest's", 503, withdraw(bench, none, consent["a guest's"], "checkout guest"), unknown],
+    ["a guest's", 403, withdraw(bench, none, consent["a guest's"], "checkout guest"), forbidden],
   ] as const)
     await same(bench, `taking back ${name}`, status, ask, expected);
   for (const query of [withdrawing(consent.second), withdrawing(consent.nobody), withdrawing(id("usr", 1))])
@@ -254,7 +267,6 @@ export async function taken(bench: Bench) {
   const asked = look(bench, theirs, withdrawing(shop), "agent");
   await same(bench, "what came of the account's, to an agent that views", 200, asked, nothing);
   for (const [name, one, caller] of [
-    ["one from before there were accounts", consent["in no account"], "agent of payouts only"],
     ["a colleague's for the account", consent["a colleague's for the account"], "member without an email"],
     ["the platform's", consent["for the platform"], "platform admin"],
   ] as const) {
