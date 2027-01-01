@@ -35,6 +35,8 @@ Content-Type: application/json
 }
 ```
 
+That quote is for units put on sale today. To check a new price for an existing Listing, name it with `listingId`. The answer then also has `listing_units`: what its units would pay at that price, each by its own Fee Lock, which is what saving the price gives.
+
 Publish the already fee-locked draft:
 
 ```http

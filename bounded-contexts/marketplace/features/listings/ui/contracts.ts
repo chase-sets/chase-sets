@@ -171,7 +171,16 @@ export interface MarketplaceListingTermsPreview {
   agreement_id: string | null;
   resolved_at: string;
   fee_quote_fingerprint: string;
+  /** What the units of the listing the preview names would pay. Everything else is for units put on sale today. */
+  listing_units?: readonly MarketplaceListingUnitsPreview[];
 }
+
+/** Units of a listing that pay the same at a price, by the fee terms they were put on sale with. */
+export type MarketplaceListingUnitsPreview = Readonly<{
+  unit_count: number;
+  marketplace_sales_fee_unit_amount: string;
+  seller_net_unit_amount: string;
+}>;
 
 /**
  * One listing's price-update input to the bulk chunked-append path

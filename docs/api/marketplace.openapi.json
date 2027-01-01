@@ -132,7 +132,7 @@
     "/api/marketplace/account/listing-availability/disable": { "post": { "tags": ["Listings and Offers"], "summary": "Turn off the account's listings for new purchase commitments.", "responses": { "200": { "$ref": "#/components/responses/Command" }, "400": { "$ref": "#/components/responses/ValidationFailed" } } } },
     "/api/marketplace/account/listing-availability/enable": { "post": { "tags": ["Listings and Offers"], "summary": "Turn on the account's listings for new purchase commitments.", "responses": { "200": { "$ref": "#/components/responses/Command" } } } },
     "/api/marketplace/account/listings": {"get":{"tags":["Listings and Offers"],"summary":"List account listings.","responses":{"200":{"$ref":"#/components/responses/AccountListings"},"400":{"$ref":"#/components/responses/ValidationFailed"},"503":{"$ref":"#/components/responses/ProjectionFreshnessTimeout"}},"parameters":[{"$ref":"#/components/parameters/ReadAfterWrite"},{"$ref":"#/components/parameters/ReadTargetContext"}]},"post":{"tags":["Listings and Offers"],"summary":"Create a listing.","responses":{"201":{"$ref":"#/components/responses/Command"}}}},
-    "/api/marketplace/account/listings/preview": { "post": { "tags": ["Listings and Offers"], "summary": "Preview seller-confirmed Marketplace Sales Fee terms for a listing.", "responses": { "200": { "$ref": "#/components/responses/ListingTermsPreview" } } } },
+    "/api/marketplace/account/listings/preview": { "post": { "tags": ["Listings and Offers"], "summary": "Preview what a listing would pay at a price.", "description": "The quote is for units put on sale today. Name one of the account's listings to also get listing_units: what its own units pay at that price, by the fee terms they were put on sale with. Saving the price gives those amounts.", "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["priceAmount"], "properties": { "priceAmount": { "type": "string" }, "listingId": { "type": "string" } } } } } }, "responses": { "200": { "$ref": "#/components/responses/ListingTermsPreview" }, "400": { "$ref": "#/components/responses/ValidationFailed" }, "404": { "$ref": "#/components/responses/NotFound" } } } },
     "/api/marketplace/account/listings/fee-lock-report": {"get":{"tags":["Listings and Offers"],"summary":"List seller-visible fee lock report rows for listing management and support.","responses":{"200":{"$ref":"#/components/responses/ListingFeeLockReport"},"400":{"$ref":"#/components/responses/ValidationFailed"},"503":{"$ref":"#/components/responses/ProjectionFreshnessTimeout"}},"parameters":[{"$ref":"#/components/parameters/ReadAfterWrite"},{"$ref":"#/components/parameters/ReadTargetContext"}]}},
     "/api/marketplace/account/listings/{id}": {"get":{"tags":["Listings and Offers"],"summary":"Get an account listing.","responses":{"200":{"$ref":"#/components/responses/AccountListing"},"404":{"$ref":"#/components/responses/NotFound"},"503":{"$ref":"#/components/responses/ProjectionFreshnessTimeout"}},"parameters":[{"$ref":"#/components/parameters/ReadAfterWrite"},{"$ref":"#/components/parameters/ReadTargetContext"}]}},
     "/api/marketplace/account/listings/{id}/fee-history": { "get": { "tags": ["Listings and Offers"], "summary": "List seller-visible listing fee lock history.", "responses": { "200": { "$ref": "#/components/responses/ListingFeeHistory" }, "404": { "$ref": "#/components/responses/NotFound" } } } },
@@ -668,7 +668,20 @@
           "schedule_id": { "type": ["string", "null"] },
           "agreement_id": { "type": ["string", "null"] },
           "resolved_at": { "type": "string", "format": "date-time" },
-          "fee_quote_fingerprint": { "type": "string" }
+          "fee_quote_fingerprint": { "type": "string" },
+          "listing_units": {
+            "type": "array",
+            "description": "Only when the preview names a listing. Units that pay the same are one entry. Empty when the listing is sold out, because units added to it take today's terms.",
+            "items": {
+              "type": "object",
+              "required": ["unit_count", "marketplace_sales_fee_unit_amount", "seller_net_unit_amount"],
+              "properties": {
+                "unit_count": { "type": "integer" },
+                "marketplace_sales_fee_unit_amount": { "type": "string" },
+                "seller_net_unit_amount": { "type": "string" }
+              }
+            }
+          }
         }
       },
       "MarketplaceListingFeeHistoryEntry": {

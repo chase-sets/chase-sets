@@ -1919,6 +1919,79 @@ describe("marketplace listing runtime", () => {
       expect(locks.map((lock) => lock.terms.termsScheduleId)).toEqual(["cts_founders_zero", "cts_restock"]);
     });
 
+    it("previews for a listing what saving the price gives its units, beside today's terms", async () => {
+      const { eventStore } = createInMemoryEventStore();
+      const termsResolver = mutableBulkTermsResolver(syntheticFounderTerms);
+      const services = createMarketplaceListingRuntime({
+        eventStore,
+        checkpointStore: createCheckpointStore(),
+        db: bulkListingsDb() as never,
+        commercialTermsResolver: termsResolver as never,
+      });
+      const listingId = "lst_previewed";
+      await services.createListing(
+        listingTestCommand("listing.create", {
+          accountId: "acc_seller" as never,
+          inventoryItemId: "inv_1",
+          priceAmount: "20.00",
+          priceCurrencyCode: "USD",
+          quantityCap: 1,
+          listingIdOverride: listingId as never,
+        }),
+        context,
+      );
+      const addUnits = async (quantityCap: number, termsScheduleId: string) => {
+        termsResolver.useTerms({ ...nonzeroCurrentTerms, termsScheduleId });
+        const quote = await services.previewListingTerms({ accountId: "acc_seller", priceAmount: "20.00" });
+        await services.updateListingQuantityCap(
+          listingTestCommand("listing.update-quantity", {
+            accountId: "acc_seller",
+            listingId,
+            quantityCap,
+            feeQuoteFingerprint: quote.fee_quote_fingerprint,
+          }),
+          context,
+        );
+      };
+      await addUnits(3, "cts_restock");
+      // The same fee under another schedule is the same amount to the seller.
+      await addUnits(4, "cts_second_restock");
+      termsResolver.useTerms({ ...nonzeroCurrentTerms, marketplaceSalesFeePercentageBps: 299 });
+
+      const today = await services.previewListingTerms({ accountId: "acc_seller", priceAmount: "30.00" });
+      expect(today).not.toHaveProperty("listing_units");
+      const before = await eventStore.readAll();
+      const preview = await services.previewListingTerms({ accountId: "acc_seller", priceAmount: "30.00", listingId });
+      expect(await eventStore.readAll()).toEqual(before);
+      const { listing_units, ...rest } = preview;
+      expect({ ...rest, resolved_at: today.resolved_at }).toEqual(today);
+
+      await services.updateListingPrice(
+        listingTestCommand("listing.update-price", {
+          accountId: "acc_seller",
+          listingId,
+          priceAmount: "30.00",
+          priceCurrencyCode: "USD",
+        }),
+        context,
+      );
+      const [first, second, third] = (await services.loadListingState(listingId)).feeLocks;
+      expect(third?.marketplaceSalesFeeUnitAmount).toBe(second?.marketplaceSalesFeeUnitAmount);
+      expect(second?.marketplaceSalesFeeUnitAmount).not.toBe(today.marketplace_sales_fee_unit_amount);
+      expect(listing_units).toEqual([
+        {
+          unit_count: 1,
+          marketplace_sales_fee_unit_amount: first?.marketplaceSalesFeeUnitAmount,
+          seller_net_unit_amount: first?.sellerNetUnitAmount,
+        },
+        {
+          unit_count: 3,
+          marketplace_sales_fee_unit_amount: second?.marketplaceSalesFeeUnitAmount,
+          seller_net_unit_amount: second?.sellerNetUnitAmount,
+        },
+      ]);
+    });
+
     it.each([
       ["HTTP shape with a current-session fee fingerprint", "http"],
       ["repricing-engine shape with tolerance and idempotency", "repricing-engine"],

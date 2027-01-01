@@ -4117,6 +4117,19 @@ pub struct TermsPreview {
     pub seller_net_unit_amount: Option<String>,
     pub shipping_allowance_percentage_bps: Option<u32>,
     pub schedule_id: Option<String>,
+    /// What the units of the listing the preview names would pay, which is what saving the price gives.
+    /// The rest is for units put on sale today. Empty without a listing, when every unit of it has sold,
+    /// and from an API of an earlier release.
+    #[serde(default)]
+    pub listing_units: Vec<UnitsPreview>,
+}
+
+/// Units of a listing that pay the same at a price (`MarketplaceListingUnitsPreview`).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct UnitsPreview {
+    pub unit_count: u64,
+    pub marketplace_sales_fee_unit_amount: String,
+    pub seller_net_unit_amount: String,
 }
 
 /// Whether an inventory item's listing has the evidence the active policy requires to publish
@@ -4339,7 +4352,8 @@ pub trait ListingCreate {
     async fn supply_items(&self, item: Option<&str>) -> Result<Vec<SupplyItem>, ApiError>;
     /// Whether the seller has a supply location named `name` (the Listing stock).
     async fn has_location_named(&self, name: &str) -> Result<bool, ApiError>;
-    async fn preview_terms(&self, price: &str) -> Result<TermsPreview, ApiError>;
+    /// What a listing at `price` would pay; with `listing`, what that listing's own units would too.
+    async fn preview_terms(&self, price: &str, listing: Option<&str>) -> Result<TermsPreview, ApiError>;
     async fn evidence_readiness(&self, item: &str, price: &str) -> Result<EvidenceReadiness, ApiError>;
     async fn suggest(&self, words: &str) -> Result<Vec<Suggestion>, ApiError>;
     /// The sets of the catalog items `ids`, 1 to 50, and the sets `title` names.
@@ -4375,10 +4389,12 @@ impl ListingCreate for Caller<'_> {
         Ok(self.read::<Exists>(&path, MARKETPLACE).await?.exists)
     }
 
-    async fn preview_terms(&self, price: &str) -> Result<TermsPreview, ApiError> {
-        let req = self
-            .request(Method::POST, "/api/marketplace/account/listings/preview", MARKETPLACE)
-            .json(&serde_json::json!({ "priceAmount": price }));
+    async fn preview_terms(&self, price: &str, listing: Option<&str>) -> Result<TermsPreview, ApiError> {
+        let mut body = serde_json::json!({ "priceAmount": price });
+        if let Some(listing) = listing {
+            body["listingId"] = listing.into();
+        }
+        let req = self.request(Method::POST, "/api/marketplace/account/listings/preview", MARKETPLACE).json(&body);
         Ok(self.write(req).await?.0)
     }
 
