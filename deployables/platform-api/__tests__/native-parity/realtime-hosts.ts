@@ -171,11 +171,12 @@ export async function relayed(bench: Bench) {
   must(bench, "a stream beside it", await until(() => one.text().includes('"lst_1"')));
   [one, both, catalog, staff].forEach(({ leave }) => leave());
   await nobodyIsLeft(bench);
+  // Without the platform's own database the host does not start where a context needs it, as Marketplace does.
   for (const [setting, value] of [
     ["REALTIME_CURSOR_SIGNING_SECRET", "parity-secret"],
     ["PLATFORM_CONTROL_DATABASE_URL", ""],
   ] as const) {
-    await bench.restart({ [setting]: value });
+    await bench.restart({ [setting]: value, PLATFORM_API_NATIVE_CONTEXTS: "realtime,discovery" });
     const stream = await open(`with ${setting}`, false, publicPath("listing:relayed"));
     stream.leave();
     await nobodyIsLeft(bench);
