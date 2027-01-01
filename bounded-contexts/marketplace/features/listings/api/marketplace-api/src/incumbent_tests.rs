@@ -3154,7 +3154,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "app.post(\"/listings/:id/quantity-cap\", async (c) => {",
             "\n  });\n",
-            0x3484_3791_6d39_b7d2,
+            0x3de4_0cff_1196_e0b7,
         ),
         (
             ROUTES,
@@ -3202,7 +3202,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    updateListingQuantityCap: async (",
             "\n    },\n",
-            0x1571_7622_5dc8_68bf,
+            0x1b6a_64dc_13d0_7afd,
         ),
         (
             RUNTIME,

@@ -1,11 +1,12 @@
 //! Which eBay listing a card in stock was added from, and whether it may still sell there.
 use crate::origins::Reading;
-use chase_sets_channels_ebay::card_origins::{ADDED, FOUND, LAG, TO_ADD};
+use chase_sets_channels_ebay::card_origins::{ADDED, FOUND, LAG, LATEST, TO_ADD};
 use chase_sets_projection_runner::postgres::{Error, Handler};
 use chrono::{DateTime, Utc};
 
-/// Keeps what a finished check read, in the transaction that finishes it. It comes after every
-/// change of order reads and sale links, the order in which orders are saved.
+/// Keeps what a finished check read, in the transaction that finishes it, unless one that began later
+/// is kept already. It comes after every change of order reads and sale links, the order in which
+/// orders are saved.
 pub(crate) async fn found(
     handler: &Handler<'_>,
     account: &str,
@@ -14,11 +15,19 @@ pub(crate) async fn found(
     started: DateTime<Utc>,
 ) -> Result<(), Error> {
     handler.run(ADDED, &[&account]).await?;
-    if let Some(Reading { live, unclear }) = reading {
-        handler
-            .run(FOUND, &[&binding, live, unclear, &started, &LAG])
-            .await?;
+    let Some(Reading { live, unclear }) = reading else {
+        return Ok(());
+    };
+    if handler
+        .rows(LATEST, &[&binding, &started])
+        .await?
+        .is_empty()
+    {
+        return Ok(());
     }
+    handler
+        .run(FOUND, &[&binding, live, unclear, &started, &LAG])
+        .await?;
     Ok(())
 }
 

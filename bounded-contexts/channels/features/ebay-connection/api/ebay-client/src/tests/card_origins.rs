@@ -24,9 +24,13 @@ fn what_became_of_added_cards_is_kept_with_the_incumbent_statements() {
         store.contains("[target.accountId, target.connectionId, card.itemId, card.listingId],")
     );
     // All that each of these two does.
+    let first = format!(
+        "if (!reading) return; const latest = await db.query( `{}`, [bindingId, startedAt], ); if (!latest.rows.length) return;",
+        flat(LATEST)
+    );
     for (unless, sql, values) in [
         (
-            "if (!reading) return;",
+            first.as_str(),
             FOUND,
             "[bindingId, reading.live, reading.unclear, startedAt, searchLagSeconds]",
         ),

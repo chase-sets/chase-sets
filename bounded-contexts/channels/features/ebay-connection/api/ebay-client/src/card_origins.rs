@@ -42,12 +42,17 @@ pub(crate) const MANAGED_THERE: &str = concat!(
     managed!()
 );
 
+/// Keeps when the last complete reading of a seller's listings began. No row where one that began later
+/// is kept already: this one then says nothing. The next daily look is a day away.
+pub const LATEST: &str = "UPDATE channels_ebay_seller_bindings SET cards_read_at=$2,cards_check_due_at=now()+interval '1 day'
+     WHERE binding_id=$1 AND (cards_read_at IS NULL OR cards_read_at<=$2) RETURNING binding_id";
+
 /// A check says nothing of a card that was added, or that the seller looked at, since it began. Nor
 /// of one that is found soon after a sale: the search can still show that.
 pub const FOUND: &str = concat!(
     "UPDATE channels_ebay_card_origins origin SET
        seen_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN $4 ELSE seen_at END,
-       missing_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN CASE WHEN missing_at>=$4 THEN missing_at END
+       missing_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN CASE WHEN missing_at>$4 THEN missing_at END
          WHEN ",
     managed!(),
     " THEN missing_at ELSE coalesce(missing_at,$4) END,

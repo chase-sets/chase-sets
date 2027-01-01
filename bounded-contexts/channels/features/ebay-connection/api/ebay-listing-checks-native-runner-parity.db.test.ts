@@ -2760,6 +2760,17 @@ it.skipIf(!config)(
           await scans(seller, seller);
           note(seller + "-kept", ...(await origins(seller)));
         }
+        // A reading that began later is kept already.
+        await simple("p-overtaken", ["card"]);
+        await cameFrom("p-overtaken", "card", "listing-" + skuIn("p-overtaken", "card"), { missing: 100 });
+        await cameFrom("p-overtaken", "gone", "listing-P-GONE");
+        await cameEarlier("p-overtaken", { noted: "listing-P-LOST" });
+        await inc.channels.query(
+          "UPDATE channels_ebay_seller_bindings SET cards_read_at=$1,cards_check_due_at=$1 WHERE account_id='acc_p-overtaken'",
+          [ago(-60)],
+        );
+        await scans("p-overtaken", "p-overtaken");
+        note("p-overtaken-kept", ...(await origins("p-overtaken")));
         console.info("p: where cards came from");
       });
       expect(said).toEqual(RECEIPTS);
@@ -3095,4 +3106,6 @@ const RECEIPTS: readonly string[] = [
   "p-unsearched-kept=card | gone | noted",
   "p-reading=ran 1 1 1 | interval completed | itmpreadingcard offers, p-reading items+search | processed 1 | complete 1 of 1 | card on eBay unsupported | held | calls 1 of 1 | check.finished",
   "p-reading-kept=card seen | gone missing | noted missing",
+  "p-overtaken=ran 1 1 1 | interval completed | itmpovertakencard offers, p-overtaken items+search | processed 1 | complete 1 of 1 | card on eBay linked | free | calls 1 of 1 | scan of 1 with none managed",
+  "p-overtaken-kept=card missing before | gone | noted",
 ];

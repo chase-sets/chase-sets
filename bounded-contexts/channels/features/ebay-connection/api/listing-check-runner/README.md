@@ -37,7 +37,8 @@ is still for sale. One with nothing left, or that is nowhere, has sold or ended,
 managed here. A listing without a readable quantity, an inactive one and one that eBay was asked
 to move say nothing, and neither does a check that could not read every listing. What was added
 or confirmed by the seller after the check began stays as it is, and a listing seen within an
-hour of its sale is not taken for one that is for sale again.
+hour of its sale is not taken for one that is for sale again. Once a complete reading that began
+later is kept, a check says nothing of these cards.
 
 A graded card whose certificate the last check saw for sale on eBay is not listed again,
 whatever the seller answered about that listing and whenever the card was added here. Listings
@@ -160,9 +161,10 @@ The Channels role needs:
 
 - SELECT on every table of Channels;
 - UPDATE on `platform_policy_documents`, `channel_connections`,
-  `channels_ebay_seller_bindings`, `channels_inventory_item_facts` and
-  `channels_listing_publication_facts`, which are only locked;
-- UPDATE on `channels_ebay_listing_checks` and `channels_ebay_listing_census_reservations`;
+  `channels_inventory_item_facts` and `channels_listing_publication_facts`, which are only
+  locked;
+- UPDATE on `channels_ebay_seller_bindings`, `channels_ebay_listing_checks` and
+  `channels_ebay_listing_census_reservations`;
 - UPDATE and DELETE on `channels_ebay_new_listings`;
 - INSERT and UPDATE on `channel_connection_health`, `channel_connection_attention`,
   `channels_ebay_order_reads`, `channels_ebay_sale_links`, `channels_ebay_card_origins`,
