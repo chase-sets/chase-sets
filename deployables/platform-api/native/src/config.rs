@@ -1099,7 +1099,11 @@ mod tests {
             let config = Config::from(var, crate::CONTEXTS).unwrap();
             let waits_in: Vec<_> = mount.projections.iter().map(|one| one.context).collect();
             if waits_in.windows(2).any(|two| two[0] != two[1]) {
-                assert!(waits_in.contains(&mount.name), "{} waits elsewhere", mount.name);
+                assert!(
+                    waits_in.contains(&mount.name),
+                    "{} waits elsewhere",
+                    mount.name
+                );
                 several.push(mount.name);
             }
             let reactions = mount.rules.iter().filter_map(|rule| match rule.waits {
