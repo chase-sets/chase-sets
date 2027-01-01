@@ -9,6 +9,8 @@ import {
   closeMultiContextTestPools,
   createMultiContextTestPools,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { module as channelsModule } from "@chase-sets/channels";
+import { createEbayCardOriginAuthority } from "@chase-sets/channels/server";
 import { module as commercialTermsModule } from "@chase-sets/commercial-terms";
 import { createCommercialTermsHostResolver } from "@chase-sets/commercial-terms/server";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
@@ -38,7 +40,15 @@ const job = "marketplace.unlisted-stock-work";
 const WORKER = "unlisted-stock-worker";
 const channel = "platform_event_store_commits";
 /** Every context the job reads or writes and the worker's leases, each with the native job's login. */
-const contexts = ["marketplace", "pricing", "commercial-terms", "inventory", "identity", "control"] as const;
+const contexts = [
+  "marketplace",
+  "pricing",
+  "commercial-terms",
+  "inventory",
+  "identity",
+  "channels",
+  "control",
+] as const;
 type Context = (typeof contexts)[number];
 const logins: Readonly<Record<Context, Readonly<{ role: string; schema: string; input: string }>>> = {
   marketplace: { role: "unlisted_stock_target_writer", schema: "unlisted_stock_native", input: "target" },
@@ -46,6 +56,7 @@ const logins: Readonly<Record<Context, Readonly<{ role: string; schema: string; 
   "commercial-terms": { role: "unlisted_stock_terms_reader", schema: "unlisted_stock_terms", input: "terms" },
   inventory: { role: "unlisted_stock_name_reader", schema: "unlisted_stock_inventory", input: "inventory" },
   identity: { role: "unlisted_stock_seller_reader", schema: "unlisted_stock_identity", input: "identity" },
+  channels: { role: "unlisted_stock_origin_reader", schema: "unlisted_stock_channels", input: "channels" },
   control: { role: "unlisted_stock_lease_writer", schema: "unlisted_stock_control", input: "control" },
 };
 const incumbentSchema = (context: Context) => "incumbent_" + context.replace("-", "_");
@@ -148,6 +159,7 @@ async function setup(raw: Side, marker: string, major: number) {
     await bootstrapContextDatabase(commercialTermsModule, own["commercial-terms"]);
     await bootstrapContextDatabase(inventoryModule, own.inventory);
     await bootstrapContextDatabase(identityModule, own.identity);
+    await bootstrapContextDatabase(channelsModule, own.channels);
     await own.control.query(platformControlPlaneSchemaSql);
   }
   // What the job needs, and no more. Of the other contexts it only reads.
@@ -172,6 +184,9 @@ async function setup(raw: Side, marker: string, major: number) {
   );
   await native.inventory.query("GRANT SELECT ON inventory_channel_sku_links TO unlisted_stock_name_reader");
   await native.identity.query("GRANT SELECT ON event_store_events TO unlisted_stock_seller_reader");
+  await native.channels.query(
+    "GRANT SELECT ON channels_ebay_card_origins,channels_ebay_sale_links TO unlisted_stock_origin_reader",
+  );
   await native.control
     .query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO unlisted_stock_lease_writer;
         GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO unlisted_stock_lease_writer`);
@@ -196,6 +211,7 @@ function marketplaceOf(side: Side) {
   return marketplaceModule.createServices(pool("marketplace"), {
     commercialTermsResolver,
     openingPrices: createOpeningPriceReader(() => pricing),
+    outsideListingAuthority: createEbayCardOriginAuthority(pool("channels")),
   }) as MarketplaceServices;
 }
 
@@ -1033,6 +1049,58 @@ it.skipIf(!config)(
         await gone();
         console.info("c: what keeps an item from sale");
 
+        // An item that was added from a seller's eBay listing stays off sale while that listing may still sell it.
+        const added = (key: string, own: Data = {}) =>
+          rows("channels", "channels_ebay_card_origins", {
+            account_id: SELLER,
+            item_id: "inv_" + key,
+            binding_id: "bnd_1",
+            external_listing_id: "110000000001",
+            added_at: at,
+            hold_ids: [],
+            retry_at: at,
+            attempts: 0,
+            ...own,
+          });
+        const linked = (key: string, variation: string, account = SELLER) =>
+          rows("channels", "channels_ebay_sale_links", {
+            connection_id: "con_" + key,
+            external_listing_id: "110000000001",
+            variation,
+            account_id: account,
+            listing_id: "lst_" + key,
+            inventory_item_id: "inv_" + key,
+            counted_from: at,
+            sales_from: at,
+            sold_base: 0,
+          });
+        for (const key of ["lent", "answered", "managed", "recorded", "theirs-managed", "other"]) await stocked(key);
+        await stocked("slab-lent", slab(null));
+        for (const key of ["lent", "managed", "recorded", "theirs-managed", "slab-lent"]) await added(key);
+        await added("answered", { confirmed_at: at });
+        await added("other", { account_id: "acc_second" });
+        await linked("managed", "");
+        // One that only records the eBay listing's orders, and one of somebody else.
+        await linked("recorded", "added");
+        await linked("theirs-managed", "", "acc_second");
+        await priced();
+        await confirm();
+        await news();
+        await agree("c-elsewhere", state, said, news);
+        await gone();
+        // While nothing says whether it may, no item goes on sale. Each is tried again.
+        const away = (from: string, to: string) => both("channels", `ALTER TABLE ${from} RENAME TO ${to}`);
+        await confirmed(["lent", "plain"]);
+        await away("channels_ebay_card_origins", "gone_origins");
+        await agree("c-unasked", state, said, news);
+        await away("gone_origins", "channels_ebay_card_origins");
+        await lapse();
+        await agree("c-unasked-then", state, said, news);
+        for (const table of ["channels_ebay_card_origins", "channels_ebay_sale_links"]) {
+          await both("channels", `DELETE FROM ${table}`);
+        }
+        await gone();
+
         // A failure that says nothing of an item makes the review wait half a minute. The item is tried five times.
         await confirmed(["one", "two"], "acc_nobody");
         for (const tag of ["d-nobody", "d-nobody-2", "d-nobody-3", "d-nobody-4", "d-nobody-5", "d-nobody-over"]) {
@@ -1443,6 +1511,9 @@ const RECEIPTS: string[] = [
   "b-turns-then=ran 1 1 1 | processed 1 | ready revision 2; ready revision 2",
   'c-refused=ran 13 11 3 inv_moved=undecided | threw "Ship-from address city is required." | listing revision 3 for 30s | by-hand x4 9.00 USD market not-listed already-listed; coin x4 9.00 US market not-listed command-rejected; elder x4 9.00 USD market not-listed already-listed; elder-withdrawn x4 9.00 USD market listed; euro x4 9.00 eur market listed; faded x4 9.00 USD market not-listed shipping-measure-missing; fine x4 9.00 USD market listed; gone x4 9.00 USD market not-listed inventory-item-not-found; moved x4 9.00 USD market after 1; photo x4 9.00 USD market not-listed photos-required; slab-short x4 19.00 USD market not-listed certification-number-invalid; slab-uncertified x4 19.00 USD market not-listed certification-number-required; sold x4 9.00 USD market | elder-withdrawn: inventory-listings.registered 2, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published; euro: inventory-listings.registered 1, created 9.00 EUR x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published; fine: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published; photo: inventory-listings.registered 1, created 9.00 USD x4, evidence-requirements-refreshed; slab-uncertified: inventory-listings.registered 1, created 19.00 USD x4',
   'c-refused-then=ran 2 1 0 inv_moved=undecided | threw "Ship-from address city is required." | listing revision 3 for 30s | by-hand x4 9.00 USD market not-listed already-listed; coin x4 9.00 US market not-listed command-rejected; elder x4 9.00 USD market not-listed already-listed; elder-withdrawn x4 9.00 USD market listed; euro x4 9.00 eur market listed; faded x4 9.00 USD market not-listed shipping-measure-missing; fine x4 9.00 USD market listed; gone x4 9.00 USD market not-listed inventory-item-not-found; moved x4 9.00 USD market after 2; photo x4 9.00 USD market not-listed photos-required; slab-short x4 19.00 USD market not-listed certification-number-invalid; slab-uncertified x4 19.00 USD market not-listed certification-number-required; sold x4 9.00 USD market not-listed out-of-stock | ',
+  "c-elsewhere=ran 7 7 3 | processed 7 | completed revision 4 | answered x4 9.00 USD market listed; lent x4 9.00 USD market not-listed listed-elsewhere; managed x4 9.00 USD market listed; other x4 9.00 USD market listed; recorded x4 9.00 USD market not-listed listed-elsewhere; slab-lent x4 19.00 USD market not-listed listed-elsewhere; theirs-managed x4 9.00 USD market not-listed listed-elsewhere | answered: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published; lent: inventory-listings.registered 1, created 9.00 USD x4; managed: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published; other: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published; recorded: inventory-listings.registered 1, created 9.00 USD x4; slab-lent: inventory-listings.registered 1, created 19.00 USD x4; theirs-managed: inventory-listings.registered 1, created 9.00 USD x4",
+  'c-unasked=ran 2 0 0 inv_lent=record-unavailable inv_plain=record-unavailable | threw "Whether the item is listed elsewhere is unavailable." | listing revision 3 for 30s | lent x4 9.00 USD market after 1; plain x4 9.00 USD market after 1 | lent: inventory-listings.registered 1, created 9.00 USD x4; plain: inventory-listings.registered 1, created 9.00 USD x4',
+  "c-unasked-then=ran 2 2 1 | processed 2 | completed revision 4 | lent x4 9.00 USD market not-listed listed-elsewhere after 1; plain x4 9.00 USD market listed after 1 | plain: inventory-listing-capacity.committed, evidence-requirements-refreshed, published",
   'd-nobody=ran 2 0 0 inv_one=undecided inv_two=undecided | threw "Account acc_nobody is not available for commercial terms." | listing revision 3 for 30s | one x4 9.00 USD market after 1; two x4 9.00 USD market after 1',
   "d-nobody-waits=ran 0 0 0 | processed 0",
   'd-nobody-2=ran 2 0 0 inv_one=undecided inv_two=undecided | threw "Account acc_nobody is not available for commercial terms." | listing revision 3 for 30s | one x4 9.00 USD market after 2; two x4 9.00 USD market after 2',
