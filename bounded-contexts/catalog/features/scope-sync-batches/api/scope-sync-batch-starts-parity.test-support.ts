@@ -652,7 +652,7 @@ export async function startsOf({ raw, native, control, inc, schemas, role, start
   // may take none still does the first.
   const provider = await startProvider();
   try {
-    for (const [label, variables] of Object.entries({
+    for (const [label, variables] of Object.entries<Readonly<Record<string, string>>>({
       "q-lane": {},
       "q-lane-disabled": { CATALOG_INTEGRATION_WORKER_MODE: "disabled" },
     })) {
