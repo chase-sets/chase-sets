@@ -119,11 +119,12 @@ impl Relay {
     }
 }
 
-/// Whether a second, small group may pass beside the first.
+/// Whether a second group may pass beside the first: none, a small one, or any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Turns {
     One,
     Small,
+    Any,
 }
 
 impl Turns {
@@ -131,7 +132,8 @@ impl Turns {
         match env.text_or("WORKER_NATIVE_TURNS", "one").as_str() {
             "one" => Ok(Self::One),
             "small" => Ok(Self::Small),
-            _ => refuse("WORKER_NATIVE_TURNS must be one or small."),
+            "any" => Ok(Self::Any),
+            _ => refuse("WORKER_NATIVE_TURNS must be one, small or any."),
         }
     }
 }

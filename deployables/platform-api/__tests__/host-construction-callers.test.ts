@@ -19,7 +19,6 @@ function countConstructionCallSites(files: readonly string[], root: string, call
 }
 
 const PRODUCTION_HOST_FILES = [
-  "deployables/platform-api/src/admin-qa-actor-fixtures.ts",
   "deployables/platform-api/src/bootstrap.ts",
   "deployables/platform-api/src/main.ts",
   "deployables/platform-api/src/representative-commerce-state.ts",
@@ -105,7 +104,7 @@ function withHostCensusCorpus(action: (root: string) => void) {
       file,
       source: `${hostCall}\n${file.endsWith("/main.ts") ? "providerModeObservation: config.providerModeObservation" : ""}`,
     })),
-    { file: "deployables/platform-api/__tests__/app.test.ts", source: Array(20).fill(hostCall).join("\n") },
+    { file: "deployables/platform-api/__tests__/app.test.ts", source: Array(21).fill(hostCall).join("\n") },
     { file: "deployables/platform-api/__tests__/database-pools.test.ts", source: hostCall },
   ];
   try {

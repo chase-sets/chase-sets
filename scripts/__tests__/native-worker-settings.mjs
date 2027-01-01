@@ -422,6 +422,7 @@ const written = {
   "a group twice": { ...dev, WORKER_NATIVE_PROJECTION_GROUPS: "policy-pricing, policy-pricing" },
   "a job twice": { ...dev, WORKER_NATIVE_JOBS: "catalog.product-measure-sweep,catalog.product-measure-sweep" },
   "two turns": { ...dev, ...scheduled, WORKER_NATIVE_TURNS: "small" },
+  "two long turns": { ...dev, ...scheduled, WORKER_NATIVE_TURNS: "any" },
   "other turns": { ...dev, ...scheduled, WORKER_NATIVE_TURNS: "Small" },
   "disputes from a time on": { ...dev, LOST_DISPUTE_CANCELLATION_FROM: " 2028-02-29T23:59:59.999Z " },
   "disputes from a day": { ...dev, LOST_DISPUTE_CANCELLATION_FROM: "2027-01-15" },

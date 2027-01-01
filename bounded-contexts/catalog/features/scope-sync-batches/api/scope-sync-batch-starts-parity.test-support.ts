@@ -662,11 +662,12 @@ export async function startsOf({ raw, native, control, inc, schemas, role, start
       await copy();
       provider.heard();
       await alone(label, start({ variables, lane: provider.base }).receipt());
+      const asked = provider.heard().length;
       for (const { says } of await all(
         native,
         `SELECT concat_ws(' ',status,attempt_count,error_message) AS says FROM ${JOBS} WHERE job_kind='import'`,
       ))
-        note(label + "-import", `${String(says)} | asked ${provider.heard().length}`);
+        note(label + "-import", `${String(says)} | asked ${asked}`);
       // Nothing is left that the lane would be asked for before the scope is looked at again.
       expect(await all(native, PENDING), label).toHaveLength(label === "q-lane" ? 0 : 1);
     }

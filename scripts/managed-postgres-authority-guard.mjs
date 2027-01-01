@@ -25,7 +25,6 @@ const JOB_ENV_SECRET_JOBS = new Set(
     "platform-digitalocean-drift-digest.yml digest",
     "platform-preview-cleanup.yml delete-stale-verification-webhooks",
     "platform-preview-cleanup.yml destroy-stale-verification",
-    "platform-staging-admin-qa-actor-fixtures.yml provision-admin-qa-actor-fixtures",
     "platform-staging-admin-smoke.yml staging-admin-smoke-evidence",
     "platform-staging-representative-commerce-state.yml combined-parcel-probe",
     "platform-staging-representative-commerce-state.yml refresh-representative-commerce-state",
