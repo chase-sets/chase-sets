@@ -27,6 +27,33 @@ export const WORKER = "integration-jobs-worker";
 export const JOBS = "catalog_source_observation_integration_durable_jobs";
 export const JOB_EVENTS = "catalog_source_observation_integration_job_events";
 export const UNITS = "catalog_source_observation_integration_work_units";
+/** What the worker asks before it takes the host for a pass, as its registry of native jobs has it. */
+export const PENDING =
+  "SELECT 1 WHERE EXISTS (SELECT 1 FROM catalog_source_observation_integration_durable_jobs WHERE job_kind IN" +
+  " ('import') AND ((status = 'running' AND claim_owner_id IN" +
+  " ('parked:job:catalog.source-observation-integration-jobs.lane-1'," +
+  " 'parked:job:catalog.source-observation-integration-jobs.lane-1~last')) OR ((status = 'queued' OR (status =" +
+  " 'running' AND claimed_until <= now())) AND next_eligible_at <= now()))) OR EXISTS (SELECT 1 FROM" +
+  " catalog_source_observation_integration_work_units AS unit JOIN" +
+  " catalog_source_observation_integration_durable_jobs AS job ON job.job_id = unit.job_id WHERE job.status IN" +
+  " ('queued', 'running') AND job.job_kind IN ('reapply') AND ((unit.state = 'running' AND unit.claim_owner_id =" +
+  " 'parked:job:catalog.source-observation-integration-jobs.lane-1') OR ((unit.state = 'queued' OR (unit.state =" +
+  " 'running' AND unit.claimed_until <= now())) AND (job.status = 'queued' OR unit.job_id NOT IN (SELECT job_id" +
+  " FROM catalog_source_observation_integration_work_units WHERE state = 'queued' AND attempt_count > 0 AND" +
+  " updated_at > now() - LEAST(60000, 1000 * power(2, LEAST(attempt_count - 1, 10))) * interval '1" +
+  " millisecond'))))) OR EXISTS (SELECT 1 FROM catalog_source_observation_integration_durable_jobs AS job WHERE" +
+  " job.status IN ('queued', 'running') AND job.job_kind IN ('reapply') AND (job.claimed_until IS NULL OR" +
+  " job.claimed_until <= now()) AND (job.status <> 'queued' OR coalesce(job.progress->>'total', '') = '0' OR" +
+  " job.created_at <= now() - interval '5 minutes') AND NOT EXISTS (SELECT 1 FROM" +
+  " catalog_source_observation_integration_work_units AS unit WHERE unit.job_id = job.job_id AND unit.state NOT IN" +
+  " ('completed', 'failed', 'skipped'))) OR EXISTS (SELECT 1 FROM catalog_scope_sync_batch_units AS unit JOIN" +
+  " catalog_scope_sync_batches AS batch ON batch.batch_id = unit.batch_id WHERE unit.state IN ('queued', 'running')" +
+  " AND batch.status IN ('queued', 'running') AND (unit.claimed_until IS NULL OR unit.claimed_until < now())) OR" +
+  " EXISTS (SELECT 1 FROM catalog_set_name_requests AS request WHERE request.closed_at IS NULL AND CASE WHEN" +
+  " request.deadline IS NULL THEN NOT EXISTS (SELECT 1 FROM catalog_set_name_requests AS opened WHERE" +
+  " opened.closed_at IS NULL AND opened.deadline IS NOT NULL) ELSE request.deadline <= clock_timestamp() OR" +
+  " (request.attempt_until <= clock_timestamp() AND (request.attempts = 2 OR EXISTS (SELECT 1 FROM" +
+  " catalog_sealed_request_parts AS part WHERE part.request_id = request.request_id))) END)";
 export const roles = [
   "integration_jobs_target_writer",
   "integration_jobs_lease_writer",

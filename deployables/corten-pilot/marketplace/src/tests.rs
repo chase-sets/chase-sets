@@ -39307,7 +39307,7 @@ async fn ebay_sales_shows_how_far_orders_were_read_and_only_what_the_seller_must
         "Orders to check: 6 These are the latest 5. More appear as you finish them.",
         "Order 11-501",
         "Quantity: 2",
-        "This sold while your listings were being checked",
+        "tell whether your stock already includes this sale",
         "storage location isn",
         "eBay listing Order 11-503",
         "tell which item in your stock this was",

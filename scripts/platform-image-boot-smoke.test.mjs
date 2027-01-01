@@ -72,7 +72,7 @@ describe("platform image boot smoke", () => {
     expect(classifyChanges({ changedFiles, workspaces: [] }).dockerImageRequired).toBe(true);
   });
 
-  it("runs before the merge queue and a release publish the image they built", () => {
+  it("runs on the image the merge queue built, and before a release publishes its own", () => {
     const steps = (workflow, job) => parse(readFileSync(`.github/workflows/${workflow}.yml`, "utf8")).jobs[job].steps;
     const local = "chase-sets-platform:pr-validation";
     const released = "${{ steps.release_image.outputs.image }}";
@@ -82,12 +82,12 @@ describe("platform image boot smoke", () => {
         "docker-image",
         "Build runtime image",
         "Boot smoke runtime image",
-        "Push boot-smoked merge-group image",
+        undefined,
         "github.event_name == 'merge_group'",
         `--tag ${local} `,
         `node ./scripts/platform-image-boot-smoke.mjs ${local}`,
         undefined,
-        { PLATFORM_IMAGE: local },
+        undefined,
       ],
       [
         "platform-production",
@@ -104,7 +104,7 @@ describe("platform image boot smoke", () => {
       ],
     ]) {
       const names = steps(workflow, job).map(({ name }) => name);
-      const order = [build, smokeName, push].map((name) => names.indexOf(name));
+      const order = [build, smokeName, ...(push ? [push] : [])].map((name) => names.indexOf(name));
       expect(order).not.toContain(-1);
       expect(order).toEqual([...order].sort((a, b) => a - b));
       const step = steps(workflow, job)[order[1]];
@@ -114,6 +114,7 @@ describe("platform image boot smoke", () => {
       // Only the condition that the job built an image may skip it.
       expect(step.if).toBe(smokeIf);
       expect(steps(workflow, job)[order[0]].run).toContain(buildRun);
+      if (!push) continue;
       expect(steps(workflow, job)[order[2]].env).toMatchObject(pushImage);
       expect(steps(workflow, job)[order[2]].if).toContain(smokeIf);
     }

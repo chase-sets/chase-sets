@@ -132,6 +132,18 @@ after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they 
    is stored and the caller is told why (rule 1 below). The events carry no trace, as in the TypeScript.
 4. `dryRun` is refused, as in the TypeScript.
 
+Two more tools there change a checkout, in `agents/session_tools.rs`: `checkout.select-saved-address` and
+`checkout.cancel-session`. Both take `orders.manage`. The host keeps their keys and runs a call once under its key.
+
+1. An address is one the account saved, by its `adr_` id. The carrier is asked about it and it is stored as at the route.
+   An address the carrier would write another way is refused in words: a tool does not choose between the two.
+2. Where the host has no account at the carrier, the TypeScript API answers that tool. While
+   `CHASE_SETS_CHECKOUT_CLOSED` closes, it is refused with `checkout_closed`.
+3. A cancel lets go of the holds and then ends the checkout, as its buyer's own does, also while checkouts are closed. Of a
+   checkout that is cancelled already it tells that. A hold that Inventory does not know, or that may not be gone, is
+   refused in the words a buyer is told at the route.
+4. Both name the checkout as `chase-sets://checkout/{account}/sessions/{session}`, and the events they stored.
+
 ## What a change stores
 
 1. A cart is a stream, `checkout.cart-{owner}`, and each command on a line is one event. A request
@@ -335,8 +347,9 @@ access their READMEs list, even where the environment does not name them:
     `PROJECTION_INLINE_APPLY_ENABLED` is `true`. That is the best effort of
     [ADR 0025](../../../../../../docs/adr/0025-write-path-inline-projection-apply.md): the worker applies
     every change on both paths, and a read that names a change waits for it. So with the setting on, a cart
-    can show a native change later. Before `checkout:writes` leaves the exceptions of an environment that has
-    it on, measure there how long an addition takes until the cart shows it.
+    can show a native change later: the next read of the cart waits for the worker. An environment that has the
+    setting on and answers Checkout's changes natively, as staging does, should have the time from an addition
+    to the cart that shows it measured. Where that is too long, `checkout:writes` goes back to its exceptions.
 13. A Sell List whose events cannot be read is not changed, and its sender is told 500. The TypeScript routes
     say 400 of it, and name what they could not read.
 14. What a seller confirmed is told from the events of the list. It is 500 unless its event is what the list

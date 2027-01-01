@@ -1686,6 +1686,7 @@ mod job {
     use std::time::Duration;
 
     const STORE_TS: &str = include_str!("../../../read-model/store.ts");
+    const ADDED_TS: &str = include_str!("../../../read-model/added-cards.ts");
     const SHIPPED_TS: &str = include_str!("../../../read-model/shipped.ts");
     const SHIPPING_TS: &str = include_str!("../../../read-model/shipping.ts");
     const RUNTIME_TS: &str = include_str!("../../runtime.ts");
@@ -1729,6 +1730,13 @@ mod job {
             "(ended_at IS NULL OR ended_at>now()-interval '{} seconds')",
             RECHECK_BACK / 1000
         );
+        let cards = flat(ADDED_TS)
+            .replace("${askBackSql}", "interval '86400 seconds'")
+            .replace("${connection}", "reads.connection_id");
+        let (_, added) = cards
+            .split_once("addedCardsCountFromSql = (connection: string) => `")
+            .unwrap();
+        let (added, _) = added.split_once('`').unwrap();
         let store = filled(
             STORE_TS,
             &[
@@ -1741,6 +1749,11 @@ mod job {
                     "readLinkSql",
                     "const readLinkSql = `(ended_at IS NULL OR ended_at>now()-interval '${ebayOrderReading.recheckBackMs / 1000} seconds')`;",
                     &since,
+                ),
+                (
+                    "addedCardsCountFromSql(\"reads.connection_id\")",
+                    "import { addedCardsCountFromSql, addedCardVariation, findCountedCards, nameSoldCards } from \"./added-cards\";",
+                    added,
                 ),
             ],
         );

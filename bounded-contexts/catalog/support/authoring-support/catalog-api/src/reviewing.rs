@@ -150,7 +150,13 @@ pub async fn command(
     };
     let stored = commands.append(&stream, seen.version, [event]).await;
     let stored = stored.map_err(|stop| match stop {
-        Stop::Told(answer) if version.is_some() && answer.status == StatusCode::CONFLICT => stale(),
+        Stop::Told(answer)
+            if version.is_some()
+                && answer.status == StatusCode::CONFLICT
+                && !answer.is_unconfirmed() =>
+        {
+            stale()
+        }
         stop => stop,
     })?;
     commands.commits.record(NAME, &stored);
