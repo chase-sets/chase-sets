@@ -194,7 +194,7 @@ fn refused(stop: Stop) -> Stopped {
         Stop::Because(_, why) => return Stopped::Told(why.into_owned()),
         Stop::Overtaken => BEHIND,
         Stop::Awaited(why) => why,
-        Stop::Failed(failed) => return failed.into(),
+        Stop::Unanswered(failed) | Stop::Failed(failed) => return failed.into(),
         Stop::Told(answer) if answer.body["error"]["code"] == "listing_evidence_incomplete" => {
             NOT_READY
         }
@@ -307,7 +307,9 @@ mod tests {
             panic!("it is told")
         };
         assert!(words.starts_with(STILL_LOADING) && words.ends_with(ASK_ANEW));
-        let failed = refused(Stop::Failed(Failed("a connection was lost".into())));
-        assert!(matches!(failed, Stopped::Failed(_)));
+        for unknown in [Stop::Failed, Stop::Unanswered] {
+            let failed = refused(unknown(Failed("a connection was lost".into())));
+            assert!(matches!(failed, Stopped::Failed(_)));
+        }
     }
 }

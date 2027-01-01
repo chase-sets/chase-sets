@@ -301,7 +301,9 @@ a context taken out takes its exceptions with it.
    API, those it shows and those it takes. Without the program it leaves those it takes. Giving it the bucket turns on
    `GET /api/marketplace/support-requests/{id}/attachments/{attachmentId}` wherever `platform-operations` is answered,
    in production too, and `GET /api/marketplace/operations/return-intake/evidence/{attachmentId}` wherever
-   `fulfillment` is, unless they are handed back.
+   `fulfillment` is, unless they are handed back. With the bucket and the program a new listing that comes with its
+   photos is answered here wherever `marketplace`'s writes are, also where the photo routes are left to the TypeScript
+   API by name.
 19. The settings of the mounts `ebay-account-deletion`
    ([README](../../../bounded-contexts/channels/features/ebay-account-deletion/api/ebay-deletion-api/README.md#settings))
    and `ebay-sellers`

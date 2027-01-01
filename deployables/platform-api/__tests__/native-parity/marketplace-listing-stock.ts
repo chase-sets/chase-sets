@@ -30,6 +30,7 @@ import { align, attempt, context, doors, events, last, refused, storing, whyNot 
 import { changed, prepare } from "./marketplace-seller-settings";
 import { card, cards, listing, place, product, raw, type Row } from "./marketplace-words";
 import * as strikes from "./marketplace-strikes";
+import { slowly } from "./slow-commits";
 
 const [quantity, publish] = ["quantity-cap", "publish"] as const;
 const [set, published] = ["quantity-cap-updated", "published"] as const;
@@ -650,6 +651,25 @@ export async function stockBroken(bench: Bench) {
   await storing(bench, "the quantity of a caller who left", 0, () =>
     compare.same("the quantity of a caller who left", 200, left, { door: "back" }),
   );
+  await bench.sync();
+}
+
+/** A COMMIT that answers too late: the listing is read again and tells what was stored. */
+export async function stockUnanswered(bench: Bench) {
+  await begin(bench);
+  const put = post(bench, await stocked(bench, 9, [onSale]), quantity, of(3));
+  const go = post(bench, await stocked(bench, 9), publish, named());
+  for (const [step, kind, ask] of [
+    [quantity, set, put],
+    [publish, published, go],
+  ] as const) {
+    const name = `${step} without an answer`;
+    await slowly(bench, context, `marketplace.listing.${kind}`, async () => {
+      await bench.compare.same(name, 200, ask);
+    });
+    await align(bench);
+    await storing(bench, `${name}, again`, 0, () => bench.compare.same(`${name}, again`, 200, ask, { door: "back" }));
+  }
   await bench.sync();
 }
 
