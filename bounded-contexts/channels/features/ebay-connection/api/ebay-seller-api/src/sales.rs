@@ -153,12 +153,12 @@ fn said(sent: &Value) -> Option<Said> {
 pub async fn checked(of: &Sellers, which: Of, sent: &Value) -> Result<Value, Stop> {
     let said = said(sent).ok_or(INVALID)?;
     let whose = which.clone();
-    within(&of.db, async move |handler| {
+    within(&of.channels, async move |handler| {
         answer(handler, &whose, &said).await?;
         Ok(Ok(()))
     })
     .await?;
-    let sales = status(&of.db, &which).await?;
+    let sales = status(&of.channels, &which).await?;
     Ok(json!({ "authorizationAvailable": of.is_enabled(), "sales": sales }))
 }
 

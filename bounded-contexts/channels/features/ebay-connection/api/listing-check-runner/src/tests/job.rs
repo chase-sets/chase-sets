@@ -10,9 +10,10 @@ use crate::{
             SETTLE as WAIT,
         },
         context,
+        judging::{CHECK, FACTS, LISTED},
         listings::{
-            self, AWAIT, CHECK, DROP, FACTS, LISTED, POSTPONE, POSTPONE_ALL, PUBLISHED, REFUSE,
-            REMEMBER, STARTED, backoff,
+            self, AWAIT, DROP, POSTPONE, POSTPONE_ALL, PUBLISHED, REFUSE, REMEMBER, STARTED,
+            backoff,
         },
         sales::{self, END, READS, SETTLED},
         state::{HEAD, LINK_VERSION, fence, places},

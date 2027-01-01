@@ -1168,6 +1168,8 @@ dependencies = [
  "chase-sets-channels-ebay-orders-runner",
  "chase-sets-channels-observation-retry-runner",
  "chase-sets-event-store",
+ "chase-sets-marketplace-listing-photos",
+ "chase-sets-marketplace-public-gallery",
  "chase-sets-projection-runner",
  "chrono",
  "http",
@@ -1551,6 +1553,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-runner",
+ "chase-sets-marketplace-public-gallery",
  "chase-sets-object-storage",
  "chase-sets-projection-runner",
  "futures-util",

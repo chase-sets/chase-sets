@@ -81,7 +81,7 @@ pub async fn declined(of: &Sellers, account: String, sent: &Value) -> Result<Val
     let state = hashed(state).ok_or(Stop::Refused("invalid-state"))?;
     let environment = ebay.environment().as_str();
     let ru_name = of.settings.ru_name.clone();
-    within(&of.db, async move |handler| {
+    within(&of.channels, async move |handler| {
         let consumed = handler
             .rows(CONSUME, &[&now(), &state, &account, &environment, &ru_name])
             .await?;

@@ -5,6 +5,7 @@ mod connection;
 #[cfg(test)]
 mod incumbent_tests;
 mod labels;
+mod listings;
 mod sales;
 mod settings;
 mod signing_in;
@@ -15,8 +16,19 @@ use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Mount, Refusals, Rule,
     Setting, Waits, coerce,
 };
-use chase_sets_channels_ebay::Custody;
+use chase_sets_channels_ebay::{
+    Custody,
+    postgres::{Credential, Ungranted, granted},
+};
+use chase_sets_channels_ebay_listing_check_runner::{
+    Refusal,
+    postgres::{
+        self as checks,
+        state::{Standing, standing},
+    },
+};
 use chase_sets_event_store::{Client, Pool, room::changes_only_databases};
+use chase_sets_marketplace_public_gallery::{self as gallery, Base};
 use chase_sets_projection_runner::postgres::{Error, Handler};
 use chrono::{DateTime, Utc};
 use http::{HeaderValue, Method, StatusCode, header};
@@ -26,12 +38,15 @@ use std::sync::Arc;
 /// The mount. Its rows are in the database of Channels.
 pub const NAME: &str = "ebay-sellers";
 const CHANNELS: &str = "channels";
+/// Where a seller's listings have their photos.
+const MARKETPLACE: &str = "marketplace";
 
 const CONSENT: &str = "/api/channels/ebay/consent";
 const DECLINED: &str = "/api/channels/ebay/declined";
 const CONNECTION: &str = "/api/channels/ebay/connections/{id}";
 const CHECKED: &str = "/api/channels/ebay/connections/{id}/orders/checked";
 const LABELS: &str = "/api/channels/ebay/connections/{id}/listing-labels";
+const LISTINGS: &str = "/api/channels/ebay/connections/{id}/new-listings";
 
 const VIEW: &str = "channels.view";
 const MANAGE: &str = "channels.manage";
@@ -63,15 +78,17 @@ pub static CONTEXT: Context = Context {
         rules: &[
             rule(Method::GET, CONSENT, VIEW, Waits::All),
             rule(Method::GET, CONNECTION, VIEW, Waits::All),
+            rule(Method::GET, LISTINGS, VIEW, Waits::All),
             rule(Method::GET, LABELS, VIEW, Waits::All),
             rule(Method::POST, DECLINED, MANAGE, Waits::None),
             rule(Method::POST, CHECKED, MANAGE, Waits::None),
+            rule(Method::POST, LISTINGS, MANAGE, Waits::None),
             rule(Method::POST, LABELS, MANAGE, Waits::None),
         ],
         relayed: &[],
         projections: chase_sets_channels_api::PROJECTIONS,
     },
-    reads: &[CHANNELS],
+    reads: &[CHANNELS, MARKETPLACE],
     settings: &[
         optional(settings::CLIENT_ID),
         optional(settings::CLIENT_SECRET),
@@ -80,6 +97,10 @@ pub static CONTEXT: Context = Context {
         optional(settings::ENVIRONMENT),
         optional(settings::KEYRING),
         optional(settings::LABELS),
+        optional(gallery::PROFILE),
+        optional(gallery::PHOTO_BASE),
+        optional(gallery::PHOTO_STORAGE),
+        optional(gallery::CATALOG_BASE),
     ],
     answers: |hosted| Arc::new(Sellers::new(hosted)),
 };
@@ -104,7 +125,10 @@ const UNAVAILABLE: Stop = Stop::Refused("unavailable");
 const INVALID: Stop = Stop::Refused("invalid-request");
 
 struct Sellers {
-    db: Pool,
+    channels: Pool,
+    marketplace: Pool,
+    /// Where photos are served from. Without it no listing has one.
+    photos: Option<Base>,
     custody: Arc<Custody>,
     settings: settings::Rest,
 }
@@ -116,7 +140,9 @@ impl Sellers {
         let settings = Settings::read(|name| hosted.setting(name));
         let settings = settings.unwrap_or_else(|(name, why)| panic!("{name} {why}"));
         Self {
-            db: hosted.database(CHANNELS),
+            channels: hosted.database(CHANNELS),
+            marketplace: hosted.database(MARKETPLACE),
+            photos: Base::configured(|name| hosted.setting(name)),
             custody: Arc::new(settings.custody),
             settings: settings.rest,
         }
@@ -142,6 +168,7 @@ impl Sellers {
         let told = match (rule.path, &rule.method) {
             (CONNECTION, _) => connection::shown(self, of, caller.may(sales::VIEW)).await?,
             (LABELS, &Method::GET) if caller.may(MANAGE) => labels::shown(self, of).await?,
+            (LISTINGS, &Method::GET) if caller.may(MANAGE) => listings::shown(self, of).await?,
             (CHECKED, _) if caller.may(sales::VIEW) && caller.may(sales::MANAGE) => {
                 let sent = sent(call.body).await?;
                 sales::checked(self, of, &sent).await?
@@ -149,6 +176,10 @@ impl Sellers {
             (LABELS, &Method::POST) => {
                 let sent = sent(call.body).await?;
                 labels::changed(self, of, &caller, &sent).await?
+            }
+            (LISTINGS, &Method::POST) => {
+                let sent = sent(call.body).await?;
+                listings::changed(self, of, &caller, &sent).await?
             }
             (DECLINED, _) => {
                 let sent = sent(call.body).await?;
@@ -206,6 +237,28 @@ where
     let done = done.map_err(Stop::Refused)?;
     session.commit().await.map_err(failed)?;
     Ok(done)
+}
+
+/// The seller's current credential, which opens, and what they chose for eBay, whose rows stay locked
+/// until the transaction ends (`withSellerSetupCredential` and `readEbayMatchState`).
+async fn chosen(handler: &Handler<'_>, custody: &Custody, of: &Of) -> Done<(Credential, Standing)> {
+    let Of {
+        account,
+        connection,
+    } = of;
+    let credential = match granted(handler, custody, account, connection).await? {
+        Ok(granted) => granted.credential,
+        Err(Ungranted::Here) => return Ok(Err("unavailable")),
+        Err(Ungranted::Missing) => return Ok(Err("stale-authorization")),
+        Err(Ungranted::NotCurrent) => return Ok(Err("credential-not-current")),
+    };
+    match standing(handler, &credential, account, connection).await {
+        Ok(standing) => Ok(Ok((credential, standing))),
+        Err(checks::Stop::Refused(why)) => Ok(Err(why.as_str())),
+        // A connection whose history cannot be read has nothing its seller chose.
+        Err(checks::Stop::Failed(Error::Handler)) => Ok(Err(Refusal::InvalidSelection.as_str())),
+        Err(checks::Stop::Failed(error)) => Err(error),
+    }
 }
 
 /// `new Date()`, which keeps whole milliseconds.

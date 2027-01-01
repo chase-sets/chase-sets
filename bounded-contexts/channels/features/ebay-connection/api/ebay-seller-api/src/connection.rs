@@ -13,12 +13,15 @@ pub const STOPPED: &str = "SELECT 1 FROM channels_ebay_credential_refresh WHERE 
 /// `GET /connections/{id}`: null for a connection that is not this seller's.
 pub async fn shown(of: &Sellers, which: Of, sees_sales: bool) -> Result<Value, Stop> {
     let asked = which.clone();
-    let found = within(&of.db, async move |handler| detail(handler, &asked).await).await?;
+    let found = within(&of.channels, async move |handler| {
+        detail(handler, &asked).await
+    })
+    .await?;
     let Some(mut detail) = found else {
         return Ok(Value::Null);
     };
     let sales = match sees_sales {
-        true => sales::status(&of.db, &which).await?,
+        true => sales::status(&of.channels, &which).await?,
         false => Value::Null,
     };
     detail.insert("authorizationAvailable".into(), of.is_enabled().into());

@@ -1,13 +1,9 @@
 //! The custom labels a seller lets Chase Sets give their eBay listings (`listingLabels` of
 //! `ebay-listing-labels/api/runtime.ts`). Asking eBay is the worker's.
 
-use crate::{Done, Of, Sellers, Stop, UNAVAILABLE, closed, within};
+use crate::{Done, Of, Sellers, Stop, UNAVAILABLE, chosen, closed, within};
 use chase_sets_api_mounts::Caller;
-use chase_sets_channels_ebay::postgres::{Ungranted, granted};
-use chase_sets_channels_ebay_listing_check_runner::{
-    Refusal,
-    postgres::{self as checks, state::standing},
-};
+use chase_sets_channels_ebay_listing_check_runner::Refusal;
 use chase_sets_projection_runner::postgres::{Error, Handler, row::node_row};
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, sync::Arc};
@@ -94,25 +90,10 @@ pub async fn changed(
 
 async fn labels(of: &Sellers, which: Of, wanted: Option<Wanted>) -> Result<Value, Stop> {
     let custody = Arc::clone(&of.custody);
-    within(&of.db, async move |handler| {
-        let Of {
-            account,
-            connection,
-        } = &which;
-        let credential = match granted(handler, &custody, account, connection).await? {
-            Ok(granted) => granted.credential,
-            Err(Ungranted::Here) => return Ok(Err("unavailable")),
-            Err(Ungranted::Missing) => return Ok(Err("stale-authorization")),
-            Err(Ungranted::NotCurrent) => return Ok(Err("credential-not-current")),
-        };
-        let standing = match standing(handler, &credential, account, connection).await {
-            Ok(standing) => standing,
-            Err(checks::Stop::Refused(why)) => return Ok(Err(why.as_str())),
-            // A connection whose history cannot be read has nothing its seller chose.
-            Err(checks::Stop::Failed(Error::Handler)) => {
-                return Ok(Err(Refusal::InvalidSelection.as_str()));
-            }
-            Err(checks::Stop::Failed(error)) => return Err(error),
+    within(&of.channels, async move |handler| {
+        let standing = match chosen(handler, &custody, &which).await? {
+            Ok((_, standing)) => standing,
+            Err(why) => return Ok(Err(why)),
         };
         let is_open = standing.scope.writable && standing.census;
         let wanted = match wanted {

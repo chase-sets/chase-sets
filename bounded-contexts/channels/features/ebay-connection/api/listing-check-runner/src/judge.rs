@@ -4,15 +4,16 @@ use chase_sets_channels_desired_state_runner::{
     compose::{self, Composed, Connection, Listing, Reference, Settings, compose},
     link::Link,
 };
-use chase_sets_channels_ebay_setup_check_runner::problems::{Problem, stops};
+use chase_sets_channels_ebay_setup_check_runner::problems::{Problem as Wrong, stops};
 use chase_sets_channels_ebay_setup_runner::Selection;
 use chase_sets_projection_runner::js;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 /// eBay's category for a single trading card, raw or graded.
 pub const SINGLE_CARDS: &str = "183454";
 /// eBay refuses a fixed price below this many cents.
-const LEAST: i64 = 99;
+pub const LEAST: i64 = 99;
 // In UTF-16 units, as eBay's limits are read there.
 const TITLE: usize = 80;
 const ASPECT: usize = 65;
@@ -66,19 +67,84 @@ pub struct Scope {
     pub settings: Settings,
     pub setup: Selection,
     /// What the last check of the setup found wrong with it.
-    pub problems: Vec<Problem>,
+    pub problems: Vec<Wrong>,
     pub scan: Scan,
-    /// The certificates of the graded cards the last check saw for sale on eBay.
-    pub listed: HashSet<String>,
+    /// The graded cards the last check saw for sale on eBay.
+    pub listed: Vec<Slab>,
+}
+
+/// A graded card the seller's last check saw for sale on eBay (`ListedSlab`). The page tells it
+/// in the order it is stored in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Slab {
+    pub title: Option<String>,
+    pub certificate: String,
+}
+
+/// What stops a listing and its seller can change (`newListingProblems`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Problem {
+    Matches,
+    Location,
+    Setup,
+    Price,
+    Condition,
+    Sealed,
+    Game,
+    Settings,
+}
+
+impl Problem {
+    /// All of them, in the order a seller is shown them.
+    pub const ALL: [Self; 8] = [
+        Self::Matches,
+        Self::Location,
+        Self::Setup,
+        Self::Price,
+        Self::Condition,
+        Self::Sealed,
+        Self::Game,
+        Self::Settings,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Matches => "matches",
+            Self::Location => "location",
+            Self::Setup => "setup",
+            Self::Price => "price",
+            Self::Condition => "condition",
+            Self::Sealed => "sealed",
+            Self::Game => "game",
+            Self::Settings => "settings",
+        }
+    }
 }
 
 /// Why a listing cannot be sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stopped {
+    Problem(Problem),
+    /// eBay has this same slab in another listing.
+    OnEbay(Slab),
+    /// Sold out, not for sale, or already on eBay: nothing its seller is told.
+    Unavailable,
+    /// Stored facts that say nothing a later update could follow.
+    Unread,
+}
+
+impl Stopped {
     /// Only the seller's eBay setup is in the way.
-    Setup,
-    /// Anything else: the page that shows a seller what asks the incumbent.
-    Other,
+    pub(crate) const SETUP: Self = Self::Problem(Problem::Setup);
+
+    /// What the seller can change, where there is something.
+    pub fn problem(&self) -> Option<Problem> {
+        match self {
+            Self::Problem(problem) => Some(*problem),
+            Self::OnEbay(_) => Some(Problem::Matches),
+            Self::Unavailable | Self::Unread => None,
+        }
+    }
 }
 
 /// Everything eBay needs for a listing it does not have yet, apart from its photos
@@ -101,38 +167,39 @@ pub struct New {
     pub policies: [String; 3],
 }
 
-/// The listing as eBay would get it now, or what stops it (`judgeNewEbayListing`).
-pub fn judge(scope: &Scope, facts: &Facts) -> Result<New, Stopped> {
-    let listing = described(scope, facts).ok_or(Stopped::Other)?;
-    // Last, so a listing that something else stops too is not kept for this.
-    if stops(&scope.problems, &listing.location) {
-        return Err(Stopped::Setup);
+/// Why a composed listing may be blocked when only the seller's own rules are in the way, and when
+/// its price is as well.
+const RULES: [&str; 3] = [
+    "listing-excluded",
+    "category-not-allowed",
+    "low-stock-withheld",
+];
+const PRICES: [&str; 3] = ["missing-price", "price-out-of-range", "invalid-currency"];
+
+fn blocked(reasons: &[&str]) -> Stopped {
+    if reasons.iter().all(|reason| RULES.contains(reason)) {
+        return Stopped::Problem(Problem::Settings);
     }
-    Ok(listing)
+    let price = |reason: &&str| RULES.contains(reason) || PRICES.contains(reason);
+    if reasons.iter().all(price) {
+        return Stopped::Problem(Problem::Price);
+    }
+    Stopped::Unavailable
 }
 
-/// The listing without regard to what is wrong with the setup.
-fn described(scope: &Scope, facts: &Facts) -> Option<New> {
+/// The listing as eBay would get it now, or the first thing that stops it
+/// (`judgeNewEbayListing`).
+pub fn judge(scope: &Scope, facts: &Facts) -> Result<New, Stopped> {
     let Scope { setup, scan, .. } = scope;
     let Facts {
         listing, item_id, ..
     } = facts;
-    let known = scan.held_items.contains(item_id)
-        || facts
-            .products
-            .iter()
-            .any(|p| scan.held_products.contains(p))
-        || (scan.assigned.iter()).any(|known| known.link.inventory_item_id == *item_id);
-    let graded = listing.graded.as_ref();
-    let said = |member: &str| graded.and_then(|card| card[member].as_str());
-    let certificate = condition::certificate(said("certificationNumber"));
-    let certificate = condition::identifying(certificate.as_deref());
-    // A certificate names one physical card, so stock added since the check is found by it too.
-    if known || certificate.is_some_and(|slab| scope.listed.contains(slab)) {
-        return None;
+    let mut assigned = scan.assigned.iter();
+    let known = assigned.find(|known| known.link.inventory_item_id == *item_id);
+    if known.is_some_and(|it| it.managed && it.link.connection_id == scope.connection.id) {
+        return Err(Stopped::Unavailable);
     }
     // Prices, quantities and the seller's own rules are the ones every later update follows.
-    // Stored facts those updates could not follow stop the listing as well.
     let composed = compose(&compose::Facts {
         connection: &scope.connection,
         settings: Some(&scope.settings),
@@ -142,30 +209,63 @@ fn described(scope: &Scope, facts: &Facts) -> Option<New> {
         current: true,
         link: &Link::default(),
     });
-    let Ok(Composed::Desired { content, .. }) = composed else {
-        return None;
+    let content = match composed.map_err(|_| Stopped::Unread)? {
+        Composed::Blocked(reasons) => return Err(blocked(&reasons)),
+        Composed::Desired { content, .. } => content,
     };
-    let quantity = content["quantity"].as_i64()?;
-    let price = content["price"]["amountMinor"].as_i64()?;
     let [name, subtitle, summary] = &listing.texts;
-    let name = name.as_deref()?;
-    let subtitle = subtitle.as_deref().unwrap_or_default();
-    let summary = summary.as_deref().unwrap_or_default();
+    let name = name.as_deref().ok_or(Stopped::Unavailable)?;
+    let quantity = content["quantity"].as_i64().ok_or(Stopped::Unread)?;
+    let price = content["price"]["amountMinor"].as_i64();
+    let price = price.ok_or(Stopped::Unread)?;
+
+    let graded = listing.graded.as_ref();
+    let said = |member: &str| graded.and_then(|card| card[member].as_str());
+    let certificate = condition::certificate(said("certificationNumber"));
+    let certificate = condition::identifying(certificate.as_deref());
+    // A certificate names one physical card, so stock added since the check is found by it too.
+    let mut listed = scope.listed.iter();
+    if let Some(slab) = listed.find(|slab| certificate == Some(slab.certificate.as_str())) {
+        return Err(Stopped::OnEbay(slab.clone()));
+    }
+    let stop = |problem| Err(Stopped::Problem(problem));
+    let mut products = facts.products.iter();
+    if known.is_some()
+        || scan.held_items.contains(item_id)
+        || products.any(|product| scan.held_products.contains(product))
+    {
+        return stop(Problem::Matches);
+    }
 
     let options = condition::chosen(&listing.options);
-    if price < LEAST || (graded.is_none() && options.is_empty()) {
-        return None;
+    if graded.is_none() && options.is_empty() {
+        return stop(Problem::Sealed);
     }
-    let game = game(&listing.categories, &facts.games)?.to_owned();
-    let condition = condition::of(&options, graded.is_some())?;
+    let Some(game) = game(&listing.categories, &facts.games) else {
+        return stop(Problem::Game);
+    };
+    let Some(condition) = condition::of(&options, graded.is_some()) else {
+        return stop(Problem::Condition);
+    };
+    if price < LEAST {
+        return stop(Problem::Price);
+    }
     let mut pairs = setup.locations.iter();
-    let pair = pairs.find(|pair| facts.storage.as_ref() == Some(&pair.storage))?;
+    let pair = pairs.find(|pair| facts.storage.as_ref() == Some(&pair.storage));
+    let Some(pair) = pair else {
+        return stop(Problem::Location);
+    };
+    // Last, so a listing that something else stops too is not kept for this.
+    if stops(&scope.problems, &pair.location.id) {
+        return Err(Stopped::SETUP);
+    }
     let policy = |kind: &str| {
         let mut policies = setup.policies.iter();
-        policies
-            .find(|(known, _)| known == kind)
-            .map(|(_, policy)| policy.id.clone())
+        let policy = policies.find(|(known, _)| known == kind);
+        policy.map(|(_, it)| it.id.clone()).ok_or(Stopped::Unread)
     };
+    let subtitle = subtitle.as_deref().unwrap_or_default();
+    let summary = summary.as_deref().unwrap_or_default();
 
     let slab = said("gradingCompany").zip(said("grade"));
     let slab = slab.map(|(company, grade)| format!("{company} {grade}"));
@@ -178,14 +278,14 @@ fn described(scope: &Scope, facts: &Facts) -> Option<New> {
     }
     lines.retain(|line| !line.is_empty());
     let lines = lines.iter().map(|line| format!("<p>{}</p>", escaped(line)));
-    Some(New {
+    Ok(New {
         sku: sku(item_id),
         title: shorten(
             &[slab.as_deref().unwrap_or_default(), name, subtitle],
             TITLE,
         ),
         description: lines.collect(),
-        game,
+        game: game.to_owned(),
         card: shorten(&[card], ASPECT),
         number: number.map(|number| shorten(&[number], ASPECT)),
         condition,

@@ -1,18 +1,15 @@
 //! The listings a seller asked for that eBay does not have yet
 //! (`ebay-publication/api/new-listings.ts`).
-use super::{Pass, Stop, context, get, now, sales, sales::Since, state, whole_ms};
+use super::{Pass, Stop, context, get, judging, now, sales, sales::Since, state, whole_ms};
 use crate::{
     Refusal,
     draft::{self, Refused},
-    judge::{self, Facts, New, Stopped, judge},
+    judge::{New, Stopped, judge},
     matching::{Assignment, Link, Scan},
     sha256, sku,
 };
-use chase_sets_channels_desired_state_runner::{
-    compose::{Connection, EBAY, channel_listing},
-    postgres::{buffer, presented, publishable_units, settings},
-};
-use chase_sets_channels_ebay_setup_check_runner::{postgres::problems, problems::Problem};
+use chase_sets_channels_desired_state_runner::compose::{EBAY, channel_listing};
+use chase_sets_channels_ebay_setup_check_runner::postgres::problems;
 use chase_sets_channels_outbound_operations_runner::postgres::{
     held::{self, Cutover},
     writers::ConnectionHealth,
@@ -80,46 +77,10 @@ pub(crate) const POSTPONE_ALL: &str =
        attempts=attempts-CASE WHEN lease_id=$2::text::uuid THEN 1 ELSE 0 END
      WHERE connection_id=$1 AND (lease_id=$2::text::uuid OR due_at<=now())";
 pub(crate) const DROP: &str = "DELETE FROM channels_ebay_new_listings WHERE connection_id=$1 AND listing_id=$2 AND lease_id=$3::text::uuid";
-pub(crate) const CHECK: &str = "SELECT state FROM channels_ebay_listing_checks WHERE binding_id=$1";
-/// The graded cards the last finished check saw for sale on eBay, whatever the seller answered
-/// about them. Null when there is no such check to read: none ran, or its list is shown
-/// beside a confirmation that failed.
-pub(crate) const LISTED: &str = "SELECT CASE WHEN result ? 'rows' AND NOT result ? 'state' THEN COALESCE((
-       SELECT jsonb_agg(jsonb_build_object('certificate',seen->>'certificate','title',seen->>'title'))
-       FROM jsonb_array_elements((result->'rows')||COALESCE(result#>'{legacy,rows}','[]')) seen
-       WHERE seen->>'certificate' IS NOT NULL AND seen->>'quantity' IS DISTINCT FROM '0' AND NOT seen ? 'ended'
-     ),'[]') END AS listed
-     FROM channels_ebay_listing_checks WHERE binding_id=$1";
 /// eBay stops naming an offer's SKU once it sells out, so the next check looks these up
 /// itself.
 pub(crate) const REMEMBER: &str =
     "UPDATE channels_ebay_listing_checks SET skus=skus||$2::text::jsonb WHERE binding_id=$1";
-pub(crate) const FACTS: &str = "SELECT listing.*,COALESCE(availability.status,'available') AS seller_availability_status,
-       item.total_quantity,item.storage_location_id,
-       settings.publish_quantity_cap,settings.low_stock_withhold_units,
-       allocation.mode AS allocation_mode,allocation.partitions AS allocation_partitions,
-       (SELECT COALESCE(SUM(hold.quantity),0) FROM channels_inventory_hold_facts hold
-         WHERE hold.item_id=listing.inventory_item_id AND hold.status='active') AS held_quantity,
-       ARRAY(SELECT category.category_id FROM channels_catalog_item_category_facts category
-         WHERE category.catalog_item_id=listing.catalog_item_id AND category.assigned ORDER BY category.category_id) AS category_ids,
-       COALESCE((SELECT jsonb_agg(jsonb_build_object('categoryId', category.category_id,
-           'gameName', category_fact.ebay_game_name) ORDER BY category.category_id)
-         FROM channels_catalog_item_category_facts category
-         LEFT JOIN channels_catalog_category_facts category_fact ON category_fact.category_id=category.category_id
-         WHERE category.catalog_item_id=listing.catalog_item_id AND category.assigned), '[]'::jsonb) AS ebay_game_categories,
-       ARRAY(SELECT reference.external_key FROM channels_external_product_reference_facts reference
-         WHERE reference.provider_key='ebay' AND reference.link_state='linked'
-           AND reference.catalog_item_id=listing.catalog_item_id
-           AND reference.selected_option_key=listing.selected_option_key ORDER BY reference.external_key) AS products
-     FROM channels_listing_publication_facts listing
-     LEFT JOIN channels_inventory_item_facts item ON item.item_id=listing.inventory_item_id AND item.account_id=listing.account_id
-     LEFT JOIN channels_inventory_allocation_facts allocation ON allocation.item_id=listing.inventory_item_id
-       AND allocation.account_id=listing.account_id
-     LEFT JOIN channels_connection_publication_settings settings ON settings.connection_id=$2
-     LEFT JOIN channels_seller_availability_facts availability ON availability.account_id=listing.account_id
-     WHERE listing.account_id=$1 AND listing.listing_id=ANY($3::text[])
-     ORDER BY listing.item_title,listing.listing_id";
-
 /// One seller's oldest waiting listings, which this pass took.
 struct Claim {
     connection: String,
@@ -324,46 +285,6 @@ async fn take(handler: &Handler<'_>, environment: &str) -> Result<Option<Claim>,
     }))
 }
 
-/// The seller's setup and last check, the state of the one after it, and what is wrong with
-/// the setup.
-async fn standing(
-    pass: &Pass<'_, '_>,
-    handler: &Handler<'_>,
-    claim: &Claim,
-) -> Result<(state::State, Option<String>, Vec<Problem>), Stop> {
-    let (account, connection) = (&claim.account, &claim.connection);
-    let state = state::read(pass, handler, account, connection).await?;
-    let check = handler.rows(CHECK, &[&state.scope.binding_id]).await?;
-    let check = check.first().map(|row| get(row, "state")).transpose()?;
-    let wrong = problems(handler, account, connection, state.scope.setup_generation).await?;
-    Ok((state, check, wrong.ok_or(Refusal::InvalidSelection)?))
-}
-
-/// The check that links can be added to: a finished one of the setup in use now.
-fn finished<'a>(state: &'a state::State, check: Option<&str>) -> Option<&'a Scan> {
-    let scan = &state.head.as_ref()?.scan;
-    let stands = scan.connection_id == state.scope.connection_id
-        && scan.setup_generation == state.scope.setup_generation
-        && check.is_none_or(|state| state == "complete");
-    stands.then_some(scan)
-}
-
-/// The certificates of [`LISTED`], or None without a check that says.
-async fn listed(handler: &Handler<'_>, binding: &str) -> Result<Option<HashSet<String>>, Error> {
-    let rows = handler.rows(LISTED, &[&binding]).await?;
-    let slabs: Option<Value> = match rows.first() {
-        Some(row) => get(row, "listed")?,
-        None => None,
-    };
-    let Some(slabs) = slabs else {
-        return Ok(None);
-    };
-    let slabs = slabs.as_array().ok_or(Error::State)?.iter();
-    let certificates = slabs.map(|slab| slab["certificate"].as_str().map(str::to_owned));
-    let certificates: Option<_> = certificates.collect();
-    certificates.map(Some).ok_or(Error::State)
-}
-
 /// What these listings should say on eBay right now, or None while eBay may not be changed
 /// (`readWork`). One without facts is in no answer.
 async fn wanted(
@@ -373,9 +294,9 @@ async fn wanted(
     listings: &[&str],
 ) -> Result<Option<Wanted>, Stop> {
     let (connection, account) = (&claim.connection, &claim.account);
-    let (state, check, problems) = standing(pass, handler, claim).await?;
-    let settings = settings(handler, connection).await?;
-    let listed = listed(handler, &state.scope.binding_id).await?;
+    let state = state::read(pass, handler, account, connection).await?;
+    let last = state.head.as_ref().map(|head| &head.scan);
+    let ground = judging::ground(handler, account, &state.scope, state.setup, last).await?;
     let at = append::now()?;
     let killed = held::kill_switch(handler, &at).await?;
     let holds = held::sources(
@@ -387,61 +308,19 @@ async fn wanted(
         &at,
     )
     .await?;
-    // What the seller has on eBay outside the Inventory API must be known as well.
-    let scan = finished(&state, check.as_deref())
-        .filter(|scan| !scan.unidentified && scan.legacy.as_deref() == Some("complete"))
-        .filter(|_| state.scope.writable && holds.is_empty())
-        .cloned();
-    let (Some(scan), Some(listed), Some(settings)) = (scan, listed, settings) else {
+    let Some(scope) = ground.scope.filter(|_| holds.is_empty()) else {
         return Ok(None);
     };
-    let scope = judge::Scope {
-        connection: Connection {
-            id: connection.clone(),
-            account: account.clone(),
-            provider: EBAY.into(),
-            active: true,
-        },
-        settings,
-        setup: state.setup,
-        problems,
-        scan,
-        listed,
-    };
-    let buffer = buffer(handler).await?;
-    let rows = handler
-        .rows(FACTS, &[account, connection, &listings])
-        .await?;
-    let works = rows.iter().map(|row| {
-        let units = [
-            get(row, "publish_quantity_cap")?,
-            get(row, "low_stock_withhold_units")?,
-        ];
-        let quantity = publishable_units(row, connection, units, buffer)?;
-        let facts = Facts {
-            listing_id: get(row, "listing_id")?,
-            listing: presented(row, get(row, "category_ids")?, quantity)?,
-            item_id: get(row, "inventory_item_id")?,
-            storage: get(row, "storage_location_id")?,
-            products: get(row, "products")?,
-            games: games(&get(row, "ebay_game_categories")?),
-        };
+    let facts = judging::facts(handler, account, connection, listings).await?;
+    let works = facts.into_iter().map(|facts| {
         let listing = judge(&scope, &facts);
         let item = facts.item_id;
-        Ok((facts.listing_id, Work { item, listing }))
+        (facts.listing_id, Work { item, listing })
     });
     Ok(Some(Wanted {
         token: state.token,
-        works: works.collect::<Result<_, Error>>()?,
+        works: works.collect(),
     }))
-}
-
-/// The card's categories with the name Catalog gives each one's game on eBay.
-fn games(stored: &Value) -> Vec<(String, Option<String>)> {
-    let text = |row: &Value, name: &str| row[name].as_str().map(str::to_owned);
-    let rows = stored.as_array().into_iter().flatten();
-    rows.filter_map(|row| Some((text(row, "categoryId")?, text(row, "gameName"))))
-        .collect()
 }
 
 async fn send<'a>(
@@ -453,7 +332,7 @@ async fn send<'a>(
 ) -> Result<Came<'a>, Error> {
     // eBay may have published the listing without its answer arriving.
     let mut unknown = row.publishing.is_some();
-    if !unknown && work.listing == Err(Stopped::Setup) {
+    if !unknown && work.listing == Err(Stopped::SETUP) {
         return Ok(Came::Left(Next::Await));
     }
     // Until the last try, such a listing may be up without eBay showing it to us yet.
@@ -520,8 +399,8 @@ async fn attempt<'a>(
     *unknown = false;
     let listing = match &work.listing {
         Ok(listing) => listing,
-        Err(Stopped::Setup) => return Ok(Came::Left(Next::Await)),
-        Err(Stopped::Other) => return Ok(Came::Left(Next::Drop)),
+        Err(Stopped::SETUP) => return Ok(Came::Left(Next::Await)),
+        Err(_) => return Ok(Came::Left(Next::Drop)),
     };
     if row.attempts > MOST {
         return Ok(Came::Left(Next::Refuse("unanswered", None)));
@@ -645,9 +524,16 @@ async fn link(
     claim: &Claim,
     sent: &[Sent<'_>],
 ) -> Result<bool, Stop> {
-    let (state, check, _) = standing(pass, handler, claim).await?;
+    let (account, connection) = (&claim.account, &claim.connection);
+    let state = state::read(pass, handler, account, connection).await?;
+    let check = judging::check(handler, &state.scope.binding_id).await?;
+    let wrong = problems(handler, account, connection, state.scope.setup_generation).await?;
+    wrong.ok_or(Refusal::InvalidSelection)?;
     // Also while a check runs, which would otherwise finish on links it has not seen.
-    let (Some(scan), Some(head)) = (finished(&state, check.as_deref()), &state.head) else {
+    let last = state.head.as_ref();
+    let scan =
+        last.and_then(|head| judging::finished(&state.scope, Some(&head.scan), check.as_deref()));
+    let (Some(scan), Some(head)) = (scan, last) else {
         return Ok(false);
     };
     let now = now()?;

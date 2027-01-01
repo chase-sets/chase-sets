@@ -67,6 +67,24 @@ pub fn hydrated(stored: &Value) -> Result<Value, Stop> {
     Ok(Value::Object(photo))
 }
 
+/// `readStoredListingPhotos`: the photos of a stored row, or none where there is no list. What is no
+/// photo, or has no pictures of its own, is left out, and so is a picture that is no object.
+pub fn stored(list: &Value) -> Vec<Value> {
+    let list = list.as_array().into_iter().flatten();
+    let list = list.filter(|entry| {
+        entry["photoId"].is_string()
+            && entry["assetSet"]["sourceHash"].is_string()
+            && entry["assetSet"]["variants"].is_array()
+    });
+    let mut photos: Vec<_> = list.filter_map(|photo| hydrated(photo).ok()).collect();
+    for photo in &mut photos {
+        if let Some(pictures) = photo["assetSet"]["variants"].as_array_mut() {
+            pictures.retain(Value::is_object);
+        }
+    }
+    photos
+}
+
 /// `listingPhotoAssetRevision`
 fn revision(hash: &str) -> String {
     let hash: String = js::trim(hash).chars().take(16).collect();

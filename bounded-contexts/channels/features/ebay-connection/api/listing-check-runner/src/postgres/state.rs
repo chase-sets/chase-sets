@@ -104,26 +104,41 @@ pub async fn read(
     let granted = granted.ok_or(Refusal::CredentialNotCurrent)?;
     let standing = standing(handler, &granted.credential, account, connection).await?;
     let credential = granted.credential;
-    let stream = format!("channels.ebay-listing-scan-{}", standing.scope.binding_id);
-    let head = handler.rows(HEAD, &[&stream, &account]).await?;
-    let head = head.first().map(|row| {
-        let scan = get(row, "payload")?;
-        Ok::<_, Error>(Head {
-            version: get(row, "stream_version")?,
-            scan: serde_json::from_value(scan).map_err(|_| Error::State)?,
-        })
-    });
+    let stream = scans(&standing.scope.binding_id);
+    let head = head(handler, &stream, account).await?;
     Ok(State {
         scope: standing.scope,
         census: standing.census,
         setup: standing.setup,
-        head: head.transpose()?,
+        head,
         stream,
 
         token: granted.access_token,
         credential: credential.envelope.row_id,
         connection: standing.connection,
     })
+}
+
+/// The stream of a seller's checks.
+pub fn scans(binding: &str) -> String {
+    format!("channels.ebay-listing-scan-{binding}")
+}
+
+/// The last check of that stream that was committed.
+pub async fn head(
+    handler: &Handler<'_>,
+    stream: &str,
+    account: &str,
+) -> Result<Option<Head>, Error> {
+    let rows = handler.rows(HEAD, &[&stream, &account]).await?;
+    let head = rows.first().map(|row| {
+        let scan = get(row, "payload")?;
+        Ok(Head {
+            version: get(row, "stream_version")?,
+            scan: serde_json::from_value(scan).map_err(|_| Error::State)?,
+        })
+    });
+    head.transpose()
 }
 
 /// `readEbayMatchState` without the last check: what the seller chose and lets Chase Sets do,
