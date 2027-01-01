@@ -126,6 +126,15 @@ fn made(api: &Api, wanted: &Wanted, body: &[u8]) -> Result<Told, String> {
     if body.is_empty() {
         return Err("Input Bit Array is empty".into());
     }
+    // A kept source has the hash of the file as it came or of its copy here.
+    let known = |hash: &str| {
+        let is_held = wanted.held.iter().any(|held| held == hash);
+        is_held.then(|| Told(json!({ "held": hash }), Vec::new()))
+    };
+    let received = hex(body);
+    if let Some(known) = known(&received) {
+        return Ok(known);
+    }
     let encoded = match wanted.encoded {
         true => None,
         false => Some(
@@ -134,9 +143,9 @@ fn made(api: &Api, wanted: &Wanted, body: &[u8]) -> Result<Told, String> {
         ),
     };
     let source = encoded.as_deref().unwrap_or(body);
-    let hash = hex(source);
-    if wanted.held.contains(&hash) {
-        return Ok(Told(json!({ "held": hash }), Vec::new()));
+    let hash = encoded.as_deref().map_or(received, hex);
+    if let Some(known) = known(&hash) {
+        return Ok(known);
     }
     let display = display(api, source, wanted.corner)?;
     let (width, height) = api.size(source)?;

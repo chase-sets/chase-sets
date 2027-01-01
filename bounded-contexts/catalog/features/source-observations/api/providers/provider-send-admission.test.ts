@@ -200,6 +200,7 @@ describe("Catalog provider-send admission", () => {
             shape: "pokemon-card",
             providerKey: "lorcanajson",
             imageUrls: ["https://images.lorcanajson.org/synthetic.webp"],
+            findExisting: () => null,
             storageBaseKey: "synthetic",
             observedAt: "2026-10-02T00:00:00.000Z",
             fetcher: transport,

@@ -17,7 +17,6 @@ fn scope() -> Scope {
     Scope {
         connection_id: "conn".into(),
         binding_id: "seller".into(),
-        generation: 1,
         setup_generation: 2,
         writable: true,
     }

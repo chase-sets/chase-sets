@@ -123,7 +123,7 @@ export function createEbayNewListings(deps: {
   const transport: typeof fetch = (...request) => (deps.transport ?? globalThis.fetch)(...request);
 
   async function readState(target: Target, db: PgQueryable, envelope: ChannelCredentialEnvelope) {
-    const state = await readEbayMatchState(target, db, envelope.rowId, envelope.tokenGeneration);
+    const state = await readEbayMatchState(target, db, envelope.rowId);
     const check = await readListingCheckState(db, state.scope.bindingId);
     const last = state.head?.payload;
     // Links are only ever added to a finished check of the setup in use now.
