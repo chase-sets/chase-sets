@@ -205,7 +205,7 @@ import { ebayListingLabelMigrations } from "./features/ebay-listing-labels/read-
 import { createEbayListingStock, type ListedSlabPort } from "./features/ebay-listing-stock/api/runtime";
 import { createEbayCardOrigins } from "./features/ebay-card-origins/api/runtime";
 import { ebayCardOriginRetention } from "./features/ebay-card-origins/read-model/retention-policy";
-import { ebayCardOriginMigrations } from "./features/ebay-card-origins/read-model/store";
+import { ebayCardOriginMigrations } from "./features/ebay-card-origins/read-model/schema";
 import { ebayListingStockRetention } from "./features/ebay-listing-stock/read-model/retention-policy";
 import { ebayListingStockMigrations } from "./features/ebay-listing-stock/read-model/schema";
 import { createEbayListingPhotos, type DraftPhotoPort } from "./features/ebay-listing-photos/api/runtime";
