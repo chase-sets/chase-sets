@@ -5,6 +5,8 @@ export const paymentsEnglishTranslations = {
   "payments.features.payments.api.route.forbidden": "Forbidden.",
   "payments.features.payments.api.route.payment.not.found": "Payment not found.",
   "payments.features.payments.api.route.payment.not.found.2": "Payment not found.",
+  "payments.features.payments.api.route.payment.not.started":
+    "The payment provider couldn't start this payment. Try again in a moment.",
   "payments.features.payments.api.route.saved.payment.method.not.found": "Saved payment method not found.",
   "payments.features.payments.api.route.saved.payment.method.not.found.2": "Saved payment method not found.",
   "payments.features.payments.api.route.saved.payment.method.account.changed":

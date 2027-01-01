@@ -5,6 +5,7 @@ import { describeParity } from "./native-parity/spec";
 
 const routes = () => import("./native-parity/platform-control-routes");
 const status = () => import("./native-parity/platform-control-status");
+const events = () => import("./native-parity/platform-control-events");
 
 // Listens beside whoever follows an operation. Only a spec may: the repository keeps an exact list of what else listens.
 const woken: Woken = async ({ databases }, during) => {
@@ -45,6 +46,7 @@ describeParity(
     "every caller of the state": async () => (await status()).statusCallers,
     "every caller on every route": async () => (await routes()).callers,
     operations: async () => (await routes()).reads,
+    "an operation that is followed": async () => (await events()).followed,
     "work that is asked for": async () => (await routes()).asking,
     "work that is called off": async () => (await routes()).cancelling(woken),
     "the state of the wakes": async () => (await routes()).wakes,

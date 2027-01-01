@@ -724,6 +724,17 @@ export function resolvePublicRequestOrigin(request: Request, options: PlatformRe
   return `${protocol === "http" && !isLocalHost(host) ? "https" : protocol}://${host}`;
 }
 
+/** Where the marketplace's pages are: the configured origin, or the one this request came to. */
+export function resolveMarketplacePageOrigin(
+  request: Request,
+  env: Readonly<Record<string, string | undefined>> = readProcessEnv(),
+): string {
+  const configured = URL.parse(env.CHASE_SETS_MARKETPLACE_ORIGIN?.trim() ?? "");
+  const usable =
+    configured?.protocol === "https:" || (configured?.protocol === "http:" && isLocalHost(configured.hostname));
+  return configured && usable ? configured.origin : resolvePublicRequestOrigin(request);
+}
+
 export function resolveClientAddress(
   request: Request | undefined,
   options: PlatformRequestOriginOptions = {},

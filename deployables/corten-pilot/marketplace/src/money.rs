@@ -292,9 +292,18 @@ pub(crate) async fn write(
                     let place = PayoutPlace { requested: Some("1".into()), after_write: receipt.map(|r| r.param()) };
                     req.redirect(&url::DeskPayout { id: &id, place })
                 }
-                // No answer: the same attempt sent again is the same payout, so say so with a 5xx,
-                // which keeps the form's key for the resend.
-                Err(ApiError::Transport(error)) => Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
+                // The payout may exist. The same attempt sent again is the same payout, and a 5xx keeps
+                // the form's key for the resend.
+                Err(error) if error.status().is_none_or(|status| status.is_server_error()) => {
+                    tracing::warn!("a payout request could not be confirmed: {error}");
+                    let title = p.error_failed_title();
+                    let view = views::failed(title, p.money_unconfirmed());
+                    let head = html! { <meta name="robots" content="noindex"> };
+                    req.page_with_status(
+                        StatusCode::BAD_GATEWAY,
+                        html! { <Layout req={req} viewer={Some(viewer)} title={title} head={head}>{view}</Layout> },
+                    )
+                }
                 Err(error) => match failed(req, &error) {
                     Some(answer) => answer,
                     None => draw(refused(message(p, &error), Some(draft())), StatusCode::UNPROCESSABLE_ENTITY).await,
