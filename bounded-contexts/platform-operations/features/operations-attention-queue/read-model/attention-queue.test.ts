@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   aggregateOperationsAttentionQueue,
   buildOperationsAttentionItem,
@@ -113,20 +113,27 @@ describe("aggregateOperationsAttentionQueue", () => {
     const throwing: OperationsAttentionSource = {
       id: "support-request-deadline",
       load: async () => {
-        throw new Error("support read model unavailable");
+        throw new Error('relation "support_request_pages" does not exist');
       },
     };
 
+    const onFailure = vi.fn();
     const queue = await aggregateOperationsAttentionQueue(
       [staticSource("projection-poison-event", [poisonItem()]), throwing],
       CONTEXT,
+      onFailure,
     );
 
     expect(queue.items.map((item) => item.id)).toEqual(["projection-poison-event:evt-1"]);
     expect(queue.degraded).toBe(true);
     const support = queue.sources.find((source) => source.id === "support-request-deadline");
     expect(support?.status).toBe("unavailable");
-    expect(support?.reason).toContain("support read model unavailable");
+    expect(support?.reason).toBe("source unavailable");
+    expect(JSON.stringify(queue)).not.toContain("support_request_pages");
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith(
+      "support-request-deadline",
+      new Error('relation "support_request_pages" does not exist'),
+    );
     expect(queue.rollup.total).toBe(1);
   });
 

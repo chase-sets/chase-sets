@@ -21,7 +21,6 @@ pub mod money;
 pub mod origin;
 mod page;
 pub mod product_selection;
-pub mod proofs;
 mod query;
 mod reaction;
 pub mod reports;

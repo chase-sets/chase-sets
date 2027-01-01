@@ -112,17 +112,16 @@ export async function crowds(bench: Bench) {
 /** Without an account at Stripe, or with the changes excepted, the TypeScript API answers. */
 export async function handedBack(bench: Bench) {
   let n = 9_480;
-  for (const [name, settings, relayed] of [
-    ["no account at Stripe", { NATIVE_STRIPE_SECRET_KEY: "" }, true],
-    ["the changes excepted", { PLATFORM_API_NATIVE_EXCEPT: "payments:writes" }, true],
-    ["no database of proofs", { PLATFORM_CONTROL_DATABASE_URL: "" }, false],
+  for (const [name, settings] of [
+    ["no account at Stripe", { NATIVE_STRIPE_SECRET_KEY: "" }],
+    ["the changes excepted", { PLATFORM_API_NATIVE_EXCEPT: "payments:writes" }],
   ] as const) {
     n += 1;
     await bench.restart(settings);
     await parked(bench, n);
     stripeOf(bench).answers([], holds());
     await bench.compare.same(`with ${name}`, 200, resuming(bench, n), {
-      relayed,
+      relayed: true,
       told: ({ text }) => text.replace(/:resumed:\d+/gu, ":resumed:now"),
     });
     bench.compare.note(`with ${name}`, stripeOf(bench).difference(1));

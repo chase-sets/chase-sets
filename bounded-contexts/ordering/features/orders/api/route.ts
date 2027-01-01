@@ -2,6 +2,7 @@ import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import { parseCheckoutOrderingSourceType } from "@chase-sets/checkout-order-source";
 import { conflictResponse } from "@chase-sets/http/responses";
+import { isDomainError } from "@chase-sets/platform-runtime/error-handler";
 import { isUnhandledVariant } from "@chase-sets/primitives/unhandled-variant";
 import { normalizeShippingOption, OrderingDomainError } from "../domain/common";
 import type { OrderingApiEnv } from "../../../api";
@@ -108,6 +109,10 @@ function refusalOf(error: unknown): Readonly<{ code: string; message: string }> 
   // The error handler would answer a conflict with the event store's own words.
   if ((error as { code?: unknown } | null)?.code === "concurrency_conflict") {
     throw new Error("Ordering's events changed during a request.", { cause: error });
+  }
+  // It would also call another context's rule a refusal, such as that a stored policy can't be read.
+  if (isDomainError(error) && !(error instanceof OrderingDomainError)) {
+    throw new Error("Another context's rule stopped an order request.", { cause: error });
   }
   throw error;
 }

@@ -1204,6 +1204,16 @@ describe("what a failed order request answers", () => {
       });
     });
 
+    it("does not call it a refusal when another context can't read what it keeps", async () => {
+      const unread = Object.assign(new Error("A threshold must be a valid decimal."), {
+        name: "CommercialTermsDomainError",
+      });
+      const { status, body, logged } = await ask(call, unread);
+      expect(status).toBe(500);
+      expect(body).toEqual(failure);
+      expect(logged).toContainEqual(expect.objectContaining({ cause: unread }));
+    });
+
     it("never answers with the event store's words when its events changed meanwhile", async () => {
       const conflict = createEventStoreError("concurrency_conflict", "Expected version 3 of ordering.order-ord_1.");
       const { status, body, logged } = await ask(call, conflict);
