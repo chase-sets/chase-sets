@@ -452,6 +452,11 @@ impl Routes {
 }
 
 impl Answers for Routes {
+    /// It waits for its orders to become payable, for up to half a minute.
+    fn is_slow(&self, rule: &Rule) -> bool {
+        rule.path == CONFIRM_SESSION
+    }
+
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         self.answer_acting(rule, call, None)
     }

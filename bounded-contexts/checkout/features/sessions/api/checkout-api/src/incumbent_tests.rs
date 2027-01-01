@@ -1511,13 +1511,13 @@ fn the_typescript_is_the_one_this_follows() {
             CONFIRMING,
             "function parseOrderIds(",
             "\nasync function recoverCheckoutInventoryWrite<",
-            0x1639_485a_6cad_34e4,
+            0xfcb0_c520_dc8a_7270,
         ),
         (
             CONFIRMING,
             "const checkoutHoldPlacementLimit",
             "\nexport async function releaseCheckoutInventoryReservations(",
-            0x22b4_3ae1_4cf1_f572,
+            0x78af_e1e5_2ab1_6753,
         ),
         (
             CONFIRMING,

@@ -23,6 +23,7 @@ use chase_sets_projection_runner::{
 };
 use http::StatusCode;
 use serde_json::{Value, json};
+use std::mem;
 
 /// `checkoutHoldPlacementLimit`
 const MOST_TRIES: usize = 5;
@@ -185,13 +186,16 @@ impl Confirming<'_> {
             ended,
             ..Placed::default()
         };
+        let kept_for = |line: &Line| kept.iter().find(|hold| line.is_of(hold));
+        // The TypeScript asks for several lines in one request, and sends it once more where no answer came.
+        let mut may_repeat = lines.iter().filter(|line| kept_for(line).is_none()).count() > 1;
         for line in &lines {
-            if let Some(hold) = kept.iter().find(|hold| line.is_of(hold)) {
+            if let Some(hold) = kept_for(line) {
                 placed.holds.push((*hold).clone());
                 continue;
             }
             let follows = follows(known, line);
-            match self.place(line, follows).await {
+            match self.place(line, follows, &mut may_repeat).await {
                 Ok(Some(hold)) => placed.holds.push(hold),
                 Ok(None) => placed.taken.push(line.taken()),
                 Err(halt) => {
@@ -221,9 +225,14 @@ impl Confirming<'_> {
         Ok(released.is_none_or(|told| coerce::string(told).as_deref() == Some(id)))
     }
 
-    /// `placeCheckoutHold`. None where somebody else has the stock. An answer about a hold whose time is up is
-    /// that hold's receipt, and the next try follows it.
-    async fn place(&self, line: &Line, mut follows: Option<String>) -> Result<Option<Value>, Halt> {
+    /// `placeCheckoutHolds`, for one line. None where somebody else has the stock. An answer about a hold whose time
+    /// is up is that hold's receipt, and the next try follows it.
+    async fn place(
+        &self,
+        line: &Line,
+        mut follows: Option<String>,
+        may_repeat: &mut bool,
+    ) -> Result<Option<Value>, Halt> {
         let session = self.who.session;
         for _ in 0..MOST_TRIES {
             let attempt = line.attempt(session, follows.as_deref());
@@ -259,8 +268,12 @@ impl Confirming<'_> {
                 Ok(hold) => hold,
                 Err(why) => {
                     let known = self.known_hold(&attempt).await;
-                    let known = known.ok().flatten();
-                    known.ok_or_else(|| self.uncertain("placement", &attempt, &why))?
+                    match known.ok().flatten() {
+                        Some(known) => known,
+                        // Under the same name it is held once, whatever came of the first try.
+                        None if mem::take(may_repeat) => continue,
+                        None => return Err(self.uncertain("placement", &attempt, &why)),
+                    }
                 }
             };
             if is_usable(&hold, at()) {
