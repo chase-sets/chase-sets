@@ -7,6 +7,10 @@ use chase_sets_marketplace_inventory_supply_runner::{
 use chase_sets_projection_runner::Fact;
 use serde_json::Value;
 
+/// Whether a draft's graded card, as the draft has it now, is still the one a photo shows
+/// (`isCard`). It is null where the draft has none.
+pub type IsCard<'a> = &'a (dyn Fn(&Value) -> bool + Sync);
+
 /// What came of a photo that was to go into a draft.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -16,6 +20,8 @@ pub enum Outcome {
     Known(String),
     /// The listing is no draft of this seller's, or was on sale before.
     Closed,
+    /// Its graded card is not the one the photo shows.
+    OtherCard,
     /// It has as many photos as it may, or as many bytes of them.
     Full,
     TooLarge,
@@ -31,6 +37,8 @@ pub struct Draft {
     pub open: bool,
     /// Every photo it was ever given.
     pub photos: Vec<Value>,
+    /// Its graded card, or null.
+    pub graded: Value,
     pub version: i64,
 }
 
@@ -52,6 +60,7 @@ impl Draft {
         Ok(Some(Self {
             open: listing.status == Status::Draft,
             photos: photos::folded(history)?,
+            graded: graded(history),
             version: history.last().map_or(0, |event| event.version),
         }))
     }
@@ -70,10 +79,18 @@ impl Draft {
     }
 
     /// What the draft as it is now says about the photo with this hash, or None when it can
-    /// take it.
-    pub fn judge(&self, hash: &str, limits: &Limits) -> Option<Outcome> {
+    /// take it. Without `is_card` the photo may be of any card.
+    pub fn judge(
+        &self,
+        hash: &str,
+        limits: &Limits,
+        is_card: Option<IsCard<'_>>,
+    ) -> Option<Outcome> {
         if !self.open {
             return Some(Outcome::Closed);
+        }
+        if is_card.is_some_and(|is_card| !is_card(&self.graded)) {
+            return Some(Outcome::OtherCard);
         }
         let mut shown = photos::active(&self.photos);
         let known = shown.find(|photo| photo["assetSet"]["sourceHash"] == hash);
@@ -88,4 +105,22 @@ impl Draft {
         photo["sortOrder"] = photos::active(&self.photos).count().into();
         photos::merged(&self.photos, photo)
     }
+}
+
+/// `gradedCard`: the one the listing was created with, and the number it was given since.
+fn graded(history: &[Fact]) -> Value {
+    let mut card = Value::Null;
+    for event in history {
+        match event.kind.as_str() {
+            "marketplace.listing.created" => card = event.payload["gradedCard"].clone(),
+            "marketplace.listing.certification-number-set" => {
+                if let Some(card) = card.as_object_mut() {
+                    let number = event.payload["certificationNumber"].clone();
+                    card.insert("certificationNumber".into(), number);
+                }
+            }
+            _ => {}
+        }
+    }
+    card
 }
