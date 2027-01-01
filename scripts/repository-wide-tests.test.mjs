@@ -117,6 +117,8 @@ describe("repository-wide tests", () => {
         cwd: repoRoot,
         encoding: "utf8",
         windowsHide: true,
+        // Vitest colors its output in CI.
+        env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: undefined },
       });
       expect(result.status, result.stdout + result.stderr).toBe(1);
       expect(result.stderr).toContain("contracts/http/cookies.test.ts depends on files that Change Scope does not run");
