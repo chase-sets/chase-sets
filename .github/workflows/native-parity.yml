@@ -1,0 +1,228 @@
+name: Native Parity
+
+# Runs opt-in parity specs on hosted runners. A spec of the native API host sends the
+# same requests to the TypeScript API and to the Rust host and compares answers and
+# stored facts; a spec of a native runner gives both workers the same facts. Required checks leave these specs out, because each takes minutes
+# and they only matter to a change of what they cover. Everything here is
+# synthetic: every spec gets a PostgreSQL server of its own that ends with the job,
+# and no secret, environment or provider is reachable. Logs of this repository are
+# public, so a branch that must stay private is compared elsewhere. The host is a
+# debug build: it shows what the code answers, not how fast the released image is.
+on:
+  workflow_dispatch:
+    inputs:
+      specs:
+        description: Up to 30 specs. A name such as "checkout" is deployables/platform-api/__tests__/native-checkout-parity.test.ts; for a runner give the path of its -native-runner-parity.db.test.ts.
+        required: true
+        type: string
+      postgres:
+        description: PostgreSQL major version. Production runs 16 and staging 18.
+        required: true
+        default: "16"
+        type: choice
+        options:
+          - "16"
+          - "18"
+          - both
+      handled_events:
+        description: Both hosts judge freshness by handled events alone.
+        required: true
+        default: false
+        type: boolean
+
+permissions: {}
+
+# One dispatch at a time in the whole repository. The next one waits; GitHub keeps only the latest waiting.
+concurrency:
+  group: native-parity
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan The Specs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      runs: ${{ steps.plan.outputs.runs }}
+      host: ${{ steps.plan.outputs.host }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Name one run for each spec and PostgreSQL version
+        id: plan
+        env:
+          SPECS: ${{ inputs.specs }}
+          POSTGRES: ${{ inputs.postgres }}
+        run: node scripts/native-parity-runs.mjs
+
+  host:
+    name: Build The Native Host
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: plan
+    if: needs.plan.outputs.host == 'true'
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Build the host
+        env:
+          CARGO_HTTP_TIMEOUT: "30"
+          CARGO_NET_RETRY: "2"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path deployables/platform-api/native/Cargo.toml \
+            --target-dir "$RUNNER_TEMP/native-host" --bin chase-sets-platform-api
+
+      - name: Hand the host to the runs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: native-host
+          path: ${{ runner.temp }}/native-host/debug/chase-sets-platform-api
+          if-no-files-found: error
+          retention-days: 1
+
+  parity:
+    name: ${{ matrix.run.name }} on PostgreSQL ${{ matrix.run.postgres }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: [plan, host]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.host.result) }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      # Leaves hosted runners for required checks.
+      max-parallel: 4
+      matrix:
+        run: ${{ fromJSON(needs.plan.outputs.runs) }}
+    env:
+      PARITY_FILE: ${{ matrix.run.file }}
+      PARITY_PREFIX: ${{ matrix.run.prefix }}
+      PARITY_CLUSTER: ${{ matrix.run.cluster }}
+      POSTGRES_MAJOR: ${{ matrix.run.postgres }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: matrix.run.kind == 'host'
+        with:
+          name: native-host
+          path: ${{ runner.temp }}/native-host
+
+      - name: Name the host for the spec
+        if: matrix.run.kind == 'host'
+        run: |
+          set -euo pipefail
+          binary="$RUNNER_TEMP/native-host/chase-sets-platform-api"
+          chmod +x "$binary"
+          echo "PLATFORM_API_NATIVE_PARITY_BINARY=$binary" >> "$GITHUB_ENV"
+
+      - name: Build the runner's probe
+        if: matrix.run.kind == 'runner'
+        env:
+          CARGO_HTTP_TIMEOUT: "30"
+          CARGO_NET_RETRY: "2"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
+          PARITY_CRATE: ${{ matrix.run.crate }}
+          PARITY_EXAMPLE: ${{ matrix.run.example }}
+          PARITY_FEATURES: ${{ matrix.run.features }}
+        run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/native-probe"
+          cargo build --locked --manifest-path "$PARITY_CRATE/Cargo.toml" --target-dir "$target" \
+            --features "$PARITY_FEATURES" --example "$PARITY_EXAMPLE"
+          test -x "$target/debug/examples/$PARITY_EXAMPLE"
+          echo "${PARITY_PREFIX}_BINARY=$target/debug/examples/$PARITY_EXAMPLE" >> "$GITHUB_ENV"
+
+      # It loads the libvips that sharp ships with, as in the image.
+      - name: Build the picture maker
+        if: matrix.run.pictures
+        env:
+          CARGO_HTTP_TIMEOUT: "30"
+          CARGO_NET_RETRY: "2"
+        run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/picture-maker"
+          cargo build --locked --target-dir "$target" \
+            --manifest-path bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker/Cargo.toml
+          library="$(find node_modules/.pnpm -path '*/@img/sharp-libvips-linux-x64/lib/libvips-cpp.so*' -type f | head -n 1)"
+          test -n "$library"
+          {
+            echo "${PARITY_PREFIX}_PICTURE_MAKER=$target/debug/chase-sets-catalog-picture-maker"
+            echo "${PARITY_PREFIX}_PICTURE_LIBRARY=$GITHUB_WORKSPACE/$library"
+          } >> "$GITHUB_ENV"
+      # The harness refuses any server but one with this name, a fresh password and a fresh marker.
+      - name: Start a PostgreSQL server for this spec
+        env:
+          PARITY_COMMENT: ${{ matrix.run.comment }}
+          POSTGRES_16: ghcr.io/chase-sets/ci-mirror-pgvector:pg16@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a
+          POSTGRES_18: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
+        run: |
+          set -euo pipefail
+          cluster="$PARITY_CLUSTER"
+          port=25507
+          password="$(openssl rand -hex 32)"
+          marker="$(openssl rand -hex 32)"
+          echo "::add-mask::$password"
+          case "$POSTGRES_MAJOR" in
+            16) image="$POSTGRES_16" ;;
+            18) image="$POSTGRES_18" ;;
+            *) exit 1 ;;
+          esac
+          POSTGRES_PASSWORD="$password" docker run -d --name "$cluster" --network host \
+            -e POSTGRES_USER="$cluster" -e POSTGRES_DB="$cluster" -e POSTGRES_PASSWORD "$image" \
+            -c listen_addresses=127.0.0.1 -c port="$port" -c fsync=off -c max_connections=300 -c max_locks_per_transaction=512
+          for attempt in $(seq 1 60); do
+            if docker exec "$cluster" pg_isready -q -h 127.0.0.1 -p "$port" -U "$cluster" -d "$cluster"; then
+              break
+            fi
+            if [ "$attempt" -eq 60 ]; then
+              docker logs --tail 20 "$cluster"
+              exit 1
+            fi
+            sleep 1
+          done
+          docker exec "$cluster" psql -p "$port" -U "$cluster" -d "$cluster" -v ON_ERROR_STOP=1 -qc \
+            "COMMENT ON DATABASE $cluster IS '$PARITY_COMMENT:$marker'"
+          {
+            echo "${PARITY_PREFIX}_URL=postgresql://$cluster:$password@127.0.0.1:$port/$cluster"
+            echo "${PARITY_PREFIX}_MARKER=$marker"
+            echo "${PARITY_PREFIX}_PG_MAJOR=$POSTGRES_MAJOR"
+          } >> "$GITHUB_ENV"
+
+      - name: Compare the two runtimes
+        working-directory: ${{ matrix.run.workspace }}
+        env:
+          LOG_LEVEL: error
+          PLATFORM_API_NATIVE_PARITY_HANDLED_EVENTS: ${{ inputs.handled_events }}
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/native-parity.json"
+          config=vitest.config.ts
+          if [ -f tests/vitest.config.mjs ]; then config=tests/vitest.config.mjs; fi
+          pnpm exec vitest run --config "./$config" "$PARITY_FILE" \
+            --reporter=default --reporter=json --outputFile.json="$report"
+          # A spec that skipped itself has compared nothing.
+          node - "$report" <<'NODE'
+          const report = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8"));
+          console.log(`${report.numPassedTests} passed, ${report.numPendingTests} skipped`);
+          if (report.numPendingTests > 0) console.log(`::warning::${report.numPendingTests} tests were skipped`);
+          if (!(report.numPassedTests > 0)) process.exit(1);
+          NODE

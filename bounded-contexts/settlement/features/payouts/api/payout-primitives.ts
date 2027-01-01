@@ -204,6 +204,29 @@ export function isConcurrencyConflict(error: unknown): error is EventStoreError 
   return Boolean(error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict");
 }
 
+/**
+ * A payout request that may have been stored and may not. It is no refusal: whoever asked must look at their
+ * payouts, or ask again with the same idempotency key. The code makes every caller take it as a failure of ours.
+ */
+export class PayoutRequestUnconfirmedError extends Error {
+  readonly code = "infrastructure_failure";
+
+  constructor(cause?: unknown) {
+    super("A payout request could not be confirmed.", { cause });
+    this.name = "PayoutRequestUnconfirmedError";
+  }
+}
+
+/** What to log about a payout request that failed here: what kind of failure it was, and never its own words. */
+export function loggablePayoutFailure(error: unknown) {
+  const failure = error instanceof PayoutRequestUnconfirmedError && error.cause ? error.cause : error;
+  const code = typeof failure === "object" && failure !== null && "code" in failure ? failure.code : undefined;
+  return {
+    error: failure instanceof Error ? failure.name : typeof failure,
+    ...(typeof code === "string" && /^[A-Za-z0-9_]{1,48}$/.test(code) ? { code } : {}),
+  };
+}
+
 export function providerErrorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }

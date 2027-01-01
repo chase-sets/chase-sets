@@ -1236,7 +1236,10 @@ export function isSameSourceObservationRevision(
  * A plan is proven later against the revision it was recorded after, so one of an earlier revision would block the
  * record for good, and what the import recorded since would never be applied.
  */
-function requireAppliedRevision(state: SourceObservationState, applied: SourceObservationRevision | undefined): void {
+export function requireAppliedRevision(
+  state: SourceObservationState,
+  applied: SourceObservationRevision | undefined,
+): void {
   if (applied && !isSameSourceObservationRevision(applied, state)) {
     throw createEventStoreError(
       "concurrency_conflict",

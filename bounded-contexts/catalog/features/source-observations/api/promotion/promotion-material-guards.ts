@@ -1,4 +1,6 @@
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
+import { createEventStoreError } from "@chase-sets/event-core/event-store";
+import { t } from "../../ui/localization/translator";
 import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
 import type { ReferenceRecordId } from "../../../../ids";
 import type { CatalogRuntimeDeps } from "../../../../support/authoring-support/runtime-support";
@@ -35,6 +37,10 @@ export function buildPromotionMaterialGuards(
     });
 }
 
+/**
+ * `chosenReferenceRecordId` is the record a plan was made with. When promotion would choose another one now, the
+ * versions read here would protect the wrong record, so this is a conflict and the plan is made again.
+ */
 export async function guardPromotionMaterial(input: {
   deps: CatalogRuntimeDeps;
   session: Pick<PromotionTargetSession, "guard">;
@@ -42,8 +48,14 @@ export async function guardPromotionMaterial(input: {
   mapping: CatalogProviderPromotionResolvedCatalogMapping;
   normalized: ReferenceHierarchySourceObservationNormalized;
   scopeRecordId?: string;
+  chosenReferenceRecordId?: ReferenceRecordId;
 }): Promise<void> {
-  const { versions } = await readPromotionMaterial(input);
+  const { targetReferenceRecordId, versions } = await readPromotionMaterial(input);
+  if (input.chosenReferenceRecordId && input.chosenReferenceRecordId !== targetReferenceRecordId)
+    throw createEventStoreError(
+      "concurrency_conflict",
+      t("catalog.features.sourceObservations.api.promotion.itemChanged"),
+    );
   for (const [streamId, version] of versions) input.session.guard(streamId, version);
 }
 
