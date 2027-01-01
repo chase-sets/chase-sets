@@ -6,7 +6,7 @@
 use crate::{
     cohort,
     referral::TRIES,
-    signup::{self, Maker, Stop},
+    signup::{self, Maker},
     standing::NO_ID,
     waves,
 };
@@ -27,8 +27,7 @@ pub const POLICY: &str = "public-presence.waitlist-emails";
 pub const NO_TEXT: &str = "Waitlist email policy must have a postalAddress text.";
 /// `POSTAL_ADDRESS_MAX_LENGTH`
 pub const LONGEST: usize = 300;
-pub const NO_ADDRESS: &str =
-    "Set the postal address of waitlist emails before inviting a wave.";
+pub const NO_ADDRESS: &str = "Set the postal address of waitlist emails before inviting a wave.";
 
 /// More choices than one address will ever make.
 const MOST: usize = 100_000;
@@ -184,7 +183,9 @@ fn why(value: &Value) -> Option<String> {
     let words = address.split(js::is_whitespace);
     let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
     if js::length(&words.join(" ")) > LONGEST {
-        return Some(format!("Postal address must be at most {LONGEST} characters."));
+        return Some(format!(
+            "Postal address must be at most {LONGEST} characters."
+        ));
     }
     words.is_empty().then(|| NO_ADDRESS.into())
 }
@@ -196,7 +197,13 @@ mod tests {
     #[test]
     fn a_key_is_sixty_four_small_hex_digits() {
         assert!(is_key(&"0a".repeat(32)));
-        for none in ["", "0a", &"0A".repeat(32), &"0g".repeat(32), &"0".repeat(65)] {
+        for none in [
+            "",
+            "0a",
+            &"0A".repeat(32),
+            &"0g".repeat(32),
+            &"0".repeat(65),
+        ] {
             assert!(!is_key(none), "{none}");
         }
     }
@@ -205,8 +212,13 @@ mod tests {
     #[test]
     fn a_choice_has_a_stream_of_its_own() {
         let stream = "public-presence.waitlist-emails-18168b370f3593cf585f5a938912a4aa302808b779aa87f159954a2405726e13";
-        assert_eq!(stream_of(" One@Example.test
-"), stream);
+        assert_eq!(
+            stream_of(
+                " One@Example.test
+"
+            ),
+            stream
+        );
         assert_eq!(link("ab"), "https://chasesets.com/unsubscribe?key=ab");
     }
 
@@ -229,14 +241,26 @@ mod tests {
     fn a_wave_needs_our_postal_address() {
         let of = |address: Value| why(&json!({ "postalAddress": address }));
         assert_eq!(of(json!("1 Example Street")), None);
-        assert_eq!(of(json!(format!(" {}
-", "a".repeat(LONGEST)))), None);
+        assert_eq!(
+            of(json!(format!(
+                " {}
+",
+                "a".repeat(LONGEST)
+            ))),
+            None
+        );
         assert_eq!(
             of(json!("a".repeat(LONGEST + 1))).as_deref(),
             Some("Postal address must be at most 300 characters.")
         );
-        assert_eq!(of(json!("  
-")).as_deref(), Some(NO_ADDRESS));
+        assert_eq!(
+            of(json!(
+                "  
+"
+            ))
+            .as_deref(),
+            Some(NO_ADDRESS)
+        );
         for none in [json!(null), json!(1)] {
             assert_eq!(of(none).as_deref(), Some(NO_TEXT));
         }

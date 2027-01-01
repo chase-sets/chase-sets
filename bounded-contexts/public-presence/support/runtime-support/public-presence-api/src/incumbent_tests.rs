@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, addresses, admission, analytics, campaign, cohort, emails, joining, message, promo, referral,
-    routes, signup, standing, waitlist, waves,
+    CONTEXT, addresses, admission, analytics, campaign, cohort, emails, joining, message, promo,
+    referral, routes, signup, standing, waitlist, waves,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;

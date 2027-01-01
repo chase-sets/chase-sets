@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import type { NotificationMessage, TransactionalEmailMessage } from "@chase-sets/outbound-messaging";
+import type {
+  EmailNotificationChannel,
+  NotificationMessage,
+  TransactionalEmailMessage,
+} from "@chase-sets/outbound-messaging";
 import { createSesEmailNotificationAdapter, type SesSendEmailRequest } from "@chase-sets/ses-email";
 import { module as notificationsModule } from "@chase-sets/notifications";
 import { parseGlobalPosition } from "@chase-sets/event-core/storage";
@@ -64,7 +68,11 @@ describe("platform email template renderer", () => {
       },
     });
     for (const templateId of ["waitlist_nurture_welcome", "order_confirmed"]) {
-      const channel = { channel: "email" as const, to: [{ email: "collector@example.com" }], subject: "News" };
+      const channel: EmailNotificationChannel = {
+        channel: "email",
+        to: [{ email: "collector@example.com" }],
+        subject: "News",
+      };
       const mapped = {
         ...message({ subject: "News", templateId, templateData: { headline: "News.", ...footer } }),
         title: "News",

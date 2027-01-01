@@ -202,7 +202,13 @@ async fn read_mail(
     row: &Fact,
 ) -> Result<Option<Footer>, Error> {
     let refused = |_| Error::Database;
-    let found = one(handler, POSTAL_ADDRESS_SQL, EMAIL_POLICY, &POSTAL_ADDRESS_COLUMNS).await?;
+    let found = one(
+        handler,
+        POSTAL_ADDRESS_SQL,
+        EMAIL_POLICY,
+        &POSTAL_ADDRESS_COLUMNS,
+    )
+    .await?;
     let postal_address: Option<String> = match found {
         Some(policy) => policy.try_get(0).map_err(refused)?,
         None => None,

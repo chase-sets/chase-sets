@@ -135,7 +135,8 @@ pub const EMAIL_POLICY: &str = "public-presence.waitlist-emails";
 
 /// The incumbent's read of an address's link key and choice, verbatim. It gives the address its key the first time,
 /// and locks its row until the fact commits, so that an address that stops these emails waits for what it queues.
-pub const LINK_KEY_SQL: &str = "INSERT INTO public_presence_waitlist_email_choices (email, link_key, created_at)
+pub const LINK_KEY_SQL: &str =
+    "INSERT INTO public_presence_waitlist_email_choices (email, link_key, created_at)
            VALUES ($1, replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''), now())
            ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email
            RETURNING link_key, stopped_at IS NOT NULL AS stopped";

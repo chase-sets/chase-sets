@@ -161,8 +161,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     );
   }
   // A pass upserts emails into the outbox, gives an address its link key, and
-  // reads the postal address and the invited signup; recovery truncates nothing. The reset clears both subscriptions' ledger,
-  // checkpoint and marker.
+  // reads the postal address and the invited signup; recovery truncates nothing.
+  // The reset clears both subscriptions' ledger, checkpoint and marker.
   await native.query(`GRANT SELECT,INSERT,UPDATE ON notification_outbox,public_presence_waitlist_email_choices TO waitlist_email_target_writer;
         GRANT USAGE ON notification_outbox_outbox_id_seq TO waitlist_email_target_writer;
         GRANT SELECT ON public_presence_waitlist_signups,platform_policy_documents TO waitlist_email_target_writer;
@@ -248,11 +248,13 @@ async function rows(db: PgQueryable) {
         (created_at<=updated_at AND created_at > now() - interval '10 minutes') AS stamped
         FROM notification_outbox ORDER BY delivery_id`,
     )
-  ).rows.map((row) => ({
-    ...row,
-    message_json: named(row.message_json),
-    channel_json: named(row.channel_json),
-  }));
+  ).rows.map(
+    (row): Record<string, unknown> => ({
+      ...row,
+      message_json: named(row.message_json),
+      channel_json: named(row.channel_json),
+    }),
+  );
 }
 async function ledger(db: PgQueryable) {
   return (

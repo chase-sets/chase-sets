@@ -22,11 +22,13 @@ use crate::{
 #[route(query)]
 pub struct Link {
     pub key: Option<String>,
+    /// Only on the button that asks for the emails again.
+    pub again: Option<String>,
 }
 
 impl Link {
-    fn of(key: &str) -> Link {
-        Link { key: Some(key.to_owned()) }
+    fn of(key: &str, again: bool) -> Link {
+        Link { key: Some(key.to_owned()), again: again.then(|| "1".to_owned()) }
     }
 
     /// The key as it came. Only Public Presence can tell whether an address has it.
@@ -48,52 +50,23 @@ pub enum Said {
     },
 }
 
-pub(crate) async fn page(
-    req: Req,
-    State(config): State<Shared>,
-    Params(route): Params<files::Unsubscribe>,
-) -> HtmlResult {
+pub(crate) async fn page(req: Req, State(config): State<Shared>, Params(route): Params<files::Unsubscribe>) -> HtmlResult {
     let key = route.link.key().ok_or_else(missing)?;
     render(&req, &config, key, Said::Asks, StatusCode::OK).await
 }
 
-/// Stops the emails.
-pub(crate) async fn stop(
+/// Stops the emails, or asks for them again.
+pub(crate) async fn set(
     req: Req,
     State(config): State<Shared>,
     headers: HeaderMap,
     client: Option<corten::ClientIp>,
     Params(route): Params<files::Unsubscribe>,
 ) -> HtmlResult {
-    set(&req, &config, &headers, client, route.link.key(), false).await
-}
-
-/// Asks for them again.
-pub(crate) async fn resume(
-    req: Req,
-    State(config): State<Shared>,
-    headers: HeaderMap,
-    client: Option<corten::ClientIp>,
-    Params(route): Params<files::Resubscribe>,
-) -> HtmlResult {
-    set(&req, &config, &headers, client, route.link.key(), true).await
-}
-
-fn missing() -> corten::Error {
-    corten::Error::status(StatusCode::NOT_FOUND)
-}
-
-async fn set(
-    req: &Req,
-    config: &Shared,
-    headers: &HeaderMap,
-    client: Option<corten::ClientIp>,
-    key: Option<&str>,
-    wanted: bool,
-) -> HtmlResult {
-    let key = key.ok_or_else(missing)?;
+    let key = route.link.key().ok_or_else(missing)?;
+    let wanted = route.link.again.is_some();
     let client = client.map(|corten::ClientIp(ip)| ip.to_string());
-    let caller = config.platform.caller(headers, config.proto(), None);
+    let caller = config.platform.caller(&headers, config.proto(), None);
     let (said, status) = match caller.set_waitlist_emails(key, wanted, client.as_deref()).await {
         Ok(()) => (if wanted { Said::Resumed } else { Said::Stopped }, StatusCode::OK),
         Err(error) => {
@@ -105,7 +78,11 @@ async fn set(
             (Said::Failed { wanted, limited }, status)
         }
     };
-    render(req, config, key, said, status).await
+    render(&req, &config, key, said, status).await
+}
+
+fn missing() -> corten::Error {
+    corten::Error::status(StatusCode::NOT_FOUND)
 }
 
 async fn render(req: &Req, config: &Shared, key: &str, said: Said, status: StatusCode) -> HtmlResult {
@@ -118,8 +95,8 @@ async fn render(req: &Req, config: &Shared, key: &str, said: Said, status: Statu
         <meta name="robots" content="noindex, nofollow">
         <meta name="referrer" content="strict-origin">
     };
-    let stop = files::Unsubscribe { link: Link::of(key) };
-    let resume = files::Resubscribe { link: Link::of(key) };
+    let stop = files::Unsubscribe { link: Link::of(key, false) };
+    let resume = files::Unsubscribe { link: Link::of(key, true) };
     let web = crate::app::public_web();
     req.page_with_status(
         status,

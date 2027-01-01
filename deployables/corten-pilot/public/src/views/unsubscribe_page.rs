@@ -6,15 +6,14 @@ use platform::{
     heading::ReadingTitle,
 };
 
-use super::welcome_page::WelcomePage;
 use crate::{
-    app::url::files::{Resubscribe, Unsubscribe},
+    app::url::files::Unsubscribe,
     text::Pilot,
     unsubscribe::Said,
 };
 
-#[component(css = WelcomePage)]
-pub fn UnsubscribePage(p: Pilot, said: Said, stop: Unsubscribe, resume: Resubscribe) -> impl Render {
+#[component(css = crate::views::welcome_page::WelcomePage)]
+pub fn UnsubscribePage(p: Pilot, said: Said, stop: Unsubscribe, resume: Unsubscribe) -> impl Render {
     let (title, text) = match said {
         Said::Asks | Said::Failed { wanted: false, .. } => (p.unsubscribe_ask(), p.unsubscribe_ask_about()),
         Said::Failed { wanted: true, .. } => (p.unsubscribe_again(), p.unsubscribe_again_about()),

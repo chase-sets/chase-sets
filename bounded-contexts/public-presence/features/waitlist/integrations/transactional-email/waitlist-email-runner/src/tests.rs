@@ -239,11 +239,7 @@ fn the_statements_and_messages_are_the_incumbent_text() {
     let stream_id = include_str!("../../../../../../../../contracts/event-core/stream-id.ts")
         .replace("\r\n", "\n");
     let choices = include_str!("../../../../read-model/email-choices.ts").replace("\r\n", "\n");
-    let mail = slice(
-        &choices,
-        "export async function readWaitlistMail(",
-        "\n}\n",
-    );
+    let mail = slice(&choices, "export async function readWaitlistMail(", "\n}\n");
     for sql in [POSTAL_ADDRESS_SQL, LINK_KEY_SQL] {
         assert_eq!(mail.matches(sql).count(), 1);
     }
@@ -392,7 +388,12 @@ fn falsy_emails_are_skipped_and_others_kept_as_they_are() {
     }
     assert_eq!(signup(RECORDED, json!({ "signupId": {} })), Ok(vec![]));
     let payload = json!({ "email": " A@x.test ", "signupId": "s" });
-    let row = fact(ADMITTED, "public-presence.waitlist-signup-s", payload.clone(), None);
+    let row = fact(
+        ADMITTED,
+        "public-presence.waitlist-signup-s",
+        payload.clone(),
+        None,
+    );
     assert_eq!(recipient(&row).unwrap().unwrap().address, "a@x.test");
     let all = signup(ADMITTED, payload).unwrap();
     assert_eq!(
@@ -400,7 +401,13 @@ fn falsy_emails_are_skipped_and_others_kept_as_they_are() {
         json!(" A@x.test ")
     );
     for kind in [RECORDED, ADMITTED] {
-        for thrown in [json!(5), json!(true), json!(["a", 1]), json!({}), json!("a b")] {
+        for thrown in [
+            json!(5),
+            json!(true),
+            json!(["a", 1]),
+            json!({}),
+            json!("a b"),
+        ] {
             assert_eq!(
                 signup(kind, json!({ "email": thrown, "signupId": "s" })),
                 Err(Stop::Poison("email"))

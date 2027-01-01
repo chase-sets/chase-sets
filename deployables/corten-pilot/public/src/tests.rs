@@ -1335,16 +1335,19 @@ async fn the_unsubscribe_page_stops_emails_only_when_its_button_is_pressed() {
     let taken = || std::mem::take(&mut *CHOICES.lock().unwrap());
     let (ask, off, on) = ("Stop waitlist emails?</h1>", "Waitlist emails are off</h1>", "Waitlist emails are on</h1>");
     let stop = r#"<form method="post" action="/unsubscribe?key=k-1">"#;
-    let resume = r#"<form method="post" action="/unsubscribe/undo?key=k-1">"#;
+    let resume = r#"<form method="post" action="/unsubscribe?key=k-1&amp;again=1">"#;
 
     // Opening the link, as a mail scanner does, asks and changes nothing.
     let (status, headers, page) = site.get("/unsubscribe?key=k-1", None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(cache(&headers), "private, no-cache");
     assert!(page.contains("<title>Waitlist emails | Chase Sets</title>"), "{page}");
-    assert!(page.contains(r#"<meta name="robots" content="noindex, nofollow">"#), "{page}");
-    assert!(page.contains(r#"<meta name="referrer" content="strict-origin">"#), "{page}");
+    assert!(page.contains(r#"<meta name="robots" content="noindex, nofollow""#), "{page}");
+    assert!(page.contains(r#"<meta name="referrer" content="strict-origin""#), "{page}");
     assert!(page.contains(ask) && page.contains(stop) && !page.contains(resume), "{page}");
+    // Nor does the address of the button that asks again, which choosing a theme comes back to.
+    let (status, _, page) = site.get("/unsubscribe?key=k-1&again=1", None).await;
+    assert!(status == StatusCode::OK && page.contains(ask) && page.contains(stop), "{page}");
     assert_eq!(taken(), []);
 
     // The button stops them, as often as it is pressed, and the page offers them again.
@@ -1356,7 +1359,7 @@ async fn the_unsubscribe_page_stops_emails_only_when_its_button_is_pressed() {
     }
     let sent = (json!({ "key": "k-1", "wanted": false }), Some("203.0.113.9".to_owned()));
     assert_eq!(taken(), [sent.clone(), sent]);
-    let (status, _, page) = site.post("/unsubscribe/undo?key=k-1", "", visitor).await;
+    let (status, _, page) = site.post("/unsubscribe?key=k-1&again=1", "", visitor).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains(on) && page.contains(stop) && !page.contains(resume), "{page}");
     assert_eq!(taken()[0].0, json!({ "key": "k-1", "wanted": true }));
@@ -1378,8 +1381,8 @@ async fn the_unsubscribe_page_stops_emails_only_when_its_button_is_pressed() {
 
     // What failed can be tried again, and a link without a key leads nowhere.
     for (key, wanted) in [("down", StatusCode::BAD_GATEWAY), ("limited", StatusCode::TOO_MANY_REQUESTS)] {
-        for (path, button) in [("/unsubscribe", "Stop waitlist emails</button>"), ("/unsubscribe/undo", "Send them again</button>")] {
-            let (status, _, page) = site.post(&format!("{path}?key={key}"), "", None).await;
+        for (more, button) in [("", "Stop waitlist emails</button>"), ("&again=1", "Send them again</button>")] {
+            let (status, _, page) = site.post(&format!("/unsubscribe?key={key}{more}"), "", None).await;
             assert_eq!(status, wanted, "{page}");
             assert!(page.contains(r#"role="alert""#) && page.contains(button), "{page}");
             assert!(!page.contains(off) && !page.contains(on), "{page}");
