@@ -312,8 +312,9 @@ pub static CONTEXT: Context = Context {
     // Ordering's preview is made from the first two and Checkout's own, and a hold is let go in the next two.
     // What a sale comes to is Marketplace's to say, by Commercial Terms and who the seller is, and how a
     // seller ships is Fulfillment's. Whether anything is held against one is Settlement's. To accept an offer
-    // Marketplace asks Pricing too. The others are read by the routes a confirmation asks (`others::ASKED`),
-    // and Auth says whether a guest can be reached.
+    // Marketplace asks Pricing too, and for that or a listing that goes on sale, Channels what may sell elsewhere.
+    // The others are read by the routes a confirmation asks (`others::ASKED`), and Auth says whether a guest
+    // can be reached.
     reads: &[
         "ordering",
         "commercial-terms",
@@ -322,6 +323,7 @@ pub static CONTEXT: Context = Context {
         "identity",
         "fulfillment",
         "pricing",
+        "channels",
         "settlement",
         "payments",
         "control",
@@ -395,10 +397,11 @@ pub static CONTEXT: Context = Context {
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
-/// Of `reads`, the databases that no read and no wait asks. Only a confirmed Sell List accepts an offer,
-/// and only a confirmed checkout makes one, for which the platform's own database says whether that is open.
+/// Of `reads`, the databases that no read and no wait asks. Only a confirmed Sell List accepts an offer or puts
+/// a listing on sale, and only a confirmed checkout makes an offer, for which the platform's own database says
+/// whether that is open.
 /// No test sees a read that does: whoever adds one takes its database out of this list.
-pub const READ_BY_CHANGES: &[&str] = &["pricing", "control"];
+pub const READ_BY_CHANGES: &[&str] = &["channels", "pricing", "control"];
 
 /// The secret key of the account that addresses are checked with. Nothing says it, in an answer or a log.
 const EASYPOST_KEY: Setting = optional("EASYPOST_API_KEY");
