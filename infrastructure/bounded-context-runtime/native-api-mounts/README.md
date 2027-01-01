@@ -43,7 +43,8 @@ the host turns that into the `Chase-Sets-Commit-*` headers, except on the answer
 of an earlier request names what that stored with `Answer::telling`.
 
 An answer is JSON, or a `File` that its caller saves under a name. `File::whole` is for one that is
-small. `File::in_chunks` is for one that grows with what an account has: it is given what the first
+small. `File::in_parts` is for one whose bytes are all there in several parts, so that nobody puts them together:
+the host sends one after the other and keeps the room of all until the last. `File::in_chunks` is for one that grows with what an account has: it is given what the first
 chunk begins from, and each chunk says what the next one begins from. The next is made once its reader
 has taken the one before, and nothing else is held between the two, so a chunk must take its connection
 and give it back. The first is made before the answer begins, and one that fails is a 500. A later one

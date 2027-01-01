@@ -18,6 +18,8 @@ export type Answer = Readonly<{
   status: number;
   headers: Readonly<Record<string, string>>;
   text: string;
+  /** The same as it came, for a file that is no text. */
+  bytes: Buffer;
   json: <Body>() => Body;
 }>;
 export type Answers = Readonly<Record<Side, Answer>>;
@@ -61,11 +63,13 @@ export function send(port: number, ask: Ask): Promise<Answer> {
         response.on("data", (chunk: Buffer) => chunks.push(chunk));
         response.on("error", reject);
         response.on("end", () => {
-          const text = Buffer.concat(chunks).toString("utf8");
+          const bytes = Buffer.concat(chunks);
+          const text = bytes.toString("utf8");
           resolve({
             status: response.statusCode ?? 0,
             headers: Object.fromEntries(Object.entries(response.headers).map(([name, value]) => [name, String(value)])),
             text,
+            bytes,
             json: <Body>() => JSON.parse(text) as Body,
           });
         });
@@ -355,7 +359,7 @@ export class Comparison {
       door?: Door;
       relayed?: boolean;
       hashOf?: (answer: Answer) => string | readonly string[] | null;
-      told?: (answer: Answer) => string;
+      told?: (answer: Answer) => string | Promise<string>;
       within?: number;
       place?: (to: string) => string;
       counts?: boolean;
@@ -377,7 +381,7 @@ export class Comparison {
       );
     const [hashes, others] = [typescript, native].map((answer) => [hashOf?.(answer) ?? []].flat());
     for (const [index, hash] of hashes!.entries()) if (others![index]) this.twins.pair(hash, others![index]);
-    this.note(name, this.twins.difference(told(typescript), told(native)));
+    this.note(name, this.twins.difference(await told(typescript), await told(native)));
     const own = relayed ? {} : nativeHeaders;
     for (const header of new Set([
       ...Object.keys(typescript.headers),

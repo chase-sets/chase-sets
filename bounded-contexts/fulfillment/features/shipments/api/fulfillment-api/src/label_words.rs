@@ -368,6 +368,10 @@ pub fn all() -> Vec<(String, &'static str)> {
         ("notVoidable", NOT_VOIDABLE),
         ("notVoidableAction", GO_BACK),
         ("stale", STALE),
+        ("sheetUnavailable", crate::label_sheets::UNAVAILABLE.0),
+        ("sheetUnavailableAction", crate::label_sheets::UNAVAILABLE.1),
+        ("sheetEmpty", crate::label_sheets::EMPTY.0),
+        ("sheetEmptyAction", crate::label_sheets::EMPTY.1),
     ]
     .map(|(name, text)| (name.to_owned(), text))
     .into();
