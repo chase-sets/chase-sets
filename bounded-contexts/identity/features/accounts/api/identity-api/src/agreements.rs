@@ -16,14 +16,14 @@ use chase_sets_api_mounts::{
     Acting, Answer, Body, Call, Caller, Commits, Failed, coerce,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{Append, Context, Expected, Pool, now, read_stream};
+use chase_sets_event_store::{Append, Context, Expected, Pool, read_stream};
 use chase_sets_policy_documents::agreements::{Guard, ONBOARDING, REGISTRATION, Standing, Text};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
 /// What a person agreed to last of each text in this account: `listSubjectExactCurrentConsents`.
-const PERSONAL: &str = "SELECT c.policy_key, c.consent_id, c.policy_version, c.status \
+const PERSONAL: &str = "SELECT c.policy_key, c.consent_id, c.policy_version, c.status, c.recorded_at \
     FROM unnest($1::text[]) AS m(policy_key) \
     JOIN LATERAL ( \
         SELECT h.* FROM identity_consents h \
@@ -31,7 +31,7 @@ const PERSONAL: &str = "SELECT c.policy_key, c.consent_id, c.policy_version, c.s
         ORDER BY h.recorded_at DESC, h.consent_id DESC LIMIT 1 \
     ) c ON true";
 /// The same of an account.
-const SHARED: &str = "SELECT policy_key, consent_id, policy_version, status \
+const SHARED: &str = "SELECT policy_key, consent_id, policy_version, status, recorded_at \
     FROM identity_consent_current_states \
     WHERE subject_type = 'account' AND subject_id = $2 AND policy_key = ANY($1)";
 /// What a person agreed to last of a text, where that was in another account: `agreementsElsewhere`.
@@ -56,6 +56,16 @@ pub const FORBIDDEN: Refusal = (
     StatusCode::FORBIDDEN,
     "agreement_forbidden",
     "A person authorized for this account must agree on Your agreements.",
+);
+pub const AGENT: Refusal = (
+    StatusCode::FORBIDDEN,
+    "agreement_agent",
+    "An agent can't agree for you. Sign in yourself to review Your agreements.",
+);
+pub const VISITOR: Refusal = (
+    StatusCode::FORBIDDEN,
+    "agreement_guest",
+    "Sign in to your own account to agree.",
 );
 pub const UNAVAILABLE: Refusal = (
     StatusCode::SERVICE_UNAVAILABLE,
@@ -103,6 +113,8 @@ struct Agreement {
     guard: Guard,
     /// The id the consent gets. It is another one as soon as anything is different that was shown.
     revision: String,
+    /// When they said something of it last.
+    last_at: Value,
     is_given: bool,
     /// The person agreed to it in another account, for which alone it counts, and never to any version in this one.
     is_elsewhere: bool,
@@ -137,6 +149,7 @@ impl Agreement {
             sort,
             guard,
             revision: format!("cns_0{}", digest[..25].to_uppercase()),
+            last_at: last("recorded_at").clone(),
             is_given: last("status") == "recorded" && last("policy_version") == text.version,
             is_elsewhere,
             may_agree: person.may_agree(sort),
@@ -247,9 +260,10 @@ pub async fn agree(db: &Pool, call: Call, acting: Option<&Acting>) -> Result<Ans
         context: &changes::context(caller, call.trace.clone()),
         commits: &call.commits,
     };
-    let is_agent = acting.grant_id.is_some();
-    let done = if is_agent {
-        Ok(refused(FORBIDDEN))
+    let done = if acting.grant_id.is_some() {
+        Ok(refused(AGENT))
+    } else if acting.role_key == GUEST {
+        Ok(refused(VISITOR))
     } else {
         asked.agree(call.body).await
     };
@@ -317,7 +331,8 @@ impl Asked<'_> {
             Owner::Consent(known) if *known == Consent::default() => {}
             _ => return Ok(Stored::Otherwise),
         }
-        let agreed = [activation::recorded(id, sort, of, named, &now())];
+        let at = activation::next_time(&agreement.last_at).map_err(Ended::from)?;
+        let agreed = [activation::recorded(id, sort, of, named, &at)];
         let writes = [
             Append {
                 stream: &stream,

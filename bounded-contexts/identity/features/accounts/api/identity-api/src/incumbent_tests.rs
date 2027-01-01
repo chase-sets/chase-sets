@@ -1812,7 +1812,7 @@ fn the_typescript_is_the_one_this_follows() {
             CONSENT_QUERIES,
             "const isCurrent = ",
             "END`;",
-            0x3663_037d_ec07_c7a0,
+            0x78a6_3e01_8500_5f03,
         ),
         (
             CONSENT_QUERIES,
@@ -2280,19 +2280,25 @@ fn the_typescript_is_the_one_this_follows() {
             TERMS_ROUTES,
             "export function termsOfServiceConsentRoutes(",
             "",
-            0xe5f3_77eb_2940_70d6,
+            0xf88a_1815_fa02_9366,
         ),
         (
             AGREEMENT_ROUTES,
             "async function agreements(",
             "",
-            0x8a0a_e95e_e05f_0df3,
+            0x42b9_c476_3303_0a8b,
         ),
         (
             CONSENT_RUNTIME,
             "export function agreementScope(",
             "\ntype SubjectInput",
-            0x558d_2ef5_91d0_f8dd,
+            0xf647_b984_ac1a_3e80,
+        ),
+        (
+            CONSENT_RUNTIME,
+            "export function nextConsentTime(",
+            "\n}\n",
+            0xe992_fb5c_6d36_77d9,
         ),
         (
             CONSENT_RUNTIME,
@@ -2304,7 +2310,7 @@ fn the_typescript_is_the_one_this_follows() {
             CONSENT_RUNTIME,
             "    recordAgreement: (input) => {",
             "\n    getConsent:",
-            0xcd57_f730_9d3a_78f9,
+            0x4d5b_2e3c_9d78_b783,
         ),
         (
             CONSENT_QUERIES,
@@ -2824,6 +2830,8 @@ fn an_agreement_is_refused_in_the_same_words() {
     for (_, code, why) in [
         agreements::CHANGED,
         agreements::FORBIDDEN,
+        agreements::AGENT,
+        agreements::VISITOR,
         agreements::UNAVAILABLE,
         agreements::REQUIRED,
     ] {

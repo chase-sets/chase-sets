@@ -21,7 +21,10 @@ use chase_sets_policy_documents::{
     consent::{self, Asked, Authority, Unforced},
     governed::{Governed, beside},
 };
-use chase_sets_projection_runner::js;
+use chase_sets_projection_runner::{
+    js,
+    time::{self, Parsed},
+};
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
@@ -222,15 +225,26 @@ fn refused(error: StoreError) -> Refused {
     }
 }
 
+/// When somebody agrees: now, and later than what they said of the text last. What a person said last is found by its
+/// time, also where two hosts disagree about the clock.
+pub fn next_time(last: &Value) -> Result<String, Failed> {
+    let now = changes::now() as i64;
+    let at = match last.as_str().map(time::parse) {
+        Some(Parsed::Ms(last)) => now.max(last + 1),
+        _ => now,
+    };
+    time::iso(at).ok_or_else(|| Failed("the time cannot be told".into()))
+}
+
 /// Agents do not agree to anything.
 pub const NOT_A_PERSON: (&str, &str) = (
     "agreement_forbidden",
-    "A person must agree at /account/consents.",
+    "An agent can't agree for you. Sign in yourself to review Your agreements.",
 );
 /// The version and the fingerprint that were shown are not those in force.
 pub const OTHER_TEXT: (&str, &str) = (
     "agreement_changed",
-    "Review the current Terms of Service at /account/consents.",
+    "Review the current Terms of Service on Your agreements.",
 );
 
 /// `GET /consents/terms-of-service`: which version the caller has to agree to, and what they agreed to last.
@@ -265,7 +279,7 @@ pub async fn accept_terms(
     if let Some((code, why)) = consents::shared(user, account) {
         return Ok(Answer::error(StatusCode::FORBIDDEN, code, why));
     }
-    let (id, at) = (create_id("cns"), now());
+    let id = create_id("cns");
     let scope = [FOR_USER, user, TERMS.key];
     let scope = changes::consent_scope(&caller.tenant_id, scope);
     let mut tried = 0;
@@ -283,6 +297,7 @@ pub async fn accept_terms(
             let (code, why) = OTHER_TEXT;
             return Ok(Answer::error(StatusCode::CONFLICT, code, why));
         }
+        let at = next_time(&before.told()["acceptedAt"]).map_err(Ended::from)?;
         let agreed = [recorded(
             &id,
             FOR_USER,

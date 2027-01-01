@@ -14,6 +14,8 @@ const forAccount: readonly Text[] = [seller, payments];
 
 const changed = { code: "agreement_changed" };
 const forbidden = { code: "agreement_forbidden" };
+const notByAgent = { code: "agreement_agent" };
+const notByGuest = { code: "agreement_guest" };
 const required = { code: "agreement_required" };
 const unavailable = { code: "agreements_unavailable" };
 
@@ -141,8 +143,15 @@ export async function refused(bench: Bench) {
     const wanted = { [ofService]: own, [privacy]: own, [seller]: theirs, [payments]: theirs };
     if (isSeen) await shown(bench, `what ${name} has to agree to`, who, wanted);
     else await told(bench, `what ${name} has to agree to`, 401, bench.at(path, who));
-    const nothing = !isSeen ? 401 : isAgent ? 403 : 400;
-    await told(bench, `agreeing to nothing by ${name}`, nothing, plain(bench, {}, who));
+    const [nothing, why] = !isSeen
+      ? [401, {}]
+      : isAgent
+        ? [403, notByAgent]
+        : isOther
+          ? [403, notByGuest]
+          : [400, required];
+    await told(bench, `agreeing to nothing by ${name}`, nothing, plain(bench, {}, who), why);
+    await told(bench, `agreeing with no JSON by ${name}`, nothing, plain(bench, "{", who), why);
     for (const one of texts) {
       const may = forAccount.includes(one) ? manages : !isOther;
       const ask = agree(bench, unseen(one), who);
@@ -194,10 +203,16 @@ export async function agreeing(bench: Bench) {
   await bench.sync();
   await shown(bench, "nothing is left for the owner", "owner", { ...all, [privacy]: "agreed" }, "back");
 
-  // An older version counts no more, and the terms count for the account they were agreed to in.
+  // An older version counts no more, also where its time is still to come, and the terms count for the account they were
+  // agreed to in.
   const manager = id("usr", 7);
   const { version } = published[ofService];
-  await recorded(bench, id("cns", 810), { user: manager, policy: privacy, version: "v2" });
+  await recorded(bench, id("cns", 810), {
+    user: manager,
+    policy: privacy,
+    version: "v2",
+    at: "2028-01-01T00:00:00.000Z",
+  });
   await recorded(bench, id("cns", 811), { user: manager, account: accounts.stranger, policy: ofService, version });
   await bench.sync();
   const theirs = { ...all, [ofService]: "elsewhere" };

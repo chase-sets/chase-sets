@@ -442,7 +442,7 @@ The four texts are the terms of service, the privacy policy, the seller agreemen
    authority. The body is `{}`. A text that is not in force is 409 `invalid_transition`, and one that somebody else
    changed meanwhile `activation_concurrency_conflict`.
 3. Neither a guest nor the system agrees to anything. That is 403 `consent_shared_principal_forbidden` for the terms of
-   service, and 403 `agreement_forbidden` at `/consents/agreements/accept`.
+   service, and at `/consents/agreements/accept` 403 `agreement_guest` for a guest and `agreement_forbidden` for the system.
 4. A history of a text that cannot be read is 503 `activation_unavailable`, and one that is too long is 409
    `history_too_long`. Nothing is stored then.
 5. At the policy console an operator sets `identity.terms-of-service-active-version`, which names a version and puts
@@ -454,13 +454,15 @@ Somebody has to agree to a text once its published version is in force, and not 
 `GET /consents/agreements` leaves it out and `GET /consents/terms-of-service` names no version.
 
 1. A person agrees to the terms of service and the privacy policy for themselves. Whoever has `accounts.manage` agrees to
-   the seller agreement and the payments terms for their account. An agent and a guest get 403 `agreement_forbidden`.
+   the seller agreement and the payments terms for their account, and anybody else gets 403 `agreement_forbidden`. An agent
+   gets 403 `agreement_agent` and a guest 403 `agreement_guest`, before the body is read.
 2. `POST /consents/agreements/accept` names the text, the version, the fingerprint and the `revision` that were shown, and
    says `accepted`: `true`. Without the text or that word it is 400 `agreement_required`. Where one of the others is not
    what is in force now it is 409 `agreement_changed`. `revision` is the id the consent gets. It is made of whom it is for,
    the text and what they agreed to last, so a page that is sent twice is stored once.
 3. It is 201 when it is stored and 200 when it was before. The consent is stored only while the text is still in force in
-   that version, in one transaction. That is tried twice.
+   that version, in one transaction. That is tried twice. It says it was given now, or a millisecond after what was said of
+   the text last if that is later.
 4. What a person agreed to counts only for them and only in the account they did it in, and what they agree to in another
    one later changes nothing about it. `otherAccount` says that they agreed to this version in another account last, and
    never to any version in this one. It is a hint and proves nothing.

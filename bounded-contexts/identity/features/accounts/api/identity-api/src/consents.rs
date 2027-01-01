@@ -38,12 +38,12 @@ const SHARED_ACCOUNT: &str = "acc_identity_system";
 pub const CONSENTS: List = List {
     columns: "consent_id, subject_type, user_id, account_id, policy_key, policy_version, status, recorded_at, \
         withdrawn_at, updated_at, \
-        CASE WHEN h.subject_type = 'user' THEN h.consent_id = ( \
+        CASE WHEN h.subject_type = 'user' THEN COALESCE(h.consent_id = ( \
             SELECT c.consent_id FROM identity_consents c \
             WHERE c.subject_type = 'user' AND c.user_id = h.user_id AND c.account_id = h.account_id \
                 AND c.policy_key = h.policy_key \
             ORDER BY c.recorded_at DESC, c.consent_id DESC LIMIT 1 \
-        ) ELSE EXISTS ( \
+        ), false) ELSE EXISTS ( \
             SELECT 1 FROM identity_consent_current_states c \
             WHERE c.subject_type = 'account' AND c.subject_id = h.account_id AND c.policy_key = h.policy_key \
                 AND c.consent_id = h.consent_id \

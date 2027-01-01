@@ -61,11 +61,19 @@ type Given = Readonly<{
   account?: string | null;
   policy: string;
   version?: string;
+  at?: string;
 }>;
 
 /** Records one on both sides, as registration does. */
 export async function recorded({ databases }: Bench, one: string, given: Given) {
-  const { sort = "user", user = id("usr", 1), account = accounts.owner, policy, version = "1" } = given;
+  const {
+    sort = "user",
+    user = id("usr", 1),
+    account = accounts.owner,
+    policy,
+    version = "1",
+    at = "2026-12-20T00:00:00.000Z",
+  } = given;
   const payload = {
     consentId: one,
     subjectType: sort,
@@ -73,7 +81,7 @@ export async function recorded({ databases }: Bench, one: string, given: Given) 
     accountId: account,
     policyKey: policy,
     policyVersion: version,
-    recordedAt: "2026-12-20T00:00:00.000Z",
+    recordedAt: at,
   };
   for (const side of sides) await tell(databases.on(side, "identity"), "consent", one, [["recorded", payload]]);
 }
