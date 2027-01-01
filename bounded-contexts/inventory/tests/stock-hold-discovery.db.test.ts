@@ -30,6 +30,7 @@ const items = Array.from({ length: 6 }, (_, n) => `inv_${n}`);
 type Fact = Readonly<{ eventType: string; payload: Record<string, unknown> }>;
 type Search = Readonly<{ sql: string; values: readonly unknown[] }>;
 type Scan = Readonly<{
+  "Node Type": string;
   "Relation Name"?: string;
   "Actual Rows": number;
   "Actual Loops": number;
@@ -140,6 +141,11 @@ describeDb("finding the Holds of an item", () => {
         events: [...history(next, holdId)],
       });
     }
+    // Some lose their first event, which no append can do. What is left of them still counts.
+    const lost = await pool.query(
+      "DELETE FROM event_store_events WHERE stream_version = 1 AND stream_id LIKE 'inventory.hold-hld_%5'",
+    );
+    expect(lost.rowCount).toBe(40);
     // An item that names itself as a Hold does is none.
     await eventStore.appendToStream({
       streamId: "inventory.item-inv_0",
@@ -172,7 +178,7 @@ describeDb("finding the Holds of an item", () => {
     expect(sizes.size).toBeGreaterThan(5);
   });
 
-  it("reads none of the Holds of other items", async () => {
+  it("reads no event of the Holds of other items", async () => {
     await pool.query(
       `INSERT INTO event_store_streams (stream_id, current_version, updated_at)
        SELECT 'inventory.hold-hld_' || n, 2, now() FROM generate_series(1, 5000) AS n`,
@@ -188,7 +194,7 @@ describeDb("finding the Holds of an item", () => {
          now(), now(), 'usr_synthetic', 'acc_synthetic'
        FROM generate_series(1, 5000) AS n, generate_series(1, 2) AS version`,
     );
-    await pool.query("ANALYZE event_store_events, event_store_streams");
+    await pool.query("VACUUM ANALYZE event_store_events, event_store_streams");
 
     const { sql, values } = await searchFor("tnt_one", "acc_7", "inv_7");
     const { rows } = await pool.query<{ "QUERY PLAN": readonly { Plan: Scan }[] }>(
@@ -196,8 +202,9 @@ describeDb("finding the Holds of an item", () => {
       [...values],
     );
     const plan = rows[0]!["QUERY PLAN"][0]!.Plan;
+    // What an index alone answers reads no event.
     const read = (scan: Scan): number =>
-      (scan["Relation Name"] === "event_store_events"
+      (scan["Relation Name"] === "event_store_events" && scan["Node Type"] !== "Index Only Scan"
         ? (scan["Actual Rows"] + (scan["Rows Removed by Filter"] ?? 0)) * scan["Actual Loops"]
         : 0) + (scan.Plans ?? []).reduce((sum, part) => sum + read(part), 0);
     expect(plan["Actual Rows"]).toBe(10);

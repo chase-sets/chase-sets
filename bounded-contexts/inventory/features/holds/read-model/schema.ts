@@ -111,18 +111,21 @@ export const inventoryHoldStockHistorySchemaMigrations: readonly BcSchemaMigrati
 ];
 
 /**
- * The Hold streams that do not begin with a placement. There should be none, so this index stays empty, and asking for
- * them with every change of stock costs nothing.
+ * Stock Hold discovery also looks for streams without any placement, because nobody can say whose stock they hold. It
+ * compares these two indexes for that and reads no event. An event is in one of them only.
  */
 export const inventoryHoldWithoutPlacementSchemaMigrations: readonly BcSchemaMigration[] = [
   {
-    migrationId: "20270101_inventory_hold_without_placement_index",
-    description: "Index Inventory Hold streams that begin without a placement, for stock Hold stream discovery.",
+    migrationId: "20270101_inventory_hold_without_placement_indexes",
+    description: "Index Inventory Hold placements and the other Hold facts, to find Hold streams without a placement.",
     statements: [
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS event_store_events_inventory_hold_unplaced_idx
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS event_store_events_inventory_hold_placed_stream_idx
+       ON event_store_events (stream_id)
+       WHERE event_type = 'inventory.hold.placed';`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS event_store_events_inventory_hold_other_fact_idx
        ON event_store_events (tenant_id, stream_id)
        WHERE stream_context_name = 'inventory' AND stream_category = 'inventory.hold'
-         AND stream_version = 1 AND event_type <> 'inventory.hold.placed';`,
+         AND event_type <> 'inventory.hold.placed';`,
     ],
   },
 ];

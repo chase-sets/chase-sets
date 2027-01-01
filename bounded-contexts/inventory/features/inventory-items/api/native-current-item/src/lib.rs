@@ -21,7 +21,7 @@ pub const HOLDS: &str = "SELECT stream_id FROM event_store_events \
     UNION \
     SELECT stream_id FROM event_store_events \
     WHERE tenant_id = $1 AND stream_context_name = 'inventory' AND stream_category = 'inventory.hold' \
-        AND stream_version = 1 AND event_type <> 'inventory.hold.placed' \
+        AND event_type <> 'inventory.hold.placed' \
         AND NOT EXISTS (SELECT 1 FROM event_store_events AS placement \
             WHERE placement.stream_id = event_store_events.stream_id \
                 AND placement.event_type = 'inventory.hold.placed') \

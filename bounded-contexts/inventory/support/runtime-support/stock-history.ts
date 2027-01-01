@@ -256,9 +256,9 @@ export async function loadInventoryStockHolds(input: {
   for (;;) {
     // UNION enumerates each stream once. No event, terminal or quantity is
     // removed from the complete history subsequently folded for each stream.
-    // Each part has a partial index of its own (read-model/schema.ts of holds),
-    // so that the Holds of other items are not read. A stream without a
-    // placement is found by its first event, which every stream has.
+    // Each part has partial indexes of its own (read-model/schema.ts of holds).
+    // Only the last one looks at the Holds of other items, and it compares
+    // two indexes without reading their events.
     const result = await input.db.query<HoldStreamRow>(
       `WITH candidates AS (
          SELECT stream_id FROM event_store_events
@@ -275,7 +275,7 @@ export async function loadInventoryStockHolds(input: {
          SELECT stream_id FROM event_store_events
          WHERE tenant_id = $1 AND stream_context_name = 'inventory'
            AND stream_category = 'inventory.hold'
-           AND stream_version = 1 AND event_type <> 'inventory.hold.placed'
+           AND event_type <> 'inventory.hold.placed'
            AND NOT EXISTS (SELECT 1 FROM event_store_events AS placement
              WHERE placement.stream_id = event_store_events.stream_id
                AND placement.event_type = 'inventory.hold.placed')
