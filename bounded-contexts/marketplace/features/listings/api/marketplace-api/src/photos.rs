@@ -3,32 +3,10 @@
 use crate::Row;
 use chase_sets_api_mounts::{Failed, rows};
 use chase_sets_marketplace_listing_photos::photos;
+pub use chase_sets_marketplace_listing_photos::photos::stored;
 use chase_sets_marketplace_public_gallery::{Base, address};
 use chase_sets_projection_runner::Fact;
 use serde_json::Value;
-
-/// `hydrateStoredListingPhoto`: a photo as it is stored, with what an older one was stored without.
-pub fn hydrated(stored: &Value) -> Result<Value, Failed> {
-    photos::hydrated(stored).map_err(|_| rows::unread())
-}
-
-/// `readStoredListingPhotos`: the photos of a stored row, or none where there is no list. What is no
-/// photo, or has no pictures of its own, is left out, and so is a picture that is no object.
-pub fn stored(list: &Value) -> Vec<Value> {
-    let list = list.as_array().into_iter().flatten();
-    let list = list.filter(|entry| {
-        entry["photoId"].is_string()
-            && entry["assetSet"]["sourceHash"].is_string()
-            && entry["assetSet"]["variants"].is_array()
-    });
-    let mut photos: Vec<_> = list.filter_map(|photo| hydrated(photo).ok()).collect();
-    for photo in &mut photos {
-        if let Some(pictures) = photo["assetSet"]["variants"].as_array_mut() {
-            pictures.retain(Value::is_object);
-        }
-    }
-    photos
-}
 
 /// `state.evidence`: every photo a listing was ever given, those it no longer shows included.
 pub fn folded(history: &[Fact]) -> Result<Vec<Value>, Failed> {
@@ -66,7 +44,7 @@ pub fn delivered(base: &Base, listing: &str, photo: &mut Value) -> Result<(), Fa
 pub mod tests {
     use super::*;
     use crate::listing::tests::{created, facts};
-    use chase_sets_marketplace_listing_photos::photos::MEMBERS;
+    use chase_sets_marketplace_listing_photos::photos::{MEMBERS, hydrated};
     use chase_sets_projection_runner::js;
     use serde_json::json;
 

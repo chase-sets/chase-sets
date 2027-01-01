@@ -4,10 +4,10 @@
 
 use crate::{
     CONTEXT, NOT_WHOLE, acquired, adjustments, agent_changes, agents, allocations, attempts, cards,
-    certificates, channel_sku_changes, channel_skus, checkouts, collisions, for_attention, holds,
-    import_commits, import_creates, import_rows, import_stock, imports, items, jobs,
-    location_changes, mutations, offline_sales, receipts, recovered, recovered_changes, reductions,
-    restock, returned, stock, stock_intake,
+    certificates, channel_sku_changes, channel_skus, checkouts, collisions, for_attention,
+    for_ebay, holds, import_commits, import_creates, import_rows, import_stock, imports, items,
+    jobs, location_changes, mutations, offline_sales, receipts, recovered, recovered_changes,
+    reductions, restock, returned, stock, stock_intake,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
 use chase_sets_inventory_import_batch_jobs_runner::{
@@ -122,6 +122,9 @@ const COSTS: &str = include_str!("../../../domain/receipt-cost.ts");
 const DATES: &str = include_str!("../../../domain/acquisition-date.ts");
 const ITEMS: &str = include_str!("../../../domain/domain.ts");
 const SLABS: &str = include_str!("../../../read-model/certified-slabs.ts");
+const LISTED_SLABS: &str = include_str!("../../listed-slab-intake.ts");
+const DRAFT_DELIVERY: &str =
+    include_str!("../../../../import-batches/api/draft-listing-delivery.ts");
 const CLAIMS: &str = include_str!("../../certificate-claim.ts");
 const FENCE: &str = include_str!("../../stock-reservations.ts");
 const COLLISIONS: &str = include_str!("../../../../hold-collisions/api/runtime.ts");
@@ -1761,6 +1764,18 @@ fn the_typescript_is_the_one_this_follows() {
             0x95f7_c0a5_9309_6aec,
         ),
         (
+            LISTED_SLABS,
+            "export function createListedSlabServices(",
+            "",
+            0xfc13_f9e4_4923_86a8,
+        ),
+        (
+            DRAFT_DELIVERY,
+            "export async function enqueueInventoryDraftListingMessage(",
+            "\n}\n",
+            0x026a_a365_3363_a4a2,
+        ),
+        (
             ITEMS,
             "    case \"CreateInventoryItem\":",
             "    case \"AdjustInventoryItemQuantity\":",
@@ -1910,13 +1925,13 @@ fn the_typescript_is_the_one_this_follows() {
             HOLD_ROUTES,
             "function checkoutReservationHoldId(",
             "export function inventoryHoldRoutes(",
-            0xd7a5_3044_7315_cd06,
+            0x1b7b_0e67_d017_ef7f,
         ),
         (
             HOLD_ROUTES,
             "export function inventoryCheckoutReservationRoutes(",
             "",
-            0x6442_8e98_feba_79af,
+            0x8a48_5ece_ebfd_12c2,
         ),
         (
             HOLD_QUERIES,
@@ -2544,6 +2559,7 @@ fn a_caller_reads_the_same_words() {
         (COLLISION, collisions::NOT_ORDERS),
         (RESERVATIONS, reductions::NOT_CONFIRMED),
         (CLAIMS, certificates::UNREADABLE),
+        (LISTED_SLABS, for_ebay::NO_NUMBER),
         (ROUTES, offline_sales::NO_OBJECT),
         (ROUTES, offline_sales::NOT_WHOLE),
         (ROUTES, offline_sales::NO_PRICE),

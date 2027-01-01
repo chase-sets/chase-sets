@@ -11,6 +11,7 @@ use crate::{
 use chase_sets_api_mounts::rows;
 use chase_sets_event_store::{StoreError, Stored, column, read_stream};
 use chase_sets_inventory_order_reservation_runner::stock::whole;
+use chase_sets_projection_runner::js;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -26,6 +27,7 @@ macro_rules! key {
         )
     };
 }
+pub(crate) use key;
 /// The statements of `holdCertificateInTransaction`. The first keeps the certificate locked until the
 /// transaction ends, also where it changes nothing.
 const TAKE: &str = concat!(
@@ -49,13 +51,18 @@ const LISTED: &str = concat!(
     key!("$3::text")
 );
 
-/// The company and the number, where the number names a card at all: `namesOneCard`.
+/// `namesOneCard`
+pub fn names_one_card(number: &str) -> bool {
+    number.bytes().any(|digit| (b'1'..=b'9').contains(&digit))
+}
+
+/// The company and the number, where the number names a card at all.
 fn certificate(card: &Value) -> Result<Option<[&str; 2]>, Stop> {
     let number = match &card["certificationNumber"] {
         Value::Null => return Ok(None),
         number => number.as_str().ok_or_else(rows::unread)?,
     };
-    if !number.bytes().any(|digit| (b'1'..=b'9').contains(&digit)) {
+    if !names_one_card(number) {
         return Ok(None);
     }
     let company = card["gradingCompany"].as_str().ok_or_else(rows::unread)?;
@@ -101,8 +108,14 @@ fn in_use(company: &str, number: &str) -> String {
     format!("{company} certification number {number} is already in your inventory.")
 }
 
+/// Whether a refusal is the one of a number that another item has.
+pub fn is_in_use(why: &str, number: &str) -> bool {
+    let company = why.split_once(" certification number ");
+    company.is_some_and(|(company, _)| why == in_use(company, js::trim(number)))
+}
+
 /// What an item's own events add up to. None where they do not.
-fn on_hand(history: &[Stored]) -> Option<i64> {
+pub fn on_hand(history: &[Stored]) -> Option<i64> {
     history.iter().try_fold(0_i64, |total, event| {
         let data = &event.payload;
         match event.kind.as_str() {
@@ -133,6 +146,13 @@ mod tests {
         assert_eq!(certificate(&one), Ok(Some(["PSA", "# 0012"])));
         assert!(certificate(&card(json!(12))).is_err());
         assert!(certificate(&json!({ "certificationNumber": "12" })).is_err());
+    }
+
+    #[test]
+    fn a_number_that_another_item_has_is_told_from_one_nobody_can_say_of() {
+        assert!(is_in_use(&in_use("PSA", "12"), " 12 "));
+        assert!(!is_in_use(&in_use("PSA", "12"), "13"));
+        assert!(!is_in_use(UNREADABLE, "12"));
     }
 
     #[test]
