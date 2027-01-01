@@ -3,7 +3,7 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, actions, changes, command_center, evidence, intake, label_words,
+    CONTEXT, actions, agent_changes, changes, command_center, evidence, intake, label_words,
     packing::{self, Command},
     pick_list, pick_queue, pick_session, pick_sources, preferences, recovery, return_words,
     returns, review_words,
@@ -229,10 +229,28 @@ fn the_typescript_is_the_one_this_follows() {
             0x1a3e_0199_6f1a_06d1,
         ),
         (
+            RETURN_AGENTS,
+            "function requiredId<",
+            "\nexport function createFulfillmentReturnIntakeMcpHandlers",
+            0x21a6_3b93_2b68_9d8e,
+        ),
+        (
+            RETURN_AGENTS,
+            "  const complete: McpToolHandler",
+            "",
+            0x782b_9305_5f7e_abfd,
+        ),
+        (
             PREFERENCE_AGENTS,
             "function seller(",
             "\n    \"fulfillment.update-channel-shipping-preferences\"",
             0x4c6c_b1be_6677_7132,
+        ),
+        (
+            PREFERENCE_AGENTS,
+            "    \"fulfillment.update-channel-shipping-preferences\"",
+            "",
+            0xcee9_4c34_2c90_d911,
         ),
         (
             RETURN_LABELS,
@@ -3047,6 +3065,16 @@ fn a_caller_reads_the_same_words() {
     for (source, told) in [
         (RETURNS, &[intake::NO_RETURN, intake::NO_PACKAGE][..]),
         (RETURNS, &[intake::NOT_EXPECTED, intake::POLICY]),
+        (
+            RETURN_AGENTS,
+            &[
+                agent_changes::NO_DRY_INTAKE,
+                intake::NO_RETURN,
+                intake::NO_PACKAGE,
+                intake::NOT_EXPECTED,
+            ],
+        ),
+        (EVIDENCE, &[agent_changes::NO_STORAGE]),
         (EVENT_STORE, &[intake::OVERTAKEN]),
         (
             RETURN_EVENTS,

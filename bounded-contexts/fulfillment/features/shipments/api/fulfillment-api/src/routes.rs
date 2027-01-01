@@ -76,12 +76,13 @@ const SETUP: &str = "/api/marketplace/account/seller-shipping-setup";
 const GUEST_SETUP: &str = "/api/marketplace/guest/seller-shipping-setup";
 pub(crate) const INTAKE: &str = "/api/marketplace/operations/return-intake";
 pub(crate) const EXPECTED: &str = "/api/marketplace/operations/return-intake/resolve";
-const COMPLETE: &str = "/api/marketplace/operations/return-intake/{returnShipmentId}/complete";
-const UNNAMED: &str = "/api/marketplace/operations/return-intake/unidentified";
+pub(crate) const COMPLETE: &str =
+    "/api/marketplace/operations/return-intake/{returnShipmentId}/complete";
+pub(crate) const UNNAMED: &str = "/api/marketplace/operations/return-intake/unidentified";
 const PICTURE: &str = "/api/marketplace/operations/return-intake/evidence/{attachmentId}";
-const CORRECTIONS: &str =
+pub(crate) const CORRECTIONS: &str =
     "/api/marketplace/operations/return-intake/{returnShipmentId}/corrections";
-const RECONCILE: &str =
+pub(crate) const RECONCILE: &str =
     "/api/marketplace/operations/return-intake/unidentified/{unidentifiedPackageId}/reconcile";
 
 const SUPPORT: &str = "/api/marketplace/operations/seller-shipping-support";

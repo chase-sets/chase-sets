@@ -123,6 +123,29 @@ The first 50 shipments of a list are told. A parcel is told as how far it has co
 address tells all that the side of it which asks may see. That no return is expected under an identifier, or more than
 one, is told as an `outcome` and not as a failure.
 
+## What agents change
+
+`agent_changes.rs` answers these tools at `/mcp`. Each ends in the change of the route beside it. The host looks at who
+asks, at what they agreed to and at the key, which it keeps, and answers a tool only while its route is native.
+
+| Tool                                                      | Route under `/api/marketplace`                         |
+| --------------------------------------------------------- | ------------------------------------------------------ |
+| `fulfillment.update-channel-shipping-preferences`         | `PUT /account/sales/channel-shipping-preferences`      |
+| For operators: `fulfillment.complete-return-intake`       | `POST /operations/return-intake/{id}/complete`         |
+| `fulfillment.correct-return-intake`                       | `POST /operations/return-intake/{id}/corrections`      |
+| `fulfillment.record-unidentified-return-package`          | `POST /operations/return-intake/unidentified`          |
+| `fulfillment.reconcile-unidentified-return-package`       | `POST /operations/return-intake/unidentified/{id}/reconcile` |
+
+1. Preferences are saved whole, over the version they were read at. A refusal names the field it is about and says what
+   to do next, in one text.
+2. Nothing at a facility can be tried without doing it: `dryRun` is refused.
+3. The pictures of a parcel were uploaded before. Each is looked up in the private bucket and compared with what the
+   call says of it, before anything is stored. Without a bucket here, a parcel cannot be taken in or recorded.
+4. The times of pictures must name their zone. At a route the TypeScript API answers one that does not; a tool refuses
+   it.
+5. A parcel that was taken in already is seen again, which changes nothing of how it was. One without a name that was
+   recorded already is left as it is. When two calls record it at once, the later is refused and can be sent again.
+
 ## Who may read what
 
 1. Every route but the two setups, those of a facility and the two of an operator needs `fulfillment.view`
