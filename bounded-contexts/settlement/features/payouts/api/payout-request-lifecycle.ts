@@ -1,7 +1,7 @@
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import { applyEvents } from "@chase-sets/event-core/domain";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isPgCommitOutcomeUnknown, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { deriveDisplayReferenceOrRaw } from "@chase-sets/primitives/display-reference";
 import { sumMoneyAmounts } from "@chase-sets/primitives/money";
 import { createId } from "@chase-sets/primitives/typed-ids";
@@ -54,6 +54,8 @@ import {
   payoutAmounts,
   payoutDebitLedgerEntryId,
   payoutFeeDebitLedgerEntryId,
+  PayoutRequestUnconfirmedError,
+  loggablePayoutFailure,
   providerErrorMessage,
   requirePayoutSnapshot,
   type PayoutPrimitives,
@@ -96,6 +98,12 @@ class PayoutRequestRejectedBeforeAppend extends Error {
     this.name = "PayoutRequestRejectedBeforeAppend";
   }
 }
+
+/** How often, and for how long in all, a request asks whether the payout it tried to store is there. */
+const UNANSWERED_APPEND_LOOKS = 5;
+const UNANSWERED_APPEND_DEADLINE_MS = 5_000;
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function payoutReadinessIsStale(updatedAt: string | null) {
   if (!updatedAt) {
@@ -274,8 +282,9 @@ export function createPayoutRequestLifecycle(
   // aggregate (strongly consistent — never the lagging read model). A reservation
   // is written immediately before the RequestPayout append, so in the rare window
   // where a concurrent duplicate reads the reservation before the winner's event
-  // is visible, retry briefly rather than fabricate a snapshot; we never debited
-  // on this path, so a transient throw is safe and the client's retry replays.
+  // is visible, retry briefly rather than fabricate a snapshot. A payout that is
+  // still not there may yet come, so that is no refusal: the client keeps its key
+  // and its next retry replays.
   async function replayReservedPayout(
     payoutId: string,
     requestedAmount: string,
@@ -299,9 +308,9 @@ export function createPayoutRequestLifecycle(
           payout: requirePayoutSnapshot(loaded.state, loaded.version),
         };
       }
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await pause(25);
     }
-    throw new SettlementDomainError("Payout request is still being created; retry the request shortly.");
+    throw new PayoutRequestUnconfirmedError();
   }
 
   async function refreshPayoutReadinessWhenStalenessIsOnlyBlocker(
@@ -320,6 +329,50 @@ export function createPayoutRequestLifecycle(
       },
       context,
     );
+  }
+
+  /**
+   * What became of a payout whose append failed without saying that nothing was stored: the payout, or null once
+   * it cannot be stored any more. The guard decides that. It locks the payout's stream, so it waits for an append
+   * that still holds it, and it passes only while the stream is empty.
+   */
+  async function settleUnansweredAppend(payoutId: PayoutId, context: EventStoreContext) {
+    const appendToStreams = requireAtomicPayoutAppend();
+    const streamId = `settlement.payout-${payoutId}`;
+    let late = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = async () => {
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          const { state, version } = await repository.load(streamId);
+          if (state.payoutId) {
+            return { payoutId, version, payout: requirePayoutSnapshot(state, version) };
+          }
+          await appendToStreams([{ streamId, expectedVersion: version, context, events: [] }]);
+          return null;
+        } catch (error) {
+          if (late || attempt === UNANSWERED_APPEND_LOOKS) {
+            throw error;
+          }
+          await pause(50 * 2 ** attempt);
+        }
+      }
+    };
+    try {
+      return await Promise.race([
+        look(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            late = true;
+            reject(new Error("No answer in time."));
+          }, UNANSWERED_APPEND_DEADLINE_MS);
+        }),
+      ]);
+    } catch (error) {
+      throw new PayoutRequestUnconfirmedError(error);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**
@@ -444,10 +497,22 @@ export function createPayoutRequestLifecycle(
           payout: requirePayoutSnapshot(nextState, payout.version + payoutEvents.length),
         };
       } catch (error) {
-        if (!isConcurrencyConflict(error)) {
-          throw error;
+        const conflict = isConcurrencyConflict(error);
+        // The store also calls a lost connection a conflict, and then the payout can be stored all the same.
+        if (!conflict || isPgCommitOutcomeUnknown(error)) {
+          const stored = await settleUnansweredAppend(params.payoutId, context);
+          if (stored) {
+            return stored;
+          }
         }
-        // A conflict stores nothing, so the last one ends the request as if it had been refused.
+        // Nothing is stored, and no append is left that could store it.
+        if (!conflict) {
+          throw new PayoutRequestRejectedBeforeAppend(
+            new SettlementDomainError(
+              "Your payout wasn't requested, and nothing was taken from your balance. Try again.",
+            ),
+          );
+        }
         if (attempt === 4) {
           throw new PayoutRequestRejectedBeforeAppend(error);
         }
@@ -952,26 +1017,27 @@ export function createPayoutRequestLifecycle(
         throw error.rejection;
       }
       const { fee_amount: feeAmount, net_amount: netAmount } = commandSnapshot.payout;
-      await recordOperation({
-        kind: "payout-requested",
-        accountId: params.accountId,
-        payoutId,
-        amount,
-        requestedAmount: amount,
-        feeAmount,
-        netAmount,
-        currencyCode,
-      });
-
-      await deps.afterPayoutCommitted?.();
-
-      // One caller at a time sends a payout to the provider. If this request stalled so long that reconciliation
-      // holds the payout now, reconciliation finishes it.
-      const attempt = await claimProviderAttempt(payoutId);
-      if (!attempt) {
-        return commandSnapshot;
-      }
+      let attempt: Awaited<ReturnType<typeof claimProviderAttempt>> = null;
       try {
+        await recordOperation({
+          kind: "payout-requested",
+          accountId: params.accountId,
+          payoutId,
+          amount,
+          requestedAmount: amount,
+          feeAmount,
+          netAmount,
+          currencyCode,
+        });
+
+        await deps.afterPayoutCommitted?.();
+
+        // One caller at a time sends a payout to the provider. If this request stalled so long that reconciliation
+        // holds the payout now, reconciliation finishes it.
+        attempt = await claimProviderAttempt(payoutId);
+        if (!attempt) {
+          return commandSnapshot;
+        }
         // If this request stalled, reconciliation may have closed the payout or already sent it.
         // A refund always records the failure first.
         const current = await repository.load(`settlement.payout-${payoutId}`);
@@ -1243,8 +1309,15 @@ export function createPayoutRequestLifecycle(
         }
 
         return commandSnapshot;
+      } catch (error) {
+        // The payout is stored and its money is taken, so an error would read as a refusal. Reconciliation finishes it.
+        console.error("[settlement] a requested payout was left to reconciliation", {
+          payoutId,
+          ...loggablePayoutFailure(error),
+        });
+        return commandSnapshot;
       } finally {
-        await attempt.release();
+        await attempt?.release();
       }
     },
     async markPayoutInTransit(params, context) {

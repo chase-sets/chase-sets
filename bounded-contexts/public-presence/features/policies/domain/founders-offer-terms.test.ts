@@ -17,6 +17,7 @@ import {
   type PublicPolicyArtifact,
 } from "./policy-artifact";
 import { publicPolicyRegistry } from "./policy-registry";
+import { termsOfServicePolicyArtifact } from "./terms-of-service";
 
 const subjectIds = [
   "eligibility-and-cap",
@@ -401,8 +402,7 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
       [
         "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts#fees-and-deductions",
         /id: "fees-and-deductions"/,
-        /seller-funded fulfillment allowance under the Marketplace Sales Fee Schedule/,
-        /funds the order's Order Protection contribution first and your shipping cost second/,
+        /\*\*Sales fee, allowance and payout fee\.\*\* Section 6 of the Terms and the \[fee schedule\]\(\S+\) set these\./,
       ],
     ],
   ],
@@ -599,6 +599,10 @@ function replaceEvidence(prefix: string, replace: (value: string) => string): Pu
 describe("founders clause-level source authority", () => {
   it("cites actual owners and current quote-to-lock wiring for every numeric and fee-lock assumption", () => {
     assertCitations(artifact);
+    // The Seller Agreement sends the allowance to the sixth section of the Terms, so that section has to state it.
+    expect(termsOfServicePolicyArtifact.sections[5]!.draftText).toContain(
+      "The seller's allowance pays for Order Protection first and shipping second.",
+    );
   });
   it("rejects blanket fee-lock and unrelated plausible ranges for photos independently", () => {
     for (const ref of [

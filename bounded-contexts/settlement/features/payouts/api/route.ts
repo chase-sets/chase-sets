@@ -1,9 +1,11 @@
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import { createDurableJobEventStream } from "@chase-sets/platform-runtime/durable-job-events";
+import { isInternalFailure } from "@chase-sets/platform-runtime/internal-failure";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { SettlementApiEnv } from "../../../api";
 import { providerWebhookErrorFromUnknown } from "@chase-sets/http/provider-errors";
+import { loggablePayoutFailure } from "./payout-primitives";
 import { toPayoutReconciliationJobStatus, type PayoutServices } from "./runtime";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import { sellerPayout } from "../domain/seller-failure";
@@ -67,6 +69,14 @@ function validationErrorMessage(error: unknown) {
   return validationErrorCode(error) === "step_up_required"
     ? t("settlement.features.payouts.api.route.step.up.required")
     : errorMessage(error);
+}
+
+/** What to do about a request that may have been stored. Only one with a key can be sent again without paying twice. */
+function unconfirmedPayoutMessage(idempotencyKey: string | null) {
+  const next = idempotencyKey?.trim()
+    ? "If you send this request again, use the same idempotency key."
+    : "Look there before you request another.";
+  return `We couldn't confirm your payout request. It may be in your payouts already. ${next}`;
 }
 
 function providerWebhookFailureResponse(c: { json: (body: unknown, status?: number) => Response }, error: unknown) {
@@ -466,6 +476,12 @@ export function createPayoutRoutes(services: PayoutServices) {
         201,
       );
     } catch (error) {
+      // A failure of ours is no refusal. A client that took it for one would ask again under a new key.
+      if (isInternalFailure(error)) {
+        console.error("[settlement] a payout request could not be confirmed", loggablePayoutFailure(error));
+        const message = unconfirmedPayoutMessage(idempotencyKey);
+        return c.json({ error: { code: "payout_request_unconfirmed", message } }, 503);
+      }
       return c.json({ error: { code: validationErrorCode(error), message: validationErrorMessage(error) } }, 400);
     }
   });
