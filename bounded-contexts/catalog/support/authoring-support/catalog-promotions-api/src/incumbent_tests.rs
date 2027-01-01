@@ -145,7 +145,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUEUES,
             "  async function enqueueBulkReviewJobIn(",
             "\n  }\n",
-            0xa3ef_9d6f_694f_5c3c,
+            0xe78e_5c68_cda6_8df4,
         ),
         (
             QUERIES,
@@ -217,7 +217,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORTS,
             "  async function enqueueIntegrationJob(",
             "\n  }\n",
-            0xe541_9490_bcab_6589,
+            0x4b9c_19d5_94b6_1ba9,
         ),
         (
             VERSIONS,

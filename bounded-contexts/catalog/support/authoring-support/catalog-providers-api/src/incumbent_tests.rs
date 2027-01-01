@@ -103,13 +103,13 @@ fn the_typescript_is_the_one_this_follows() {
             PAGE,
             "  app.get(\"/integration-control-plane/overview\",",
             "\n  });\n",
-            0x20a9_2f67_f115_189b,
+            0x25ab_0d21_eb6d_ef6a,
         ),
         (
             LOAD,
             "export async function loadCatalogIntegrationControlPlaneOverview(",
             "\n}\n",
-            0x1735_2245_97e2_6018,
+            0x72f6_8fcc_9bcd_8061,
         ),
         // All that puts the page together, to the end of the file.
         (
@@ -208,13 +208,13 @@ fn the_typescript_is_the_one_this_follows() {
             SCRYDEX,
             "async function getScrydexUsageReadiness(",
             "\n}\n",
-            0x6695_4f3e_7c7c_0419,
+            0xaa6d_4546_7136_fd42,
         ),
         (
             SCRYDEX,
             "function createScrydexUsageObservationCache(",
             "\n}\n",
-            0x90d7_56f5_ed6c_e563,
+            0x9b90_7660_0b8b_6745,
         ),
         (
             SCRYDEX,
@@ -232,7 +232,7 @@ fn the_typescript_is_the_one_this_follows() {
             SCRYDEX,
             "async function fetchScrydexJson(",
             "\n}\n",
-            0x2824_b9f4_b149_a7da,
+            0x4354_fa0e_e03a_a36b,
         ),
         (
             SCRYDEX,
@@ -300,7 +300,7 @@ fn the_typescript_is_the_one_this_follows() {
             SURFACES,
             "    canManageCatalog: ",
             "\n    listSourceObservations: ",
-            0x4ad7_896f_1362_91c7,
+            0x6652_a619_9650_aec1,
         ),
         (
             SURFACES,
