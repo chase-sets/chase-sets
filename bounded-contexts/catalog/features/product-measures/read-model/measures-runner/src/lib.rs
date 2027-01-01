@@ -91,12 +91,17 @@ pub const BATCH_SQL: &str = r#"INSERT INTO catalog_resolved_product_measures (
 const BATCH: usize = 500;
 
 /// `replaceResolvedProductMeasures`'s last statement: the item's one row, built from the
-/// products it has just written, over whatever row the item has. An item with no products
-/// keeps a row without products; an item Catalog does not have gets none.
-pub const ITEM_INSERT_SQL: &str = r#"INSERT INTO catalog_item_product_measures (catalog_item_id, measures, products, updated_at)
+/// products it has just written, over whatever row the item has. A list without products
+/// empties the item's row and writes none for an item that has no row.
+pub const ITEM_INSERT_SQL: &str = r#"WITH emptied AS (
+       UPDATE catalog_item_product_measures
+       SET measures = '[]'::jsonb, products = '{}'::jsonb, updated_at = clock_timestamp()
+       WHERE catalog_item_id = $1::text AND jsonb_array_length($2::jsonb) = 0
+     )
+     INSERT INTO catalog_item_product_measures (catalog_item_id, measures, products, updated_at)
      SELECT $1::text,
-            COALESCE(jsonb_agg(numbered.shared ORDER BY numbered.measure_no) FILTER (WHERE numbered.first_of_measure), '[]'::jsonb),
-            COALESCE(jsonb_object_agg(numbered.product_id, jsonb_build_array(numbered.measure_no, numbered.selected_options)), '{}'::jsonb),
+            jsonb_agg(numbered.shared ORDER BY numbered.measure_no) FILTER (WHERE numbered.first_of_measure),
+            jsonb_object_agg(numbered.product_id, jsonb_build_array(numbered.measure_no, numbered.selected_options)),
             clock_timestamp()
      FROM (
        SELECT named.product_id,
@@ -113,7 +118,7 @@ pub const ITEM_INSERT_SQL: &str = r#"INSERT INTO catalog_item_product_measures (
          ORDER BY listed.product ->> 'productId', listed.place DESC
        ) AS named
      ) AS numbered
-     HAVING count(*) > 0 OR EXISTS (SELECT FROM catalog_items AS item WHERE item.catalog_item_id = $1::text)
+     HAVING count(*) > 0
      ON CONFLICT (catalog_item_id) DO UPDATE SET
        measures = EXCLUDED.measures,
        products = EXCLUDED.products,

@@ -1,4 +1,4 @@
-import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 
 /**
  * Brings `catalog_item_product_measures` level with `catalog_resolved_product_measures`, which every reader
@@ -179,7 +179,7 @@ function bounded<Row extends Record<string, unknown>>(
   text: string,
   values: readonly unknown[] = [],
 ) {
-  return withPgTransaction(db.independentConnectionPool ?? db, async (client) => {
+  return withPgTransaction(db.independentConnectionPool ?? db, async (client: PgQueryable) => {
     await client.query("SELECT set_config('statement_timeout', $1, true)", [`${Math.ceil(timeoutMs)}ms`]);
     return client.query<Row>(text, values);
   });

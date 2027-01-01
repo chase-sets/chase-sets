@@ -192,7 +192,7 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
     throw new Error(`No statement waited for a lock: ${text}`);
   }
   const fillBatchStart = "WITH behind AS";
-  const itemRowStart = "INSERT INTO catalog_item_product_measures";
+  const itemRowStart = "WITH emptied AS";
 
   /** Runs `work` in a transaction that stays open until `finish` is called, or until the test ends. */
   async function held<T>(work: (db: PgQueryable) => Promise<T>) {
@@ -273,7 +273,9 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
     });
     expect(await compared()).toEqual(level(1));
 
-    // A publication without products for an item Catalog does not have writes nothing, as before.
+    // A publication without products writes no row for an item that has none, in Catalog or not.
+    await addItems("ci_bare");
+    await write("ci_bare", []);
     await write("ci_unknown", []);
     expect((await itemRows()).map((row) => row.catalog_item_id)).toEqual(["ci_forms", "ci_plain"]);
   });
@@ -526,9 +528,11 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
     });
 
     it("does not bring back the products of an item that a publication has emptied", async () => {
+      // Three items whose rows the release before has left behind.
       await addItems("ci_first", "ci_second", "ci_third");
       for (const item of ["ci_first", "ci_second", "ci_third"]) {
-        await writeAsThePreviousRelease(item, earlier(item));
+        await write(item, earlier(item));
+        await writeAsThePreviousRelease(item, [product(item, { form: "sleeved" })]);
       }
 
       // The publication first: the fill waits for it and then keeps its row.
@@ -538,7 +542,7 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
       await publication.finish();
       expect(await waiting).toMatchObject({ complete: false, items: 1, written: 0 });
 
-      // The fill first: the publication waits for it and then writes over its row.
+      // The fill first: the publication waits for it and then empties the row.
       const fill = await held((db) => db.query(fillItemProductMeasuresBatchSql, ["ci_first", 1]));
       expect(fill.result.rows).toEqual([{ items: 1, last_item_id: "ci_second", written: 1 }]);
       const emptied = write("ci_second", []);
@@ -546,7 +550,7 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
       await fill.finish();
       await emptied;
 
-      expect(await itemRows()).toEqual([
+      expect((await itemRows()).slice(0, 2)).toEqual([
         { catalog_item_id: "ci_first", measures: [], products: {}, time: "no products" },
         { catalog_item_id: "ci_second", measures: [], products: {}, time: "no products" },
       ]);
@@ -554,6 +558,25 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
       expect(await fillItemProductMeasures(pool, { log: () => undefined })).toMatchObject({ written: 1, removed: 2 });
       expect((await itemRows()).map((row) => row.catalog_item_id)).toEqual(["ci_third"]);
       expect(await compared()).toEqual(level(1));
+    });
+
+    it("removes at the end of the fill a first row built while a publication emptied the item", async () => {
+      // The one order the fill cannot see: the item has no row yet, so the publication finds none to empty.
+      await addItems("ci_first");
+      await writeAsThePreviousRelease("ci_first", earlier("ci_first"));
+
+      const fill = await held((db) => db.query(fillItemProductMeasuresBatchSql, ["", 1]));
+      await write("ci_first", []);
+      await fill.finish();
+      expect(await compared()).toEqual({ products: 1, only_products: 0, only_items: 1, different: 0 });
+
+      expect(await fillItemProductMeasures(pool, { log: () => undefined })).toMatchObject({
+        complete: true,
+        written: 0,
+        removed: 1,
+      });
+      expect(await itemRows()).toEqual([]);
+      expect(await compared()).toEqual(level(0));
     });
 
     it("keeps a row without product rows that a publication fills while the removal waits for it", async () => {

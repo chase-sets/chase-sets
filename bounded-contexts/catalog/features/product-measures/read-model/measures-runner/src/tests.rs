@@ -116,7 +116,7 @@ fn an_empty_or_missing_item_still_deletes_and_writes_what_it_binds() {
     let plan = replacement(None, Some(&json!([]))).unwrap();
     assert_eq!(plan.len(), 1 + ITEM_STATEMENTS);
     assert_eq!(values(&plan[0]), [None]);
-    // No products and no item: the item row's statement finds nothing to write.
+    // No products: the item row's statement empties the item's row, if it has one.
     assert_eq!(plan[1].sql, ITEM_INSERT_SQL);
     assert_eq!(values(&plan[1]), [None, Some("[]")]);
     let plan = replacement(Some(&json!(7)), Some(&json!([{"productId": 8}]))).unwrap();
@@ -314,7 +314,7 @@ fn the_statements_are_the_incumbent_text() {
         runtime.matches("catalog_resolved_product_measures").count(),
         2
     );
-    assert_eq!(runtime.matches("catalog_item_product_measures").count(), 1);
+    assert_eq!(runtime.matches("catalog_item_product_measures").count(), 2);
     assert!(runtime.contains(&format!("await db.query(`{DELETE_SQL}`, [catalogItemId]);")));
     assert!(runtime.contains(
         "[measure.productId, catalogItemId, JSON.stringify(measure.selectedOptions), JSON.stringify(measure)],"

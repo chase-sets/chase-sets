@@ -448,13 +448,18 @@ async function replaceResolvedProductMeasures(
   // The measures a product shares with others are stored once; a product named twice keeps its last entry. The
   // row replaces the item's row, after waiting for one that another transaction has not committed, and carries
   // the time of this write. The fill of the item rows replaces a row only from product rows later than the row,
-  // so never from what it read before this publication. An item without products keeps a row without products,
-  // so that this holds for it too.
+  // so never from what it read before this publication. For the same reason a publication without products
+  // empties the item's row and does not remove it; it writes no row for an item that has none.
   await db.query(
-    `INSERT INTO catalog_item_product_measures (catalog_item_id, measures, products, updated_at)
+    `WITH emptied AS (
+       UPDATE catalog_item_product_measures
+       SET measures = '[]'::jsonb, products = '{}'::jsonb, updated_at = clock_timestamp()
+       WHERE catalog_item_id = $1::text AND jsonb_array_length($2::jsonb) = 0
+     )
+     INSERT INTO catalog_item_product_measures (catalog_item_id, measures, products, updated_at)
      SELECT $1::text,
-            COALESCE(jsonb_agg(numbered.shared ORDER BY numbered.measure_no) FILTER (WHERE numbered.first_of_measure), '[]'::jsonb),
-            COALESCE(jsonb_object_agg(numbered.product_id, jsonb_build_array(numbered.measure_no, numbered.selected_options)), '{}'::jsonb),
+            jsonb_agg(numbered.shared ORDER BY numbered.measure_no) FILTER (WHERE numbered.first_of_measure),
+            jsonb_object_agg(numbered.product_id, jsonb_build_array(numbered.measure_no, numbered.selected_options)),
             clock_timestamp()
      FROM (
        SELECT named.product_id,
@@ -471,7 +476,7 @@ async function replaceResolvedProductMeasures(
          ORDER BY listed.product ->> 'productId', listed.place DESC
        ) AS named
      ) AS numbered
-     HAVING count(*) > 0 OR EXISTS (SELECT FROM catalog_items AS item WHERE item.catalog_item_id = $1::text)
+     HAVING count(*) > 0
      ON CONFLICT (catalog_item_id) DO UPDATE SET
        measures = EXCLUDED.measures,
        products = EXCLUDED.products,
