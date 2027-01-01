@@ -2355,6 +2355,11 @@
         },
         {
           "level": 2,
+          "id": "money-you-add-yourself",
+          "text": "Money you add yourself"
+        },
+        {
+          "level": 2,
           "id": "if-your-balance-goes-negative",
           "text": "If your balance goes negative"
         }
@@ -2702,6 +2707,36 @@
             {
               "type": "text",
               "value": " for the published rates."
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "level": 2,
+          "id": "money-you-add-yourself",
+          "text": "Money you add yourself",
+          "content": [
+            {
+              "type": "text",
+              "value": "Money you add yourself"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "value": "Where Add funds is available, choose an amount in Money. Check the fee and total for each available payment method before continuing. A US bank payment can take up to four business days to clear, even when Stripe verifies your account right away. It counts toward your limits while you wait. Check Money instead of paying again. A new account may have to wait longer after the payment clears; the page shows the wait."
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "value": "This money pays for purchases and shipping labels, not payouts. Withdraw added money asks for the unspent amount back on the original card or bank account. For a bank payment, ask within 180 days. The processing fee is not refunded. Contact support if you can no longer request a refund. If your bank returns a payment after you spent it, your balance can go below zero."
             }
           ]
         },
