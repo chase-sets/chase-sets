@@ -4290,7 +4290,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
 
       it("is paid by its repeat, and answers with the same payout when it goes on", async () => {
         const { harness, first, goOn } = await stopped();
-        const [{ payout_id: named }] = [...harness.requestKeys.values()] as [{ payout_id: string }];
+        const named = [...harness.requestKeys.values()][0]!.payout_id;
 
         await expect(harness.payouts.requestPayout(request, context)).resolves.toMatchObject({ payoutId: named });
 

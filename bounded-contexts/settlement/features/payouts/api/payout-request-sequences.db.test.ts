@@ -51,6 +51,16 @@ function stop() {
 }
 type Stop = ReturnType<typeof stop>;
 
+/** Waits until a request is at its stop. A request that ends before it gets there fails the test at once. */
+function reached(where: Stop, answer: Promise<unknown>): Promise<number> {
+  return Promise.race([
+    where.arrived,
+    answer.then((value) => {
+      throw new Error("The request ended before its stop.", { cause: value });
+    }),
+  ]);
+}
+
 describeDb("payout requests with one key on two servers", () => {
   let pool: PgTransactionalPool;
   let pools: Readonly<Record<(typeof contextNames)[number], PgTransactionalPool>> | undefined;
@@ -228,7 +238,7 @@ describeDb("payout requests with one key on two servers", () => {
   it("lets a repeat pay the payout of a request that stopped after it took the key", async () => {
     const beforeAppend = stop();
     const first = ask(server({ beforeAppend }));
-    await beforeAppend.arrived;
+    await reached(beforeAppend, first);
     const payoutId = (await keyed())!;
 
     expect(await ask(server())).toMatchObject({ payoutId });
@@ -241,7 +251,7 @@ describeDb("payout requests with one key on two servers", () => {
   it("stores nothing for a stopped request whose repeat was refused, and pays a later duplicate once", async () => {
     const beforeAppend = stop();
     const first = ask(server({ beforeAppend }));
-    await beforeAppend.arrived;
+    await reached(beforeAppend, first);
 
     const refused = await ask(server({ refuses: () => true }));
     expect(refused).toEqual(new SettlementDomainError(REFUSED));
@@ -258,12 +268,12 @@ describeDb("payout requests with one key on two servers", () => {
   it("answers a refused request with the payout its repeat was storing", async () => {
     const beforeAppend = stop();
     const first = ask(server({ beforeAppend, refuses: () => true }));
-    await beforeAppend.arrived;
+    await reached(beforeAppend, first);
     const payoutId = (await keyed())!;
 
     const holdingKey = stop();
     const repeat = ask(server({ holdingKey }));
-    const storing = await holdingKey.arrived;
+    const storing = await reached(holdingKey, repeat);
     beforeAppend.goOn();
     await waitForBlockedBackend(storing).finally(holdingKey.goOn);
 
@@ -275,12 +285,12 @@ describeDb("payout requests with one key on two servers", () => {
   it("makes one payout of two requests that store it at the same time", async () => {
     const beforeAppend = stop();
     const first = ask(server({ beforeAppend }));
-    await beforeAppend.arrived;
+    await reached(beforeAppend, first);
     const payoutId = (await keyed())!;
 
     const holdingKey = stop();
     const repeat = ask(server({ holdingKey }));
-    const storing = await holdingKey.arrived;
+    const storing = await reached(holdingKey, repeat);
     beforeAppend.goOn();
     await waitForBlockedBackend(storing).finally(holdingKey.goOn);
 
@@ -294,7 +304,7 @@ describeDb("payout requests with one key on two servers", () => {
   it("does not refuse a repeat that arrives while the first request is still being checked", async () => {
     const duringChecks = stop();
     const first = ask(server({ duringChecks }));
-    await duringChecks.arrived;
+    await reached(duringChecks, first);
 
     const repeat = (await ask(server())) as unknown as { payoutId: string };
 
@@ -306,7 +316,7 @@ describeDb("payout requests with one key on two servers", () => {
   it("never pays two amounts under one key", async () => {
     const beforeAppend = stop();
     const first = ask(server({ beforeAppend }));
-    await beforeAppend.arrived;
+    await reached(beforeAppend, first);
     const payoutId = (await keyed())!;
 
     const other = server();
