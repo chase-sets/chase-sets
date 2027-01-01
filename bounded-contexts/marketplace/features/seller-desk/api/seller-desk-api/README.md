@@ -8,7 +8,8 @@ The route is one of Marketplace's. It has a crate and a mount of its own because
 Fulfillment, Channels, Inventory, Pricing and Settlement too, and some of those need Marketplace's own crate.
 
 The TypeScript route stays, and answers until `PLATFORM_API_NATIVE_CONTEXTS` names `seller-desk`, which no
-environment does. It can be named with or without `marketplace`.
+environment does: a host without the settings of the carrier's account hands every request on. It can be named with or
+without `marketplace`.
 
 ## What is told
 
@@ -44,6 +45,22 @@ It counts the items by urgency and by source. `dispute-response` is counted too,
    API when `Chase-Sets-Read-Target-Context` names `marketplace`, as the seller's app does. When it names no context
    there, that API waits for those of every context under this prefix.
 
+## What agents read
+
+At `/mcp`, `agents.rs` answers `marketplace.get-seller-attention-queue` with the list of the route. The
+[host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who may call it, and answers
+it only while that route is native.
+
+1. It needs the permissions of the route without `channels.view`, for which there is no scope an agent could be
+   granted. Who lacks it is told nothing of `channel-action`, and who lacks `pricing.view` nothing of
+   `pricing-repricing`. Those sources are not read then, and are told as `unavailable` with the permission that is
+   missing.
+2. `reasonCode` of a source without items is `permission-required`, or `read-failed` where asking again can help. No
+   other word is said of why it could not be read.
+3. It tells the 100 most urgent items. The counts have the others too.
+4. Where only the TypeScript API can count the orders of other channels, the whole call is sent on to it, and is kept
+   and counted there.
+
 ## Settings and database access
 
 The host reads the databases of Marketplace, Catalog, Channels, Fulfillment, Inventory, Ordering, Pricing and
@@ -61,4 +78,5 @@ Marketplace needs it. In Fulfillment's database it needs `UPDATE` on
 
 `deployables/platform-api/__tests__/native-seller-desk-parity.test.ts` sends the same requests to the TypeScript API
 and to this host in front of a second one, on two copies of the same databases, and compares status, headers and
-body. `incumbent_tests.rs` fails when the TypeScript that this follows changes.
+body. `native-agent-seller-attention-parity.test.ts` does so for the agents' tool, and compares what both keep of its
+calls. `incumbent_tests.rs` fails when the TypeScript that this follows changes.

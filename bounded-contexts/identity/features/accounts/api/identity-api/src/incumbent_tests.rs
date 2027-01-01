@@ -159,6 +159,7 @@ const HOST_CONFIG: &str =
     include_str!("../../../../../../../deployables/platform-api/src/config.ts");
 const CONSENT_POLICIES: &str =
     include_str!("../../../../consents/domain/terms-of-service-policy.ts");
+const TERMS_CONSENT: &str = include_str!("../../../../consents/domain/terms-of-service.ts");
 const CASES: &str = include_str!("../../../../../../platform-operations/context.json");
 const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
 
@@ -2253,6 +2254,24 @@ fn the_typescript_is_the_one_this_follows() {
             "  app.put(\"/\", async (c) => {",
             "",
             0x102e_2f5c_c44e_7305,
+        ),
+        (
+            CONSENT_POLICIES,
+            "export function decodeConsentPolicyVersionValue(",
+            "\n}\n",
+            0x0e88_2989_353a_61c1,
+        ),
+        (
+            CONSENT_POLICIES,
+            "export const identityTermsOfServicePolicy:",
+            "\n});\n",
+            0xd5e8_ba41_fe69_9bc8,
+        ),
+        (
+            TERMS_CONSENT,
+            "export const TERMS_OF_SERVICE_CONSENT_VERSION_PATTERN =",
+            "\n",
+            0x7180_8fe4_782e_3583,
         ),
         (
             TERMS_ROUTES,

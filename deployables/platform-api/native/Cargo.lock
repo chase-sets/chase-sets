@@ -370,6 +370,7 @@ name = "chase-sets-catalog-api"
 version = "0.1.0"
 dependencies = [
  "catalog-observation-bulk-review-status",
+ "catalog-scope-sync-count-quote",
  "catalog-source-observation-list",
  "catalog-source-observation-run-status",
  "chase-sets-api-mounts",
@@ -1844,6 +1845,7 @@ dependencies = [
  "chase-sets-fulfillment-api",
  "chase-sets-identity-api",
  "chase-sets-inventory-api",
+ "chase-sets-managed-postgres",
  "chase-sets-marketplace-api",
  "chase-sets-notifications-api",
  "chase-sets-observability",
