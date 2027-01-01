@@ -344,6 +344,20 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     await typescriptRows("native");
     expect(await command({ CHASE_SETS_RUNTIME_PROFILE: "public" })).toMatchObject({ isFine: true });
     expect(await startRows("native")).toEqual(made);
+
+    // One database may hold several contexts, and the first of them names it.
+    await databases
+      .on("native", "marketplace")
+      .query("UPDATE event_configuration_store_identity SET store_id = 'identity'");
+    const named = await startRows("native");
+    await typescriptRows("native");
+    expect(await command({})).toMatchObject({ isFine: true });
+    expect(await startRows("native")).toEqual(named);
+
+    // A profile nobody knows is refused before anything is written.
+    await databases.on("native", "marketplace").query("DELETE FROM event_configuration_store_identity");
+    expect((await command({ CHASE_SETS_RUNTIME_PROFILE: "another" })).isFine).toBe(false);
+    expect((await startRows("native"))[0]).toEqual([]);
   });
 
   it("fails where label postage counts from another policy's moment, as TypeScript does", async () => {

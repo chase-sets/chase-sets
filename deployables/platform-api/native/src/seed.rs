@@ -64,6 +64,15 @@ impl Admin {
     }
 }
 
+/// Whether a worker looks for its two rows: `loadRuntimeProfile`, and not with the profile `landing`.
+fn has_workers(profile: Option<&str>) -> Result<bool, String> {
+    match profile.map(js::trim).unwrap_or_default() {
+        "" | "public" | "proof" => Ok(true),
+        "landing" => Ok(false),
+        _ => Err(format!("{PROFILE} must be landing, proof, or public")),
+    }
+}
+
 /// Whether all of it is done.
 pub async fn run(setting: impl Fn(&str) -> Option<String>, say: impl Fn(String)) -> bool {
     match ensure(setting, |line| say(format!("{MARK} {line}"))).await {
@@ -80,6 +89,7 @@ async fn ensure(
     say: impl Fn(&str),
 ) -> Result<(), String> {
     let admin = Admin::of(&setting)?;
+    let has_workers = has_workers(setting(PROFILE).as_deref())?;
     let pool = |context: &str| {
         let name = database_setting(context);
         let url = setting(&name).filter(|url| !url.trim().is_empty());
@@ -113,8 +123,7 @@ async fn ensure(
         return Err("not every first policy is there".into());
     }
 
-    // With this profile no worker looks for them.
-    if setting(PROFILE).as_deref().map(js::trim) != Some("landing") {
+    if has_workers {
         let known = consumer::make_sure(&marketplace).await;
         known.map_err(|Failed(why)| format!("who Marketplace is as a consumer: {why}"))?;
         let counts = label_postage::make_sure(&settlement).await;
@@ -184,6 +193,21 @@ mod tests {
             (admin.name.as_str(), admin.account.as_str()),
             ("Platform Admin", "Chase Sets Platform")
         );
+    }
+
+    #[test]
+    fn a_profile_nobody_knows_is_refused() {
+        for (profile, looks) in [
+            (None, true),
+            (Some(" "), true),
+            (Some("public"), true),
+            (Some("proof"), true),
+            (Some(" landing "), false),
+        ] {
+            assert_eq!(has_workers(profile), Ok(looks));
+        }
+        let refused = has_workers(Some("Landing")).unwrap_err();
+        assert!(refused.contains(PROFILE) && !refused.contains("Landing"));
     }
 
     #[tokio::test]
