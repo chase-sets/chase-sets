@@ -80,9 +80,9 @@ mod leased;
 mod operator;
 #[path = "../projections/operator_runs.rs"]
 mod operator_runs;
-#[cfg(windows)]
 #[path = "../projections/passes.rs"]
 mod passes;
+#[cfg(windows)]
 #[path = "../projections/pipe.rs"]
 mod pipe;
 #[path = "../projections/program.rs"]
