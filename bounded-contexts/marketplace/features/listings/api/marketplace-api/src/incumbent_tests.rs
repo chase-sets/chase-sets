@@ -121,8 +121,6 @@ const REPORT: &str = include_str!("../../../../reports/domain/domain.ts");
 const REPORT_POLICY: &str =
     include_str!("../../../../reports/domain/listing-report-auto-unlist-policy.ts");
 const PACE_POLICY: &str = include_str!("../../../domain/bulk-price-update-policy.ts");
-const METRICS_POLICY: &str =
-    include_str!("../../../../seller-metrics/domain/behavioral-metrics-policy.ts");
 const REPORT_FACT: &str = include_str!("../../../../reports/api/attempt-result.ts");
 const REPORTER: &str = include_str!("../../../../reports/api/reporter.ts");
 const REVIEW_WORDS: &str =
