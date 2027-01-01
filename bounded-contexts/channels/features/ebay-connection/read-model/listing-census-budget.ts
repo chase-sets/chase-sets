@@ -46,7 +46,7 @@ async function nextCensusAt(
   kept: number,
   callsToExpire: number,
 ): Promise<string | undefined> {
-  const day = dayOf(limits.sellerChecksPerDay);
+  const day = dayOf(limits, kept);
   const { rows } =
     deferred === "seller-cooldown"
       ? await db.query<{ retry_at: Date | null }>(

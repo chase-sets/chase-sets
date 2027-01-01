@@ -544,15 +544,15 @@ Four kinds of reading have their own number in any 24 hours: listing checks 24, 
 cards to add 6, and photos 20. A move and Manage are listing checks too. A seller always has that many.
 While the calls of one kind stay under ten times its number, the seller has four times as many.
 
-| Listings | Calls a check | Listing checks | Label reads |
-| -------- | ------------- | -------------- | ----------- |
-| 250      | 2             | 96             | 48          |
-| 1,000    | 5             | 48             | 24          |
-| 6,000    | 30            | 24             | 12          |
+| Listings | Calls a check | Listing checks before the kept two | Label reads |
+| -------- | ------------- | ---------------------------------- | ----------- |
+| 250      | 2             | 87                                 | 48          |
+| 1,000    | 5             | 35                                 | 24          |
+| 6,000    | 30            | 22                                 | 12          |
 
 - All sellers together have 2,000 calls in 24 hours, out of the 5,000 eBay allows. That doesn't change.
 - The last two listing checks are kept: a check leaves room for a move and Manage, and a move leaves room
-  for Manage. After a move, the seller still needs a check before Manage offers what moved, so a move with
+  for Manage, each with the most calls a check can take. After a move, the seller still needs a check before Manage offers what moved, so a move with
   the last checks may have to wait for that.
 - While a move would be refused, the page says why and from when it works, and doesn't offer it.
 

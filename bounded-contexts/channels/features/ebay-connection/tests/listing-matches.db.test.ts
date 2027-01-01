@@ -1150,18 +1150,24 @@ describe("committed existing offer links", () => {
         if (await refusedCensus(db, bindingId, intent, { ...censusLimits, cooldownSeconds: 0 })) refused.push(intent);
       return refused;
     };
-    // Two calls a check: 96 checks a day instead of 24.
-    await used("small", 93, 2);
+    // Two calls a check.
+    await used("small", 86, 2);
     expect(await answers("small")).toEqual([]);
     await used("small", 1, 2);
     expect(await answers("small")).toEqual(["scan", "review"]);
-    await used("small", 1, 2);
+    await used("small", 8, 2);
     expect(await answers("small")).toEqual(["scan", "review", "adopt"]);
     await used("small", 1, 2);
     expect(await answers("small")).toEqual(["scan", "review", "adopt", "manage"]);
-    // Five calls a check, as for a thousand listings: 48 checks.
-    await used("thousand", 47, 5);
+    // Five calls a check, as for a thousand listings.
+    await used("thousand", 34, 5);
     expect(await answers("thousand")).toEqual([]);
+    await used("thousand", 1, 5);
+    expect(await answers("thousand")).toEqual(["scan", "review"]);
+    await used("thousand", 7, 5);
+    expect(await answers("thousand")).toEqual(["scan", "review", "adopt"]);
+    await used("thousand", 5, 5);
+    expect(await answers("thousand")).toEqual(["scan", "review", "adopt"]);
     await used("thousand", 1, 5);
     expect(await answers("thousand")).toEqual(["scan", "review", "adopt", "manage"]);
     // The longest lists keep the day's number.

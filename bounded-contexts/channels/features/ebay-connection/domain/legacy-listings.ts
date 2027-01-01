@@ -128,9 +128,10 @@ export type CensusUsage = Readonly<{
 }>;
 export type CensusIntent = "scan" | "review" | "manage" | "adopt";
 // A store of ordinary size takes a few calls per check. Until a seller's day has cost ten calls for
-// each of its checks, it holds four times as many.
-export function dayOf(checks: number) {
-  return { checks, calls: checks * 10, longChecks: checks * 4 };
+// each of its checks, it holds four times as many. The checks a seller keeps count at their worst case,
+// so what comes before them can't use up those calls.
+export function dayOf({ sellerChecksPerDay: checks, callsPerCheck }: CensusLimits, kept: number) {
+  return { checks, longChecks: checks * 4, calls: checks * 10 - kept * callsPerCheck };
 }
 // The seller's last checks of the day finish what was begun: a move leaves room for managing, and
 // everything before it leaves room for both.
@@ -144,7 +145,7 @@ export function censusDeferral(
   kept = 0,
 ): CensusDeferral | null {
   if (usage.appCalls + limits.callsPerCheck > limits.appCallsPerDay) return "app-daily";
-  const day = dayOf(limits.sellerChecksPerDay);
+  const day = dayOf(limits, kept);
   if (usage.sellerChecks + kept >= (usage.sellerCalls < day.calls ? day.longChecks : day.checks)) return "seller-daily";
   if (intent === "scan" && usage.sinceScanSeconds !== null && usage.sinceScanSeconds < limits.cooldownSeconds)
     return "seller-cooldown";

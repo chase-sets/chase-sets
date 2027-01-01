@@ -44,7 +44,7 @@ const RULES: [(&str, &str, &str); 10] = [
     (
         "legacy-listings.ts",
         include_str!("../../../domain/legacy-listings.ts"),
-        "f3cc841190317915cc4638c3d485e8aadba8ab8d89bbd8a02ff028e153031fae",
+        "207037dc14dd1ca4ce72eff88a8a947098fabc0ba1388a80d6d1824c0fa18c90",
     ),
     (
         "legacy-discovery.ts",

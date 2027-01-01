@@ -523,6 +523,23 @@ describe("the listing census budget", () => {
     expect(censusDeferral({ ...usage, sellerCalls: 239, sellerChecks: 96 }, "manage")).toBe("seller-daily");
     expect(censusDeferral({ ...usage, sellerCalls: 240, sellerChecks: 24 }, "manage")).toBe("seller-daily");
     expect((["scan", "review", "adopt", "manage"] as const).map(checksKept)).toEqual([2, 2, 1, 0]);
+  });
+  it("leaves room for a move and for managing after every check it starts, whatever each of them costs", () => {
+    const allowed = (intent: "scan" | "adopt" | "manage", sellerChecks: number, sellerCalls: number) =>
+      censusDeferral({ ...usage, sellerChecks, sellerCalls }, intent, censusLimits, checksKept(intent)) === null;
+    const most = censusLimits.callsPerCheck;
+    for (let cost = 0; cost <= most; cost++) {
+      let checks = 0;
+      for (; allowed("scan", checks, checks * cost); checks++)
+        for (const last of [cost, most]) {
+          const calls = checks * cost + last;
+          expect([cost, checks, allowed("adopt", checks + 1, calls), allowed("manage", checks + 2, calls + last)]).toEqual(
+            [cost, checks, true, true],
+          );
+        }
+      // The day's number is there at any cost.
+      expect(checks).toBeGreaterThanOrEqual(22);
+    }
     expect(censusDeferral({ ...usage, sinceScanSeconds: 10 }, "scan")).toBe("seller-cooldown");
     // A confirmation follows the seller's own preview, so only scans are spaced.
     expect(censusDeferral({ ...usage, sinceScanSeconds: 10 }, "adopt")).toBeNull();

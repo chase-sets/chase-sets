@@ -82,9 +82,9 @@ fn calls_are_reserved_and_spent_as_the_incumbent_does() {
         LEGACY_TS,
         &[
             "export const maximumLegacyPages = 30;",
-            "return { checks, calls: checks * 10, longChecks: checks * 4 };",
+            "return { checks, longChecks: checks * 4, calls: checks * 10 - kept * callsPerCheck };",
             "appCallsPerDay: 2000, callsPerCheck: maximumLegacyPages + 3, windowSeconds: 24 * 60 * 60, };",
-            "if (usage.appCalls + limits.callsPerCheck > limits.appCallsPerDay) return \"app-daily\"; const day = dayOf(limits.sellerChecksPerDay); if (usage.sellerChecks + kept >= (usage.sellerCalls < day.calls ? day.longChecks : day.checks)) return \"seller-daily\"; if (intent === \"scan\" && ",
+            "if (usage.appCalls + limits.callsPerCheck > limits.appCallsPerDay) return \"app-daily\"; const day = dayOf(limits, kept); if (usage.sellerChecks + kept >= (usage.sellerCalls < day.calls ? day.longChecks : day.checks)) return \"seller-daily\"; if (intent === \"scan\" && ",
         ],
     );
     assert_eq!((budget::APP_CALLS, budget::CALLS), (2000, 33));

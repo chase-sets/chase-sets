@@ -37,7 +37,8 @@ pub enum Spent {
 }
 
 /// `dayOf`: how many reads a seller's day holds after reads that reserved `read_calls`. There are
-/// four times as many until they have cost ten calls for each of the day's number.
+/// four times as many until they have cost ten calls for each of the day's number. None of these
+/// reads has to leave others for later.
 pub(crate) fn day_of(reads_per_day: i32, read_calls: i32) -> i32 {
     if read_calls < reads_per_day * 10 {
         reads_per_day * 4
