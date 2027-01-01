@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, NOT_WHOLE, acquired, adjustments, agents, allocations, attempts, cards, certificates,
-    channel_sku_changes, channel_skus, checkouts, collisions, holds, import_commits,
+    CONTEXT, NOT_WHOLE, acquired, adjustments, agent_changes, agents, allocations, attempts, cards,
+    certificates, channel_sku_changes, channel_skus, checkouts, collisions, holds, import_commits,
     import_creates, import_rows, import_stock, imports, items, jobs, location_changes, mutations,
     offline_sales, receipts, recovered, recovered_changes, reductions, restock, returned, stock,
     stock_intake,
@@ -234,6 +234,66 @@ fn the_typescript_is_the_one_this_follows() {
             "  const list: McpToolHandler",
             "\n  const execute =",
             0x213b_206d_43b0_6d60,
+        ),
+        (
+            ITEM_AGENTS,
+            "function rejectDryRun(",
+            "\n}\n",
+            0x9b8e_2378_eec4_4a76,
+        ),
+        (
+            ITEM_AGENTS,
+            "function readQuantityDelta(",
+            "\nfunction readAvailability(",
+            0x9967_5390_c736_8324,
+        ),
+        (
+            ITEM_AGENTS,
+            "function itemReceipt(",
+            "\n}\n",
+            0x03b2_c966_57f5_8868,
+        ),
+        (
+            ITEM_AGENTS,
+            "  const adjustItem: McpToolHandler",
+            "\n  const readItemResource: McpResourceHandler",
+            0x9ca7_2653_3f38_0fa2,
+        ),
+        (
+            INTAKE_AGENTS,
+            "    \"inventory.add-stock\":",
+            "",
+            0xf0ee_5f13_4775_34d7,
+        ),
+        (
+            IMPORT_AGENTS,
+            "function rejectDryRun(",
+            "\n}\n",
+            0xf98a_e759_f6e5_4a24,
+        ),
+        (
+            IMPORT_AGENTS,
+            "  const commitImportBatch: McpToolHandler",
+            "\n  const readImportBatchResource: McpResourceHandler",
+            0x4fa6_49dd_0b10_3c35,
+        ),
+        (
+            RECOVERED_AGENTS,
+            "function requiredString(",
+            "\nfunction operator(",
+            0xc7ce_1790_d811_ecd0,
+        ),
+        (
+            RECOVERED_AGENTS,
+            "function actionResult(",
+            "\n}\n",
+            0xaba4_1e87_2430_30ac,
+        ),
+        (
+            RECOVERED_AGENTS,
+            "  const execute =",
+            "\n  return {\n",
+            0xfb88_7476_3b2f_8201,
         ),
         (
             INTAKE_QUERIES,
@@ -2243,7 +2303,7 @@ fn a_read_waits_for_what_the_context_names() {
     assert_eq!(named, routes.len());
 }
 
-/// What an agent is told of an address, an attempt and a kind of stock that there is not.
+/// What an agent is told of what there is not, and of a change that cannot be made so.
 #[test]
 fn an_agent_is_refused_in_the_same_words() {
     for (source, words) in [
@@ -2253,6 +2313,16 @@ fn an_agent_is_refused_in_the_same_words() {
         (ITEM_AGENTS, attempts::UNAVAILABLE),
         (IMPORT_AGENTS, agents::NO_IMPORT),
         (IMPORT_AGENTS, imports::NOT_FOUND),
+        (ITEM_AGENTS, agent_changes::NO_DRY_ITEM),
+        (INTAKE_AGENTS, agent_changes::NO_DRY_STOCK),
+        (IMPORT_AGENTS, agent_changes::NO_DRY_IMPORT),
+        (ITEM_AGENTS, stock_intake::NOT_CLOSED),
+        (ITEM_AGENTS, agent_changes::NO_DELTA),
+        (ITEM_AGENTS, agent_changes::NOT_BOUGHT),
+        (ITEM_AGENTS, agent_changes::ONLY_LESS),
+        (ITEM_AGENTS, agent_changes::NOT_THEIRS),
+        (ITEM_AGENTS, agent_changes::UNCONFIRMED),
+        (ITEM_AGENTS, agent_changes::NOT_OFFLINE),
     ] {
         let thrown = format!("throw new Error(\"{words}\");");
         assert!(source.contains(&thrown), "{words}");
