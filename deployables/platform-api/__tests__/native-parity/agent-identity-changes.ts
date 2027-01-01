@@ -306,7 +306,7 @@ export async function peopled(bench: Bench) {
   const [one, other, first] = [id("usr", 600), id("usr", 601), id("usr", 602)];
   await happened(bench, one, [born(600)]);
   await happened(bench, other, [born(601)]);
-  await happened(bench, first, [born(602, `-primary-email`)]);
+  await happened(bench, first, [born(602, `${first}-primary-email`)]);
   await bench.sync();
   const names = { userId: one, displayName: ` ${ilse} `, givenName: "Ilse", familyName: "Marrowby" };
   await change(bench, "somebody who is named", renameUser, names, active(2));
@@ -334,9 +334,15 @@ export async function peopled(bench: Bench) {
   await change(bench, "a phone that is proved again", prove, contact, active(6));
   const theirs = { userId: one, contactMethodId: id("ctm", 601) };
   await change(bench, "another's address that is proved", prove, theirs, null);
-  for (const contactMethodId of [`-primary-email`, `-primary-phone`, one, " "])
-    await change(bench, `, proved`, prove, { userId: one, contactMethodId }, null);
-  const registered = { userId: first, contactMethodId: ` -primary-email` };
+  for (const contactMethodId of [`${other}-primary-email`, `${one}-primary-phone`, one, " "])
+    await change(
+      bench,
+      `the contact ${JSON.stringify(contactMethodId)}, proved`,
+      prove,
+      { userId: one, contactMethodId },
+      null,
+    );
+  const registered = { userId: first, contactMethodId: ` ${first}-primary-email` };
   await change(bench, "the address somebody registered with, proved", prove, registered, active(2));
   await change(bench, "the address somebody registered with, proved again", prove, registered, active(3));
   await forget(bench);
