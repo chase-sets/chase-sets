@@ -984,6 +984,35 @@ fn a_gallery_card_has_its_picture_under_the_main_set() {
 }
 
 #[test]
+fn a_card_that_tcgdex_has_no_picture_of_has_that_of_pokemon_tcg_data() {
+    let pictured = |image: Value| {
+        let about = json!({ "id": "ecard2", "name": "Aquapolis", "cards": [] }).to_string();
+        let card = json!({
+            "id": "ecard2-H01", "localId": "H01", "name": "Ampharos", "image": image,
+            "variants": { "normal": true, "reverse": true },
+        });
+        let set = Set::read(&about).unwrap();
+        let payloads = plan().payloads(&profile(), &set, "https://api.tcgdex.net/1", &card);
+        let [first, second] = payloads.unwrap().try_into().unwrap();
+        assert!(first["imageDisclaimer"].is_null());
+        let said = second["imageDisclaimer"].as_str().unwrap();
+        let of = said.split_once(" provides one image for this").unwrap().0;
+        let [base, urls] = ["imageBaseUrl", "sourceImageUrls"].map(|of| first[of].clone());
+        (base, urls, of.to_owned())
+    };
+    // The address is that of the file itself.
+    let there = json!("https://images.pokemontcg.io/ecard2/H1_hires.png");
+    let told = (there.clone(), json!([there]), "Pokemon TCG Data".into());
+    assert_eq!(pictured(Value::Null), told);
+    let named = "https://assets.tcgdex.net/en/ecard/ecard2/H01";
+    let urls = json!([format!("{named}/high.webp")]);
+    assert_eq!(
+        pictured(named.into()),
+        (named.into(), urls, "TCGDex".into())
+    );
+}
+
+#[test]
 fn names_are_in_the_order_of_the_incumbent() {
     let names = [
         "a-b",

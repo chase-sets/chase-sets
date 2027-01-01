@@ -118,7 +118,9 @@ these steps:
 2. If the Item needs a picture, it is fetched, cut and stored while nothing is locked. A new or
    refreshed Pokemon card goes without one that TCGdex answers 404 for. Where its record names no
    picture and the import worked the address out, any other answer without a picture counts as that
-   too, such as a 403 or a page. If TCGdex cannot answer just
+   too, such as a 403 or a page. An English card may have its picture from pokemon-tcg-data instead. That
+   host may be gone for good, so whatever it does not send counts as no picture at once, also when it does
+   not answer. If TCGdex cannot answer just
    now (408, 429, 5xx, no whole picture in 15 seconds, or a connection that fails or ends early), the
    attempt ends, and the next one comes after a growing pause. The fifth one fails the unit. Anything
    else that is wrong with its picture fails it at once, but for an address that is refused, which
@@ -255,8 +257,8 @@ bytes, so a later attempt stores the same again.
 
 A picture that the Item has already, or that a plan which was begun gives it, is not made or uploaded
 again. What the Item has is read from its stream, as its row may be behind. Such a picture is known by
-the hash of its source, which is that of the file as it came or of its WebP copy. Only a picture of
-TCGdex is not looked for, as it is kept as it came.
+the hash of its source, which is that of the file as it came or of its WebP copy. Only the picture of a card of
+TCGdex is not looked for. TCGdex's own is kept as it came, and one of pokemon-tcg-data as its WebP copy.
 
 Only the hosts in [`picture-hosts.ts`](../providers/picture-hosts.ts) are asked for a picture, each
 for its own provider's records, and TCGplayer has none. Every address is looked at before it is
@@ -306,8 +308,10 @@ begun is finished with the picture it has.
   dimension, is refused with "The command of a plan cannot be read."
 - A name whose source is of no known category never counts as official.
 - An Item with contents to promote is refused before anything is written. No import records any.
+- A card whose picture at pokemon-tcg-data is over 10 MiB, or too small to be cut (less than 3 by 3 pixels), goes
+  without one.
 - A picture is asked for over HTTPS only and as `ChaseSets/1.0`. For every provider a request may
-  take 15 seconds and a picture have 10 MiB. For TCGdex and Lorcana the 15 seconds hold for the whole
+  take 15 seconds and a picture have 10 MiB. For TCGdex's cards and Lorcana the 15 seconds hold for the whole
   picture, with every address it leads to. A call to the bucket ends within 10 seconds, its repeats included. A
   picture that takes over 45 seconds or 1 GiB to make fails, and is not tried again. In a comparison of 114 pictures in
   four shapes each, the only one that differed was of 49 megapixels and made to exhaust memory.

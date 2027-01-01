@@ -75,9 +75,9 @@ const PICTURE_HOSTS: &[(&str, &[&str])] = &[
     ("lorcast", &["cards.lorcast.io"]),
     ("scrydex", &["images.scrydex.com", "cdn.scrydex.com"]),
     ("scryfall", &["cards.scryfall.io"]),
-    ("tcgdex", &["assets.tcgdex.net"]),
+    ("tcgdex", &["assets.tcgdex.net", "images.pokemontcg.io"]),
     ("ygojson", &["ms.yugipedia.com"]),
-    ("ygoprodeck", &["images.ygoprodeck.com"]),
+    ("ygoprodeck", &["images.ygoprodeck.com", "ms.yugipedia.com"]),
 ];
 
 const TIMESTAMPED_PROVIDERS: &[&str] = &["lorcast", "scryfall"];
