@@ -2150,6 +2150,13 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
           expect([await isWaiting(), await isSelected()], [status, model, at].join()).toEqual([expected, expected]);
         }
 
+    // Of a few rows either index tells as cheaply what waits.
+    await filterPool.query(
+      `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, embedding_model, embedding_updated_at)
+       SELECT 'done-' || n, 'done-' || n, 'done-' || n, 'active', $1, $2 FROM generate_series(3, 2000) n`,
+      [MODEL, AT],
+    );
+    await filterPool.query("ANALYZE discovery_search_items");
     const plan = async () =>
       withPgTransaction(filterPool, async (db) => {
         await db.query("SET LOCAL enable_seqscan = off");
