@@ -12,7 +12,7 @@ mod listings;
 mod panel;
 mod run;
 mod sheet;
-mod snapshot;
+pub mod snapshot;
 mod step;
 mod verify;
 

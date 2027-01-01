@@ -285,16 +285,29 @@ impl Connector {
         Ok(Some(is_member(&mut auth, of.user, of.account).await?))
     }
 
-    /// `withAuthority` for work of an extension, whose token stood for this grant before the connection was held. It
-    /// has to do so still, as the one of the last pairing, and who paired it has to be of the account. Until when the
-    /// token does, is told.
+    /// `withAuthority` for what an extension asks for, which who paired it has to be of the account for. Until when its
+    /// token lasts, is told.
     pub async fn let_in(
+        &self,
+        held: &mut Held,
+        which: Which<'_>,
+        by: (&str, &Grant),
+        identity: &mut Identity,
+    ) -> Result<i64, Refusal> {
+        let (until, is_one) = self.known(held, which, by, identity).await?;
+        is_one.then_some(until).ok_or(Refusal::NotAllowed)
+    }
+
+    /// `withAuthority` for what it brings. Its token stood for this grant before the connection was held, and has to do
+    /// so still, as the one of the last pairing. Until when it does is told, and whether who paired it is still of the
+    /// account.
+    pub async fn known(
         &self,
         held: &mut Held,
         which: Which<'_>,
         (token, grant): (&str, &Grant),
         identity: &mut Identity,
-    ) -> Result<i64, Refusal> {
+    ) -> Result<(i64, bool), Refusal> {
         let current = {
             let mut auth = self.beside(&mut held.db).await?;
             grants::by_access(&mut auth, token).await?
@@ -308,8 +321,7 @@ impl Connector {
         identity.is(which.id, Some(of.pairing));
         let mut auth = self.beside(&mut held.db).await?;
         let is_one = is_member(&mut auth, of.user, of.account).await?;
-        is_one.then_some(()).ok_or(Refusal::NotAllowed)?;
-        Ok(current.access_ends()?)
+        Ok((current.access_ends()?, is_one))
     }
 
     /// `sellerAllowed`. Who asks acts for this account and may change its connections.

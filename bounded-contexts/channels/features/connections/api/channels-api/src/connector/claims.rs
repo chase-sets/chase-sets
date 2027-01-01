@@ -19,7 +19,7 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_auth_request_actor::hashed;
-use chase_sets_channels_live_export_snapshot_runner::policy::{KEY, exports};
+use chase_sets_channels_live_export_snapshot_runner::policy::{KEY, Limits, exports};
 use chase_sets_event_store::{Param, Session, Type, now, room::changes_only_databases};
 use chase_sets_projection_runner::js;
 use http::{HeaderName, HeaderValue, StatusCode, header};
@@ -151,9 +151,11 @@ fn is_random(text: &str) -> bool {
 
 /// The policy of claims as it is now, and the name it is kept under beside who was told of it.
 #[derive(Debug, Eq, PartialEq)]
-struct Served {
+pub struct Served {
     lease_ms: i64,
     poll_seconds: i64,
+    /// Of what it brings in.
+    pub limits: Limits,
     identity: String,
 }
 
@@ -199,21 +201,23 @@ fn served(found: &[Row]) -> Result<Option<Served>, Failed> {
     Ok(Some(Served {
         lease_ms: exports.lease_ms,
         poll_seconds: poll,
+        limits: exports.limits,
         identity: hashed(&identity),
     }))
 }
 
-/// `safeTransportFailure` of a claim: what the extension is told, and the word of its note.
-fn refused(refusal: Refusal) -> (Answer, &'static str) {
+/// `safeTransportFailure`: what the extension is told, and the word of its note. Only a claim tells that access is no
+/// good.
+pub fn refused(refusal: Refusal, route: &str) -> (Answer, &'static str) {
     let (status, code, reason) = match refusal {
-        Refusal::InvalidCredential | Refusal::NotFound => (
+        Refusal::InvalidCredential | Refusal::NotFound if route == CLAIM => (
             StatusCode::UNAUTHORIZED,
             "invalid-credential",
             Refusal::NotAllowed,
         ),
         Refusal::InvalidRequest => (StatusCode::BAD_REQUEST, "invalid-input", refusal),
         Refusal::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "unavailable", refusal),
-        Refusal::NotAllowed | Refusal::Expired | Refusal::Conflict | Refusal::Ambiguous => (
+        _ => (
             StatusCode::FORBIDDEN,
             "authorization-refused",
             Refusal::NotAllowed,
@@ -255,16 +259,24 @@ impl Connector {
         };
         let (answer, reason) = match done {
             Ok(answer) => (answer, ACCEPTED),
-            Err(refusal) => refused(refusal),
+            Err(refusal) => refused(refusal, CLAIM),
         };
         if self.note(CLAIM, &identity, reason).await.is_err() {
-            return refused(Refusal::Unavailable).0;
+            return refused(Refusal::Unavailable, CLAIM).0;
         }
         if reason != ACCEPTED {
             return answer;
         }
         with(answer, [("x-channel-server-time", now())])
-            .unwrap_or_else(|_| refused(Refusal::Unavailable).0)
+            .unwrap_or_else(|_| refused(Refusal::Unavailable, CLAIM).0)
+    }
+
+    /// What the policy of the extension says now.
+    pub async fn policy(&self) -> Result<Served, Refusal> {
+        let (keys, at) = ([KEY], now());
+        let of = [Bind::Texts(&keys), Bind::Text(&at)];
+        let found = rows::all(&self.db, POLICIES, &of).await?;
+        served(&found)?.ok_or(Refusal::Unavailable)
     }
 
     async fn claimed(
@@ -274,10 +286,7 @@ impl Connector {
         asked: Asked,
         identity: &mut Identity,
     ) -> Result<Answer, Refusal> {
-        let (keys, at) = ([KEY], now());
-        let of = [Bind::Texts(&keys), Bind::Text(&at)];
-        let found = rows::all(&self.db, POLICIES, &of).await?;
-        let policy = served(&found)?.ok_or(Refusal::Unavailable)?;
+        let policy = self.policy().await?;
         let (token, connection) = (plain(token)?, plain(connection)?);
         let grant = grants::by_access(&mut self.auth.session().await?, token).await?;
         let grant = grant.ok_or(Refusal::InvalidCredential)?;
@@ -537,10 +546,14 @@ mod tests {
             ),
             (Refusal::Unavailable, 503, "unavailable", "unavailable"),
         ] {
-            let (answer, noted) = refused(refusal);
+            let (answer, noted) = refused(refusal, CLAIM);
             assert_eq!((answer.status.as_u16(), noted), (status, reason));
             assert_eq!(answer.body, json!({ "code": code }));
             assert_eq!(answer.headers.len(), usize::from(status == 401));
+            let (elsewhere, noted) = refused(refusal, "ingest");
+            let status = if status == 401 { 403 } else { status };
+            assert_eq!((elsewhere.status.as_u16(), noted), (status, reason));
+            assert!(elsewhere.headers.is_empty());
         }
     }
 }

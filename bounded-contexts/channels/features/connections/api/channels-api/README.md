@@ -227,6 +227,7 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
 | `POST /channel-connector/oauth/revoke` | `connector/pairings.rs` |
 | `GET /channel-connector/oauth/tcgplayer-staged-import-dispatch-policy` | `connector/policy.rs` and `connector/basis.rs` |
 | `POST /channel-connector/oauth/connections/{id}/claim`, without work | `connector/claims.rs` |
+| `POST /channel-connector/oauth/connections/{id}/ingest`, of orders and exports up to 1 MiB | `connector/ingest.rs` |
 
 What the extension relies on, and so what a change here must keep:
 
@@ -265,6 +266,14 @@ What the extension relies on, and so what a change here must keep:
     `X-Channel-Required-Lease-Ms` how long work lasts, if its access ends before that. `pollWindowSeconds` tells when
     to come again. All of that follows the policy `channels.connector-transport`; while that cannot be read the answer
     is 503.
+11. An order, how one is sent, and an export are kept once for each connection, kind and `externalReference`, as they
+    came. The answer is 202 `{}`, also for one that was brought before, whatever it says now. A worker reads them in
+    the order of `admitted_sequence`, so each of a kind waits for the one before it to be committed. They are taken in
+    a pause too, and after the person who paired has left the account. What is not whole is 400
+    `{"code":"invalid-input"}`, and no good access is 403 `{"code":"authorization-refused"}`, for which nothing is read.
+12. What answers a question of ours goes on as it came, before the connection is held: the history of orders
+    (`order-history/v1`), what a SKU is (`sku-facts/v1`) and prices of the market (`seller-market-evidence/v1`). So does
+    a body of more than 1 MiB or of a length that is not said, and one that only JavaScript reads as JSON.
 
 A pairing goes through both runtimes as it likes, since neither keeps anything of it in memory:
 
@@ -278,8 +287,8 @@ A pairing goes through both runtimes as it likes, since neither keeps anything o
 4. The `GET` of a pairing closes one that is over. Each revision of a pairing is an event of
    `channels.connector-pairing-{pairingId}`.
 5. Each request is one row of `channel_connector_audit`, with the connection and the pairing it turned out to be
-   about. Where that row cannot be stored the answer is 500, whatever came of the request, and 503 for a claim and the
-   pace of uploads. A request that is handed on is noted by the TypeScript API alone.
+   about. Where that row cannot be stored the answer is 500, whatever came of the request, and 503 for a claim, for
+   what is brought and for the pace of uploads. What was brought is kept even then. A request that is handed on is noted by the TypeScript API alone.
 
 Where it differs from the TypeScript:
 
@@ -288,8 +297,8 @@ Where it differs from the TypeScript:
 2. `HEAD` on `authorize` is handed on.
 3. Whether the person who paired is still a member is not asked in an exchange, because nothing depends on it there.
 4. A body that holds half a surrogate pair is 400 `invalid-request`, and a claim with one is handed on.
-5. A claim reads the policy each time, and is 503 while it cannot.
-6. A connection whose history cannot be read is 503 for a claim.
+5. A claim and what is brought read the policy each time, and are 503 while they cannot.
+6. A connection whose history cannot be read is 503 for a claim and for what is brought.
 
 It needs `DATABASE_URL_CHANNELS` and `DATABASE_URL_AUTH`, and the TypeScript API's settings
 `UCP_OAUTH_ACCESS_TOKEN_TTL_MS`, `UCP_OAUTH_REFRESH_TOKEN_TTL_MS` and `UCP_OAUTH_AUTHORIZATION_CODE_TTL_MS`. While
@@ -305,7 +314,8 @@ one of them is out of its bounds no tokens and no code of a grant are given, and
    `channel_inventory_snapshots`, `channel_inventory_snapshot_rows`, `channel_sync_runs` and
    `channel_sync_run_rows`. For claims it needs `SELECT`, `INSERT` and `UPDATE` on
    `channel_connector_dispatch_windows`, and `SELECT` on `channel_order_pull_operations`,
-   `channel_live_export_operations` and `channel_tracking_writeback_operations`.
+   `channel_live_export_operations` and `channel_tracking_writeback_operations`. For what is brought it needs `INSERT`
+   on `channel_connector_inbound_events` and `channel_connector_inbound_payloads`, and `SELECT` on the first.
 2. In Auth, `SELECT` and `INSERT` on `auth_connector_clients`, `SELECT`, `INSERT` and `UPDATE` on
    `auth_connector_grants`, and `SELECT` on `auth_first_contact_proofs`. While Channels' locks are held these
    statements have no limit of their own. The transaction in Channels is ended when it has been idle for

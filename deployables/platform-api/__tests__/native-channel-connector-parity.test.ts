@@ -4,6 +4,7 @@ const seller = () => import("./native-parity/connector-seller");
 const access = () => import("./native-parity/connector-access");
 const limits = () => import("./native-parity/connector-limits");
 const claims = () => import("./native-parity/connector-claims");
+const ingests = () => import("./native-parity/connector-ingests");
 const policy = () => import("./native-parity/connector-policy");
 
 describeParity(
@@ -29,6 +30,12 @@ describeParity(
     "who is not let in": async () => (await claims()).refusals,
     "claims nobody can answer": async () => (await claims()).unanswered,
     "claims for work": async () => (await claims()).relayed,
+    "orders and exports that are brought": async () => (await ingests()).kept,
+    "what is no order and no export": async () => (await ingests()).malformed,
+    "who may not bring any": async () => (await ingests()).refusals,
+    "what nobody can keep": async () => (await ingests()).unanswered,
+    "one order many times": async () => (await ingests()).races,
+    "answers to what was asked": async () => (await ingests()).relayed,
     "every caller": async () => (await limits()).callers,
     "requests nobody understands": async () => (await limits()).refusals,
     "databases that do not answer": async () => (await limits()).unanswered,

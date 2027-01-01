@@ -1,7 +1,7 @@
 //! The TypeScript this module follows. When one of these parts changes, carry the change over, or see that nothing
 //! here depends on it, and then take the hash the failure names.
 
-use super::{AUDIT, AUTH, CONTEXT, basis, claims, grants, pairings, policy};
+use super::{AUDIT, AUTH, CONTEXT, basis, claims, grants, ingest, pairings, policy};
 use crate::incumbent_tests::{hash, part};
 use chase_sets_api_mounts::Access;
 
@@ -25,6 +25,10 @@ const SELLERS: &str = include_str!("../../../../../tcgplayer-orders/read-model/s
 const CLAIM_ROUTES: &str = include_str!("../../../../../connector-feed/api/transport-routes.ts");
 const CLAIMS: &str = include_str!("../../../../../connector-feed/api/transport.ts");
 const CLAIMED: &str = include_str!("../../../../../connector-feed/domain/transport.ts");
+const INBOUND: &str = include_str!("../../../../../connector-feed/read-model/inbound.ts");
+const INBOX: &str =
+    include_str!("../../../../../../../../infrastructure/provider-webhook-inbox/index.ts");
+const DERIVED: &str = include_str!("../../../../../tcgplayer-csv/domain/derived-snapshot.ts");
 const WINDOWS: &str = include_str!("../../../../../connector-feed/read-model/dispatch-window.ts");
 const SERVED: &str = include_str!("../../../../../connector-feed/domain/served-policy-identity.ts");
 const SERVING: &str = include_str!("../../../../../connector-feed/domain/policy.ts");
@@ -367,6 +371,50 @@ fn the_typescript_is_the_one_this_follows() {
             whole,
             0x03fc_5ca1_94dd_08d5,
         ),
+        (
+            CLAIMS,
+            "    async ingest(",
+            "\n    },\n",
+            0x5416_9635_b10d_3912,
+        ),
+        (
+            CLAIMED,
+            "export const connectorInboundKinds",
+            ";\n",
+            0x6dfd_0fb7_0aeb_1cfd,
+        ),
+        (
+            CLAIMED,
+            "export function assertConnectorInbound(",
+            whole,
+            0x5070_2716_cce2_e8df,
+        ),
+        (
+            CLAIMED,
+            "function assertOpaqueJson(",
+            whole,
+            0x8771_6b7c_fe28_01d5,
+        ),
+        (INBOUND, "function lockKey(", whole, 0xa212_40d6_1313_4490),
+        (
+            INBOUND,
+            "export async function admitConnectorInbound(",
+            whole,
+            0xc564_8ba1_0cc5_0a0b,
+        ),
+        (CANARIES, "const salePrefix", ";\n", 0xa941_4fe7_9385_6b21),
+        (
+            CANARIES,
+            "export function isCanarySalePullId(",
+            whole,
+            0x6800_ee3a_b004_9c70,
+        ),
+        (
+            DERIVED,
+            "export function assertDerivedTcgplayerSnapshot(",
+            whole,
+            0xdfca_6635_026f_053d,
+        ),
     ];
     for (source, from, to, pin) in pins {
         let found = hash(&part(source, from, to));
@@ -405,12 +453,20 @@ fn a_statement_is_the_typescript_ones() {
         (claims::BEGIN, WINDOWS),
         (claims::SEEN, LIVENESS),
         (claims::ALIVE, LIVENESS),
+        (ingest::PAYLOAD, INBOUND),
     ];
     for (statement, source) in statements {
         let bare = |text: &str| text.replace('\r', "").replace("::timestamptz", "");
         let (told, source) = (bare(statement), bare(source));
         let is_there = ['`', '"'].map(|quote| source.contains(&format!("{quote}{told}{quote}")));
         assert!(is_there.contains(&true), "{told}");
+    }
+    let inbox = INBOX.replace('\r', "");
+    for statement in [ingest::KEPT, ingest::KEEP] {
+        let told = statement
+            .replace("channel_connector_inbound_events", "${entry.tableName}")
+            .replace("::timestamptz", "");
+        assert!(inbox.contains(&format!("`{told}`")), "{told}");
     }
     for (statement, column, lock) in [
         (grants::BY_ACCESS, "access_hash", ""),

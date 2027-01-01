@@ -10,6 +10,7 @@ mod claims;
 mod grants;
 #[cfg(test)]
 mod incumbent_tests;
+mod ingest;
 mod pairings;
 mod policy;
 mod said;
@@ -21,8 +22,8 @@ use crate::{
     safe,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Hosted, Mount,
-    Refusals, Relayed, Rule, Setting, Waits,
+    Access, Acting, Answer, Answering, Answers, Asked, Body, Call, Caller, Context, Failed, Hosted,
+    LARGEST_BODY, Mount, Refusals, Relayed, Rule, Setting, Waits,
     rows::{self, Bind},
 };
 use chase_sets_auth_request_actor::Unresolved;
@@ -45,6 +46,7 @@ const AUTHORIZE: &str = "/channel-connector/oauth/authorize";
 const TOKEN: &str = "/channel-connector/oauth/token";
 const REVOKE: &str = "/channel-connector/oauth/revoke";
 const CLAIM: &str = "/channel-connector/oauth/connections/{id}/claim";
+const INGEST: &str = "/channel-connector/oauth/connections/{id}/ingest";
 const PACE: &str = "/channel-connector/oauth/tcgplayer-staged-import-dispatch-policy";
 
 /// The extension waits half a minute for tokens. A lock that is not given up costs it the access Auth has just
@@ -90,13 +92,22 @@ pub static CONTEXT: Context = Context {
             rule(Method::POST, REVOKE, Access::Open, Waits::None),
             rule(Method::GET, PACE, Access::Open, Waits::None),
             rule(Method::POST, CLAIM, Access::Open, Waits::None),
+            rule(Method::POST, INGEST, Access::Open, Waits::None),
         ],
         // It is refused, which no handler of a `GET` can tell from one.
-        relayed: &[Relayed {
-            method: Method::HEAD,
-            path: AUTHORIZE,
-            asked: None,
-        }],
+        relayed: &[
+            Relayed {
+                method: Method::HEAD,
+                path: AUTHORIZE,
+                asked: None,
+            },
+            // An export of a large shop is tens of megabytes.
+            Relayed {
+                method: Method::POST,
+                path: INGEST,
+                asked: Some(Asked::Larger(LARGEST_BODY)),
+            },
+        ],
         projections: PROJECTIONS,
     },
     reads: &[CHANNELS, AUTH],
@@ -276,6 +287,9 @@ impl Connector {
     ) -> Result<Answer, Failed> {
         if rule.path == CLAIM {
             return Ok(self.claim(call).await);
+        }
+        if rule.path == INGEST {
+            return Ok(self.ingest(call).await);
         }
         let mut identity = Identity::default();
         if rule.path == PACE {
