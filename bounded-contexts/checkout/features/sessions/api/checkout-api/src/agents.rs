@@ -4,9 +4,11 @@
 //! before it asks for what is [told](AgentCheckouts::told).
 
 mod changes;
+pub(crate) mod session_tools;
 pub(crate) mod tools;
 
 pub use changes::{Begin, said_of};
+pub use session_tools::SESSION_TOOLS;
 pub use tools::TOOLS;
 
 use crate::{

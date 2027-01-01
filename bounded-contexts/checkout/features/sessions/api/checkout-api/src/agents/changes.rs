@@ -205,7 +205,8 @@ impl AgentCheckouts {
         let context = by(caller, trace);
         let commits = Commits::default();
         let who = self.chooser(id, caller, &context, &commits);
-        let ended = cancelled(&who, caller, &self.others.holds).await?;
+        let trace = context.trace.clone();
+        let ended = cancelled(&who, caller, &self.others.holds, trace).await?;
         Ok(Found::now(ended.session, &caller.account_id))
     }
 
@@ -246,7 +247,9 @@ fn goes_on(found: &Found) -> Result<(), Untold> {
 /// What a tool's arguments say a checkout is of, as the body of a route would: `normalizeLineItems`. Null
 /// where they say something else.
 pub fn said_of(arguments: &Map<String, Value>) -> Value {
-    let is_only = arguments.keys().all(|name| name == "id" || name == "checkout");
+    let is_only = arguments
+        .keys()
+        .all(|name| name == "id" || name == "checkout");
     let checkout = arguments.get("checkout").filter(|_| is_only);
     checkout.cloned().unwrap_or_default()
 }
