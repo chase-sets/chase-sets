@@ -173,15 +173,11 @@ Commit or attach the benchmark artifact with the runbook note that cites the mea
 
 An online managed-Postgres resize or failover can truncate Catalog's `UNLOGGED`
 projection tables while leaving the logged checkpoints intact. The next status
-refresh marks those groups `recoveryRequired`, and the staging representative
-commerce step gives only those Catalog projection and seed substeps the bounded
-`STAGING_CATALOG_PROJECTION_RECOVERY_TIMEOUT_MS` window (30 minutes by default).
-Schema bootstrap and every other context retain the normal 10-minute bound. The
-command emits the affected projection names and still fails closed when the
-replay exceeds the bound; it never retries or promotes a release after a
-timeout. Wait for the worker recovery to catch up, then let the normal automatic
-main-to-production path run again. Do not raise the general release timeout or
-manually replay the command.
+refresh marks those groups `recoveryRequired` and the workers rebuild them. No
+release step waits for that rebuild. While it runs, the staging Buy Now probe can
+stop a release because it finds no item to buy. Wait for the worker recovery to
+catch up, then let the normal automatic main-to-production path run again. Do not
+raise the general release timeout.
 
 ## Native Discovery Category Host
 

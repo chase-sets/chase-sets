@@ -9,6 +9,17 @@ import { fileURLToPath } from "node:url";
 
 const FLOWS = ["guest", "account"];
 
+function noBuyableItem(env) {
+  const item = env.GUEST_BUY_NOW_PROBE_SEARCH_QUERY
+    ? `"${env.GUEST_BUY_NOW_PROBE_SEARCH_QUERY}"`
+    : "the probe's search";
+  return (
+    `Staging has no item for ${item} that can be bought. This usually means that the test item is sold out, not that ` +
+    "the release is broken. Run platform-staging-representative-commerce-state.yml with the confirmation " +
+    '"seed staging commerce", then run the failed job again. If that changes nothing, look at the Discovery projections.'
+  );
+}
+
 function runProbe(args, { cwd }) {
   const result = spawnSync("pnpm", ["run", "guest-buy-now:freshness-probe", "--", ...args], { cwd, stdio: "inherit" });
   return result.error?.code ?? result.status ?? result.signal;
@@ -75,6 +86,7 @@ export function runStagingBuyNowProbes(env, { root, probe = runProbe, now = () =
   });
 
   const failed = results.some(({ exit, decision }) => exit !== 0 || decision === "abort");
+  const soldOut = results.some(({ failureReason }) => failureReason === "no-buyable-item") ? noBuyableItem(env) : null;
   const warned = !failed && results.some(({ decision }) => decision === "warn");
   const outputs = {
     started_at: startedAt,
@@ -102,6 +114,7 @@ export function runStagingBuyNowProbes(env, { root, probe = runProbe, now = () =
       ),
       "",
       "How to read this: docs/runbooks/guest-buy-now-freshness-probe.md.",
+      ...(soldOut ? ["", `**${soldOut}**`] : []),
       ...(warned
         ? [
             "",
@@ -115,6 +128,7 @@ export function runStagingBuyNowProbes(env, { root, probe = runProbe, now = () =
   if (failed) {
     const exits = results.map(({ flow, exit }) => `${flow} exit ${exit}`).join(", ");
     io.stderr.write(`Staging Buy Now freshness probes stopped the release (${exits}).\n`);
+    if (soldOut) io.stderr.write(`${soldOut}\n`);
     return 1;
   }
   return 0;

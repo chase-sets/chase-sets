@@ -27,6 +27,7 @@ import {
   isBuySessionUrl,
   parseGuestBuyNowProbeArgs,
   renderProjectionConvergenceSummary,
+  NO_BUYABLE_ITEM_FAILURE_REASON,
   resolveGuestBuyNowItemCandidates,
   resolveGuestBuyNowItemPath,
   runGuestBuyNowFreshnessProbe,
@@ -1632,6 +1633,83 @@ describe("guest Buy Now freshness probe", () => {
         { requireCheckoutReady: true },
       ),
     ).rejects.toThrow("found no active buyable marketplace item");
+  });
+
+  describe("when nothing can be bought", () => {
+    const listedItem = { slug: "card", market_summary: { active_listing_count: 1, total_visible_quantity: 1 } };
+    const listing = {
+      listing_id: "lst_1",
+      status: "active",
+      visible_quantity: 1,
+      catalog_catalog_item_id: "cat_1",
+      product_id: "prd_1",
+      selected_options: [],
+    };
+    const answer = (status, body = {}) => ({ ok: status < 400, status, json: async () => body });
+    const marketplace =
+      ({ search = answer(200, { items: [listedItem] }), detail, preview }) =>
+      async (url) =>
+        /items\?/.test(String(url)) ? search : /\/items\/card/.test(String(url)) ? detail : preview;
+    const discover = (answers) =>
+      resolveGuestBuyNowItemCandidates(
+        { baseUrl: "https://marketplace.staging.chasesets.com", searchQuery: "air balloon" },
+        marketplace(answers),
+        { requireCheckoutReady: true },
+      ).catch((error) => error);
+
+    it.each([
+      ["the search finds no listing", { search: answer(200, { items: [] }) }],
+      [
+        "the item has no stock left",
+        { detail: answer(200, { market_listings: [{ ...listing, visible_quantity: 0 }] }) },
+      ],
+      [
+        "checkout finds no line ready",
+        { detail: answer(200, { market_listings: [listing] }), preview: answer(200, { readyLineKeys: [] }) },
+      ],
+      ["checkout refuses the listing", { detail: answer(200, { market_listings: [listing] }), preview: answer(409) }],
+    ])("gives the missing item as the reason when %s", async (_case, answers) => {
+      const error = await discover(answers);
+
+      expect(error.reason).toBe(NO_BUYABLE_ITEM_FAILURE_REASON);
+      expect(error.message).toBe(
+        "Guest Buy Now probe found no active buyable marketplace item for search query 'air balloon'.",
+      );
+    });
+
+    it.each([
+      ["the search", { search: answer(500) }, "fixture search failed with HTTP 500"],
+      ["the item's page", { detail: answer(404) }, "1 request(s) failed (first: item detail HTTP 404)"],
+      [
+        "checkout",
+        { detail: answer(200, { market_listings: [listing] }), preview: answer(503) },
+        "1 request(s) failed (first: checkout preview HTTP 503)",
+      ],
+    ])("does not blame the item when %s fails", async (_case, answers, message) => {
+      const error = await discover(answers);
+
+      expect(error.reason).toBeUndefined();
+      expect(error.message).toContain(message);
+    });
+
+    it("writes the reason into the evidence and does not try again", async () => {
+      const fakeBrowser = createFakeGuestEntryBrowser([]);
+      vi.stubGlobal("fetch", marketplace({ search: answer(200, { items: [] }) }));
+      try {
+        const evidence = await runGuestBuyNowFreshnessProbe(
+          guestEntryOptions(fakeBrowser, { itemPath: undefined, searchQuery: "air balloon", maxAttempts: 3 }),
+        );
+
+        expect(evidence).toMatchObject({
+          finalState: "fail",
+          promotionDecision: "abort",
+          failureReason: "no-buyable-item",
+          attemptCount: 1,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
   });
 
   it("writes evidence and warns for safe temporary state that never becomes pay-ready", async () => {

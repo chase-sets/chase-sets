@@ -52,6 +52,9 @@ const DEFAULT_GUEST_EMAIL = "guest-buy-now-probe@chasesets.test";
 const DEFAULT_SEARCH_QUERY = "charizard";
 const MAX_ATTEMPT_LIMIT = 10;
 const MAX_FIXTURE_CANDIDATES = 20;
+// Checkout's answers for a listing that cannot be bought now: none is ready, or the request no longer fits it.
+const LISTING_REFUSED_STATUSES = new Set([200, 400, 409, 422]);
+export const NO_BUYABLE_ITEM_FAILURE_REASON = "no-buyable-item";
 const READY_POLL_INTERVAL_MS = 250;
 const SLO_MODES = ["warn", "gate"];
 // The 10s ready budget is the ratified single-write readiness SLO (see
@@ -1775,10 +1778,12 @@ export async function resolveGuestBuyNowItemCandidates(options, fetchImpl = fetc
   });
 
   const buyNowCandidates = [];
+  const unanswered = [];
   for (const candidate of candidates) {
     const detailUrl = new URL(`/api/marketplace/items/${encodeURIComponent(candidate.slug)}`, baseUrl);
     const detailResponse = await fetchImpl(detailUrl);
     if (!detailResponse.ok) {
+      unanswered.push(`item detail HTTP ${detailResponse.status}`);
       continue;
     }
 
@@ -1792,8 +1797,11 @@ export async function resolveGuestBuyNowItemCandidates(options, fetchImpl = fetc
   if (resolverOptions.requireCheckoutReady) {
     const checkoutReadyCandidates = [];
     for (const candidate of boundedCandidates) {
-      if (await isCheckoutReadyFixtureCandidate(baseUrl, candidate, fetchImpl)) {
+      const preview = await previewFixtureCheckout(baseUrl, candidate, fetchImpl);
+      if (preview.ready) {
         checkoutReadyCandidates.push(candidate);
+      } else if (!LISTING_REFUSED_STATUSES.has(preview.status)) {
+        unanswered.push(`checkout preview HTTP ${preview.status}`);
       }
     }
     if (checkoutReadyCandidates.length > 0) {
@@ -1803,7 +1811,14 @@ export async function resolveGuestBuyNowItemCandidates(options, fetchImpl = fetc
     return boundedCandidates;
   }
 
-  throw new Error(`Guest Buy Now probe found no active buyable marketplace item for search query '${searchQuery}'.`);
+  const message = `Guest Buy Now probe found no active buyable marketplace item for search query '${searchQuery}'`;
+  // Only complete answers show that nothing is for sale. An endpoint that fails is the release's fault.
+  if (unanswered.length > 0) {
+    throw new Error(`${message}, and ${unanswered.length} request(s) failed (first: ${unanswered[0]}).`);
+  }
+  const error = new Error(`${message}.`);
+  error.reason = NO_BUYABLE_ITEM_FAILURE_REASON;
+  throw error;
 }
 
 function buyNowCandidatesFromDetail(slug, detail) {
@@ -1863,7 +1878,7 @@ function checkoutPreviewRequestForListing(listing) {
   };
 }
 
-async function isCheckoutReadyFixtureCandidate(baseUrl, candidate, fetchImpl) {
+async function previewFixtureCheckout(baseUrl, candidate, fetchImpl) {
   const previewUrl = new URL("/api/marketplace/account/purchases/checkout/preview", baseUrl);
   const response = await fetchImpl(previewUrl, {
     method: "POST",
@@ -1871,11 +1886,11 @@ async function isCheckoutReadyFixtureCandidate(baseUrl, candidate, fetchImpl) {
     body: JSON.stringify(candidate.previewRequest),
   });
   if (!response.ok) {
-    return false;
+    return { ready: false, status: response.status };
   }
 
   const body = await response.json();
-  return Array.isArray(body?.readyLineKeys) && body.readyLineKeys.length > 0;
+  return { ready: Array.isArray(body?.readyLineKeys) && body.readyLineKeys.length > 0, status: response.status };
 }
 
 function detectWaitMode(text) {

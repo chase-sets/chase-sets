@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { NO_BUYABLE_ITEM_FAILURE_REASON } from "./guest-buy-now-freshness-probe.mjs";
 import { runStagingBuyNowProbes } from "./staging-buy-now-probes.mjs";
 
 const passed = JSON.stringify({
@@ -143,6 +144,32 @@ describe("staging Buy Now probes", () => {
     expect(result.stderr).toContain(message);
     expect(outputs()).toContain("result=failure\npromotion_decision=abort\n");
     expect(summary()).not.toContain("WARNING");
+  });
+
+  it.each(["guest", "account"])("says how to refresh the test item when the %s flow finds nothing to buy", (flow) => {
+    const soldOut = JSON.stringify({
+      finalState: "fail",
+      promotionDecision: "abort",
+      failureReason: NO_BUYABLE_ITEM_FAILURE_REASON,
+      readyLatencyMs: null,
+    });
+    const environment = { ...env, GUEST_BUY_NOW_PROBE_SEARCH_QUERY: "air balloon" };
+    const result = run({ [flow]: [1, soldOut], environment });
+
+    expect(result.status).toBe(1);
+    expect(outputs()).toContain(`${flow}_failure_reason=no-buyable-item\n`);
+    for (const text of [result.stderr, summary()]) {
+      expect(text).toContain('Staging has no item for "air balloon" that can be bought.');
+      expect(text).toContain("the test item is sold out, not that the release is broken");
+      expect(text).toContain("Run platform-staging-representative-commerce-state.yml");
+      expect(text).toContain('"seed staging commerce"');
+    }
+  });
+
+  it("does not speak of the test item when a flow fails for another reason", () => {
+    const result = run({ guest: [1, broken] });
+
+    expect(result.stderr + summary()).not.toContain("sold out");
   });
 
   it("does not count evidence left from an earlier run", () => {

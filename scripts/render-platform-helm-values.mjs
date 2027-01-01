@@ -986,14 +986,12 @@ export const doksStagingApiOverrides = {
   // The cutover-evidence battery fans authenticated setup across many
   // clients. Keep one API available while another is briefly busy or rolling,
   // and give the scheduler enough information to avoid memory-pressure churn.
-  // The 1536Mi limit (production stays at 1 GiB) leaves room for the deploy's
-  // representative-commerce-state seed, which runs through tsx inside this
-  // container beside the live API: at 1 GiB it was OOM-killed (exit 137) while
-  // loading modules in Platform Deploy 48823804794 and 48833647408.
+  // The 1536Mi limit (production stays at 1 GiB) was set for a seed that
+  // releases ran inside this container beside the live API. Nothing runs there
+  // any more; measure the API alone before lowering it.
   // The memory request equals that limit so the node cannot run short under
-  // the pod. At the earlier 512Mi request the pod was evicted mid-seed while
-  // using 1152Mi (Platform Deploy 51249764459). Both replicas and a rollout's
-  // third pod fit on the two staging nodes.
+  // the pod. Both replicas and a rollout's third pod fit on the two staging
+  // nodes.
   //
   // Tolerant process liveness (startupPath/livenessPath/livenessProbe) is now
   // a base-chart default for platform-api (see componentsWithStartupProbe /
