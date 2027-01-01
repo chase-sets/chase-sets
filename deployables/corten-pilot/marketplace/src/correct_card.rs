@@ -81,7 +81,7 @@ struct Details<'a> {
 
 #[derive(Deserialize)]
 #[serde(tag = "outcome", rename_all = "kebab-case")]
-enum Corrected {
+enum Outcome {
     #[serde(rename_all = "camelCase")]
     Refused {
         reason: String,
@@ -156,21 +156,21 @@ pub(crate) async fn write(
                 let details =
                     Details { company_option_id, grade_option_id, certification_number: (!number.is_empty()).then_some(number) };
                 let request = caller.request(Method::POST, &path(id), "inventory").json(&details);
-                caller.write::<Corrected>(request).await.map(|(corrected, _)| corrected)
+                caller.write::<Outcome>(request).await.map(|(outcome, _)| outcome)
             }
-            None => Ok(Corrected::Refused { reason: "card".to_owned() }),
+            None => Ok(Outcome::Refused { reason: "card".to_owned() }),
         };
         answer.input = Some(input);
         match sent {
-            Ok(Corrected::Corrected { item_id }) => {
+            Ok(Outcome::Corrected { item_id }) => {
                 return req.redirect_with_notice(&url::CorrectCard { id: &item_id }, p.correct_card_done());
             }
-            Ok(Corrected::Waiting) => {
+            Ok(Outcome::Waiting) => {
                 answer.waiting = true;
                 status = StatusCode::OK;
                 None
             }
-            Ok(Corrected::Refused { reason }) => {
+            Ok(Outcome::Refused { reason }) => {
                 match reason.as_str() {
                     "certificate" => answer.errors.add(f.number, p.correct_card_refused_certificate()),
                     "card" => answer.errors.add(f.choice, p.correct_card_refused_card()),

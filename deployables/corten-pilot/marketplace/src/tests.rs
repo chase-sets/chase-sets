@@ -23422,9 +23422,9 @@ async fn a_graded_card_s_correction_says_first_what_it_does() {
     assert!(html.contains(r#"value="12345678""#), "{html}");
     assert!(!words.contains("watchers") && !words.contains("Make the draft"), "{words}");
     let (_, _, html) = pilot.send(get(&at("managed"), Some("slab_lister"))).await;
-    assert!(text(&html).contains("you lose the old one's watchers"), "{html}");
+    assert!(text(&html).contains("you lose the old one’s watchers"), "{html}");
 
-    // A card that can't be corrected says why and has no form.
+    // A card that can’t be corrected says why and has no form.
     for (case, why) in [("held", "This card is on hold."), ("old", "It continues as another item.")] {
         let (_, _, html) = pilot.send(get(&at(case), Some("slab_lister"))).await;
         assert!(text(&html).contains(why) && !html.contains(r#"name="choice""#), "{case}: {html}");
@@ -23453,7 +23453,7 @@ async fn a_correction_leads_to_the_corrected_card_or_says_where_it_stands() {
     assert!(text(&html).contains("This card came from your own eBay listing"), "{html}");
 
     for (number, code, said, button) in [
-        ("wait", StatusCode::OK, "the card isn't corrected", "Finish correction"),
+        ("wait", StatusCode::OK, "the card isn’t corrected", "Finish correction"),
         (
             "used",
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -23461,7 +23461,7 @@ async fn a_correction_leads_to_the_corrected_card_or_says_where_it_stands() {
             "Save correction",
         ),
         ("same", StatusCode::UNPROCESSABLE_ENTITY, "These are the details it has now.", "Save correction"),
-        ("lost", StatusCode::BAD_GATEWAY, "You won't get a second card.", "Save correction"),
+        ("lost", StatusCode::BAD_GATEWAY, "You won’t get a second card.", "Save correction"),
     ] {
         let (status, _, html) =
             pilot.send(post(path, "slab_lister", &format!("choice=chc_cgc|chc_10&number={number}"), false)).await;
@@ -23490,7 +23490,7 @@ async fn a_correction_that_stopped_makes_its_draft_again() {
     let (status, _, html) =
         pilot.send(post("/account/inventory/items/inv_slab_photoless/correct", "slab_lister", "intent=draft", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("We couldn't finish the draft.") && html.contains(r#"value="draft""#), "{html}");
+    assert!(text(&html).contains("We couldn’t finish the draft.") && html.contains(r#"value="draft""#), "{html}");
 }
 
 #[tokio::test]

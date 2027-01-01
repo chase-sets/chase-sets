@@ -69,16 +69,18 @@ pub fn CorrectCardPage<'a>(p: Pilot, id: &'a str, card: &'a Correction, answer: 
                             <WideFact name={p.correct_card_number()} value={number} />
                         }
                     </FactList>
-                    <RecordActions>
-                        if let Some(listing) = &card.listing.listing_id {
-                            <a class={outline()} href={url::SellerListing { id: listing, place: Default::default() }}>
-                                {p.correct_card_listing()}
-                            </a>
-                        }
-                        if let Some(earlier) = &card.earlier_item_id {
-                            <a class={outline()} href={&item(earlier)}>{p.correct_card_earlier()}</a>
-                        }
-                    </RecordActions>
+                    if card.listing.listing_id.is_some() || card.earlier_item_id.is_some() {
+                        <RecordActions>
+                            if let Some(listing) = &card.listing.listing_id {
+                                <a class={outline()} href={url::SellerListing { id: listing, place: Default::default() }}>
+                                    {p.correct_card_listing()}
+                                </a>
+                            }
+                            if let Some(earlier) = &card.earlier_item_id {
+                                <a class={outline()} href={&item(earlier)}>{p.correct_card_earlier()}</a>
+                            }
+                        </RecordActions>
+                    }
                 </div>
             </Section>
             if can_write && card.listing.unfinished && !answer.waiting {
