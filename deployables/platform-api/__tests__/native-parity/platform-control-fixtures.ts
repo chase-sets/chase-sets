@@ -133,10 +133,10 @@ export async function seen(db: PgQueryable, at: number) {
     ["active-with-a-list", 7 * second, { runnerGroups: [] }],
     ["stale", 4 * minute, wakes(1.5)],
     ["stale-with-a-text", 5 * minute, wakes("4", { maxConcurrentRunners: null })],
-    ["expired", 20 * minute, wakes(3)],
     // Said as no object, so there is no member to leave out.
-    ["expired-with-a-list", 21 * minute, ["consumedEventTypes"]],
-    ["expired-with-only-a-text", 22 * minute, JSON.stringify("consumedEventTypes")],
+    ["stale-with-a-list", 6 * minute, ["consumedEventTypes"]],
+    ["stale-with-only-a-text", 7 * minute, JSON.stringify("consumedEventTypes")],
+    ["expired", 20 * minute, wakes(3)],
     ["long-gone", 8 * 24 * 60 * minute, wakes(3)],
     // More than the hundred that are told of, each with as much as a real one says.
     ...Array.from(
