@@ -32,8 +32,9 @@ on:
 
 permissions: {}
 
+# One dispatch at a time in the whole repository. A later one waits.
 concurrency:
-  group: native-parity-${{ github.ref }}
+  group: native-parity
   cancel-in-progress: false
 
 jobs:
@@ -113,7 +114,7 @@ jobs:
     strategy:
       fail-fast: false
       # Leaves hosted runners for required checks.
-      max-parallel: 6
+      max-parallel: 4
       matrix:
         run: ${{ fromJSON(needs.plan.outputs.runs) }}
     env:
@@ -184,9 +185,9 @@ jobs:
           pnpm exec vitest run "__tests__/native-$SPEC-parity.test.ts" \
             --reporter=default --reporter=json --outputFile.json="$report"
           # A spec that skipped itself has compared nothing.
-          node -e '
-            const { numPassedTests, numPendingTests } = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-            console.log(`${numPassedTests} passed, ${numPendingTests} skipped`);
-            if (numPendingTests > 0) console.log(`::warning::${numPendingTests} tests were skipped`);
-            if (!(numPassedTests > 0)) process.exit(1);
-          ' "$report"
+          node - "$report" <<'NODE'
+          const report = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8"));
+          console.log(`${report.numPassedTests} passed, ${report.numPendingTests} skipped`);
+          if (report.numPendingTests > 0) console.log(`::warning::${report.numPendingTests} tests were skipped`);
+          if (!(report.numPassedTests > 0)) process.exit(1);
+          NODE
