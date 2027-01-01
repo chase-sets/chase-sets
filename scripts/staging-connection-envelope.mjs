@@ -161,6 +161,8 @@ export function nativeHostPassSessions(groups, native, jobs = "") {
  * or none when no job listed is one: a job's own context, the control plane and each further
  * context, all kept until the pass ends. Those that deliver mail or webhooks hold one
  * admission and the others another, both beside the host's, so the widest of each adds to it.
+ * `ordering.interrupted-order-release` has one more to its own context, which is not counted:
+ * it stays below the widest.
  * Jobs are parsed as the worker parses them.
  */
 export function nativeDispatchPassSessions(jobs, native) {
