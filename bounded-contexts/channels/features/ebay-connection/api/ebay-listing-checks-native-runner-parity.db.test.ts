@@ -56,6 +56,8 @@ const schemas = [
   "incumbent_inventory",
 ] as const;
 type Side = Readonly<Record<"channels" | "control" | "stock", PgTransactionalPool>>;
+/** A pool for each database a deployment has. Their schemas share one here, and Channels reads the stock inside a transaction. */
+type Pools = Readonly<Record<"admin" | "control" | "stock", PgTransactionalPool>>;
 // Made for this run and thrown away with it.
 const application = { id: "throwaway-app", secret: randomBytes(24).toString("hex"), ruName: "throwaway-runame" };
 const keyring = {
@@ -118,9 +120,9 @@ function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]):
   };
 }
 
-async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+async function setup(pools: Pools, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
-  await withPgTransaction(raw, async (db) => {
+  await withPgTransaction(pools.admin, async (db) => {
     expect(
       (
         await db.query(
@@ -140,7 +142,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
       await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
     }
   });
-  const databases = schemas.map((schema) => schemaPool(raw, schema));
+  const raw = [pools.admin, pools.control, pools.stock];
+  const databases = schemas.map((schema, i) => schemaPool(raw[i % raw.length]!, schema));
   const side = (from: number): Side => ({
     channels: databases[from]!,
     control: databases[from + 1]!,
@@ -728,14 +731,18 @@ it.skipIf(!config)(
   "checks and lists a seller's eBay stock natively with the incumbent's requests, links, facts and handback",
   async () => {
     if (!config) throw new Error("missing channels ebay listing checks fixture");
-    const pools = createMultiContextTestPools({ admin: config.url.href });
+    const pools = createMultiContextTestPools({
+      admin: config.url.href,
+      control: config.url.href,
+      stock: config.url.href,
+    });
     const listener = (await pools.admin.connect()) as Awaited<ReturnType<PgTransactionalPool["connect"]>> & {
       on: (event: "notification", listener: (message: { payload?: string }) => void) => void;
     };
     const ebay = await startEbay();
     vi.stubGlobal("fetch", ebay.fetch);
     try {
-      const { native, inc, passwords } = await setup(pools.admin, config.marker, config.major);
+      const { native, inc, passwords } = await setup(pools, config.marker, config.major);
       const sides = [native, inc] as const;
       const passes = new Map<Side, readonly Pass[]>(sides.map((side) => [side, []]));
       /** Whose pass is asking eBay. */

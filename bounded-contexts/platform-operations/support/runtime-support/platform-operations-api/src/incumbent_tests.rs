@@ -85,6 +85,9 @@ const RETURNS: &str = feature!("support-requests/domain/return-ending.ts");
 const APPROVALS: &str = feature!("support-requests/domain/remedy-approval.ts");
 const REMEDIES: &str = feature!("support-requests/domain/remedy.ts");
 const REMEDY_POLICY: &str = feature!("support-requests/domain/platform-remedy-policy.ts");
+const ALERT_POLICY: &str = feature!("risk-alerts/domain/risk-alert-threshold-policy.ts");
+const COHORT_POLICY: &str =
+    feature!("seller-compliance-cohorts/domain/seller-compliance-cohort-policy.ts");
 const REMEDY_OFFERS: &str = feature!("support-requests/domain/remedy-offer.ts");
 macro_rules! contract {
     ($path:literal) => {
@@ -1264,6 +1267,18 @@ fn the_typescript_is_the_one_this_follows() {
             0x3562_2add_1a4c_50ee,
         ),
         (
+            ALERT_POLICY,
+            "const MIN_WINDOW_DAYS = 1;",
+            "",
+            0x994f_c559_71aa_ca86,
+        ),
+        (
+            COHORT_POLICY,
+            "const interpretiveFields",
+            "",
+            0xa740_4fe7_8c7e_6ede,
+        ),
+        (
             REMEDY_OFFERS,
             "export const REMEDY_EFFECT_ACTION_KEY_MAX_LENGTH =",
             ";\n",
@@ -1414,18 +1429,18 @@ const PARTS: [(&str, &str, &str, &str); 14] = [
 ];
 
 /// The reads that are left to the TypeScript. The README says why, and what is said of the changes.
-const LEFT: [&str; 3] = [
+const LEFT: [&str; 2] = [
     "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
     "/api/marketplace/support-requests/{id}/attachments/{attachmentId}",
-    "/api/platform/provider-connections",
 ];
 
 /// The reads over several contexts, which the mount `platform-control` answers.
-const ELSEWHERE: [&str; 5] = [
+const ELSEWHERE: [&str; 6] = [
     "/api/platform/insights/offer-economics/summary",
     "/api/platform/insights/ops/series",
     "/api/platform/insights/ops/summary",
     "/api/platform/operations-attention",
+    "/api/platform/provider-connections",
     "/api/platform/support-reference-lookup/{reference}",
 ];
 

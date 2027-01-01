@@ -20,6 +20,10 @@ A **Payment** is the external charge workflow associated with one or more orders
 
 A **Wallet Funding Payment** is a platform-held card charge with no orders. Its gross charge is the requested prepaid amount plus its Wallet Funding Fee. Payments owns the charge; Settlement owns the resulting Prepaid Balance.
 
+## Wallet Funding Account Limits
+
+The **Wallet Funding Account Limits** are what an account may add given what it already holds and how old it is: the most unspent added money it may hold, the lower limits of a new account, and the **spend wait**, the time after capture before money it added can be spent. Payments owns them as a policy; Settlement applies the spend wait to each new Spend Hold.
+
 ## Wallet Funding Fee
 
 The **Wallet Funding Fee** is the non-refundable processing fee quoted from the checkout card fee policy and charged on top of the requested prepaid amount.

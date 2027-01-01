@@ -26,6 +26,7 @@ use chase_sets_api_mounts::{
     Mount, Page, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce, job_events,
 };
 use chase_sets_event_store::{Pool, now, room::changes_only_databases};
+use chase_sets_payments_account_limits::Pools;
 use chase_sets_payments_api::reviewing::Reviewer;
 use chase_sets_policy_documents::{self as documents, reads};
 use chase_sets_projection_runner::js;
@@ -377,9 +378,14 @@ impl Routes {
             let feed = job_events::feed(&call, key, operations::watched(pool, of, id));
             return Ok(Answer::feed(feed.while_may(access)));
         }
+        // Who says when money added by card stops waiting.
+        let waits = Pools {
+            payments: &self.payments,
+            identity: &self.identity,
+        };
         Ok(Answer::ok(match rule.path {
-            STATUS => status::read(&mut pool.session().await?, account, may_request).await?,
-            WALLET => wallet::own(&mut pool.session().await?, account).await?,
+            STATUS => status::read(pool, waits, account, may_request).await?,
+            WALLET => wallet::own(pool, waits, account).await?,
             ENTRIES => {
                 let page = Page::held(query, 50.0, 250.0)?;
                 wallet::own_entries(&mut pool.session().await?, account, page).await?
