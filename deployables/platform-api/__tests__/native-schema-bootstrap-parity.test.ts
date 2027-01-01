@@ -705,8 +705,10 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     }
-    const waits = (kind: string) =>
-      `SELECT FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock' AND wait_event = '${kind}'`;
+    const waits = "SELECT FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'";
+    const bothWait = `${waits} HAVING count(*) = 2`;
+    /** What each bootstrap applies locks this table, which no look at a database reads. */
+    const held = "LOCK TABLE event_projection_poison_events IN ACCESS EXCLUSIVE MODE";
     const builds =
       "SELECT FROM pg_stat_progress_create_index WHERE datname = $1 AND phase = 'waiting for old snapshots'";
     /** The schema lets a server end such a statement within seconds. Not every server can, and seconds are enough. */
@@ -749,7 +751,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
         expect((await admin.query(at, [of.database])).rows).toHaveLength(1);
 
         const after = typescript(of.typescript, undefined, 60_000);
-        await until("the wait", waits("advisory"), of.database, after);
+        await until("the wait", bothWait, of.database, after);
         await end();
         await after;
       });
@@ -758,7 +760,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     }
 
     it("waits for what each bootstrap applies", async () => {
-      await handedOver("collections", "LOCK TABLE event_store_events IN ACCESS EXCLUSIVE MODE", waits("relation"));
+      await handedOver("collections", held, waits);
     });
 
     it("waits for an index that is being built", async () => {
@@ -777,11 +779,11 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
 
     it("waits for TypeScript too", async () => {
       const of = only("collections");
-      await beside(of.db, "LOCK TABLE event_store_events IN ACCESS EXCLUSIVE MODE", async (end) => {
+      await beside(of.db, held, async (end) => {
         const before = typescript(of.typescript, undefined, 60_000);
-        await until("the statement", waits("relation"), of.database, before);
+        await until("the statement", waits, of.database, before);
         const after = native(of.native, { tableLockMs: 120_000, retryMs: 120_000 });
-        await until("the wait", waits("advisory"), of.database, after);
+        await until("the wait", bothWait, of.database, after);
         await end();
         await before;
         succeeded(await after);
