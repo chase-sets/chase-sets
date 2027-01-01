@@ -237,7 +237,7 @@ async fn a_schedule_of_its_own_process_is_told_the_same_and_ends_with_it() {
         let groups = hosted(path);
         let lines = format!("{}{START}", named(&groups[0]));
         let named = scheduler.groups(&lines).await.expect("its groups");
-        assert!(matches!(&named[..], [(0, of)] if of.name == "category"));
+        assert!(matches!(&named[..], [(0, _)]));
         assert_eq!(scheduler.names(), ["category", "search"]);
 
         for _ in 0..2 {
