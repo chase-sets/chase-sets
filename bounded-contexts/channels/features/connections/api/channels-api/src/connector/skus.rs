@@ -8,10 +8,8 @@ use super::{
 use crate::{configuration::Which, inbound::on, manual::bind::Said as Text, safe};
 use chase_sets_api_mounts::Failed;
 use chase_sets_event_store::{Param, Session, Type, column, now};
-use chase_sets_inventory_channel_sku_rematch_runner::{
-    postgres::record::{Read, Said, record},
-    vocabulary::Facts,
-};
+use chase_sets_inventory_channel_sku_rematch_runner::postgres::record::{Read, Said, record};
+use chase_sets_inventory_channel_sku_rematch_runner::vocabulary::Facts;
 use chase_sets_projection_runner::postgres::Handler;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};

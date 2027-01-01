@@ -45,6 +45,8 @@ fn nothing_it_is_built_from_speaks_http() {
             "chase-sets-channels-outbound-operations-runner",
             "chase-sets-channels-sync-run-runner",
             "chase-sets-event-store",
+            // Keeps what a SKU is.
+            "chase-sets-inventory-channel-sku-rematch-runner",
             "chase-sets-marketplace-inbound-clamp-releaser",
             // They write what is given them, by the connections the host opened.
             "chase-sets-owner-writes",
@@ -107,10 +109,11 @@ fn no_route_opens_a_connection_or_starts_a_program() {
         let mut source = source;
         for runner in [
             "chase_sets_channels_outbound_operations_runner",
+            "chase_sets_inventory_channel_sku_rematch_runner",
             "chase_sets_marketplace_inbound_clamp_releaser",
             "chase_sets_projection_runner",
         ] {
-            for used in ["{", "reserve::{", "Handler;"] {
+            for used in ["{", "reserve::{", "record::{", "Handler;"] {
                 source = source.replace(&format!("use {runner}::postgres::{used}"), "");
             }
         }

@@ -27,6 +27,9 @@ export const connector: Subject = {
       "SELECT, INSERT, UPDATE ON channel_connector_dispatch_windows",
       `SELECT ON channel_order_pull_operations, channel_live_export_operations,
         channel_tracking_writeback_operations`,
+      // What it has brought.
+      "SELECT, INSERT ON channel_connector_inbound_events",
+      "INSERT ON channel_connector_inbound_payloads",
       // What an extension was asked about SKUs, which its answer takes away.
       "SELECT, DELETE ON channel_connector_sku_read_claims",
       "SELECT, INSERT ON event_store_events",
