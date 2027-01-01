@@ -11,6 +11,7 @@ chase-sets-api-mounts = { path = "../../../../../infrastructure/bounded-context-
 chase-sets-catalog-api = { path = "../catalog-api" }
 chase-sets-catalog-bulk-review-jobs-runner = { path = "../../../features/source-observations/api/bulk-review-jobs-runner", features = ["native-postgres"] }
 chase-sets-catalog-integration-jobs-runner = { path = "../../../features/source-observations/api/integration-jobs-runner", features = ["native-postgres"] }
+chase-sets-catalog-scope-sync-batch-runner = { path = "../../../features/scope-sync-batches/api/batch-runner", features = ["native-postgres"] }
 chase-sets-event-store = { path = "../../../../../infrastructure/event-core-postgres/native-event-store" }
 chase-sets-projection-runner = { path = "../../../../../infrastructure/bounded-context-runtime/native-projection-runner", features = ["native-postgres"] }
 http = "1"
@@ -18,6 +19,7 @@ opentelemetry = { version = "0.33", default-features = false, features = ["metri
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
+tokio = { version = "1", features = ["sync", "time"] }
 tokio-postgres = "0.7"
 
 # As the native worker: a password sign-in hashes 4,096 rounds.

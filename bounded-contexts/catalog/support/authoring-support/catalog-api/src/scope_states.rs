@@ -15,8 +15,8 @@ pub const STATE: &str = "/api/catalog/source-observations/catalog-sync-scope/sta
 
 const KINDS: [&str; 5] = ["product-line", "series", "expansion", "set", "catalog-item"];
 
-/// `parseCatalogSyncScope` and `normalizeCatalogSyncScope`: what the scope is known by.
-fn scope(sent: Option<&Value>) -> Result<Value, &'static str> {
+/// `parseCatalogSyncScope`, and that it names a game, which planning asks first.
+pub fn read(sent: Option<&Value>) -> Result<Value, &'static str> {
     let sent = sent.filter(|sent| sent.is_object());
     let sent = sent.ok_or("Catalog sync scope is required.")?;
     let reference = &sent["reference"];
@@ -34,11 +34,27 @@ fn scope(sent: Option<&Value>) -> Result<Value, &'static str> {
         return Err("Catalog sync scope productDomain is required.");
     }
     let language = sent["languageCode"].as_str();
+    let asked = &sent["providerParticipation"];
+    let units = |member: &str| {
+        let units = asked[member].as_array().into_iter().flatten();
+        let units: Option<Vec<String>> = units.map(coerce::string).collect();
+        units.ok_or("Catalog sync scope providerParticipation must name units by their keys.")
+    };
+    let participation = match asked.is_object() {
+        true => json!({
+            "requiredUnitKeys": units("requiredUnitKeys")?,
+            "selectedUnitKeys": units("selectedUnitKeys")?,
+            "excludedUnitKeys": units("excludedUnitKeys")?,
+        }),
+        false => Value::Null,
+    };
     Ok(json!({
+        "scopeVersion": "catalog-sync-scope-v2",
         "productDomain": domain,
         "productForm": sent["productForm"].as_str(),
         "languageCode": language.or_else(|| sent["language"].as_str()),
         "reference": { "kind": kind, "scopeRecordId": record },
+        "providerParticipation": participation,
     }))
 }
 
@@ -57,7 +73,7 @@ fn told() -> String {
 pub async fn list(db: &Pool, body: Body) -> Result<Answer, Stop> {
     let bytes = body.read().await.map_err(Stop::Told)?;
     let sent = coerce::parse(&bytes).unwrap_or_default();
-    let scope = scope(sent.get("scope")).map_err(|told| {
+    let scope = read(sent.get("scope")).map_err(|told| {
         let refused = Answer::error(StatusCode::BAD_REQUEST, "invalid_scope", told);
         Stop::Told(refused)
     })?;
@@ -82,7 +98,7 @@ mod tests {
             ),
             ("productDomain is", "productDomain", json!(" Pokemon ")),
         ] {
-            assert!(scope(Some(&sent)).unwrap_err().contains(told));
+            assert!(read(Some(&sent)).unwrap_err().contains(told));
             if member == "productDomain" {
                 sent[member] = value;
             } else {
@@ -90,14 +106,24 @@ mod tests {
             }
         }
         for none in [None, Some(&json!([])), Some(&json!("set"))] {
-            assert_eq!(scope(none), Err("Catalog sync scope is required."));
+            assert_eq!(read(none), Err("Catalog sync scope is required."));
         }
         sent["language"] = json!("EN");
-        let of_language = scope(Some(&sent)).unwrap();
+        let of_language = read(Some(&sent)).unwrap();
         assert_eq!(of_language["languageCode"], "EN");
         sent["languageCode"] = json!("");
-        let of_none = scope(Some(&sent)).unwrap();
+        let of_none = read(Some(&sent)).unwrap();
         assert_eq!(of_none["languageCode"], "");
         assert_ne!(key(&of_language), key(&of_none));
+
+        assert_eq!(of_none["providerParticipation"], Value::Null);
+        sent["providerParticipation"] =
+            json!({ "selectedUnitKeys": ["a", 7], "excludedUnitKeys": "b" });
+        assert_eq!(
+            read(Some(&sent)).unwrap()["providerParticipation"],
+            json!({ "requiredUnitKeys": [], "selectedUnitKeys": ["a", "7"], "excludedUnitKeys": [] })
+        );
+        sent["providerParticipation"]["requiredUnitKeys"] = json!([{ "toString": 1 }]);
+        assert!(read(Some(&sent)).is_err());
     }
 }
