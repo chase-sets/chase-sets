@@ -212,7 +212,7 @@ async function histories(bench: Bench) {
   }
 }
 
-const notConfirmed =
+export const notConfirmed =
   "The payment provider couldn't confirm the card setup. Nothing was charged. Try again in a moment, or start the card setup again.";
 
 /** What came of a setup is asked by either of its names, and the method it saved is stored with its consent. */

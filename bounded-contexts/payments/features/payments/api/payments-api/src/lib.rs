@@ -3,6 +3,7 @@
 //! API's native host. README.md lists the routes and the database access they need.
 
 mod affordances;
+pub mod agents;
 mod attempts;
 mod availability;
 mod changes;

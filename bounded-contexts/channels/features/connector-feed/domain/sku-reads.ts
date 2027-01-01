@@ -51,7 +51,8 @@ export type ChannelSkuReadPort = Readonly<{
     input: Readonly<{
       accountId: string;
       connectionId: string;
-      listings: readonly Readonly<{ skuId: string; listing: SkuListing }>[];
+      /** `inStock` SKUs are read first. */
+      listings: readonly Readonly<{ skuId: string; listing: SkuListing; inStock: boolean }>[];
       /** The export's admission order: an export older than one already noted opens nothing. */
       exportSequence: string;
     }>,

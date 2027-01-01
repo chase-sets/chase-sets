@@ -294,9 +294,9 @@ const disputed = (change: JsonObject = {}) =>
     ...change,
   });
 /** When a pass that applies one of them may still be busy with it. PostgreSQL keeps more than is told. */
-const later = ago(-hour).replace("456Z", "999Z");
+export const later = ago(-hour).replace("456Z", "999Z");
 
-const keep = (bench: Bench, event: string, change: Line = {}) =>
+export const keep = (bench: Bench, event: string, change: Line = {}) =>
   written(bench, kept, {
     event_id: event,
     account_id: stuck,

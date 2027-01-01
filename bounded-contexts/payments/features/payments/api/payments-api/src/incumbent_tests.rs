@@ -13,6 +13,8 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 const API: &str = include_str!("../../../../../api.ts");
+const AGENTS: &str = include_str!("../../mcp.ts");
+const HTTP: &str = include_str!("../../../../../../../infrastructure/platform-runtime/http.ts");
 const ROUTES: &str = include_str!("../../route.ts");
 const CONTRACTS: &str = include_str!("../../contracts.ts");
 const SETTINGS: &str =
@@ -113,6 +115,54 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            AGENTS,
+            "const PAYMENT_METHOD_SETUP_PERMISSION",
+            "\nfunction paymentUriParts(",
+            0x0ef2_41c9_251e_a4e0,
+        ),
+        (
+            AGENTS,
+            "function paymentUriParts(",
+            "\nimport {",
+            0x551a_5db8_c112_1ae5,
+        ),
+        (
+            AGENTS,
+            "  const runPaymentMethodSetup = async (",
+            "",
+            0x4e2a_a946_8757_bba2,
+        ),
+        (
+            HTTP,
+            "export function resolveMarketplacePageOrigin(",
+            "\n}\n",
+            0xe814_1d83_fd5f_0b8a,
+        ),
+        (
+            RUNTIME,
+            "function savedCheckoutInstrumentAttemptUnconfirmed(",
+            "\nfunction requireSavedCheckoutInstrumentAttemptId(",
+            0x6f33_5be1_e546_8369,
+        ),
+        (
+            ROUTES,
+            "export function createPaymentProviderModeRoutes(",
+            "\n}\n",
+            0x7d62_4496_cbf9_7cef,
+        ),
+        (
+            CONTRACTS,
+            "export function parseProviderModeObservation(",
+            "\n}\n",
+            0x3f6a_ee26_81b1_5972,
+        ),
+        (
+            SETTINGS,
+            "  const paymentProcessor: PlatformPaymentProcessorConfig =",
+            "\n  return {\n",
+            0xd645_9e7e_75ef_ccdc,
+        ),
         (
             ROUTES,
             "export function createPaymentProviderModeRoutes(",

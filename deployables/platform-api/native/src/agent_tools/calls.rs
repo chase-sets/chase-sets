@@ -52,10 +52,12 @@ pub const OFFERED: &[&Tools] = &[
     &chase_sets_marketplace_api::agents::changes::TOOLS,
     &chase_sets_ordering_api::agent_changes::TOOLS,
     &chase_sets_ordering_api::agent_reads::TOOLS,
+    &chase_sets_payments_api::agents::TOOLS,
     &chase_sets_platform_control_api::agents::TOOLS,
     &chase_sets_platform_operations_api::agents::TOOLS,
     &chase_sets_pricing_api::agents::TOOLS,
     &chase_sets_seller_desk_api::agents::TOOLS,
+    &chase_sets_settlement_api::agents::TOOLS,
 ];
 
 /// What is said of arguments that do not fit, before each thing that does not.
@@ -1025,7 +1027,7 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 28] = [
+        const COMPARED: [&str; 32] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-bulk.ts"),
@@ -1045,16 +1047,22 @@ mod tests {
             include_str!("../../../__tests__/native-parity/agent-inventory.ts"),
             include_str!("../../../__tests__/native-parity/agent-inventory-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-invitations.ts"),
-            include_str!("../../../__tests__/native-parity/agent-marketplace.ts"),
             include_str!("../../../__tests__/native-parity/agent-marketplace-changes.ts"),
-            include_str!("../../../__tests__/native-parity/agent-ordering.ts"),
+            include_str!("../../../__tests__/native-parity/agent-marketplace.ts"),
+            include_str!("../../../__tests__/native-parity/agent-money-at-stripe.ts"),
+            include_str!("../../../__tests__/native-parity/agent-money-changes.ts"),
+            include_str!("../../../__tests__/native-parity/agent-money.ts"),
             include_str!("../../../__tests__/native-parity/agent-ordering-changes.ts"),
+            include_str!("../../../__tests__/native-parity/agent-ordering.ts"),
+            include_str!("../../../__tests__/native-parity/agent-payment-methods.ts"),
             include_str!("../../../__tests__/native-parity/agent-pricing.ts"),
             include_str!("../../../__tests__/native-parity/agent-seller-attention.ts"),
-            include_str!("../../../__tests__/native-parity/agent-shipment-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-sessions.ts"),
+            include_str!("../../../__tests__/native-parity/agent-shipment-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-support.ts"),
         ];
+        /// Asked for as often as an agent likes, as a read is, and what came of it is stored once.
+        const POLLED: [&str; 1] = ["payments.confirm-payment-method-setup"];
         /// What only asks, by a route that is sent a body to say what about.
         const ASKS: [&str; 8] = [
             "catalog.preview-bulk-blueprint-lifecycle",
@@ -1104,7 +1112,8 @@ mod tests {
                 let asked = &offer.boundary;
                 let is_get = method == Method::GET;
                 assert!(!(is_get && ASKS.contains(&tool.name)), "{}", tool.name);
-                let is_read = (is_get && !answers.stores(rule)) || ASKS.contains(&tool.name);
+                let is_read = is_get && !answers.stores(rule);
+                let is_read = is_read || ASKS.contains(&tool.name) || POLLED.contains(&tool.name);
                 assert_eq!(asked.is_read, is_read, "{} stores or does not", tool.name);
                 let asks_one_of =
                     |these: &[&str]| asked.permissions.iter().any(|it| these.contains(&&**it));
