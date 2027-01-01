@@ -35,6 +35,10 @@ const CREATE: &str =
 const REFRESH: &str = "/api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/run";
 const OVERVIEW: &str = "/api/catalog/source-observations/integration-control-plane/overview";
 
+/// What is told of counts, which nobody in between keeps.
+const COUNTS: [&str; 3] = [QUOTE, QUOTED, ACQUIRE];
+const UNKEPT: &[(&str, &str)] = &[("cache-control", "no-store")];
+
 const KEY: &str = "SCRYDEX_API_KEY";
 const TEAM: &str = "SCRYDEX_TEAM_ID";
 /// A plain HTTP address on this machine that is asked instead of Scrydex, for a test.
@@ -189,7 +193,7 @@ impl Asking {
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
         if !counts::is_admitted(&rule.method, &call, acting.as_ref(), self.sites) {
-            return Ok(counts::unkept(counts::forbidden()));
+            return Ok(counts::forbidden());
         }
         let caller = call.signed_in()?.clone();
         let answer = if rule.path == QUOTED {
@@ -207,7 +211,7 @@ impl Asking {
                 Err(stop) => Err(stop),
             }
         };
-        told(answer).map(counts::unkept)
+        told(answer)
     }
 }
 
@@ -228,6 +232,14 @@ impl Answers for Routes {
     /// after the other as well, once TCGdex was asked about them. A provider's lists take as long as it likes.
     fn is_slow(&self, rule: &Rule) -> bool {
         [ACQUIRE, CREATE, REFRESH].contains(&rule.path)
+    }
+
+    fn always(&self, rule: &Rule) -> &'static [(&'static str, &'static str)] {
+        if COUNTS.contains(&rule.path) {
+            UNKEPT
+        } else {
+            &[]
+        }
     }
 
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
@@ -251,7 +263,7 @@ impl Answers for Routes {
                 }
                 return Ok(Answer::relayed());
             };
-            if [QUOTE, QUOTED, ACQUIRE].contains(&rule.path) {
+            if COUNTS.contains(&rule.path) {
                 return asking.counts(rule, call, acting).await;
             }
             match (rule.path, &call.caller) {

@@ -112,7 +112,12 @@ const ready = ({ status, blockers }: Told) => (status === "ready" ? null : `is $
 const blocked = ({ status }: Told) => (status === "blocked" ? null : `is ${status}`);
 
 /** The scopes of the other phases, mapped to every provider of their game. */
-export async function prepare({ start, add, both, units: every }: ReturnType<typeof confirms>) {
+export async function prepare({
+  start,
+  add,
+  both,
+  units: every,
+}: Pick<ReturnType<typeof confirms>, "start" | "add" | "both" | "units">) {
   await start();
   await both("DELETE FROM catalog_scope_records");
   await both(`DELETE FROM ${mapped}`);

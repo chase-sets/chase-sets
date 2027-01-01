@@ -39,7 +39,7 @@ const till = async (bench: Bench, scrydex: Scrydex) => {
   const reserve = async (more: Row = {}) => {
     const { rows } = await databases.on("typescript", "catalog").query<{
       period: Row;
-    }>(`SELECT jsonb_path_query_first(payload, '$.**.billingPeriod') AS period FROM ${authority}`);
+    }>(`SELECT payload->'period' AS period FROM ${authority}`);
     const { startsAt, endsAt } = rows[0]!.period;
     return {
       runId: "run",

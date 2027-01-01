@@ -791,6 +791,7 @@ fn a_quote_reads_every_column_of_a_scope() {
         .skip(1)
         .filter_map(|line| line.split_whitespace().next());
     let read = crate::counts::RECORDS.split(',').map(str::trim);
-    let read = read.filter_map(|one| one.rsplit(' ').next().filter(|name| !name.contains('\'')));
+    let read = read.filter_map(|one| one.rsplit(' ').next());
+    let read = read.filter(|name| !name.contains(['\'', '(']));
     assert_eq!(read.collect::<Vec<_>>(), columns.collect::<Vec<_>>());
 }

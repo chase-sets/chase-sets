@@ -168,6 +168,9 @@ pub enum Started {
     Refused(String),
     /// It would ask a provider whose requests are paid for, and nobody set a limit.
     NeedsLimit,
+    /// A provider whose requests are paid for is in the plan, and by itself a run tells what the account
+    /// has left there. Nobody is asked for that here, so nothing that was stored may stay.
+    Elsewhere,
     /// Not now: someone else starts it.
     Later,
 }
@@ -239,6 +242,20 @@ pub async fn start(
         handler.change(RELEASE, &texts([&lease])).await?;
     }
     Ok(run)
+}
+
+/// Whether the TypeScript asks a provider how its account stands to make this plan, which it does for
+/// each unit of theirs whose requests it can name.
+fn asks_an_account(plan: &Value) -> bool {
+    let steps = |unit: &Value| {
+        let steps = unit["estimate"]["transportSteps"].as_array();
+        steps.is_some_and(|steps| !steps.is_empty())
+    };
+    let units = plan["units"].as_array();
+    units.is_some_and(|units| {
+        let mut units = units.iter();
+        units.any(|unit| unit["providerKey"] == "scrydex" && steps(unit))
+    })
 }
 
 /// Whose jobs a batch may see: `jobMatchesContext`.
@@ -482,6 +499,9 @@ impl Fan<'_> {
                 return Ok(Started::NeedsLimit);
             }
             settled.push(import);
+        }
+        if self.start.purse.is_none() && asks_an_account(self.plan) {
+            return Ok(Started::Elsewhere);
         }
 
         let mut payload = json!({

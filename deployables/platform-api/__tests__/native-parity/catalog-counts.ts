@@ -260,7 +260,10 @@ export const retainedCounts = withScrydex(async (bench, scrydex) => {
   const body = chosen("paid");
   const made = await quote("a quote", body);
   if (!made) return;
-  await everyCaller(bench, "catalog.view", [["GET", `${path}/${randomUUID()}`, 409]]);
+  await everyCaller(bench, "catalog.view", [["GET", `${path}/${randomUUID()}`, 409, { isGetOnly: true }]]);
+  const head = at(`${path}/${randomUUID()}`, admin, { method: "HEAD" });
+  await compare.alone("the head of a quote", "typescript", head, "front", 403);
+  await compare.alone("the head of a quote", "native", head, "front", 409);
   await read("a quote", made);
 
   for (const [name, which, status] of [

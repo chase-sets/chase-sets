@@ -129,6 +129,7 @@ pub async fn sync(of: &Asked<'_>, settings: &Settings, sent: &Value) -> Result<A
             }
             Started::Refused(words) => return Err(Failed(words).into()),
             Started::NeedsLimit => return Err(needs_limit()),
+            Started::Elsewhere => return Ok(Answer::relayed()),
             Started::Later if Instant::now() < until => sleep(PAUSE).await,
             Started::Later => {
                 let code = "sync_run_busy";

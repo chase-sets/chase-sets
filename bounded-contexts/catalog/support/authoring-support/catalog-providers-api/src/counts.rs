@@ -23,7 +23,7 @@ use chase_sets_api_mounts::{
 use chase_sets_catalog_api::{dates, requests::Stop};
 use chase_sets_event_store::room::changes_only_databases;
 use chase_sets_projection_runner::{js, postgres::Error, time};
-use http::{HeaderValue, Method, StatusCode, header};
+use http::{Method, StatusCode};
 use kept::Kept;
 #[cfg(test)]
 pub use selected::RECORDS;
@@ -47,15 +47,6 @@ pub fn is_admitted(method: &Method, call: &Call, acting: Option<&Acting>, sites:
 
 pub fn forbidden() -> Answer {
     Answer::refused(StatusCode::FORBIDDEN, "forbidden", None)
-}
-
-/// Nobody in between keeps what is told of counts.
-pub fn unkept(mut answer: Answer) -> Answer {
-    if !answer.is_relayed() {
-        let value = HeaderValue::from_static("no-store");
-        answer.headers.push((header::CACHE_CONTROL, value));
-    }
-    answer
 }
 
 fn invalid() -> Stop {

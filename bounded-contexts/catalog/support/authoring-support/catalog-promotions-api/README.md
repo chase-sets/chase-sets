@@ -164,7 +164,8 @@ has, and refuses to search without them.
     only the operator's browser reads it. One from Scrydex is 409 `credit_limit_required`, as in 22.
 
 An import that names one product by the provider's id, and a `previewedAt` in another form than ISO 8601, go to the
-TypeScript API whole.
+TypeScript API whole. So does a sync whose plan has a unit of Scrydex, once everything that is paid for was imported:
+that API tells what the account has left with the plan, and nobody is asked for that here.
 
 The routes that store a job are answered here only where no setting stops the work or binds it to a
 send window, and a version is put in force here only where none stops that. The host gets the settings that

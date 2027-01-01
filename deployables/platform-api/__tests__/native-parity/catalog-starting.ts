@@ -213,13 +213,23 @@ export async function syncs(bench: Bench) {
     })),
   );
   const before = { importAgain: true, previewedAt: "2026-01-02T03:04:05Z" };
-  await sync("a set that was paid for", 202, { scope: shown }, skipped);
-  await sync("it again, as it was before that", 202, { scope: shown, ...before }, skipped);
+  // The TypeScript tells with it what the account has left.
+  for (const [name, body] of [
+    ["a set that was paid for", { scope: shown }],
+    ["it again, as it was before that", { scope: shown, ...before }],
+  ] as const) {
+    const asking = at(synced, admin, { method: "POST", body });
+    const { native } = await compare.same(name, 202, asking, { relayed: true });
+    const links = native.status === 202 ? native.json<Run>().childJobs : [];
+    const own = [...new Set(links.map(({ syncRunLinkState }) => syncRunLinkState))];
+    compare.note(name, own.join() === skipped.join() ? null : `links ${own.join() || "nothing"}`);
+  }
   await sync("it again", 409, { scope: shown, importAgain: true, previewedAt: later });
 
   // Again means since the operator looked.
   await ended();
   await sync("again, before it was imported", 202, { ...magic, ...before });
+  await ended();
   const again = { ...magic, importAgain: true, previewedAt: later };
   const second = await sync("again", 202, again, fresh);
   const same = await sync("again, repeated", 202, { ...again, previewedAt: "2090-01-02T05:04:05.6789+02:00" });
@@ -244,6 +254,9 @@ export async function syncs(bench: Bench) {
   );
   const runs = new Set(answers.map((answer) => (answer.status === 202 ? answer.json<Run>().syncRunId : "")));
   compare.note("again, by many at once", runs.size === 1 ? null : `started ${runs.size} syncs`);
+
+  // Only native was asked by many. The key of what it started is needed on both sides.
+  await compare.alone("again, as many asked", "typescript", ask(now), "front", 202);
 
   // Somebody else is starting the same.
   await onBoth(

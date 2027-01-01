@@ -473,8 +473,8 @@ async fn begin(
                 .await?;
             Ok(Begun::Left)
         }
-        // A batch has a limit, if only of none.
-        Started::NeedsLimit => Err(Error::State),
+        // A batch has a limit, if only of none, and tells nothing of the account.
+        Started::NeedsLimit | Started::Elsewhere => Err(Error::State),
     }
 }
 

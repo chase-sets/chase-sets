@@ -353,6 +353,7 @@ These answers differ from those of the TypeScript API:
     what came of it.
 20. A refresh that fails for what the database, a stored profile or an answer that is no list says is told in fixed
     sentences. The TypeScript API tells the error itself.
+21. `HEAD` of a quote is answered as `GET` is. The TypeScript API holds it to the origin of the page, as a change.
 
 ## Proof
 
