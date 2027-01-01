@@ -40,7 +40,9 @@ pages it reads in the operator's own browser, and sends it to the routes that st
    `custody-unavailable`, and so is one whose statement or commit failed. After a failed commit nobody knows
    whether it was stored. A grant that was made then is known to nobody, and the next one replaces it.
 7. In each process, 120 requests a minute, 4 at once, and 6 a minute with one grant. More are 429 `rate-limited`
-   with `Retry-After`.
+   with `Retry-After`. A grant that nobody has or that was ended is refused before that, and takes none of
+   the 120 or the 4. One left alone for too long is refused only under the lock, because whoever has the lock may
+   be renewing it.
 8. A change has no body. Anything in it is 400 `invalid-request`, and one that does not end in 5 seconds is 408.
 9. `HEAD` is the read without its body. The TypeScript API wants for it what a change wants.
 10. A read does not wait for projections, also when the request names a change. None of them writes these rows.
