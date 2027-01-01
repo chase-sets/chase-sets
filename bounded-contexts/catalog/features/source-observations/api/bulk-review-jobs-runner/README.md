@@ -114,11 +114,16 @@ these steps:
    attempt ends, and the next one comes after a growing pause. The fifth one fails the unit. Anything
    else that is wrong with its picture fails it at once, but for an address that is refused, which
    it goes without.
-3. The Item's events, the approval, the plan, the candidate's application and the end of the unit
-   are one transaction. It checks the version of every stream that the plan rests on, and that the
-   profiles of its records are still allowed. If a stream moved, or the set of a record would be
-   another one now, nothing of the plan is stored and the next attempt plans anew. A profile that was withdrawn
-   fails the unit, which keeps no plan either.
+3. The Item's events, the keys it is known by, the approval, the plan, the candidate's application
+   and the end of the unit are one transaction. It checks the version of every stream that the plan
+   rests on, and that the profiles of its records are still allowed. If a stream moved, or the set of
+   a record would be another one now, none of it is stored and the next attempt plans anew. A profile
+   that was withdrawn fails the unit, and none of it is stored either.
+
+A key is bound once, by the transaction that first writes the Item for it. Of the plans that are made
+now, only that of a new Item is kept with its keys. One that an earlier release stored is kept with all
+of them when it is finished. The promotion of one observation by itself that finds its keys bound and
+its Item up to date adds no event to either.
 
 A step locks the streams it decided on with one statement, in the order of their names, and gives
 them up again if one has moved. So the waits for all of them share one time limit. The functions and
@@ -202,8 +207,16 @@ what its Item gets and `src/promotion/apply/alone.rs` how it comes to it:
    they bind is taken up only when all it holds is what an observation made of it.
 3. The other names that the observation found for the card and its set are proposed, accepted or
    taken back, as they were reviewed.
-4. The Item's events, the names, the observation's own events and the end of the unit are one
-   transaction.
+4. The Item's events, its keys, the names, the observation's own events and the end of the unit are
+   one transaction. If an import has recorded something else since the unit read its record, it fails
+   before that, with the reason above. If someone else wrote the Item or its record meanwhile, or the
+   set of the record would be another one now, it fails with "This item changed while it was being promoted.
+   Promote it again."
+
+Each of the Item's events names the observation in its metadata. An event that would change nothing is
+left out if the last one for the same value names this observation too, or if nobody ever gave that
+value. So doing the same again adds nothing, and a value that somebody else gave is given anew. The
+address of a picture and its sizes are written both or not at all.
 
 An observation that someone else promoted while its unit was at work counts as promoted.
 
@@ -254,11 +267,10 @@ begun is finished with the picture it has.
   transaction too.
 - A job whose unit waits for its next attempt stays `running`. The incumbent's is `queued` meanwhile.
 - Errors of Zod, the database, the network and the storage SDK are told in fixed words.
-- The incumbent stores the creation and the publication of a type or a record, and what the Item is
-  known by, each on their own before the append that holds the plan and all it does. Here a type or a
-  record is created and published in one append, and the rest is one transaction. The events and
-  their order are the same.
-- A correction of an Item's value is an append of its own in that transaction.
+- The incumbent stores the creation and the publication of a type or a record each on their own, and
+  so the names and the promotion of one observation after its Item. Here a type or a record is created
+  and published in one append, and the rest is one transaction. The events and their order are the
+  same.
 - A category that a repricing request still has reserved, and a set lease that a TypeScript worker
   holds for over 30 seconds, end the attempt, and the next one comes after a growing pause. The
   fifth one fails the unit and keeps nothing of its plan or its approval. A native holder has the
@@ -273,8 +285,8 @@ begun is finished with the picture it has.
 - A stored profile version without an ingestion unit, in its column and in its contract, is
   refused.
 - Reasons for a refusal that no application can come to are left out.
-- A promotion or an update of one observation whose own stream or that of a name moved meanwhile, or
-  that met a database error that passes, is tried again.
+- A promotion or an update of one observation is tried again if its own stream moved after the events
+  of its Item were written, if that of a name moved, or if it met a database error that passes.
 - A record without a member that its kind always has, such as an option of a product that names no
   dimension, is refused with "The command of a plan cannot be read."
 - A name whose source is of no known category never counts as official.

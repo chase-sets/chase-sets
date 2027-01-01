@@ -2,7 +2,7 @@
 //! promoted one up to date: `promoteObservationIds` and `reapplyObservationIds` of
 //! `source-observation-promotion-reapply-runtime.ts`.
 use super::{
-    Failed, Fault, Session, Step, Store, Told, held, must, provided, reserved, rests_on, stored,
+    Failed, Fault, Session, Step, Store, Told, held, provided, reserved, rests_on, stored,
 };
 use crate::{
     Event, Unread, observation as records,
@@ -33,6 +33,9 @@ use target::Authority;
 
 mod retained;
 mod target;
+
+/// How one ends whose Item, or the set of it, somebody changed while its plan was made.
+const CHANGED_MEANWHILE: &str = "This item changed while it was being promoted. Promote it again.";
 
 /// What the promotion of an observation asks of the projected rows.
 #[expect(async_fn_in_trait, reason = "one task runs a promotion")]
@@ -359,6 +362,7 @@ async fn referred<S: Store>(store: &mut S, mut placed: Placed) -> Result<Step<Re
         Err(Pause::Busy) => return Ok(Step::Busy),
     };
     let versions = rests_on(store, &placed.author, "", &resolved.target).await?;
+    let versions = versions.ok_or(Refusal::from(CHANGED_MEANWHILE))?;
     for (stream, version) in versions {
         placed.session.guard(&stream, version)?;
     }
@@ -534,7 +538,9 @@ async fn finished<S: Store>(
     };
     let writes = session.apply(asked, None)?;
     authority.check(store, revision).await?;
-    must::<S>(stored(store, &writes).await?)?;
+    if !stored(store, &writes).await? {
+        return Err(Refusal::from(CHANGED_MEANWHILE).into());
+    }
     aliases::promote(store, &revision.id, &item, &resolved.by_type).await?;
     let became = ("catalogItemId", item.as_str());
     say(store, unit.task, &author, became, &plan.fingerprint).await?;
@@ -640,10 +646,7 @@ async fn say<S: Store>(
     let write = Write {
         stream,
         expected: history.len(),
-        events: vec![Written {
-            kind: kind.into(),
-            payload,
-        }],
+        events: vec![Written::new(kind, payload)],
     };
     super::must::<S>(stored(store, &[write]).await?)
 }
