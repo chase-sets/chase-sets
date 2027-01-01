@@ -23,6 +23,8 @@ import { isUserUnavailable, UserUnavailableError } from "../../../support/runtim
 import { qualifiesForFoundersWindow } from "../../../support/api-support/registration-gates";
 import {
   registrationConsentFrom,
+  REGISTRATION_CONSENT_FRESHNESS_WINDOW_MS,
+  REGISTRATION_CONSENT_CLOCK_SKEW_TOLERANCE_MS,
   createOwnedUserDisplayName,
   marketplacePageOrigin,
   type IdentityAuthMutationClient,
@@ -169,8 +171,16 @@ async function requireCurrentRegistrationConsent(identity: IdentityAuthMutationC
         requirements[index]?.version === policy.version &&
         requirements[index]?.href === policy.href,
     );
-  if (shown && !listed(shown.resolution?.requirements))
-    throw new RegistrationConsentNeededError("registration_consent_expired");
+  if (shown) {
+    const age = Date.now() - Date.parse(shown.resolution?.resolvedAt ?? "");
+    if (
+      !Number.isFinite(age) ||
+      age > REGISTRATION_CONSENT_FRESHNESS_WINDOW_MS ||
+      age < -REGISTRATION_CONSENT_CLOCK_SKEW_TOLERANCE_MS ||
+      !listed(shown.resolution?.requirements)
+    )
+      throw new RegistrationConsentNeededError("registration_consent_expired");
+  }
 }
 
 /** Refuses a first password that is too easy to guess. The attempt can go on with another. */

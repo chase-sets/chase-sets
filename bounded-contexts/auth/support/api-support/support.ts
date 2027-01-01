@@ -22,6 +22,10 @@ import type { Context, Hono, MiddlewareHandler } from "hono";
 import type { PasswordWeakness } from "../../features/sign-in/domain/password-strength";
 
 export type { IdentityAuthMutationClient, RegistrationConsentSubmission };
+export {
+  REGISTRATION_CONSENT_FRESHNESS_WINDOW_MS,
+  REGISTRATION_CONSENT_CLOCK_SKEW_TOLERANCE_MS,
+} from "@chase-sets/identity/server";
 
 export function readIdentityDisplayNameRejection(error: unknown) {
   if (!error || typeof error !== "object" || !("status" in error) || error.status !== 400 || !("body" in error))

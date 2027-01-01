@@ -325,7 +325,9 @@ describe("social login routes", () => {
     ["facebook", SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION],
     ["magic-link", SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION],
   ])("uses a kept answer only for the provider it was given for (%s)", async (way, submission) => {
-    const kept = encodeURIComponent(JSON.stringify({ for: way, submission: AFFIRMED_REGISTRATION_CONSENT_SUBMISSION }));
+    const kept = encodeURIComponent(
+      JSON.stringify({ for: way, attempt: "social_token", submission: AFFIRMED_REGISTRATION_CONSENT_SUBMISSION }),
+    );
     const response = await callbackWithIdentityError(
       "registration",
       400,
@@ -342,6 +344,33 @@ describe("social login routes", () => {
       expect.stringMatching(/^chase_sets_registration_consent=;.*Max-Age=0/),
     ]);
   });
+
+  it.each(["google", "facebook"] as const)(
+    "never uses an earlier %s agreement on a shared browser",
+    async (providerName) => {
+      const app = buildApp(createServices({ existingUser: null, providerName }));
+      mockIdentityMutations.createPersonalIdentity.mockRejectedValue(
+        identityError(400, { error: consentRejections[1] }),
+      );
+      mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
+      const prior = encodeURIComponent(
+        JSON.stringify({
+          for: providerName,
+          attempt: "someone_else",
+          submission: AFFIRMED_REGISTRATION_CONSENT_SUBMISSION,
+        }),
+      );
+      const headers = { cookie: `chase_sets_registration_consent=${prior}` };
+      const start = await app.request(`/social/${providerName}/start?journey=registration`, { headers });
+      await app.request(`/social/${providerName}/callback?state=social_token&code=provider-code`, { headers });
+      expect(mockIdentityMutations.createPersonalIdentity).toHaveBeenCalledWith(
+        expect.objectContaining({ registrationConsent: SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION }),
+      );
+      expect(start.headers.getSetCookie()).toEqual([
+        expect.stringMatching(/^chase_sets_registration_consent=;.*Max-Age=0/),
+      ]);
+    },
+  );
 
   it.each(["registration", "sign-in"] as const)(
     "goes to the registration page, which shows the terms, for every recognized rejection of a %s",

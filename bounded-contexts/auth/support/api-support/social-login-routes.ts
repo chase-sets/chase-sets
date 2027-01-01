@@ -225,13 +225,17 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       expiresAt: createExpiryTimestamp(authSecurityLifetimesOf(services).socialLoginStateTtlMs),
     });
 
-    return createRedirectResponse(
+    const redirect = createRedirectResponse(
       provider.createAuthorizationUrl({
         state,
         redirectUri: buildSocialRedirectUri(c.req.raw, providerName),
         hostedDomain: getHostedDomainHint(services, selectedJourney),
       }),
     );
+    // Starting a new sign-in ends any previous browser handoff. A registration form that
+    // supplied an agreement writes its own cookie for the state in this redirect.
+    clearRegistrationConsentCookie(redirect.headers, c.req.raw);
+    return redirect;
   }
 
   app.get("/admin/social/google/start", (c) => start(c, "google", { adminSurface: "web" }));
@@ -401,7 +405,7 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
               givenName: profile.givenName?.trim() || undefined,
               familyName: profile.familyName?.trim() || undefined,
               registrationConsent: await registrationConsentFrom(
-                readRegistrationConsentCookie(c.req.raw, providerName),
+                journey === "registration" ? readRegistrationConsentCookie(c.req.raw, providerName, state) : null,
                 identityMutations,
               ),
               foundersBetaAccessStartedAt: admission.foundersBetaAccessStartedAt,

@@ -11,7 +11,7 @@
 //! full is not drawn at all: the page says the terms could not be shown and has no form.
 //!
 //! Google, Facebook and an emailed link leave the page before the account is made, so the answer
-//! waits in a cookie ([`COOKIE`]) that names the way it was given for.
+//! waits in a cookie ([`COOKIE`]) that names the method and the particular sign-up attempt.
 use corten::{Local, security::cookie::SetCookie};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -156,7 +156,8 @@ impl Answer {
         }
         let Ok(resolution) = serde_json::from_str::<Value>(terms) else { return Answer::Missing };
         match requirements(&resolution) {
-            Some(asked) if asked.is_empty() => Answer::Given(json!({ "resolution": resolution, "affirmed": false })),
+            // An empty answer proves nothing. Ask again at creation, even for a day-old form.
+            Some(asked) if asked.is_empty() => Answer::Absent,
             Some(_) if !agree.is_empty() => Answer::Given(json!({ "resolution": resolution, "affirmed": true })),
             _ => Answer::Missing,
         }
@@ -191,20 +192,21 @@ pub fn refused(error: &ApiError) -> bool {
     )
 }
 
-/// The cookie that keeps `submission` for `way` (a provider, or `magic-link`).
-pub fn keep(way: &str, submission: &Value) -> Option<SetCookie> {
-    if submission["affirmed"] != true {
+/// The agreement belongs only to the provider state or emailed link for which it was given.
+pub fn keep(way: &str, attempt: &str, submission: &Value) -> Option<SetCookie> {
+    if attempt.is_empty() || submission["affirmed"] != true {
         return None;
     }
-    let kept = segment(&json!({ "for": way, "submission": submission }).to_string());
+    let kept = segment(&json!({ "for": way, "attempt": attempt, "submission": submission }).to_string());
     SetCookie::try_new(COOKIE, &kept).ok().map(|cookie| cookie.max_age(COOKIE_SECONDS))
 }
 
 /// The submission a cookie keeps for `way`.
-pub fn kept(cookie: Option<&str>, way: &str) -> Option<Value> {
+pub fn kept(cookie: Option<&str>, way: &str) -> Option<(String, Value)> {
     let text = percent_encoding::percent_decode_str(cookie?).decode_utf8().ok()?;
     let mut answer: Value = serde_json::from_str(&text).ok()?;
-    (answer["for"] == way).then(|| answer["submission"].take()).filter(Value::is_object)
+    let attempt = answer["attempt"].as_str().filter(|id| !id.is_empty())?.to_owned();
+    (answer["for"] == way && answer["submission"].is_object()).then(|| (attempt, answer["submission"].take()))
 }
 
 #[cfg(test)]
@@ -274,22 +276,22 @@ mod tests {
         assert_eq!(Answer::of("{}", "on"), Answer::Missing);
         assert_eq!(Answer::of(&asked.to_string(), "on"), Answer::Given(json!({ "resolution": asked, "affirmed": true })));
         let nothing = resolution(&[]);
-        assert_eq!(Answer::of(&nothing.to_string(), ""), Answer::Given(json!({ "resolution": nothing, "affirmed": false })));
+        assert_eq!(Answer::of(&nothing.to_string(), ""), Answer::Absent);
         assert_eq!(Answer::Absent.with(json!({ "email": "a" })), json!({ "email": "a" }));
     }
 
     #[test]
     fn no_cookie_without_an_agreement() {
         let answer = Answer::of(&resolution(&[]).to_string(), "");
-        assert!(keep("magic-link", answer.given().unwrap()).is_none());
+        assert!(answer.given().is_none());
     }
 
     #[test]
     fn a_kept_answer_is_only_for_the_way_it_was_given_for() {
         let answer = Answer::of(&resolution(&[TERMS]).to_string(), "on");
-        let cookie = keep("google", answer.given().unwrap()).unwrap().header();
+        let cookie = keep("google", "state", answer.given().unwrap()).unwrap().header();
         let value = cookie.to_str().unwrap().strip_prefix("chase_sets_registration_consent=").unwrap().split(';').next().unwrap();
-        assert_eq!(kept(Some(value), "google").as_ref(), answer.given());
+        assert_eq!(kept(Some(value), "google"), Some(("state".to_owned(), answer.given().unwrap().clone())));
         assert_eq!(kept(Some(value), "facebook"), None);
         assert_eq!(kept(Some("%7B"), "google"), None);
         assert_eq!(kept(None, "google"), None);
