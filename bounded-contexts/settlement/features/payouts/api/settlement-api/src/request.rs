@@ -38,8 +38,6 @@ use std::time::{Duration, Instant};
 
 /// `MAX_PAYOUT_IDEMPOTENCY_KEY_LENGTH`
 const LONGEST_KEY: usize = 255;
-/// The most that the row of a key can hold, in cents (`LARGEST_KEPT_AMOUNT`).
-const MOST_KEPT: i64 = 999_999_999_999;
 /// How long the renewal of a hold may take: what is left of it has to be enough for what Stripe is asked next
 /// (`PROVIDER_REQUESTS_AFTER_RENEWAL_MS`).
 const RENEWAL: Duration = Duration::from_secs(90);
@@ -156,13 +154,10 @@ fn within(amount: &str, bounds: &Bounds) -> Result<i64, Stop> {
     Ok(amount)
 }
 
-/// The amount that the row of a key is made with, in cents. What a policy allows is looked at later.
+/// The amount that the row of a key is made with, in cents, and nothing that is more than the row can hold
+/// (`LARGEST_KEPT_AMOUNT`): that is the most an amount of money can be. What a policy allows is looked at later.
 fn to_keep(amount: &str) -> Result<i64, Stop> {
-    let amount = cents(amount, FIELD, false).map_err(|why| refused(&why))?;
-    if amount > MOST_KEPT {
-        return Err(refused("Payout amount is too large."));
-    }
-    Ok(amount)
+    cents(amount, FIELD, false).map_err(|why| refused(&why))
 }
 
 /// What the wallet says to a payout of so many cents.
@@ -922,9 +917,9 @@ mod tests {
     #[test]
     fn a_key_holds_no_more_than_its_row() {
         assert_eq!(to_keep(" 0.01 ").ok(), Some(1));
-        assert_eq!(to_keep("9999999999.99").ok(), Some(MOST_KEPT));
+        assert_eq!(to_keep("9999999999.99").ok(), Some(999_999_999_999));
         for (amount, told) in [
-            ("10000000000", "Payout amount is too large."),
+            ("10000000000", "Payout amount must be a valid decimal."),
             ("0", "Payout amount must be greater than zero."),
             ("", "Payout amount must be a valid decimal."),
         ] {

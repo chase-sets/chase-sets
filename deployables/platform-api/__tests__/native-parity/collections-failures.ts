@@ -42,6 +42,7 @@ export async function trap(pool: PgTransactionalPool, fails: boolean, write: Cau
     BEGIN
       PERFORM pg_advisory_xact_lock(${lock.join(", ")});
       ${fails ? "RAISE EXCEPTION 'the parity test broke this write';" : ""}
+      IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
       RETURN NEW;
     END $$;
     DROP TRIGGER IF EXISTS parity_trap ON ${write.table};
