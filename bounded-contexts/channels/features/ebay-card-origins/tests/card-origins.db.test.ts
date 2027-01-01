@@ -80,7 +80,7 @@ async function shop() {
   await db.query(
     `INSERT INTO channels_channel_mappings
      (connection_id,dimension,source_key,target_key,confidence_tier,review_status,provenance,evidence,updated_at,last_stream_version)
-     VALUES ($1,'condition','selected-option:condition:nm','LIKE_NEW','manual','accepted','operator','{}',now(),1)`,
+     VALUES ($1,'condition','selected-option:condition:nm','USED_GOOD','manual','accepted','operator','{}',now(),1)`,
     [connectionId],
   );
   await db.query(
@@ -163,7 +163,7 @@ async function shop() {
           inventoryItems: ids.map((id) => ({
             sku: "sku-" + id,
             product: id === onEbay.managed ? { epid: "567", title: "Card" } : { title: "Card" },
-            condition: "LIKE_NEW",
+            condition: "USED_GOOD",
           })),
         };
       }

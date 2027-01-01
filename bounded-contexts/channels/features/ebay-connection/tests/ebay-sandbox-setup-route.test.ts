@@ -46,8 +46,8 @@ describe("cards whose eBay listing is gone", () => {
   it.each([
     ["channels.view", 403, 403],
     ["listings.manage", 403, 403],
-    ["channels.manage", 200, 403],
-    ["channels.manage,listings.manage", 200, 200],
+    ["channels.view,channels.manage", 200, 403],
+    ["channels.view,channels.manage,listings.manage", 200, 200],
   ])("with %s answers %i to reading and %i to the seller's word", async (held, read, write) => {
     const { app, missingCards, confirmStillHere } = cardHarness(held.split(","));
     expect((await app.request("/ebay/missing-cards")).status).toBe(read);
