@@ -79,14 +79,12 @@ pub const DUE: &str = "WITH stock AS (
     AND EXISTS (
   SELECT substring(sku.external_key FROM 5)::bigint AS sku_id FROM channels_external_product_reference_facts sku
   WHERE sku.provider_key='tcgplayer' AND sku.catalog_item_id=products.catalog_item_id
-    AND sku.link_state='linked' AND sku.external_key ~ '^sku:[1-9][0-9]{0,14})
-  ORDER BY unanswered, listed DESC, changed_at DESC, product_id, catalog_item_id LIMIT $6
+    AND sku.link_state='linked' AND sku.external_key ~ '^sku:[1-9][0-9]{0,14}$'
   UNION
   SELECT channel_tcgplayer_listing_sku(link.external_listing_id)::bigint FROM channels_listing_publication_facts listing
   JOIN channels_channel_listing_links link ON link.connection_id=$1 AND link.listing_id=listing.listing_id
   WHERE listing.account_id=$2 AND listing.catalog_item_id=products.catalog_item_id
-    AND channel_tcgplayer_listing_sku(link.external_listing_id) ~ '^[1-9][0-9]{0,14})
-  ORDER BY unanswered, listed DESC, changed_at DESC, product_id, catalog_item_id LIMIT $6)
+    AND channel_tcgplayer_listing_sku(link.external_listing_id) ~ '^[1-9][0-9]{0,14}$')
   ORDER BY unanswered, listed DESC, changed_at DESC, product_id, catalog_item_id LIMIT $6)
        UNION ALL
        (
@@ -97,28 +95,24 @@ pub const DUE: &str = "WITH stock AS (
     AND EXISTS (
   SELECT substring(sku.external_key FROM 5)::bigint AS sku_id FROM channels_external_product_reference_facts sku
   WHERE sku.provider_key='tcgplayer' AND sku.catalog_item_id=products.catalog_item_id
-    AND sku.link_state='linked' AND sku.external_key ~ '^sku:[1-9][0-9]{0,14})
-  ORDER BY unanswered, changed DESC, read_at, product_id, catalog_item_id LIMIT $7
+    AND sku.link_state='linked' AND sku.external_key ~ '^sku:[1-9][0-9]{0,14}$'
   UNION
   SELECT channel_tcgplayer_listing_sku(link.external_listing_id)::bigint FROM channels_listing_publication_facts listing
   JOIN channels_channel_listing_links link ON link.connection_id=$1 AND link.listing_id=listing.listing_id
   WHERE listing.account_id=$2 AND listing.catalog_item_id=products.catalog_item_id
-    AND channel_tcgplayer_listing_sku(link.external_listing_id) ~ '^[1-9][0-9]{0,14})
-  ORDER BY unanswered, changed DESC, read_at, product_id, catalog_item_id LIMIT $7)
+    AND channel_tcgplayer_listing_sku(link.external_listing_id) ~ '^[1-9][0-9]{0,14}$')
   ORDER BY unanswered, changed DESC, read_at, product_id, catalog_item_id LIMIT $7)
      )
      SELECT products.first, products.catalog_item_id, products.product_id::text AS product_id, products.full_read,
        ARRAY(SELECT sku_id::text FROM (
   SELECT substring(sku.external_key FROM 5)::bigint AS sku_id FROM channels_external_product_reference_facts sku
   WHERE sku.provider_key='tcgplayer' AND sku.catalog_item_id=products.catalog_item_id
-    AND sku.link_state='linked' AND sku.external_key ~ '^sku:[1-9][0-9]{0,14}) skus ORDER BY skus.sku_id LIMIT $8) AS sku_ids
-     FROM due AS products
+    AND sku.link_state='linked' AND sku.external_key ~ '^sku:[1-9][0-9]{0,14}$'
   UNION
   SELECT channel_tcgplayer_listing_sku(link.external_listing_id)::bigint FROM channels_listing_publication_facts listing
   JOIN channels_channel_listing_links link ON link.connection_id=$1 AND link.listing_id=listing.listing_id
   WHERE listing.account_id=$2 AND listing.catalog_item_id=products.catalog_item_id
-    AND channel_tcgplayer_listing_sku(link.external_listing_id) ~ '^[1-9][0-9]{0,14}) skus ORDER BY skus.sku_id LIMIT $8) AS sku_ids
-     FROM due AS products) skus ORDER BY skus.sku_id LIMIT $8) AS sku_ids
+    AND channel_tcgplayer_listing_sku(link.external_listing_id) ~ '^[1-9][0-9]{0,14}$') skus ORDER BY skus.sku_id LIMIT $8) AS sku_ids
      FROM due AS products";
 pub const ISSUE: &str = "INSERT INTO channel_seller_market_evidence_requests
        (request_id,connection_id,account_id,pairing_id,grant_id,request,catalog_items,currency_code,issued_at,expires_at,
@@ -128,6 +122,7 @@ pub const ISSUE: &str = "INSERT INTO channel_seller_market_evidence_requests
 pub const HAD_TURN: &str = "SELECT NOT EXISTS (
        SELECT 1 FROM channel_seller_market_evidence_requests WHERE connection_id=$1 AND issued_at>$2
      ) AS price_turn";
+
 /// A card that is due.
 #[derive(Clone, Debug, PartialEq)]
 struct Card {
