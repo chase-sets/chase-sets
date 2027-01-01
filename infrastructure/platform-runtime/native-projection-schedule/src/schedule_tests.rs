@@ -119,6 +119,7 @@ struct World {
     running: RefCell<Vec<usize>>,
     log: RefCell<Vec<String>>,
     events: RefCell<Vec<Event>>,
+    looks: Looks,
     places: Places,
 }
 
@@ -164,6 +165,7 @@ impl World {
             running: RefCell::default(),
             log: RefCell::default(),
             events: RefCell::default(),
+            looks: Looks::default(),
             places: Places::default(),
         }
     }
@@ -497,7 +499,14 @@ async fn during(world: &World, script: impl AsyncFnOnce(&[Gate])) {
     let stop = Notify::new();
     let refs: Vec<&Gate> = gates.iter().collect();
     let schedule = Schedule::new(&groups, &refs, world, world, Duration::from_secs(1));
-    tokio::join!(schedule.run(stop.notified()), async {
+    let running = async {
+        tokio::select! {
+            biased;
+            () = schedule.run(stop.notified()) => {}
+            () = schedule.told(&world.looks) => {}
+        }
+    };
+    tokio::join!(running, async {
         script(&gates).await;
         stop.notify_one();
     });
@@ -1154,6 +1163,50 @@ async fn it_is_told_how_long_a_group_has_waited_for_a_turn() {
         world.append("one");
         seconds(200).await;
         assert!(waited().last() < Some(&5));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_source_it_is_told_of_is_read_at_once_but_not_all_the_time() {
+    let world = World::new();
+    let ms = |n| sleep(Duration::from_millis(n));
+    during(&world, async |_| {
+        seconds(5).await;
+        ms(100).await;
+        world.noted();
+        world.append("one");
+        world.looks.look_now("one");
+        world.looks.look_now("nowhere");
+        ms(100).await;
+        assert_eq!(world.count("run a"), 1, "{:?}", world.noted());
+        assert_eq!(world.count("head two"), 0);
+        // Nothing has come since, and each is told of again and again.
+        seconds(2).await;
+        world.noted();
+        for _ in 0..100 {
+            world.looks.look_now("one");
+            ms(10).await;
+        }
+        let reads = world.count("head one");
+        assert!((8..=11).contains(&reads), "{reads}");
+        // Appends wait for a read that takes long, so it has to rest.
+        let slow = Duration::from_millis(150);
+        world.fenced.borrow_mut().push(("one", slow));
+        seconds(2).await;
+        world.noted();
+        for _ in 0..1_000 {
+            world.looks.look_now("one");
+            ms(10).await;
+        }
+        let reads = world.count("head one");
+        assert!((8..=12).contains(&reads), "{reads}");
+        // The last that it was told of is not lost.
+        world.append("one");
+        world.looks.look_now("one");
+        world.noted();
+        ms(1_200).await;
+        assert_eq!(world.count("run a"), 1);
     })
     .await;
 }

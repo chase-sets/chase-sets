@@ -19,7 +19,7 @@ use chase_sets_projection_schedule::{
     decide::{Group, Member, Reset},
     places::{Places, Share},
     postgres::Databases,
-    schedule::{Event, Gate, Host, RunReply, Scheduled, StepReply, schedule},
+    schedule::{Event, Gate, Host, Looks, RunReply, Scheduled, StepReply, schedule},
     wire::{self, Asked},
 };
 use std::{
@@ -181,6 +181,8 @@ pub struct Scheduler<'a> {
     places: &'a Places,
     told: &'a Told,
     pub jobs: JobSchedule<'a>,
+    /// What the running schedule is told of its sources.
+    looks: Looks,
     running: Cell<bool>,
     /// The contexts the running schedule could not read when it last looked.
     unread: RefCell<Vec<&'static str>>,
@@ -210,6 +212,7 @@ impl<'a> Scheduler<'a> {
             places,
             told,
             jobs,
+            looks: Looks::default(),
             running: Cell::new(false),
             unread: RefCell::default(),
         }
@@ -388,7 +391,9 @@ impl<'a> Scheduler<'a> {
                 // First, so that the worker knows which refuse before anything else.
                 biased;
                 () = self.tell_refused() => {}
-                () = schedule(&scheduled, &gates, &self.databases, &turns, poll, stop) => {}
+                () = schedule(
+                    &scheduled, &gates, &self.databases, &turns, poll, &self.looks, stop,
+                ) => {}
             }
             self.told.close();
         };
