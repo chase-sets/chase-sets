@@ -178,7 +178,6 @@ const CHANGES: &[&str] = &[
 /// The changes a preview's host leaves to the TypeScript API, though it answers their context. It makes every other one.
 const NOT_IN_PREVIEWS: &[&str] = &[
     // They ask Stripe or check what it sent, and no preview gives the host a key.
-    "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm",
     "POST /api/marketplace/account/checkout/recover",
     "POST /api/marketplace/account/payment-methods/reconcile",
     "POST /api/marketplace/account/payment-methods/setup-sessions",
@@ -199,6 +198,8 @@ const NOT_IN_PREVIEWS: &[&str] = &[
     "POST /api/settlement/provider/money-movement/webhooks",
     "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
     "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",
+    // And this starts a payment after it has made the orders.
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm",
 ];
 
 /// The reads production answers natively, by context. A context's next read reaches production with the
@@ -466,7 +467,9 @@ fn a_preview_makes_every_change_of_the_contexts_it_answers() {
         .filter(|change| !made.contains(change))
         .collect();
     left.sort();
-    assert_eq!(left, NOT_IN_PREVIEWS);
+    let mut kept = NOT_IN_PREVIEWS.to_vec();
+    kept.sort_unstable();
+    assert_eq!(left, kept);
 }
 
 #[test]
