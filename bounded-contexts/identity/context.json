@@ -1023,8 +1023,8 @@
       },
       "source": {
         "routeId": "account-consents",
-        "actions": ["Withdraw consent"],
-        "command": "WithdrawConsent",
+        "actions": ["Accept an agreement", "Withdraw consent"],
+        "command": "RecordConsent or WithdrawConsent",
         "helperUses": ["navigateAfterWrite"]
       },
       "destination": {
@@ -1035,12 +1035,77 @@
         "helperUses": ["loadAfterWrite"],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
-          "behavior": "Consent-withdrawal responses carry the Identity command receipt destination for one controller GET after consent history and current policy state catch up."
+          "behavior": "Your agreements reads history with the Identity receipt after accepting or withdrawing. It waits for both history and the current policy state."
         }
       },
       "proof": {
         "tests": [
-          "bounded-contexts/identity/features/consents/api/route.test.ts"
+          "bounded-contexts/identity/features/consents/api/route.test.ts",
+          "deployables/corten-pilot/marketplace/src/tests.rs: a_withdrawal_sends_its_attempt_and_the_page_is_read_after_it",
+          "deployables/platform-api/__tests__/read-after-write-live-waits.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "identity.agreement-review-after-decision",
+      "owner": "identity",
+      "risk": "important",
+      "freshnessSlo": {
+        "flowClass": "important-self-refresh",
+        "p95Ms": 2500,
+        "p99Ms": 5000
+      },
+      "source": {
+        "routeId": "account-consents",
+        "actions": ["Accept an agreement", "Withdraw consent"],
+        "command": "RecordConsent or WithdrawConsent"
+      },
+      "destination": {
+        "routeIds": ["account-consents", "account-sell-list", "account-desk-offers"],
+        "apiContextName": "identity",
+        "apiRoutePath": "/consents/agreements",
+        "readModelTables": ["identity_consents", "identity_consent_current_states"],
+        "transientRecovery": {
+          "kinds": "refreshable-catching-up",
+          "behavior": "Wait for personal history and account agreements before offering a decision. On timeout keep history available without a new agreement form. Sell List and Desk offers check the Seller Agreement with the same receipt."
+        }
+      },
+      "proof": {
+        "tests": [
+          "bounded-contexts/identity/features/consents/api/agreements-route.db.test.ts",
+          "deployables/platform-api/__tests__/read-after-write-live-waits.test.ts",
+          "deployables/corten-pilot/marketplace/src/tests.rs: agreement_review_posts_only_the_document_shown_and_returns_to_a_known_page"
+        ]
+      }
+    },
+    {
+      "id": "identity.terms-status-after-decision",
+      "owner": "identity",
+      "risk": "critical",
+      "freshnessSlo": {
+        "flowClass": "critical-customer-handoff",
+        "p95Ms": 1000,
+        "p99Ms": 2250
+      },
+      "source": {
+        "routeId": "account-consents",
+        "actions": ["Accept the Terms of Service", "Withdraw the Terms of Service"],
+        "command": "RecordConsent or WithdrawConsent"
+      },
+      "destination": {
+        "routeId": "account-payment-new",
+        "apiContextName": "identity",
+        "apiRoutePath": "/consents/terms-of-service",
+        "readModelTables": ["identity_consents"],
+        "transientRecovery": {
+          "kinds": "refreshable-catching-up",
+          "behavior": "A receipt-bearing Terms status request waits for the person's history in this account. Retry the read if the projection is behind rather than treating the Terms as accepted."
+        }
+      },
+      "proof": {
+        "tests": [
+          "bounded-contexts/identity/features/consents/api/terms-route.test.ts",
+          "deployables/platform-api/__tests__/read-after-write-live-waits.test.ts"
         ]
       }
     }

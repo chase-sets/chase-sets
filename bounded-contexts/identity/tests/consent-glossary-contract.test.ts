@@ -79,9 +79,9 @@ describe("Consent glossary contract", () => {
   const authority = glossaryEntry(source, "Consent Activation Authority");
   const bundle = glossaryEntry(source, "Consent Bundle");
 
-  it("states Terms of Service acceptance and atomic registration as the shipped guard-bound writes", () => {
+  it("states agreement acceptance and atomic registration as the shipped guard-bound writes", () => {
     expect(authority).toContain(
-      "Terms of Service acceptance and atomic registration are the write call sites that commit against a guard",
+      "Agreement acceptance (`recordConsentAgreement`) and atomic registration (`appendPersonalIdentityRegistration`) are the write call sites that commit against a guard",
     );
     expect(bundle).toContain("Consent recording is bound to a resolved bundle");
     expect(authority).not.toMatch(/write call sites that commit against a guard are owned elsewhere/);
@@ -98,7 +98,7 @@ describe("Consent glossary contract", () => {
   });
 
   it("names exactly the write call sites whose append carries an activation guard", () => {
-    expect(guardedAppendOwners("features/consents/api/runtime.ts")).toEqual(["recordTermsConsent"]);
+    expect(guardedAppendOwners("features/consents/api/runtime.ts")).toEqual(["recordConsentAgreement"]);
     expect(guardedAppendOwners("api.ts")).toEqual(["appendPersonalIdentityRegistration"]);
   });
 });
