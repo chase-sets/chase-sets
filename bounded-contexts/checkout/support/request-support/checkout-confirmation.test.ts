@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   CHASE_SETS_READ_AFTER_WRITE_HEADER,
   CHASE_SETS_READ_TARGET_CONTEXT_HEADER,
@@ -229,7 +229,8 @@ describe("checkout confirmation request support", () => {
   });
 
   it("looks a release up after a 500, and calls a hold released only when Inventory says so", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
     const reservation = checkoutHold();
     const session = checkoutSessionForReservationTests({ checkout_reservations: [reservation] });
     const release = () => releaseCheckoutInventoryReservations(new Request("https://checkout.test"), session);
