@@ -5,9 +5,6 @@ import type { Side } from "./databases";
 /** What both hosts send. They are nobody's. */
 export const scrydexKey = "scrydex-parity-key";
 export const scrydexTeam = "scrydex-parity-team";
-/** Whom the TypeScript API asks. */
-const provider = "https://api.scrydex.com";
-
 export type Asked = Readonly<{ path: string; accept: string | undefined; hasKey: boolean; hasTeam: boolean }>;
 /** No status means that nothing is answered at all. */
 export type Reply = Readonly<{
@@ -18,7 +15,8 @@ export type Reply = Readonly<{
   after?: number;
 }>;
 
-export type Scrydex = Readonly<{
+/** What answers for a provider on this machine. */
+export type StandIn = Readonly<{
   /** Where the native host asks. */
   address: string;
   /** What everybody is answered from now on, whatever is asked or by what is asked. */
@@ -27,12 +25,20 @@ export type Scrydex = Readonly<{
   asked: (side: Side) => readonly Asked[];
   close: () => Promise<void>;
 }>;
+export type Scrydex = StandIn;
+
+/** Stands in for Scrydex, whose account the native host asks for below `account/v1`. */
+export const startScrydex = () => standIn("https://api.scrydex.com", "", "/account/v1");
+
+/** Stands in for TCGdex. What is asked there begins with its name on both sides. */
+export const startTcgdex = () => standIn("https://api.tcgdex.net", "/api.tcgdex.net");
 
 /**
- * Stands in for Scrydex on this machine, for each side under a path of its own. Nobody asks Scrydex itself while it
- * does: whatever the TypeScript API asks there comes here.
+ * Stands in for a provider on this machine, for each side under a path of its own. Nobody asks the provider itself
+ * while it does: whatever the TypeScript API asks there comes here, below `place`. The native host is sent to
+ * `below`.
  */
-export async function startScrydex(): Promise<Scrydex> {
+async function standIn(provider: string, place: string, below = ""): Promise<StandIn> {
   const asked = new Map<string, Asked[]>();
   let reply: Reply | ((path: string) => Reply) = { status: 500, text: "{}" };
   const server = createServer((request, response) => {
@@ -53,11 +59,11 @@ export async function startScrydex(): Promise<Scrydex> {
   globalThis.fetch = async (input, init) => {
     const { origin, pathname, search } = new URL(input instanceof Request ? input.url : input);
     if (origin !== provider) return fetch(input, init);
-    if (input instanceof Request) throw new Error("Scrydex is asked by its address.");
-    return fetch(`${address("typescript")}${pathname}${search}`, init);
+    if (input instanceof Request) throw new Error("A provider is asked by its address.");
+    return fetch(`${address("typescript")}${place}${pathname}${search}`, init);
   };
   return {
-    address: `${address("native")}/account/v1`,
+    address: `${address("native")}${below}`,
     answer: (next) => {
       reply = next;
     },
