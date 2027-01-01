@@ -16,6 +16,7 @@ impl Asked {
             code: code.into(),
             words: words.into(),
             is_refused: true,
+            unproven: None,
         };
         Self {
             refuses: Some((step, missed)),
@@ -266,6 +267,51 @@ async fn the_first_step_that_is_not_taken_ends_it_and_every_line_is_told() {
     assert_eq!(told.lines[1], pending);
 }
 
+#[tokio::test]
+async fn nothing_was_sold_only_where_marketplace_refused_before_it_wrote() {
+    for (step, code, is_so) in [
+        ("accept off_1", "fee_quote_stale", true),
+        ("accept off_1", "managed_offer_conflict", true),
+        ("accept off_1", "seller_order_capacity_reached", true),
+        ("accept off_1", "offer_already_accepted", true),
+        // Around a commit, or nobody knows.
+        ("accept off_1", "validation_failed", false),
+        ("accept off_1", "", false),
+        // The Offer of the line before was accepted, or one of its own.
+        ("accept off_2", "fee_quote_stale", false),
+        ("accept off_3", "seller_order_capacity_reached", false),
+        ("create", "listing_quantity_reached", false),
+    ] {
+        let told = handed(&Asked::refusing(step, code, "No.")).await;
+        assert_eq!(told.unwrap_err().sold_nothing, is_so, "{step} {code}");
+    }
+    let of = |code: &str, is_refused, unproven| {
+        let missed = Missed {
+            code: code.into(),
+            words: "No.".into(),
+            is_refused,
+            unproven,
+        };
+        let stopped = interrupted(&missed, false);
+        (stopped.sold_nothing, stopped.status, stopped.message)
+    };
+    let is = |sold_nothing, status, words: &str| (sold_nothing, status, words.to_owned());
+    let listed = of("listing_price_below_fee", true, None);
+    assert_eq!(listed, is(true, "ambiguous", "No."));
+    let sold = of("listing_quantity_sold", true, None);
+    assert_eq!(sold, is(false, "ambiguous", "No."));
+    let held = of(BEFORE[2], false, None);
+    assert_eq!(held, is(true, "not-attempted", "No."));
+    let failed = of("listing_not_found", false, None);
+    assert_eq!(failed, is(false, "ambiguous", INTERRUPTED));
+    // An Offer that is accepted is never taken for one that is not.
+    let elsewhere = of("", false, Some(Unproven::Elsewhere));
+    assert_eq!(elsewhere, is(false, "conflict", ELSEWHERE));
+    let unread = of(UNWRITTEN[0], true, Some(Unproven::Unread));
+    assert_eq!(unread.0, false);
+    assert_eq!(unread.2, UNCONFIRMED);
+}
+
 #[test]
 fn a_seller_reads_only_what_was_written_for_them() {
     let of = |code: &str, words: &str, is_refused| {
@@ -273,6 +319,7 @@ fn a_seller_reads_only_what_was_written_for_them() {
             code: code.into(),
             words: words.into(),
             is_refused,
+            unproven: None,
         };
         interrupted(&missed, false).message
     };

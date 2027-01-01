@@ -24,7 +24,11 @@ const [accepted, created, published, confirmed] = [
   "marketplace.listing.published",
   "checkout.sell-list.checkout-confirmed",
 ] as const;
+const claimed = "checkout.sell-list.sale-claimed";
 const conflict = 409;
+const interrupted = "checkout_handoff_interrupted";
+/** A seller cannot sell from a version of a list that another confirmation of theirs is still selling from. */
+const unfinished = "checkout_sell_list_sale_open";
 
 type Line = Readonly<{ lineId: string; status: string }>;
 type Confirmed = Readonly<{
@@ -182,7 +186,7 @@ const stopped = async (bench: Bench, name: string, body: unknown, right: string,
 };
 
 /** All that is stored of what was sold, there and here. The hash of a result covers the time it was confirmed. */
-export async function sellStored(bench: Bench) {
+export async function sellStored(bench: Bench, names: string) {
   const { compare, databases } = bench;
   const rows = async (context: "marketplace" | "checkout", where: string) => {
     const sql = `SELECT concat_ws(' ', stream_id, stream_version, event_type, tenant_id, performed_by_user_id,
@@ -192,6 +196,8 @@ export async function sellStored(bench: Bench) {
     expected(bench, `what ${context} stored`, all > 0, true);
   };
   await rows("checkout", `event_type = '${confirmed}' AND payload ? 'requestHash'`);
+  const named = `payload ->> 'confirmationId' ~ '^slc_(${names})(-|$)'`;
+  await rows("checkout", `event_type LIKE 'checkout.sell-list.sale-%' AND ${named}`);
   await rows("marketplace", `for_account_id = '${accounts[seller]}' AND event_type LIKE 'marketplace.%'`);
 }
 
@@ -281,7 +287,7 @@ export async function sellWays(bench: Bench) {
     expected(bench, `a part of each, ${here}`, told.completedLineIds.length, 0);
     await sold(bench, `a part of each again, ${here}`, some, here, false);
   }
-  await sellStored(bench);
+  await sellStored(bench, "whole|part");
 }
 
 /** What stops a sale: how each line stands, and what is stored. */
@@ -299,7 +305,6 @@ export async function sellStopped(bench: Bench) {
     }
     return prepare(bench, `slc_${name}`, lines);
   };
-  const interrupted = "checkout_handoff_interrupted";
   const again = "readiness-stale";
 
   const old = await start("stale", [stale!, "f".repeat(64)], [later!]);
@@ -357,7 +362,96 @@ export async function sellStopped(bench: Bench) {
     );
   await inOrdering(bench, "ALTER TABLE ordering_listing_quantities_gone RENAME TO ordering_listing_quantities");
   await sold(bench, "the same once it answers", silent);
-  await sellStored(bench);
+  await sellStored(bench, "stale|taken|gone|full|half|silent");
+}
+
+/** One confirmation at a time sells from each version of a list, whichever host it asks. */
+export async function sellOnce(bench: Bench) {
+  const { compare } = bench;
+  const there = await market(bench);
+  const offers = await wanted(bench, there, 6);
+  const doors = ["front", "back"] as const;
+  /** Two confirmations of one list with two offers. */
+  const two = async (name: string, of: readonly Wanted[]) => {
+    await clear(bench);
+    const lines: unknown[] = [];
+    for (const one of of) lines.push(selected(await put(bench, forOffer(one.offerId, there)), one));
+    return [await prepare(bench, `slc_${name}-one`, lines), await prepare(bench, `slc_${name}-other`, lines)] as const;
+  };
+  const stoppedAt = async (name: string, body: unknown, most: number, right: string, door: Door) => {
+    await limitTo(bench, most);
+    await stopped(bench, name, body, `${interrupted}: ${right}`, door);
+    await limitTo(bench, null);
+  };
+
+  for (const [n, [here, next]] of (
+    [
+      ["front", "back"],
+      ["back", "front"],
+    ] as const
+  ).entries()) {
+    const [one, other] = await two(`turns-${here}`, offers.slice(2 * n, 2 * n + 2));
+    // Nothing was sold, also where it is asked twice, so the next confirmation has its turn.
+    for (const door of doors)
+      await stoppedAt(`no room for the other, ${here}, ${door}`, other, 0, "not-attempted not-attempted", door);
+    await stoppedAt(`a line of the first, ${here}`, one, 1, "completed not-attempted", here);
+    for (const door of doors) await stopped(bench, `the other meanwhile, ${here}, ${door}`, other, unfinished, door);
+    await sold(bench, `the rest of the first, ${here}`, one, next);
+    for (const door of doors)
+      await stopped(bench, `the other afterwards, ${here}, ${door}`, other, "checkout_confirmation_changed", door);
+  }
+
+  const [one, other] = await two("odd", offers.slice(4));
+  await stoppedAt("a line of an odd sale", one, 1, "completed not-attempted", "front");
+  // A claim nobody can make sense of is no claim of anybody's.
+  const rename = (from: string, to: string) =>
+    inCheckout(
+      bench,
+      "UPDATE event_store_events SET event_type = $2 WHERE event_type = $1 AND payload ->> 'confirmationId' = $3",
+      [from, to, one.confirmationId],
+    );
+  await rename(claimed, `${claimed}-oddly`);
+  for (const door of doors)
+    for (const [name, body] of [
+      ["its own", one],
+      ["another", other],
+    ] as const)
+      await stopped(bench, `${name} where a claim is odd, ${door}`, body, "checkout_confirmation_changed", door);
+  await rename(`${claimed}-oddly`, claimed);
+  // The offer is accepted, and not by what this confirmation has asked for.
+  await everywhere(
+    bench,
+    `DELETE FROM event_store_events
+      WHERE stream_id LIKE 'marketplace.offer-acceptance-attempt-%' AND strpos(payload::text, $1) > 0`,
+    [offers[4]!.offerId],
+  );
+  await bothAlign(bench);
+  for (const door of doors) {
+    await stopped(bench, `an offer accepted elsewhere, ${door}`, one, `${interrupted}: conflict not-attempted`, door);
+    await stopped(bench, `the other after that, ${door}`, other, unfinished, door);
+  }
+  await sellStored(bench, "turns-(front|back)|odd");
+
+  // Two confirmations at once list it once.
+  for (let round = 0; round < 3; round += 1) {
+    await clear(bench);
+    const own = await item(bench);
+    const lines = [{ lineId: await put(bench, lot(2)), ...forSale(own, 2) }];
+    const name = `slc_race-${round}`;
+    const bodies = [await prepare(bench, `${name}-0`, lines), await prepare(bench, `${name}-1`, lines)] as const;
+    const before = await countThere(bench, published);
+    const answers = await atOnce(
+      bench,
+      name,
+      [200, conflict],
+      times((at) => sell(bench, bodies[(at >> 1) % 2])),
+    );
+    const sellers = answers.flatMap(({ status }, at) => (status === 200 ? [(at >> 1) % 2] : []));
+    expected(bench, `${name}, those who sold`, new Set(sellers).size, 1);
+    expected(bench, `${name}, the listings`, (await countThere(bench, published)) - before, 1);
+    await soldThere(bench, name, bodies[sellers[0] ?? 0]);
+  }
+  await compare.same("nobody's list after that", 400, sell(bench, { ...one, confirmationId: "slc_none" }));
 }
 
 /** A listing without the photos its card needs is not sold from. */
@@ -480,6 +574,7 @@ export async function sellFailures(bench: Bench) {
     ["marketplace", accepted],
     ["marketplace", created],
     ["marketplace", published],
+    ["checkout", claimed],
     ["checkout", confirmed],
   ] as const)
     for (const isStored of [false, true]) {
