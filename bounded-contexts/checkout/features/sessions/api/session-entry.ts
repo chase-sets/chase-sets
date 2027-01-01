@@ -122,6 +122,23 @@ const sessionEventCodec = createPassthroughDomainEventCodec<CheckoutSessionEvent
 /** The code of a checkout whose lines, or whose preview, do not fit in the one event that keeps them. */
 export const CART_TOO_LARGE = "cart_too_large";
 
+/** The most different items one checkout takes. An order takes as many. */
+export const CHECKOUT_MAX_CART_LINES = 250;
+/** The most a guest's checkout takes, as many as a guest's cart. */
+export const GUEST_CHECKOUT_MAX_CART_LINES = 50;
+
+/**
+ * A cart can hold more than one checkout takes: carts are merged, and items are added in several goes.
+ * The cart keeps them all; the buyer hears how many have to wait before a session exists.
+ */
+function assertCartFitsOneCheckout(lineCount: number, limit: number) {
+  if (lineCount <= limit) return;
+  throw new CheckoutDomainError(
+    `One checkout takes up to ${limit} different items, and this cart has ${lineCount}. Remove ${lineCount - limit} of them, check out, and then buy the rest.`,
+    CART_TOO_LARGE,
+  );
+}
+
 /**
  * Runs a session write whose event grows with the cart. The event store refuses an event that is too
  * large before it stores anything; the buyer is told what to do about it instead of the event's size.
@@ -348,6 +365,7 @@ export function createCheckoutSessionEntryServices(
           : { accountId: params.accountId },
       );
       if (cartLines.length === 0) throw new CheckoutDomainError("Cart must contain at least one line.", "cart_empty");
+      assertCartFitsOneCheckout(cartLines.length, params.maxCartLines ?? CHECKOUT_MAX_CART_LINES);
       const readiness = validateCartReadinessSnapshot(
         cartLines,
         {

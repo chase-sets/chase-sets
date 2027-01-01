@@ -17,6 +17,9 @@ use std::collections::BTreeSet;
 
 const API: &str = include_str!("../../../../../api.ts");
 const ROUTES: &str = include_str!("../../route.ts");
+const SHIPMENT_AGENTS: &str = include_str!("../../mcp.ts");
+const RETURN_AGENTS: &str = include_str!("../../../../return-shipments/api/mcp.ts");
+const PREFERENCE_AGENTS: &str = include_str!("../../../../channel-fulfillment/api/mcp.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const CARRIER_EVENTS: &str = include_str!("../../../read-model/carrier-event-retry.ts");
@@ -189,6 +192,48 @@ fn a_dispute_holds_what_the_typescript_says() {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            SHIPMENT_AGENTS,
+            "function readRequiredString(",
+            "\nfunction requirePermission(",
+            0xc629_1db2_3ade_bdd0,
+        ),
+        (
+            SHIPMENT_AGENTS,
+            "function shipmentUriParts(",
+            "\nfunction shipmentReceipt(",
+            0x7ac0_0fc9_bb0b_5335,
+        ),
+        (
+            SHIPMENT_AGENTS,
+            "  const listShipments: McpToolHandler",
+            "\n  const purchaseLabel: McpToolHandler",
+            0xbdf3_3128_43c2_bb84,
+        ),
+        (
+            SHIPMENT_AGENTS,
+            "  const getTracking: McpToolHandler",
+            "",
+            0xb3b9_e0e8_c62b_9061,
+        ),
+        (
+            RETURN_AGENTS,
+            "function requiredString(",
+            "\nfunction requiredId<",
+            0x4153_e903_5eb4_3d27,
+        ),
+        (
+            RETURN_AGENTS,
+            "  const getQueue: McpToolHandler",
+            "\n  const complete: McpToolHandler",
+            0x1a3e_0199_6f1a_06d1,
+        ),
+        (
+            PREFERENCE_AGENTS,
+            "function seller(",
+            "\n    \"fulfillment.update-channel-shipping-preferences\"",
+            0x4c6c_b1be_6677_7132,
+        ),
         (
             RETURN_LABELS,
             "const key = (name: string)",
@@ -1670,6 +1715,18 @@ fn the_typescript_is_the_one_this_follows() {
             "    async drop(",
             "\n    },\n",
             0x8b29_2787_ecdc_d4f2,
+        ),
+        (
+            BATCHES,
+            "    async work(",
+            "\n    },\n",
+            0xeb16_1b02_b629_4993,
+        ),
+        (
+            PICK_ORDERS,
+            "export async function countUnshippedChannelPackages(",
+            "\n}\n",
+            0x8d0f_9bf3_53f8_a916,
         ),
         (
             PICK_ORDERS,

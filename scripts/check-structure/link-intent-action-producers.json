@@ -915,7 +915,7 @@
     "classification": "business-navigation",
     "reason": "Owner-defined typed navigation; authorization is re-evaluated by the destination.",
     "messageTypes": ["\"settlement.payout-destination-changed\""],
-    "sourceDigest": "b046716a8d745f2003a2ff2eec110bdd48a2711e24e527f7abe53959b7884fde",
+    "sourceDigest": "ceb0c761cefffee657420c7682d3bf21629516a15638e23425ef0086ecca9688",
     "fields": [
       {
         "field": "actionHref",

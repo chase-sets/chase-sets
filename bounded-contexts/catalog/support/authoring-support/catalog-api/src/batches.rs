@@ -5,11 +5,11 @@
 //! A change of a batch is one transaction that takes its sets before the batch itself, as the worker
 //! does that carries it out.
 
-use crate::{Stop, import_changes, imports, jobs, keys::Open, table::Row};
+use crate::{Stop, import_changes, imports, jobs, keys::Open, queue::context, table::Row};
 use catalog_source_observation_run_status::import_credits::is_refusal;
 use chase_sets_api_mounts::{Answer, Caller, rows::unread};
-use chase_sets_event_store::{Param, Pool, Session, Type};
-use chase_sets_projection_runner::postgres::row::node_row;
+use chase_sets_event_store::{Param, Pool, Session, Trace, Type, create_id};
+use chase_sets_projection_runner::{js, postgres::row::node_row};
 use http::StatusCode;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -32,6 +32,14 @@ const RESUME_UNITS: &str = "UPDATE catalog_scope_sync_batch_units SET state = 'q
 const GO_ON: &str = "UPDATE catalog_scope_sync_batches SET status = 'queued', completed_at = NULL, updated_at = now() WHERE batch_id = $1 AND status = 'cancelled'";
 const RETRY_UNIT: &str = "UPDATE catalog_scope_sync_batch_units SET state = 'queued', sync_run_id = NULL, error_message = NULL, completed_at = NULL, updated_at = now() WHERE batch_id = $1 AND scope_record_id = $2 AND state IN ('failed', 'cancelled')";
 const QUEUE: &str = "UPDATE catalog_scope_sync_batches SET status = 'queued', completed_at = NULL, updated_at = now() WHERE batch_id = $1";
+
+/// The last that completed of the same plan.
+const COMPLETED: &str = "SELECT batch_id, selection, budget, plan_fingerprint, preview, status, fast_no_op, created_at, updated_at, completed_at FROM catalog_scope_sync_batches WHERE plan_fingerprint = $1 AND status = 'completed' AND event_context->'audit'->>'forAccountId' = $2 AND event_context->'audit'->>'performedByUserId' = $3 ORDER BY completed_at DESC LIMIT 1";
+/// What a preview to import sets again has started already, or found under way.
+const AGAIN: &str = "SELECT batch_id, selection, budget, plan_fingerprint, preview, status, fast_no_op, created_at, updated_at, completed_at FROM catalog_scope_sync_batches WHERE plan_fingerprint = $1 AND preview->>'importAgain' = 'true' AND event_context->'audit'->>'forAccountId' = $2 AND event_context->'audit'->>'performedByUserId' = $3 AND (preview->>'confirmedPreviewAt' = $4::text OR status IN ('queued', 'running') OR completed_at >= $4::text::timestamptz) ORDER BY (preview->>'confirmedPreviewAt' = $4::text) DESC NULLS LAST, created_at DESC LIMIT 1";
+const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
+const ADD: &str = "INSERT INTO catalog_scope_sync_batches ( batch_id, selection, budget, plan_fingerprint, preview, status, event_context ) VALUES ($1, $2::jsonb, $3::jsonb, $4, $5::jsonb, 'queued', $6::jsonb)";
+const ADD_UNITS: &str = "INSERT INTO catalog_scope_sync_batch_units ( batch_id, scope_record_id, ordinal, plan, provider_keys ) SELECT $1, unit->>'scopeRecordId', (unit->>'ordinal')::integer, unit->'plan', ARRAY(SELECT jsonb_array_elements_text(unit->'providerKeys')) FROM jsonb_array_elements($2::jsonb) AS unit";
 
 const STATES: [&str; 5] = ["queued", "running", "completed", "failed", "cancelled"];
 
@@ -119,11 +127,7 @@ impl Asked<'_> {
             (&self.caller.account_id, Type::TEXT),
             (&self.caller.user_id, Type::TEXT),
         ];
-        let Some(batch) = rows(db, READ, &binds).await?.pop() else {
-            return Ok(None);
-        };
-        let units = rows(db, UNITS, &binds[..1]).await?;
-        snapshot(&batch, &units).map(Some)
+        found(db, READ, &binds).await
     }
 
     async fn change(&self, db: &mut Session, sql: &str) -> Result<u64, Stop> {
@@ -154,6 +158,99 @@ impl Asked<'_> {
         }
         Ok(())
     }
+}
+
+/// The batch that a statement finds, with its sets.
+async fn found(db: &mut Session, sql: &str, binds: &[Param<'_>]) -> Result<Option<Value>, Stop> {
+    let Some(batch) = rows(db, sql, binds).await?.pop() else {
+        return Ok(None);
+    };
+    let id = batch["batch_id"].as_str().ok_or_else(unread)?;
+    let units = rows(db, UNITS, &[(&id, Type::TEXT)]).await?;
+    snapshot(&batch, &units).map(Some)
+}
+
+/// The caller's last batch of this plan that completed, as what a confirmation of it comes to.
+pub async fn completed(
+    db: &mut Session,
+    fingerprint: &str,
+    caller: &Caller,
+) -> Result<Option<Value>, Stop> {
+    let binds: [Param<'_>; 3] = [
+        (&fingerprint, Type::TEXT),
+        (&caller.account_id, Type::TEXT),
+        (&caller.user_id, Type::TEXT),
+    ];
+    let mut batch = found(db, COMPLETED, &binds).await?;
+    if let Some(batch) = &mut batch {
+        batch["fastNoOp"] = true.into();
+    }
+    Ok(batch)
+}
+
+/// Until this transaction ends, nobody else imports the sets of this plan again for the account.
+pub async fn lock(db: &mut Session, fingerprint: &str, caller: &Caller) -> Result<(), Stop> {
+    let key = format!("catalog-import-again:{}:{fingerprint}", caller.account_id);
+    db.query(LOCK, &[(&key, Type::TEXT)]).await?;
+    Ok(())
+}
+
+/// The batch that a preview of this time, to import sets again, has started already, or the one of the same
+/// plan that was under way when it was made.
+pub async fn importing_again(
+    db: &mut Session,
+    (fingerprint, previewed_at): (&str, &str),
+    caller: &Caller,
+) -> Result<Option<Value>, Stop> {
+    let binds: [Param<'_>; 4] = [
+        (&fingerprint, Type::TEXT),
+        (&caller.account_id, Type::TEXT),
+        (&caller.user_id, Type::TEXT),
+        (&previewed_at, Type::TEXT),
+    ];
+    found(db, AGAIN, &binds).await
+}
+
+/// Stores a batch that the workers carry out, in the transaction that `db` has open, and tells it.
+pub async fn add(
+    db: &mut Session,
+    caller: &Caller,
+    trace: Option<&Trace>,
+    preview: &Value,
+    plans: &[&Value],
+) -> Result<Value, Stop> {
+    let id = create_id("job");
+    let kept = [
+        js::stringify(&preview["selection"]),
+        js::stringify(&preview["budget"]),
+        js::stringify(preview),
+        js::stringify(&context(caller, trace)),
+    ];
+    let fingerprint = preview["planFingerprint"].as_str().ok_or_else(unread)?;
+    let batch: [Param<'_>; 6] = [
+        (&id, Type::TEXT),
+        (&kept[0], Type::TEXT),
+        (&kept[1], Type::TEXT),
+        (&fingerprint, Type::TEXT),
+        (&kept[2], Type::TEXT),
+        (&kept[3], Type::TEXT),
+    ];
+    db.execute(ADD, &batch).await?;
+    if !plans.is_empty() {
+        let units = plans.iter().enumerate().map(|(ordinal, plan)| {
+            json!({
+                "scopeRecordId": plan["scopeRecordId"],
+                "ordinal": ordinal,
+                "plan": plan,
+                "providerKeys": plan["providerKeys"],
+            })
+        });
+        let units = js::stringify(&units.collect());
+        db.execute(ADD_UNITS, &[(&id, Type::TEXT), (&units, Type::TEXT)])
+            .await?;
+    }
+    let stored = Asked { id: &id, caller }.read(db).await?;
+    Ok(stored.ok_or_else(unread)?)
 }
 
 async fn rows(db: &mut Session, sql: &str, binds: &[Param<'_>]) -> Result<Vec<Row>, Stop> {

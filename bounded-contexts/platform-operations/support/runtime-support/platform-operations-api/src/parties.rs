@@ -221,10 +221,18 @@ pub async fn kinds(db: &Pool) -> Result<Answer, Failed> {
     })
 }
 
-/// `GET /support-requests/{id}`
-pub async fn detail(db: &Pool, id: &str, account: &str) -> Result<Answer, Failed> {
+/// A case of an account, and the side it is on.
+pub struct Request {
+    row: Row,
+    party: Party,
+    /// What that side is told of it.
+    pub told: Row,
+}
+
+/// `getAccountSupportRequest`
+pub async fn request(db: &Pool, id: &str, account: &str) -> Result<Option<Request>, Failed> {
     let Some(row) = cases::of_party(db, id, account).await? else {
-        return Ok(not_found(NOT_FOUND));
+        return Ok(None);
     };
     let party = match is(row.get("buyer_account_id"), account) {
         true => Party::Buyer,
@@ -232,7 +240,20 @@ pub async fn detail(db: &Pool, id: &str, account: &str) -> Result<Answer, Failed
     };
     let at = cases::millis(&now())?;
     let row = narrowed(cases::compatible(row, at)?, party);
-    let mut request = whole(&row, party, at).map_err(unread)?;
+    let told = whole(&row, party, at).map_err(unread)?;
+    Ok(Some(Request { row, party, told }))
+}
+
+/// `GET /support-requests/{id}`
+pub async fn detail(db: &Pool, id: &str, account: &str) -> Result<Answer, Failed> {
+    let Some(request) = request(db, id, account).await? else {
+        return Ok(not_found(NOT_FOUND));
+    };
+    let Request {
+        row,
+        party,
+        told: mut request,
+    } = request;
     let hours = match reads::in_force(db, Policy::Deadlines).await? {
         Ok(hours) => hours,
         Err(refusal) => return Ok(refusal),

@@ -11,7 +11,17 @@ import { attempt, attempts, context, doors, ordered, praise, says, submit } from
 import type { Row } from "./marketplace-words";
 
 /** A change that was sent, as its caller can ask for it. */
-type Sent = Readonly<{ kind: string; account: string; target: string; hash: string; name: string; isFound: boolean }>;
+type Sent = Readonly<{
+  kind: string;
+  account: string;
+  target: string;
+  hash: string;
+  name: string;
+  isFound: boolean;
+  /** The listing it is of. */
+  its: string;
+}>;
+type Asked = Omit<Sent, "account" | "isFound" | "its"> & Readonly<{ listing?: string }>;
 type Recorded = Readonly<{ account: string; stream: string; payload: Row; metadata: Row }>;
 type Said = Readonly<{
   mutationKind: string;
@@ -23,7 +33,7 @@ type Said = Readonly<{
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const other = "0".repeat(64);
-/** The listing a creation makes when it names none, which is the only one it is looked for at. */
+/** The listing a creation makes when it names none, which is where it is looked for unless the question names one. */
 const listingOf = (account: string, name: string) => {
   const digest = createHash("sha256")
     .update(JSON.stringify(["listing.create", account, name]))
@@ -62,13 +72,18 @@ async function recorded(databases: Databases, side: Side) {
     const name = known.find(isIt);
     const hash = said.requestHash ?? said.canonicalRequestHash;
     const isFound = kind !== "listing.create" || (name !== undefined && listing === listingOf(account, name));
-    found.set(fingerprint, name === undefined ? null : { kind, account, target: target.id, hash, name, isFound });
+    found.set(
+      fingerprint,
+      name === undefined ? null : { kind, account, target: target.id, hash, name, isFound, its: listing },
+    );
   }
   return [...found.values()];
 }
 
-const asked = ({ at }: Bench, by: CallerName, { kind, target, hash, name }: Omit<Sent, "account" | "isFound">): Ask =>
-  at(`/mutation-attempts/${name}?${new URLSearchParams({ kind, target, requestHash: hash }).toString()}`, by);
+const asked = ({ at }: Bench, by: CallerName, { kind, target, hash, name, listing }: Asked): Ask => {
+  const query = new URLSearchParams({ kind, target, requestHash: hash, ...(listing && { listingId: listing }) });
+  return at(`/mutation-attempts/${name}?${query.toString()}`, by);
+};
 const callers = { ...accounts, "platform admin": accounts.platform };
 const nameOf = (account: string) =>
   (Object.entries(callers)
@@ -101,11 +116,10 @@ export const became = (kinds: readonly string[]) =>
         await compare.same(`what a visitor asks of ${kind} ${index}`, 401, () => asked(bench, by, one));
         continue;
       }
-      const of = (more: Partial<Sent> = {}, caller = by) => {
-        const ask = {
-          typescript: asked(bench, caller, { ...one, ...more }),
-          native: asked(bench, caller, { ...twin, ...more }),
-        };
+      const of = (more: Partial<Asked> = {}, caller = by, listing?: (its: string) => string) => {
+        const askOf = (sent: Sent) =>
+          asked(bench, caller, { ...sent, ...(listing && { listing: listing(sent.its) }), ...more });
+        const ask = { typescript: askOf(one), native: askOf(twin) };
         return (side: Side) => ask[side];
       };
       const times = seen.get(kind) ?? 0;
@@ -117,7 +131,34 @@ export const became = (kinds: readonly string[]) =>
         }
       };
       await told("what became", of(), one.isFound ? "committed" : "not-observed");
+      const isMade = kind === "listing.create";
+      if (isMade)
+        await told(
+          "what became at its id",
+          of({}, by, (its) => ` ${its}\ufeff`),
+          "committed",
+        );
       if (times > 0) continue;
+      if (isMade) {
+        const somebody = by === "stranger" ? "owner" : "stranger";
+        await told("what became at another id", of({ listing: "lst_none" }), "not-observed");
+        await told("what became at no id", of({ listing: " " }), one.isFound ? "committed" : "not-observed");
+        await told(
+          "another account at its id",
+          of({}, somebody, (its) => its),
+          "not-observed",
+        );
+        await told(
+          "another name at its id",
+          of({ name: attempt() }, by, (its) => its),
+          "not-observed",
+        );
+        await told(
+          "another request at its id",
+          of({ hash: other }, by, (its) => its),
+          "not-observed",
+        );
+      }
       const isTold = /^(review\.|listing\.report$|offer-payment)/u.test(kind);
       await told("another request", of({ hash: other }), isTold ? "conflict" : "not-observed");
       await told("another name", of({ name: attempt() }), "not-observed");
@@ -207,7 +248,12 @@ export async function attemptRefusals(bench: Bench) {
     ["a sale's name of a refusal", { kind: "offer.decline", name: sale }, 400],
     ["a setting of any target", { kind: "seller.away", target: "ord 1" }, 200],
     ["a listing with a space", { kind: "listing.pause", target: "lst 1" }, 400],
-  ] as const satisfies readonly (readonly [string, Partial<Omit<Sent, "account" | "isFound">>, number])[])
+    ["the longest id", { kind: "listing.create", listing: ` ${"a".repeat(1_024)} ` }, 200],
+    ["a longer id", { kind: "listing.create", listing: "a".repeat(1_025) }, 400],
+    ["an id with a space", { kind: "listing.create", listing: "lst \u00e9" }, 200],
+    ["an id with a zero", { kind: "listing.create", listing: "lst\u0000" }, 200],
+    ["a longer id of a pause", { kind: "listing.pause", listing: "a".repeat(1_025) }, 200],
+  ] as const satisfies readonly (readonly [string, Partial<Asked>, number])[])
     await compare.same(`${name} in a question`, code, asked(bench, "owner", { ...right, ...more }));
   const query = `kind=review.submit&target=ord_1&requestHash=${other}`;
   for (const [name, path, code] of [

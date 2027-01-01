@@ -95,6 +95,10 @@ The host relays every other request under `/api/settlement`: the other changes, 
    streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
 3. `/wallet/staging-proof-credits/{accountId}` is for staging only.
 
+The [seller desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README.md) of
+Marketplace asks `payouts.rs` for the payouts that are held up, which are the `blocked_payouts` of the
+summary. With more than 250 open payouts neither tells any.
+
 ## Who may read what
 
 1. The first ten and the lots of added funds need `payouts.view` and read only what belongs to the
@@ -155,6 +159,9 @@ In `DATABASE_URL_IDENTITY` it needs `SELECT` on `identity_user_memberships`, `ev
 `event_subscription_checkpoints` and `event_subscription_applications`, for the accounts an operator belongs to.
 With a key for Stripe it also needs `SELECT` on `identity_accounts` there, for the closed accounts of
 `/money-health`, and on `identity_users`, for where a seller is reached.
+
+In `DATABASE_URL_MARKETPLACE` and `DATABASE_URL_INVENTORY` it needs, for the waits, `SELECT` on
+`event_store_events` and `USAGE` on `event_store_events_global_position_seq`.
 
 For the changes it also needs `SELECT` on `event_store_streams`, `INSERT` on that and on
 `event_store_events`, `UPDATE` on `event_store_streams`, and `USAGE` on the sequence

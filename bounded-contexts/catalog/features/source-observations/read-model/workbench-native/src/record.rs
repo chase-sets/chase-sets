@@ -3,6 +3,7 @@
 
 use chase_sets_projection_runner::js;
 use serde_json::Value;
+use std::borrow::Cow;
 use url::Url;
 
 use crate::{
@@ -39,16 +40,30 @@ pub fn address(url: &Url, record: &Value) -> Url {
     }
     params.keep(|name| !DECIDED.contains(&name.strip_prefix(FILTER).unwrap_or(name)));
     for (name, value) in decided(record) {
-        params.set_told(name, Some(js::trim(value)));
+        params.set_told(name, Some(&on_one_line(value)));
     }
     params.set("scopeRecordId", plain(record, "scopeRecordId"));
     if params.get("languageCode").is_none_or(str::is_empty) {
         let first = list(record, "languageEditions").first();
-        params.set_told("languageCode", first.and_then(Value::as_str).map(js::trim));
+        let first = first.and_then(Value::as_str).map(on_one_line);
+        params.set_told("languageCode", first.as_deref());
     }
     let mut address = url.clone();
     address.set_query(Some(&params.query()));
     address
+}
+
+/// `onOneLine`: without the blanks around it, and with one space for a line break and those beside it.
+/// Other blanks stay, because a provider's rows are matched to a set by its exact name.
+fn on_one_line(text: &str) -> Cow<'_, str> {
+    const BREAKS: [char; 2] = ['\r', '\n'];
+    let text = js::trim(text);
+    if !text.contains(BREAKS) {
+        return Cow::Borrowed(text);
+    }
+    let lines = text.split(BREAKS).map(js::trim);
+    let lines: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
+    Cow::Owned(lines.join(" "))
 }
 
 /// `setScopeHierarchy`
@@ -84,7 +99,8 @@ fn is_inside(import_scope: &str, provider_key: Option<&str>, record: &Value) -> 
     let decided = decided(record);
     let of_record = |name: &str| {
         let mut named = decided.iter().filter(|(of, _)| *of == name);
-        named.next().map_or("", |(_, value)| js::trim(value))
+        let named = named.next().map(|(_, value)| on_one_line(value));
+        named.unwrap_or_default()
     };
     let levels = [
         ("productLineId", asked.product_line_id),

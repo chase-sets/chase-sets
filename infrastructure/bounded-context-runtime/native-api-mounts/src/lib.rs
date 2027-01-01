@@ -2,6 +2,7 @@
 //! have to wait for, and the handlers behind them. It names no web framework, so a context's routes
 //! can be tested without one. README.md says what a request has passed when a handler runs.
 
+mod address;
 pub mod agent_tools;
 mod applied;
 pub mod coerce;
@@ -29,6 +30,7 @@ mod route_waits;
 pub mod rows;
 pub mod sites;
 
+pub use address::{TRUSTED, nearest_address};
 pub use bytes::Bytes;
 pub use commits::Commits;
 pub use feed::{Feed, Next, Readers, Steps};
@@ -74,21 +76,21 @@ pub enum Access {
     Permission(&'static str),
     /// A signed-in caller whose current permissions include at least one of these.
     AnyOf(&'static [&'static str]),
+    /// A signed-in caller whose current permissions include every one of these.
+    AllOf(&'static [&'static str]),
 }
 
 impl Access {
     /// Whether it lets this caller through.
     pub fn is_for(&self, caller: Option<&Caller>) -> bool {
-        let needed = match self {
-            Self::Open | Self::Optional => return true,
-            Self::SignedIn => &[],
-            Self::Permission(permission) => std::slice::from_ref(permission),
-            Self::AnyOf(permissions) => *permissions,
+        let may = |caller: &Caller| match self {
+            Self::Open | Self::Optional | Self::SignedIn => true,
+            Self::Permission(permission) => caller.may(permission),
+            Self::AnyOf(permissions) => permissions.iter().any(|one| caller.may(one)),
+            Self::AllOf(permissions) => permissions.iter().all(|one| caller.may(one)),
         };
-        caller.is_some_and(|caller| {
-            let may = needed.is_empty() || needed.iter().any(|permission| caller.may(permission));
-            !caller.account_id.is_empty() && may
-        })
+        matches!(self, Self::Open | Self::Optional)
+            || caller.is_some_and(|caller| !caller.account_id.is_empty() && may(caller))
     }
 }
 
@@ -252,6 +254,13 @@ impl Params {
             .iter()
             .find(|(key, _)| *key == name)
             .map_or("", |(_, value)| value)
+    }
+}
+
+/// For a handler that is asked in another way than by its path.
+impl FromIterator<(&'static str, String)> for Params {
+    fn from_iter<I: IntoIterator<Item = (&'static str, String)>>(named: I) -> Self {
+        Self(named.into_iter().collect())
     }
 }
 
@@ -684,8 +693,17 @@ impl From<StoreError> for Failed {
 
 pub type Answering = Pin<Box<dyn Future<Output = Result<Answer, Failed>> + Send>>;
 
+/// What a context does before the host takes its first request.
+pub type Beginning = Pin<Box<dyn Future<Output = Result<(), Failed>> + Send>>;
+
 /// The handlers behind a mount's rules.
 pub trait Answers: Send + Sync {
+    /// Stores what has to be there before anybody is answered, once at each start. Several hosts may start at
+    /// once. The host does not start where this fails.
+    fn begin(self: Arc<Self>) -> Beginning {
+        Box::pin(async { Ok(()) })
+    }
+
     /// Answers a call the host has let through `rule`. A write runs to its end even when its
     /// caller has gone.
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering;
@@ -876,6 +894,28 @@ mod tests {
         assert_eq!(status(&["accounts.view"]), Some(StatusCode::FORBIDDEN));
         let nobody = either.refuse(None).map(|answer| answer.status);
         assert_eq!(nobody, Some(StatusCode::UNAUTHORIZED));
+    }
+
+    #[test]
+    fn a_route_may_ask_for_every_permission_it_names() {
+        let both = Rule {
+            access: Access::AllOf(&["orders.view", "accounts.view"]),
+            ..RULE
+        };
+        let status = |permissions: &[&'static str]| {
+            both.refuse(Some(&caller("acc_1", permissions)))
+                .map(|answer| answer.status)
+        };
+        assert_eq!(status(&["accounts.view", "a", "orders.view"]), None);
+        assert_eq!(status(&["orders.view"]), Some(StatusCode::FORBIDDEN));
+        assert_eq!(status(&[]), Some(StatusCode::FORBIDDEN));
+        let nobody = both.refuse(None).map(|answer| answer.status);
+        assert_eq!(nobody, Some(StatusCode::UNAUTHORIZED));
+        assert!(
+            !both
+                .access
+                .is_for(Some(&caller("", &["orders.view", "accounts.view"])))
+        );
     }
 
     #[test]

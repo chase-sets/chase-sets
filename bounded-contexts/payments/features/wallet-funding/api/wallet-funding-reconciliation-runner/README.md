@@ -19,7 +19,9 @@ either does not start.
 - **A capture counts only as quoted.** One in another amount or currency
   (`funding-provider-amount-mismatch`), or whose money went back to the payer
   (`funding-provider-money-returned`, which the charge says), is not recorded. The funding is
-  reported in every pass until a person looks.
+  reported in every pass until a person looks. The same holds for a cancelled payment that
+  Stripe names with another amount or currency, and its amount goes on counting against the
+  account's limit.
 - **A payment that can still be paid is cancelled** a day after its quote, or at once while
   Settlement holds no added funds. It is left alone when its capture or cancellation was
   recorded while Stripe was asked how it stands.

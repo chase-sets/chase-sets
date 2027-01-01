@@ -1,10 +1,11 @@
 //! The routes operators author the Catalog's Dimensions, Fields, Components, Blueprints, Categories,
 //! items, display templates, reference data and product contents with, those they decide about other
 //! names and mappings with, those they give products their sizes with, and those they follow the
-//! Catalog's sets and bulk changes with, for the platform API's native host. README.md lists them and
-//! the database access they need.
+//! Catalog's sets and bulk changes with, for the platform API's native host, and what their agents read
+//! of all that. README.md lists them and the database access they need.
 
 mod acceptance;
+pub mod agents;
 mod aliases;
 mod attention;
 mod attention_queue;
@@ -24,6 +25,7 @@ pub mod dates;
 mod dimensions;
 mod discoveries;
 mod fields;
+mod held;
 mod impact;
 mod import_changes;
 mod import_unit;
@@ -92,9 +94,15 @@ pub mod requests {
             LISTED as ATTENTION_QUEUE, Observed, Window, told as attention_queue, unknown_kind,
         },
         authoring::told as authoring_model,
+        batches::{
+            add as add_batch, completed as completed_batch, importing_again,
+            lock as lock_importing_again,
+        },
         command::not_stored,
         impact::{Scope, Use},
-        imports::{active as active_imports, reapplying, recent as recent_imports},
+        imports::{
+            active as active_imports, reapplying, recent as recent_imports, run as sync_run,
+        },
         item::is_truthy,
         observations::{candidates, list as observations, promotion_outcome},
         profile::{IMPORT, Selector, Unit, Version, stored_mapping},

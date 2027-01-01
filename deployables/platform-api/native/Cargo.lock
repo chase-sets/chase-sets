@@ -522,7 +522,9 @@ dependencies = [
  "chase-sets-catalog-bulk-review-jobs-runner",
  "chase-sets-catalog-integration-jobs-runner",
  "chase-sets-catalog-promotions-api",
+ "chase-sets-catalog-provider-scope-refresh-runner",
  "chase-sets-catalog-scope-sync-batch-runner",
+ "chase-sets-catalog-sync-scope-planner",
  "chase-sets-catalog-workbench",
  "chase-sets-event-store",
  "chase-sets-projection-runner",
@@ -530,6 +532,7 @@ dependencies = [
  "http",
  "reqwest 0.12.28",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "tokio-postgres",
  "url",
@@ -1817,12 +1820,16 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-public-presence-api",
  "chase-sets-realtime-lease",
+ "chase-sets-schema-bootstrap",
+ "chase-sets-seller-desk-api",
  "chase-sets-settlement-api",
  "chase-sets-stripe",
  "corten-run",
  "futures-util",
  "http-body",
  "hyper-util",
+ "icu_collator",
+ "icu_locale_core",
  "opentelemetry",
  "rustix",
  "serde",
@@ -2054,6 +2061,37 @@ name = "chase-sets-reported-content-facts"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-schema-bootstrap"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-managed-postgres",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-seller-desk-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-channels-api",
+ "chase-sets-event-store",
+ "chase-sets-fulfillment-api",
+ "chase-sets-inventory-api",
+ "chase-sets-marketplace-api",
+ "chase-sets-pricing-api",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-api",
+ "http",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
