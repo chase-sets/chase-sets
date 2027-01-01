@@ -146,6 +146,18 @@ to retry by hand.
 2. Cancel the order through support only when Payments confirms that the
    processor holds no payment that can still be captured.
 
+## Order Creation That Stopped
+
+A checkout reserves the seller's order slot, the buyer's share of purchase limits
+and the listing's quantity just before its orders are saved. When that stops part
+way and the buyer does not try again, Ordering releases all of it after about half
+an hour, and the buyer can still confirm the checkout later.
+
+The `ordering.interrupted-order-release` worker result counts what it did. `kept`
+are creations that still run or that saved an order. `failed` are tried again on a
+later pass. If either stays above zero for an hour, escalate to Ordering. Do not
+delete claims or reservations by hand.
+
 ## Captured Payment That Payments Does Not Record
 
 The processor captured the buyer's money and Payments has not recorded the
