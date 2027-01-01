@@ -9,7 +9,8 @@ routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`
 tables and store the same events, so requests may be split between them. Nothing here asks another service.
 What a seller is charged is read from the databases of Commercial Terms and Identity, what a product is
 worth now from that of Pricing, and what an item in stock is from that of Inventory. The order an accepted
-offer becomes takes its place in that of Ordering.
+offer becomes takes its place in that of Ordering, and whether an item may still sell in an eBay listing is read
+from that of Channels.
 
 | Route | Handler |
 | --- | --- |
@@ -286,44 +287,48 @@ in Inventory.
     the first time must all be there. A listing that was on sale before may offer what is left, as long as it is
     the item's only one. Units that are added have the terms of now, whose fingerprint the seller has to have
     seen, and the newest go first when there are fewer. A quantity of `null` is all there is, also later.
-17. A listing that goes on sale is told first what the policy of evidence asks of it now. That is an append of
+17. An item goes on sale, or to the buyer of an accepted offer, only where Channels knows of no eBay listing that may
+    still sell it or has sold it. For a listing Channels is asked before its certificate, its price, its
+    evidence and the stock are looked at, and for an offer once there is stock for it. A change of a quantity does not ask. An eBay listing the seller has confirmed, and one that is
+    managed here, hold nothing back.
+18. A listing that goes on sale is told first what the policy of evidence asks of it now. That is an append of
     its own, and stays where the listing is not ready. A rule by a Blueprint or a Category is only left out once
     Marketplace has all that Catalog said of the item. Until then nothing is stored, and the seller is told so. A
     certificate's number, a listing that goes back on sale and a listing an offer is accepted for wait for the same.
-18. A new listing is stored together with what the item's own stream says of its listings, so of two made at once
+19. A new listing is stored together with what the item's own stream says of its listings, so of two made at once
     one is decided again, up to five times in all. Its id is made of the account and the name of the request, unless
     the caller names one. A listing of the account's that has that id is told as it is, and nothing is stored.
-19. A page may show an item Marketplace has not heard of yet, in `inventorySnapshot`. It has to show what Inventory
+20. A page may show an item Marketplace has not heard of yet, in `inventorySnapshot`. It has to show what Inventory
     records of it: the card, the product, the place, how many there are and, where it says so, how many are left.
     Marketplace's rows of the item and of its place are then brought to what Inventory records, before the listing
     is made. A place Inventory's own events have reached keeps what they said of it, and the listing ships from
     there. Nothing the page shows is stored, and no row of another account is changed.
-20. Many listings are changed one after another, each as it would be alone, under the name of the batch or, for a
+21. Many listings are changed one after another, each as it would be alone, under the name of the batch or, for a
     price, a name of its own. What became of each is recorded on a stream of the account, the kind of change and the
     name (`batches.rs`). Sent again, a batch changes only those that are not settled. A listing whose change may or
     may not have been stored is told as `unknown`, and the next send finds out from the listing's own events. A
     batch whose record cannot be read changes nothing, and each of its listings is `unknown`.
-21. Prices are taken at the pace the policy of prices in bulk sets, or at the standard one while there is none. While
+22. Prices are taken at the pace the policy of prices in bulk sets, or at the standard one while there is none. While
     that policy cannot be read none is taken, and each is `unknown`. How many prices one request may have is not
     limited, but the host ends a request after 30 seconds. What is left is stored all the same, and the batch sent
     again tells what came of it.
-22. A form of a seller's page records what it is about to ask before it asks (`batch_prepare.rs`): the name, the
+23. A form of a seller's page records what it is about to ask before it asks (`batch_prepare.rs`): the name, the
     listings, and hashes of what is asked of each. Two hundred listings go into one event. A browser keeps the
     reference it is answered with. If it comes back with it, it gets the reference again while the form is the same
     and may be sent, and otherwise what became of the change. Under the name of a form of many, listings are
     recorded before any of them is changed, also where nobody prepared it.
-23. A retry sends what is `unknown` of a batch that goes off sale, from what is recorded of it, and none of it where
+24. A retry sends what is `unknown` of a batch that goes off sale, from what is recorded of it, and none of it where
     one listing is `ambiguous`.
-24. An offer is accepted by the events of the offer, of the listing and of the time away of both accounts, at the
+25. An offer is accepted by the events of the offer, of the listing and of the time away of both accounts, at the
     terms and by the policy of evidence of now (`offer_acceptance.rs`). One append stores what is sold, to whom, at
     which fee and with which photos, that the listing is committed, and that the seller was selling. It names the
     versions all of these were read at, and that of the policy the offer follows, so none of it can have changed in
     between. The seller has to have seen the fee. For an offer that follows a policy the fingerprint of the fee also
     names the versions of the offer and of the listing.
-25. An accepted offer is a binding sale, so its order takes its place and its units in Ordering first, and with it
+26. An accepted offer is a binding sale, so its order takes its place and its units in Ordering first, and with it
     those the rest of its batch would take. Where the acceptance is refused because another change came before it
     they are given back. In any other case the order takes them, or they run out after 15 minutes.
-26. An offer this seller has accepted for this listing already is told as accepted, whatever name the request has.
+27. An offer this seller has accepted for this listing already is told as accepted, whatever name the request has.
 
 ## Settings
 
@@ -475,7 +480,8 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
 It also reads `DATABASE_URL_COMMERCIAL_TERMS`, where its login needs `SELECT` on `commercial_terms_account_pages`
 and `platform_policy_documents`, `DATABASE_URL_IDENTITY`, where it needs `SELECT` on `event_store_events`, and
 `DATABASE_URL_PRICING`, where it needs `SELECT` on `pricing_market_price_estimates`, and `DATABASE_URL_INVENTORY`,
-where it needs `SELECT` on `event_store_events` and `event_store_streams`. What it needs in `DATABASE_URL_ORDERING`
+where it needs `SELECT` on `event_store_events` and `event_store_streams`. In `DATABASE_URL_CHANNELS`, which only
+changes ask, it needs `SELECT` on `channels_ebay_card_origins` and `channels_ebay_sale_links`. What it needs in `DATABASE_URL_ORDERING`
 is named by [`native-offer-order-admission`](../../../../../ordering/features/orders/api/native-offer-order-admission/README.md).
 In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELECT` on `platform_control_leases`,
 `platform_worker_heartbeats` and `platform_worker_quiesces`.
@@ -606,6 +612,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     sale: 409 `listing_quantity_sold` and `listing_certification_number_required`. One without the evidence the
     policy asks for is 409 `listing_evidence_incomplete`, and says what is missing. One whose rules cannot be told
     before more of its item is known is 409 `listing_item_details_loading`, and so is the number of its certificate.
+    One whose item may sell in an eBay listing is 409 `listing_listed_elsewhere`. Where Channels cannot be asked it is
+    503 `listing_outside_check_unavailable`, and the same request can be sent again. Neither stores anything.
 31. A new listing is refused in this order. A field it does not know, or another scope than `native` and
     `channel-only`, is 400 `listing_request_unknown_field`, and a price in no currency 400
     `listing_price_currency_invalid`. What a page shows of the item and cannot is 400
@@ -652,7 +660,7 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     picture shows another place too is 400 `listing_photo_view_same_picture`, each with the `photoId`.
 37. An offer that cannot be accepted is 409 and says what it was: `offer_not_open` for one that is not open, or whose
     buyer is away or not active, `offer_already_accepted`, `listing_not_eligible` for a listing that is not the
-    seller's, not on sale or of another product, `listing_evidence_incomplete` and
+    seller's, not on sale or of another product, or whose item may sell in an eBay listing, `listing_evidence_incomplete` and
     `listing_seller_trust_incomplete` for one that lacks what the policy asks for, `listing_item_details_loading`
     for one whose rules cannot be told before more of its item is known, and `fee_quote_stale`, with the
     terms of now, for a fee the seller has not seen. An offer that follows a policy is `managed_offer_held` where the
@@ -660,7 +668,7 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     on record yet, and `managed_offer_conflict` where another change came before. One's own offer, one below its fee, a
     seller who is away and too little in stock are 400 `validation_failed`.
 38. An order without a place is 409 `listing_quantity_reached` or `seller_order_capacity_reached`, with the numbers.
-    Where Ordering cannot be asked it is 503 `offer_order_admission_unavailable`. Nothing is stored for any of them.
+    Where Ordering or Channels cannot be asked it is 503 `offer_order_admission_unavailable`. Nothing is stored for any of them.
 39. A batch is named by a text of 1 to 512 characters without space around it or control characters, and has 1 to 100
     offers. An acceptance under another one is 400 `validation_failed`, unless that offer was accepted so before, and
     so is one of a listing with a photo whose time of capture cannot be read. Neither is stored or takes a place.

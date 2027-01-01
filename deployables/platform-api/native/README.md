@@ -499,7 +499,7 @@ next section, and `/ucp/mcp` in the one after it. No environment names it, so th
 
 Before an environment names it, this host needs `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`, the two addresses of
 pictures, `CHASE_SETS_CHECKOUT_CLOSED`, the databases of Discovery, Checkout, Ordering, Commercial Terms, Inventory, Marketplace,
-Pricing, Fulfillment, Settlement and Identity, and the grants below. If `CHASE_SETS_RATE_LIMIT_UCP_PROFILE_FETCH_IP_*`,
+Pricing, Fulfillment, Settlement, Channels and Identity, and the grants below. If `CHASE_SETS_RATE_LIMIT_UCP_PROFILE_FETCH_IP_*`,
 `AGENT_GRANT_WRITE_RATE_LIMIT_*`, `MCP_MAX_CONCURRENT_*` or `UCP_SIGNATURE_CREATED_FRESHNESS_WINDOW_MS` are set, both hosts need the same. The
 three `POST` routes of the catalog only read, but `agent-commerce:writes` leaves them to the TypeScript API, as it does every route that is no `GET`.
 

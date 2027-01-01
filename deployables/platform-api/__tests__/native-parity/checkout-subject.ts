@@ -21,6 +21,7 @@ export const checkout: Subject = {
     "commercial-terms",
     "fulfillment",
     "pricing",
+    "channels",
   ],
   grants: {
     checkout: [
@@ -52,6 +53,8 @@ export const checkout: Subject = {
     ],
     settlement: ["SELECT ON settlement_account_risk_sources"],
     pricing: marketplace.grants.pricing!,
+    // Only a sale of a list asks there, as Marketplace does.
+    channels: [],
     marketplace: [
       ...inventory.grants.marketplace!,
       `SELECT ON marketplace_account_pages, marketplace_listing_pages, marketplace_offer_pages,
