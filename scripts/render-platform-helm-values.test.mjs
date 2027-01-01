@@ -609,6 +609,10 @@ describe("render platform Helm values", () => {
     const stagingWithoutInheritedEnv = structuredClone(staging);
     delete stagingWithoutInheritedEnv.components["platform-api"].env;
     delete stagingWithoutInheritedEnv.components["platform-worker"].env;
+    // Names alone: the native host gets the value that the component has.
+    const { nativeHost } = stagingWithoutInheritedEnv.components["platform-api"];
+    expect(nativeHost.componentEnv.filter((name) => !/^[A-Z0-9_]+$/.test(name))).toEqual([]);
+    delete nativeHost.componentEnv;
     expect(JSON.stringify(stagingWithoutInheritedEnv)).not.toContain("CATALOG_INTEGRATION_");
   });
 
