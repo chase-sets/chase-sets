@@ -1132,6 +1132,8 @@ export function createPostgresPlatformControlPlane(
         [input.workerId, input.workerKind, JSON.stringify(input.metadata ?? {})],
       );
     },
+    // A job has a lease of another name in each runtime, and the numbers of the two do not compare. So
+    // a row that its last holder has left for two minutes takes the next one's, whatever its number.
     recordRunnerStatus: async (input) => {
       await db.query(
         `INSERT INTO platform_runner_statuses (
@@ -1157,7 +1159,9 @@ export function createPostgresPlatformControlPlane(
            updated_at = EXCLUDED.updated_at
          WHERE platform_runner_statuses.fencing_token IS NULL
             OR EXCLUDED.fencing_token IS NULL
-            OR EXCLUDED.fencing_token >= platform_runner_statuses.fencing_token`,
+            OR EXCLUDED.fencing_token >= platform_runner_statuses.fencing_token
+            OR (EXCLUDED.runner_kind = 'job'
+                AND platform_runner_statuses.updated_at < now() - interval '2 minutes')`,
         [
           input.runnerName,
           input.runnerKind,
