@@ -3356,7 +3356,7 @@ fn the_first_records_are_made_as_the_bootstrap_makes_them() {
             DIMENSION_SEED,
             "export async function seedDimensions(",
             "",
-            0x6cb8_585e_4291_750f,
+            0x02f7_c42e_70b8_5c8a,
         ),
         (
             FIELD_SEED,
