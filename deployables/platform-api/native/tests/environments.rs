@@ -98,10 +98,15 @@ const CHANGES: &[&str] = &[
 /// The changes a preview's host leaves to the TypeScript API, though it answers their context. It makes every other one.
 const NOT_IN_PREVIEWS: &[&str] = &[
     // They ask Stripe or check what it sent, and no preview gives the host a key.
+    "POST /api/marketplace/account/checkout/recover",
     "POST /api/marketplace/account/payment-methods/reconcile",
     "POST /api/marketplace/account/payment-methods/setup-sessions",
     "POST /api/marketplace/account/payment-methods/setup-sessions/{processorSetupReference}/reconcile",
     "POST /api/marketplace/account/payment-methods/{instrumentId}/remove",
+    "POST /api/marketplace/account/payments",
+    "POST /api/marketplace/account/wallet-fundings",
+    "POST /api/marketplace/account/wallet-fundings/{fundingId}/check",
+    "POST /api/marketplace/account/wallet-fundings/{fundingId}/refunds",
     "POST /api/marketplace/admin/refunds/{refundId}/resume",
     "POST /api/payments/provider/webhooks",
     "POST /api/settlement/payout-setup/account-management-embedded-session",
@@ -111,6 +116,8 @@ const NOT_IN_PREVIEWS: &[&str] = &[
     "POST /api/settlement/payouts",
     "POST /api/settlement/payouts/preview",
     "POST /api/settlement/provider/money-movement/webhooks",
+    "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
+    "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",
 ];
 
 /// The reads production answers natively, by context. A context's next read reaches production with the

@@ -191,7 +191,8 @@ export async function peopled(bench: Bench) {
   const verify = (of: string, contact: string) => does(bench, `${users}/${of}/contact-methods/${contact}/verify`, "{");
   await same(bench, "an address nobody has, proved", 400, verify(made, id("ctm", 401)));
   await same(bench, "an address of nobody, proved", 400, verify(user.nobody, id("ctm", 400)));
-  await same(bench, "the first address, proved", 400, verify(made, `${made}-primary-email`));
+  for (const contact of [`${other}-primary-email`, `${made}-primary-phone`, `${made}-primary-email-2`, made])
+    await same(bench, `${contact}, proved`, 400, verify(made, contact));
   await same(bench, "a phone, proved", 200, verify(made, id("ctm", 400)), active(3), "back");
   await same(bench, "a phone, proved again", 200, verify(made, id("ctm", 400)), active(4));
 
@@ -215,6 +216,9 @@ export async function peopled(bench: Bench) {
   await same(bench, "a suspended person, again", 400, state("suspend"), {}, "back");
   await same(bench, "a person given back", 200, state("reactivate"), active(11), "back");
   for (const what of ["suspend", "reactivate"]) await same(bench, `nobody, ${what}`, 400, state(what, user.nobody));
+  await same(bench, "the first address, proved", 200, verify(made, `${made}-primary-email`), active(12));
+  await same(bench, "the first address, proved again", 200, verify(made, `${made}-primary-email`), active(13), "back");
+  await same(bench, "the first address of nobody", 400, verify(user.nobody, `${user.nobody}-primary-email`));
   await bench.sync();
   for (const of of [made, other]) await bench.compare.same(`${of} after all`, 200, bench.at(`${users}/${of}`, staff));
 }
