@@ -139,6 +139,8 @@ jobs! {
     "settlement.payout-reconciliation" => payouts::run_payout_reconciliation, PayoutReconciliation, FURTHER;
     "job:settlement.payout-reconciliation-jobs.lane-1" => payouts::run_requested_payouts, RequestedPayouts;
     "ordering.payment-deadline-sweep" => payment_deadlines::run_payment_deadlines, PaymentDeadlines, FURTHER;
+    "ordering.payment-dispute-lost" => payment_deadlines::run_lost_disputes, LostDisputes, FURTHER;
+    "ordering.refunded-order-cancellation" => payment_deadlines::run_refunded_orders, RefundedOrders, FURTHER;
     "payments.refund-decisions" => refund_effects::run_refund_decisions, RefundDecisions;
     "payments.reconciliation" => payments::run_payment_reconciliation, PaymentReconciliation, FURTHER;
     "payments.wallet-funding-reconciliation" => wallet_fundings::run_wallet_funding_reconciliation, WalletFundingReconciliation, FURTHER;
@@ -222,6 +224,11 @@ jobs! {
 /// (`RECIPIENTS`), before its first pass.
 pub const ADDRESSED: &str = "customer-feedback.attention-digest";
 pub use feedback::address_team;
+
+/// The one job that acts on nothing from before a time also takes that time from the
+/// worker (`FROM`), before its first pass.
+pub const SINCE: &str = "ordering.payment-dispute-lost";
+pub use payment_deadlines::{from, is_utc_time};
 
 /// The jobs that ask Stripe. The worker names its account with them (`STRIPE_KEY`
 /// and, for another address than Stripe's own, `STRIPE_BASE`), before their first pass.

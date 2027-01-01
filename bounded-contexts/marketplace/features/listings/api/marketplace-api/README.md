@@ -1,10 +1,9 @@
 # Marketplace API
 
-Thirty-six reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
-the reviews both write, of how a seller does and of the policies of listings, eight changes of offers, two of
-what a buyer lets be done with them, twelve of listings, five of reviews, six of what a seller sets for the
-account, three of the review of a seller's stock that is not on sale, two of what a guest would sell and four of
-those policies, and three questions of what a listing would come to, under `/api/marketplace`, for the
+The reads and changes below, under `/api/marketplace`: a seller's listings with their photos and terms, stock that
+is not on sale, offers and what a buyer lets be done with them, reviews, how a seller does, what a seller sets
+for the account, what a guest would sell, the policies of listings and the text buyers consent to, and what became
+of a change. They are for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same
 tables and store the same events, so requests may be split between them. Nothing here asks another service.
@@ -26,6 +25,9 @@ offer becomes takes its place in that of Ordering.
 | `POST /account/listings/{id}/quantity-cap` | `listing_stock.rs` |
 | `POST /account/listings/{id}/purchase-limits` | `listing_changes.rs` |
 | `POST /account/listings/{id}/certification-number` | `listing_changes.rs`, `evidence.rs` |
+| `POST /account/listings/{id}/photos` | `listing_photo_files.rs`, `listing_photo_lines.rs` |
+| `POST /account/listings/{id}/photos/{photoId}/replace` | `listing_photo_files.rs`, `listing_photo_lines.rs` |
+| `GET /account/listings/{id}/photos/{photoId}/jpeg` | `listing_photo_files.rs`, `listing_photo_lines.rs` |
 | `POST /account/listings/{id}/photos/reorder` | `listing_photo_changes.rs`, `photos.rs` |
 | `POST /account/listings/{id}/photos/{photoId}/classify` | `listing_photo_changes.rs`, `photos.rs` |
 | `DELETE /account/listings/{id}/photos/{photoId}` | `listing_photo_changes.rs`, `photos.rs` |
@@ -91,6 +93,7 @@ offer becomes takes its place in that of Ordering.
 | `POST /account/unlisted-stock/confirm` | `unlisted_changes.rs` |
 | `POST /guest/listing-draft-intents` | `drafts.rs` |
 | `POST /account/listing-draft-intents/{id}/claim` | `drafts.rs` |
+| `GET /mutation-attempts/{attemptId}` | `recovery.rs`, `attempts.rs` |
 | `GET /listing-gate-policy` | `gate.rs` |
 | `GET /listing-gate-policy/{id}` | `gate.rs` |
 | `POST /listing-gate-policy` | `gate.rs` |
@@ -99,18 +102,19 @@ offer becomes takes its place in that of Ordering.
 | `GET /listing-evidence-policy/selectors` | `evidence_policy.rs` |
 | `POST /listing-evidence-policy/drafts` | `evidence_policy.rs`, `evidence_rules.rs` |
 | `POST /listing-evidence-policy/documents/{id}/rollback-draft` | `evidence_policy.rs`, `evidence_rules.rs` |
+| `POST /listing-evidence-policy/drafts/{id}/validate` | `evidence_steps.rs`, `evidence_rules.rs` |
+| `POST /listing-evidence-policy/drafts/{id}/reject` | `evidence_steps.rs`, `evidence_rules.rs` |
+| `POST /listing-evidence-policy/drafts/{id}/activate` | `evidence_steps.rs`, `evidence_rules.rs` |
+| `POST /policies/offer-payment-consent/activate` | `consent.rs` |
 
 The host relays every other request under `/api/marketplace`. In `incumbent_tests.rs`, `LEFT_CHANGES` and `LEFT`
 name the context's changes and reads among them:
 
-1. A listing's photo as a JPEG, which comes from the file store.
-2. What waits at the seller's desk, which asks other contexts.
-3. What became of an attempt, which is read as the writes wrote it, and goes with them.
-4. A new listing that comes as a form, as one with photos does.
-5. A photo that is added to a listing or put in the place of another, and what several photos show, named at once.
-6. A listing's target price, and that it goes on sale on a channel.
-7. What is asked of a policy of evidence before it is in force, and that it is refused or comes into force.
-8. That a text of consent to the payment of offers comes into force.
+1. What waits at the seller's desk, which asks other contexts.
+2. A new listing that comes as a form, as one with photos does.
+3. What several photos show, named at once.
+4. Photos in a form of more than 64 MiB, or of a length it does not say.
+5. A listing's target price, and that it goes on sale on a channel.
 
 A route the TypeScript gains fails that test until it is added here or there.
 
@@ -154,8 +158,10 @@ A route the TypeScript gains fails that test until it is added here or there.
     listing that is not its own, and so may a visitor, of whom only a fingerprint is stored. Whoever checks out
     without an account reports a listing as a visitor.
 14. How many drafts and photos a listing may have is changed with `platform-policy.manage`, and a policy of
-    evidence is drafted with `listing-evidence-policy.draft`. A draft is not in force. Checking, rejecting and
-    activating one is the TypeScript API's.
+    evidence is drafted and rejected with `listing-evidence-policy.draft`, checked with
+    `listing-evidence-policy.validate` and put in force with `listing-evidence-policy.activate`. The text a buyer
+    consents to is put in force with `platform-policy.manage` by who signed in within the last 15 minutes, and only
+    where `DEPLOYMENT_ENVIRONMENT` is `test` or `staging`: no approval of its words is recorded yet.
 15. How many open orders a seller takes at once, and when the seller is away, are changed with `listings.manage`,
     for the session's account alone. So are the price of a listing, how many of it are offered and how many a buyer can have,
     the number of its card's certificate and whether it is on sale, and the review of the seller's stock that is not on sale.
@@ -178,10 +184,14 @@ A route the TypeScript gains fails that test until it is added here or there.
     callers say how their account's offers are paid.
 21. A listing is made with `listings.manage`, of the session account's own stock. Another account's item is not
     found, and neither is another account's listing whose id is asked for.
+22. What became of a change is told to whoever may send one of its kind, and of the session account's own changes
+    alone. What another account sent under the name is told as if nobody had, and how another account pays is not found.
+    The question names the kind, what the change is of and the hash of what was asked for. It stores nothing.
 
 A rule is not written twice: what evidence a policy asks for and which photo fills a slot are
 `inventory-supply-runner`'s, an edit of photos is `listing-runner`'s, the fingerprint of an attempt is
-`listing-command-runner`'s and the address of a photo is `native-public-gallery`'s. Which offers a seller
+`listing-command-runner`'s and the address of a photo is `native-public-gallery`'s. How a photo is made and kept, and
+how many a listing may have, are [`native-listing-photos`](../native-listing-photos/README.md)'. Which offers a seller
 could fill, and how each is told, are `offer-runner`'s; an offer's events are `managed-work-runner`'s, a
 policy's `offer-policy-runner`'s, and what a buyer allowed `offer-payment-authorization-runner`'s. How a
 seller's orders are counted, and the policy of it, are `seller-metrics-runner`'s. What withdrew a review is
@@ -221,6 +231,13 @@ in Inventory.
    [`native-policy-documents`](../../../../../../infrastructure/platform-policy/native-policy-documents/README.md),
    and the next read is told to wait for `marketplace`. `evidence_rules.rs` puts a draft in the one form the
    runners read: lists sorted and without repeats, amounts to the cent, and rules by priority and id.
+   A draft is checked before it is put in force (`evidence_steps.rs`): whether Marketplace knows every id it names, and
+   of how many listings it asks something else than the policy in force, 500 at a time and each looked at. A draft that
+   names an id nobody knows is answered 422 and stays as it is. The answer carries a hash of what it told, and only
+   who sends that hash puts the draft in force. That is one append: a new document, the end of the one it follows,
+   unless that ends by then already, and the end of the draft. It is stored only while the draft and every other
+   document of the policy are as they were read. The policy is compared with the listings there were when the draft
+   was checked, and not again.
 7. What a seller sets, for the account or for one listing, carries its name in `idempotencyKey` or the header
    `Idempotency-Key`. The name is kept in
    the ids and the metadata of the events themselves, so there is no second append. The same request sent
@@ -251,6 +268,9 @@ in Inventory.
     consent text's authority in the append, so nobody agrees to a text that is no longer in force. An instrument is
     looked up when it is shown and again when it is allowed. The same `operationId` under another name is told what
     it came to the first time.
+    A text is put in force by the policy document that approves it. The text is registered first, in an append of
+    its own that puts nothing in force. The version is then stored only while the document and the authority are as
+    they were read, and only if its number is higher than that of the one in force.
 14. A guest's draft is a row of its own and stores no event. The same draft sent again is the one there is, kept
    for as long as a new one. How many a guest may have, and for how many days, the policy of listings says.
 15. A change of a listing is decided from the listing's own events and appended at the version they were read at.
@@ -437,7 +457,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
    the last one while the database fails. One that is not in the form every command stores, such as with
    its rules out of order, is 500 here, where the TypeScript API puts it in order, and one such document
    is 500 for the operators' list of them all. So is a policy of a
-   seller's metrics with a number stored as text, which the TypeScript API takes for the number.
+   seller's metrics with a number stored as text, which the TypeScript API takes for the number. A draft
+   can be checked beside an evidence policy with its rules out of order: they are put in order for that.
 5. A batch of which one target's events cannot be read is ambiguous for that target, whoever stored them.
 6. Target prices are asked for as JSON of at most 512,000 characters. One nested deeper than the reader
    goes, or with half a surrogate pair, is 400 like any other the TypeScript route refuses.
@@ -472,8 +493,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     `conflict`.
 14. A review that is stored and then cannot be shown is told as stored, and the log says that it is not shown.
 15. Limits out of their range are 400 `listing_gate_policy_invalid`. So is what the rules of every policy refuse,
-    such as a limit that is no number, two documents at one time or an id nobody has. When another writer was
-    first it is 500.
+    such as a limit that is no number, two documents at one time or an id nobody has. So is a change that
+    another writer was before.
 16. The first thing wrong with a draft is told in the words of the TypeScript route. A rule that names a
     dimension or an option by an id with any character but letters, digits, `-`, `_`, `:` and `.` is refused
     here, because no reader of the policy could tell where it goes among the others.
@@ -515,6 +536,12 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 28. A step of how offers are paid is refused with a code alone as well: 400 `invalid_authority` for a request that is
     none, and 409 with `stale_preview`, `operation_conflict`, `invalid_payment_source`, `invalid_transition` or
     `offer_payment_consent_not_approved`. Its attempt's name and its events are refused as a policy's are, in words.
+    Putting a consent text in force is refused with a code alone too: 403 `permission_required` and
+    `recent_authentication_required`, 400 `invalid_activation_input`, and 409 for a version, its words or a document
+    that is not what was published (`publication_...`, `document_...`), for a version that is not newer
+    (`version_not_newer`), for a text registered in other words (`registration_conflict`) and where another change
+    came before (`activation_concurrency_conflict`). A history that cannot be read, and a database that fails, are
+    503 `activation_unavailable`.
 29. A change of a listing is 400 `listing_command_rejected` where the listing does not allow it: one that is
     withdrawn, a price or limits of one made for a channel, a price that is none, limits that are over what is
     listed or over one another, a pause of a draft, and the number of a card that was on sale or is in no slab. A
@@ -585,6 +612,29 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 39. A batch is named by a text of 1 to 512 characters without space around it or control characters, and has 1 to 100
     offers. An acceptance under another one is 400 `validation_failed`, unless that offer was accepted so before, and
     so is one of a listing with a photo whose time of capture cannot be read. Neither is stored or takes a place.
+40. What became of a change is `committed`, with what it changed and its version, `not-observed`, `conflict` for another
+    request under the same name, or `ambiguous` where its history cannot be read, a database that fails among it. A
+    listing's, an offer's, a policy's or a setting's name that is of another request is told as `not-observed`. A
+    kind, a name, a target or a hash that is none is 400 `invalid_attempt`. A change that is `committed` is told with
+    the headers of its commit, as its own answer had them. Where the history under the name of an accepted offer
+    cannot be read, it is `ambiguous` for whoever asks.
+41. Photos that are added, and one that takes the place of another, are made and kept first and named by the listing
+    then. What was kept is removed again where the listing does not name it: after a refusal, after a failure, and
+    where another change came before, which is 409 `listing_changed`. Only where nobody knows whether the listing
+    names a photo do its files stay. A request that is sent twice adds its photos twice, and it runs to its end
+    when its caller leaves.
+42. One photo of a host is made at a time, and the requests take turns by photo. Three uploads are in line at once and
+    two of an account, ten downloads and five of an account; one more is 503 `listing_photos_busy` with
+    `Retry-After: 60`. An upload begins no photo after 40 seconds, which is 503 `listing_photos_too_slow` and stores
+    nothing. A photo over the policy's size, of a kind other than JPEG, PNG or WebP, one too many, and one that takes
+    the place of a photo the listing does not show, are 400 `listing_command_rejected`. A picture that cannot be read,
+    and pictures that come to more than the policy allows, are 400 `listing_evidence_invalid`.
+43. A photo as a JPEG is made from the kept copy for each request, and counted before that: 30 in ten minutes for an
+    account, unless a policy says otherwise. One that is not shown, or whose file is gone, is 404.
+44. The TypeScript API answers the three of them where a setting for photos is missing, where the form does not fit into
+    what is free of the 64 MiB for files or says more than 1 MiB beside them, and where the program that makes the
+    pictures does not start or does not answer. Nothing was stored then. A download that took 20 seconds here goes there
+    too, and then takes both times.
 
 ## Proof
 
@@ -596,8 +646,13 @@ does the same for the changes. So do `native-marketplace-listing-create-parity.t
 `native-marketplace-listing-reports-parity.test.ts` and `native-marketplace-listing-batches-parity.test.ts` for those of
 listings,
 `native-marketplace-offers-parity.test.ts` and `native-marketplace-offer-acceptance-parity.test.ts` for those of offers, `native-marketplace-offer-policies-parity.test.ts`
-for policies and `native-marketplace-offer-payments-parity.test.ts` for how offers are paid. They compare what the
+for policies and `native-marketplace-offer-payments-parity.test.ts` for how offers are paid, and
+`native-marketplace-evidence-policies-parity.test.ts` for the steps of an evidence policy. They compare what the
 two sides stored, and end hosts while they store. `native-agent-marketplace-parity.test.ts` asks for what agents read, and
 compares what is kept of each call. All of them are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.
+
+`native-marketplace-listing-photo-files-parity.test.ts` does so for the photos that come as files, and compares the files
+both kept besides. It is told two paths more: `PLATFORM_API_NATIVE_PARITY_PICTURE_MAKER`, the picture maker built from
+this tree, and `PLATFORM_API_NATIVE_PARITY_PICTURE_LIBRARY`, the libvips that sharp ships with.

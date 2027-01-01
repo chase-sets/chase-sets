@@ -3,8 +3,10 @@
 //! `OpenWallet`, `PostLedgerEntry`, `CreditSellerCapture`,
 //! `MarkLedgerEntryAvailable`, `RefundBalanceCredit`, `ReleaseSpendHold`,
 //! `RetireSpendHold`, `SetSpendHoldExpiry` and `EvaluateNegativeBalanceCollections`
-//! branches of `decideWallet`. `refund` has the ones of a refund to the card, and
-//! `funding` the ones of money the account adds by card, which `shown` tells.
+//! branches of `decideWallet`. `refund` has the ones of a refund to the card, `outside`
+//! the one of refunds made elsewhere, and `funding` the ones of money the account adds
+//! by card, which `shown` tells. `placed` has `PlaceSpendHold` as a purchase with no
+//! other funding asks for it.
 //! Every command also takes back the lost card disputes that nothing waits on.
 use crate::{PURCHASE, Stop};
 use chase_sets_projection_runner::{
@@ -18,6 +20,8 @@ use sha2::{Digest, Sha256};
 pub use prepaid::Prepaid;
 
 pub mod funding;
+pub mod outside;
+pub mod placed;
 pub mod prepaid;
 pub mod refund;
 mod shown;
@@ -40,6 +44,7 @@ const MAX_CENTS: i64 = 999_999_999_999;
 const HOLD_MS: i64 = 72 * 60 * 60 * 1000;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const USD: &str = "usd";
+const REFUND: &str = "refund";
 /// `BALANCE_CREDIT_REFUND_ENTRY_PREFIX`.
 const RETURNED: &str = "led_balance_credit_refund_";
 
@@ -148,6 +153,19 @@ struct Entry {
     returns: Option<String>,
     /// Its `postedAt` as it is stored.
     at: Value,
+}
+
+impl Entry {
+    /// The fact that this pending credit's funds are available.
+    fn freed(&self, account: &str, at: &str) -> Event {
+        let data = json!({
+            "accountId": account,
+            "ledgerEntryId": self.id,
+            "amount": self.amount,
+            "availableAt": at,
+        });
+        (AVAILABLE, data)
+    }
 }
 
 /// What an entry moved, and when it says it was posted.
@@ -452,7 +470,9 @@ impl Wallet {
     }
 
     /// `decideLedgerEntryPosting`: money added by card pays or takes back its part
-    /// of the entry, and only the rest moves available balance.
+    /// of the entry, and only the rest moves available balance. A refund that returns
+    /// the rest of its sale takes the sale's pending money first, in the same append.
+    /// Only the balance after all of it decides the wallet's standing.
     fn decide(&self, posting: &Posting<'_>) -> Result<Vec<Event>, Stop> {
         // `normalizeMoneyAmount` refuses zero.
         if self.account.is_none() {
@@ -461,7 +481,46 @@ impl Wallet {
         if self.currency.as_deref() != Some(USD) || posting.cents <= 0 {
             return Err(Stop::Poison);
         }
-        self.entry(posting, self.portions(posting)?)
+        let refunded = self.refunded_in_full(posting)?;
+        if refunded.is_empty() {
+            return self.entry(posting, self.portions(posting)?);
+        }
+        let account = self.account.as_ref().ok_or(Stop::Poison)?;
+        let at = timestamp(posting.at)?;
+        let freed = refunded.into_iter().map(|own| own.freed(account, at));
+        let mut events: Vec<_> = freed.collect();
+        let mut wallet = self.clone();
+        wallet.record(&events)?;
+        events.extend(wallet.entry(posting, (Vec::new(), None))?);
+        Ok(events)
+    }
+
+    /// `pendingCreditsRefundedInFull`: the pending credits of the sale whose refunds,
+    /// this one included, reach everything it was credited.
+    fn refunded_in_full(&self, posting: &Posting<'_>) -> Result<Vec<&Entry>, Stop> {
+        let named = |id: &Option<String>| id.as_ref().is_some_and(|id| !id.is_empty());
+        let refund = posting.kind == REFUND && !posting.credit && !posting.pending;
+        if !refund || !named(&posting.order) || !named(&posting.payment) {
+            return Ok(Vec::new());
+        }
+        let (mut credited, mut refunded, mut pending) = (0, posting.cents, Vec::new());
+        let of_sale = |own: &&Entry| own.order == posting.order && own.payment == posting.payment;
+        for own in self.entries.iter().filter(of_sale) {
+            let total = match (own.direction.as_str(), own.kind.as_str()) {
+                ("credit", "sale" | "rebate") => &mut credited,
+                ("debit", REFUND) => &mut refunded,
+                _ => continue,
+            };
+            *total = in_range(*total + signed_cents(&own.amount).ok_or(Stop::Poison)?)?;
+            if own.direction == "credit" && own.funds == "pending" {
+                pending.push(own);
+            }
+        }
+        Ok(if refunded >= credited {
+            pending
+        } else {
+            Vec::new()
+        })
     }
 
     /// The entry with the money added by card that it moves, and what that is of.
@@ -654,13 +713,7 @@ impl Wallet {
         let at = timestamp(at)?;
         let cents = signed_cents(&found.amount).ok_or(Stop::Poison)?;
         let next = in_range(self.available + cents)?;
-        let data = json!({
-            "accountId": account,
-            "ledgerEntryId": entry,
-            "amount": found.amount,
-            "availableAt": at,
-        });
-        let mut events = vec![(AVAILABLE, data)];
+        let mut events = vec![found.freed(account, at)];
         events.extend(self.standing(account, next, at));
         self.settled(events)
     }

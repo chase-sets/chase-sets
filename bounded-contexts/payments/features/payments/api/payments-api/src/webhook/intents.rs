@@ -47,10 +47,9 @@ impl Ear<'_> {
         if !received.is_empty() {
             return Ok(Named::default());
         }
-        let is_dispute = event.happened == Happened::Disputed;
         let mut payment = event.payment.clone().filter(|id| !id.is_empty());
         if payment.is_none() {
-            if is_dispute && is_of_a_funding(&mut db, &event.reference).await? {
+            if is_of_a_funding(&mut db, &event.reference).await? {
                 return Ok(Named::default());
             }
             let rows = db.query(FIND, &[(&event.reference, Type::TEXT)]).await?;
@@ -64,9 +63,6 @@ impl Ear<'_> {
             let intent = self.stripe.standing(&event.reference).await?;
             let intent = intent.filter(|intent| intent.reference == event.reference);
             named = intent.and_then(|intent| intent.payment_id);
-            if !is_dispute && named.as_ref().is_some_and(|id| id.starts_with(FUNDED)) {
-                return Err(Trouble::Left);
-            }
             payment.clone_from(&named);
             db = self.db.session().await?;
         }

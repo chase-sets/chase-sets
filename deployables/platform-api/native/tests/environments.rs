@@ -74,8 +74,12 @@ const CHANGES: &[&str] = &[
     "POST /api/marketplace/guest/listing-draft-intents",
     "POST /api/marketplace/listing-evidence-policy/documents/{id}/rollback-draft",
     "POST /api/marketplace/listing-evidence-policy/drafts",
+    "POST /api/marketplace/listing-evidence-policy/drafts/{id}/activate",
+    "POST /api/marketplace/listing-evidence-policy/drafts/{id}/reject",
+    "POST /api/marketplace/listing-evidence-policy/drafts/{id}/validate",
     "POST /api/marketplace/listing-gate-policy",
     "POST /api/marketplace/listings/{id}/report",
+    "POST /api/marketplace/policies/offer-payment-consent/activate",
     "POST /api/marketplace/reviews",
     "POST /api/marketplace/reviews/{id}/reply",
     "POST /api/marketplace/reviews/{id}/report",
@@ -94,10 +98,15 @@ const CHANGES: &[&str] = &[
 /// The changes a preview's host leaves to the TypeScript API, though it answers their context. It makes every other one.
 const NOT_IN_PREVIEWS: &[&str] = &[
     // They ask Stripe or check what it sent, and no preview gives the host a key.
+    "POST /api/marketplace/account/checkout/recover",
     "POST /api/marketplace/account/payment-methods/reconcile",
     "POST /api/marketplace/account/payment-methods/setup-sessions",
     "POST /api/marketplace/account/payment-methods/setup-sessions/{processorSetupReference}/reconcile",
     "POST /api/marketplace/account/payment-methods/{instrumentId}/remove",
+    "POST /api/marketplace/account/payments",
+    "POST /api/marketplace/account/wallet-fundings",
+    "POST /api/marketplace/account/wallet-fundings/{fundingId}/check",
+    "POST /api/marketplace/account/wallet-fundings/{fundingId}/refunds",
     "POST /api/marketplace/admin/refunds/{refundId}/resume",
     "POST /api/payments/provider/webhooks",
     "POST /api/settlement/payout-setup/account-management-embedded-session",
@@ -107,6 +116,8 @@ const NOT_IN_PREVIEWS: &[&str] = &[
     "POST /api/settlement/payouts",
     "POST /api/settlement/payouts/preview",
     "POST /api/settlement/provider/money-movement/webhooks",
+    "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
+    "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",
 ];
 
 /// The reads production answers natively, by context. A context's next read reaches production with the
@@ -187,6 +198,8 @@ fn owned(values: &str) -> Vec<(&'static str, Vec<&'static Rule>)> {
         "PLATFORM_API_NATIVE_CONTEXTS" | "PLATFORM_API_NATIVE_EXCEPT" => setting(values, name),
         "PLATFORM_API_UPSTREAM" => Some("http://localhost:8081".into()),
         "HOSTS" => Some("localhost".into()),
+        // No environment has one yet. With it the queued decisions of the Catalog go to the TypeScript API.
+        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED" => Some("false".into()),
         "DATABASE_URL" => Some("postgresql://nobody@localhost:1/none".into()),
         _ => None,
     };

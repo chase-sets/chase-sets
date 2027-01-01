@@ -101,8 +101,21 @@ impl CountLedgerAppend<'_> {
 
 /// Methods are restricted to their named fixed SQL on one admitted session.
 /// Dropping an unfinished transaction must roll back or discard the session.
-pub trait CountLedgerWriteTransaction<E> {
+pub trait CountLedgerTransaction<E> {
     fn lock_headroom(&mut self, statement: CountLedgerLock) -> impl Future<Output = Result<(), E>>;
+    fn append_count_event(
+        &mut self,
+        event: CountLedgerAppend<'_>,
+    ) -> impl Future<Output = Result<(), E>>;
+    fn now_unix_ms(&self) -> i64;
+    fn new_event_stamp(&mut self) -> Result<CountLedgerEventStamp, E>;
+    /// An error is ambiguous; do not return success on the strength of SQL's reply.
+    fn commit(self) -> impl Future<Output = Result<(), E>>;
+    fn rollback(self) -> impl Future<Output = Result<(), E>>;
+}
+
+/// What a change of a quote reads besides.
+pub trait CountLedgerWriteTransaction<E>: CountLedgerTransaction<E> {
     fn read_quote_payload(
         &mut self,
         key: CountLedgerQuoteKey<'_>,
@@ -119,15 +132,6 @@ pub trait CountLedgerWriteTransaction<E> {
         &mut self,
         key: CountLedgerQuoteKey<'_>,
     ) -> impl Future<Output = Result<Vec<CountLedgerAllocationRow>, E>>;
-    fn append_count_event(
-        &mut self,
-        event: CountLedgerAppend<'_>,
-    ) -> impl Future<Output = Result<(), E>>;
-    fn now_unix_ms(&self) -> i64;
-    fn new_event_stamp(&mut self) -> Result<CountLedgerEventStamp, E>;
-    /// An error is ambiguous; do not return success on the strength of SQL's reply.
-    fn commit(self) -> impl Future<Output = Result<(), E>>;
-    fn rollback(self) -> impl Future<Output = Result<(), E>>;
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -326,7 +330,7 @@ pub(crate) fn key<'a>(slot: &'a CountAccountSlot, quote_id: &'a str) -> CountLed
 }
 
 pub(crate) async fn lock<E>(
-    tx: &mut impl CountLedgerWriteTransaction<E>,
+    tx: &mut impl CountLedgerTransaction<E>,
     slot: &CountAccountSlot,
 ) -> Result<(), CountLedgerOperationError<E>> {
     tx.lock_headroom(CountLedgerLock(format!("catalog-count:{}", slot.binding())))
@@ -379,7 +383,7 @@ pub(crate) struct EventKeys<'a> {
 }
 
 pub(crate) async fn append_event<E>(
-    tx: &mut impl CountLedgerWriteTransaction<E>,
+    tx: &mut impl CountLedgerTransaction<E>,
     slot: &CountAccountSlot,
     kind: &'static str,
     quote_id: Option<&str>,
@@ -412,7 +416,7 @@ pub(crate) async fn append_event<E>(
 }
 
 pub(crate) async fn finish<T, E>(
-    tx: impl CountLedgerWriteTransaction<E>,
+    tx: impl CountLedgerTransaction<E>,
     result: Result<T, CountLedgerOperationError<E>>,
 ) -> Result<T, CountLedgerWriteError<E>> {
     match result {

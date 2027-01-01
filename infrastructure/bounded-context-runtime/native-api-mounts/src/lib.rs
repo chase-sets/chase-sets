@@ -22,7 +22,6 @@ pub mod money;
 pub mod origin;
 mod page;
 pub mod product_selection;
-pub mod proofs;
 mod query;
 mod reaction;
 pub mod reports;
@@ -370,12 +369,20 @@ pub enum Unread {
 
 type Reading = Pin<Box<dyn Future<Output = Result<Bytes, Unread>> + Send>>;
 
+/// How much of a body a handler asks for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Wanted {
+    pub most: usize,
+    /// It is files, which the handler looks at where they are.
+    pub is_files: bool,
+}
+
 /// As much of a body as a handler reads that asks for no more: what nginx lets through where no route
 /// says otherwise.
 pub const LARGEST_BODY: usize = 1024 * 1024;
 
 /// A request's body, which is only read when a handler asks for it.
-pub struct Body(Box<dyn FnOnce(usize) -> Reading + Send>);
+pub struct Body(Box<dyn FnOnce(Wanted) -> Reading + Send>);
 
 impl Body {
     /// A body whose reader looks after its size.
@@ -383,12 +390,12 @@ impl Body {
         Self(Box::new(|_| Box::pin(read)))
     }
 
-    /// A body whose reader is told how many bytes it may have.
-    pub fn up_to<R>(read: impl FnOnce(usize) -> R + Send + 'static) -> Self
+    /// A body whose reader is told how much of it is asked for.
+    pub fn wanted<R>(read: impl FnOnce(Wanted) -> R + Send + 'static) -> Self
     where
         R: Future<Output = Result<Bytes, Unread>> + Send + 'static,
     {
-        Self(Box::new(|most| Box::pin(read(most))))
+        Self(Box::new(|wanted| Box::pin(read(wanted))))
     }
 
     pub fn empty() -> Self {
@@ -402,19 +409,38 @@ impl Body {
 
     /// The same for a route that takes more than others, such as a file.
     pub async fn read_up_to(self, most: usize) -> Result<Bytes, Answer> {
-        (self.0)(most).await.map_err(|unread| match unread {
-            Unread::TooLarge => Answer::error(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "payload_too_large",
-                "The request body is too large.",
-            ),
-            Unread::Broken => Answer::error(
-                StatusCode::BAD_REQUEST,
-                "invalid_request",
-                "The request body could not be read.",
-            ),
-            Unread::NoRoom => Answer::busy(),
-        })
+        let is_files = false;
+        (self.0)(Wanted { most, is_files }).await.map_err(told)
+    }
+
+    /// A body that is files, such as a form with photos. It has room beside what else a host holds, and
+    /// is read only where that is free now. None is one that was left as it came, and the handler, which
+    /// has done nothing yet, leaves the request to the TypeScript API: [`Answer::relayed`]. One that
+    /// does not say how long it is, or is longer than `most`, is refused, so a mount leaves those out
+    /// with [`Asked::Larger`].
+    pub async fn read_files(self, most: usize) -> Result<Option<Bytes>, Answer> {
+        let is_files = true;
+        match (self.0)(Wanted { most, is_files }).await {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(Unread::NoRoom) => Ok(None),
+            Err(unread) => Err(told(unread)),
+        }
+    }
+}
+
+fn told(unread: Unread) -> Answer {
+    match unread {
+        Unread::TooLarge => Answer::error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "payload_too_large",
+            "The request body is too large.",
+        ),
+        Unread::Broken => Answer::error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "The request body could not be read.",
+        ),
+        Unread::NoRoom => Answer::busy(),
     }
 }
 
@@ -532,8 +558,8 @@ impl Answer {
     }
 
     /// Leaves one request to the TypeScript API, for what a handler only learns from the database.
-    /// Only one that has stored nothing may, and one that is no `GET` has to have read its body and said
-    /// that it changes only databases: the host sends its caller 500 for any other.
+    /// Only one that has stored nothing may, and one that is no `GET` has to have said that it changes only
+    /// databases: the host sends its caller 500 for any other.
     pub fn relayed() -> Self {
         Self {
             instead: Instead::Relayed,
@@ -666,6 +692,11 @@ pub trait Answers: Send + Sync {
 
     /// Whether a `GET` stores something. The host runs such a one once and to its end, as it runs a write.
     fn stores(&self, _rule: &Rule) -> bool {
+        false
+    }
+
+    /// Whether an answer may take up to 60 seconds, where others have 30: one that makes pictures first.
+    fn is_slow(&self, _rule: &Rule) -> bool {
         false
     }
 

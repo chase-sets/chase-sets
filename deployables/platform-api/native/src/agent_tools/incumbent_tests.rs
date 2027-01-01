@@ -173,7 +173,7 @@ fn the_typescript_is_the_one_this_follows() {
             function(MCP, "acquireMcpToolCallLease("),
             0x6d84_d09b_8000_8b7e,
         ),
-        (function(MCP, "callTool("), 0xac21_4116_a0f5_3bcf),
+        (function(MCP, "callTool("), 0xe176_18de_1580_7057),
         (
             function(MCP, "readMcpTypedIdArgument<"),
             0x81b4_3243_48fc_d1f6,

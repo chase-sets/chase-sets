@@ -91,27 +91,51 @@ The seeded profiles cover, for every game:
 - Booster pack.
 - Booster box.
 
-Pokemon also has an Elite Trainer Box profile, matched by Category. Magic has profiles for Commander decks, bundles and starter kits, and Lorcana for starter decks, Illumineer's Troves and gift sets.
+Pokemon also has an Elite Trainer Box profile, matched by Category. Magic booster packs have their own size, and the other games share one. Magic has profiles for Commander decks, bundles, starter kits and collector booster boxes, and Lorcana for starter decks, Illumineer's Troves and gift sets.
 
-An import records a sealed product's form in a field and assigns the same Category to every form, so sealed products are matched by that field. Every other form resolves no measure rather than a guessed one: a theme deck, a case, a collector booster box (12 packs, where the booster box size is for 24 to 36), a product whose name says it holds several packs or decks, or one whose form the import could not tell (`sealed-product`). A case never gets the size of its boxes multiplied. Observations stored before the deck forms existed can say `deck` for any deck, and fat packs can say `bundle`, until they are imported again; `deck` has no profile. The seeded Pokemon packs and boxes and the seeded Magic, One Piece and Lorcana boxes record no form and are matched by their booster Category instead. No profile matches Magic's Booster Packs Category, because imports assign it to every Magic sealed product.
+An import records a sealed product's form in a field and assigns the same Category to every form, so sealed products are matched by that field. Every other form resolves no measure rather than a guessed one: a theme deck, a case, a product whose name says it holds several packs or decks, or one whose form the import could not tell (`sealed-product`). A case never gets the size of its boxes multiplied. Observations stored before the deck forms existed can say `deck` for any deck, and fat packs can say `bundle`, until they are imported again; `deck` has no profile. The seeded Pokemon packs and boxes and the seeded Magic, One Piece and Lorcana boxes record no form and are matched by their booster Category instead. No profile matches Magic's Booster Packs Category, because imports assign it to every Magic sealed product.
 
 Migration `20261229_catalog_product_measure_profiles_by_card_variant` removes four profiles that found the form in an item's Card Variant. After a rollback, the seed of the release before it writes them again and they stay when the next release rolls forward. They are harmless: they give the same sizes, and match only an item that holds its form there. Such a row has no events, so it is listed but cannot be revised or archived.
 
 ### Sizes The Maker States
 
-Nobody at Chase Sets measured these. Each side and the weight are the largest value the maker, or the maker's listing in a shop, states for a product of that form, rounded up to a tenth. Their profiles have the confidence `provider`. Once a copy is measured, revise the profile with `catalog.revise-product-measure-profile` and the confidence `measured`. All were read on 2026-12-31; a dash is a value the listing does not state.
+Nobody at Chase Sets measured these. Each side and the weight are the largest value the maker, or the maker's listing in a shop, states for a product of that form, rounded up to a tenth. A row names the products that set those values. Their profiles have the confidence `provider`. Once a copy is measured, revise the profile with `catalog.revise-product-measure-profile` and the confidence `measured`. All were read on 2026-12-31; a dash is a value the listing does not state.
 
 | Profile | Size (in) and weight (oz) | Listings: size, weight |
 | --- | --- | --- |
-| `magic-commander-deck` | 7.8 x 7.6 x 3.2, 12.0 | Amazon, filled in by Wizards of the Coast: B09M91LBNH (7.52 x 5.51 x 3.19, 11.4), B0BVMV7272 (7.76 x 7.52 x 2.13, 10.6), B0CDNL5X2J (7.32 x 6.18 x 2.21, 10.6), B0C3SYGRFT (6.73 x 4.37 x 2.52, 12.0), B0BNLY66TM (7.32 x 6.18 x 2.21, 12.0), B0CKD4ZCT3 (7.68 x 7.05 x 2.13, 10.7) |
-| `magic-bundle` | 7.6 x 6.5 x 3.5, 23.2 | Amazon, filled in by Wizards of the Coast: B0CTKXN28J (7.6 x 3.5 x -, 16.8), B0DTRW3GMM (7.6 x 5.39 x 3.5, 18.4), B0BNLXCFHJ (7.36 x 6.46 x 3.43, 20.2), B07YLHQZ5D (7.36 x 6.38 x 3.47, 23.2) |
-| `magic-starter-kit` | 7.7 x 7.1 x 2.1, 11.6 | Amazon, filled in by Wizards of the Coast: B0DTMVS4NM (7.6 x 5.98 x 2.01, 10.4), B0DXN82QSB (-, 11.6), B089SYL8Z3 (7.68 x 7.01 x 1.97, 7.1) |
-| `lorcana-starter-deck` | 7.1 x 3.9 x 1.1, 6.7 | Amazon, filled in by Ravensburger: B0BT7HKWRF, B0BT6NK58G and B0BT7664FN (7.01 x 3.78 x 1.02, 4.7), B0DDL8HJ2M (6.18 x 3.82 x -, 5.3), B0DJT348H7 (6.18 x 3.82 x -, 6.7) |
+| `magic-booster-pack` | 5.3 x 2.8 x 0.3, 1.2 | Wizards of the Coast: [Bloomburrow collector booster](https://wpn.wizards.com/en/products/bloomburrow) (5.236 x 2.559 x 0.276, 0.066 lb), [Edge of Eternities collector booster](https://wpn.wizards.com/en/products/edge-of-eternities) (4.882 x 2.756 x 0.236, 0.071 lb), [Commander Masters draft booster](https://wpn.wizards.com/en/products/commander-masters) (4.724 x 2.520 x 0.039, 0.075 lb) |
+| `magic-commander-deck` | 7.8 x 7.6 x 3.4, 14.0 | Wizards of the Coast: [March of the Machine](https://wpn.wizards.com/en/products/march-of-the-machine) (7.756 x 7.047 x 2.087, 0.805 lb), [Tales of Middle-earth](https://wpn.wizards.com/en/products/the-lord-of-the-rings-tales-of-middle-earth) (7.520 x 5.512 x 3.307, 0.721 lb), [Bloomburrow](https://wpn.wizards.com/en/products/bloomburrow) (7.638 x 5.394 x 3.268, 0.869 lb); Amazon, filled in by Wizards of the Coast: B0BVMV7272 (7.76 x 7.52 x 2.13, 10.6) |
+| `magic-bundle` | 7.8 x 6.5 x 3.6, 30.8 | Wizards of the Coast: [The Hobbit](https://wpn.wizards.com/en/products/the-hobbit) (7.717 x 5.591 x 3.504, 1.274 lb), [Bloomburrow](https://wpn.wizards.com/en/products/bloomburrow) (7.362 x 6.496 x 3.465, 1.920 lb), [Assassin's Creed](https://wpn.wizards.com/en/products/magic-the-gathering-assassins-creed) (7.598 x 5.394 x 3.504, 1.173 lb) |
+| `magic-starter-kit` | 7.7 x 7.1 x 2.1, 12.9 | Wizards of the Coast: [Assassin's Creed](https://wpn.wizards.com/en/products/magic-the-gathering-assassins-creed) (7.638 x 7.008 x 1.732, 0.805 lb), [2022 Starter Kit](https://wpn.wizards.com/en/products/product-set-or-2022-starter-kit) (7.638 x 7.008 x 2.008, 0.690 lb) |
+| `magic-collector-booster-box` | 5.6 x 5.4 x 1.5, 14.5 | Wizards of the Coast: [Doctor Who](https://wpn.wizards.com/en/products/universes-beyond-doctor-who) (5.591 x 4.882 x 1.496, 0.902 lb), [Assassin's Creed](https://wpn.wizards.com/en/products/magic-the-gathering-assassins-creed) (5.512 x 5.315 x 0.787, 0.439 lb), [Bloomburrow](https://wpn.wizards.com/en/products/bloomburrow) (5.512 x 5.000 x 1.457, 0.796 lb) |
+| `magic-booster-box`, both profiles | 10.4 x 5.2 x 4.1, 39.4 | Wizards of the Coast: [Commander Masters set booster display](https://wpn.wizards.com/en/products/commander-masters) (10.394 x 5.197 x 4.094, 1.8 lb), [Bloomburrow play booster display](https://wpn.wizards.com/en/products/bloomburrow) (8.189 x 5.000 x 2.913, 2.460 lb), [Dominaria United set booster display](https://wpn.wizards.com/en/products/dominaria-united) (8.425 x 4.252 x 4.055, 2.300 lb) |
+| `lorcana-starter-deck` | 7.1 x 3.9 x 1.2, 6.7 | Amazon, filled in by Ravensburger: B0BT7HKWRF, B0BT6NK58G and B0BT7664FN (7.01 x 3.78 x 1.02, 4.7), B0DDL8HJ2M (6.18 x 3.82 x -, 5.3), B0DJT348H7 (6.18 x 3.82 x -, 6.7); [Ravensburger 11098415](https://www.ravensburger.de/de-DE/produkte/disney-lorcana/starter-decks/azurblaues-meer-bernstein-und-rubin-einzelspieler-deck-deutsch-11098415) (15.8 x 9.6 x 2.9 cm, -) |
 | `lorcana-trove` | 6.3 x 6.2 x 4.0, 16.7 | Amazon, filled in by Ravensburger: B0BT6Y138Q (6.22 x 6.18 x 3.94, 1.04 lb) |
 | `lorcana-gift-set` | 11.8 x 9.1 x 3.2, 10.2 | [Ravensburger 11098843](https://www.ravensburger.de/de-DE/produkte/disney-lorcana/geschenk-sets/winterspell-scrooge-mcduck-englisch-11098843) (29.8 x 23.0 x 4.8 cm, -); Amazon, filled in by Ravensburger: B0CD2Z93GM (-, 8.6), B0DTK2D12T (6.3 x 3.94 x 3.15, 10.2) |
 | `lorcana-booster-box`, both profiles | 8.2 x 5.0 x 1.6 | [Ravensburger 11090043](https://www.ravensburger.de/de-DE/produkte/disney-lorcana/booster-packs/disney-lorcana-tcg-angriff-der-ranke-booster-display-mit-24-booster-packs-deutsch-11090043) (20.7 x 12.7 x 3.9 cm). The weight of 27 oz stays an estimate, and so does the confidence. |
 
-An environment seeded before the Lorcana booster box had this size keeps 5.5 x 5 x 2.75 until an operator revises `lorcana-booster-box` and `lorcana-booster-box-category`.
+An environment keeps the first size it was seeded with. One seeded before a value above changed needs an operator to revise that profile. That can be `magic-booster-pack`, `magic-booster-box`, `magic-booster-box-category`, `magic-commander-deck`, `magic-bundle`, `magic-starter-kit`, `lorcana-starter-deck`, `lorcana-booster-box` and `lorcana-booster-box-category`.
+
+These values the maker states are not used, and the products get no size:
+
+- Jumpstart boosters are up to 6.732 x 3.701 x 0.709 in and 0.179 lb, larger than an ordinary pack.
+- Collector boosters of Commander Masters and Double Masters 2022 are four large packs to a box, unlike the 12 thin packs of every other set.
+- Foundations Commander decks, the Bloomburrow Starter Kit and the 2023 Starter Kit are listed with exactly the size and weight of a bundle, so the values were probably copied.
+
+### Forms Without A Size
+
+| Form or product | Why it has none |
+| --- | --- |
+| Case, of any game | Makers state how many products a carton holds, not its size or weight. |
+| Display of decks, a set of several, a blister, a gift or special bundle | One form name covers packages of very different sizes. |
+| Magic theme deck | Wizards of the Coast states a size for the 60 card decks of 2026 only, not for the older decks we list. |
+| Magic Tournament Pack and Omega Pack | No stated size and weight found. |
+| Magic Secret Lair Drop | Wizards of the Coast states a size for a few sold through game stores only (about 7.3 x 4.4 x 0.2 in, 1.7 oz). Whether other drops use the same package is not known. |
+| Lorcana two-player starter deck and D23 collections | Ravensburger states a box size and no weight. |
+| Pokemon theme deck and booster bundle | The Pokemon Company states no size. No two independent shops that agree were found. |
+| Yu-Gi-Oh! and One Piece decks and boxes other than a booster box | Konami and Bandai state no size. No two independent shops that agree were found. |
+
+Such a product cannot be put on sale. A seller who chooses it for a listing reads that we have no shipping size for it, before anything is created, and is asked to contact support. A buyer therefore finds no listing of it to check out with. The item page says that nobody is selling it, not why.
 
 Irregular products such as metal cards, jumbo cards, and collection boxes should receive a more specific profile or override before checkout is allowed.
 

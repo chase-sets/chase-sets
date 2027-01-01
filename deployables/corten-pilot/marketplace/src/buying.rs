@@ -572,7 +572,8 @@ pub(crate) async fn buy(
                 let message = error.refusal().map(str::to_owned).unwrap_or(changed);
                 refused(&caller, &req, session, item, input, message).await
             }
-            _ => Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
+            // The form keeps its key, so sending it again opens the session this one may have started.
+            _ => refused(&caller, &req, session, item, input, crate::checkout_start::not_started(&req, &error)).await,
         },
     }
 }

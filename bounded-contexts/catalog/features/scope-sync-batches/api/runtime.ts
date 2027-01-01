@@ -12,14 +12,14 @@ import { cardRequestProductLine } from "../../source-observations/api/providers/
 import type { IntegrationJobServices } from "../../source-observations/api/source-observation-runtime-contracts";
 import { catalogScopesHoldConflictedMergeCandidates } from "../../source-observations/read-model/queries";
 import { countCatalogSyncScopesAlreadyImported } from "../../source-observations/api/source-observation-settled-sync-units";
-import type {
-  ScopeSyncBatchBudget,
-  ScopeSyncBatchPlannedScope,
-  ScopeSyncBatchPreview,
-  ScopeSyncBatchSelection,
+import {
+  assertScopeSyncBatchPreviewCurrent,
+  type ScopeSyncBatchBudget,
+  type ScopeSyncBatchPlannedScope,
+  type ScopeSyncBatchPreview,
+  type ScopeSyncBatchSelection,
 } from "../domain/batch";
 import { createScopeSyncBatchStore, type ScopeSyncBatchSnapshot } from "../read-model/store";
-import { createScopeSyncBatchConfirmationCheck } from "./count-capture-planner";
 import { resolveHeldSetExport } from "./held-set-resolution";
 import { createScopeSyncBatchPlanner } from "./planner";
 import { createScopeSyncBatchWorker } from "./worker";
@@ -54,7 +54,12 @@ export function createScopeSyncBatchRuntime(deps: {
     enqueueCatalogSyncRun: deps.enqueueCatalogSyncRun,
     getCatalogSyncRun: deps.getCatalogSyncRun,
   });
-  const confirmation = createScopeSyncBatchConfirmationCheck(planner);
+  // Confirm resolves the plan anew and refuses a blocked one, or another than the caller saw.
+  async function resolveConfirmation(input: Parameters<typeof planner.resolve>[0] & { planFingerprint: string }) {
+    const current = await planner.resolve(input);
+    assertScopeSyncBatchPreviewCurrent(input.planFingerprint, current.preview);
+    return current;
+  }
 
   async function preview(input: {
     selection: ScopeSyncBatchSelection;
@@ -88,10 +93,10 @@ export function createScopeSyncBatchRuntime(deps: {
       // looks again under its lock, which is what stops two confirms at the same moment.
       const started = await store.findImportingAgain({ planFingerprint, previewedAt, context });
       if (started) return started;
-      const current = await confirmation.resolveConfirmation(input);
+      const current = await resolveConfirmation(input);
       return create({ ...current, preview: { ...current.preview, confirmedPreviewAt: previewedAt } }, context);
     }
-    const current = await confirmation.resolveConfirmation(input);
+    const current = await resolveConfirmation(input);
     const hasRefresh = current.plans.some((plan) =>
       plan.participationPreview.units.some(
         (unit) =>
@@ -111,7 +116,7 @@ export function createScopeSyncBatchRuntime(deps: {
   }
 
   function create(
-    current: Awaited<ReturnType<typeof confirmation.resolveConfirmation>>,
+    current: Awaited<ReturnType<typeof resolveConfirmation>>,
     context: EventStoreContext,
   ): Promise<ScopeSyncBatchSnapshot> {
     return (deps.counts?.reserveBatch ?? store.create)({
@@ -184,7 +189,6 @@ export function createScopeSyncBatchRuntime(deps: {
     resolveHeldSets: (input: { bytes: Uint8Array; context: EventStoreContext }) =>
       resolveHeldSetExport(deps.db, input.bytes),
     preview,
-    preConfirmPlannerRead: confirmation.preConfirmPlannerRead,
     confirm,
     get: (input: { batchId: string; context: EventStoreContext }) => store.get(input.batchId, input.context),
     cancel,

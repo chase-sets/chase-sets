@@ -40,6 +40,11 @@ export const channels: Subject = {
       "SELECT ON channel_sync_run_rows",
       "INSERT ON channel_sync_runs, channel_sync_run_rows",
       "UPDATE ON channel_sync_runs",
+      // What a connection had, which is given up as it ends.
+      `DELETE ON channel_seller_market_evidence_requests, channel_seller_market_evidence_subjects,
+        channel_tcgplayer_seller_bindings`,
+      "SELECT ON channel_seller_market_evidence_subjects",
+      "SELECT, INSERT ON channel_seller_market_evidence_pending_withdrawals",
       // How a run ends, with what it was made of, and what it held paused.
       "DELETE ON channel_outbound_operations",
       `SELECT ON channel_tracking_writeback_operations, channels_channel_publication_operations,

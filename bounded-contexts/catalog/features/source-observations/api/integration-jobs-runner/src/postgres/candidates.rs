@@ -202,7 +202,7 @@ async fn sealed(held: &Held<'_, '_>, mappings: &[Mapping]) -> Result<Vec<Mapping
         return Ok(Vec::new());
     }
     let asked: Vec<_> = named.iter().map(|(.., named)| named).collect();
-    let sets = listed(held, &asked).await?;
+    let sets = listed(&**held, &asked).await?;
     let placed = named.iter().filter_map(|(of, line, named)| {
         let found = named.found(*line, &sets)?;
         Some(Mapping {

@@ -1,7 +1,12 @@
-//! How native code sends Stripe the evidence for a dispute, as the `submitDisputeEvidence`
-//! of `createStripePaymentProcessorGateway` does.
-use super::{Error, LIMIT, Stripe, payments::text, trim};
-use serde_json::Value;
+//! How native code sends Stripe the evidence for a dispute and asks which disputes a payment has, as
+//! `submitDisputeEvidence` and `retrievePaymentDisputes` of `createStripePaymentProcessorGateway` do.
+use super::{
+    Error, LIMIT, Stripe,
+    events::{self, LARGEST_DISPUTE_PAGE},
+    payments::{reference, text},
+    read_within, take, trim,
+};
+use serde_json::{Value, json};
 use std::time::Duration;
 
 /// The longest sending evidence may take, asking what became of it included.
@@ -9,6 +14,30 @@ pub const SENDING: Duration = LIMIT.saturating_mul(2);
 
 /// Statuses in which Stripe takes no more evidence.
 const OVER: [&str; 4] = ["won", "lost", "warning_closed", "prevented"];
+
+/// Every status Stripe documents for a dispute. One it adds later says nothing here about the money.
+const KNOWN: [&str; 9] = [
+    "warning_needs_response",
+    "warning_under_review",
+    "warning_closed",
+    "needs_response",
+    "under_review",
+    "won",
+    "lost",
+    "prevented",
+    "charge_refunded",
+];
+
+/// A dispute as it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Standing {
+    pub id: String,
+    /// As its own report would say it: `updated`, `won` or `lost`. None for a status nobody knows here.
+    pub lifecycle: Option<&'static str>,
+    /// In cents, like the fee. None if it is not said, or not in US dollars.
+    pub amount: Option<i64>,
+    pub fee: Option<i64>,
+}
 
 /// What is sent for a dispute. A field of the evidence that is absent or blank is left out,
 /// and the space around the others is.
@@ -70,6 +99,26 @@ impl Evidence {
 }
 
 impl Stripe {
+    /// Every dispute of the payment `intent`. An error unless Stripe says all of them, and of that payment.
+    pub async fn disputes_of(&self, intent: &str) -> Result<Vec<Standing>, Error> {
+        let query = [("payment_intent", intent), ("limit", "100")];
+        let reply = self.ask(self.reading(&["disputes"], &query)?).await?;
+        if !reply.status().is_success() {
+            return Err(Error::Refused(reply.status().as_u16()));
+        }
+        let mut page = read_within(LARGEST_DISPUTE_PAGE, reply).await?;
+        // A payment has a few disputes at most, so a list that goes on is not one to act on.
+        let (Some(false), Value::Array(disputes)) =
+            (page["has_more"].as_bool(), take(&mut page, "data"))
+        else {
+            return Err(Error::Unreadable);
+        };
+        disputes
+            .into_iter()
+            .map(|dispute| standing(dispute, intent))
+            .collect()
+    }
+
     /// Sends the evidence, and says so once Stripe has some, whoever sent it.
     ///
     /// Stripe keeps its first answer to a key, a 500 included, and refuses the key once the
@@ -119,5 +168,33 @@ fn sent(dispute: &Value, taken: bool) -> Result<Sent, Error> {
         taken,
         dispute: named.map(str::to_owned),
         status: status.to_owned(),
+    })
+}
+
+/// A dispute of the payment `intent`, read as its own report would be.
+fn standing(dispute: Value, intent: &str) -> Result<Standing, Error> {
+    let id = text(&dispute, "id")?.ok_or(Error::Unreadable)?.to_owned();
+    let status = text(&dispute, "status")?.ok_or(Error::Unreadable)?;
+    if reference(&dispute, "payment_intent")? != Some(intent) {
+        return Err(Error::Unreadable);
+    }
+    let is_known = KNOWN.contains(&status);
+    // Stripe reports these two ends as a closed dispute that was not won.
+    let told = match status {
+        "prevented" | "charge_refunded" => "charge.dispute.closed",
+        _ => "charge.dispute.updated",
+    };
+    let report = json!({ "id": id, "type": told, "data": { "object": dispute } });
+    let told = events::read(&report)?.and_then(|event| event.dispute);
+    let told = told.ok_or(Error::Unreadable)?;
+    let amount = match told.amount.filter(|_| told.is_usd) {
+        Some(cents) if cents.fract() != 0.0 || cents >= 9e15 => return Err(Error::Unreadable),
+        cents => cents.map(|cents| cents as i64),
+    };
+    Ok(Standing {
+        id,
+        lifecycle: is_known.then_some(told.lifecycle),
+        amount,
+        fee: told.fee,
     })
 }

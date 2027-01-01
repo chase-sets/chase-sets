@@ -177,7 +177,7 @@ impl Rules {
     }
 
     /// `fieldName`: what a person calls a field. One that has no name, or is gone, keeps its id.
-    fn name(&self, field: &str) -> String {
+    pub fn name(&self, field: &str) -> String {
         let name = self.names.get(field).and_then(Value::as_str);
         let name = name.map(js::trim).filter(|name| !name.is_empty());
         name.map_or_else(|| format!("unnamed field ({field})"), str::to_owned)
@@ -185,7 +185,7 @@ impl Rules {
 
     /// `publicationPreconditionForRow` of an item in this status, whose blueprint
     /// this is and which has a value for these fields.
-    fn unmet(
+    pub fn unmet(
         &self,
         status: &str,
         blueprint: Option<&str>,

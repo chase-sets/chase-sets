@@ -160,8 +160,26 @@ impl Drop for Telemetry {
 /// Without one it installs nothing, so the process can install its own. Call it first in `main` and
 /// keep what it returns until the server has stopped.
 pub fn init(service_name: &str, service_version: &str) -> Option<Telemetry> {
+    init_from(service_name, service_version, None)
+}
+
+/// As [`init`], but for the spans and events of one module alone (its `module_path!`), whatever a
+/// linked crate logs.
+pub fn init_only(
+    service_name: &str,
+    service_version: &str,
+    module: &'static str,
+) -> Option<Telemetry> {
+    init_from(service_name, service_version, Some(module))
+}
+
+fn init_from(
+    service_name: &str,
+    service_version: &str,
+    module: Option<&'static str>,
+) -> Option<Telemetry> {
     let config = Config::from_env(service_name, service_version)?;
-    match start(&config) {
+    match start(&config, module) {
         Ok(telemetry) => Some(telemetry),
         Err(error) => {
             // No subscriber is installed yet, so the line goes to stderr directly.
@@ -171,7 +189,10 @@ pub fn init(service_name: &str, service_version: &str) -> Option<Telemetry> {
     }
 }
 
-fn start(config: &Config) -> Result<Telemetry, Box<dyn std::error::Error>> {
+fn start(
+    config: &Config,
+    module: Option<&'static str>,
+) -> Result<Telemetry, Box<dyn std::error::Error>> {
     let mut attributes = vec![KeyValue::new(
         "deployment.environment",
         config.environment.clone(),
@@ -234,7 +255,7 @@ fn start(config: &Config) -> Result<Telemetry, Box<dyn std::error::Error>> {
     global::set_meter_provider(meter.clone());
     global::set_text_map_propagator(TraceContextPropagator::new());
 
-    install(tracer.tracer(SCOPE), &logger)?;
+    install(tracer.tracer(SCOPE), &logger, module)?;
     Ok(Telemetry {
         tracer,
         logger,
@@ -248,11 +269,17 @@ fn exported(meta: &tracing::Metadata<'_>) -> bool {
     !meta.target().starts_with("opentelemetry") && *meta.level() <= Level::INFO
 }
 
+/// Whether something belongs to the one module that is let through, if there is one.
+fn is_of(module: Option<&'static str>, meta: &tracing::Metadata<'_>) -> bool {
+    module.is_none_or(|module| meta.target() == module)
+}
+
 /// The subscriber: stdout for events only (so a line does not carry the request's span), the
 /// request spans to the tracer, and the events to the logs.
 fn install(
     tracer: SdkTracer,
     logger: &SdkLoggerProvider,
+    module: Option<&'static str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let color = std::io::stdout().is_terminal()
         && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
@@ -269,6 +296,7 @@ fn install(
         .with_filter(filter_fn(|meta| meta.is_event() && exported(meta)));
     tracing_subscriber::registry()
         .with(LevelFilter::INFO)
+        .with(filter_fn(move |meta| is_of(module, meta)))
         .with(stdout)
         .with(spans)
         .with(logs)
@@ -599,6 +627,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn one_module_can_be_let_through_alone() {
+        #[derive(Clone, Default)]
+        struct Heard(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+        impl<S: tracing::Subscriber> Layer<S> for Heard {
+            fn on_event(
+                &self,
+                event: &tracing::Event<'_>,
+                _: tracing_subscriber::layer::Context<'_, S>,
+            ) {
+                let target = event.metadata().target().to_owned();
+                self.0.lock().unwrap().push(target);
+            }
+        }
+        for (module, expected) in [
+            (Some("host::telemetry"), &["host::telemetry"][..]),
+            (None, &["host::telemetry", "catalog_api::wakes"][..]),
+        ] {
+            let heard = Heard::default();
+            let subscriber = tracing_subscriber::registry()
+                .with(filter_fn(move |meta| is_of(module, meta)))
+                .with(heard.clone());
+            tracing::subscriber::with_default(subscriber, || {
+                tracing::info!(target: "host::telemetry", "ended");
+                tracing::warn!(target: "catalog_api::wakes", "an error's text");
+            });
+            assert_eq!(*heard.0.lock().unwrap(), expected);
+        }
+    }
+
     /// The exporters, started inside the runtime as `main` starts them, send each signal to its
     /// address under the collector's, and stopping them (as `main` does on its way out) does not
     /// panic the runtime.
@@ -663,7 +721,7 @@ mod tests {
             "0.1.0",
         )
         .unwrap();
-        let telemetry = start(&config).expect("the exporters start");
+        let telemetry = start(&config, None).expect("the exporters start");
         tracing::info_span!("request", otel.name = "GET /search")
             .in_scope(|| tracing::info!("served"));
         static EVENTS: OnceLock<Counter<u64>> = OnceLock::new();

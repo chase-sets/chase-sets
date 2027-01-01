@@ -24,7 +24,8 @@ import { createPrivateKey } from "node:crypto";
  * interval itself. The host's registry is native/src/projections/jobs.rs. A job
  * due every second also has the query that finds a row while anything waits for
  * it: the worker asks it before it takes the host. A job that addresses people
- * also names the worker setting that lists them. One that asks Stripe is served
+ * also names the worker setting that lists them, and one that acts on nothing from before
+ * a time the setting with that time, without which it does not run. One that asks Stripe is served
  * only beside the account the worker itself moves money on, one that asks EasyPost
  * only beside the account the worker buys labels on, one that asks Voyage only beside
  * the account the worker embeds with, one that queues work for Google only with what
@@ -275,6 +276,21 @@ export const NATIVE_JOBS = Object.freeze({
     furtherContextNames: Object.freeze(["payments"] as const),
     intervalKey: "paymentDeadlineSweepIntervalMs",
     asksStripe: true,
+    long: true,
+  }),
+  // Ordering: cancels the unshipped orders whose whole payment the bank gave back in a dispute, as Payments says.
+  "ordering.payment-dispute-lost": Object.freeze({
+    targetContextName: "ordering",
+    furtherContextNames: Object.freeze(["payments"] as const),
+    intervalMs: 300_000,
+    fromKey: "lostDisputeCancellationFrom",
+    long: true,
+  }),
+  // Ordering: cancels the orders that were refunded in full, as Payments says, before anybody packed them.
+  "ordering.refunded-order-cancellation": Object.freeze({
+    targetContextName: "ordering",
+    furtherContextNames: Object.freeze(["payments"] as const),
+    intervalMs: 60_000,
     long: true,
   }),
   // Payments: decides the refunds that had to wait until Payments had read their order or payment.
@@ -861,14 +877,24 @@ export const NATIVE_JOBS = Object.freeze({
 export type NativeJobName = keyof typeof NATIVE_JOBS;
 type IntervalKey = Extract<(typeof NATIVE_JOBS)[NativeJobName], { intervalKey: string }>["intervalKey"];
 type RecipientsKey = Extract<(typeof NATIVE_JOBS)[NativeJobName], { recipientsKey: string }>["recipientsKey"];
-/** The worker's own settings that the jobs' intervals and recipients come from. */
+type FromKey = Extract<(typeof NATIVE_JOBS)[NativeJobName], { fromKey: string }>["fromKey"];
+/** The worker's own settings that the jobs' intervals, recipients and times come from. */
 type NativeJobSettings = Readonly<
   Record<Exclude<IntervalKey, "discoverySearchEmbeddings.intervalMs">, number | null> &
-    Record<RecipientsKey, readonly string[]> & { discoverySearchEmbeddings: Readonly<{ intervalMs: number }> }
+    Record<RecipientsKey, readonly string[]> &
+    Record<FromKey, string | null> & { discoverySearchEmbeddings: Readonly<{ intervalMs: number }> }
 >;
 
-/** A job the host is to serve, at the interval it claims its schedule for and, if it addresses people, to whom. */
-export type NativeJobSchedule = Readonly<{ name: NativeJobName; intervalMs: number; recipients?: readonly string[] }>;
+/**
+ * A job the host is to serve, at the interval it claims its schedule for and, if it addresses people, to whom. One
+ * that acts on nothing from before a time comes with that.
+ */
+export type NativeJobSchedule = Readonly<{
+  name: NativeJobName;
+  intervalMs: number;
+  recipients?: readonly string[];
+  from?: string;
+}>;
 
 /** The Stripe account a job that asks Stripe uses: its secret key and, for another address than Stripe's own, that. */
 export type NativeStripeAccount = Readonly<{ secretKey: string; apiBaseUrl?: string | undefined }>;
@@ -968,6 +994,13 @@ export function isNativeJobName(name: string): name is NativeJobName {
 
 export function validNativeJobInterval(intervalMs: number) {
   return Number.isSafeInteger(intervalMs) && intervalMs >= 1 && intervalMs <= MAX_INTERVAL_MS;
+}
+
+/** Whether a job has the time it needs, if any: a UTC time as JavaScript writes it. */
+export function validNativeJobFrom({ name, from }: NativeJobSchedule) {
+  if (!("fromKey" in NATIVE_JOBS[name])) return from === undefined;
+  const time = new Date(from ?? "");
+  return !Number.isNaN(time.getTime()) && time.toISOString() === from;
 }
 
 /** Whether a job has the recipients it needs, if any: ids the host can read back from a comma-separated list. */
@@ -1450,7 +1483,10 @@ export function nativeJobFurtherContexts(name: NativeJobName): readonly string[]
 }
 
 /** The host's environment variable for one of a job's settings. */
-export function nativeJobVariable(name: NativeJobName, setting: "SOCKET" | "INTERVAL_MS" | "WAKES" | "RECIPIENTS") {
+export function nativeJobVariable(
+  name: NativeJobName,
+  setting: "SOCKET" | "INTERVAL_MS" | "WAKES" | "RECIPIENTS" | "FROM",
+) {
   return `NATIVE_JOB_${name.toUpperCase().replaceAll(/[:.-]/gu, "_")}_${setting}`;
 }
 
@@ -1483,6 +1519,10 @@ export function nativeJobSchedules(
   return Object.freeze(
     names.flatMap((name): readonly NativeJobSchedule[] => {
       const job = NATIVE_JOBS[name];
+      if ("fromKey" in job) {
+        const from = settings[job.fromKey];
+        return from ? [Object.freeze({ name, intervalMs: job.intervalMs, from })] : [];
+      }
       if ("intervalMs" in job) return [Object.freeze({ name, intervalMs: job.intervalMs })];
       const configured =
         job.intervalKey === "discoverySearchEmbeddings.intervalMs"

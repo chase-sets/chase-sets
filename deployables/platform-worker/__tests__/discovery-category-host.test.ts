@@ -35,6 +35,7 @@ import {
   DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE,
   DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE,
   DELIVERY_ADMISSION_LEASE,
+  NOTIFICATION_DISPATCH_ADMISSION_LEASE,
   DELIVERY_RETRY_MS,
   createHostAdmission,
   createHostAdmissionWaitProbe,
@@ -62,9 +63,10 @@ import {
   loadDiscoverySearchHostMode,
   loadNativeIdleCheckMode,
   loadNativeSchedulerMode,
+  loadNativeJobSchedule,
   loadNativeTurns,
 } from "../src/config";
-import { NATIVE_JOBS, nativeJobRunsApart, type NativeJobName } from "../src/native-jobs";
+import { NATIVE_JOBS, nativeJobDelivers, nativeJobRunsApart, type NativeJobName } from "../src/native-jobs";
 import {
   contextEnvironmentToken,
   hostContexts,
@@ -2019,6 +2021,35 @@ describe("Discovery category host configuration", () => {
     });
   });
 
+  it("tells the host how to send its log lines only when it is to send them", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const telemetry = {
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318",
+      OTEL_SERVICE_NAME: "platform-worker-native",
+    };
+    const start = async (told?: typeof telemetry) => {
+      const host = await startDiscoveryCategoryHost({
+        urls,
+        logger,
+        spawnProcess,
+        socketRoot: root,
+        buildFile: await buildFile(root),
+        environment: { ...telemetry, DEPLOYMENT_ENVIRONMENT: "production" },
+        ...(told ? { telemetry: told } : {}),
+      });
+      const stopping = host.stop();
+      children.at(-1)!.exit(0);
+      await expect(stopping).resolves.toBe(true);
+      return children.at(-1)!.env;
+    };
+    const without = await start();
+    expect(Object.keys(without).filter((name) => name.startsWith("OTEL_"))).toEqual([]);
+    expect(Object.fromEntries(Object.entries(await start(telemetry)).filter(([name]) => !(name in without)))).toEqual(
+      telemetry,
+    );
+  });
+
   it("gives the host this worker's owner id and pooled control plane only with the schedule", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
@@ -2045,20 +2076,21 @@ describe("Discovery category host configuration", () => {
     expect(without.host.schedule).toBeUndefined();
     const { host, env } = await start({ ownerId: "worker-a", controlUrl: pooledControl });
     expect(host.schedule!.socket).toBe(host.socket.replace(/host\.sock$/u, "schedule.sock"));
-    expect(host.schedule!.fingerprint).toContain(" check=schedule owner=worker-a apart= ");
+    expect(host.schedule!.fingerprint).toContain(" check=schedule owner=worker-a apart= deliveries= ");
     expect(host.schedule!.fingerprint).toContain(`@${POOLER}/control-runtime\n`);
     expect(host.schedule!.fingerprint).not.toContain("s3cret");
     expect(Object.fromEntries(Object.entries(env).filter(([name]) => !(name in without.env)))).toEqual({
       DISCOVERY_SCHEDULE_SOCKET: host.schedule!.socket,
       DISCOVERY_SCHEDULE_OWNER: "worker-a",
       DISCOVERY_SCHEDULE_APART: "",
+      DISCOVERY_SCHEDULE_DELIVERIES: "",
       DISCOVERY_CATEGORY_CONTROL_POOLED_URL: pooledControl,
     });
     // It reads through the idle check's bindings.
     await expect(start({ ownerId: "worker-a", controlUrl: pooledControl }, null)).rejects.toThrow("refused");
   });
 
-  it("names the jobs that keep to their own admission, and refuses a control plane the host would stop at", () => {
+  it("names the jobs that keep to the other admissions, and refuses a control plane the host would stop at", () => {
     const targets = categoryHostTargets(urls);
     const environment = { DEPLOYMENT_ENVIRONMENT: "production" };
     const pools = categoryHostPools(pooledUrls, targets, false, [], environment);
@@ -2077,7 +2109,10 @@ describe("Discovery category host configuration", () => {
     // With every registered job the line still fits what the host may attest.
     const every = schedule(pooledControl, "worker-a", names);
     expect(every.apart).toEqual(apart);
-    expect(every.fingerprint(build)).toContain(` apart=${apart.join(",")} `);
+    const deliveries = apart.filter(nativeJobDelivers);
+    expect(deliveries.length).toBeGreaterThan(0);
+    expect(every.deliveries).toEqual(deliveries);
+    expect(every.fingerprint(build)).toContain(` apart=${apart.join(",")} deliveries=${deliveries.join(",")} `);
     for (const refused of [
       undefined,
       urls.control,
@@ -4542,6 +4577,7 @@ describe("Discovery category host supervisor", () => {
         build,
         ownerId: reason === "contract" ? "worker-b" : "worker-a",
         apart: [],
+        deliveries: [],
         pools,
         control: { server: POOLER, pool: "control-runtime" },
         databases,
@@ -4940,7 +4976,9 @@ describe("platform-worker category host wiring", () => {
   it("publishes the passes and blocked streams of TypeScript and native groups for their alerts", () => {
     const source = mainSource.replace(/\s+/gu, "");
     expect(source).toContain("recordProjectionPass=trackProjectionPasses(runtime.projectionGroups);");
-    expect(source).toContain("observer:observeProjectionPasses(createWorkerObserver(");
+    expect(source).toContain("constobserver=observeProjectionPasses(createWorkerObserver(");
+    // Both kinds of loop take it: the worker's own and the host's schedule of its jobs.
+    expect(source.match(/observer,onError,/gu)).toHaveLength(2);
     expect(source).toContain("=>recordProjectionPass(runnerName,step,positions)");
     expect(source).toContain("onStatus:recordProjectionStatus,");
     // Each of the four pumps takes onPass and onStatus from here.
@@ -5061,6 +5099,43 @@ describe("platform-worker category host wiring", () => {
     expect(ready.indexOf("nativeSchedule.unverified()")).toBeLessThan(ready.indexOf('c.json({ status: "ok" })'));
   });
 
+  it("lets the host run its jobs by itself only beside its groups' schedule, and then asks for none of them", () => {
+    expect([undefined, "off", " native "].map((mode) => loadNativeJobSchedule(mode, "native"))).toEqual([
+      "off",
+      "off",
+      "native",
+    ]);
+    // Taking the groups' schedule back must not need this setting to go first.
+    expect(loadNativeJobSchedule("native", "off")).toBe("off");
+    expect(() => loadNativeJobSchedule("on", "native")).toThrow("must be off or native");
+    const flat = mainSource.replace(/\s+/gu, "");
+    expect(flat).toContain(
+      'constnativeJobSchedule=config.nativeJobSchedule==="native"&&discoveryCategory.state==="native"?discoveryCategory.jobSchedule:undefined;',
+    );
+    // One or the other loop has the group, for as long as the worker lives.
+    const choice = flat.indexOf("if(nativeJobSchedule&&group.name===NATIVE_JOBS_RUNNER_GROUP){");
+    expect(choice).toBeGreaterThan(0);
+    const own = flat.indexOf("return{...group,loop};}constloop=createWorkerRunnerLoop({", choice);
+    expect(own).toBeGreaterThan(choice);
+    expect(flat.slice(choice, own)).toContain("jobs:group.runners.map((runner)=>runner.name),");
+    // The host takes the two other admissions under the leases of this worker.
+    const host = readFileSync(new URL("../native/src/bin/discovery-projections.rs", import.meta.url), "utf8");
+    for (const [name, lease] of [
+      ["LONG", NOTIFICATION_DISPATCH_ADMISSION_LEASE],
+      ["DELIVERY", DELIVERY_ADMISSION_LEASE],
+    ])
+      expect(host).toContain(`const ${name}_ADMISSION: &str = "${lease!.replace("projection-host-admission:", "")}";`);
+    // It has every hosted job, and no other group has one of them.
+    expect(flat).toContain("constisHosted=(runner:WorkerRunner)=>hostedJobRunners.includes(runner);");
+    expect(flat).toContain(
+      "nativeJobSchedule?[...turnTakingJobRunners,...apartJobRunners,...jobRunners.dispatch.filter(isHosted)]:turnTakingJobRunners,",
+    );
+    expect(flat).toContain(
+      "nativeJobSchedule?jobRunners.dispatch.filter((runner)=>!isHosted(runner)):jobRunners.dispatch,",
+    );
+    expect(flat).toContain("APART_NATIVE_JOBS_RUNNER_GROUP,nativeJobSchedule?[]:apartJobRunners,1),");
+  });
+
   it("holds the startup admission from before the Settlement bootstrap pool until the host is ready", () => {
     const flat = mainSource.replace(/\s+/gu, " ");
     const admitted = flat.indexOf("await admitDiscoveryCategoryStartup(");
@@ -5100,7 +5175,7 @@ describe("platform-worker category host wiring", () => {
       "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, name, ),",
     );
     expect(host).toContain(
-      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.easyPost ? { easyPost: input.easyPost } : {}), ...(input.voyage ? { voyage: input.voyage } : {}), ...(input.googleShopping ? { googleShopping: input.googleShopping } : {}), ...(input.googleMerchant ? { googleMerchant: input.googleMerchant } : {}), ...(input.email ? { email: input.email } : {}), ...(input.catalogPictures ? { catalogPictures: input.catalogPictures } : {}), ...(input.evidence ? { evidence: input.evidence } : {}), ...(input.ebay ? { ebay: input.ebay } : {}), ...(input.prepaidBalance === undefined ? {} : { prepaidBalance: input.prepaidBalance }), ...(input.ebayListings ? { ebayListings: input.ebayListings } : {}), ...(input.listingPictures ? { listingPictures: input.listingPictures } : {}), ...(idle ? { idle } : {}), ...(input.local ? { local: input.local } : {}), };",
+      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.easyPost ? { easyPost: input.easyPost } : {}), ...(input.voyage ? { voyage: input.voyage } : {}), ...(input.googleShopping ? { googleShopping: input.googleShopping } : {}), ...(input.googleMerchant ? { googleMerchant: input.googleMerchant } : {}), ...(input.email ? { email: input.email } : {}), ...(input.catalogPictures ? { catalogPictures: input.catalogPictures } : {}), ...(input.evidence ? { evidence: input.evidence } : {}), ...(input.ebay ? { ebay: input.ebay } : {}), ...(input.prepaidBalance === undefined ? {} : { prepaidBalance: input.prepaidBalance }), ...(input.ebayListings ? { ebayListings: input.ebayListings } : {}), ...(input.listingPictures ? { listingPictures: input.listingPictures } : {}), ...(idle ? { idle } : {}), ...(input.telemetry ? { telemetry: input.telemetry } : {}), ...(input.local ? { local: input.local } : {}), };",
     );
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, ...(selected ? { schedule: selected } : {}), urls: input.urls, logger: input.logger, admission: { ...admission,",
