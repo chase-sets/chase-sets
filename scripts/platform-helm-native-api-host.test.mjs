@@ -11,6 +11,7 @@ import {
   nativeApiContexts,
   nativeApiHostOf,
   nativeApiPreviewContexts,
+  nativeApiPreviewExcept,
   nativeApiPreviewHost,
   nativeApiProductionContexts,
   nativeApiProductionExcept,
@@ -21,6 +22,7 @@ import {
   manualSyncRoutes,
   nativeApiStagingExcept,
   nativeApiStagingHost,
+  nativeApiStreamRoutes,
 } from "./render-platform-helm-values.mjs";
 
 const chart = "infrastructure/helm/platform";
@@ -71,6 +73,7 @@ const withApi = (values, change) => ({
 });
 
 const crates = {
+  "agent-tools": "deployables/platform-api/native",
   auth: "bounded-contexts/auth/support/runtime-support/auth-api",
   catalog: "bounded-contexts/catalog/support/authoring-support/catalog-api",
   "catalog-promotions": "bounded-contexts/catalog/support/authoring-support/catalog-promotions-api",
@@ -96,18 +99,31 @@ const crates = {
   settlement: "bounded-contexts/settlement/features/payouts/api/settlement-api",
 };
 /** The file of a mount, where it is not the `routes.rs` of its crate. */
-const mountFiles = { "operator-session": "lib.rs", "policy-console": "policy_console.rs" };
-/** The context whose projections the reads of a mount that is no context wait for. */
+const mountFiles = {
+  "agent-tools": "agent_tools.rs",
+  "operator-session": "lib.rs",
+  "policy-console": "policy_console.rs",
+};
+/** The sources of a mount without its tests. That of agents' tools is a part of the host itself. */
+const sourcesOf = (context) =>
+  globSync(
+    context === "agent-tools"
+      ? ["agent_tools.rs", "agent_tools/**/*.rs"].map((files) => `${crates[context]}/src/${files}`)
+      : `${crates[context]}/src/**/*.rs`,
+  ).filter((file) => !file.endsWith("tests.rs"));
+/** The context whose projections the reads of a mount that is no context wait for, or null where none waits. */
 const waited = {
+  "agent-tools": null,
   "catalog-promotions": "catalog",
   "operator-session": "catalog",
   "platform-control": "platform-operations",
   "policy-console": "platform-operations",
 };
-const waitsAs = (context) => waited[context] ?? context;
+const waitsAs = (context) => (context in waited ? waited[context] : context);
+const waiting = (answered) => Object.keys(answered).filter((context) => waitsAs(context) !== null);
 /**
- * Where open streams are counted, and how. The host leaves every stream to the TypeScript API unless it has
- * the database and counts them there too, which is what turns its streams on.
+ * Where open streams and the calls of agents' tools are counted, and how. The host leaves all of them to the
+ * TypeScript API unless it has the database and counts them there too.
  */
 const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
 /**
@@ -208,7 +224,7 @@ describe("the platform API's native host in its pod", () => {
     );
     const { containers, volumes } = workload(all).spec.template.spec;
     const [api, native] = containers.map(settings);
-    const except = environment === "staging" ? nativeApiStagingExcept : [];
+    const except = environment === "staging" ? nativeApiStagingExcept : nativeApiPreviewExcept;
     expect(native.PLATFORM_API_NATIVE_CONTEXTS).toEqual({ value: Object.keys(contexts).sort().join(",") });
     const service = all.find((one) => one.kind === "Service" && isApi(one) && !one.metadata.name.endsWith("-canary"));
     expect(native.HOSTS).toEqual({ value: `${service.metadata.name},api.example.test,shop.example.test` });
@@ -220,7 +236,7 @@ describe("the platform API's native host in its pod", () => {
       ...(except.length > 0 ? ["PLATFORM_API_NATIVE_EXCEPT"] : []),
       // Staging keeps fewer connections than the TypeScript API, as production does.
       ...(environment === "staging" ? ["DATABASE_POOL_MAX"] : []),
-      "REALTIME_STREAM_LIMITER",
+      ...("agent-tools" in contexts ? [] : ["REALTIME_STREAM_LIMITER"]),
     ];
     expect(native.PLATFORM_API_NATIVE_EXCEPT?.value).toBe(except.length > 0 ? except.join(",") : undefined);
     const shared = Object.entries(native).filter(([name]) => !own.includes(name));
@@ -273,14 +289,16 @@ describe("the platform API's native host in its pod", () => {
     const stock = "POST /api/inventory/checkout-reservations";
     const except = ["GET /api/marketplace/items", ...photos, ...manualSyncRoutes, ...connections, stock, ...writes];
     expect(nativeApiStagingExcept).toEqual(except);
-    expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
+    expect(nativeApiPreviewHost.nativeHost.env.PLATFORM_API_NATIVE_EXCEPT).toBe(nativeApiStreamRoutes.join(","));
   });
 
-  it("signs people in and registers them in previews only", () => {
-    const { auth, ...others } = nativeApiPreviewContexts;
+  it("signs people in, registers them and answers agents' calls in previews only", () => {
+    const { auth, "agent-tools": tools, ...others } = nativeApiPreviewContexts;
     expect(auth).toBeDefined();
+    expect(tools).toBeDefined();
     expect(others).toEqual(nativeApiContexts);
     expect(nativeApiProductionContexts).not.toHaveProperty("auth");
+    expect(nativeApiProductionContexts).not.toHaveProperty("agent-tools");
   });
 
   it("answers its contexts in production with the TypeScript API's own settings and no others", () => {
@@ -340,11 +358,12 @@ describe("the platform API's native host in its pod", () => {
   it.each([
     ["staging", nativeApiContexts, nativeApiStagingHost, nativeApiStagingExcept],
     ["production", nativeApiProductionContexts, nativeApiProductionHost, nativeApiProductionExcept],
-    ["preview", nativeApiPreviewContexts, nativeApiPreviewHost, []],
+    ["preview", nativeApiPreviewContexts, nativeApiPreviewHost, nativeApiPreviewExcept],
   ])("is given the database of every context it reads in %s", (_environment, answered, { nativeHost }, except) => {
     for (const [context, reads] of Object.entries(answered)) {
-      const files = globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs"));
-      const source = files.map((file) => readFileSync(file, "utf8")).join("\n");
+      const source = sourcesOf(context)
+        .map((file) => readFileSync(file, "utf8"))
+        .join("\n");
       // A crate may have another mount beside its context's.
       const mount = readFileSync(`${crates[context]}/src/${mountFiles[context] ?? "routes.rs"}`, "utf8");
       const [, listed] =
@@ -396,7 +415,7 @@ describe("the platform API's native host in its pod", () => {
       const mounts = "infrastructure/bounded-context-runtime/native-api-mounts";
       const handled = JSON.parse(readFileSync(`${mounts}/handled-events.json`, "utf8"));
       const { componentEnv } = host.nativeHost;
-      const unread = Object.keys(answered).flatMap((context) =>
+      const unread = waiting(answered).flatMap((context) =>
         Object.entries(handled[waitsAs(context)] ?? {})
           // A reaction keeps to its checkpoint in both.
           .filter(([, events]) => events !== null)
@@ -406,7 +425,7 @@ describe("the platform API's native host in its pod", () => {
       );
       expect([...new Set(unread)]).toEqual([]);
       // Each of them, so that none of these passes for want of a list.
-      expect(Object.keys(answered).filter((context) => !(waitsAs(context) in handled))).toEqual([]);
+      expect(waiting(answered).filter((context) => !(waitsAs(context) in handled))).toEqual([]);
     },
   );
 
@@ -427,7 +446,7 @@ describe("the platform API's native host in its pod", () => {
   it.each([
     ["staging", nativeApiContexts, buildPlatformHelmStagingValues, ofSomeContexts, nativeApiStagingExcept],
     ["production", nativeApiProductionContexts, buildPlatformHelmProductionValues, ofOrders, nativeApiProductionExcept],
-    ["preview", nativeApiPreviewContexts, buildPlatformHelmPreviewValues, ofSomeContexts, []],
+    ["preview", nativeApiPreviewContexts, buildPlatformHelmPreviewValues, ofSomeContexts, nativeApiPreviewExcept],
   ])(
     "is given every setting it reads that the TypeScript API has in %s",
     (_environment, answered, build, some, except) => {
@@ -447,9 +466,7 @@ describe("the platform API's native host in its pod", () => {
           ? globSync(`${reviews}/src/promotion/{rollout.rs,rollout/*.rs}`)
           : []),
         // Wherever its crate names one.
-        ...Object.keys(answered).flatMap((context) =>
-          globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs")),
-        ),
+        ...Object.keys(answered).flatMap(sourcesOf),
       ].map((file) => readFileSync(file, "utf8").split("#[cfg(test)]\nmod tests")[0]);
       const read = new Set(
         sources.flatMap((source) => [...source.matchAll(/"([A-Z][A-Z0-9_]+)"/gu)].map(([, name]) => name)),
@@ -475,10 +492,12 @@ describe("the platform API's native host in its pod", () => {
       const apart = [...streams, ...withheld];
       expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !apart.includes(name))));
       expect(native.filter((name) => [...withheld, stripeKey].includes(name))).toEqual([]);
-      // Streams stay with the TypeScript API, which counts them in that database.
+      // Streams stay with the TypeScript API, which counts them in that database. Where agents' calls are counted
+      // here too, both are told the same and the exceptions name the streams.
       const isControlRead = nativeApiReads(answered, except).has("control");
       expect(native.filter((name) => streams.includes(name)).sort()).toEqual(isControlRead ? streams : []);
-      expect(given.REALTIME_STREAM_LIMITER).toEqual(isControlRead ? { value: "memory" } : undefined);
+      const counted = "agent-tools" in answered ? settings(containers[0]).REALTIME_STREAM_LIMITER : { value: "memory" };
+      expect(given.REALTIME_STREAM_LIMITER).toEqual(isControlRead ? counted : undefined);
     },
   );
 

@@ -3,7 +3,7 @@
 //! decided so.
 
 use chase_sets_api_mounts::{Asked, Rule};
-use chase_sets_platform_api::{CONTEXTS, config::Config};
+use chase_sets_platform_api::{CONTEXTS, called, config::Config, streams::ROUTES};
 use corten::http::{HeaderMap, HeaderName, HeaderValue, Method, header::CONTENT_LENGTH};
 
 const STAGING: &str = include_str!("../../../../infrastructure/helm/platform/values.staging.yaml");
@@ -521,6 +521,20 @@ const NOT_IN_PREVIEWS: &[&str] = &[
     "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",
 ];
 
+/// The tools of agents that previews leave to the TypeScript API although they are written here. A tool whose route
+/// is not answered goes here with it.
+const TOOLS_NOT_IN_PREVIEWS: &[&str] = &[
+    // Without `catalog-providers`.
+    "catalog.create-scopes-from-proposals",
+    // Without the account at the carrier.
+    "checkout.select-saved-address",
+    "fulfillment.advance-shipment",
+    "fulfillment.purchase-label",
+    "fulfillment.void-label",
+    // Without `seller-desk`.
+    "marketplace.get-seller-attention-queue",
+];
+
 /// The reads production answers natively, by context. A context's next read reaches production with the
 /// release that has it, so it goes here, or into `nativeApiProductionExcept` of
 /// `scripts/render-platform-helm-values.mjs` until it was in staging for a while.
@@ -784,6 +798,15 @@ fn charted(values: &str, name: &str) -> Option<String> {
     setting(values, name).or_else(given)
 }
 
+/// Whether the chart gives this host a setting of the TypeScript API.
+fn is_given(values: &str, name: &str) -> bool {
+    let (_, named) = values.split_once("componentEnv:\n").unwrap();
+    let mut names = named
+        .lines()
+        .map_while(|line| line.trim().strip_prefix("- \"")?.strip_suffix('"'));
+    names.any(|given| given == name)
+}
+
 /// How a host with these values starts. Every database has one address here, whether or not the chart gives it one.
 fn configured(values: &str) -> Config {
     let var = |name: &str| match name {
@@ -793,12 +816,18 @@ fn configured(values: &str) -> Config {
         // No environment has one yet. With it the queued decisions of the Catalog go to the TypeScript API.
         "CATALOG_PROVIDER_SEND_WINDOW_ENABLED" => Some("false".into()),
         "DATABASE_URL" => Some("postgresql://nobody@localhost:1/none".into()),
-        _ if is_control(name) => charted(values, name),
+        "PLATFORM_CONTROL_DATABASE_URL" => {
+            is_given(values, name).then(|| "postgresql://nobody@localhost:1/control".into())
+        }
+        "REALTIME_STREAM_LIMITER" => charted(values, name),
+        // The host leaves the search to the TypeScript API over a number that it cannot read.
+        _ if is_control(name) || name.starts_with("DISCOVERY_") => charted(values, name),
         _ => None,
     };
     let settings = |name: &str| {
         let mut known = CONTEXTS.iter().flat_map(|context| context.settings);
         let is_one = known.any(|setting| setting.name == name) && !is_control(name);
+        let is_one = is_one && is_given(values, name);
         is_one.then(|| "something".to_owned())
     };
     Config::from(|name| var(name).or_else(|| settings(name)), CONTEXTS).unwrap()
@@ -862,7 +891,8 @@ fn a_change_is_native_in_staging_only_where_that_was_decided() {
 /// A preview is where a change can be tried before staging makes it.
 #[test]
 fn a_preview_makes_every_change_of_the_contexts_it_answers() {
-    assert_eq!(setting(PREVIEW, "PLATFORM_API_NATIVE_EXCEPT"), None);
+    let except = setting(PREVIEW, "PLATFORM_API_NATIVE_EXCEPT").unwrap();
+    assert!(except.split(',').all(|route| route.starts_with("GET ")));
     let named = setting(PREVIEW, "PLATFORM_API_NATIVE_CONTEXTS").unwrap();
     let mounts = CONTEXTS.iter().map(|context| context.mount);
     let mounts = mounts.filter(|mount| named.split(',').any(|name| name == mount.name));
@@ -922,5 +952,27 @@ fn no_environment_answers_for_the_health_of_the_typescript_api() {
                 .split(',')
                 .any(|name| name.trim() == "platform-health")
         );
+    }
+}
+
+/// Calls of agents' tools are counted where streams are, so a host that answers those would answer these too.
+#[test]
+fn no_environment_answers_with_a_stream() {
+    for values in [STAGING, PREVIEW, PRODUCTION] {
+        let config = configured(values);
+        let rules = config.ownership.answered();
+        let streams = rules.filter(|rule| ROUTES.contains(&rule.path));
+        assert_eq!(streams.count(), 0);
+    }
+}
+
+/// What a tool needs and a host lacks leaves the tool to the TypeScript API without a word, so it is said here.
+#[tokio::test]
+async fn agents_are_answered_in_previews_by_every_tool_but_these() {
+    let [answered, left] = called(&configured(PREVIEW)).unwrap();
+    assert_eq!(left, TOOLS_NOT_IN_PREVIEWS);
+    assert!(answered.len() > 200, "{}", answered.len());
+    for values in [STAGING, PRODUCTION] {
+        assert_eq!(called(&configured(values)), None);
     }
 }
