@@ -96,6 +96,13 @@ cards without a number take a turn all of its 40 seconds fails for that and does
 `src/tcgdex/variants.rs` puts right what TCGdex is known to say wrongly of a card's printings. A card it
 knows no version of has the finish TCGplayer sells it in, else the one its name, number and rarity
 tell or that is listed there by number, else the variant "Unclassified Variant - Unknown Finish".
+In some Asian sets its mark for an ordinary card is not relied on where no price confirms it: the card
+is a foil in the Japanese sets listed there, and has the unknown finish elsewhere. The printed count
+that tells which cards these are comes from the card, or from its set where the card leaves it out.
+The holos of seven Japanese sets, listed there by number, become foils in the same case and keep the
+reverse foils they have.
+Seven English cards listed there by set and number get another name or rarity. The observation and its
+hash have the corrected name, and the payload keeps what TCGdex sent.
 
 ### When TCGdex cannot answer
 

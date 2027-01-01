@@ -104,12 +104,17 @@ export const forOffer = (one: string | null, listing_id: string | null, change: 
   ...change,
 });
 
-/** Empties the lists, and forgets who ships from where and what is known of a seller. */
-export async function start(bench: Bench) {
-  await begin(bench);
+/** Takes every line off the lists, of their pages too. */
+export async function clear(bench: Bench) {
   for (const [owner, lineId] of listed)
     await note(bench, owner, [["checkout.sell-list.line-removed", { sellerAccountId: owner, lineId }]]);
   listed = [];
+  await inCheckout(bench, "DELETE FROM checkout_sell_list_line_pages");
+}
+/** Empties the lists, and forgets who ships from where and what is known of a seller. */
+export async function start(bench: Bench) {
+  await begin(bench);
+  await clear(bench);
   await inCheckout(bench, "DELETE FROM checkout_ship_from_addresses");
   for (const side of sides)
     await bench.databases.on(side, "settlement").query("DELETE FROM settlement_account_risk_sources");
