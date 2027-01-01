@@ -103,11 +103,11 @@ export const dailyImports = alone(async (bench, scrydex) => {
     await ask(`a set of ${unit.unit}`, chosen(unit, { ...base, productLineId: "3" }), "none");
 
   asks("the previews", never);
-  // What only a list of the provider can tell, and one product. Nobody can be asked here.
+  // What only a list of the provider can tell. Nobody can be asked here.
   const scryfall = free.find(({ provider_key }) => provider_key === "scryfall");
   await ask("a series of TCGdex", chosen(tcgdex!, { seriesId: "base" }), "none", true);
   const product = { expansionId: "blb", expansionName: "Bloomburrow", productId: "p-1" };
-  await ask("one product", chosen(scryfall!, product), undefined, true);
+  await ask("one product", chosen(scryfall!, product));
   await ask("one product of no set", chosen(scryfall!, { productId: "p-1" }), "none");
   await ask("one product of another language", chosen(scryfall!, { ...product, "filter.language": "ja" }), "none");
 
