@@ -1798,13 +1798,28 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     const [node, native] = [await whole("whole-node-1", "node"), await whole("whole-native-1", "native")];
     const before: Record<GroupName, number> = { waitlist: 0, "user-preferences": 0 };
     for (const group of groupNames) before[group] = (await level(group, await append(group), 180_000)).position;
-    for (const ending = performance.now() + 60_000; performance.now() < ending; await sleep(400))
-      for (const group of groupNames) await append(group);
+    // Each of the two hundred other groups is set up first, so the two are not on time yet.
+    const began = performance.now();
     for (const group of groupNames) {
+      const turnsTaken = await until("both workers to have passed " + group, 400_000, async () => {
+        for (const name of groupNames) await append(name);
+        await sleep(300);
+        const taken = await applications(group, before[group]);
+        return taken.length === 2 && taken;
+      }).finally(async () =>
+        note(
+          "the groups each worker passed last: " +
+            JSON.stringify(
+              await rowsOf(
+                pools.control!,
+                "SELECT owner_id, count(*)::int FROM platform_runner_statuses WHERE runner_kind = 'projection-group' GROUP BY 1 ORDER BY 1",
+              ),
+            ),
+        ),
+      );
+      const shares = turnsTaken.map((row) => row.owner + " " + row.count).join();
+      note(group + ", passes in " + Math.round((performance.now() - began) / 1_000) + " s: " + shares);
       await level(group, appended[group].length, 180_000);
-      const turnsTaken = await applications(group, before[group]);
-      note(group + ", passes in 60 s with Node and without: " + turnsTaken.map((row) => row.count).join());
-      expect(turnsTaken.length).toBe(2);
       await proven(group);
     }
     const beats = await rowsOf<{ worker_id: string; runtime: string | null; events: number }>(
@@ -1824,11 +1839,11 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       expect(JSON.stringify(await answer.json())).toContain(native.id);
     }
     // No job has begun more often than its interval allows, whichever worker ran it.
-    const began = await rowsOf<{ name: string }>(
+    const early = await rowsOf<{ name: string }>(
       pools.control!,
       "SELECT runner_name AS name FROM platform_scheduled_runners WHERE next_run_at < last_started_at + make_interval(secs => interval_ms / 1000.0) ORDER BY 1",
     );
-    expect(began).toEqual([]);
+    expect(early).toEqual([]);
     for (const worker of [node, native]) expect(await worker.signal("SIGTERM"), worker.id).toBe(0);
     expect(
       await rowsOf(
