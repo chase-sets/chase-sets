@@ -13,7 +13,12 @@ import type { NotificationOutbox } from "@chase-sets/outbound-messaging";
 import { createPostgresNotificationOutbox } from "@chase-sets/notification-outbox";
 import { createPolicyCache } from "@chase-sets/platform-policy/cache";
 import { createPolicyRuntime, type PolicyRuntime } from "@chase-sets/platform-policy/runtime";
-import type { InventoryCurrentItemAuthority, InventoryItemGradedCardAuthority, ListingPhotoStorage } from "./index";
+import type {
+  InventoryCurrentItemAuthority,
+  InventoryItemGradedCardAuthority,
+  ListingPhotoStorage,
+  OutsideListingAuthority,
+} from "./index";
 import { createMarketplaceCommercialTermsResolver, type CommercialTermsResolver } from "../../api";
 import { createMarketplaceListingRuntime } from "../../features/listings/api/runtime";
 import type { ListingPhotoImageWork } from "../../features/listings/api/listing-photo-line";
@@ -56,6 +61,7 @@ export type MarketplaceServiceOptions = Readonly<{
   inventoryItemGradedCardAuthority?: InventoryItemGradedCardAuthority;
   /** Absent keeps Listing creation from an Inventory snapshot through `POST /listings` closed. */
   inventoryCurrentItemAuthority?: InventoryCurrentItemAuthority;
+  outsideListingAuthority?: OutsideListingAuthority;
   managedOfferPricing?: ManagedOfferPricing;
   /** Absent leaves reviews of unlisted stock waiting; only the worker prices and lists. */
   openingPrices?: OpeningPrices;
@@ -164,6 +170,7 @@ export function createMarketplaceServices(
     ...(options.inventoryCurrentItemAuthority
       ? { inventoryCurrentItemAuthority: options.inventoryCurrentItemAuthority }
       : {}),
+    ...(options.outsideListingAuthority ? { outsideListingAuthority: options.outsideListingAuthority } : {}),
     eventStore,
     checkpointStore,
     db,

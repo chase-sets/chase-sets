@@ -153,6 +153,8 @@ export const marketplaceEnglishTranslations = {
     "We're still loading this item's details. Nothing was changed. Try again in a few minutes.",
   "marketplace.features.listings.api.route.error.quantitySold":
     "Every unit you offered here has sold. Set how many are for sale now to put this listing back on sale.",
+  "marketplace.features.listings.api.route.error.listedElsewhere":
+    "This card came from one of your eBay listings, and it could sell there too. Move that listing to Chase Sets first, or check your eBay listings if it has ended.",
   "marketplace.features.listings.api.route.error.commandRejected":
     "This listing change is not available. Check the listing details and try again.",
   "marketplace.features.listings.api.route.error.bulkPriceUpdateInvalid":

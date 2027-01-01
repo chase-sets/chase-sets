@@ -63,6 +63,7 @@ import {
 } from "@chase-sets/catalog/server";
 import { createBuyerOfferPricing, createPricingHostPorts, type PricingHostPorts } from "@chase-sets/pricing/server";
 import {
+  createEbayCardOriginAuthority,
   isChannelsServices,
   connectorAuditMiddleware,
   listHeldChannelPickOrders,
@@ -772,6 +773,7 @@ export function createPlatformApiHost(
           }
         : {}),
       inventorySavedListImportBatchCreator,
+      ...(channelsPool ? { outsideListingAuthority: createEbayCardOriginAuthority(channelsPool) } : {}),
       marketplaceChannelInboundClamp: createMarketplaceChannelInboundClampCapability(Boolean(marketplacePool), () =>
         readMarketplaceChannelInboundClampSource(runtime?.services.marketplace),
       ),

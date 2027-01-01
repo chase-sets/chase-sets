@@ -80,6 +80,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
       case "certification-number-invalid":
       case "quantity-exceeds-stock":
       case "quantity-sold":
+      case "listed-elsewhere":
       case "command-rejected":
         return error.code;
       default:

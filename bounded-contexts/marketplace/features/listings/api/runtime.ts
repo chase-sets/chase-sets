@@ -38,6 +38,7 @@ import {
   type BulkAppendLaneItem,
 } from "@chase-sets/platform-runtime/bulk-append-lane";
 import type { CommercialTermsResolver } from "../../../api";
+import { isListedElsewhere } from "../../../support/request-support/outside-listing";
 import type { MarketplaceRuntimeDeps } from "../../../support/runtime-support";
 import {
   CommercialTermsDomainError,
@@ -3377,8 +3378,12 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           const listing = await loadOwnedListingState(params.listingId, params.accountId);
           assertNativeListingCommand(listing);
           assertListingQuantityLeft(listing);
-          assertListingCertificationNumberForPublication(listing);
           assert(listing.inventoryItemId, "Listing inventory item is missing.");
+          // Only who decides to sell is asked. A system caller puts back what was on sale before.
+          if (!repricing && params.expectedVersion === undefined)
+            if (await isListedElsewhere(deps, params.accountId, listing.inventoryItemId))
+              throw new MarketplaceListingDomainError("listed-elsewhere", "The item may sell in an outside listing.");
+          assertListingCertificationNumberForPublication(listing);
           assert(listing.priceAmount, "Listing price is missing.");
           assert(listing.productMeasureSnapshot, "Listings require a resolved shipping measure before publication.");
           const evaluatedAt = new Date().toISOString();

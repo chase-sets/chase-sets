@@ -13,6 +13,7 @@ import {
   spendListingCensusCall,
 } from "../../ebay-connection/read-model/listing-census-budget";
 import { CensusRefused, failure, naming } from "../../ebay-listing-labels/api/runtime";
+import { rememberAddedCards } from "../../ebay-card-origins/read-model/store";
 import { readListedSlabs } from "../../ebay-publication/read-model/new-listings";
 import {
   groupSkipped,
@@ -264,7 +265,7 @@ export function createEbayListingStock(deps: {
     const until = Date.now() + (deps.addMs ?? addMs);
     for (const row of await readStockRows(deps.db, target)) {
       if (row.status !== "waiting") continue;
-      if (Date.now() >= until) return;
+      if (Date.now() >= until) break;
       const { listing } = row;
       try {
         const result = listed.has(listing.certificate)
@@ -298,6 +299,7 @@ export function createEbayListingStock(deps: {
         });
       }
     }
+    await rememberAddedCards(deps.db, target.accountId);
   }
 
   /** Reads the list that waits longest. Returns how much was done, so the job asks again until it is none. */
