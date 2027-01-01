@@ -687,8 +687,8 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
   afterEach(({ task }) => {
     failed ||= task.result?.state === "fail";
   });
-  const step = (title: string, run: () => Promise<void>) =>
-    it(title, { timeout: 900_000 }, async ({ skip }) => {
+  const step = (title: string, run: () => Promise<void>, timeout = 900_000) =>
+    it(title, { timeout }, async ({ skip }) => {
       if (failed) skip();
       await run();
     });
@@ -1754,13 +1754,14 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
   });
 
   /** One with every part there is, in TypeScript or as the worker without Node. Its keys open nothing. */
+  const everything = async () => {
+    const cases = await readFile(join(import.meta.dirname, "../native/tests/worker_cases.json"), "utf8");
+    return (JSON.parse(cases) as { everything: { env: Record<string, string> } }).everything.env;
+  };
   const whole = async (id: string, runtime: "node" | "native") => {
-    const cases = JSON.parse(
-      await readFile(join(import.meta.dirname, "../native/src/projections/worker_cases.json"), "utf8"),
-    ) as { everything: { env: Record<string, string> } };
     const settings = {
       ...Object.fromEntries(
-        Object.entries(cases.everything.env).filter(([key]) => !/DATABASE|^DEPLOYMENT_|^WORKER_ID$/u.test(key)),
+        Object.entries(await everything()).filter(([key]) => !/DATABASE|^DEPLOYMENT_|^WORKER_ID$/u.test(key)),
       ),
       ...(Object.assign({}, ...Object.values(bindings)) as Record<string, string>),
       CHANNELS_CREDENTIAL_KEYRING_JSON: JSON.stringify({
@@ -1789,16 +1790,33 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       [groups[group].checkpoint, after],
     );
   const stepWithout = (title: string, run: () => Promise<void>) => {
-    if (config?.program) step(title, run);
+    if (config?.program) step(title, run, 1_800_000);
   };
+  const states = () =>
+    rowsOf<{ state: string; error: string | null; count: number; first: string }>(
+      pools.control!,
+      "SELECT state, last_error AS error, count(*)::int AS count, min(runner_name) AS first FROM platform_runner_statuses WHERE runner_kind = 'projection-group' GROUP BY 1, 2 ORDER BY 1, 2",
+    );
 
   stepWithout("a worker without Node and one with it take turns, and each shows itself", async () => {
     await alone();
     for (const group of groupNames) await pace(group, 0);
-    const [node, native] = [await whole("whole-node-1", "node"), await whole("whole-native-1", "native")];
+    const native = await whole("whole-native-1", "native");
+    // It sets up each of the two hundred other groups, which takes its turns for that long.
+    const listed = (await everything()).WORKER_NATIVE_PROJECTION_GROUPS!.split(",").length;
+    const empty = performance.now();
+    let seen: Awaited<ReturnType<typeof states>> = [];
+    const isSetUp = async () => {
+      seen = await states();
+      await sleep(900);
+      return seen.length === 1 && seen[0]!.state === "caught-up" && seen[0]!.count >= listed;
+    };
+    await until("every group to be set up", 1_200_000, isSetUp).finally(() =>
+      note("groups after " + Math.round((performance.now() - empty) / 1_000) + " s: " + JSON.stringify(seen)),
+    );
+    const node = await whole("whole-node-1", "node");
     const before: Record<GroupName, number> = { waitlist: 0, "user-preferences": 0 };
     for (const group of groupNames) before[group] = (await level(group, await append(group), 180_000)).position;
-    // Each of the two hundred other groups is set up first, so the two are not on time yet.
     const began = performance.now();
     for (const group of groupNames) {
       const turnsTaken = await until("both workers to have passed " + group, 400_000, async () => {
@@ -1806,17 +1824,7 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
         await sleep(300);
         const taken = await applications(group, before[group]);
         return taken.length === 2 && taken;
-      }).finally(async () =>
-        note(
-          "the groups each worker passed last: " +
-            JSON.stringify(
-              await rowsOf(
-                pools.control!,
-                "SELECT owner_id, count(*)::int FROM platform_runner_statuses WHERE runner_kind = 'projection-group' GROUP BY 1 ORDER BY 1",
-              ),
-            ),
-        ),
-      );
+      });
       const shares = turnsTaken.map((row) => row.owner + " " + row.count).join();
       note(group + ", passes in " + Math.round((performance.now() - began) / 1_000) + " s: " + shares);
       await level(group, appended[group].length, 180_000);

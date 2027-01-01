@@ -9,7 +9,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { expect, it } from "vitest";
-import { createSchemaRoles, parityFixture, schemaPool, withNativeProgram } from "./native-program-parity.test-support";
+import { createSchemaRoles, parityFixture, schemaPool, withNativeProgram } from "./test-support/native-program-parity";
 
 /** Each role has the schema of its name. */
 const roles = ["upkeep_incumbent", "upkeep_native"] as const;
