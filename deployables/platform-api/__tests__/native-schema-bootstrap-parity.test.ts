@@ -764,9 +764,12 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     });
 
     it("waits for a table that is being made", async () => {
-      // It comes before the held one in the same text, so the statement has made it and nobody else can see it yet.
-      await only("collections").db.query("DROP TABLE event_projection_measure_publication_parts");
-      await handedOver("collections", held, waits);
+      // IF NOT EXISTS does not see a table whose statement is not done, so to send the same meanwhile is an error.
+      const { db } = only("channels");
+      await db.query("DROP TABLE channels_ebay_listing_looks");
+      await forget(first, "channels", ["20261228_channels_ebay_listing_looks"]);
+      // Its reference to the other table comes last, and waits for this.
+      await handedOver("channels", "LOCK TABLE channels_ebay_sale_links IN ROW EXCLUSIVE MODE", waits);
     });
 
     it("waits for an index that is being built", async () => {
