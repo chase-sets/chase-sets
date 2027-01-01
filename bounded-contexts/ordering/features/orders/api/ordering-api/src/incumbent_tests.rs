@@ -22,6 +22,8 @@ const CAPACITY: &str = include_str!("../../order-capacity.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const LIMITS: &str = include_str!("../../purchase-limits.ts");
 const CLAIMS: &str = include_str!("../../order-source-claims.ts");
+const INTERRUPTED: &str = include_str!("../../interrupted-order-release.ts");
+const JOBS: &str = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
 const ORDERED: &str = include_str!("../../ordered-lines.ts");
 const UNITS: &str = include_str!("../../listing-quantity-claims.ts");
 const ORDER: &str = include_str!("../../../domain/domain.ts");
@@ -479,7 +481,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "function maxCommitPosition(",
             "\nasync function getPurchaseWithDeliverySummary(",
-            0xaf17_03de_b6ef_c11b,
+            0xfc9a_cac4_149d_76d4,
         ),
         (
             RUNTIME,
@@ -540,6 +542,18 @@ fn the_typescript_is_the_one_this_follows() {
             "export const interruptedOrderCreationAfterSeconds",
             ";",
             0xc9ba_bf3e_55e9_29bb,
+        ),
+        (
+            INTERRUPTED,
+            "const abandonedAfterSeconds",
+            "",
+            0x9cbd_8cfc_88d8_63a4,
+        ),
+        (
+            JOBS,
+            "export function createOrderingInterruptedOrderRunners(",
+            "\n}\n",
+            0x4337_4f8f_a4bd_60a9,
         ),
         (
             ORDERED,
@@ -705,6 +719,17 @@ fn the_holds_of_an_order_are_looked_for_as_the_typescript_does() {
     let sql = part(GIVEN_BACK, "SELECT stream_id, MIN(", "`");
     let rows = "${INVENTORY_HOLD_SOURCE_LOOKUP_FETCH_ROWS}";
     assert_eq!(sql.replace(rows, "65"), cleanup::HOLDS);
+}
+
+#[test]
+fn the_claims_of_stopped_confirms_are_listed_as_the_typescript_does() {
+    use crate::interrupted::{ABANDONED_SECONDS, LIST};
+    assert_eq!(
+        part(INTERRUPTED, "SELECT source_type, source_reference_id", "`"),
+        LIST
+    );
+    assert!(INTERRUPTED.contains("const abandonedAfterSeconds = 30 * 60;"));
+    assert_eq!(ABANDONED_SECONDS, 30.0 * 60.0);
 }
 
 #[test]

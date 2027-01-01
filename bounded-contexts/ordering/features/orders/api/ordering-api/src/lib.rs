@@ -11,6 +11,7 @@ mod cleanup;
 pub mod for_checkout;
 #[cfg(test)]
 mod incumbent_tests;
+pub mod interrupted;
 mod orders;
 mod postage;
 mod postage_changes;
