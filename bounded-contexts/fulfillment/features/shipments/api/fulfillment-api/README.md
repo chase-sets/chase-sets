@@ -556,6 +556,9 @@ stored it.
    nevertheless is stored in the same transaction.
 11. A parcel without a name is recorded once under the id its form gives it. The same form again is told the
    version there is, and one with another facility or another custody is refused. Without an id it gets a new one.
+   A new one is refused where another already has its custody identifier, at whichever facility, and is told the
+   id of the first that has it. Both hosts take the same lock for an identifier in the transaction that stores
+   the parcel, and ask the stored events, since the pages can be behind.
 
 ## Settings
 
@@ -594,7 +597,7 @@ The host reads `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_CATALOG`, `DATABASE_URL
    `channels_ebay_order_lines`. For where an order ships also `channel_connections`,
    `channel_fulfillment_observations` and `channel_connector_inbound_payloads`, which holds buyers' addresses.
 4. Inventory: `inventory_channel_sku_links` and `inventory_storage_locations`.
-5. Catalog: `catalog_items`, `catalog_resolved_product_measures`, `catalog_dimensions`,
+5. Catalog: `catalog_items`, `catalog_item_product_measures`, `catalog_dimensions`,
    `catalog_dimension_options`, `catalog_external_product_references`,
    `catalog_external_catalog_item_references`, `catalog_source_observations`, `catalog_reference_records` and
    `catalog_reference_record_aliases`.

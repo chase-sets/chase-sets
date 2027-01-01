@@ -7,7 +7,7 @@ import type { Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
 import type { Ask, Door } from "./compare";
 import type { Side } from "./databases";
-import { after, evidence, fine, keepPictures } from "./fulfillment-evidence";
+import { after, custodyOf, evidence, fine, keepPictures } from "./fulfillment-evidence";
 import { savedPreferences, type Stored } from "./fulfillment-histories";
 import { facilities, fresh, open, openTracking, streamOf, unnamed, unnamedStream } from "./fulfillment-returns";
 import * as held from "./identity-attempts";
@@ -76,10 +76,14 @@ const arrival = (n: number, more: Row = {}): Row => ({
 const stray = (n: number, more: Row = {}): Row => ({
   unidentifiedPackageId: urp(n),
   ...parcel,
+  custodyIdentifier: `\u00a0${custodyOf(n)} `,
   owner: "facility",
   nextAction: " ask ",
   ...more,
 });
+/** A custody identifier is one parcel's. */
+const isOf = (n: number, custody: string) =>
+  `Package ${urp(n)} already has the custody identifier ${custody}. Give this package another one.`;
 const correction = (n: number, more: Row = {}): Row => ({
   returnShipmentId: rsh(n),
   facilityId: facilities.open,
@@ -453,6 +457,7 @@ export async function recorded(bench: Bench) {
     ["an odd package", { packageCondition: "wet" }, "Package condition is invalid."],
     ["an odd seal", { sealCondition: "wax" }, "Seal condition is invalid."],
     ["notes no database takes", { notes: "a\0b" }, internal],
+    ["a custody identifier no database takes", { custodyIdentifier: "a\0b" }, internal],
   ] as const satisfies readonly (readonly [string, Row, string])[])
     await change(bench, `a stray with ${name}`, record, stray(60, given), words);
   const its = { unidentifiedPackageId: urp(60), version: 1 };
@@ -460,11 +465,13 @@ export async function recorded(bench: Bench) {
   await change(bench, "a stray again", record, stray(60, { evidence: [], stationId: "other" }), its, 0);
   const reused = "This form already recorded a different package. Open the station again to record another one.";
   await change(bench, "another stray under its name", record, stray(60, { custodyIdentifier: "other" }), reused);
+  const shared = stray(63, { custodyIdentifier: `\t${custodyOf(60)}\u00a0` });
+  await change(bench, "another stray with its custody identifier", record, shared, isOf(60, custodyOf(60)));
   // Only how an id begins is looked at.
-  const odd = stray(60, { unidentifiedPackageId: " urp_parity ", measuredWeightOunces: undefined });
+  const odd = stray(63, { unidentifiedPackageId: " urp_parity ", measuredWeightOunces: undefined });
   const named = { unidentifiedPackageId: "urp_parity", version: 1 };
   await change(bench, "a stray with a name of its own", record, odd, named);
-  await sameKept(bench, "what was kept of parcels nobody can name", 25);
+  await sameKept(bench, "what was kept of parcels nobody can name", 27);
 }
 
 /** Another change is stored while this one is made. */
@@ -488,18 +495,28 @@ export async function heldUp(bench: Bench) {
   ];
   const known: Stored = [
     "fulfillment.unidentified-return-package.recorded.v1",
-    { unidentifiedPackageId: urp(61), facilityId: facilities.fresh, custodyIdentifier: "custody-1" },
+    { unidentifiedPackageId: urp(61), facilityId: facilities.fresh, custodyIdentifier: custodyOf(61) },
   ];
+  /** Another parcel is about to be stored with the custody identifier of this one. */
+  const custody = async (client: PgPoolClient, side: Side) => {
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('return_custody_identifier:' || $1::text, 0))", [
+      custodyOf(64),
+    ]);
+    const payload = { ...known[1], unidentifiedPackageId: urp(65), custodyIdentifier: custodyOf(64) };
+    await first(unnamedStream(65), 0, [known[0], payload])(client, side);
+  };
+  const isTaken = isOf(65, custodyOf(64));
   const n = unnamed.overtaken;
   const found: Stored = [
     "fulfillment.unidentified-return-package.reconciled.v1",
     { unidentifiedPackageId: urp(n), returnShipmentId: rsh(open.ready), reason: "First" },
   ];
-  for (const [name, hold, tool, given, words] of [
-    ["a correction", first(streamOf(open.overtaken), 2, seen), correct, correction(open.overtaken), overtaken],
-    ["a return", first(streamOf(fresh.overtaken), 1, taken), take, arrival(fresh.overtaken), null],
-    ["a stray", first(unnamedStream(61), 0, known), record, stray(61), overtaken],
-    ["a parcel", first(unnamedStream(n), 1, found), reconcile, match(n, open.ready), overtaken],
+  for (const [name, hold, tool, given, words, later] of [
+    ["a correction", first(streamOf(open.overtaken), 2, seen), correct, correction(open.overtaken), overtaken, null],
+    ["a return", first(streamOf(fresh.overtaken), 1, taken), take, arrival(fresh.overtaken), null, null],
+    ["a stray", first(unnamedStream(61), 0, known), record, stray(61), overtaken, null],
+    ["a parcel", first(unnamedStream(n), 1, found), reconcile, match(n, open.ready), overtaken, null],
+    ["a stray whose custody identifier is taken", custody, record, stray(64), isTaken, isTaken],
   ] as const) {
     const ask = asks(bench, tool, given);
     const behind = `${name} that somebody else is ahead of`;
@@ -520,11 +537,11 @@ export async function heldUp(bench: Bench) {
       ["again", ask],
       ["under another key", asks(bench, tool, given)],
     ] as const) {
-      expected(bench, `${name}, ${how}`, await same(bench.compare, `${name}, ${how}`, 200, again), null);
+      expected(bench, `${name}, ${how}`, await same(bench.compare, `${name}, ${how}`, 200, again), later);
       await held.align(bench, context);
     }
   }
-  await sameKept(bench, "what was kept of who was not first", 12);
+  await sameKept(bench, "what was kept of who was not first", 15);
 }
 
 /** Where something cannot be read or stored, the caller is told no more than that. */
