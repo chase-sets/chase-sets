@@ -15,7 +15,7 @@ import {
   withNativeProgram,
   type NativeProgram,
   type ParityFixture,
-} from "./test-support/native-program-parity";
+} from "./__tests__/native-program-parity";
 import { attributeProjectionHotLag } from "./projection-hot-lag-evidence";
 import { createPostgresWorkSignalStore } from "./work-signal-store";
 

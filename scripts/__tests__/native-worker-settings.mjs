@@ -2,26 +2,29 @@
 // What the TypeScript worker makes of its environment variables, as cases that the Rust reader of the same variables
 // is held to: infrastructure/platform-runtime/native-worker-settings/tests/cases.json.
 //
-//   node --import tsx ./deployables/platform-worker/__tests__/native-worker-settings.test-support.mjs           report; exit 1 when something does not hold
-//   node --import tsx ./deployables/platform-worker/__tests__/native-worker-settings.test-support.mjs --write   write the file
+//   node --import tsx ./scripts/__tests__/native-worker-settings.mjs           report; exit 1 when something does not hold
+//   node --import tsx ./scripts/__tests__/native-worker-settings.mjs --write   write the file
 import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { isGoogleShoppingMarketplaceIndexingEnabled } from "../../../bounded-contexts/discovery/features/google-shopping-operations/api/feed-row-projection.ts";
-import { aliasSearchContributionEnabled } from "../../../bounded-contexts/discovery/features/search/domain/alias-rollout.ts";
-import { discoverySearchEmbeddingEnrichmentEnabled } from "../../../bounded-contexts/discovery/features/search/domain/embedding-rollout.ts";
-import { createSettlementPrepaidBalanceSwitch } from "../../../bounded-contexts/settlement/features/wallets/api/prepaid-balance-switch.ts";
-import { getPlatformWorkerContextsForRuntimeProfile, loadConfig } from "../src/config.ts";
-import { loadCatalogProviderSendWindowEnabled } from "../../../infrastructure/platform-runtime/config-schema.ts";
-import { createEventStoreWakeNotificationConfigForSourceContext } from "../../../infrastructure/platform-runtime/source-context-wake-registry.ts";
-import { repoRoot } from "../../../scripts/lib/repo.mjs";
+import { isGoogleShoppingMarketplaceIndexingEnabled } from "../../bounded-contexts/discovery/features/google-shopping-operations/api/feed-row-projection.ts";
+import { aliasSearchContributionEnabled } from "../../bounded-contexts/discovery/features/search/domain/alias-rollout.ts";
+import { discoverySearchEmbeddingEnrichmentEnabled } from "../../bounded-contexts/discovery/features/search/domain/embedding-rollout.ts";
+import { createSettlementPrepaidBalanceSwitch } from "../../bounded-contexts/settlement/features/wallets/api/prepaid-balance-switch.ts";
+import {
+  getPlatformWorkerContextsForRuntimeProfile,
+  loadConfig,
+} from "../../deployables/platform-worker/src/config.ts";
+import { loadCatalogProviderSendWindowEnabled } from "../../infrastructure/platform-runtime/config-schema.ts";
+import { createEventStoreWakeNotificationConfigForSourceContext } from "../../infrastructure/platform-runtime/source-context-wake-registry.ts";
+import { repoRoot } from "../lib/repo.mjs";
 import {
   buildPlatformHelmPreviewValues,
   buildPlatformHelmProductionValues,
   buildPlatformHelmStagingValues,
   buildPlatformHelmValues,
-} from "../../../scripts/render-platform-helm-values.mjs";
+} from "../render-platform-helm-values.mjs";
 
 const casesPath = path.join(repoRoot, "infrastructure/platform-runtime/native-worker-settings/tests/cases.json");
 

@@ -2,25 +2,33 @@
 // What the TypeScript worker gives its native host, as cases that a worker without Node is held to:
 // deployables/platform-worker/native/tests/worker_cases.json.
 //
-//   node --import tsx ./deployables/platform-worker/__tests__/native-worker-host.test-support.mjs           report; exit 1 when something does not hold
-//   node --import tsx ./deployables/platform-worker/__tests__/native-worker-host.test-support.mjs --write   write the file
+//   node --import tsx ./scripts/__tests__/native-worker-host.mjs           report; exit 1 when something does not hold
+//   node --import tsx ./scripts/__tests__/native-worker-host.mjs --write   write the file
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { channelsServicesMembers } from "../../../bounded-contexts/channels/support/runtime-support/services.ts";
-import { collectNotificationOutboxContextNames } from "../../../bounded-contexts/notifications/server.ts";
-import { createTaxQuoteHostPort } from "../../../bounded-contexts/ordering/server.ts";
-import { createSupportEvidenceCleanupHostPort } from "../../../bounded-contexts/platform-operations/server.ts";
-import { getPlatformWorkerContextsForRuntimeProfile, loadConfig } from "../src/config.ts";
-import { workerContextRegistry } from "../src/context-registry.ts";
-import { startDiscoveryCategoryNative } from "../src/discovery-category-host.ts";
-import { nativeHostParts } from "../src/native-host-parts.ts";
-import { composedNativeJobs, NATIVE_JOBS, nativeJobIncumbent, nativeJobSchedules } from "../src/native-jobs.ts";
-import { NATIVE_SHARED_GROUPS } from "../src/native-shared-groups.ts";
-import { createPlatformWorkerJobComposition } from "../src/worker-job-composition.ts";
-import { repoRoot } from "../../../scripts/lib/repo.mjs";
+import { channelsServicesMembers } from "../../bounded-contexts/channels/support/runtime-support/services.ts";
+import { collectNotificationOutboxContextNames } from "../../bounded-contexts/notifications/server.ts";
+import { createTaxQuoteHostPort } from "../../bounded-contexts/ordering/server.ts";
+import { createSupportEvidenceCleanupHostPort } from "../../bounded-contexts/platform-operations/server.ts";
+import {
+  getPlatformWorkerContextsForRuntimeProfile,
+  loadConfig,
+} from "../../deployables/platform-worker/src/config.ts";
+import { workerContextRegistry } from "../../deployables/platform-worker/src/context-registry.ts";
+import { startDiscoveryCategoryNative } from "../../deployables/platform-worker/src/discovery-category-host.ts";
+import { nativeHostParts } from "../../deployables/platform-worker/src/native-host-parts.ts";
+import {
+  composedNativeJobs,
+  NATIVE_JOBS,
+  nativeJobIncumbent,
+  nativeJobSchedules,
+} from "../../deployables/platform-worker/src/native-jobs.ts";
+import { NATIVE_SHARED_GROUPS } from "../../deployables/platform-worker/src/native-shared-groups.ts";
+import { createPlatformWorkerJobComposition } from "../../deployables/platform-worker/src/worker-job-composition.ts";
+import { repoRoot } from "../lib/repo.mjs";
 
 const casesPath = path.join(repoRoot, "deployables/platform-worker/native/tests/worker_cases.json");
 /** Which variables there are is what the reader of the settings is held to. */
