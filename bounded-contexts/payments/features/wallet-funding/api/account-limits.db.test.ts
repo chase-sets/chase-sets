@@ -108,6 +108,18 @@ describe("wallet-funding limits when several payments start at the same moment",
     });
   });
 
+  it("keeps an unresolved bank debit in the rolling limit even beyond the window", async () => {
+    const funding = runtime({ createdAt: ESTABLISHED, holdings: [] });
+    expect((await startTogether(funding, 2, "10.00")).started).toBe(2);
+    await pools.payments.query(
+      "UPDATE payments_wallet_funding_creation_reservations SET created_at = now() - interval '31 days'",
+    );
+    expect(await funding.availability("acc_synthetic")).toMatchObject({
+      rollingRemainingAmount: "1990.00",
+      balanceRemainingAmount: "1980.00",
+    });
+  });
+
   it("lets through only what still fits under the cap", async () => {
     const funding = runtime({
       createdAt: ESTABLISHED,

@@ -9608,7 +9608,7 @@ pub const PRICING_CONTEXT: &str = PRICING;
 const WALLET_FUNDINGS: &str = "/api/marketplace/account/wallet-fundings";
 /// Settlement's record of each payment the prepaid balance holds.
 const PREPAID_LOTS: &str = "/api/settlement/wallet/prepaid-funding-candidates";
-/// Starting a card payment, and asking the provider where one stands, can take longer than the
+/// Starting a payment, and asking the provider where one stands, can take longer than the
 /// client's 10 s.
 const FUNDING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -9658,7 +9658,7 @@ impl FundingAvailability {
     }
 }
 
-/// Payments' quote for adding an amount by card, and the id its payment is started under.
+/// Payments' quote for adding an amount, and the id its payment is started under.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FundingQuote {
@@ -9666,7 +9666,7 @@ pub struct FundingQuote {
     pub quote: FeeQuote,
 }
 
-/// A card payment into the prepaid balance.
+/// A payment into the prepaid balance.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Funding {
@@ -9679,7 +9679,7 @@ pub struct Funding {
     pub refunded_amount: String,
     pub captured_at: Option<String>,
     pub status: Option<String>,
-    /// Whether a card payment was started. The status can still say `quoted` for one whose start got
+    /// Whether a payment was started. The status can still say `quoted` for one whose start got
     /// no answer.
     pub payment_started: Option<bool>,
     /// What the provider says now, only from a check: `ready`, `declined`, `processing`,
@@ -9693,7 +9693,7 @@ pub struct Funding {
     pub refunds: Vec<FundingRefund>,
 }
 
-/// A refund to the card a payment used, as Payments last recorded it. Whether its money is on hold or
+/// A refund to the original payment method, as Payments last recorded it. Whether its money is on hold or
 /// back in the balance is Settlement's to say (`PrepaidRefund`).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -9717,7 +9717,7 @@ pub struct FundingConfirmation {
     pub publishable_key: String,
 }
 
-/// One card payment the prepaid balance holds (`SettlementPrepaidFundingCandidate`), and its refunds.
+/// One payment the prepaid balance holds (`SettlementPrepaidFundingCandidate`), and its refunds.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct PrepaidLot {
     pub funding_id: String,
@@ -9747,7 +9747,7 @@ pub struct AddedLot {
 pub struct PrepaidRefund {
     pub refund_id: String,
     pub amount: String,
-    /// `active` while the money is on hold, `committed` once it left for the card, and `released` or
+    /// `active` while the money is on hold, `committed` once it left the balance, and `released` or
     /// `credited` once it is back in the balance.
     pub status: String,
     pub reserved_at: String,
@@ -9763,7 +9763,7 @@ struct PrepaidLotPage {
     next_cursor: Option<String>,
 }
 
-/// Every card payment the prepaid balance holds, at one version of the wallet.
+/// Every payment the prepaid balance holds, at one version of the wallet.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PrepaidLots {
     /// What refunds of all of them could ask for together, in cents. Less than their own amounts added

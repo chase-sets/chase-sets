@@ -1949,9 +1949,9 @@ export function createStripePaymentProcessorGateway(
         throw new ProviderWriteRefused("unsafe-material");
       }
       const amount = moneyToMinorUnits(normalizeMoneyAmount(input.amount, "Payment amount"));
+      // A card authentication requirement must never be bypassed by a conflicting method hint.
+      const bank = input.paymentMethodCategory === "bank-account" && !input.cardAuthentication;
       if (input.purpose === "wallet-funding") {
-        // A card authentication requirement must never be bypassed by a conflicting method hint.
-        const bank = input.paymentMethodCategory === "bank-account" && !input.cardAuthentication;
         const body = await stripeRequest<StripePaymentIntentResponse>(
           "/v1/payment_intents",
           {

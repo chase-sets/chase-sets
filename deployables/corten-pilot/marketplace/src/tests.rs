@@ -30045,7 +30045,7 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
     );
     assert!(shown.contains("Money added Oct 23, 2026 +$40.00"), "{shown}");
     // A card refund of added money that failed after it was paid is named, not shown as "Other".
-    assert!(shown.contains("Card refund failed, money returned to your balance Oct 23, 2026 +$3.00"), "{shown}");
+    assert!(shown.contains("Refund failed, money returned to your balance Oct 23, 2026 +$3.00"), "{shown}");
     // An account that never added money sees no such line.
     let (_, _, html) = pilot.send(get(MONEY, Some("banker"))).await;
     assert!(!text(&html).contains("Prepaid balance"), "{html}");

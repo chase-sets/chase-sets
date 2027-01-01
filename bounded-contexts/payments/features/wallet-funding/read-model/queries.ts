@@ -15,12 +15,16 @@ export type WalletFundingAllowance = Readonly<{
 /** The longest one statement of a start, or its wait for the account's lock, may take. */
 const RESERVATION_TIMEOUT = "5000ms";
 
-/** How much more an account can add inside the rolling limit; never below zero. */
+/** A bank debit still on its way cannot age out of the limit. A late projection only holds room longer. */
 export async function walletFundingRemainingAmount(db: PgQueryable, accountId: string, limits: WalletFundingLimits) {
   const total = await db.query<{ amount: string }>(
     `SELECT COALESCE(sum(requested_amount), 0)::text AS amount
-      FROM payments_wallet_funding_creation_reservations WHERE account_id = $1 AND NOT released
-      AND created_at > now() - ($2::text || ' days')::interval`,
+      FROM payments_wallet_funding_creation_reservations c WHERE c.account_id = $1 AND NOT c.released
+      AND (c.created_at > now() - ($2::text || ' days')::interval
+        OR (c.payment_method_category = 'bank-account' AND NOT EXISTS (
+          SELECT 1 FROM payments_wallet_funding_pages p
+          WHERE p.funding_id = c.funding_id AND p.state->>'capturedAt' IS NOT NULL
+        )))`,
     [accountId, limits.rollingWindowDays],
   );
   const used = total.rows[0]?.amount ?? "0.00";

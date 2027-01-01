@@ -101,7 +101,7 @@ export interface WalletFundingEligibilityResolver {
 }
 /**
  * Settlement's answer to whether it will hold a captured funding as Prepaid Balance now. Money taken
- * while it will not is charged to the card and shown nowhere, so without a bound switch, or while it
+ * while it will not is charged but not shown, so without a bound switch, or while it
  * answers no, Payments quotes and charges nothing.
  */
 export interface PrepaidBalanceSwitch {
@@ -135,7 +135,7 @@ export type WalletFundingAvailability =
   /** The limits are stated when one of them is the reason. */
   | (Readonly<{ available: false; reason: string }> & Partial<WalletFundingAccountLimitsView>);
 /**
- * What the card processor says about a funding now. `ready` and `declined` can be paid on the same
+ * What the processor says about a funding now. `ready` and `declined` can be paid on the same
  * payment, `unavailable` could be but may not be offered, `closed` never charges, and `unknown`
  * means nobody could tell, so it must not be described as unpaid.
  */
@@ -262,7 +262,7 @@ function walletFundingAggregate(eventStore: EventStore) {
   return { command, stateFor, creationClaimedAt };
 }
 
-/** Whether a card payment was started for a funding. Its status can still say quoted when the creation answer was lost. */
+/** Whether a payment was started for a funding. Its status can still say quoted when the creation answer was lost. */
 export function walletFundingPaymentStarted(state: WalletFundingState): boolean {
   return state.submissionClaimed || state.processorPaymentReference !== null;
 }
@@ -497,7 +497,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
   }
   /**
    * What sending a started funding's id again answers: that payment, whatever has changed since. Its
-   * card secret is included only while the account may still pay for it.
+   * client secret is included only while the account may still pay for it.
    */
   async function startedPayment(fundingId: WalletFundingId, state: WalletFundingState) {
     let processorClientSecret: string | null = null;
@@ -520,7 +520,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
         processorClientSecret = confirmation?.processorClientSecret ?? null;
       } catch (error) {
         if (!(error instanceof PaymentsDomainError))
-          logWalletFundingFailure("a started wallet funding's card step could not be read", error, fundingId);
+          logWalletFundingFailure("a started wallet funding's payment step could not be read", error, fundingId);
       }
     }
     return {
@@ -540,7 +540,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
     )
       return operation;
     // While a report that the refund was paid stands against the failure on record, or has not been
-    // checked yet, the money may have gone to the card: it is neither released nor credited. A person
+    // checked yet, the refund may have gone through: it is neither released nor credited. A person
     // decides what follows a recorded contradiction; an unchecked report is read again first.
     if (operation.status !== "success-awaiting-commit" && refundSettlementHold(state, refundId)) return operation;
     // A refused creation has no refund to name. Its evidence is the refusal and the complete list.
@@ -1074,7 +1074,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
     get: ownFunding,
     /**
      * Asks the processor about one of the account's own fundings, records the answer, and returns what
-     * Stripe's card fields need while it can still be paid. It never creates a payment.
+     * Stripe's fields need while it can still be paid. It never creates a payment.
      */
     async check(accountId: AccountId, fundingId: WalletFundingId, context: EventStoreContext) {
       const before = await ownFunding(accountId, fundingId);
@@ -1100,7 +1100,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       };
     },
     /**
-     * Quotes an amount, or starts its card payment once the quote is sent back. An id whose payment was
+     * Quotes an amount, or starts its payment once the quote is sent back. An id whose payment was
      * started answers with that payment before anything else is checked, so sending it again after the
      * fee, the limits, the account or the setting changed never reads as nothing having been started.
      */
@@ -1430,7 +1430,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
             note(fundingId, "funding-intent-missing");
             continue;
           }
-          // Once Settlement stops holding added funds, an open card form must not charge for them.
+          // Close idle forms when funding stops, not a bank debit already in processing.
           const stale =
             Date.parse(now()) - Date.parse(state.quote.quotedAt) > FUNDING_WAIT_MS ||
             deps.prepaidBalanceSwitch?.acceptsFunding() === false;

@@ -3,7 +3,7 @@
 //!
 //! The first page takes an amount and shows Payments' exact fee and the total for it. Continue starts
 //! the payment under the id that quote carried, so sent twice it is one payment, and starting it
-//! charges nothing: the seller confirms the card on the next page, in Stripe's own fields
+//! charges nothing: the seller confirms the payment on the next page, in Stripe's own fields
 //! (`views::payment_page::PaymentEntry`, the payment page's step). That page asks Payments where the
 //! payment stands each time it is drawn and says so: to pay, declined, being confirmed, being added,
 //! added, closed, or not known. It shows the money as added only once Settlement's prepaid balance
@@ -384,7 +384,7 @@ pub fn denied(error: &ApiError) -> bool {
     matches!(error.status(), Some(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN))
 }
 
-/// Continue to card payment: starts the payment the seller was quoted, then goes to it. It charges
+/// Continue: starts the payment the seller was quoted, then goes to it. It charges
 /// nothing. No answer goes there too: the page asks Payments what became of it. So does a refusal,
 /// unless Payments says the payment was never started: the form may be an old one, sent again after
 /// its payment went through.
@@ -419,7 +419,7 @@ pub(crate) async fn start(
     render(&req, &viewer, &config, &headers, place, Some(refused)).await
 }
 
-/// Whether Payments says no card payment was ever started by `id`. Not knowing is no.
+/// Whether Payments says no payment was ever started by `id`. Not knowing is no.
 async fn never_started(caller: &crate::api::Caller<'_>, id: &str) -> bool {
     match caller.funding(id).await {
         Ok(None) => true,
@@ -512,7 +512,7 @@ fn now() -> u64 {
 }
 
 /// What the provider's answer means on the page. `confirmed` is after the seller confirmed with
-/// Stripe: a payment still waiting for a card then is one the provider has not caught up with.
+/// Stripe: a payment still waiting for confirmation then is one the provider has not caught up with.
 fn stage(funding: &Funding, added: bool, confirmed: bool) -> Stage {
     if funding.captured_at.is_some() {
         return if added { Stage::Added } else { Stage::Adding };
@@ -529,7 +529,7 @@ fn stage(funding: &Funding, added: bool, confirmed: bool) -> Stage {
     }
 }
 
-/// Asks Payments, and Settlement once the card was charged, where the payment stands.
+/// Asks Payments, and Settlement once the charge succeeded, where the payment stands.
 async fn look(
     config: &Shared,
     headers: &HeaderMap,

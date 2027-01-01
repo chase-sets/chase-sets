@@ -338,6 +338,20 @@ describe("adding money by US bank account", () => {
     expect(await h.runtime.create(h.confirmed, context)).toMatchObject({ processorClientSecret: null });
     expect((await h.runtime.create({ ...h.confirmed, fundingId: "wfp_next" }, context)).outcome).toBe("created");
   });
+  it("keeps the reservation when closing a failed bank debit gets no answer", async () => {
+    const h = await start();
+    h.gateway.retrievePaymentResult = vi.fn(async () =>
+      providerResult("failed", "requires_payment_method", { amount: "10.06" }),
+    );
+    h.gateway.cancelPayment = vi.fn().mockRejectedValue(new Error("no answer"));
+    await h.send("payment-failed", { processorStatus: "requires_payment_method", failureCode: "insufficient_funds" });
+    expect(h.gateway.cancelPayment).toHaveBeenCalledOnce();
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+    expect(await h.runtime.create(h.confirmed, context)).toMatchObject({ processorClientSecret: null });
+    h.gateway.cancelPayment = vi.fn(async () => providerResult("cancelled", "canceled", { amount: "10.06" }));
+    await h.runtime.reconcile(context);
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "2000.00" });
+  });
   it("does not release limits on an unknown outcome even after four days", async () => {
     const h = await start();
     h.days(5);
@@ -2436,7 +2450,7 @@ describe("wallet-funding-card-cohort", () => {
     updated_at: at,
     ...patch,
   });
-  function savedHarness(rows: readonly SavedCheckoutInstrumentRow[]) {
+  function savedHarness(rows: readonly SavedCheckoutInstrumentRow[], options: Partial<WalletFundingRuntimeDeps> = {}) {
     const sql: string[] = [];
     const query: PgQueryFunction = async <Row>(text: string, values?: readonly unknown[]) => {
       sql.push(text);
@@ -2447,7 +2461,7 @@ describe("wallet-funding-card-cohort", () => {
       return { rows: (text.includes("COALESCE(sum") ? [{ amount: "0.00" }] : []) as Row[] };
     };
     const pool: PgTransactionalPool = { query, connect: async () => ({ query, release: () => {} }) };
-    return { ...harness({ pool }), sql };
+    return { ...harness({ pool, ...options }), sql };
   }
   function routeApp(h: ReturnType<typeof harness>) {
     const app = new Hono<AuthenticatedApiEnv>();
@@ -2525,6 +2539,21 @@ describe("wallet-funding-card-cohort", () => {
       expect(h.sql.some((text) => text.includes("payments_wallet_funding_creation_reservations"))).toBe(false);
     },
   );
+
+  it("uses a ready bank account only on session and only for the same account and method", async () => {
+    const h = savedHarness([savedRow({ payment_method_category: "bank-account", provider_reference: "pm_bank" })], {
+      resolveLimits: async () => ({ ...defaultWalletFundingLimits, allowedMethods: ["card", "bank-account"] }),
+    });
+    const input = { ...savedInput, paymentMethodCategory: "bank-account" };
+    const quote = await h.runtime.create(input, context);
+    if (quote.outcome !== "quoted") throw new Error("Expected a bank quote");
+    await h.runtime.create({ ...input, quoteFingerprint: quote.quote.quote_fingerprint }, context);
+    expect(gatewayRequest(h)).toMatchObject({
+      paymentMethodCategory: "bank-account",
+      savedCheckoutInstrument: { providerReference: "pm_bank", confirmationExperience: "trusted-payment-step" },
+    });
+    expect(gatewayRequest(h)).not.toHaveProperty("cardAuthentication");
+  });
 
   it.each(["trusted-payment-step", "off-session-token"] as const)(
     "a ready saved card stored with the %s experience is carried under the same purpose as an on-session card step",

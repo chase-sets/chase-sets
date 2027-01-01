@@ -1,5 +1,5 @@
-//! Withdraw to card: asks for all of the account's unspent prepaid balance back on the cards that
-//! added it, one refund for each card payment, and shows where each refund stands.
+//! Withdraw: asks for all unspent prepaid money back on the original payment methods,
+//! one refund per payment, and shows where each refund stands.
 //!
 //! Settlement says which payments the balance holds and what can be refunded, page by page at one
 //! version of the wallet. When they cannot all be read, nothing is sent. Payments makes each refund,
@@ -63,7 +63,7 @@ pub struct WithdrawInput {
 #[serde(rename_all = "kebab-case")]
 pub enum Stage {
     InProgress,
-    /// The processor took it. When it reaches the card is not ours to say.
+    /// The processor took it. When it reaches the person is not ours to say.
     Submitted,
     /// It did not go through, and Settlement put the money back.
     Returned,
@@ -85,7 +85,7 @@ pub struct Refund {
     pub stage: Stage,
 }
 
-/// A card payment the balance holds.
+/// A payment the balance holds.
 #[derive(Clone, Debug, Serialize)]
 pub struct Row {
     pub lot: PrepaidLot,

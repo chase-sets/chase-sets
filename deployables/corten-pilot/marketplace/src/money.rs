@@ -122,7 +122,7 @@ pub struct May {
     pub sales: bool,
     /// Add money by card: Payments says the account can now.
     pub add_funds: bool,
-    /// Ask for added money back on the card, and follow those refunds.
+    /// Ask for added money back on the original payment method, and follow those refunds.
     pub withdraw: bool,
 }
 
