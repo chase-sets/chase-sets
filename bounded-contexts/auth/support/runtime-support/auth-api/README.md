@@ -477,8 +477,9 @@ Two things differ from the TypeScript:
    attempt gave them. Who may register is not asked, because somebody invited them. A password that is too weak is 400,
    and that try does not count. What they agreed to comes with the attempt as `registrationConsent`. One that shows other
    texts than are asked for now, or that is more than a day old or more than 5 minutes ahead, is 400
-   `registration_consent_expired` before anything is stored. Everything else about it is for Identity to say once the
-   attempt has begun, and the same attempt goes on with one that counts.
+   `registration_consent_expired` before anything is stored. So is one whose `resolvedAt` is not written in a form that
+   this host reads. Everything else about it is for Identity to say once the attempt has begun, and the same attempt goes
+   on with one that counts.
 6. A passkey is made as in "Making a passkey", for the address that was invited. What it was to sign is used up in the
    transaction that keeps the passkey, so an attempt that stopped before that goes on with the same one. One that is
    refused is 400 `invitation_attempt_invalid` here.
