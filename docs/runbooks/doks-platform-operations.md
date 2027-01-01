@@ -688,24 +688,28 @@ Delete local Secret snapshots and kubeconfig files when evidence capture is comp
 
 #### Item Shipping Measures
 
-Production finished writing `catalog_item_product_measures`, one row per Catalog Item, at 2027-01-01 08:29:53 UTC. A database restored to an earlier time can lack some of these rows. Postage finds no measures for those items, but projection readiness still passes, because the restored checkpoint is already past the events that hold the measures. No release adds the rows by itself.
+Production finished writing `catalog_item_product_measures`, one row per Catalog Item, at 2027-01-01 08:29:53 UTC, and postage reads only this table. After any restore to a time before 08:30 UTC that day, rebuild its projection group before you reopen, even if the rows are there: some can be old or incomplete. The workers also start to rebuild the groups of a restored fork by themselves, because a fork has no recovery markers. Request this rebuild anyway and wait for it.
 
-Once the workloads run on the restored database, count the items that lack their row. This reads only the Catalog database:
+1. If the table does not exist, the recovery time is before the release that added it, and a Helm rollback runs no bootstrap. Leave the [incident lock](#1-open-the-incident-and-freeze-promotion) on. With the incident owner's approval, deploy the recovery pull request of [section 3](#3-move-doks-to-a-recovered-database) through an emergency Platform Deploy (`emergency_release=true` with its `emergency_reference`), never an ordinary dispatch. Its bootstrap creates the table.
+2. Wait until the group `catalog-item-projection` of context `catalog` is caught up.
+3. Rebuild `catalog-product-measures-projection` of context `catalog`, and no other group, in [Projection Operations](./projection-operations.md#rebuild). The same request is `POST /api/platform/projections/groups/catalog/catalog-product-measures-projection/rebuild` with the JSON body `{"confirm":"rebuild"}`. Both need the grant `projection-operations.rebuild`. The rebuild writes every item's row from its stored events. It cannot finish while one of the group's streams is blocked.
+4. Check that the operation succeeded, the group is caught up and none of its streams is blocked. Then count, in the Catalog database, the items whose events have measures but which have no row, and expect 0:
 
-```sql
-SELECT count(*)
-FROM (SELECT DISTINCT catalog_item_id FROM catalog_resolved_product_measures) AS measured
-WHERE NOT EXISTS (
-  SELECT FROM catalog_item_product_measures AS item
-  WHERE item.catalog_item_id = measured.catalog_item_id
-);
-```
+   ```sql
+   SELECT count(DISTINCT event.payload ->> 'catalogItemId')
+   FROM event_store_events AS event
+   WHERE event.event_type IN (
+       'catalog.catalog-item.product-measures-resolved',
+       'catalog.catalog-item.product-measures-publication-completed'
+     )
+     AND coalesce((event.payload ->> 'productCount')::int, jsonb_array_length(event.payload -> 'products')) > 0
+     AND NOT EXISTS (
+       SELECT FROM catalog_item_product_measures AS item
+       WHERE item.catalog_item_id = event.payload ->> 'catalogItemId'
+     );
+   ```
 
-1. If the count is 0, nothing is missing.
-2. If it is higher, rebuild the projection group `catalog-product-measures-projection` of context `catalog`, and no other. Request it in Projection Operations, or with `POST /api/platform/projections/groups/catalog/catalog-product-measures-projection/rebuild`. Wait until the operation has succeeded, then count again and expect 0. The rebuild keeps the rows that are there and writes every item's row from its stored events. It cannot finish while one of the group's streams is blocked, so resolve that stream first.
-3. If `catalog_item_product_measures` does not exist, the recovery time is before the release that added it. A Helm rollback runs no bootstrap and does not create it. The Platform Deploy of the recovery pull request in section 3 does; count again after it.
-
-Every item that had measures in production on 2027-01-01 also had them in its events, so the rebuild is enough there. On staging, if the count is still above 0 after the rebuild, run the scenario seed again: it resolves the measures of its items anew.
+Every item that had measures in production on 2027-01-01 also had them in its events, so this is enough there. On staging, run the scenario seed again if one of its items still has no measures.
 
 ### Rehearsed Evidence (#4054)
 
