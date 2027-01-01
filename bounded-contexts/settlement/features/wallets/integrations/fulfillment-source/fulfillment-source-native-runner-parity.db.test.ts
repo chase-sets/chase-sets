@@ -1340,7 +1340,7 @@ it.skipIf(!config)(
         "n-days=applied 121 4",
         "n-payments=applied 123 2",
         "n-identity=applied 125 2",
-        "n-silent=applied 127 2",
+        "n-silent=applied 129 4",
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'settlement.settlement-fulfillment-source-projection' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
