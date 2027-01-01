@@ -173,7 +173,9 @@ impl Creation {
         let ids: Vec<&str> = items.iter().map(|item| item.proposal.as_str()).collect();
         let rows = rows::all(db, PROPOSALS, &[Bind::Texts(&ids)]).await?;
         let proposals = rows.into_iter().map(|row| {
-            let proposal = Proposal::read(row.into())?;
+            // Each row is one column, which holds the proposal.
+            let told = row.into_values().next().ok_or_else(unread)?;
+            let proposal = Proposal::read(told)?;
             Ok((proposal.id().to_owned(), proposal))
         });
         let proposals = proposals.collect::<Result<_, Failed>>()?;
