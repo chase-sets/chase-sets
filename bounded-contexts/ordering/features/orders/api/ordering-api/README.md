@@ -65,6 +65,24 @@ answers one only while each route it tells of is native.
 An order is told without `reviewOutcome`, and says on which `side` of it the account is. The preview takes the spaces
 around a text away, and refuses a blank name of an option or a flag. It stores nothing.
 
+## What agents change
+
+`agent_changes.rs` answers these tools for operators at `/mcp`. Each ends in the change of the route beside it. The
+host looks at who asks, at what they agreed to and at the key, and answers a tool only while its route is native.
+
+| Tool                               | Route under `/api/marketplace/admin/postage-policies` |
+| ---------------------------------- | ----------------------------------------------------- |
+| `ordering.create-postage-policy`   | `POST /`                                              |
+| `ordering.revise-postage-policy`   | `PUT /{id}`                                           |
+| `ordering.activate-postage-policy` | `POST /{id}/activate`                                 |
+| `ordering.retire-postage-policy`   | `POST /{id}/retire`                                   |
+| `ordering.clone-postage-policy`    | `POST /{id}/clone`                                    |
+
+1. An id starts with `opp_`. An activation and the end of a policy need a reason.
+2. The spaces around a label, a version and the names in a list are taken away, and a blank name in a list is refused.
+3. A change that another one came before is refused. The same call under a new key is made with what is there then.
+4. What cannot be stored, because it is too large or has the character NUL, is a failure.
+
 ## Who may do what
 
 1. The reads of purchases and sales need `orders.view` and tell only what the session's account bought or
@@ -307,7 +325,8 @@ Of a checkout:
 `deployables/platform-api/__tests__/native-ordering-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases, and
 `native-ordering-writes-parity.test.ts` and `native-ordering-checkout-parity.test.ts` beside it do so for the
-changes and for checkouts, and compare all they store. `native-agent-ordering-parity.test.ts` does so for what agents
+changes and for checkouts, and compare all they store. `native-agent-ordering-changes-parity.test.ts`
+does so for what agents change, and `native-agent-ordering-parity.test.ts` for what they
 read, and compares what is kept of each call. Each
 compares the status, headers and body of each answer. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),

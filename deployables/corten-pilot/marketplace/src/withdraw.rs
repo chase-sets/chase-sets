@@ -1,5 +1,5 @@
-//! Withdraw to card: asks for all of the account's unspent prepaid balance back on the cards that
-//! added it, one refund for each card payment, and shows where each refund stands.
+//! Withdraw: asks for all unspent prepaid money back on the original payment methods,
+//! one refund per payment, and shows where each refund stands.
 //!
 //! Settlement says which payments the balance holds and what can be refunded, page by page at one
 //! version of the wallet. When they cannot all be read, nothing is sent. Payments makes each refund,
@@ -19,7 +19,7 @@
 //! | `POST /account/desk/money/withdraw` | asks for the refunds, then the page with what became of each |
 use std::{
     collections::HashMap,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use corten::{
@@ -63,7 +63,7 @@ pub struct WithdrawInput {
 #[serde(rename_all = "kebab-case")]
 pub enum Stage {
     InProgress,
-    /// The processor took it. When it reaches the card is not ours to say.
+    /// The processor took it. When it reaches the person is not ours to say.
     Submitted,
     /// It did not go through, and Settlement put the money back.
     Returned,
@@ -85,10 +85,12 @@ pub struct Refund {
     pub stage: Stage,
 }
 
-/// A card payment the balance holds.
+/// A payment the balance holds.
 #[derive(Clone, Debug, Serialize)]
 pub struct Row {
     pub lot: PrepaidLot,
+    pub refund_before: Option<String>,
+    pub too_late: bool,
     /// Every refund that still holds money, then the last one that ended.
     pub refunds: Vec<Refund>,
     /// Why the refund just asked for was refused.
@@ -191,11 +193,26 @@ fn rows(lots: Vec<PrepaidLot>, fundings: &[Funding], mut refused: HashMap<String
             );
             refunds.extend(ended.into_iter().take(1));
             let refused = refused.remove(&lot.funding_id);
-            Row { lot, refunds, refused }
+            let refund_before = fundings
+                .iter()
+                .find(|f| f.funding_id == lot.funding_id)
+                .and_then(|f| f.refund_before.clone())
+                .filter(|_| cents(&lot.remaining_amount).is_some_and(|n| n > 0));
+            let too_late = refund_before
+                .as_deref()
+                .and_then(corten::i18n::parse_timestamp)
+                .is_some_and(|before| before <= SystemTime::now());
+            let refund_before = refund_before.filter(|_| cents(&lot.refundable_amount).is_some_and(|n| n > 0));
+            Row { lot, refunds, refused, refund_before, too_late }
         })
         .collect();
     let first = |row: &Row| row.refused.is_some() || row.refunds.iter().any(|refund| refund.stage.open());
-    rows.sort_by(|a, b| first(b).cmp(&first(a)).then_with(|| b.lot.captured_at.cmp(&a.lot.captured_at)));
+    rows.sort_by(|a, b| {
+        first(b)
+            .cmp(&first(a))
+            .then_with(|| (b.too_late || b.refund_before.is_some()).cmp(&(a.too_late || a.refund_before.is_some())))
+            .then_with(|| b.lot.captured_at.cmp(&a.lot.captured_at))
+    });
     rows.truncate(LISTED);
     rows
 }
@@ -213,31 +230,63 @@ pub(crate) async fn page(
     render(&req, &viewer, &config, &headers, held, None, HashMap::new()).await
 }
 
-/// The payments' refunds as Payments recorded them: its newest payments, then the older ones with a
-/// refund on hold. They only tell a refund in progress from one being checked, so the page is drawn
-/// without what can't be read.
+/// The newest payments, then any older payments that can affect the offer, and older open refunds.
 async fn recorded(config: &Shared, headers: &HeaderMap, lots: &[PrepaidLot]) -> Vec<Funding> {
+    use futures_util::StreamExt as _;
     let caller = config.platform.caller(headers, config.proto, None);
     let mut fundings = match caller.fundings().await {
         Ok(fundings) => fundings,
         Err(error) => {
-            tracing::warn!("the refunds to a card could not be read from Payments: {error}");
+            tracing::warn!("the funding deadlines and refunds could not be read from Payments: {error}");
             return Vec::new();
         }
     };
     let held = |lot: &&PrepaidLot| lot.refunds.iter().any(|refund| refund.status == "active");
     let older = |lot: &&PrepaidLot| fundings.iter().all(|funding| funding.funding_id != lot.funding_id);
-    let older: Vec<_> = lots.iter().filter(held).filter(older).take(OLDER).collect();
-    for lot in older {
-        match caller.funding(&lot.funding_id).await {
+    let needed = |lot: &&PrepaidLot| cents(&lot.refundable_amount).is_some_and(|amount| amount > 0);
+    let older: Vec<_> = lots
+        .iter()
+        .filter(older)
+        .filter(needed)
+        .chain(lots.iter().filter(older).filter(|lot| !needed(lot)).filter(held).take(OLDER))
+        .map(|lot| lot.funding_id.clone())
+        .collect();
+    let caller = &caller;
+    let mut reads = futures_util::stream::iter(older).map(|id| async move { caller.funding(&id).await }).buffer_unordered(5);
+    while let Some(answer) = reads.next().await {
+        match answer {
             Ok(funding) => fundings.extend(funding),
             Err(error) => {
-                tracing::warn!("a card payment's refunds could not be read from Payments: {error}");
+                tracing::warn!("a payment's deadline and refunds could not be read from Payments: {error}");
                 break;
             }
         }
     }
     fundings
+}
+
+/// Settlement limits the total for debt; Payments limits individual bank refunds by time.
+/// Intersect the limits rather than subtracting unavailable money twice. A missing read cannot
+/// be treated as a card, which would offer money without knowing whether it can be returned.
+fn apply_deadlines(held: &mut PrepaidLots, fundings: &[Funding], now: SystemTime) -> Option<i64> {
+    let by_id: HashMap<_, _> = fundings.iter().map(|funding| (funding.funding_id.as_str(), funding)).collect();
+    let mut eligible = 0_i64;
+    for lot in &mut held.lots {
+        let amount = cents(&lot.refundable_amount)?;
+        if amount <= 0 {
+            continue;
+        }
+        let funding = by_id.get(lot.funding_id.as_str())?;
+        if funding.payment_method_category.as_deref() == Some("bank-account") {
+            let before = corten::i18n::parse_timestamp(funding.refund_before.as_deref()?)?;
+            if before <= now {
+                lot.refundable_amount = text(0);
+                continue;
+            }
+        }
+        eligible = eligible.checked_add(amount)?;
+    }
+    Some(held.refundable.min(eligible))
 }
 
 /// The page for the payments just read; `refused` is why each payment's refund was, by payment.
@@ -246,7 +295,7 @@ async fn render(
     viewer: &Viewer,
     config: &Shared,
     headers: &HeaderMap,
-    held: Option<PrepaidLots>,
+    mut held: Option<PrepaidLots>,
     said: Option<Said>,
     refused: HashMap<String, String>,
 ) -> HtmlResult {
@@ -255,7 +304,7 @@ async fn render(
         Some(held) if !held.lots.is_empty() => recorded(config, headers, &held.lots).await,
         _ => Vec::new(),
     };
-    let refundable = held.as_ref().map(|held| held.refundable);
+    let refundable = held.as_mut().and_then(|held| apply_deadlines(held, &fundings, SystemTime::now()));
     let lots = held.map(|held| held.lots).unwrap_or_default();
     let screen = WithdrawScreen {
         refundable,
@@ -278,6 +327,7 @@ async fn render(
 fn why(p: Pilot, error: &ApiError) -> &'static str {
     match error.code() {
         Some("funding_not_refundable") => p.withdraw_not_refundable(),
+        Some("funding_bank_refund_expired") => p.withdraw_bank_expired(),
         _ => p.withdraw_not_available(),
     }
 }
@@ -294,7 +344,7 @@ pub(crate) async fn ask(
     let agreed = cents(&input.amount).filter(|cents| *cents > 0);
     let Some(agreed) = agreed.filter(|_| valid_attempt(attempt)) else { return req.redirect(&url::Withdraw) };
     let caller = config.platform.caller(&headers, config.proto, None);
-    let held = match caller.prepaid_lots().await {
+    let mut held = match caller.prepaid_lots().await {
         Ok(Some(held)) => held,
         Ok(None) => return render(&req, &viewer, &config, &headers, None, Some(Said::Incomplete), HashMap::new()).await,
         Err(error) => return read_failed(&req, Some(&viewer), error, None),
@@ -306,10 +356,14 @@ pub(crate) async fn ask(
     }) {
         return req.redirect(&url::Withdraw);
     }
-    if held.refundable != agreed {
+    let fundings = recorded(&config, &headers, &held.lots).await;
+    let Some(refundable) = apply_deadlines(&mut held, &fundings, SystemTime::now()) else {
+        return render(&req, &viewer, &config, &headers, None, Some(Said::Incomplete), HashMap::new()).await;
+    };
+    if refundable != agreed {
         return render(&req, &viewer, &config, &headers, Some(held), Some(Said::Changed), HashMap::new()).await;
     }
-    let (started, mut left) = (Instant::now(), held.refundable);
+    let (started, mut left) = (Instant::now(), refundable);
     let (mut asked, mut refused) = (Asked::default(), HashMap::new());
     for lot in &held.lots {
         let most = cents(&lot.refundable_amount).unwrap_or_default().min(left);
