@@ -113,10 +113,11 @@ describeDb("correcting a graded card", () => {
         streamId: row.stream_id,
         streamVersion: Number(row.stream_version),
         globalPosition: row.global_position,
-        payload: row.payload,
         data: row.payload,
-        occurredAt: new Date(row.occurred_at).toISOString(),
-        recordedAt: new Date(row.recorded_at).toISOString(),
+        timing: {
+          occurredAt: new Date(row.occurred_at!).toISOString(),
+          recordedAt: new Date(row.recorded_at!).toISOString(),
+        },
       } as never);
   };
   const add = async (change: object = {}) =>
