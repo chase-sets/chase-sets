@@ -134,18 +134,52 @@ describe("Catalog armed destination admission", () => {
     },
   );
 
-  it.each([false, true])("preserves legacy continuation with enabled=%s and no armed binding", async (enabled) => {
-    const fixture = installedLedger();
-    const debit = vi.fn(async () => ({ state: "unarmed" as const }));
-    const admission = createProviderSendAdmission({
-      enabled,
-      ledger: { ...fixture.ledger, bind: async () => null, debit },
+  describe.each([false, true])("with enabled=%s and no armed binding", (enabled) => {
+    function unarmed(nextPage: string) {
+      const debit = vi.fn(async () => ({ state: "unarmed" as const }));
+      const admission = createProviderSendAdmission({
+        enabled,
+        ledger: { ...installedLedger().ledger, bind: async () => null, debit },
+      });
+      const { fetch, work } = continuation(nextPage);
+      return { debit, fetch, run: () => runCatalogProviderWork(admission, work) };
+    }
+
+    it.each([
+      "https://synthetic-untrusted.invalid/lorcana/v1/cards?page=2&token=synthetic-token",
+      "//synthetic-untrusted.invalid/lorcana/v1/cards?page=2",
+      "https://synthetic-onepiece.invalid/lorcana/v1/cards?page=2",
+      "http://synthetic-lorcana.invalid/lorcana/v1/cards?page=2",
+      "https://synthetic-lorcana.invalid:8443/lorcana/v1/cards?page=2",
+      "https://synthetic-user:synthetic-password@synthetic-lorcana.invalid/lorcana/v1/cards?page=2",
+      "blob:https://synthetic-lorcana.invalid/lorcana/v1/cards?page=2",
+      "https://",
+    ])("does not ask %s for the next page", async (nextPage) => {
+      const { debit, fetch, run } = unarmed(nextPage);
+      await expect(run()).rejects.toThrow(/^Scrydex gave an address for the next page that is not its own\.$/);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(debit).toHaveBeenCalledTimes(enabled ? 1 : 0);
     });
-    const { fetch, work } = continuation("https://synthetic-untrusted.invalid/lorcana/v1/cards?page=2");
-    await runCatalogProviderWork(admission, work);
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(debit).toHaveBeenCalledTimes(enabled ? 2 : 0);
-    expect(fixture.query).not.toHaveBeenCalled();
+
+    it.each(["cards?page=2", "/lorcana/v1/cards?page=2", "https://synthetic-lorcana.invalid/lorcana/v1/cards?page=2"])(
+      "asks for the next page at %s",
+      async (nextPage) => {
+        const { debit, fetch, run } = unarmed(nextPage);
+        await run();
+        expect(fetch.mock.calls[1]?.[0]).toBe("https://synthetic-lorcana.invalid/lorcana/v1/cards?page=2");
+        expect(debit).toHaveBeenCalledTimes(enabled ? 2 : 0);
+      },
+    );
+
+    it("does not follow a redirect", async () => {
+      const { fetch, run } = unarmed("cards?page=2");
+      fetch.mockImplementation(
+        async () => new Response(null, { status: 302, headers: { location: "https://synthetic-untrusted.invalid/" } }),
+      );
+      await expect(run()).rejects.toThrow("Scrydex request failed with HTTP 302; provider response body is redacted.");
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(fetch.mock.calls[0]?.[1]?.redirect).toBe("manual");
+    });
   });
 
   it("charges approved Scrydex image acquisition to the shared non-Scrydex bucket before fetch", async () => {
