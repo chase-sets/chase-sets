@@ -177,10 +177,11 @@ impl<R> Step<R> {
 
 /// What is left of a unit.
 #[derive(Debug, Clone)]
+#[expect(clippy::large_enum_variant, reason = "a step keeps it in a box")]
 pub enum Rest {
     Plan(Prepared),
     Bound(Bound),
-    Backfill(Box<backfill::Found>),
+    Backfill(backfill::Found),
     Rarity(Applied),
     English(Applied),
 }
@@ -303,7 +304,7 @@ pub async fn go_on<S: Store>(
         Rest::Bound(bound) => carried_on(store, unit, bound).await,
         Rest::Backfill(found) => {
             let candidate = found.candidate.clone();
-            let told = backfill::finish(store, unit, *found, made).await;
+            let told = backfill::finish(store, unit, found, made).await;
             told.map(|told| follow(unit, candidate, told))
         }
         Rest::Rarity(applied) => {

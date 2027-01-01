@@ -1312,7 +1312,10 @@ it.skipIf(!config)(
           },
 
           async "x: an import that changes a record while it is applied"() {
-            /** Both lanes, when the provider says something else as soon as the first events of these streams are stored. */
+            /**
+             * Both lanes, when an import has recorded something else by the time they look at the record again. The
+             * incumbent commits what it wrote to these streams before that, and the native lane only after it.
+             */
             const since = async (tag: string, job: string, id: string, streams: string) => {
               await project();
               const [row] = await all(inc, "SELECT status FROM catalog_source_observations WHERE observation_id=$1", [
@@ -1337,18 +1340,16 @@ it.skipIf(!config)(
                     date_trunc('milliseconds',now()),performed_by_user_id,for_account_id
                   FROM event_store_events WHERE stream_id='${stream}' ORDER BY stream_version DESC LIMIT 1;
                 END IF`;
-              const during = async (db: PgTransactionalPool, pass: () => Promise<string>) => {
-                // At the commit, after the append has checked every version it expects.
+              const during = async (db: PgTransactionalPool, trigger: string, pass: () => Promise<string>) => {
                 await db.query(`CREATE FUNCTION imports() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN ${importing}; RETURN NULL; END$$;
-                  CREATE CONSTRAINT TRIGGER imports AFTER INSERT ON event_store_events DEFERRABLE INITIALLY DEFERRED
-                    FOR EACH ROW EXECUTE FUNCTION imports()`);
+                  CREATE ${trigger} FOR EACH ROW EXECUTE FUNCTION imports()`);
                 const receipt = await pass();
                 await db.query("DROP FUNCTION imports() CASCADE");
                 return receipt + " | " + (await unitStates(db, job));
               };
               await both(tag, job, {
-                meanwhile: () => during(native, () => worked(() => probe())),
-                theirs: () => during(inc, incumbent),
+                meanwhile: () => during(native, "TRIGGER imports AFTER INSERT ON event_store_events", () => worked(() => probe())),
+                theirs: () => during(inc, "CONSTRAINT TRIGGER imports AFTER INSERT ON event_store_events DEFERRABLE INITIALLY DEFERRED", incumbent),
               });
             };
             const fresh = await pokemon("obs_since_new", "600");
