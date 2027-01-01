@@ -1924,7 +1924,10 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     it("are none when a record is promoted again unchanged, and only its change afterwards", async () => {
       let catalogItemId = "";
       const promote = async () => {
-        const promoted = await services.sourceObservations.promoteObservation({ observationId: "obs_counted", context });
+        const promoted = await services.sourceObservations.promoteObservation({
+          observationId: "obs_counted",
+          context,
+        });
         catalogItemId = promoted.catalogItemId!;
         await drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
       };
