@@ -4,7 +4,7 @@ use super::{Fault, Prepared, prepare, receipt, stamp, version};
 use crate::{
     Creation, Decision, Key, Outcome, Stock,
     attempt::{Attempt, listing_id},
-    create,
+    create, engine, outside,
     postgres::engine::{Sale, offer, owned, stream},
     price,
     stock::{EMPTY, LISTED, TAKEN},
@@ -30,7 +30,8 @@ pub async fn create(
 }
 
 /// `publishItem`: puts the draft on sale. One that went on sale already is done,
-/// also where its seller has paused it since.
+/// also where its seller has paused it since. Channels is asked whether the item may still
+/// sell elsewhere, and while it cannot say, nothing goes on sale.
 pub async fn publish(
     handler: &mut Handler<'_>,
     context: &Context,
@@ -131,6 +132,20 @@ async fn sell(
     if let Some(done) = receipt(handler, &stream, &attempt).await? {
         return Ok(done.into());
     }
+    engine::offers(&found)?;
+    if elsewhere(handler, seller, &found.item).await? {
+        return Err(Decision::refused(outside::ELSEWHERE).into());
+    }
     let offered = offer(handler, context, &found, &stream, &attempt, Sale::Stock).await?;
     Ok(offered.into())
+}
+
+/// `isListedElsewhere`.
+async fn elsewhere(handler: &Handler<'_>, seller: &str, item: &str) -> Result<bool, Error> {
+    let found = handler
+        .read_context(outside::CONTEXT, async |channels| {
+            channels.rows(outside::LISTED, &[&seller, &item]).await
+        })
+        .await?;
+    Ok(!found.is_empty())
 }
