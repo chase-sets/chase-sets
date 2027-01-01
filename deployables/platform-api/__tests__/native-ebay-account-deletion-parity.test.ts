@@ -11,6 +11,7 @@ describeParity(
     "what eBay did not send": async () => (await deletion()).refused,
     "what is left to the TypeScript API": async () => (await deletion()).relayed,
     "eBay's keys": async () => (await deletion()).authority,
+    "names that are kept": async () => (await deletion()).named,
     "settings that are missing": async () => (await deletion()).settings,
     "failures that are ours": async () => (await deletion()).ours,
     "one notice more than once": async () => (await deletion()).repeated,

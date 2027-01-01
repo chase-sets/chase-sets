@@ -107,6 +107,12 @@ export async function refusals(bench: Bench) {
     ["a row that no column can hold", { body: { rows: [{ sellerSku: "a\u0000b" }] } }, 500],
   ] as const satisfies readonly (readonly [string, Sent, number?])[])
     for (const door of doors) await compare.same(`an upload of ${name}, ${door}`, status, send(bench, sent), { door });
+  // The native host takes as large a list as it has room for.
+  const long = send(bench, { body: { csvText: `${csv}\nB,5\nC,5\nD,${"x".repeat(11 << 20)}` } });
+  await compare.same("a list of 11 MiB", 400, long, { relayed: true });
+  await bench.restart({ PLATFORM_API_NATIVE_ANSWERS_MIB: "256" });
+  await compare.same("a list of 11 MiB, with more memory", 400, long);
+  await bench.restart();
   const after = await Promise.all([jobs, inputs].map((table) => count(bench, table)));
   compare.note("refused uploads", after.join() === before.join() ? null : `are ${before} and then ${after}`);
 
