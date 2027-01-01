@@ -1500,17 +1500,6 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     if (availableQuantity < 1) throw new MarketplaceListingDomainError("out-of-stock", "Nothing is left to sell.");
   }
 
-  /**
-   * The draft of an item its own row made can come late, and its seller may have listed the item meanwhile. Every
-   * Listing of such an item is in its registry.
-   */
-  async function assertItemUnlisted(inventoryItemId: string, draftId: string) {
-    const { state } = await inventoryListingCapacityRepository.load(inventoryListingCapacityStreamId(inventoryItemId));
-    const others = await loadInventoryListings(state.listingIds.filter((registered) => registered !== draftId));
-    if (others.some((other) => other.state.listingId !== null && other.state.status !== "withdrawn"))
-      throw new MarketplaceListingDomainError("already-listed", "This stock already has a Listing.");
-  }
-
   async function raiseListingFollowingStock(listingId: string) {
     const { state: listing } = await repository.load(`marketplace.listing-${listingId}`);
     if (listing.status !== "active" || !listing.followsStock || !listing.accountId) return;
@@ -2754,7 +2743,16 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         shipFromAddress: params.shipFromAddress,
       });
       const newItem = params.inventoryItemId === inventoryItemIdForDraftRow(params.importRowId);
-      if (newItem) await assertItemUnlisted(params.inventoryItemId, params.listingIdOverride);
+      if (newItem) {
+        // Its draft can come late, and the seller may have listed the item meanwhile. Every Listing of an item its own
+        // row made is in the item's registry.
+        const { state } = await inventoryListingCapacityRepository.load(
+          inventoryListingCapacityStreamId(params.inventoryItemId),
+        );
+        const others = await loadInventoryListings(state.listingIds.filter((id) => id !== params.listingIdOverride));
+        if (others.some((other) => other.state.listingId !== null && other.state.status !== "withdrawn"))
+          throw new MarketplaceListingDomainError("already-listed", "This stock already has a Listing.");
+      }
       const result = await createListingWithSource(
         {
           idempotencyKey: createHash("sha256")

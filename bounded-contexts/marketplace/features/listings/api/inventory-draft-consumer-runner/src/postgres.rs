@@ -533,7 +533,7 @@ pub async fn identified(handler: &Handler<'_>, account: &str) -> Result<Option<A
     Ok(draft::seller(&history).unwrap_or_default())
 }
 
-/// `assertItemUnlisted`: the draft of an item its own row made can come late, and its seller
+/// The draft of an item its own row made can come late, and its seller
 /// may have listed the item meanwhile. Every listing of such an item is in its registry.
 async fn unlisted(handler: &Handler<'_>, message: &Message, capacity: &str) -> Result<(), Fault> {
     let history = handler.target_stream(capacity).await?;
