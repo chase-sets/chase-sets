@@ -2117,6 +2117,8 @@ async function fetchScrydexJson(
     url,
     {
       ...init,
+      // An answer that sends the client elsewhere is a refusal.
+      redirect: "manual",
       headers: {
         Accept: "application/json",
         "X-Api-Key": credentials.apiKey,
@@ -2237,7 +2239,10 @@ function hasScrydexExpansionIdentity(expansion: ScrydexOnePieceExpansion): boole
 }
 
 function isScrydexMissingExpansionDetailError(error: unknown): boolean {
-  return error instanceof ScrydexTransportError && error.diagnosticCode === "provider-request-failed";
+  // A redirect says nothing of whether Scrydex knows the set.
+  return (
+    error instanceof ScrydexTransportError && error.diagnosticCode === "provider-request-failed" && error.status >= 400
+  );
 }
 
 function scrydexExpansionMatchesSelectedValue(expansion: ScrydexOnePieceExpansion, selectedValue: string): boolean {
@@ -2585,22 +2590,21 @@ function absoluteScrydexUrl(
   options: ScrydexOnePieceProviderAdapterOptions,
   productDomain: ScrydexProductDomain = "one-piece",
 ): string {
-  if (currentProviderSendAdmission()?.enabled && currentProviderSendBinding()) {
-    const base = new URL(`${scrydexBaseUrl(options, productDomain).replace(/\/$/, "")}/`);
-    let resolved: URL;
-    try {
-      resolved = new URL(value, base);
-    } catch {
+  const base = new URL(`${scrydexBaseUrl(options, productDomain).replace(/\/$/, "")}/`);
+  const resolved = URL.parse(value, base);
+  if (
+    !resolved ||
+    resolved.protocol !== base.protocol ||
+    resolved.origin !== base.origin ||
+    resolved.username ||
+    resolved.password
+  ) {
+    if (currentProviderSendAdmission()?.enabled && currentProviderSendBinding()) {
       throw new ProviderSendStoppedError("unknown-request");
     }
-    if (resolved.origin !== base.origin) throw new ProviderSendStoppedError("unknown-request");
-    return resolved.toString();
+    throw new Error("Scrydex gave an address for the next page that is not its own.");
   }
-  if (/^https?:\/\//i.test(value)) {
-    return value;
-  }
-  const base = scrydexBaseUrl(options, productDomain).replace(/\/$/, "");
-  return new URL(value, `${base}/`).toString();
+  return resolved.toString();
 }
 
 function requireScrydexCredentials(
