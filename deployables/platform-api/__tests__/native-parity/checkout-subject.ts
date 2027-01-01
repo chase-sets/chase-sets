@@ -4,12 +4,13 @@ import { seedCheckoutEntry } from "./checkout-entry-fixtures";
 import { seedCheckout } from "./checkout-fixtures";
 import { inventory } from "./inventory-subject";
 import { seedMarketplace } from "./marketplace-fixtures";
+import { marketplace } from "./marketplace-subject";
 import { ordering } from "./ordering-subject";
 
 export const checkout: Subject = {
   context: "checkout",
   prefix: "marketplace",
-  // What it follows, and whose policies say what buying costs.
+  // What it follows, and whose policies say what buying costs. Some are only followed by those.
   others: [
     "marketplace",
     "settlement",
@@ -19,6 +20,7 @@ export const checkout: Subject = {
     "payments",
     "commercial-terms",
     "fulfillment",
+    "pricing",
   ],
   grants: {
     checkout: [
@@ -49,6 +51,7 @@ export const checkout: Subject = {
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
     settlement: ["SELECT ON settlement_account_risk_sources"],
+    pricing: marketplace.grants.pricing!,
     marketplace: [
       ...inventory.grants.marketplace!,
       `SELECT ON marketplace_account_pages, marketplace_listing_pages, marketplace_offer_pages,
@@ -64,16 +67,26 @@ export const checkout: Subject = {
 /** The same, with offers and listings as Marketplace has them. The spec puts what Checkout has heard beside them. */
 export const checkoutReview: Subject = {
   ...checkout,
-  // Marketplace's projections follow this one as well.
-  others: [...(checkout.others ?? []), "pricing"],
   seed: seedMarketplace,
+};
+
+/** The same, where Marketplace takes the steps of a sale. */
+export const checkoutConfirm: Subject = {
+  ...checkoutReview,
+  // What an account may accept is counted by the host, in a sale of its list and offer by offer.
+  native: "checkout,marketplace",
+  grants: {
+    ...checkout.grants,
+    ...marketplace.grants,
+    checkout: checkout.grants.checkout!,
+    inventory: [...inventory.grants.inventory!, ...marketplace.grants.inventory!],
+    ordering: [...ordering.grants.ordering!, ...marketplace.grants.ordering!],
+  },
 };
 
 /** The same, with cards that Checkout, Ordering and Inventory all know. */
 export const checkoutEntry: Subject = {
   ...checkout,
-  // Inventory's projections follow these two as well.
-  others: [...(checkout.others ?? []), "fulfillment", "pricing"],
   seed: seedCheckoutEntry,
 };
 

@@ -38,7 +38,7 @@ const describeDb = databaseBaseUrl ? describe : describe.skip;
 describeDb("promotion target exclusion through real Catalog services", () => {
   let pool: PgTransactionalPool;
   let services: CatalogServices;
-  const { record, retainedPlan, itemCreations, boundary, acquire } = usePromotionTargetExclusionFixture(
+  const { record, retainedPlan, itemCreations, boundary, reserve } = usePromotionTargetExclusionFixture(
     (prepare) => createTestDatabaseSnapshot(databaseBaseUrl!, "catalog", "promotion_target_exclusion", prepare),
     (fresh) => {
       ({ pool, services } = fresh);
@@ -73,7 +73,7 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       else if (mutation === "selection")
         await canonical.upsertProfileVersion({ ...selected, profileVersion: "synthetic-new-active-version" });
       else await canonical.upsertProfileVersion({ ...selected, active: false, lifecycle: "deprecated" });
-      const pending = acquire(
+      const pending = reserve(
         `cat_candidate_${mutation}`,
         [{ level: "item", providerKey: "synthetic", externalKey: mutation }],
         authority.validate,
@@ -88,7 +88,7 @@ describeDb("promotion target exclusion through real Catalog services", () => {
   );
 
   it("holds the profile write barrier through guarded append and releases it at commit", async () => {
-    await acquire(
+    await reserve(
       "cat_candidate_profile_barrier",
       [{ level: "item", providerKey: "synthetic", externalKey: "profile-barrier" }],
       async () => {
@@ -123,7 +123,7 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       const selected = (await profiles.listProfileVersions("tcgdex"))[0];
       let mutation: Promise<unknown> | undefined;
       let settled = false;
-      const operation = acquire(
+      const operation = reserve(
         "cat_candidate_barrier",
         [{ level: "item", providerKey: "synthetic", externalKey: "barrier" }],
         async (client) => {

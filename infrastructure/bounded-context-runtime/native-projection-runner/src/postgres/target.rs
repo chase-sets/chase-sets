@@ -4,7 +4,9 @@ use super::{
     contexts,
     deferred::Deferred,
     handler::OnRejection,
+    holds::Held,
     job::{Schedule, commit},
+    later::Later,
     lease::together,
     member::Member,
     predicate,
@@ -70,10 +72,14 @@ pub(crate) struct Target<'a> {
     abandoned: Cell<bool>,
     /// What the open transaction has prepared.
     statements: Statements,
+    /// What the shared page's handlers wrote and has not been sent yet.
+    later: Later,
     /// Whether the fact that is applied next may leave work to its stream's next one,
     /// and the open transaction's last facts that have (`Projection::leaves`).
     may_leave: bool,
     left: Vec<Fact>,
+    /// How long the open transaction has held the append lock, for the host's metrics.
+    held: Held,
 }
 impl<'a> Target<'a> {
     pub(super) async fn new(
@@ -162,8 +168,10 @@ impl<'a> Target<'a> {
             clock,
             abandoned: Cell::new(false),
             statements: Statements::default(),
+            later: Later::default(),
             may_leave: false,
             left: Vec::new(),
+            held: Held::new(member.replay, member.reaction),
         })
     }
     /// Lets this target's handlers ask whether a source projection has applied
@@ -243,9 +251,17 @@ impl<'a> Target<'a> {
             Ok(())
         }
     }
+    /// `limited` ahead of a statement that runs after every write that still waits.
+    async fn ready(&self) -> Result<(), Error> {
+        self.limited().await?;
+        if !self.later.is_empty() {
+            self.later.send(self.session.db.client()).await?;
+        }
+        Ok(())
+    }
     /// `guard` ahead of a statement of the open transaction, which gets no more
     /// than the time left.
-    async fn ready(&self) -> Result<(), Error> {
+    async fn limited(&self) -> Result<(), Error> {
         self.guard()?;
         if self.state != State::Open {
             return Err(Error::State);
@@ -360,7 +376,8 @@ impl<'a> Target<'a> {
     }
     async fn finish(&mut self) -> Result<(), Error> {
         self.guard()?;
-        if self.state != State::Open {
+        // The ledger's last statement has sent what waited.
+        if self.state != State::Open || !self.later.is_empty() {
             return Err(Error::State);
         }
         // What is done is kept, however late. A transaction that a failed statement
@@ -370,6 +387,11 @@ impl<'a> Target<'a> {
         self.statements.close();
         self.state = State::Uncertain;
         let committed = commit(self.session.db.client()).await;
+        self.held.ended(match committed {
+            Ok(()) => "committed",
+            Err(Error::Drain) => "released",
+            Err(_) => "rolled_back",
+        });
         // Any end that is confirmed leaves nothing to roll back.
         if committed != Err(Error::Drain) {
             self.state = State::Idle;
@@ -382,6 +404,7 @@ impl<'a> Target<'a> {
             State::Uncertain => Err(Error::Drain),
             State::Open => {
                 self.state = State::Uncertain;
+                self.later.clear();
                 self.statements.close();
                 self.session
                     .db
@@ -389,6 +412,7 @@ impl<'a> Target<'a> {
                     .batch_execute("ROLLBACK")
                     .await
                     .map_err(|_| Error::Drain)?;
+                self.held.ended("rolled_back");
                 self.clock.closed();
                 let unsettled = std::mem::take(&mut self.unsettled);
                 if self.clock.over() {
@@ -565,7 +589,7 @@ impl<'a> Target<'a> {
         bounded: bool,
         shared_page: bool,
     ) -> Result<(SubscriptionHandlerProgress, bool), Error> {
-        self.ready().await?;
+        self.limited().await?;
         if let Some(failure) = self.deferred.failure(row) {
             return Err(failure);
         }
@@ -584,12 +608,16 @@ impl<'a> Target<'a> {
         )
         .timed(self.clock)
         .reusing(&self.statements)
+        .gathering(
+            (shared_page && !self.member.reaction && !self.member.signals).then_some(&self.later),
+        )
         .leaving(self.may_leave, &self.left)
         .with_allowance(allowance)
         .with_source(self.source.map(|s| (s, row)))
         .reacting(self.member.reaction)
         .only_reading(self.member.only_reads)
-        .signalling(self.member.signals);
+        .signalling(self.member.signals)
+        .telling(self.held.since());
         let applied = self.member.apply(&mut handler, row).await;
         let applied = applied.map_err(|error| self.clock.fault(error));
         let refreshed = handler.refreshed();
@@ -866,6 +894,9 @@ impl SubscriptionBatchTarget<Fact> for Target<'_> {
     }
     fn owes_next(&self) -> bool {
         !self.left.is_empty()
+    }
+    fn must_part(&mut self) -> bool {
+        self.later.failed()
     }
     async fn apply_in_page(
         &mut self,

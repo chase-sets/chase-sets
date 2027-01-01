@@ -1905,6 +1905,7 @@ export const englishTranslations = {
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.setNamesDisplayName": "TCGplayer Set Names",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.setNamesProductLineMismatch": "The accepted mapping does not match the qualified TCGplayer product line.",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.transportDiagnosticsUnavailable": "Provider transport diagnostics could not be verified.",
+  "catalog.features.sourceObservations.api.promotion.itemChanged": "This item changed while it was being promoted. Promote it again.",
   "catalog.features.sourceObservations.api.providerAdapters.card.option.label": "{name} #{cardNumber}",
   "catalog.features.sourceObservations.api.providerAdapters.lorcanajson.credential.not.required": "LorcanaJSON public JSON files do not require provider credentials.",
   "catalog.features.sourceObservations.api.providerAdapters.lorcanajson.public.json.transport.configured": "LorcanaJSON public JSON transport is configured; prefer all-cards and set JSON documents before scoped card fetches.",

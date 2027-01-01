@@ -98,7 +98,7 @@ pub async fn command(
             changes_only_databases();
             scoped(of, &work).await?
         }
-        CANCEL => return Ok(Some(cancel(of, params.get("jobId")).await?)),
+        CANCEL => return Ok(Some(ended(cancelled(of, params.get("jobId")).await?))),
         _ => return Ok(None),
     };
     Ok(Some(Answer::new(StatusCode::ACCEPTED, told)))
@@ -423,33 +423,32 @@ async fn scoped(of: &Asked<'_>, work: &Scoped) -> Result<Value, Stop> {
     REVIEW.add(of.db, of.caller, of.trace, &queued).await
 }
 
+/// What is told of a job somebody wanted to stop, by what it is now.
+fn ended(job: Option<Value>) -> Answer {
+    match job {
+        None => Answer::error(StatusCode::NOT_FOUND, "not_found", JOB_NOT_FOUND),
+        Some(job) if job["status"] == "cancelled" => Answer::ok(job),
+        Some(_) => {
+            let told = "This job already ended, so there was nothing to cancel.";
+            Answer::error(StatusCode::CONFLICT, "bulk_job_already_ended", told)
+        }
+    }
+}
+
 /// `cancelCatalogMergeCandidateBulkJob`: the candidate in progress is finished and no other one is
-/// begun. A job that ends first stays as it ended.
-async fn cancel(of: &Asked<'_>, id: &str) -> Result<Answer, Stop> {
-    let ended = || {
-        let told = "This job already ended, so there was nothing to cancel.";
-        Answer::error(StatusCode::CONFLICT, "bulk_job_already_ended", told)
-    };
+/// begun. The job is told as it is then: one that ended first stays as it ended.
+pub async fn cancelled(of: &Asked<'_>, id: &str) -> Result<Option<Value>, Stop> {
     let job = || family(of.db, id, of.caller, &[ReadStage::MergeCandidate]);
-    let missing = || Answer::error(StatusCode::NOT_FOUND, "not_found", JOB_NOT_FOUND);
     let Some(before) = job().await? else {
-        return Ok(missing());
+        return Ok(None);
     };
-    let status = |job: &Value| job["status"].as_str().unwrap_or_default().to_owned();
-    match status(&before).as_str() {
-        "completed" | "failed" => return Ok(ended()),
+    match before["status"].as_str().unwrap_or_default() {
+        "completed" | "failed" => return Ok(Some(before)),
         "cancelled" => {}
         _ => stop(of, id, &before["progress"]).await?,
     }
     count(of.db, id, &before["progress"]).await?;
-    let Some(now) = job().await? else {
-        return Ok(missing());
-    };
-    Ok(if status(&now) == "cancelled" {
-        Answer::ok(now)
-    } else {
-        ended()
-    })
+    Ok(job().await?)
 }
 
 /// `cancelled` of a job's progress.

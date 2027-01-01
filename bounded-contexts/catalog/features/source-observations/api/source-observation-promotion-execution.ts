@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { isDurableJobHandoffError } from "@chase-sets/platform-runtime/durable-job-store";
@@ -6,6 +7,7 @@ import { type JsonValue } from "@chase-sets/primitives/json";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import type { CatalogItemId, BlueprintId, CategoryId, FieldId, ReferenceRecordId } from "../../../ids";
 import type { ProductAssetSet } from "../../../support/runtime-support/product-assets";
+import { t } from "../ui/localization/translator";
 import type { CatalogItemServices } from "../../catalog-items/api/runtime";
 import type { PromotionTargetPlan, PromotionTargetSession } from "./promotion/promotion-target-exclusion";
 import { guardPromotionMaterial } from "./promotion/promotion-material-guards";
@@ -480,7 +482,16 @@ async function executeCatalogItemPromotionCommandPlan(input: {
   }
 
   if (!input.targetSession) throw new Error("promotion-target-exclusion-required");
-  await input.targetSession.applyPlan(input.plan.plan, input.context);
+  try {
+    await input.targetSession.applyPlan(input.plan.plan, input.context);
+  } catch (error) {
+    if (!(error instanceof Error) || !("code" in error) || error.code !== "concurrency_conflict") throw error;
+    throw createEventStoreError(
+      "concurrency_conflict",
+      t("catalog.features.sourceObservations.api.promotion.itemChanged"),
+      { cause: error },
+    );
+  }
 
   if (input.plan.plan.productContents) {
     if (!input.productContents) {

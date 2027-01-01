@@ -25,6 +25,15 @@ describe("fresh ordering schemas", () => {
     expect(migrationSql).toContain("CREATE INDEX CONCURRENTLY IF NOT EXISTS ordering_order_pages_payment_deadline_idx");
   });
 
+  it("keeps the index of unfinished order creations out of boot-time schema SQL", () => {
+    const migrationSql = orderingOrderSchemaMigrations.flatMap((migration) => migration.statements).join("\n");
+
+    expect(orderingOrderSchemaSql).not.toContain("ordering_order_source_claims_unfinished_idx");
+    expect(migrationSql).toContain(
+      "CREATE INDEX CONCURRENTLY IF NOT EXISTS ordering_order_source_claims_unfinished_idx",
+    );
+  });
+
   it("keeps payment-deadline input indexes out of boot-time schema SQL", () => {
     const migrationSql = orderingSupplySourceSchemaMigrations.flatMap((migration) => migration.statements).join("\n");
 

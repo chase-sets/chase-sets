@@ -52,6 +52,7 @@ const fn tool(
     Tool {
         name,
         same_as: (method, path),
+        answers_once: false,
         reads_too,
     }
 }
