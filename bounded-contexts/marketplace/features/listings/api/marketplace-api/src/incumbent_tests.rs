@@ -16,6 +16,7 @@ use serde_json::Value;
 
 const API: &str = include_str!("../../../../../api.ts");
 const AGENTS: &str = include_str!("../../mcp.ts");
+const CONSUMER: &str = include_str!("../../listing-consumer.ts");
 const OFFER_AGENTS: &str = include_str!("../../../../offers/api/mcp.ts");
 const OFFER_SHAPE: &str = include_str!("../../../../offers/api/response-shape.ts");
 const REVIEW_AGENTS: &str = include_str!("../../../../reviews/api/mcp.ts");
@@ -201,6 +202,12 @@ fn hash(text: &str) -> u64 {
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
         (
+            CONSUMER,
+            "  async function initialize(",
+            "\n  }\n",
+            0x20a8_af10_0fc7_ed2a,
+        ),
+        (
             CALLED,
             "export function readMcpStringArgument(",
             "\n}\n",
@@ -295,6 +302,78 @@ fn the_typescript_is_the_one_this_follows() {
             "  const getOverview: McpToolHandler",
             "  const createDraft: McpToolHandler",
             0xbe74_8db9_6948_c6db,
+        ),
+        (
+            AGENTS,
+            "function readListingAttempt(",
+            "\n}\n",
+            0x8c3e_dc12_f87a_7e66,
+        ),
+        (
+            AGENTS,
+            "function rejectDryRun(",
+            "function readRequiredString(",
+            0x23ca_4f5f_c163_ed8b,
+        ),
+        (
+            AGENTS,
+            "function readRequiredPriceCurrencyCode(",
+            "\n}\n",
+            0x8e16_75c9_dbb5_2854,
+        ),
+        (
+            AGENTS,
+            "function readOptionalPositiveInteger(value",
+            "function listingUriParts(",
+            0x22eb_10fb_a8ba_50b1,
+        ),
+        (
+            AGENTS,
+            "function listingReceipt(",
+            "\n}\n",
+            0xe832_efa2_f80c_1738,
+        ),
+        (
+            AGENTS,
+            "  const createListing: McpToolHandler",
+            "  const readListingResource: McpResourceHandler",
+            0x6bf0_6a17_52c1_e377,
+        ),
+        (
+            OFFER_AGENTS,
+            "function rejectDryRun(",
+            "function readOptionalPositiveInteger(",
+            0x57d5_8733_2485_0199,
+        ),
+        (
+            OFFER_AGENTS,
+            "function readVersionSelection(",
+            "function requirePermission(",
+            0xb18a_408d_0d4d_e2cc,
+        ),
+        (
+            OFFER_AGENTS,
+            "function offerReceipt(",
+            "  const listOffers: McpToolHandler",
+            0x68a3_e148_403a_e87a,
+        ),
+        (
+            UNLISTED_AGENTS,
+            "      \"marketplace.start-unlisted-stock-review\"",
+            "\n    },\n",
+            0x89a1_b8c3_8d50_6f3b,
+        ),
+        (
+            EVIDENCE_AGENTS,
+            "function requireOperatorActor(",
+            "export function createListingEvidencePolicyMcpHandlers(",
+            0xdc37_4b04_6616_e49a,
+        ),
+        (
+            EVIDENCE_AGENTS,
+            "  const createDraft: McpToolHandler",
+            "",
+            0xcc91_cc72_4900_bdab,
         ),
         (
             ROUTES,

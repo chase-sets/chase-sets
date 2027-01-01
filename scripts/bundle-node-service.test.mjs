@@ -11,7 +11,7 @@ const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const roots = [];
 const assetSource = "bounded-contexts/platform-operations/features/support-requests/api/evidence-canonicalization.ts";
 const bundledDeployables = ["platform-api", "platform-worker"];
-const apiCommands = ["bootstrap", "representative-commerce-state", "admin-qa-actor-fixtures"];
+const apiCommands = ["bootstrap", "representative-commerce-state"];
 // The release script starts this one in the serving pod, so it has no package script.
 const revocationCommand = "activate-agent-grant-revocation";
 

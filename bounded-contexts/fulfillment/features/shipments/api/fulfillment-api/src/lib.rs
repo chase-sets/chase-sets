@@ -3,6 +3,8 @@
 //! README.md lists the routes, those left to the TypeScript, and the database access they need.
 
 mod actions;
+pub mod agent_changes;
+pub mod agent_shipments;
 pub mod agents;
 mod batches;
 mod carrier_events;
@@ -10,6 +12,7 @@ mod changes;
 mod channel_labels;
 mod command_center;
 mod evidence;
+mod evidence_upload;
 pub mod for_attention;
 pub mod for_checkout;
 #[cfg(test)]
@@ -28,6 +31,7 @@ mod label_slips;
 mod label_void;
 mod label_words;
 mod labels;
+mod next_step;
 mod operator;
 mod package;
 mod packages;
@@ -51,7 +55,7 @@ mod taking;
 mod unshipped;
 mod webhook;
 
-pub use routes::CONTEXT;
+pub use routes::{CONTEXT, pictures_left};
 
 use chase_sets_api_mounts::{Failed, rows};
 use serde_json::{Map, Value};

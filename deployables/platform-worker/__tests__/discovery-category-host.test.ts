@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { mkdtemp, readdir, readFileSync, rm, stat } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { promisify } from "node:util";
 import ts from "@chase-sets/typescript-compiler-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -145,6 +146,7 @@ class FakeChild extends EventEmitter {
   signalCode: NodeJS.Signals | null = null;
   pid: number | undefined = 4242;
   readonly signals: string[] = [];
+  readonly stderr = new PassThrough();
   constructor(readonly env: Record<string, string>) {
     super();
   }
@@ -3253,9 +3255,10 @@ describe("Discovery category host supervisor", () => {
   it("runs the host in a private directory, restarts it after an exit and drains it on stop", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
+    const warned: unknown[] = [];
     const host = await startDiscoveryCategoryHost({
       urls,
-      logger,
+      logger: { ...logger, warn: (_message, fields) => warned.push(fields) },
       spawnProcess,
       socketRoot: root,
       buildFile: await buildFile(root),
@@ -3268,6 +3271,11 @@ describe("Discovery category host supervisor", () => {
     }
     expect(children).toHaveLength(1);
     expect(children[0]!.env.DISCOVERY_CATEGORY_SOCKET).toBe(host.socket);
+
+    // What the host says of itself is in the worker's log, whatever its telemetry does.
+    children[0]!.stderr.write(`${JSON.stringify({ level: "warn", type: "native-host.noted", text: "a" })}\n`);
+    await waitFor(() => warned.length === 1, 5_000);
+    expect(warned).toEqual([{ type: "native-host.noted", runtime: "native", said: "a" }]);
 
     children[0]!.exit(1);
     await waitFor(() => children.length === 2, 5_000);
@@ -3342,7 +3350,7 @@ describe("Discovery category host supervisor", () => {
       DISCOVERY_CATEGORY_SOCKET: host.socket,
       DISCOVERY_SEARCH_SOCKET: host.search!.socket,
     });
-    expect(spawned[0]).toMatchObject({ stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
+    expect(spawned[0]).toMatchObject({ stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
     // No private directory: the pipes' own DACL keeps other users out.
     expect((await promisify(readdir)(root)).filter((name) => name.startsWith("chase"))).toEqual([]);
     // Nothing answers on these names, so the host is not ready.
@@ -4898,6 +4906,8 @@ async function waitFor(condition: () => boolean, timeoutMs: number) {
 
 describe("platform-worker category host wiring", () => {
   const mainSource = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+  /** What the settings give the host. */
+  const parts = readFileSync(new URL("../src/native-host-parts.ts", import.meta.url), "utf8").replace(/\s+/gu, "");
   const source = ts.createSourceFile("main.ts", mainSource, ts.ScriptTarget.ES2022, true);
   const calls = new Map<string, ts.CallExpression[]>();
   const visit = (node: ts.Node): void => {
@@ -5011,7 +5021,7 @@ describe("platform-worker category host wiring", () => {
       "requires WORKER_DISCOVERY_CATEGORY_HOST=native",
     );
     expect(() => loadDiscoverySearchHostMode("on", "native")).toThrow("must be off or native");
-    expect(mainSource.replace(/\s+/gu, "")).toContain(
+    expect(parts).toContain(
       '...(config.discoverySearchHost==="native"?{search:{aliases:aliasSearchContributionEnabled()}}:{}),',
     );
   });
@@ -5023,7 +5033,7 @@ describe("platform-worker category host wiring", () => {
       "requires WORKER_DISCOVERY_CATEGORY_HOST=native",
     );
     expect(() => loadDiscoveryPickerHostMode("on", "native")).toThrow("must be off or native");
-    expect(mainSource.replace(/\s+/gu, "")).toContain('...(config.discoveryPickerHost==="native"?{picker:true}:{}),');
+    expect(parts).toContain('...(config.discoveryPickerHost==="native"?{picker:true}:{}),');
     // Each hosted group's recovery and retry events name its own host.
     expect(mainSource.replace(/\s+/gu, "")).toContain(
       'if(dispatch===discoveryPickerDispatch)return"discovery-picker-host";',
@@ -5058,7 +5068,8 @@ describe("platform-worker category host wiring", () => {
       'constsharedGroupDispatches=(discoveryCategory.state==="native"?nativeProjectionGroups:[]).flatMap(',
     );
     // The worker's own tax port decides whether a group may create untaxed orders.
-    expect(flat).toContain("zeroTaxOrders:taxQuoteHostPort.taxQuoteResolver===undefined,});");
+    expect(flat).toContain("...nativeHostParts(config,{...supportEvidenceCleanupHostPort,...taxQuoteHostPort}),");
+    expect(parts).toContain("zeroTaxOrders:hostPorts.taxQuoteResolver===undefined,");
     // Each group's recovery, retry and pass events name its own host.
     expect(flat).toContain(
       "constshared=sharedGroupDispatches.find((candidate)=>candidate.dispatch===dispatch);if(shared)returnshared.host;",
@@ -5075,7 +5086,7 @@ describe("platform-worker category host wiring", () => {
     expect(() => loadNativeIdleCheckMode("native", "off")).toThrow("requires WORKER_DISCOVERY_CATEGORY_HOST=native");
     expect(() => loadNativeIdleCheckMode("on", "native")).toThrow("must be off or native");
     const flat = mainSource.replace(/\s+/gu, "");
-    expect(flat).toContain(
+    expect(parts).toContain(
       '...(config.nativeIdleCheck==="native"?{idle:config.discoveryLocalHost?config.discoveryCategoryHostUrls:config.contextDatabaseUrls}:{}),',
     );
     // Every pump asks it (see dispatchRecovery), and it ends after them and before the host.
@@ -5098,9 +5109,10 @@ describe("platform-worker category host wiring", () => {
     // Taking the schedule back must not need this setting to go first.
     expect(loadNativeTurns("small", "off")).toBe("one");
     expect(() => loadNativeTurns("pages", "native")).toThrow("must be one or small");
-    expect(mainSource.replace(/\s+/gu, "")).toContain(
+    expect(parts).toContain(
       '...(config.nativeScheduler==="native"?{schedule:{ownerId:config.workerId,controlUrl:config.discoveryLocalHost?config.discoveryCategoryHostUrls.control:config.controlDatabaseUrl,pollIntervalMs:config.pollIntervalMs,turns:config.nativeTurns,},}:{}),',
     );
+    expect(flat).toContain("trackWait: trackScheduleWait,");
     // A worker whose host has not reached every database it uses is not ready.
     const ready = flat.slice(flat.indexOf('app.get("/health/ready"'));
     expect(ready.indexOf("nativeSchedule.unverified()")).toBeGreaterThan(0);

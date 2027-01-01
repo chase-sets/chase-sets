@@ -100,7 +100,7 @@ fn reads_a_revision_whole_from_its_row() {
     let (_, markers) = read.split_once("'),").unwrap();
     let markers: Vec<_> = markers.split(',').map(str::trim).collect();
     assert_eq!(
-        markers,
+        markers[..4],
         [
             "source_profile_key",
             "source_profile_version",
@@ -108,4 +108,5 @@ fn reads_a_revision_whole_from_its_row() {
             "source_record_hash",
         ]
     );
+    assert!(markers[4].starts_with("CASE WHEN normalized"));
 }

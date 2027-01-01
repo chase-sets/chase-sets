@@ -50,7 +50,8 @@ export function createScopeSyncBatchRuntime(deps: {
     now: deps.now,
   });
   const worker = createScopeSyncBatchWorker({
-    repository: store.repository,
+    // What ends a set also decides what its batch stands at, in turn with a retry, resume or cancel.
+    repository: { ...store.repository, ...(deps.counts && { recordTerminal: deps.counts.recordTerminal }) },
     enqueueCatalogSyncRun: deps.enqueueCatalogSyncRun,
     getCatalogSyncRun: deps.getCatalogSyncRun,
   });
@@ -96,6 +97,10 @@ export function createScopeSyncBatchRuntime(deps: {
       const current = await resolveConfirmation(input);
       return create({ ...current, preview: { ...current.preview, confirmedPreviewAt: previewedAt } }, context);
     }
+    // Before planning too: what the batch under way holds of the month can change its own plan. The reservation looks
+    // again under its lock.
+    const started = await store.findUnderWay(input.planFingerprint, input.context);
+    if (started) return started;
     const current = await resolveConfirmation(input);
     const hasRefresh = current.plans.some((plan) =>
       plan.participationPreview.units.some(
@@ -168,7 +173,19 @@ export function createScopeSyncBatchRuntime(deps: {
         }
       }
     }
-    return store.cancel(input.batchId, input.context);
+    const { batch: cancelled, paidImports } = deps.counts
+      ? await deps.counts.cancelBatch(input.batchId, input.context)
+      : { batch: await store.cancel(input.batchId, input.context), paidImports: [] };
+    // No import starts for the batch from here on. One that started before, while its set was not linked to its run yet,
+    // is stopped here; until it has ended, no other batch takes the set.
+    for (const jobId of paidImports) {
+      try {
+        await deps.cancelIntegrationJob({ jobId, context: input.context });
+      } catch {
+        // It may have ended meanwhile.
+      }
+    }
+    return cancelled;
   }
 
   return {
@@ -192,9 +209,10 @@ export function createScopeSyncBatchRuntime(deps: {
     confirm,
     get: (input: { batchId: string; context: EventStoreContext }) => store.get(input.batchId, input.context),
     cancel,
-    resume: (input: { batchId: string; context: EventStoreContext }) => store.resume(input.batchId, input.context),
+    resume: (input: { batchId: string; context: EventStoreContext }) =>
+      (deps.counts?.resumeBatch ?? store.resume)(input.batchId, input.context),
     retryUnit: (input: { batchId: string; scopeRecordId: string; context: EventStoreContext }) =>
-      store.retryUnit(input.batchId, input.scopeRecordId, input.context),
+      (deps.counts?.retryBatchUnit ?? store.retryUnit)(input.batchId, input.scopeRecordId, input.context),
     processNextScopeSyncBatch: worker.processNext,
   };
 }

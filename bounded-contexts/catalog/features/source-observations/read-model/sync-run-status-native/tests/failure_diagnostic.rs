@@ -2,7 +2,8 @@ use catalog_source_observation_run_status::{
     ChildStatus, RunStatus,
     failure_diagnostic::{FailureChild, FailureResult, PlannedUnit, terminal_failure_diagnostic},
     import_credits::{
-        ASKED_UNKNOWN, COST_UNKNOWN, MONTH_UNKNOWN, is_refusal, over_batch, over_month,
+        ASKED_UNKNOWN, COST_UNKNOWN, MONTH_UNKNOWN, NOT_CONFIRMED, is_refusal, over_batch,
+        over_month,
     },
 };
 use serde::Deserialize;
@@ -160,7 +161,14 @@ fn says_why_an_import_was_refused_if_nothing_else_went_wrong() {
 #[test]
 fn a_refusal_is_known_by_its_whole_text() {
     let (batch, month) = (over_batch(2, 3, 2), over_month(2, 0));
-    for words in [COST_UNKNOWN, ASKED_UNKNOWN, MONTH_UNKNOWN, &batch, &month] {
+    for words in [
+        COST_UNKNOWN,
+        ASKED_UNKNOWN,
+        MONTH_UNKNOWN,
+        NOT_CONFIRMED,
+        &batch,
+        &month,
+    ] {
         assert!(is_refusal(words), "{words}");
         assert!(!is_refusal(&format!("{words} ")), "{words}");
         assert!(!is_refusal(&format!("It said: {words}")), "{words}");

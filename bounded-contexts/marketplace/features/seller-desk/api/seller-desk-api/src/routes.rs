@@ -9,10 +9,11 @@ use crate::{
     sources,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Refusals, Rule, Waits,
+    Access, Answer, Answering, Answers, Call, Caller, Context, Failed, Hosted, Mount, Refusals,
+    Rule, Waits,
 };
 use chase_sets_channels_api::attention_of;
-use chase_sets_event_store::{Pool, now};
+use chase_sets_event_store::{Pool, Trace, now};
 use chase_sets_fulfillment_api::for_attention::{self, Work};
 use chase_sets_inventory_api::for_attention::unresolved_imports;
 use chase_sets_pricing_api::repricing_attention;
@@ -22,7 +23,7 @@ use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use tokio::time::timeout;
 
-const QUEUE: &str = "/api/marketplace/account/seller-attention-queue";
+pub const QUEUE: &str = "/api/marketplace/account/seller-attention-queue";
 
 /// `REQUIRED_PERMISSIONS`
 pub const NEEDED: [&str; 6] = [
@@ -68,10 +69,13 @@ pub static CONTEXT: Context = Context {
         "settlement",
     ],
     settings: &for_attention::SETTINGS,
-    answers: |hosted| Arc::new(Routes::new(hosted)),
+    answers: |hosted| Arc::new(Routes(Desk::new(hosted))),
 };
 
-struct Routes {
+struct Routes(Desk);
+
+/// Every place where something may wait for a seller.
+pub struct Desk {
     fulfillment: Work,
     marketplace: Pool,
     channels: Pool,
@@ -80,8 +84,8 @@ struct Routes {
     settlement: Pool,
 }
 
-impl Routes {
-    fn new(hosted: &Hosted) -> Self {
+impl Desk {
+    pub fn new(hosted: &Hosted) -> Self {
         Self {
             fulfillment: Work::new(hosted),
             marketplace: hosted.database(MARKETPLACE),
@@ -92,10 +96,15 @@ impl Routes {
         }
     }
 
-    /// `createSellerAttentionQueueRoutes`, with the sources in the order the TypeScript API has them.
-    async fn queue(&self, call: Call) -> Result<Answer, Failed> {
-        let trace = call.trace.clone();
-        let caller = call.signed_in()?;
+    /// `loadQueue`, with the sources in the order the TypeScript API has them. None when only that one can tell.
+    /// What is `withheld` is not read, and told as what could not be.
+    pub async fn queue(
+        &self,
+        caller: &Caller,
+        trace: Option<Trace>,
+        withheld: &[&str],
+    ) -> Result<Option<Value>, Failed> {
+        let is_withheld = |source: &Source| withheld.contains(&source.id);
         let account = caller.account_id.as_str();
         let now = now();
         let at = millis(&now)?;
@@ -111,10 +120,19 @@ impl Routes {
             let held = blocked_payouts(&self.settlement, account, at).await?;
             sources::payouts(&held.unwrap_or_default())
         };
-        let channels = async { sources::channels(&attention_of(&self.channels, account).await?) };
+        let channels = async {
+            if is_withheld(&CHANNELS) {
+                return None;
+            }
+            let found = attention_of(&self.channels, account).await;
+            Some(found.and_then(|found| sources::channels(&found)))
+        };
         let repricing = async {
-            let summary = repricing_attention(&self.pricing, account, &now).await?;
-            sources::repricing(&summary, &now)
+            if is_withheld(&REPRICING) {
+                return None;
+            }
+            let summary = repricing_attention(&self.pricing, account, &now).await;
+            Some(summary.and_then(|summary| sources::repricing(&summary, &now)))
         };
         // In one task, whose memory is what the request may use.
         let (shipments, orders, imports, payouts, channels, repricing, offers, listings) = tokio::join!(
@@ -128,21 +146,24 @@ impl Routes {
             sources::listings(&self.marketplace, account),
         );
         let orders = match orders {
-            Ok(None) => return Ok(Answer::relayed()),
+            Ok(None) => return Ok(None),
             Ok(Some(work)) => Ok(sources::channel_orders(work, &now)),
             Err(failed) => Err(failed),
         };
-        let told = queue::told(vec![
+        let unless_withheld = |source, items: Option<_>| {
+            items.map_or((source, Err(MISSING)), |items| loaded(source, items))
+        };
+        queue::told(vec![
             loaded(&SHIP_BY, shipments),
             loaded(&CHANNEL_ORDERS, orders),
             loaded(&IMPORTS, imports),
             loaded(&PAYOUTS, payouts),
-            loaded(&CHANNELS, channels),
-            loaded(&REPRICING, repricing),
+            unless_withheld(&CHANNELS, channels),
+            unless_withheld(&REPRICING, repricing),
             loaded(&OFFERS, offers),
             loaded(&LISTINGS, listings),
-        ])?;
-        Ok(Answer::ok(told))
+        ])
+        .map(Some)
     }
 }
 
@@ -167,6 +188,11 @@ fn loaded(source: &'static Source, items: Result<Vec<Value>, Failed>) -> Loaded 
 
 impl Answers for Routes {
     fn answer(self: Arc<Self>, _rule: &'static Rule, call: Call) -> Answering {
-        Box::pin(async move { self.queue(call).await })
+        // `createSellerAttentionQueueRoutes`
+        Box::pin(async move {
+            let caller = call.signed_in()?;
+            let told = self.0.queue(caller, call.trace.clone(), &[]).await?;
+            Ok(told.map_or_else(Answer::relayed, Answer::ok))
+        })
     }
 }
