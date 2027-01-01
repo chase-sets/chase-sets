@@ -803,9 +803,22 @@ it.skipIf(!config)(
             await pictured("p-again", await submit(ids, false, picturing), { hashes: true });
             answers.set(front, { ...png, body: await drawn(7) });
             await pictured("p-repainted", await submit(ids.slice(0, 1), false, picturing), { hashes: true });
+            for (const [host, name, format] of [
+              ["images.lorcanajson.org", "cards/en/1/041.webp", "webp"],
+              ["images.scrydex.com", "lorcana/tfc-041.png", "png"],
+              ["cards.scryfall.io", "png/front/0/0/0000579f-7b35-4ed3-b44c-db2a538066fe.png", "png"],
+              ["ms.yugipedia.com", "/placeholder/LOB-EN-box.png", "png"],
+            ] as const)
+              answer(host, name, { type: "image/" + format, body: await drawn(33, format, 734, 1024) });
+            const kinds = await fixtures(CARDS);
+            await pictured("p-kinds", await submit(kinds, false, picturing), { hashes: true });
             // A source that was kept as it came is known by the file's own hash, also while the Item's row is behind.
-            const received = [ids[0]!, ids.find((id) => labels.get(id) === "lorcana drawn")!];
-            const files = [front, "https://images.scrydex.com/drawn.png"].map((address) => answers.get(address)!.body!);
+            const called = (label: string) => [...ids, ...kinds].find((id) => labels.get(id) === label)!;
+            const received = [called("ygojson-yugioh-sealed-product-reference-data"), called("lorcana drawn")];
+            const files = [
+              "https://ms.yugipedia.com//placeholder/LOB-EN-box.png",
+              "https://images.scrydex.com/drawn.png",
+            ].map((address) => answers.get(address)!.body!);
             const setsOf = async (id: string) => {
               const [row] = await all(
                 inc,
@@ -830,14 +843,6 @@ it.skipIf(!config)(
                 ]),
             });
             expect(await Promise.all(received.map(setsOf))).toEqual(given);
-            for (const [host, name, format] of [
-              ["images.lorcanajson.org", "cards/en/1/041.webp", "webp"],
-              ["images.scrydex.com", "lorcana/tfc-041.png", "png"],
-              ["cards.scryfall.io", "png/front/0/0/0000579f-7b35-4ed3-b44c-db2a538066fe.png", "png"],
-              ["ms.yugipedia.com", "/placeholder/LOB-EN-box.png", "png"],
-            ] as const)
-              answer(host, name, { type: "image/" + format, body: await drawn(33, format, 734, 1024) });
-            await pictured("p-kinds", await submit(await fixtures(CARDS), false, picturing), { hashes: true });
             // A plan that was begun keeps the picture it has.
             const planned = await pokemon(
               "obs_planned_picture",
@@ -1587,12 +1592,12 @@ const RECEIPTS: readonly string[] = [
   "p-repainted=ran 1 1 1 0 | processed 1",
   "p-repainted-says=magic drawn: promoted",
   "p-repainted-kept=0 asked, 0 kept",
-  "p-received=ran 2 2 2 0 | processed 2",
-  "p-received-says=lorcana drawn: reapplied; magic drawn: reapplied",
-  "p-received-kept=2 asked, 0 kept",
   "p-kinds=ran 9 9 9 0 | processed 9",
   "p-kinds-says=lorcanajson-card-reference: promoted; scrydex-lorcana-card-print: promoted; scrydex-one-piece-card-print: promoted; scrydex-one-piece-sealed-product: promoted; scryfall-card-print: failed asset-processing-failed not-found; tcgplayer-lorcana-sealed-product: promoted; tcgplayer-mtg-sealed-product: promoted; tcgplayer-pokemon-sealed-product: promoted; ygojson-yugioh-sealed-product-reference-data: promoted",
   "p-kinds-kept=4 asked, 21 kept",
+  "p-received=ran 2 2 2 0 | processed 2",
+  "p-received-says=lorcana drawn: reapplied; ygojson-yugioh-sealed-product-reference-data: reapplied",
+  "p-received-kept=2 asked, 0 kept",
   "p-planned=ran 1 1 1 0 | processed 1",
   "p-planned-says=obs_planned_picture: promoted",
   "p-planned-kept=1 asked, 0 kept",

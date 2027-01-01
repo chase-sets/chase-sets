@@ -461,7 +461,10 @@ fn compared(world: &mut World, task: &Task) -> Value {
         },
         _ => None,
     });
-    held.expect("a picture is asked for").into()
+    // Each key of a card names the plan that was begun.
+    let mut held = held.expect("a picture is asked for");
+    held.dedup();
+    held.into()
 }
 
 #[test]
