@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createScheduledRunnerDueProbe } from "./control-plane";
-import { createJobSocket, jobHostFingerprint, ProjectionRequestNotRunError } from "./worker";
+import {
+  createJobSocket,
+  jobHostFingerprint,
+  ProjectionReplyRefusedError,
+  ProjectionRequestNotRunError,
+} from "./worker";
 
 const JOB = "marketplace.seller-availability-restore-sweep";
 const named = (name: string) => ({
@@ -200,6 +205,18 @@ describe("scheduled job sockets", () => {
     abort.abort();
     await expect(running).rejects.toThrow("unavailable");
     await vi.waitFor(() => expect(hangUps).toHaveBeenCalledOnce());
+  });
+
+  it("tells a pass that ended with a reply it refuses from one that may still be running", async () => {
+    const failure = async (reply: string) =>
+      createJobSocket((await host(() => reply)).path, JOB)
+        .run(LINE, new AbortController().signal)
+        .catch((error: unknown) => error);
+    const refused = expect.any(ProjectionReplyRefusedError);
+    // More acted than ran, and a word that is none.
+    for (const reply of ["ran 1 0 2\n", "done\n"]) expect(await failure(reply), reply).toEqual(refused);
+    // Cut short, or none.
+    for (const reply of ["ran 1 1 1", ""]) expect(await failure(reply), JSON.stringify(reply)).not.toEqual(refused);
   });
 
   it("tells a request the host did not run from one it may still be running", async () => {

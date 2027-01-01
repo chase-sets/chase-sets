@@ -357,6 +357,36 @@ times in ten minutes, is for the rate limit policy to change.
 
 Each host counts for itself, so an account whose requests are split may send as many to each.
 
+## What agents read
+
+At `/mcp`, `src/agents.rs` answers these tools and addresses with what the read of a route finds. The
+[host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who may call them, and
+answers one only while each route it tells of is native.
+
+| Tool, or address under `chase-sets://marketplace/{accountId}/` | Route under `/api/marketplace`                                      |
+| --------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `marketplace.list-listings`                                     | `/account/listings`                                                 |
+| `marketplace.get-seller-insights`                               | the same, with those of time away, of fee locks and of stock        |
+| `listings/{listingId}`                                          | `/account/listings/{listingId}`                                     |
+| `marketplace.list-offers`                                       | `/account/offers/submitted`, or `/account/offers/matches`           |
+| `offers/{offerId}`                                              | the same for one offer                                              |
+| `marketplace.get-reputation-summary`, `reputation/summaries/{subjectAccountId}` | the public summary of an account                    |
+| `marketplace.list-reviews`                                      | the reviews an account wrote, was given, or is shown with in public |
+| `reviews/{reviewId}`                                            | `/reviews/{reviewId}`                                               |
+| `marketplace.get-unlisted-stock-review`                         | the review of stock that is not on sale, with one page of it        |
+| `marketplace.get-listing-evidence-policy-overview`, `marketplace.get-listing-evidence-policy-selectors` | the operators' reads of the evidence policy |
+
+1. A list of listings is of one `status`, or of every one where none or `all` is asked for. Its `total` counts what is
+   asked for.
+2. The address of a listing tells what is stored of it: neither where it is sold nor whether its evidence is complete.
+3. No offer says whether its buyer is away, not even to that buyer.
+4. Public reviews are told as to a visitor, also those of the caller's own account.
+5. Matches need `listings.view` beside `offers.view`. Without it the address of an offer finds only the caller's own.
+6. A page starts and ends where it was asked to, up to 2^53 - 1. A page of unlisted stock has at most 200 items, and
+   what does not fit is told as the schema says it.
+
+`marketplace.get-seller-attention-queue` is left to the TypeScript API, because its route is.
+
 ## What Checkout asks
 
 The review of a Sell List shows what each offer would pay its seller, and whether the listing has the photos it was
@@ -625,7 +655,8 @@ listings,
 `native-marketplace-offers-parity.test.ts` and `native-marketplace-offer-acceptance-parity.test.ts` for those of offers, `native-marketplace-offer-policies-parity.test.ts`
 for policies and `native-marketplace-offer-payments-parity.test.ts` for how offers are paid, and
 `native-marketplace-evidence-policies-parity.test.ts` for the steps of an evidence policy. They compare what the
-two sides stored, and end hosts while they store. All of them are run like the one for
+two sides stored, and end hosts while they store. `native-agent-marketplace-parity.test.ts` asks for what agents read, and
+compares what is kept of each call. All of them are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.
 
