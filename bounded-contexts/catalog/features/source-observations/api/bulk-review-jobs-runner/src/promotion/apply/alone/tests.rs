@@ -600,21 +600,97 @@ fn a_card_without_a_picture_where_one_was_looked_for_is_promoted() {
     }
 }
 
+/// What a refresh of an earlier release wrote to its Item, one command at a time, once it had bound
+/// its plan. This one binds it only. It found no picture.
+fn bound_before(world: &mut World) -> Vec<Entry> {
+    let rollout = Rollout::read(Work::Promotion, |_: &str| None).unwrap();
+    let unit = Unit {
+        observation: "o1",
+        task: &PROMOTE,
+        stores: true,
+        rollout: &rollout,
+    };
+    let writes: Result<Vec<session::Write>, Refusal> = done(async {
+        let mut step = begin(world, unit).await?;
+        let (placed, resolved) = loop {
+            step = match step {
+                Step::Again => begin(world, unit).await?,
+                Step::Next(rest) => go_on(world, unit, *rest, None).await?,
+                Step::Picture(_, rest) => match *rest {
+                    Rest::Referred(placed, resolved) => break (placed, resolved),
+                    rest => panic!("{rest:?}"),
+                },
+                step => panic!("{step:?}"),
+            };
+        };
+        let Placed {
+            author,
+            mapping,
+            mut session,
+            mode,
+            ..
+        } = placed;
+        assert_eq!(mode, Mode::Refresh);
+        let Author { revision, version } = &author;
+        let wanted = single::Wanted {
+            version,
+            provider: &revision.provider,
+            external: &revision.external,
+            mode,
+            item: &session.target,
+            facts: revision.facts(),
+            mapping: &mapping,
+            reference: &resolved.target,
+            picture: Picture::Kept,
+        };
+        let plan = planned(world, wanted, held(&session)?, false).await?;
+        let item = session.target.clone();
+        let asked = session::Plan {
+            item: &item,
+            mode: mode.name(),
+            commands: &plan.commands,
+            fingerprint: &plan.fingerprint,
+        };
+        let history = world.streams[&session.item_stream()].clone();
+        let (_, writes) = session.prepare(asked, &history)?;
+        assert!(stored(world, &writes).await?);
+        Ok(writes)
+    });
+    let execution = &writes.unwrap()[0].events[0].payload["execution"];
+    let batches = list(execution, "batches").iter();
+    let events = batches.flat_map(|batch| batch.as_array().unwrap());
+    let entry = |event: &Value| Entry {
+        kind: event["eventType"].as_str().unwrap().into(),
+        payload: event["payload"].clone(),
+        by: None,
+        at: None,
+    };
+    events.map(entry).collect()
+}
+
 #[test]
 fn a_plan_without_a_picture_is_finished_when_there_is_one() {
+    let written = |world: &World, stream: &str| -> Vec<(String, Value)> {
+        let history = world.streams[stream].iter();
+        let of = |entry: &Entry| (entry.kind.to_string(), entry.payload.clone());
+        history.map(of).collect()
+    };
     for is_refresh in [false, true] {
         let mut whole = promo();
         told(run_with(&mut whole, &[], &refused(Cause::NotFound), 9));
+        let (stream, _) = made_of(&whole);
         if is_refresh {
             renewed(&mut whole, "Secret");
-            told(run_with(&mut whole, &[], &refused(Cause::NotFound), 9));
+            let events = bound_before(&mut whole);
+            whole.streams.get_mut(&stream).unwrap().extend(events);
+        } else {
+            whole.streams.get_mut(RECORD).unwrap().truncate(1);
         }
-        let (stream, _) = made_of(&whole);
-        let (said, held) = (whole.streams[RECORD].len(), whole.streams[&stream].len());
-        // It stopped before the last of what it wrote to its Item, or before its record said so.
+        let held = whole.streams[&stream].len();
+        // An earlier release stopped before the last of what it wrote to its Item, or before its
+        // record said so.
         for kept in [held - 1, held] {
             let mut world = whole.clone();
-            world.streams.get_mut(RECORD).unwrap().truncate(said - 1);
             world.streams.get_mut(&stream).unwrap().truncate(kept);
             let again = told(run_with(&mut world, &[], &Ok(Some(picture("a"))), 9));
             assert_eq!(again.status, "promoted", "{}", again.value);
@@ -626,13 +702,27 @@ fn a_plan_without_a_picture_is_finished_when_there_is_one() {
             };
             assert_eq!(shown(&world)[1], pictures, "{is_refresh} {kept}");
             if !is_finished {
-                assert_eq!(world.streams[&stream], whole.streams[&stream]);
+                assert_eq!(written(&world, &stream), written(&whole, &stream));
             }
             let task = Task::Reapply(Choice::Now);
             told(run_task(&mut world, &task, &[], &Ok(Some(picture("a"))), 9));
             assert_eq!(shown(&world)[1], json!([picture("a")]));
         }
     }
+}
+
+#[test]
+fn a_refresh_that_stopped_before_its_record_said_so_takes_the_picture_there_is_now() {
+    let mut world = promo();
+    told(run_with(&mut world, &[], &refused(Cause::NotFound), 9));
+    renewed(&mut world, "Secret");
+    told(run_with(&mut world, &[], &refused(Cause::NotFound), 9));
+    assert_eq!(shown(&world)[1], json!([]));
+    // All it writes to its Item is one append, so the Item holds all of it or nothing.
+    world.streams.get_mut(RECORD).unwrap().pop();
+    let again = told(run_with(&mut world, &[], &Ok(Some(picture("a"))), 9));
+    assert_eq!(again.status, "promoted", "{}", again.value);
+    assert_eq!(shown(&world)[1], json!([picture("a")]));
 }
 
 /// One that a provider told of a set.
