@@ -1,6 +1,7 @@
 import { module as channelsModule } from "@chase-sets/channels";
-import type { EventStoreContext, JsonObject } from "@chase-sets/event-core/storage";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import type { Subject } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
 import { briefly, ebayPorts, ebaySettings, sellerTokens } from "./ebay-notices";
