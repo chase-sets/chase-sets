@@ -634,11 +634,8 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   ...nativeHostParts(config, { ...supportEvidenceCleanupHostPort, ...taxQuoteHostPort }),
   // How long the host's schedule leaves a group without a turn, for its alert.
   trackWait: trackScheduleWait,
-<<<<<<< HEAD
-=======
   // And how long an event takes to its group's turn, with stored wakes or without.
   onEventToTurn: recordProjectionEventToTurn,
->>>>>>> codex/native-wake-look
   // Default off. When native, the host sends its own log lines to the collector this worker uses:
   // why it ended, and what a pass that did not finish ran into.
   ...(config.nativeTelemetry === "native" ? { telemetry: nativeHostTelemetry(process.env) } : {}),
