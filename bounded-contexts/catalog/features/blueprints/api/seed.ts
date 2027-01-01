@@ -4,7 +4,7 @@ import type { CatalogServices } from "../../../support/authoring-support/service
 import type { BlueprintId } from "../../../ids";
 import { sendSeedCommand as sendRawSeedCommand } from "../../../support/seed-support/context";
 import { loadSeedAggregateState } from "../../../support/seed-support/aggregate-state";
-import type { ComponentIds } from "../../components/api/seed";
+import { collectibleCardFields, type ComponentIds } from "../../components/api/seed";
 import { cardDimensionRules, type DimensionIds } from "../../dimensions/api/seed";
 import type { FieldIds } from "../../fields/api/seed";
 import {
@@ -32,6 +32,7 @@ const blueprintSeedIdentities = [
   [catalogSeedIds.blueprints.lorcanaSealedProduct, "lorcana-sealed-product"],
   [catalogSeedIds.blueprints.yugiohCardPrint, "yugioh-card-print"],
   [catalogSeedIds.blueprints.yugiohSealedProduct, "yugioh-sealed-product"],
+  [catalogSeedIds.blueprints.collectibleCard, "collectible-card"],
 ] as const;
 
 export const blueprintSeedRequirements = blueprintSeedIdentities.map(([id, key]) => ({
@@ -167,6 +168,41 @@ export async function seedBlueprints(
     result,
     await seedYugiohBlueprints(services, components, dimensions, fields, { reconcileExisting: false }),
   );
+
+  {
+    const blueprintId = catalogSeedIds.blueprints.collectibleCard as BlueprintId;
+    const streamId = `catalog.blueprint-${blueprintId}`;
+
+    await sendSeedCommand(services.blueprints.commandHandler, streamId, {
+      type: "CreateBlueprint",
+      blueprintId,
+      key: "collectible-card",
+      name: localizedTextMapFromEnglish("Collectible Card"),
+      description: localizedTextMapFromEnglish(
+        "Template for a card or sticker that is not part of a trading card game, with raw and graded Products",
+      ),
+    });
+
+    for (const compKey of ["collectible-card-identity", "single-card-product-resolution"] as const) {
+      await sendSeedCommand(services.blueprints.commandHandler, streamId, {
+        type: "AttachComponentToBlueprint",
+        componentId: components[compKey],
+      });
+    }
+
+    await sendSeedCommand(services.blueprints.commandHandler, streamId, {
+      type: "SetBlueprintFields",
+      fieldRules: collectibleCardFields.map(({ fieldKey, required }) => ({ fieldId: fields[fieldKey], required })),
+    });
+
+    await setCardResolution(services, streamId, dimensions);
+
+    await sendSeedCommand(services.blueprints.commandHandler, streamId, {
+      type: "PublishBlueprint",
+    });
+
+    result["collectible-card"] = blueprintId;
+  }
 
   return result;
 }

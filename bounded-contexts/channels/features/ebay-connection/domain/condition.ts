@@ -74,9 +74,25 @@ export function ebayCondition(
   return value ? { condition: ungradedCondition, descriptors: [[ungraded, value]] } : null;
 }
 
-// One comparable value for a condition and its descriptors, whichever side states it.
+// Outside the category for card games, eBay names the lower steps of the same raw scale by other value IDs.
+const gameCardValues: Readonly<Record<string, string>> = { "400011": "400015", "400012": "400016", "400013": "400017" };
+const otherCardValues = new Map(Object.entries(gameCardValues).map(([other, game]) => [game, other]));
+// Graders eBay lists for card games only: PCA, PCG, Ace, TCG and ARK.
+const gameCardGraders = ["2750111", "2750118", "2750119", "2750121", "2750122"];
+
+// The same condition in eBay's category for cards of no game. Null when that category does not have it.
+export function ebayOtherCardCondition({ condition, descriptors }: EbayCondition): EbayCondition | null {
+  if (descriptors.some(([id, value]) => id === grader && gameCardGraders.includes(value))) return null;
+  return {
+    condition,
+    descriptors: descriptors.map(([id, value]) => [id, (id === ungraded && otherCardValues.get(value)) || value]),
+  };
+}
+
+// One comparable value for a condition and its descriptors, whichever side states it and in whichever category.
 export function ebayConditionKey({ condition, descriptors }: EbayCondition) {
-  return descriptors.length ? JSON.stringify([condition, ...descriptors.map((entry) => [...entry]).sort()]) : condition;
+  const stated = descriptors.map(([id, value]) => [id, (id === ungraded && gameCardValues[value]) || value]);
+  return stated.length ? JSON.stringify([condition, ...stated.sort()]) : condition;
 }
 
 // The same value for a card listing that states only its descriptors, which eBay

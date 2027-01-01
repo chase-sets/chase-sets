@@ -33,6 +33,22 @@ describe("category seed", () => {
     expect(words.filter((text) => text?.includes("Pokemon"))).toEqual([]);
   });
 
+  it("gives cards and stickers of no game a category of their own, under no game and no Singles", async () => {
+    const categories: CreateCategoryCommand[] = [];
+    await seedCategories({
+      db: { query: async <T>() => ({ rows: [] as T[] }) },
+      categories: {
+        commandHandler: async ({ command }: { command: CategoryCommand }) => {
+          if (command.type === "CreateCategory") categories.push(command);
+        },
+      },
+    } as never);
+
+    const own = categories.find(({ categoryId }) => categoryId === catalogSeedIds.categories.collectibleCards);
+    expect(own).toMatchObject({ key: "collectible-cards", parentCategoryId: undefined });
+    expect(own?.name.values.en).toBe("Collectible Cards & Stickers");
+  });
+
   it("seeds the One Piece category branch with stable parentage", async () => {
     const commands: Array<{ streamId: string; command: { type: string } & Record<string, unknown> }> = [];
     const services = {

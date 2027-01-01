@@ -3,13 +3,14 @@ import type { CatalogServices } from "../../../support/authoring-support/service
 import { seedContext } from "../../../support/seed-support/context";
 import type { ProductMeasureProfileInput } from "../domain/profile";
 
-/** Without a measure a Product can be neither listed nor packed, so every game's singles have both. */
+/** Without a measure a Product can be neither listed nor packed, so every game's singles have both. So do cards of no game. */
 const cardGames = [
   ["pokemon", "Pokemon", catalogSeedIds.blueprints.pokemonCardSingle],
   ["magic", "Magic", catalogSeedIds.blueprints.magicCardPrint],
   ["one-piece", "One Piece", catalogSeedIds.blueprints.onePieceCardPrint],
   ["lorcana", "Lorcana", catalogSeedIds.blueprints.lorcanaCardPrint],
   ["yugioh", "Yu-Gi-Oh!", catalogSeedIds.blueprints.yugiohCardPrint],
+  ["collectible-card", "Collectible card", catalogSeedIds.blueprints.collectibleCard],
 ] as const;
 
 const { blueprints, categories, fields } = catalogSeedIds;
