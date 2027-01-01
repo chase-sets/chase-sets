@@ -172,7 +172,7 @@ fn asked(arguments: &Map<String, Value>) -> Result<Value, Stopped> {
 }
 
 /// A text without what is around it. One that says nothing is as if it were not there.
-fn trim(of: &mut Map<String, Value>, name: &str) {
+pub(crate) fn trim(of: &mut Map<String, Value>, name: &str) {
     let Some(text) = of.get(name).and_then(Value::as_str) else {
         return;
     };
@@ -182,7 +182,7 @@ fn trim(of: &mut Map<String, Value>, name: &str) {
     }
 }
 
-fn names(of: &mut Map<String, Value>, name: &str) -> Result<(), Stopped> {
+pub(crate) fn names(of: &mut Map<String, Value>, name: &str) -> Result<(), Stopped> {
     let Some(items) = of.get_mut(name).and_then(Value::as_array_mut) else {
         return Ok(());
     };

@@ -379,12 +379,12 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
   const pgPoolSource = readFileSync(createRequire(require.resolve("pg")).resolve("pg-pool"), "utf8");
   const defaultMaximum = positiveInteger(Number(/this\.options\.max\s*=.*?\|\|\s*(\d+)/.exec(pgPoolSource)?.[1]));
   // The native host a worker runs admits one pass at a time, and a dev stack gives it production's
-  // groups: the most one pass opens is the eight nativeHostPassSessions counts for them.
+  // groups: the most one pass opens is the ten nativeHostPassSessions counts for them.
   add(
     "platform-worker",
     "runtime/test/teardown",
     "native Discovery host sessions",
-    8,
+    10,
     1,
     "infrastructure/bounded-context-runtime/native-projection-runner/src/postgres/lease.rs",
   );

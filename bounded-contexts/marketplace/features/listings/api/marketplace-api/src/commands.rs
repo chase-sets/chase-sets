@@ -25,6 +25,8 @@ const INCOMPLETE: &str = "We couldn't confirm your change yet. Until we can, you
 pub enum Misnamed {
     Unnamed,
     Conflict,
+    /// The caller's own hash is of another change.
+    Unmatched,
     Incomplete,
 }
 
@@ -32,7 +34,9 @@ impl Misnamed {
     pub fn told(self) -> Answer {
         let (status, code, words) = match self {
             Self::Unnamed => (StatusCode::BAD_REQUEST, "invalid_attempt", batches::REFUSED),
-            Self::Conflict => (StatusCode::CONFLICT, "attempt_conflict", CONFLICT),
+            Self::Conflict | Self::Unmatched => {
+                (StatusCode::CONFLICT, "attempt_conflict", CONFLICT)
+            }
             Self::Incomplete => (StatusCode::CONFLICT, "history_incomplete", INCOMPLETE),
         };
         Answer::error(status, code, words)
@@ -75,7 +79,7 @@ impl<'a> Name<'a> {
     /// Whether the change is the one its caller says it is.
     pub fn is_of(&self, attempt: &Attempt) -> Result<(), Misnamed> {
         let is_same = self.hash.is_none_or(|hash| attempt.asks(hash));
-        is_same.then_some(()).ok_or(Misnamed::Conflict)
+        is_same.then_some(()).ok_or(Misnamed::Unmatched)
     }
 }
 
@@ -224,11 +228,13 @@ pub mod tests {
             ),
             (
                 json!({ "idempotencyKey": NAME, "requestHash": "0".repeat(64) }),
-                Misnamed::Conflict,
+                Misnamed::Unmatched,
             ),
         ] {
             assert_eq!(read(&headers, body), Err(told));
         }
+        // An agent is told which of the two it is.
+        assert_eq!(Misnamed::Unmatched.told(), Misnamed::Conflict.told());
         headers.insert("Idempotency-Key", NAME.parse().unwrap());
         assert_eq!(read(&headers, json!({ "idempotencyKey": null })), Ok(()));
         let other = json!({ "idempotencyKey": "" });
