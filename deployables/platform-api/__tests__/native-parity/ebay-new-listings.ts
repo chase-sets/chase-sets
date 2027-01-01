@@ -82,6 +82,7 @@ export async function newListings(bench: Bench) {
   await compare.same("all that were refused, again", 409, asks(wants("refused")));
   const raced = asks(some("reserved"));
   await atOnce(bench, "one wish at once", [200], [raced, raced, raced, raced]);
+  await compare.alone("the same for the TypeScript API", "typescript", raced, "front", 200);
 
   const change = async (sql: string, values: readonly unknown[] = []) => {
     for (const side of sides) await databases.on(side, "channels").query(sql, values);
@@ -130,7 +131,7 @@ export async function newListings(bench: Bench) {
   await check("state = 'complete', result = $2", [JSON.stringify(shownByCheck)]);
   await change(`INSERT INTO ${table} SELECT * FROM parity_settings WHERE connection_id = $1`, [shop().connectionId]);
   await change("DROP TABLE parity_settings");
-  await setup({ ...eligibility(shop(), []), more: 1 });
+  await setup({ ...eligibility(shop(), []), schemaVersion: "another" });
   await compare.same("a check of the setup that nobody wrote", 409, asks());
   await setup(eligibility(shop(), []));
   await compare.same("a setup that is fine", 200, asks());

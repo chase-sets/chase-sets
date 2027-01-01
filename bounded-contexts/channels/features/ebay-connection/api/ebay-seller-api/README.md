@@ -56,6 +56,8 @@ It follows `ebay-connection/api/route.ts` and what that calls, which `src/incumb
 A body that this host reads no JSON in goes on to the TypeScript API as it came, before anything is stored. So does a
 request whose connection id is no valid escape or holds a `%00`.
 
+A stored check of a setup with members it can't have is `invalid-selection` here. Nothing stores one.
+
 A listing whose stored facts contradict each other, such as an option key that its options do not come to, makes the
 answer about new listings `unavailable`. Nothing stores one.
 
