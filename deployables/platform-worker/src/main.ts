@@ -664,10 +664,11 @@ const discoveryCategory = await startDiscoveryCategoryNative({
           controlUrl: config.discoveryLocalHost ? config.discoveryCategoryHostUrls.control : config.controlDatabaseUrl,
           pollIntervalMs: config.pollIntervalMs,
           turns: config.nativeTurns,
-          trackWait: trackScheduleWait,
         },
       }
     : {}),
+  // How long the host's schedule leaves a group without a turn, for its alert.
+  trackWait: trackScheduleWait,
   // Default off. When native, the host sends its own log lines to the collector this worker uses:
   // why it ended, and what a pass that did not finish ran into.
   ...(config.nativeTelemetry === "native" ? { telemetry: nativeHostTelemetry(process.env) } : {}),
