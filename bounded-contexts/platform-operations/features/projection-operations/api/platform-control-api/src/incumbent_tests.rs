@@ -80,6 +80,18 @@ fn the_typescript_is_the_one_this_follows() {
         (
             part(
                 ROUTES,
+                "app.get(\"/operations/:operationId/events\"",
+                "\n  });\n",
+            ),
+            0xc51e_58dd_ce41_7d54,
+        ),
+        (
+            function(STORE, "listProjectionOperationEvents"),
+            0x7486_dde9_260b_b4d5,
+        ),
+        (
+            part(
+                ROUTES,
                 "app.post(\"/operations/:operationId/cancel\"",
                 "\n  });\n",
             ),
@@ -476,9 +488,9 @@ fn the_typescript_is_the_one_this_follows() {
     assert!(changed.is_empty(), "{changed:#?}");
 }
 
-/// A route the TypeScript gains must be moved here, or be left to it on purpose.
+/// A route the TypeScript gains must be moved here.
 #[test]
-fn every_route_is_here_except_those_that_are_still_left() {
+fn every_route_is_here() {
     let routes: BTreeSet<String> = ROUTES
         .split("\n  app.")
         .skip(1)
@@ -500,12 +512,7 @@ fn every_route_is_here_except_those_that_are_still_left() {
             )
         })
         .collect();
-    let left: BTreeSet<&str> = routes.difference(&here).map(String::as_str).collect();
-    assert_eq!(
-        left,
-        BTreeSet::from(["GET /operations/:operationId/events"])
-    );
-    assert!(here.is_subset(&routes));
+    assert_eq!(here, routes);
 }
 
 #[test]
@@ -604,4 +611,8 @@ fn what_a_host_says_of_itself_is_the_same() {
     }
     let checks = part(HOST, "    readinessChecks: [", "\n    ],\n");
     assert!(checks.contains(&format!("name: \"{}\"", health::CHECK)));
+    let readiness = part(HEALTH, "function resolveReadiness(", "\n}\n");
+    for words in [health::DRAINING, health::IS_DRAINING] {
+        assert!(readiness.contains(&format!("\"{words}\"")), "{words}");
+    }
 }
