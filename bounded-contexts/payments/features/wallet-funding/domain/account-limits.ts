@@ -1,7 +1,7 @@
 import { compareMoney } from "../../../support/runtime-support/common";
 
 /** How an account pays when it adds money. A new one needs its own entry in `spendWaitHours`. */
-export type WalletFundingMethod = "card";
+export type WalletFundingMethod = "card" | "bank-account";
 
 /** How long added money waits before a purchase can use it. */
 export type WalletFundingSpendWait = Readonly<{ newAccount: number; established: number }>;

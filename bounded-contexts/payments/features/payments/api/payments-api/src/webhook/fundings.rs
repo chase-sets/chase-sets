@@ -3,7 +3,7 @@
 
 use super::{DONE, FUNDED, Told, Trouble, Work, course::history_is_of};
 use crate::{
-    funding::books::{Halt, RELEASE},
+    funding::books::{Halt, count_again},
     payments::MOST_EVENTS,
 };
 use chase_sets_event_store::{Type, column, read_stream};
@@ -12,7 +12,7 @@ use chase_sets_payments_wallet_funding_outcome_runner::{
     asked::Wrong,
     reported::{Dispute, Refund},
 };
-use chase_sets_payments_wallet_funding_runner::{FUNDING_STREAM, QUOTED};
+use chase_sets_payments_wallet_funding_runner::{FAILED, FUNDING_STREAM, QUOTED};
 use chase_sets_stripe::{
     events::{Event, Happened},
     payments::Returned,
@@ -114,7 +114,7 @@ fn decide(
             funding.is_for_other_money(seen, money.cents, money.is_usd.then_some("usd"))
         });
         if !(is_back || is_other) || funding.captured() {
-            funding.saw(seen, at)?;
+            funding.saw(seen, event.failure_code.as_deref(), at)?;
         }
     }
     Ok(None)
@@ -145,10 +145,11 @@ impl Work<'_> {
         let refund = decide(&mut funding, &delivery.event, (&delivery.id, &delivery.at))?;
         let version = history.last().map_or(0, |event| event.version);
         let decided = std::mem::take(&mut funding.decided);
+        // A debit that failed could still be tried again until Stripe is asked to cancel it.
+        let has_failed = decided.last().is_some_and(|(kind, _)| *kind == FAILED);
+        self.failed = (has_failed && funding.is_bank()).then(|| funding.clone());
         self.add(&stream, version, decided).await?;
-        if funding.freed {
-            self.db.execute(RELEASE, &[(&id, Type::TEXT)]).await?;
-        }
+        count_again(self.db, id, &funding).await?;
         self.refunded = refund.map(|refund| Refunded {
             funding: id.to_owned(),
             refund,

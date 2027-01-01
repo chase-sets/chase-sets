@@ -188,7 +188,12 @@ fn each_event_is_one_line_that_names_its_group() {
             },
             json!({"event": "recovery", "group": "checkout-cart", "outcome": "failed", "reason": "why"}),
         ),
-        (Event::Looked, json!({"event": "looked"})),
+        (
+            Event::Looked {
+                waited: Duration::from_millis(1_500),
+            },
+            json!({"event": "looked", "waitedMs": 1_500}),
+        ),
         (
             Event::Unread {
                 contexts: vec!["ordering"],

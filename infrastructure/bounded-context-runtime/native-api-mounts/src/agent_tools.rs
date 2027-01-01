@@ -158,6 +158,9 @@ pub enum Stopped {
     Told(String),
     /// The caller is told that something failed here, and only the log says what.
     Failed(Failed),
+    /// Only the TypeScript API can answer, which is asked instead. This is for tools that change nothing: a change,
+    /// or a call that sent something that may be stored, has failed here.
+    Relayed,
     /// A provider failed. The caller is told these words, or that it did where there are none, and only the log says how.
     /// What is logged has none of the provider's own words, which can hold a secret or a buyer's details.
     Provider(Option<&'static str>, Failed),
@@ -196,6 +199,14 @@ pub type Admitting<'a> = Pin<Box<dyn Future<Output = Result<(), Stopped>> + Send
 /// is the one that makes the change once under that key. For every other change the host keeps the key, and
 /// calls this once, and again only for a tool that [`Tool::answers_once`].
 pub trait Runs: Send + Sync {
+    /// The routes whose changes a tool may make besides that of [`Tool::same_as`]. It is left to the TypeScript
+    /// API with any of them. None where this host lacks what the tool needs, which leaves it there too.
+    ///
+    /// This is asked once, when the host starts, and not for a call.
+    fn makes_too(&self, _tool: &Tool) -> Option<&'static [(Method, &'static str)]> {
+        Some(&[])
+    }
+
     /// Refuses a call before its key counts as used. It stores nothing and asks nobody but the databases.
     fn admit<'a>(&'a self, _call: &'a ToolCall) -> Admitting<'a> {
         Box::pin(std::future::ready(Ok(())))

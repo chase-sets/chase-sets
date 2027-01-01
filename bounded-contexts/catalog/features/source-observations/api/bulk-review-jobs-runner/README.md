@@ -116,7 +116,9 @@ these steps:
    has, under the lease that every creation of one takes
    ([set keys](../../../reference-data/api/set-keys-native/README.md)).
 2. If the Item needs a picture, it is fetched, cut and stored while nothing is locked. A new or
-   refreshed Pokemon card goes without one that TCGdex answers 404 for. If TCGdex cannot answer just
+   refreshed Pokemon card goes without one that TCGdex answers 404 for. Where its record names no
+   picture and the import worked the address out, any other answer without a picture counts as that
+   too, such as a 403 or a page. If TCGdex cannot answer just
    now (408, 429, 5xx, no whole picture in 15 seconds, or a connection that fails or ends early), the
    attempt ends, and the next one comes after a growing pause. The fifth one fails the unit. Anything
    else that is wrong with its picture fails it at once, but for an address that is refused, which
@@ -161,7 +163,8 @@ A candidate that is applied already gets what its Item still lacks, as a picture
 variant, and the facts that its records state differently now, unless somebody set or reviewed them.
 A picture is only looked for while the Item has none, not even one by its address alone, and never
 had one that a promotion or an operator took away. One that cannot be had then is told in the
-outcome and not waited for, and the rest is added.
+outcome and not waited for, and the rest is added. An address that was worked out is asked only when
+the records have no later one.
 A Magic card whose title and name are both still a printed name that Scryfall's record has since
 set aside as unreadable gets the name the record has now. The other corrections come first, then the
 title, the name and what readers are shown, all in one append. An Item that never had a display
@@ -260,6 +263,11 @@ for its own provider's records, and TCGplayer has none. Every address is looked 
 asked, also those that a host sends the worker on to, which are three at most. A card whose picture
 is refused is promoted without one, and an Item that has one keeps it. The log then has the code
 `picture-host-refused`.
+
+One observation by itself that names no picture is promoted without one if there is none at the address
+that was worked out for it. A new Item then shows no address, and one that has a picture keeps it. A
+plan that was bound like this is finished like this, even if TCGdex has the picture by then. The next
+refresh adds it. At an address that the record names, a 404 fails it.
 
 An Item keeps the address that an operator gave it, and stays without one that an operator took away:
 neither a refresh of one observation nor the plan of a candidate asks for a picture then. The events

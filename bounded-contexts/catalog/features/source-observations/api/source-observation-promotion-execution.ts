@@ -32,6 +32,7 @@ import { BoundedHttpObjectError } from "./providers/bounded-http-object";
 import { ProviderSendStoppedError } from "./providers/provider-send-admission";
 import { normalizeTcgdexImageAsset } from "./providers/tcgdex-client";
 import { isKnownPictureUrl, PictureHostRefusedError } from "./providers/picture-hosts";
+import { isUnnamedTcgdexPicture } from "./providers/tcgdex/card-corrections";
 import {
   approvedPromotionImageUrls,
   extractApprovedLorcanaImageEvidence,
@@ -58,6 +59,7 @@ import {
 } from "./promotion/provider-source-observation-normalizer";
 import {
   planCatalogProviderPromotionCommands,
+  type CatalogProviderPromotionMode,
   type CatalogProviderPromotionPicturePlan,
   type CatalogProviderPromotionResolvedCatalogMapping,
   type CatalogProviderPromotionCommandPlanResult,
@@ -102,6 +104,8 @@ export async function createCatalogDraftFromObservation(input: {
   providerProfileVersion: CatalogProviderIntegrationProfileVersionRecord;
   catalogMapping: CatalogProviderPromotionResolvedCatalogMapping;
   observedAt: string;
+  /** What the provider sent, which says whether it names the picture itself. */
+  sourcePayload?: unknown;
   productAssetSource?: RepresentativeCatalogProductAssetSource | null;
   context: EventStoreContext;
   executeCommands?: boolean;
@@ -146,7 +150,7 @@ export async function createCatalogDraftFromObservation(input: {
     input.normalized.kind === "yugioh-sealed-product"
       ? targetReferenceRecordId
       : undefined;
-  const plan = await planCatalogProviderPromotionCommands({
+  const planned: PlanWithoutPicture = {
     db: input.deps.db,
     currentItem: input.currentItem,
     promoteAsDraft: input.promoteAsDraft === true,
@@ -169,9 +173,9 @@ export async function createCatalogDraftFromObservation(input: {
         : undefined,
     setReferenceId,
     metadata,
-    ...picture,
     preflight: { status: "ready" },
-  });
+  };
+  const plan = await planAsBound(input.targetSession, planned, picture);
 
   if (input.executeCommands !== false) {
     await executeCatalogItemPromotionCommandPlan({
@@ -198,6 +202,8 @@ export async function refreshCatalogItemFromObservation(input: {
   providerProfileVersion: CatalogProviderIntegrationProfileVersionRecord;
   catalogMapping: CatalogProviderPromotionResolvedCatalogMapping;
   observedAt: string;
+  /** What the provider sent, which says whether it names the picture itself. */
+  sourcePayload?: unknown;
   productAssetSource?: RepresentativeCatalogProductAssetSource | null;
   context: EventStoreContext;
   executeCommands?: boolean;
@@ -228,7 +234,7 @@ export async function refreshCatalogItemFromObservation(input: {
       chosenReferenceRecordId: targetReferenceRecordId,
     });
   const { targetSession } = input;
-  const picture: ReturnType<typeof pictureToPlan> =
+  const picture: PicturePlanned =
     targetSession && showsOperatorPicture(targetSession.targetId, targetSession.evidence)
       ? { productAssetSet: null, picturePlan: "kept" }
       : pictureToPlan(
@@ -246,7 +252,7 @@ export async function refreshCatalogItemFromObservation(input: {
     input.normalized.kind === "yugioh-sealed-product"
       ? targetReferenceRecordId
       : undefined;
-  const plan = await planCatalogProviderPromotionCommands({
+  const planned: PlanWithoutPicture = {
     db: input.deps.db,
     promoteAsDraft: input.promoteAsDraft === true,
     profile: input.providerProfile,
@@ -269,9 +275,9 @@ export async function refreshCatalogItemFromObservation(input: {
         : undefined,
     setReferenceId,
     metadata,
-    ...picture,
     preflight: { status: "ready" },
-  });
+  };
+  const plan = await planAsBound(input.targetSession, planned, picture);
 
   if (input.executeCommands !== false) {
     await executeCatalogItemPromotionCommandPlan({
@@ -578,8 +584,17 @@ export class CatalogAssetStorageError extends Error {
   }
 }
 
-/** `refused` when the record names a picture that Catalog does not ask for, which is not the same as naming none. */
-type PromotionPicture = Readonly<{ productAssetSet: ProductAssetSet | null; refused: boolean }>;
+/** Whether a picture's host answered without one, which asking again would not change. */
+function isMissingPicture(error: unknown): boolean {
+  const cause = error instanceof CatalogAssetStorageError && error.cause instanceof Error ? error.cause.cause : null;
+  return cause instanceof BoundedHttpObjectError && (cause.code === "not-found" || cause.code === "response-invalid");
+}
+
+/**
+ * `refused` when the record names a picture that Catalog does not ask for, which is not the same as naming none.
+ * `missing` when Catalog worked the address out and there is no picture.
+ */
+type PromotionPicture = Readonly<{ productAssetSet: ProductAssetSet | null; refused: boolean; missing?: true }>;
 
 export async function normalizePromotionProductAssetSet(
   input: Parameters<typeof storePromotionProductAssetSet>[0],
@@ -587,10 +602,16 @@ export async function normalizePromotionProductAssetSet(
   return (await preparePromotionPicture(input)).productAssetSet;
 }
 
-/** A picture whose address is not known is left out, and the promotion goes on. Any other failure stands. */
+/**
+ * A picture whose address is not known is left out, and the promotion goes on. So is one TCGdex does not have at an
+ * address its record does not name. Any other failure stands.
+ */
 async function preparePromotionPicture(
-  input: Parameters<typeof storePromotionProductAssetSet>[0],
+  input: Parameters<typeof storePromotionProductAssetSet>[0] & Readonly<{ sourcePayload?: unknown }>,
 ): Promise<PromotionPicture> {
+  const { normalized } = input;
+  const mayBeMissing =
+    normalized.kind === "pokemon-card" && isUnnamedTcgdexPicture(normalized.imageBaseUrl, input.sourcePayload);
   const picture = await withClassifiedPictureFailure(input, async (): Promise<PromotionPicture> => {
     try {
       const productAssetSet = await storePromotionProductAssetSet(input);
@@ -599,10 +620,19 @@ async function preparePromotionPicture(
       if (!(error instanceof PictureHostRefusedError)) throw error;
       return { productAssetSet: null, refused: true };
     }
+  }).catch((error: unknown): PromotionPicture => {
+    if (mayBeMissing && isMissingPicture(error)) return { productAssetSet: null, refused: false, missing: true };
+    throw error;
   });
   if (picture.refused) logPictureFailure(input, new PictureHostRefusedError());
   return picture;
 }
+
+type PicturePlanned = Readonly<{
+  productAssetSet: ProductAssetSet | null;
+  picturePlan?: CatalogProviderPromotionPicturePlan;
+}>;
+type PlanWithoutPicture = Omit<Parameters<typeof planCatalogProviderPromotionCommands>[0], keyof PicturePlanned>;
 
 /**
  * What a promotion does about the Item's picture. An unfinished plan resumes only with its own. Without a picture of
@@ -616,16 +646,18 @@ function pictureToPlan(
   }>,
   mode: "create" | "refresh",
   made: PromotionPicture,
-): Readonly<{ productAssetSet: ProductAssetSet | null; picturePlan?: CatalogProviderPromotionPicturePlan }> {
+): PicturePlanned {
   const { targetSession: session, providerKey } = input;
   const planned =
     session &&
     boundPicture(session, mode, ({ sourceHash, sourcePolicy }) =>
-      made.refused
+      made.refused || made.missing
         ? sourcePolicy.sourceProviderKey === providerKey.toLowerCase()
         : sourceHash === made.productAssetSet?.sourceHash,
     );
   if (planned) return { productAssetSet: planned };
+  // The Item keeps what it shows, and a new one never shows an address that has no picture.
+  if (made.missing) return { productAssetSet: null, picturePlan: "kept" };
   if (!made.refused) return { productAssetSet: made.productAssetSet };
   const item = session?.evidence.items.get(session.targetId);
   if (mode === "create") {
@@ -654,27 +686,53 @@ function showsRefusedAddress({ evidence, targetId }: PromotionTargetSession): bo
 }
 
 /**
+ * The plan for this picture, or the unfinished one without a picture when that is what was bound: TCGdex may have
+ * added the file since. Only that plan can resume, and the next refresh adds the picture.
+ */
+async function planAsBound(
+  session: PromotionTargetSession | undefined,
+  input: PlanWithoutPicture,
+  picture: PicturePlanned,
+): Promise<CatalogProviderPromotionCommandPlanResult> {
+  const plan = await planCatalogProviderPromotionCommands({ ...input, ...picture });
+  if (!session || !picture.productAssetSet) return plan;
+  const bound = new Set(resumableExecutions(session, input.mode).map(({ planFingerprint }) => planFingerprint));
+  if (bound.size === 0 || (plan.status === "planned" && bound.has(plan.plan.planFingerprint))) return plan;
+  const without = await planCatalogProviderPromotionCommands({ ...input, productAssetSet: null, picturePlan: "kept" });
+  return without.status === "planned" && bound.has(without.plan.planFingerprint) ? without : plan;
+}
+
+/**
  * A later release can give the sizes of the same source other names, so a retry takes the picture of the plan it
- * resumes, whose files were all stored before it was bound. A create is always a first promotion or its retry. A
- * refresh whose events the Item already holds is finished.
+ * resumes, whose files were all stored before it was bound.
  */
 function boundPicture(
   session: PromotionTargetSession,
   mode: "create" | "refresh",
   matches: (picture: ProductAssetSet) => boolean,
 ): ProductAssetSet | null {
-  const itemVersion = session.evidence.histories.get(`catalog.item-${session.targetId}`)?.length ?? 0;
-  for (const binding of session.evidence.bindings.values()) {
-    if (!binding?.execution) continue;
-    const events = binding.execution.batches.flat();
-    if (mode === "refresh" && itemVersion >= binding.execution.baselineVersion + events.length) continue;
-    for (const { eventType, payload } of events) {
+  for (const { batches } of resumableExecutions(session, mode)) {
+    for (const { eventType, payload } of batches.flat()) {
       if (eventType !== "catalog.catalog-item.product-asset-sets-set") continue;
       const planned = (payload as { productAssetSets: ProductAssetSet[] }).productAssetSets.find(matches);
       if (planned) return planned;
     }
   }
   return null;
+}
+
+/**
+ * The bound plans a promotion may still have to finish. A create is always a first promotion or its retry. A refresh
+ * whose events the Item already holds is finished.
+ */
+function resumableExecutions(session: PromotionTargetSession, mode: CatalogProviderPromotionMode) {
+  const itemVersion = session.evidence.histories.get(`catalog.item-${session.targetId}`)?.length ?? 0;
+  return [...session.evidence.bindings.values()].flatMap((binding) => {
+    const execution = binding?.execution;
+    if (!execution) return [];
+    const finished = itemVersion >= execution.baselineVersion + execution.batches.flat().length;
+    return mode === "refresh" && finished ? [] : [execution];
+  });
 }
 
 /** The Item's pictures as its stream has them, because its row can be behind, and those of its unfinished plan. */

@@ -22,7 +22,6 @@ describe("channels-services-production-ports", () => {
     );
     for (const file of [
       "deployables/platform-api/src/bootstrap.ts",
-      "deployables/platform-api/src/admin-qa-actor-fixtures.ts",
       "deployables/platform-api/src/representative-commerce-state.ts",
     ]) {
       expect(source(file)).toMatch(/\bcreatePlatformApiHost\s*\(\{/);

@@ -1,8 +1,8 @@
 //! In which variants a card was printed, after what TCGdex is known to record wrongly:
 //! `providers/tcgdex/card-corrections.ts` and `providers/tcgdex/card-variants.ts`.
 use super::compared;
-use crate::{mapping::plain, normalize::is_truthy};
-use chase_sets_catalog_bulk_review_jobs_runner::promotion::{list, text};
+use crate::mapping::plain;
+use chase_sets_catalog_bulk_review_jobs_runner::promotion::{is_truthy, list, text};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value};
 use std::{cmp::Ordering, collections::HashSet};
@@ -42,16 +42,6 @@ const WITHOUT_REVERSE: [&str; 11] = [
 ];
 /// Expansions whose reverse foil carries the expansion's logo.
 const WITH_LOGO: [&str; 6] = ["ex11", "ex12", "ex13", "ex14", "ex15", "ex16"];
-/// `galleryPictureFolders`: sets whose cards name no picture, and where TCGdex keeps theirs, which is
-/// under the main set each was packed with.
-const GALLERIES: [(&str, &str); 6] = [
-    ("swsh4.5sv", "swsh/swsh4.5"),
-    ("swsh9tg", "swsh/swsh9"),
-    ("swsh10tg", "swsh/swsh10"),
-    ("swsh11tg", "swsh/swsh11"),
-    ("swsh12tg", "swsh/swsh12"),
-    ("swsh12.5gg", "swsh/swsh12.5"),
-];
 const FINISHES: [&str; 3] = ["normal", "holo", "reverse"];
 
 /// The marks of a card in place of an ordinary one that was only filled in.
@@ -273,12 +263,6 @@ pub struct Version<'a> {
 /// `variantRules` of a profile.
 #[derive(Clone, Copy)]
 pub struct Rules<'a>(&'a Value);
-
-/// Where the pictures of this set are, if its cards do not say so.
-pub fn gallery(set: &str) -> Option<&'static str> {
-    let own = GALLERIES.iter().find(|(gallery, _)| *gallery == set);
-    own.map(|(_, folder)| *folder)
-}
 
 /// The set and the language a card was asked for in.
 #[derive(Clone, Copy)]

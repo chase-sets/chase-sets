@@ -16,6 +16,7 @@ use chase_sets_projection_runner::{
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
+    iter,
     sync::Arc,
     time::Duration,
 };
@@ -26,8 +27,8 @@ use tokio::time::Instant;
 const ALIASES: Duration = Duration::from_secs(10);
 
 /// The read of `createPgCatalogProviderOptionQueryCacheStore`, of options that may still
-/// be used.
-pub(super) const STORED: &str = "SELECT items_json
+/// be used, and whether they are still fresh.
+pub(super) const STORED: &str = "SELECT items_json, expires_at >= $2::text::timestamptz
          FROM catalog_provider_option_query_cache
          WHERE cache_key = $1 AND stale_until >= $2::text::timestamptz";
 /// Its write. The options are fresh for a quarter of an hour and usable for a day
@@ -69,8 +70,20 @@ pub(super) const STORE: &str = "INSERT INTO catalog_provider_option_query_cache 
            diagnostic_text = EXCLUDED.diagnostic_text,
            updated_at = now()";
 
-/// Two alerts read how many of a provider's questions end in `failure`.
+/// Two alerts read it: how many of a provider's questions failed, and how many only got
+/// options stored earlier.
 const QUESTIONS: &str = "chase_sets_catalog_integration_option_queries_total";
+/// The incumbent reads a target's options in pages of so many (`DEFAULT_PAGE_LIMIT`), and
+/// counts each.
+const PAGE: usize = 50;
+
+/// Where a page of options came from, as the metric says it: the cache's status, the source,
+/// the result and whether it is degraded.
+pub(super) type Came = (&'static str, &'static str, &'static str, bool);
+pub(super) const LIVE: Came = ("bypass", "live", "success", false);
+pub(super) const FRESH: Came = ("fresh", "cache", "success", false);
+pub(super) const STALE: Came = ("stale", "cache", "success", true);
+pub(super) const FAILED: Came = ("error", "none", "failure", true);
 
 /// What a provider listed for one target.
 pub struct Listing {
@@ -102,10 +115,22 @@ pub async fn read(
             true => stored(steps, &question).await,
             false => asked(steps, &mut lists, &question).await,
         };
-        if let Some(labels) = counted(target, is_stored, answer.as_ref().err()) {
-            signals::count(QUESTIONS, &labels);
+        let pages = match &answer {
+            Ok((observations, is_fresh)) => pages(observations.len(), is_stored, *is_fresh),
+            // Whoever holds the lease now asks again.
+            Err(Stop::Database(Error::Drain | Error::Lease)) => Vec::new(),
+            // The run fails all the same. Operators still pick from what was stored earlier.
+            Err(_) if !is_stored => match stored(steps, &question).await {
+                Ok(_) => vec![STALE],
+                Err(ends @ Stop::Database(Error::Drain | Error::Lease)) => return Err(ends),
+                Err(_) => vec![FAILED],
+            },
+            Err(_) => vec![FAILED],
+        };
+        for (at, came) in pages.into_iter().enumerate() {
+            signals::count(QUESTIONS, &counted(target, is_stored, at == 0, came));
         }
-        let observations = answer?;
+        let (observations, _) = answer?;
         for observation in &observations {
             let identity = observation.identity();
             if seen.contains(&identity) {
@@ -123,21 +148,26 @@ pub async fn read(
     Ok(listings)
 }
 
-/// What a question adds to the host's metrics (`recordProviderOptionQuery`), by how it ended.
-/// None where whoever holds the lease now asks again.
-pub(super) fn counted<'a>(
-    target: &'a Target,
+/// The pages the incumbent reads so many options in. Only the first has to be new, the others
+/// come from what was stored with it.
+pub(super) fn pages(options: usize, is_stored: bool, is_fresh: bool) -> Vec<Came> {
+    let first = if is_stored { STALE } else { LIVE };
+    let other = if is_fresh { FRESH } else { STALE };
+    let others = options.div_ceil(PAGE).saturating_sub(1);
+    iter::once(first)
+        .chain(iter::repeat_n(other, others))
+        .collect()
+}
+
+/// What a page adds to the host's metrics (`recordProviderOptionQuery`).
+fn counted(
+    target: &Target,
     is_stored: bool,
-    stop: Option<&Stop>,
-) -> Option<[(&'static str, &'a str); 9]> {
-    let (status, source, result, is_degraded) = match stop {
-        Some(Stop::Database(Error::Drain | Error::Lease)) => return None,
-        Some(_) => ("error", "none", "failure", true),
-        None if is_stored => ("stale", "cache", "success", true),
-        None => ("bypass", "live", "success", false),
-    };
+    is_first: bool,
+    (status, source, result, is_degraded): Came,
+) -> [(&'static str, &str); 9] {
     let flag = |is_so| if is_so { "true" } else { "false" };
-    Some([
+    [
         ("context", "catalog"),
         ("provider", &target.provider_key),
         ("query_kind", &target.query_kind),
@@ -146,16 +176,19 @@ pub(super) fn counted<'a>(
         ("result", result),
         ("degraded", flag(is_degraded)),
         ("cache_only", flag(is_stored)),
-        ("force_refresh", "true"),
-    ])
+        ("force_refresh", flag(is_first)),
+    ]
 }
+
+/// A target's options, and whether they are fresh.
+type Answer = (Vec<Observation>, bool);
 
 /// Asks a provider for a list and stores its options, which operators pick from too.
 async fn asked(
     steps: &mut Steps<'_>,
     lists: &mut Lists<'_>,
     question: &Question,
-) -> Result<Vec<Observation>, Stop> {
+) -> Result<Answer, Stop> {
     let records = lists.records(question).await?;
     let fetched = now()?;
     let key = Key::of(question);
@@ -190,25 +223,28 @@ async fn asked(
                 .map(drop)
         })
         .await?;
-    Ok(observations)
+    Ok((observations, true))
 }
 
 /// The options stored earlier, where a provider may not be asked.
-async fn stored(steps: &mut Steps<'_>, question: &Question) -> Result<Vec<Observation>, Stop> {
+async fn stored(steps: &mut Steps<'_>, question: &Question) -> Result<Answer, Stop> {
     let (key, at) = (Key::of(question).hash(), now()?);
-    let options = steps
+    let row = steps
         .on(CATALOG, async |handler: &mut Handler<'_>| {
             let stored = handler.prepare(STORED).await?;
             let rows = handler.query(&stored, &[&key, &at]).await?;
-            rows.first().map(|row| get::<Value>(row, 0)).transpose()
+            let read = |row| Ok((get::<Value>(row, 0)?, get::<bool>(row, 1)?));
+            rows.first().map(read).transpose()
         })
         .await?;
     let target = question.target.clone();
-    aside(move || observed(&target, options?.as_array()?))
-        .await?
-        .ok_or_else(|| {
-            Stop::Failed("Provider option query cache is empty for cache-only mode.".into())
-        })
+    let read = move || {
+        let (options, is_fresh) = row?;
+        Some((observed(&target, options.as_array()?)?, is_fresh))
+    };
+    aside(read).await?.ok_or_else(|| {
+        Stop::Failed("Provider option query cache is empty for cache-only mode.".into())
+    })
 }
 
 /// None where one of them is no option.

@@ -1085,7 +1085,8 @@ async fn it_is_told_now_and_then_that_the_looks_go_on() {
     let world = World::new();
     let looked = || {
         let events = world.events.take();
-        events.iter().filter(|e| **e == Event::Looked).count()
+        let looked = |event: &&Event| matches!(event, Event::Looked { .. });
+        events.iter().filter(looked).count()
     };
     during(&world, async |_| {
         seconds(2).await;
@@ -1099,17 +1100,60 @@ async fn it_is_told_now_and_then_that_the_looks_go_on() {
     world.hanging.borrow_mut().push("y");
     during(&world, async |_| {
         seconds(4).await;
-        assert!(!world.events.take().contains(&Event::Looked));
+        let events = world.events.take();
+        assert!(!events.iter().any(|e| matches!(e, Event::Looked { .. })));
         seconds(3).await;
         let events = world.events.take();
-        let at = |event: &Event| events.iter().position(|e| e == event);
-        let unread = at(&Event::Unread {
-            contexts: vec!["y"],
+        let at = |is: fn(&Event) -> bool| events.iter().position(is);
+        let unread = at(|e| matches!(e, Event::Unread { contexts } if contexts == &["y"]));
+        let looked = at(|e| matches!(e, Event::Looked { .. }));
+        assert!(unread.is_some() && unread < looked, "{events:?}");
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_is_told_how_long_a_group_has_waited_for_a_turn() {
+    let world = World::new();
+    let waited = || {
+        let events = world.events.take();
+        let waited = events.iter().filter_map(|event| match event {
+            Event::Looked { waited } => Some(waited.as_secs()),
+            _ => None,
         });
-        assert!(
-            unread.is_some() && unread < at(&Event::Looked),
-            "{events:?}"
-        );
+        waited.collect::<Vec<_>>()
+    };
+    during(&world, async |_| {
+        // Nothing is left to do once each has had its first pass.
+        seconds(40).await;
+        assert_eq!(waited().last(), Some(&0));
+        // Each turn ends because somebody else has the group, which is no turn.
+        world.held.set(true);
+        world.append("one");
+        seconds(200).await;
+        let told = waited();
+        assert!(told.is_sorted() && told.last() > Some(&150), "{told:?}");
+        // Whoever has it goes on with it.
+        for position in 1..=40 {
+            world.stored.borrow_mut()[0] = active(5 + position);
+            world.stored.borrow_mut()[1] = active(5 + position);
+            world.stored.borrow_mut()[2] = active(5 + position);
+            world.heads.borrow_mut().insert("one", 100);
+            world.heads.borrow_mut().insert("two", 100);
+            seconds(5).await;
+        }
+        let told = waited();
+        assert!(told.last() < Some(&10), "{told:?}");
+        seconds(100).await;
+        assert!(waited().last() > Some(&60));
+        world.held.set(false);
+        seconds(70).await;
+        assert_eq!(waited().last(), Some(&0));
+        // One that fails, or that no session opens for, is told by itself.
+        world.refusing.borrow_mut().extend([0, 1, 2]);
+        world.append("one");
+        seconds(200).await;
+        assert!(waited().last() < Some(&5));
     })
     .await;
 }

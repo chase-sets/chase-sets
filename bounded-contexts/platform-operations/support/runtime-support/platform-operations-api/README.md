@@ -83,7 +83,8 @@ account's payouts and knows which accounts are the operator's own. `flows.rs` ho
 `policy_console.rs` answers `GET /api/platform/policy-console`, `/{policyKey}` and
 `/{policyKey}/documents/{documentId}`, for `platform-policy.view`, and `POST /{policyKey}/revisions`, for
 `platform-policy.manage`. They read the policies of ten contexts, so the host has a name of its own for them,
-`policy-console`, and answers them only where that is named. No environment names it.
+`policy-console`, and answers them only where that is named, as in staging and
+previews.
 
 1. Which policies there are, what each is for and what holds of it while nobody has set it is in `src/policies.json`.
    `deployables/platform-api/__tests__/native-policy-console.test.ts` writes that file from the policies themselves,

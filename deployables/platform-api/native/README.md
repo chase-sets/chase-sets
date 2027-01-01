@@ -86,8 +86,8 @@ only a write that has to wait may take some of those. A small answer therefore d
    one; both waits end after `DATABASE_POOL_CONNECTION_TIMEOUT_MS`. Without room a write ends, and what it
    had not committed is rolled back. It is left to the TypeScript API, with its body (one its handler never read only up to 1 MiB), only if its handler says that it changes nothing but its databases
    (`room::changes_only_databases`) and it has sent nothing there that could be stored: no `COMMIT`, and
-   outside a transaction nothing but `SELECT`. Any other write fails with 500, and
-   `platform-api.native.failed` is logged with the step `room`. Collections'
+   outside a transaction nothing but `SELECT`, or `WITH` without a word that changes rows. Any other write
+   fails with 500, and `platform-api.native.failed` is logged with the step `room`. Collections'
    `POST /api/collections/account/list-additions` says so, and so do Inventory's changes that go through a
    whole file: the three of `/import-batches` and the two of `/switching-tools`. Collections' claim of a guest's addition
    does not, because it stores a step before it reads the list, and neither do its recovery operations,
@@ -204,7 +204,7 @@ a context taken out takes its exceptions with it.
    `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
    Payments, and `channel-connector`, which has those of Channels, Auth and Inventory, are no contexts either, nor is
    [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
-   reads those of eight contexts. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
+   reads those of eight contexts, nor `ebay-account-deletion`, which has that of Channels. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
    `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
    chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
@@ -299,7 +299,9 @@ a context taken out takes its exceptions with it.
    `GET /api/marketplace/support-requests/{id}/attachments/{attachmentId}` wherever `platform-operations` is answered,
    in production too, and `GET /api/marketplace/operations/return-intake/evidence/{attachmentId}` wherever
    `fulfillment` is, unless they are handed back.
-19. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+19. The settings of the mount `ebay-account-deletion`, three of them secrets:
+   [README](../../../bounded-contexts/channels/features/ebay-account-deletion/api/ebay-deletion-api/README.md#settings).
+20. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the
@@ -339,10 +341,15 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `tools/call` of ten tools of the Catalog that preview or confirm a change of many Categories, Blueprints or items, for operators | What would come of it, or the job that was added |
 | `POST /mcp`: `tools/call` of 13 tools of the Catalog on shipping measures, contents of products, refreshes, mappings of sets, and batches and jobs that are stopped or repeated, for operators | What the Catalog's routes for them tell |
 | `POST /mcp`: `tools/call` of the tools that [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-read) reads for, and of `pricing.recommend-price` | An account's listings, offers, reviews and unlisted stock, the evidence policy for operators, and what to ask for a card |
+| `POST /mcp`: `tools/call` of 17 tools of [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-change) that change something: listings, offers, unlisted stock, and for operators the evidence policy | What came of the change |
+| `POST /mcp`: `tools/call` of the five tools of [Ordering](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#what-agents-change) that change a postage policy, for operators | What came of the change |
+| `POST /mcp`: `tools/call` of 13 tools of [Inventory](../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api/README.md#what-agents-change) that change something: what there is of an item, cards that are counted in, a file that is checked or put into stock, and for operators what came back | What came of the change |
+| `POST /mcp`: `tools/call` of eleven tools of [Fulfillment](../../../bounded-contexts/fulfillment/features/shipments/api/fulfillment-api/README.md#what-agents-change) that change something: how an account ships, the steps of a shipment with its label, and for operators what arrives at a facility | What came of the change |
 | `POST /mcp`: `resources/read` of a listing, an offer, a review, a reputation and the recommendations of a card | The same of one of them |
 | `POST /mcp`: `tools/call` of the tools that [Ordering](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#what-agents-read) and [Inventory](../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api/README.md#what-agents-read) read for | What an account bought and sold, its stock, its files and the result of a change, and for operators the postage policies and what came back |
 | `POST /mcp`: `resources/read` of an order, an item in stock and a file | The same of one of them |
 | `POST /mcp`: `tools/call` of the tools that [Fulfillment](../../../bounded-contexts/fulfillment/features/shipments/api/fulfillment-api/README.md#what-agents-read), [Channels](../../../bounded-contexts/channels/features/connections/api/channels-api/README.md#what-agents-read), [Platform Operations](../../../bounded-contexts/platform-operations/support/runtime-support/platform-operations-api/README.md#what-agents-read) and its [reads over all contexts](../../../bounded-contexts/platform-operations/features/projection-operations/api/platform-control-api/README.md#what-agents-read) read for | What an account is sent and sends, how it ships, what its sales earned and its support requests, and for operators what arrives at a facility and what offers bring |
+| `POST /mcp`: `tools/call` of `marketplace.get-seller-attention-queue` | [What waits for a seller](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md#what-agents-read), from every context |
 | `POST /mcp`: `resources/read` of a shipment, a support request and what offers bring | The same of one of them |
 | `POST /mcp`: `resources/read` of an item, of a cart, of an account and of the three widgets | The item, the cart, the account, or the page that shows an answer in a chat |
 
@@ -358,8 +365,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    services and resources are left to the TypeScript API.
 4. **A call** (`src/agent_tools/calls.rs`) goes the way of `callTool`: arguments are held to the tool's schema, a place
    is taken for it, and the context that offers the tool runs it. Contexts offer theirs as `Tools`, and `OFFERED`
-   lists them. A tool is answered here only while each route that it tells of is
-   (`PLATFORM_API_NATIVE_CONTEXTS`, `PLATFORM_API_NATIVE_EXCEPT`), so `<context>:writes` leaves a context's changes to the
+   lists them. A tool is answered here only while each route that it tells of is,
+   and each whose change it may make (`PLATFORM_API_NATIVE_CONTEXTS`, `PLATFORM_API_NATIVE_EXCEPT`), so `<context>:writes` leaves a context's changes to the
    TypeScript API here too. Every other tool is sent on before it is counted or kept.
 5. **Who may call it** (`src/agent_tools/admission.rs`). What is not public needs a caller: without one the answer is
    401 with `WWW-Authenticate`, which names where to learn how to sign in. An agent whose scopes are too few, while the
@@ -394,7 +401,9 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    to be stored. After that it is told and kept here that it failed, and asking again under its key tells what became
    of it. A host that is told to stop goes on counting and storing
    until its last request has ended. Of a provider that fails the caller is told only that it did
-   (`Stopped::Provider`), and the log has none of the provider's own words.
+   (`Stopped::Provider`), and the log has none of the provider's own words. A tool that changes nothing may find that
+   only the TypeScript API can answer (`Stopped::Relayed`): its place is given back, nothing is kept here, and the call
+   is sent on with its body. After something was sent that may be stored, it has failed here instead.
 10. **What stays there.** Every other tool, resource and method; what is not JSON or a batch; an id
    that is a list, an object or a number JavaScript may write another way; and every request of a page, because the
    rules for pages of others are not here: one with an `Origin` header, and a `POST` with `Sec-Fetch-Site`. A
@@ -408,10 +417,14 @@ The other tools and resources and the rules for `Origin` have to be written befo
 `native-agent-kept-keys-parity.test.ts`, `native-agent-catalog-parity.test.ts`,
 `native-agent-catalog-changes-parity.test.ts`, `native-agent-catalog-bulk-parity.test.ts`,
 `native-agent-catalog-upkeep-parity.test.ts`, `native-agent-marketplace-parity.test.ts`,
+`native-agent-marketplace-changes-parity.test.ts`,
 `native-agent-pricing-parity.test.ts`, `native-agent-ordering-parity.test.ts`,
-`native-agent-inventory-parity.test.ts`, `native-agent-fulfillment-parity.test.ts`,
-`native-agent-channels-parity.test.ts`, `native-agent-support-parity.test.ts` and
-`native-agent-economics-parity.test.ts` compare both hosts.
+`native-agent-ordering-changes-parity.test.ts`,
+`native-agent-inventory-parity.test.ts`, `native-agent-inventory-changes-parity.test.ts`,
+`native-agent-fulfillment-parity.test.ts`, `native-agent-fulfillment-changes-parity.test.ts`,
+`native-agent-shipment-changes-parity.test.ts`,
+`native-agent-channels-parity.test.ts`, `native-agent-support-parity.test.ts`,
+`native-agent-economics-parity.test.ts` and `native-agent-seller-attention-parity.test.ts` compare both hosts.
 
 ## What agents that shop read
 
@@ -588,6 +601,70 @@ It needs the `DATABASE_URL_` of Identity, Auth, Marketplace, Commercial Terms, S
 changes nothing when one is missing. A run that is cut off is finished by the next one. Its lines never tell what a setting says.
 Of the Catalog, the TypeScript bootstrap alone fills in the measures of items that an earlier release wrote without them.
 `native-seed-parity.test.ts` compares it with TypeScript, each going on with what the other made.
+
+## Running a command while no worker does
+
+`chase-sets-platform-api workers-stopped -- <command>` is no host. It does for the Job that prepares a
+release what [`bootstrap-quiesce.mjs`](../../../infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs) does in the mode
+`helm-hook`, with the same settings. The chart still runs the script.
+
+1. It notes how many replicas each deployment of `CHASE_SETS_QUIESCE_DEPLOYMENTS` runs. One that is not there has no worker,
+   unless `CHASE_SETS_QUIESCE_IGNORE_MISSING_DEPLOYMENTS` is `false`.
+2. It pauses KEDA for it, sets it to none and waits `CHASE_SETS_QUIESCE_TIMEOUT_SECONDS` until nothing runs.
+3. It waits for the rest of that time until no pod is listed, and tells the command in `CHASE_SETS_QUIESCED_DEPLOYMENTS` which
+   deployments have none. A pod that stays is left out there and stops nothing.
+4. It runs the command for at most `CHASE_SETS_BOOTSTRAP_COMMAND_TIMEOUT_SECONDS`, then ends it with everything it started.
+5. It ends with the command's exit code, 124 after too long a time and 143 after a stop. First KEDA goes on, after every
+   one of these ends. A deployment that KEDA does not scale goes back to its count after a failure. After a success the
+   rollout sets the count, or this does with `CHASE_SETS_QUIESCE_RESTORE_ON_SUCCESS`.
+
+It differs from the script in these points:
+
+1. SIGTERM and SIGINT end the command and let the worker come back. The process has to get the signal for that, so a shell
+   in front of it has to `exec` it. A Job that is killed without one leaves the worker stopped until the next Job.
+2. It takes back only what still carries its own `CHASE_SETS_QUIESCE_OWNER`, in one change that Kubernetes makes whole or not
+   at all. Where a newer Job has taken over, or somebody has set another count, that stays.
+3. The count a deployment ran stands in its annotation `chase-sets.com/replicas-before-quiesce` while it is stopped, so the
+   Job after one that was killed gives that count back, and never a higher one. The deployment's generation stands with it:
+   where anything of its spec was changed since, as by a count set to none by hand, the note says nothing.
+4. A deployment goes back to its count also when this fails before the command has begun.
+5. It tries three times to let the worker come back. When that fails after a command that worked, it ends with 1.
+6. It starts the command itself and not through a shell, and waits 10 seconds at most for an answer of Kubernetes. Its lines
+   hold no answer of it. A setting that is no whole number is refused.
+
+It needs no more rights than the script: of KEDA's objects it may only change one, so it reads none. The scenario seed on
+staging runs the script, in a mode that this refuses.
+
+Before the chart runs it, the Job has to give a pod more time to end than the usual 30 seconds: the tries to let the worker
+come back can take longer where Kubernetes is slow to answer.
+
+## What a release does first
+
+`chase-sets-platform-api release-start` is no host. It works in the platform's own database, at
+`PLATFORM_CONTROL_DATABASE_URL`, once the [schema](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md)
+is there, and ends, with 1 when a step fails. Nothing runs it yet.
+
+1. A projection operation that a worker had in hand waits again once that worker's claim has run out, and one that was to be
+   cancelled is. One whose worker stopped a moment ago still has its claim and is left alone: the next worker takes it up. The
+   TypeScript bootstrap, API and worker do this too when they start. Here the operation and the event that tells of it are
+   stored together.
+2. Where `CHASE_SETS_QUIESCED_DEPLOYMENTS` names the worker, it stores that none of an earlier release runs. The API asks for
+   that before it writes an event that only a newer worker reads.
+
+`native-release-start-parity.test.ts` compares it with TypeScript.
+
+## The databases of a preview
+
+`chase-sets-platform-api preview-databases` is no host. For each `DATABASE_URL_`, `PLATFORM_CONTROL_DATABASE_URL` and
+`PLATFORM_WORK_SIGNAL_DATABASE_URL` it makes the login and the database named there, in the PostgreSQL at
+`PLATFORM_PREVIEW_POSTGRES_ADMIN_URL`, and gives Discovery's the extensions that its login may not install. Where they are
+there already, the login gets the password of the setting and its database. It waits two minutes for that PostgreSQL to
+start. Without that address it does nothing. With it, it refuses every `DEPLOYMENT_ENVIRONMENT` but `preview`, and `test` for its
+spec. Nothing runs it yet. Unlike the TypeScript it connects with a verified certificate alone, as everything here does. In a
+preview that is the authority in `/var/run/secrets/chase-sets/preview-postgres`, which the chart does not give this Job yet.
+The other commands that open a database need it there too.
+
+`native-preview-databases-parity.test.ts` compares it with TypeScript.
 
 ## What a release asks of agents' revocations
 

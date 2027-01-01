@@ -1,7 +1,7 @@
 //! What a runner counts and times for its host's metrics, by the names and the labels that the
 //! incumbent gives them. Nobody hears of it in a process that watches nothing, as in a test or in
-//! another host that runs the same code. A label never holds an id, a text somebody wrote or any
-//! other value that grows with what is stored.
+//! another host that runs the same code. A label says what kind of thing happened. It never names a
+//! person, an account or a job. A promotion's scope names the provider's set.
 use std::{
     sync::OnceLock,
     time::{Duration, Instant},

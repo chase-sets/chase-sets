@@ -1,8 +1,8 @@
 //! What the lane adds to the worker's metrics for a unit or a job that ended:
-//! `recordBulkReviewWorkUnitTelemetry` and `recordBulkReviewControlPlaneTelemetry`. Two alerts and a
+//! `recordBulkReviewWorkUnitTelemetry` and `recordBulkReviewControlPlaneTelemetry`. An alert and a
 //! dashboard read them by these names.
 use crate::{candidate, job, observation};
-use chase_sets_projection_runner::js;
+use chase_sets_projection_runner::{js, postgres::lane::Outcome};
 use serde_json::Value;
 
 pub const JOBS: &str = "chase_sets_catalog_integration_jobs_total";
@@ -22,10 +22,11 @@ pub fn ended<'a>(kind: &'a str, outcome: &'a str) -> [(&'static str, &'a str); 4
     ]
 }
 
-/// Whether a unit that came out so counts as a promotion too. One that was given back does not,
-/// and no job does.
-pub fn is_promotion(kind: &str, outcome: &str) -> bool {
-    kind == observation::PROMOTE && ["completed", "skipped", "failed"].contains(&outcome)
+/// Whether this counts as a promotion too. A unit that was given back does not, nor does a job
+/// that ended without one.
+pub fn is_promotion(kind: &str, outcome: Outcome) -> bool {
+    use Outcome::*;
+    kind == observation::PROMOTE && matches!(outcome, Completed | Skipped | Failed)
 }
 
 /// Where a promotion was asked for: the provider, and its whole scope.
@@ -135,10 +136,11 @@ mod tests {
 
     #[test]
     fn only_a_unit_of_a_promotion_that_ended_is_one() {
-        assert!(is_promotion("promote", "completed"));
-        assert!(is_promotion("promote", "failed"));
-        assert!(!is_promotion("promote", "released"));
-        assert!(!is_promotion("promote", "reconciled"));
-        assert!(!is_promotion("reapply", "completed"));
+        assert!(is_promotion("promote", Outcome::Completed));
+        assert!(is_promotion("promote", Outcome::Failed));
+        assert!(!is_promotion("promote", Outcome::Released));
+        assert!(!is_promotion("promote", Outcome::Reconciled));
+        assert!(!is_promotion("promote", Outcome::Abandoned));
+        assert!(!is_promotion("reapply", Outcome::Completed));
     }
 }
