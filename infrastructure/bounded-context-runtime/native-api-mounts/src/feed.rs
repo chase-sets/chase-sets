@@ -81,6 +81,8 @@ pub struct Feed {
     pub cache_control: &'static str,
     /// What to answer when the key, or everybody together, has too many.
     pub full: Answer,
+    /// Called when that is answered.
+    pub on_full: Option<Box<dyn FnOnce() + Send>>,
     /// What to answer when they cannot be counted.
     pub uncounted: Answer,
     pub steps: Steps,
@@ -100,6 +102,7 @@ impl Feed {
             media: "text/event-stream; charset=utf-8",
             cache_control: "no-store",
             full,
+            on_full: None,
             uncounted,
             steps: Steps::new(from, make),
         }
@@ -114,6 +117,15 @@ impl Feed {
     #[must_use]
     pub fn for_readers(self, readers: Readers) -> Self {
         Self { readers, ..self }
+    }
+
+    /// For a route that counts the streams it has no place for.
+    #[must_use]
+    pub fn when_full(self, tell: impl FnOnce() + Send + 'static) -> Self {
+        Self {
+            on_full: Some(Box::new(tell)),
+            ..self
+        }
     }
 
     /// With the two headers `streamSSE` of Hono sends.
