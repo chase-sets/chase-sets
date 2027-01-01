@@ -22,7 +22,7 @@ import {
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { module as catalogModule } from "../../../index";
-import type { CatalogItemId } from "../../../ids";
+import type { CatalogItemId, ReferenceRecordId } from "../../../ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { createCatalogServices, type CatalogServices } from "../../../support/authoring-support/services";
 import { evolveCatalogItem, initialCatalogItemState, type CatalogItemEvent } from "../../catalog-items/domain/domain";
@@ -57,6 +57,12 @@ import {
 import { tcgdexPokemonCardSourceObservationMappingContract } from "../api/tcgdex-executable-mapping-contract";
 import type { CatalogItemServices } from "../../catalog-items/api/runtime";
 import type { ReferenceDataServices } from "../../reference-data/api/runtime";
+import {
+  evolveReferenceRecord,
+  initialReferenceRecordState,
+  type ReferenceRecordCommand,
+  type ReferenceRecordEvent,
+} from "../../reference-data/domain/domain";
 import {
   decideCatalogMergeCandidate,
   evolveCatalogMergeCandidate,
@@ -1367,6 +1373,8 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       chosen?: () => Promise<unknown>;
       beforeItem?: () => Promise<unknown>;
       afterItem?: () => Promise<unknown>;
+      /** Runs once the set a source record described is published, before the record says it was promoted. */
+      afterSet?: () => Promise<unknown>;
     }>,
   ): Runtime {
     const has = (append: { events: readonly { eventType: string }[] }, eventType: string) =>
@@ -1433,7 +1441,14 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     return createSourceObservationRuntime(
       deps,
       services.items,
-      services.referenceData,
+      {
+        ...services.referenceData,
+        async referenceRecordCommandHandler(request) {
+          const written = await services.referenceData.referenceRecordCommandHandler(request);
+          if (request.command.type === "PublishReferenceRecord") await input.afterSet?.();
+          return written;
+        },
+      },
       services.providerIntegrationProfiles,
       createCatalogIntegrationRolloutControlPolicyFromEnv(input.rollout ?? {}),
     );
@@ -1681,6 +1696,170 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     expect(await itemCreations()).toBe(2);
   });
 
+  describe("an import that changes a record while it is being applied", () => {
+    const observation = async (id: string) => (await getSourceObservationDetail(pool, id))!;
+    const project = () => drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
+    const fieldsOf = async (catalogItemId: string | null) =>
+      JSON.stringify((await readItem(catalogItemId!)).state.fieldValues);
+    const changedSince = "An import changed this source observation while it was being applied. Apply it again.";
+
+    it("leaves a promoted record open, and its next promotion applies the change", async () => {
+      await record("obs_moved", "241");
+      const { catalogItemId } = await services.sourceObservations.promoteObservation({
+        observationId: "obs_moved",
+        context,
+      });
+      await record("obs_moved", "241", {}, "Second Illustrator");
+      const during = runtimeWith({ afterItem: () => record("obs_moved", "241", {}, "Third Illustrator") });
+      await expect(during.promoteObservation({ observationId: "obs_moved", context })).rejects.toThrow(changedSince);
+      expect(await fieldsOf(catalogItemId)).toContain("Second Illustrator");
+      expect(await observation("obs_moved")).toMatchObject({ status: "changed" });
+
+      await services.sourceObservations.promoteObservation({ observationId: "obs_moved", context });
+      await project();
+      expect(await fieldsOf(catalogItemId)).toContain("Third Illustrator");
+      expect(await observation("obs_moved")).toMatchObject({ status: "promoted" });
+    });
+
+    it("leaves a new record open, and its next promotions bring the change to the same Item", async () => {
+      await record("obs_moved_new", "242");
+      for (const since of ["Second Illustrator", "Third Illustrator"]) {
+        const during = runtimeWith({ afterItem: () => record("obs_moved_new", "242", {}, since) });
+        await expect(during.promoteObservation({ observationId: "obs_moved_new", context })).rejects.toThrow(
+          changedSince,
+        );
+        expect(await observation("obs_moved_new")).toMatchObject({
+          status: "observed",
+          promoted_catalog_item_id: null,
+        });
+      }
+      // A worker that stops after the Item was written leaves the same record behind, and is finished the same way.
+      const stopping = runtimeWith({ afterItem: () => Promise.reject(new Error("worker stopped")) });
+      await expect(stopping.promoteObservation({ observationId: "obs_moved_new", context })).rejects.toThrow(
+        "worker stopped",
+      );
+      const { catalogItemId } = await services.sourceObservations.promoteObservation({
+        observationId: "obs_moved_new",
+        context,
+      });
+      await project();
+
+      expect(await fieldsOf(catalogItemId)).toContain("Third Illustrator");
+      expect(await itemCreations()).toBe(1);
+      expect(await observation("obs_moved_new")).toMatchObject({
+        status: "promoted",
+        promoted_catalog_item_id: catalogItemId,
+      });
+      // The proof of what was recorded still holds.
+      const again = await services.sourceObservations.reapplyObservations({
+        observationIds: ["obs_moved_new"],
+        context,
+        reapplyProfileMode: "current-active-profile",
+      });
+      expect(again.outcomes).toMatchObject([{ status: "reapplied", catalogItemId }]);
+    });
+
+    it("keeps an operator's edit when only the provider's date moved after a worker stopped", async () => {
+      const said = await record("obs_redated", "245");
+      const stopping = runtimeWith({ afterItem: () => Promise.reject(new Error("worker stopped")) });
+      await expect(stopping.promoteObservation({ observationId: "obs_redated", context })).rejects.toThrow(
+        "worker stopped",
+      );
+      const catalogItemId = sourceObservationTargetId("obs_redated");
+      await services.items.commandHandler({
+        streamId: `catalog.item-${catalogItemId}`,
+        command: { type: "SetCatalogItemTags", tags: ["operator-choice"] },
+        context,
+      });
+      const edited = await readItem(catalogItemId);
+      await services.sourceObservations.commandHandler({
+        streamId: "catalog.source-observation-obs_redated",
+        command: { type: "RecordSourceObservation", ...said, sourceUpdatedAt: "2026-11-01T00:00:00.000Z" },
+        context,
+      });
+      await project();
+
+      await services.sourceObservations.promoteObservation({ observationId: "obs_redated", context });
+      await project();
+      expect((await readItem(catalogItemId)).history).toEqual(edited.history);
+      expect(await observation("obs_redated")).toMatchObject({
+        status: "promoted",
+        promoted_catalog_item_id: catalogItemId,
+      });
+    });
+
+    it("keeps the plan of a reapplied record with the revision it was made from", async () => {
+      await record("obs_reapplied", "243");
+      await services.sourceObservations.promoteObservation({ observationId: "obs_reapplied", context });
+      await project();
+      const during = runtimeWith({ afterItem: () => record("obs_reapplied", "243", {}, "Second Illustrator") });
+      const reapplied = await during.reapplyObservations({
+        observationIds: ["obs_reapplied"],
+        context,
+        reapplyProfileMode: "current-active-profile",
+      });
+      expect(reapplied.outcomes).toMatchObject([{ status: "failed", reason: changedSince }]);
+      expect(await observation("obs_reapplied")).toMatchObject({ status: "changed" });
+
+      const { catalogItemId } = await services.sourceObservations.promoteObservation({
+        observationId: "obs_reapplied",
+        context,
+      });
+      expect(await fieldsOf(catalogItemId)).toContain("Second Illustrator");
+    });
+
+    it("leaves a set open whose record changed, and its next promotion ends it", async () => {
+      const set = magicObservation("mtgjson-set");
+      const say = async (revision: string) => {
+        await services.sourceObservations.commandHandler({
+          streamId: `catalog.source-observation-${set.observationId}`,
+          command: { type: "RecordSourceObservation", ...set, sourceRecordHash: revision },
+          context,
+        });
+        await project();
+      };
+      await say("revision-a");
+      const during = runtimeWith({ afterSet: () => say("revision-b") });
+      await expect(during.promoteObservation({ observationId: set.observationId, context })).rejects.toThrow(
+        changedSince,
+      );
+      expect(await observation(set.observationId)).toMatchObject({
+        status: "observed",
+        source_record_hash: "revision-b",
+      });
+
+      await services.sourceObservations.promoteObservation({ observationId: set.observationId, context });
+      await project();
+      expect(await observation(set.observationId)).toMatchObject({
+        status: "promoted",
+        source_record_hash: "revision-b",
+      });
+    });
+
+    it("leaves the record of an applied candidate open, and names the revision that was applied", async () => {
+      const { candidateId, expectedTarget } = await arrange("create", "obs_moved_candidate", "244");
+      const reviewed = (await observation("obs_moved_candidate")).source_record_hash;
+      const job = await submit();
+      await drainWorker(
+        runtimeWith({ afterItem: () => record("obs_moved_candidate", "244", {}, "Second Illustrator") }),
+      );
+
+      expect((await requireJob(services.sourceObservations, job.jobId)).result).toMatchObject({
+        promoted: 1,
+        failed: 0,
+      });
+      expect(await fieldsOf(expectedTarget)).not.toContain("Second Illustrator");
+      const now = await observation("obs_moved_candidate");
+      expect(now).toMatchObject({ status: "observed", promoted_catalog_item_id: null });
+      expect(now.source_record_hash).not.toBe(reviewed);
+      expect((await candidateEvents(candidateId)).payloadOf("catalog.merge-candidate.promotion-planned")).toMatchObject(
+        {
+          plan: { membership: [{ observationId: "obs_moved_candidate", sourceRecordHash: reviewed }] },
+        },
+      );
+    });
+  });
+
   it("keeps what a cancelled promotion applied, and a second job applies the rest once", async () => {
     const candidateIds: string[] = [];
     for (const [id, localId] of [
@@ -1895,6 +2074,83 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
         services.sourceObservations.promoteObservation({ observationId: "obs_shared_first", context }),
       ).resolves.toMatchObject({ catalogItemId: itemId });
       expect(JSON.stringify((await readItem(itemId)).state.fieldValues)).toContain("Second Illustrator");
+    });
+  });
+
+  describe("a set that moves to another Reference Record while a card is promoted", () => {
+    const nextSet = "ref_next_set" as ReferenceRecordId;
+
+    async function setOf(itemId: string): Promise<string> {
+      const { fieldValues } = (await readItem(itemId)).state;
+      const value = fieldValues.find((entry) => entry.fieldId === catalogSeedIds.fields.expansion)?.value;
+      return (value as { referenceRecordId: string }).referenceRecordId;
+    }
+
+    /** Gives the key and attributes of the set to a new record, once, as soon as a worker chose the Item. */
+    function moving(setId: string) {
+      const move = { ran: false };
+      const write = (id: string, command: ReferenceRecordCommand) =>
+        services.referenceData.referenceRecordCommandHandler({
+          streamId: `catalog.reference-record-${id}`,
+          command,
+          context,
+        });
+      const runtime = runtimeWith({
+        chosen: async () => {
+          if (move.ran) return;
+          move.ran = true;
+          const history = await readCompleteStream(store, { streamId: `catalog.reference-record-${setId}` });
+          const events = history.map(createPassthroughDomainEventCodec<ReferenceRecordEvent>().decode);
+          const set = events.reduce(evolveReferenceRecord, initialReferenceRecordState);
+          const facts = { typeKey: set.typeKey!, name: set.name!, relationships: set.relationships };
+          await write(setId, { type: "ReviseReferenceRecord", ...facts, key: "former-set", attributes: {} });
+          await write(nextSet, {
+            type: "CreateReferenceRecord",
+            referenceRecordId: nextSet,
+            ...facts,
+            key: set.key!,
+            attributes: set.attributes,
+          });
+          await write(nextSet, { type: "PublishReferenceRecord" });
+          await drainLocalProjectionHandlerSets("catalog", pool, services.referenceData.projectors);
+        },
+      });
+      return { runtime, move };
+    }
+
+    async function knownSet(): Promise<string> {
+      await record("obs_set_known", "231");
+      await services.sourceObservations.promoteObservation({ observationId: "obs_set_known", context });
+      return setOf(sourceObservationTargetId("obs_set_known"));
+    }
+
+    it("plans a candidate again with the record the set has now", async () => {
+      const setId = await knownSet();
+      const { candidateId, expectedTarget } = await arrange("create", "obs_set_moved", "232");
+      const job = await submit();
+      const { runtime, move } = moving(setId);
+      await expect(processOne(runtime)).resolves.toBe(0);
+      expect(move.ran).toBe(true);
+      expect(await candidateEvents(candidateId)).toMatchObject({ approved: 0, planned: 0, applied: 0 });
+      expect((await readItem(expectedTarget)).history).toEqual([]);
+
+      await resumeWorker(pool, services.sourceObservations);
+      expect((await requireJob(services.sourceObservations, job.jobId)).result).toMatchObject({ promoted: 1 });
+      expect(await candidateEvents(candidateId)).toMatchObject({ approved: 1, planned: 1, applied: 1 });
+      expect(await setOf(expectedTarget)).toBe(nextSet);
+    });
+
+    it("refuses a record until it is promoted again", async () => {
+      const setId = await knownSet();
+      await record("obs_set_moved", "232");
+      const { runtime } = moving(setId);
+      const itemId = sourceObservationTargetId("obs_set_moved");
+      await expect(runtime.promoteObservation({ observationId: "obs_set_moved", context })).rejects.toMatchObject({
+        code: "concurrency_conflict",
+      });
+      expect((await readItem(itemId)).history).toEqual([]);
+      await services.sourceObservations.promoteObservation({ observationId: "obs_set_moved", context });
+      expect(await setOf(itemId)).toBe(nextSet);
     });
   });
 

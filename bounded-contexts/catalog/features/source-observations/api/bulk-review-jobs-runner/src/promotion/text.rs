@@ -38,7 +38,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0x0ec4_9f79_daa9_0a7e
+            0x5240_c0bd_5e82_6e7a
         ),
         whole!("promotion/", "operator-picture.ts", 0xb408_1734_a3fb_dd5f),
         whole!(
@@ -84,7 +84,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-material-guards.ts",
-            0xa3bb_611d_8839_9ce2
+            0x3837_6082_ccd2_0675
         ),
         whole!(
             "promotion/",
@@ -104,7 +104,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-target-discovery.ts",
-            0x9304_6c29_6867_ca39
+            0x5644_c54f_1f46_26c1
         ),
         whole!(
             "promotion/",
@@ -205,7 +205,7 @@ fn the_rules_are_the_incumbent_text() {
             REVIEWS,
             "async function promoteAliasesForObservation(",
             "  // What a review will say of an observation",
-            0xcc6b_6990_03c1_e861,
+            0x86f7_025f_644e_f5bb,
         ),
         (
             READINESS,
@@ -223,13 +223,25 @@ fn the_rules_are_the_incumbent_text() {
             EXECUTION,
             "function createCatalogDraftFromObservation(",
             "export function requireSourceObservationMappingContract(",
-            0x233d_27d1_0c05_6b5f,
+            0xb8f7_80e9_e84e_fe6b,
         ),
         (
             DOMAIN,
             "    case \"PromoteSourceObservation\":",
             "    case \"RejectSourceObservation\":",
-            0x485e_1da7_587c_0ce3,
+            0xd223_dfe7_c585_7aa1,
+        ),
+        (
+            DOMAIN,
+            "function requirePromotable(",
+            "function requireReviewable(",
+            0xc7b4_ef3b_ea4f_fccd,
+        ),
+        (
+            REVIEWS,
+            "function revisionOf(",
+            "function failedObservationReview(",
+            0x154e_6ba9_fa2f_07cd,
         ),
         (
             ALIASES,

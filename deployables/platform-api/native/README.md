@@ -417,6 +417,12 @@ read, but `agent-commerce:writes` leaves them to the TypeScript API, as it does 
 `native-agent-orders-parity.test.ts` compare both hosts. Nothing outside the machine is asked for a profile there: the
 rules for fetching one are held by `src/agent_commerce/profiles/tests.rs`, with stand-ins on the machine.
 
+## Looking at the schema
+
+`chase-sets-platform-api schema-look before|after <file>` is no host: it names the migrations that each database lacks,
+changes nothing and ends, with 1 when there is a problem. The bootstrap Job runs it. See
+[the native schema bootstrap](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only).
+
 ## Before the TypeScript API goes
 
 Besides the routes that are left to it, this host needs the rest of `/mcp` first, as [above](#what-agents-find).

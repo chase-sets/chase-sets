@@ -73,6 +73,38 @@ describe("source observation domain", () => {
     });
   });
 
+  it.each([
+    ["another revision", { sourceRecordHash: "later" }],
+    ["another mapping of the same revision", { sourceMappingFingerprint: "later" }],
+  ])("refuses to end what was applied when an import recorded %s since", (_, since) => {
+    const record = (state: typeof initialSourceObservationState, change: object) =>
+      decideSourceObservation(state, { ...recordCommand, ...change }).reduce(evolveSourceObservation, state);
+    const applied = record(initialSourceObservationState, {});
+    const plan = {
+      promotedAt: "2026-05-15T00:01:00.000Z",
+      promotionProfileKey: "pokemon-tcg",
+      promotionProfileVersion: "2026.06.03",
+      promotionPlanFingerprint: "plan-fingerprint",
+      appliedRevision: {
+        sourceRecordHash: recordCommand.sourceRecordHash,
+        sourceProfileKey: recordCommand.sourceProfileKey,
+        sourceProfileVersion: recordCommand.sourceProfileVersion,
+        sourceMappingFingerprint: recordCommand.sourceMappingFingerprint,
+      },
+    };
+    for (const command of [
+      { type: "PromoteSourceObservation", catalogItemId: "cat_1", ...plan },
+      { type: "PromoteSourceObservationReference", referenceRecordId: "ref_1", ...plan },
+      { type: "RecordSourceObservationPromotionPlan", catalogItemId: "cat_1", ...plan },
+      { type: "RecordSourceObservationReferencePromotionPlan", referenceRecordId: "ref_1", ...plan },
+    ] as const) {
+      expect(decideSourceObservation(applied, command)).toHaveLength(1);
+      expect(() => decideSourceObservation(record(applied, since), command)).toThrow(
+        expect.objectContaining({ code: "concurrency_conflict" }),
+      );
+    }
+  });
+
   it("splits oversized provider evidence into replay-deterministic bounded events", () => {
     const sourcePayload = {
       code: "5DN",

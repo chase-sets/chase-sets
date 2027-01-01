@@ -87,12 +87,21 @@ impl From<&str> for Refusal {
 }
 
 /// One stored event of a stream a promotion reads.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Entry {
     pub kind: String,
     pub payload: Value,
     /// Why an applied candidate added it.
     pub corrects: Option<Correction>,
+    /// Its place among all events of the store. One that was not read from there has none.
+    pub at: Option<i64>,
+}
+
+/// Two events are the same that say the same, wherever they are stored.
+impl PartialEq for Entry {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.payload == other.payload && self.corrects == other.corrects
+    }
 }
 
 /// Why an applied candidate writes to its Item again: the later evidence of its own records, or the
