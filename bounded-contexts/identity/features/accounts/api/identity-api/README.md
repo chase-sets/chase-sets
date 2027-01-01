@@ -463,8 +463,9 @@ never change, where one of them is missing. No route leads there: the
    settings name another address or another name.
 2. A membership with another role is given back the role of an administrator. One that was revoked with another role is
    refused; one that was revoked as an administrator's stays revoked.
-3. The user is made in one append, where the TypeScript bootstrap needs three, so no run leaves somebody who cannot sign
-   in. The events are the same.
+3. The user is made in one append, where the TypeScript bootstrap needs three, so no run of it leaves somebody who cannot
+   sign in. The events are the same. One whom a run of the TypeScript bootstrap left without that way to sign in is not
+   repaired, by either.
 
 ## What Auth records here
 

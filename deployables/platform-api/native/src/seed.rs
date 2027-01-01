@@ -1,7 +1,7 @@
 //! `chase-sets-platform-api seed`: makes sure of the policies that three contexts begin with and of the platform's own
 //! administrator, as the TypeScript bootstrap does. Nothing runs it yet.
 //!
-//! Whoever runs it holds the bootstrap's lock. The log can be public, so a line never holds a setting.
+//! Whoever runs it holds the bootstrap's lock. The log can be public, so a line never holds what a setting says.
 
 use crate::config::database_setting;
 use chase_sets_api_mounts::Failed;
@@ -97,11 +97,18 @@ async fn ensure(
         ("Settlement", payouts::make_sure(&settlement).await),
         ("Public Presence", waves::make_sure(&public_presence).await),
     ];
+    let mut is_failed = false;
     for (context, made) in policies {
         match made {
             Ok(made) => say(&format!("{made} first policies of {context} made")),
-            Err(Failed(why)) => return Err(format!("the first policies of {context}: {why}")),
+            Err(Failed(why)) => {
+                is_failed = true;
+                say(&format!("the first policies of {context}: {why}"));
+            }
         }
+    }
+    if is_failed {
+        return Err("not every first policy is there".into());
     }
 
     let Some(admin) = admin else {

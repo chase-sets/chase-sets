@@ -245,6 +245,22 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     expect(await policiesOf("native")).toEqual(made);
   });
 
+  it("makes none of a policy whose document is stored under another id and not shown yet", async () => {
+    await forgetPolicies("native");
+    await typescriptPolicies("native");
+    for (const context of policyContexts)
+      for (const sql of [
+        "INSERT INTO event_store_streams SELECT stream_id || '-earlier', current_version, updated_at FROM event_store_streams",
+        "UPDATE event_store_events SET stream_id = stream_id || '-earlier'",
+        "DELETE FROM event_store_streams WHERE stream_id NOT LIKE '%-earlier'",
+      ])
+        await databases.on("native", context).query(sql);
+    const before = await policiesOf("native");
+    expect(counts(before)).toEqual(policies);
+    await runs([0, 0, 0]);
+    expect(await policiesOf("native")).toEqual(before);
+  });
+
   it("leaves a policy alone that has a document in force, and makes the others", async () => {
     const insert = `INSERT INTO platform_policy_documents (document_id, policy_key, context_name, schema_summary, status,
         value, effective_from, created_at, updated_at)

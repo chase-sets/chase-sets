@@ -50,7 +50,12 @@ async fn main() -> ExitCode {
             Some(schema_look::run(arguments, setting, say).await)
         }
         Some((seed::COMMAND, [])) => Some(seed::run(setting, say).await),
-        _ => None,
+        // A command that was meant must not become a host.
+        Some(_) => {
+            eprintln!("The arguments name no command.");
+            Some(false)
+        }
+        None => None,
     };
     if let Some(is_fine) = done {
         return if is_fine {

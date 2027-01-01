@@ -304,19 +304,22 @@ changes nothing and ends, with 1 when there is a problem. The bootstrap Job runs
 
 ## What every bootstrap makes sure of
 
-`chase-sets-platform-api seed` is no host either. It does, in this order, what the TypeScript bootstrap does, and
+`chase-sets-platform-api seed` is no host either. It does these parts of the TypeScript bootstrap, in this order, and
 ends, with 1 when a step fails. Nothing runs it yet.
 
 1. It makes the policies that Commercial Terms (2), Settlement (3) and Public Presence (1) begin with, each where none is
-   in force. Commercial Terms' three schedules of an earlier release stay as they are: the TypeScript bootstrap takes
-   them out of force.
+   in force. Where a change of a policy is stored and its pages do not have it yet, it makes none, and the next run looks
+   again. It does not ask `PLATFORM_DATA_PROFILES`, by which the TypeScript bootstrap leaves them out of some
+   environments. Commercial Terms' three schedules of an earlier release stay as they are: the TypeScript bootstrap
+   takes them out of force.
 2. It makes the account, the user and the membership that `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_DISPLAY_NAME` and
    `PLATFORM_ADMIN_ACCOUNT_NAME` describe, where they are missing. Without an address and a password there is nothing to
    make; one without the other is a problem.
 3. It stores `PLATFORM_ADMIN_PASSWORD` for them, with each run.
 
 It needs the `DATABASE_URL_` of Identity, Auth, Marketplace, Commercial Terms, Settlement and Public Presence, and changes
-nothing when one is missing. A run that is cut off is finished by the next one. Its lines name no setting.
+nothing when one is missing. A run that is cut off is finished by the next one. Its lines never tell what a setting says.
+What the Catalog begins with, its integration profiles and the profiles of product measures, is not among its steps.
 `native-seed-parity.test.ts` compares it with TypeScript, each going on with what the other made.
 
 ## Before the TypeScript API goes
@@ -326,6 +329,8 @@ Besides the routes that are left to it, this host needs first:
 1. The rest of `/mcp`, as [above](#what-agents-find).
 2. To record at its start who may say what an account may do beyond its role, as the TypeScript API does at its own.
    See [Identity](../../../bounded-contexts/identity/features/accounts/api/identity-api/README.md#what-an-account-may-do-beyond-its-role).
+3. What the bootstrap makes sure of in the Catalog (`seedCatalogDatabase` under `catalog-integration-bootstrap`): its
+   integration profiles and the profiles of product measures. A new environment has none without it.
 
 ## Database access
 
