@@ -159,7 +159,7 @@ impl<L: WorkerLeaseStore<Error = Failure>, D: Sources> Relay<'_, L, D> {
                         Some(end) => {
                             let is_held = self.databases.keep(lease, source.name, end).await?;
                             *kept = end;
-                            Ok(is_held)
+                            Ok::<_, Failure>(is_held)
                         }
                         None => Ok(true),
                     }
