@@ -191,6 +191,6 @@ describe("script battery temporary census", () => {
     expect(result.stderr).not.toContain("script battery temporary census found surviving entries");
     await expect(access(path.join(controlRoot, "node-compile-cache"))).resolves.toBeUndefined();
     const entries = await readdir(controlRoot);
-    expect(entries.filter((entry) => entry.startsWith("chase-sets-script-battery-"))).toEqual([]);
+    expect(entries.filter((entry) => entry.startsWith("cs-battery-"))).toEqual([]);
   });
 });
