@@ -114,7 +114,7 @@ impl Here {
     fn offers(&self, of: &'static Tools) -> impl Iterator<Item = &'static Tool> {
         let is_enabled = self.contexts.contains(&of.context);
         let tools = of.tools.iter().filter(move |_| is_enabled);
-        tools.filter(|tool| self.answers(tool))
+        tools.filter(move |tool| self.answers(tool))
     }
 
     /// The same with all that it changes, once there is something that runs it.
