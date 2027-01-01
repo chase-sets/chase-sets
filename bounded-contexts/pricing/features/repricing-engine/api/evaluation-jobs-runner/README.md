@@ -6,7 +6,8 @@ one round: a signal about a product has every policy that prices listings of tha
 look at them again.
 
 The worker's native host runs it once `WORKER_NATIVE_JOBS` names
-`job:pricing.repricing-evaluation-jobs.lane-1`, as staging's worker does. It takes the
+`job:pricing.repricing-evaluation-jobs.lane-1`, as staging's
+and production's workers do. It takes the
 incumbent's lease, so the two take turns while both know the lane. The lease is
 `job:` and the runner's name: `job:job:pricing.repricing-evaluation-jobs.lane-1`.
 

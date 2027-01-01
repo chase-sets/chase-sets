@@ -596,6 +596,10 @@ describe("promotion target retained-reference exclusion", () => {
         status,
         promotedCatalogItemId: targetId,
         externalKey: observation.externalKey,
+        sourceRecordHash: observation.sourceRecordHash,
+        sourceProfileKey: observation.sourceProfileKey,
+        sourceProfileVersion: observation.sourceProfileVersion,
+        sourceMappingFingerprint: observation.sourceMappingFingerprint,
       });
       const deps: CatalogRuntimeDeps = {
         ...harness.deps,

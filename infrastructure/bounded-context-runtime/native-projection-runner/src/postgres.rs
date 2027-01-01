@@ -9,6 +9,7 @@ pub mod append;
 mod clock;
 mod deferred;
 mod handler;
+mod later;
 pub use handler::{Cursor, Handler};
 pub use source::Audit;
 
@@ -155,6 +156,7 @@ pub mod drain;
 mod group;
 mod group_recovery;
 pub mod handoffs;
+pub mod holds;
 pub mod idle;
 pub mod job;
 pub mod lane;

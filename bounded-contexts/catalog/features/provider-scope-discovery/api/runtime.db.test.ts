@@ -743,6 +743,38 @@ INSERT INTO catalog_provider_scope_observations (
     expect(mappingEvents.rows.every((row) => row.payload.scopeRecordId === proposals[0]!.scopeRecordId)).toBe(true);
   });
 
+  it("stores a set's new details without proposing its mapping again", async () => {
+    const mappings = async () => {
+      const { rows } = await pools.catalog.query<{ events: number }>(
+        `SELECT count(*)::int AS events FROM event_store_events WHERE stream_id LIKE 'catalog.provider-scope-mapping-%'`,
+      );
+      return rows[0]!.events;
+    };
+    const refresh = async (providerRevision: number) => {
+      const { runtime } = buildRuntime({
+        optionPagesByQueryKind: {
+          expansions: [{ value: "new-set", label: "A New Set", metadata: { abbreviation: "NEW", providerRevision } }],
+        },
+      });
+      const { mappingsProposed } = await runtime.runProviderRefreshNow({
+        providerKey: "tcgdex",
+        context: TEST_CONTEXT,
+      });
+      const [observation] = await runtime.listScopeObservations({ providerKey: "tcgdex", scopeKind: "expansion" });
+      return { mappingsProposed, hash: observation!.observationHash, events: await mappings() };
+    };
+    await insertScopeRecord({ id: "scope-new-a", name: "First", officialSetCode: "NEW" });
+    await insertScopeRecord({ id: "scope-new-b", name: "Second", officialSetCode: "NEW" });
+
+    // Two records have the code, so each is proposed for review.
+    const first = await refresh(1);
+    expect(first).toMatchObject({ mappingsProposed: 2, events: 2 });
+    const second = await refresh(2);
+    expect(second).toMatchObject({ mappingsProposed: 0, events: 2 });
+    expect(second.hash).not.toBe(first.hash);
+    await expect(refresh(2)).resolves.toEqual(second);
+  });
+
   it("does not resurrect a rejected proposal when changed evidence is observed again", async () => {
     const first = buildRuntime({
       optionPagesByQueryKind: {

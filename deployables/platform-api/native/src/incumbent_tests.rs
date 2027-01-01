@@ -7,6 +7,7 @@ const APP: &str = include_str!("../../src/app.ts");
 const CONFIG: &str = include_str!("../../src/config.ts");
 const MAIN: &str = include_str!("../../src/main.ts");
 const AUTH_CONTEXT: &str = include_str!("../../src/middleware/auth-context.ts");
+const OBJECTS: &str = include_str!("../../../../infrastructure/object-storage/index.ts");
 const OBSERVABILITY: &str = include_str!("../../../../infrastructure/observability/index.ts");
 const WAKES: &str =
     include_str!("../../../../infrastructure/platform-runtime/source-context-wake-registry.ts");
@@ -80,6 +81,23 @@ fn the_typescript_is_the_one_this_follows() {
         (
             part(MAIN, "  const listingPhotoStorage = {", "\n  };\n"),
             0xf480_a7c5_0589_a061,
+        ),
+        // `local_files.rs`
+        (
+            part(MAIN, "  function mountLocalCatalogAssetRoute(", "\n  }\n"),
+            0xc202_6f0c_0e42_3b2c,
+        ),
+        (
+            part(MAIN, "  function mountLocalListingPhotoRoute(", "\n  }\n"),
+            0xa519_6a09_d2d6_e914,
+        ),
+        (
+            part(OBJECTS, "function contentTypeFromKey(", "\n}\n"),
+            0x4ac5_a88c_c88d_9ff2,
+        ),
+        (
+            part(OBJECTS, "export function normalizeObjectKey(", "\n}\n"),
+            0x1434_1206_73c7_36cf,
         ),
         (
             part(AUTH_CONTEXT, "function isAnonymousAllowed(", "\n}\n"),

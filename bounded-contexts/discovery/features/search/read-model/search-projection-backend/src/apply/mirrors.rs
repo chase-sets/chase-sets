@@ -121,11 +121,11 @@ impl<T: Transaction> Pass<'_, T> {
         let (sql, values) = match &p.write {
             Write::Item(w) => item_write(id, at, w),
             Write::ReplaceContents { product_id, lines } => {
-                self.query(sql::DELETE_LINES, &[json!(id), json!(product_id)])?;
+                self.send(sql::DELETE_LINES, &[json!(id), json!(product_id)])?;
                 for line in lines {
                     let text = content_text(self.item(&line.contained_item)?.as_ref())
                         .map_err(Error::Content)?;
-                    self.query(
+                    self.send(
                         sql::LINE,
                         &[
                             json!(line.line_id),
@@ -147,9 +147,9 @@ impl<T: Transaction> Pass<'_, T> {
                 (sql::BLUEPRINT, binds![id, name, at])
             }
             Write::ReplaceDimensions(rules) => {
-                self.query(sql::DELETE_RULES, &[json!(id)])?;
+                self.send(sql::DELETE_RULES, &[json!(id)])?;
                 for r in rules {
-                    self.query(
+                    self.send(
                         sql::RULE,
                         &[
                             json!(id),
@@ -230,7 +230,7 @@ impl<T: Transaction> Pass<'_, T> {
             }
             Write::ReorderOptions(orders) => {
                 for o in orders {
-                    self.query(
+                    self.send(
                         sql::REORDER,
                         &[
                             json!(o.display_order),
@@ -259,10 +259,16 @@ impl<T: Transaction> Pass<'_, T> {
                 binds![id, s.as_str(), position.to_string(), at],
             ),
         };
-        let result = self.query(sql, &values)?;
         let slug = previous.as_ref().map(|row| row.slug.as_str());
-        if let Some(r) = p.redirect(slug, result.count > 0) {
-            self.query(
+        // Whether the write applied decides only about a redirect.
+        let applied = if p.redirect(slug, true).is_some() {
+            self.query(sql, &values)?.count > 0
+        } else {
+            self.send(sql, &values)?;
+            false
+        };
+        if let Some(r) = p.redirect(slug, applied) {
+            self.send(
                 sql::REDIRECT,
                 &[
                     json!(r.entity_kind),

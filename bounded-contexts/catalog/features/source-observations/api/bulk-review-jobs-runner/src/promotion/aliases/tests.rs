@@ -243,6 +243,7 @@ fn a_name_someone_else_writes_too_ends_the_try() {
         kind: "catalog.alias.rejected".into(),
         payload: json!({ "reviewStatus": "rejected" }),
         corrects: None,
+        at: None,
     };
     world.others = vec![Some((format!("{STREAM}{hash}"), entry))];
     assert_eq!(promoted(&mut world).unwrap_err().words, MOVED);

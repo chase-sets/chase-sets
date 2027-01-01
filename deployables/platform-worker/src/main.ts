@@ -31,6 +31,7 @@ import {
 } from "@chase-sets/notifications/server";
 import {
   createPaymentProcessorGateway,
+  readWaitingRefundAges,
   type PrepaidBalanceSwitch,
   type PrepaidRefundAuthority,
 } from "@chase-sets/payments/server";
@@ -165,6 +166,7 @@ import {
   recordProjectionWakeRelayCatchUp,
   recordProjectionWakeRelayFanOut,
   trackProjectionPasses,
+  trackWaitingRefunds,
   type ProjectionWakeIntentOutcomeSignal,
 } from "@chase-sets/observability";
 import { loadConfig } from "./config";
@@ -203,6 +205,7 @@ import {
 import { createDueListingSendersRead } from "./listing-senders";
 
 import { runStartupRetry } from "./startup-retry";
+import { watchWaitingRefunds } from "./waiting-refunds";
 
 const observability = getObservabilityRuntime();
 const logger = observability.logger;
@@ -1379,6 +1382,15 @@ const heartbeatTimer = setInterval(
   Math.max(5_000, Math.floor(config.leaseTtlMs / 3)),
 );
 heartbeatTimer.unref?.();
+const paymentsPool = pools.payments;
+const stopWaitingRefundWatch = paymentsPool
+  ? watchWaitingRefunds({
+      read: () => readWaitingRefundAges(paymentsPool),
+      report: trackWaitingRefunds(),
+      onError: (error) =>
+        logger.warn("Waiting refunds could not be read.", { type: "platform-worker.waiting-refunds.unread", error }),
+    })
+  : undefined;
 for (const runnerLoop of runnerLoops) {
   runnerLoop.loop.start();
 }
@@ -1591,6 +1603,7 @@ startGracefulHttpServer({
     },
     async () => {
       clearInterval(heartbeatTimer);
+      stopWaitingRefundWatch?.();
       await stopRunnerLoops(runnerLoops.map((runnerLoop) => runnerLoop.loop));
     },
     // After the wake loops stop admitting: drain the dispatchers, then the host.

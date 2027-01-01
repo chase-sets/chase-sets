@@ -3,10 +3,10 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, acceptance, aliases, attention, attention_queue, batches, blueprints, categories,
-    components, coverage, dimensions, fields, impact, import_changes, imports, items, jobs,
-    mappings, observations, profiles, publishing, references, scopes, table::iso_utc, templates,
-    uses,
+    CONTEXT, acceptance, agents, aliases, attention, attention_queue, batches, blueprints,
+    categories, components, coverage, dimensions, fields, impact, import_changes, imports, items,
+    jobs, mappings, observations, profiles, publishing, references, scopes, table::iso_utc,
+    templates, uses,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -56,6 +56,20 @@ const ITEM_RUNTIME: &str = include_str!("../../../../features/catalog-items/api/
 const ITEM_QUERIES: &str = include_str!("../../../../features/catalog-items/read-model/queries.ts");
 const ITEM_WORDS: &str =
     include_str!("../../../../features/catalog-items/ui/localization/locales/en/messages.ts");
+const ITEM_AGENTS: &str = include_str!("../../../../features/catalog-items/api/mcp.ts");
+const BLUEPRINT_AGENTS: &str = include_str!("../../../../features/blueprints/api/mcp.ts");
+const CATEGORY_AGENTS: &str = include_str!("../../../../features/categories/api/mcp.ts");
+const CONTENT_AGENTS: &str = include_str!("../../../../features/product-contents/api/mcp.ts");
+const FIELD_AGENTS: &str = include_str!("../../../../features/fields/api/mcp.ts");
+const RECORD_AGENTS: &str = include_str!("../../../../features/reference-data/api/mcp.ts");
+const DISCOVERY_AGENTS: &str =
+    include_str!("../../../../features/provider-scope-discovery/api/mcp.ts");
+const MAPPING_AGENTS: &str = include_str!("../../../../features/provider-scope-mapping/api/mcp.ts");
+const SCOPE_AGENTS: &str = include_str!("../../../../features/scope-registry/api/mcp.ts");
+const OBSERVATION_AGENTS: &str =
+    include_str!("../../../../features/source-observations/api/mcp.ts");
+const MEASURE_AGENTS: &str = include_str!("../../../../features/product-measures/api/mcp.ts");
+const BATCH_AGENTS: &str = include_str!("../../../../features/scope-sync-batches/api/mcp.ts");
 const GTINS: &str = include_str!("../../../../../../contracts/primitives/gtin.ts");
 const CONTENT_ROUTES: &str = include_str!("../../../../features/product-contents/api/route.ts");
 const CONTENT_RUNTIME: &str = include_str!("../../../../features/product-contents/api/runtime.ts");
@@ -379,6 +393,302 @@ fn the_typescript_is_the_one_this_follows() {
     let bulk = "const bulkLifecycle = createBulkLifecycleOperations<";
     let pins = [
         (
+            ITEM_AGENTS,
+            "const itemId = z.string()",
+            "\nconst selection = ",
+            0x84a8_7bba_03eb_8803,
+        ),
+        (
+            ITEM_AGENTS,
+            "      \"catalog.search-items\": async (",
+            "\n      \"catalog.create-item\": ",
+            0xf202_b754_1849_47ff,
+        ),
+        (
+            BLUEPRINT_AGENTS,
+            "const query = z.strictObject(",
+            "\nconst selection = ",
+            0x1c96_1b5f_bb25_f62e,
+        ),
+        (
+            BLUEPRINT_AGENTS,
+            "  handlers[\"catalog.list-blueprints\"] = ",
+            "\n  handlers[\"catalog.preview-bulk-blueprint-lifecycle\"]",
+            0x55fc_5829_0abf_5005,
+        ),
+        (
+            BLUEPRINT_AGENTS,
+            "  handlers[\"catalog.get-authoring-job\"] = ",
+            "\n  return { toolHandlers",
+            0xeebe_4d3d_f89d_5f1a,
+        ),
+        (
+            CATEGORY_AGENTS,
+            "const query = z.strictObject(",
+            "\nconst selection = ",
+            0x354c_2d7e_db6a_ba6d,
+        ),
+        (
+            CATEGORY_AGENTS,
+            "function categorySnapshot(",
+            "\n}\n",
+            0xa34b_9c17_71a2_2a9a,
+        ),
+        (
+            CATEGORY_AGENTS,
+            "      \"catalog.list-categories\": async (",
+            "\n      \"catalog.preview-bulk-category-lifecycle\": ",
+            0xc826_982d_1ca2_9d51,
+        ),
+        (
+            ITEM_AGENTS,
+            "const write = {",
+            "\nfunction operator(",
+            0x82d4_e907_81fb_2472,
+        ),
+        (
+            ITEM_AGENTS,
+            "  function command<",
+            "\n  return {\n    toolHandlers",
+            0x0f2f_1c2f_ea8e_7d8e,
+        ),
+        (
+            ITEM_AGENTS,
+            "      \"catalog.create-item\": ",
+            "\n      \"catalog.detach-promotion-target-reference\": ",
+            0x6626_6afb_5e7e_6212,
+        ),
+        (
+            ITEM_AGENTS,
+            "      // Publication hints from the frozen contract",
+            "\n      \"catalog.preview-bulk-publish-catalog-items\": ",
+            0x90d6_9fd1_a224_adbc,
+        ),
+        (
+            BLUEPRINT_AGENTS,
+            "const blueprintId = z.string()",
+            "\nconst query = ",
+            0x3f16_d2ac_23d9_eccc,
+        ),
+        (
+            BLUEPRINT_AGENTS,
+            "  function command<",
+            "\n  handlers[\"catalog.list-blueprints\"]",
+            0x81f3_099c_f14d_166b,
+        ),
+        (
+            CATEGORY_AGENTS,
+            "const categoryId = z.string()",
+            "\nconst marketplaceFacts = ",
+            0x0564_50d2_a30f_71c3,
+        ),
+        (
+            CATEGORY_AGENTS,
+            "const write = {",
+            "\nfunction operator(",
+            0x258e_28e8_f6ec_67ca,
+        ),
+        (
+            CATEGORY_AGENTS,
+            "function categoryMetadata(",
+            "\n}\n",
+            0xd1fc_1431_4452_9d40,
+        ),
+        (
+            CATEGORY_AGENTS,
+            "  function command<",
+            "\n      \"catalog.list-categories\": ",
+            0x5c26_532c_82ed_cc43,
+        ),
+        (
+            ITEM_AGENTS,
+            "const selection = z\n",
+            "\nconst write = {",
+            0x0d73_7fec_393c_1d2d,
+        ),
+        (
+            ITEM_AGENTS,
+            "      \"catalog.preview-bulk-publish-catalog-items\": ",
+            "\n    },\n  };\n",
+            0x948c_ab84_e100_a403,
+        ),
+        (
+            BLUEPRINT_AGENTS,
+            "const selection = ",
+            "\nfunction operator(",
+            0xb5b2_8f85_87a0_2f36,
+        ),
+        (
+            BLUEPRINT_AGENTS,
+            "  handlers[\"catalog.preview-bulk-blueprint-lifecycle\"] = ",
+            "\n  handlers[\"catalog.get-authoring-job\"]",
+            0x245e_2db7_bd03_ded3,
+        ),
+        (
+            BLUEPRINT_AGENTS,
+            "  async function resolveSelection(",
+            "\n  }\n",
+            0xd19f_f093_7b4a_ff52,
+        ),
+        (
+            BLUEPRINT_AGENTS,
+            "function normalizeSelection(",
+            "\n}\n",
+            0x2dc2_be35_3ff7_9975,
+        ),
+        (
+            CATEGORY_AGENTS,
+            "const selection = ",
+            "\nconst write = {",
+            0x7253_c395_a6a3_d452,
+        ),
+        (
+            CATEGORY_AGENTS,
+            "      \"catalog.preview-bulk-category-lifecycle\": ",
+            "\n    },\n  };\n",
+            0x6482_0725_8b3c_afb2,
+        ),
+        (
+            CATEGORY_AGENTS,
+            "  async function resolveSelection(",
+            "\n  }\n",
+            0xc3f6_c0ca_21fc_7040,
+        ),
+        (
+            CONTENT_AGENTS,
+            "const container = z.strictObject(",
+            "\nconst replace = ",
+            0xf04e_e102_a2e7_a693,
+        ),
+        (
+            CONTENT_AGENTS,
+            "function listResponse<T>(",
+            "\n      \"catalog.replace-product-contents\": ",
+            0x8837_a68a_e1f7_60fd,
+        ),
+        (
+            FIELD_AGENTS,
+            "const query = z.strictObject(",
+            "",
+            0x9cf2_c8d9_feb7_637f,
+        ),
+        (
+            RECORD_AGENTS,
+            "const listQuery = z.strictObject(",
+            "\nfunction operator(",
+            0x8ad2_c061_dd03_9980,
+        ),
+        (
+            RECORD_AGENTS,
+            "function required(",
+            "\n}\n",
+            0xd3e1_48de_0309_a8ea,
+        ),
+        (
+            RECORD_AGENTS,
+            "  const create: McpToolHandler = ",
+            "\n  const list: McpToolHandler = ",
+            0xef34_4ff9_bba5_bda7,
+        ),
+        (
+            RECORD_AGENTS,
+            "  const list: McpToolHandler = ",
+            "",
+            0xf9c5_2d97_dae8_a288,
+        ),
+        (
+            DISCOVERY_AGENTS,
+            "  const listRefreshSchedules: McpToolHandler = ",
+            "\n  const runProviderRefresh: ",
+            0x0a2e_5e03_e39a_1b4a,
+        ),
+        (
+            DISCOVERY_AGENTS,
+            "  const listScopeObservations: McpToolHandler = ",
+            "\n  const createScopes: ",
+            0x3132_b716_9d58_dc20,
+        ),
+        (
+            MAPPING_AGENTS,
+            "function stringArg(",
+            "\n  const propose: McpToolHandler",
+            0x50e4_e519_a5ee_4928,
+        ),
+        (
+            SCOPE_AGENTS,
+            "function operator(",
+            "",
+            0x57b4_1d29_a639_dee9,
+        ),
+        (
+            OBSERVATION_AGENTS,
+            "function operator(",
+            "\n  const cancelJob: McpToolHandler",
+            0x464b_0ea3_09fe_fb1f,
+        ),
+        (
+            MEASURE_AGENTS,
+            "      \"catalog.list-product-measure-profiles\": async (",
+            "\n      \"catalog.preview-product-measure-profile\": ",
+            0x38b4_d552_dd2b_b194,
+        ),
+        (
+            BATCH_AGENTS,
+            "  const get: McpToolHandler = ",
+            "\n  const action =",
+            0xfe95_23a0_7c45_e45b,
+        ),
+        // What they do with single records and with work that somebody stops.
+        (
+            CONTENT_AGENTS,
+            "const replace = containerRead.extend(",
+            "\n});\n",
+            0x0420_030f_7f6d_2357,
+        ),
+        (
+            CONTENT_AGENTS,
+            "      \"catalog.replace-product-contents\": ",
+            "",
+            0x6d06_206d_0486_e19e,
+        ),
+        (
+            DISCOVERY_AGENTS,
+            "  const setPaused =",
+            "\n  const listScopeObservations: ",
+            0x5571_682a_c652_067b,
+        ),
+        (
+            MAPPING_AGENTS,
+            "  const propose: McpToolHandler = ",
+            "",
+            0x9c24_8f0a_ba54_6a0b,
+        ),
+        (
+            OBSERVATION_AGENTS,
+            "  const cancelJob: McpToolHandler = ",
+            "",
+            0xcbb2_9804_632f_c99a,
+        ),
+        (
+            MEASURE_AGENTS,
+            "  const write =",
+            "\n  return {",
+            0xf9b2_4ae0_ec56_4713,
+        ),
+        (
+            MEASURE_AGENTS,
+            "      \"catalog.preview-product-measure-profile\": ",
+            "",
+            0xec44_bd4a_f08e_3e19,
+        ),
+        (
+            BATCH_AGENTS,
+            "function required(",
+            "\n}\n",
+            0xd3e1_48de_0309_a8ea,
+        ),
+        (BATCH_AGENTS, "  const action =", "", 0x7bf3_b790_b80a_9658),
+        (
             DIMENSIONS,
             "export const decideDimension:",
             "",
@@ -509,8 +819,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             CATEGORY_QUERIES,
             "function categoryListQuery(",
-            "\nexport async function getCategoryItemCounts(",
-            0x1497_f456_aa82_0bbf,
+            "\n/** How far up a category's parents are read",
+            0xc2ac_0256_409f_8ae5,
         ),
         (
             ITEMS,
@@ -875,7 +1185,7 @@ fn the_typescript_is_the_one_this_follows() {
             MAPPINGS,
             "export const decideProviderScopeMapping:",
             "\nexport { ",
-            0x8a63_428c_fd62_51f6,
+            0x949f_6912_0cc9_3513,
         ),
         (
             MAPPING,
@@ -2545,6 +2855,22 @@ fn the_typescript_is_the_one_this_follows() {
         })
         .collect();
     assert!(changed.is_empty(), "{changed:#?}");
+}
+
+/// What an agent is told, in the words it is told now.
+#[test]
+fn an_agent_is_refused_in_the_same_words() {
+    for (source, words) in [
+        (ITEM_AGENTS, agents::NO_ITEM),
+        (BLUEPRINT_AGENTS, blueprints::NOT_FOUND),
+        (BLUEPRINT_AGENTS, agents::NO_JOB),
+        (CATEGORY_AGENTS, categories::NOT_FOUND),
+        (MAPPING_AGENTS, agents::NO_SCOPE),
+        (SCOPE_AGENTS, agents::NO_SCOPE),
+        (BATCH_AGENTS, agents::NO_BATCH),
+    ] {
+        assert!(source.contains(&format!("\"{words}\"")), "{words}");
+    }
 }
 
 /// What an operator writes of a record goes through the check of a set's key, which `keys.rs` is.

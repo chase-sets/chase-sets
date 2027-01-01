@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   MCP_CLIENT_CAPABILITIES_HEADER,
   MCP_CLIENT_NAME_HEADER,
@@ -87,7 +88,8 @@ export function told({ text }: Answer) {
 export async function same(compare: Comparison, name: string, status: number, ask: AskOf, options: object = {}) {
   const answers = await compare.same(name, status, ask, { told, ...options });
   const { structuredContent, content } = answers.native.json<Told>().result ?? {};
-  if (structuredContent && JSON.stringify(structuredContent) !== content?.[0]?.text)
+  // An answer that was kept has its keys in the order of the database.
+  if (structuredContent && !isDeepStrictEqual(structuredContent, JSON.parse(content?.[0]?.text ?? "null")))
     compare.note(name, "does not say the same as text");
   return answers;
 }
@@ -103,9 +105,9 @@ export function expected({ compare }: Bench, name: string, answers: Answers, wan
 }
 const page = (answers: Answers, side: Side = "native") => answers[side].json<Told>().result?.structuredContent ?? {};
 
-const nobody = "An authenticated actor is required.";
+export const nobody = "An authenticated actor is required.";
 /** All that somebody is told who asks for what is the operators'. */
-const unavailable = "This MCP capability is not available to the authenticated actor.";
+export const unavailable = "This MCP capability is not available to the authenticated actor.";
 
 export async function everybody(bench: Bench) {
   const { compare, fixture } = bench;
@@ -511,19 +513,18 @@ export async function named(bench: Bench) {
   await sameKept(bench, "what was kept of those with names", 15);
 }
 
-const busy = "Too many MCP tool calls are already running for this principal.";
+export const busy = "Too many MCP tool calls are already running for this principal.";
 const full = "Too many MCP tool calls are already running. Retry shortly.";
 
-/** Whom a caller is counted as, worked out by the TypeScript API's own limiter. */
-export async function places(bench: Bench) {
-  const { compare, databases, fixture } = bench;
+/** Takes places as the TypeScript API's own limiter does, and gives back all but as many as it is told. */
+export function holder({ databases }: Pick<Bench, "databases">) {
   const streams = createPostgresRealtimeStreamLimiter({
     pool: databases.control(),
     leaseTtlMs: 30_000,
     renewIntervalMs: 10_000,
   });
   const limiter = createMcpToolCallLimiterFromRealtime(streams);
-  const hold = async (count: number, whom: Partial<McpToolCallLimitRequest>) => {
+  return async (count: number, whom: Partial<McpToolCallLimitRequest>) => {
     const held: McpToolCallLease[] = [];
     for (let n = 0; n < count; n += 1) {
       const place = await limiter.acquire({ transport: "native-mcp", toolName: search, limitKind: "read", ...whom });
@@ -534,6 +535,12 @@ export async function places(bench: Bench) {
       while (held.length > left) await held.pop()!.release();
     };
   };
+}
+
+/** Whom a caller is counted as. */
+export async function places(bench: Bench) {
+  const { compare, fixture } = bench;
+  const hold = holder(bench);
   const ask = ({ headers }: Pick<Caller, "headers">, more: Headers = {}) =>
     call(detail, { itemSlug: pikachu }, { ...headers, ...more });
   const anyone = { headers: {} };
@@ -591,8 +598,8 @@ export async function relayed(bench: Bench) {
     ["no params", say("tools/call", undefined)],
     ["a tool of one's own", call("identity.get-account", {}), 401],
     ["a tool of one's own for its owner", call("identity.get-account", {}, headers)],
-    ["a change of operators", call("discovery.enqueue-google-shopping-diagnostics-refresh", {}), 401],
-    ["a change of operators for an owner", call("discovery.enqueue-google-shopping-diagnostics-refresh", {}, headers)],
+    ["a change of operators", call("identity.suspend-account", {}), 401],
+    ["a change of operators for an owner", call("identity.suspend-account", {}, headers)],
     ["a change without a key", call("checkout.add-cart-line", {}, headers)],
     ["an address nobody knows", read("chase-sets://nothing")],
     ["an address with more", read(`${resource(pikachu)}/more`)],

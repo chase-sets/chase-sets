@@ -455,13 +455,13 @@ export const overtaken = (bench: Bench) =>
     bench.at(`/items/${item.kept}/tags`, "platform admin", { method: "PUT", body: { tags: ["at once"] } }),
   );
 
-const putIn = id("ctg", 500);
+export const putIn = id("ctg", 500);
 
 /**
  * Has a request of Marketplace's rest on whether an item is in a category. What it answers opens the
  * request, which until then nobody can say the end of.
  */
-async function decide({ databases }: Bench, side: Side, request: string) {
+export async function decide({ databases }: Bench, side: Side, request: string) {
   const catalog = databases.on(side, "catalog");
   const key = ownerPredicateKey("repricing-catalog-category", item.plain, putIn);
   const { rows } = await catalog.query<{ generation: string }>(

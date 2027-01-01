@@ -1,4 +1,5 @@
 import {
+  createOrderingInterruptedOrderRunners,
   createOrderingLostDisputeRunners,
   createOrderingPaymentDeadlineSweepRunners,
   createOrderingRefundedOrderRunners,
@@ -540,5 +541,6 @@ export const module = {
     createOrderingPaymentDeadlineSweepRunners,
     createOrderingLostDisputeRunners,
     createOrderingRefundedOrderRunners,
+    createOrderingInterruptedOrderRunners,
   },
 };

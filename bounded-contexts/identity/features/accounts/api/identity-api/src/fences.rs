@@ -5,16 +5,21 @@
 //! being made anew. Until the transaction ends nobody makes it anew either.
 
 use crate::{NAME, members};
+use chase_sets_api_mounts::Failed;
 use chase_sets_event_core_postgres_read_model::read_gap_safe_event_store_head;
 use chase_sets_event_store::{DbError, Session, Type, column};
 
-/// It cannot be believed now, or cannot be asked.
+/// Why a projection says nothing.
 #[derive(Debug)]
-pub struct Unsure;
+pub enum Unsure {
+    /// It cannot be believed now.
+    Behind,
+    Failed(Failed),
+}
 
 impl From<DbError> for Unsure {
-    fn from(_: DbError) -> Self {
-        Self
+    fn from(error: DbError) -> Self {
+        Self::Failed(error.into())
     }
 }
 
@@ -95,7 +100,7 @@ pub async fn ask(
         (&asked.projection as _, Type::TEXT),
     ];
     if session.query(GENERATION, &group).await?.len() != 1 {
-        return Err(Unsure);
+        return Err(Unsure::Behind);
     }
     let checkpoint = format!("{}:{NAME}:v1", asked.projection);
     let sql = format!("{HEALTH} ARRAY({}) AS told", asked.sql);
@@ -107,9 +112,9 @@ pub async fn ask(
         params.push((text, Type::TEXT));
     }
     let rows = session.query(&sql, &params).await?;
-    let row = rows.first().ok_or(Unsure)?;
+    let row = rows.first().ok_or(Unsure::Behind)?;
     if !column::<bool>(row, 0)? {
-        return Err(Unsure);
+        return Err(Unsure::Behind);
     }
     Ok(column(row, 1)?)
 }
@@ -118,7 +123,7 @@ pub async fn ask(
 pub async fn owners_of(session: &mut Session, account: &str) -> Result<u64, Unsure> {
     let told = ask(session, &OWNERS, &[account]).await?;
     let count = told.first().and_then(|count| count.parse().ok());
-    count.ok_or(Unsure)
+    count.ok_or(Unsure::Behind)
 }
 
 /// Where the events end now. Nobody appends while that is looked at, so it is done in a savepoint, whose end
@@ -137,7 +142,8 @@ async fn head(session: &mut Session) -> Result<i64, Unsure> {
             rows.first().map_or(Ok(None), |row| column(row, 0))
         }
     });
-    let head = head.await.map_err(|_| Unsure)?;
+    let unknown = |_| Unsure::Failed(Failed("the end of the events cannot be told".into()));
+    let head = head.await.map_err(unknown)?;
     session.batch(END).await?;
     Ok(head.global_position())
 }
