@@ -5,7 +5,7 @@ import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-c
 import * as acquisition from "../domain/count-acquisition";
 import { scrydexBillingPeriodSchema } from "../domain/scrydex-billing-period";
 import * as usageAuthority from "../domain/scrydex-usage-authority";
-import { guardDisabledMutant } from "../tests/count-capture-mutants";
+import { guardDisabledMutant } from "../tests/guard-disabled-mutant";
 import { periodAt, syntheticPeriod } from "../tests/scrydex-period-fixture";
 import { createCountStore } from "./count-store";
 

@@ -1548,4 +1548,193 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       expect(await worker.signal("SIGTERM")).toBe(0);
     }
   });
+
+  type Jobs = Readonly<{ minutely: readonly string[]; idle: readonly string[] }>;
+  /** Jobs that take turns with the groups: two due every minute, and one every second that finds nothing to do. */
+  const taking: Jobs = {
+    minutely: ["marketplace.managed-offer-recovery", "marketplace.review-opportunity-backfill"],
+    idle: ["marketplace.review-opportunity-publication"],
+  };
+  /** Those beside a long job and one that delivers, whose context no hosted group reads. */
+  const mixed: Jobs = {
+    minutely: ["auth.session-closure-recovery", ...taking.minutely],
+    idle: ["auth.agent-webhook-dispatcher", ...taking.idle],
+  };
+  const every = ({ minutely, idle }: Jobs) => [...minutely, ...idle];
+  const withJobs = (jobs: Jobs, schedule: "native" | "off") => ({
+    ...bindings.marketplace,
+    ...bindings.auth,
+    WORKER_NATIVE_JOBS: every(jobs).join(","),
+    WORKER_NATIVE_JOB_SCHEDULE: schedule,
+  });
+  type JobTold = Readonly<{
+    runner_name: string;
+    runner_kind: string;
+    owner_id: string;
+    fencing_token: string;
+    state: string;
+    last_processed: number;
+    last_error: string | null;
+    ran: boolean;
+  }>;
+  const jobsTold = (jobs: Jobs) =>
+    rowsOf<JobTold>(
+      pools.control!,
+      "SELECT runner_name, runner_kind, owner_id, fencing_token, state, last_processed, last_error, last_ran_at IS NOT NULL AS ran FROM platform_runner_statuses WHERE runner_name = ANY($1) ORDER BY 1",
+      [every(jobs)],
+    );
+  const jobTimes = (jobs: Jobs) =>
+    rowsOf<{ name: string; interval: number; began: string | null; ended: boolean; next: number | null }>(
+      pools.control!,
+      "SELECT runner_name AS name, interval_ms AS interval, last_started_at::text AS began, last_completed_at >= last_started_at AS ended, extract(epoch FROM next_run_at - last_started_at)::int AS next FROM platform_scheduled_runners WHERE runner_name = ANY($1) ORDER BY 1",
+      [jobs.minutely],
+    );
+  const jobLeases = () =>
+    rowsOf<{ name: string; owner: string }>(
+      pools.control!,
+      "SELECT lease_name AS name, owner_id AS owner FROM platform_control_leases WHERE lease_name = ANY($1) AND expires_at > now() ORDER BY 1",
+      [mixed.minutely.map((job) => "native-job:" + job)],
+    );
+  const jobsDue = () =>
+    pools.control!.query(
+      "UPDATE platform_scheduled_runners SET next_run_at = now() - interval '1 second' WHERE runner_name = ANY($1)",
+      [taking.minutely],
+    );
+  const jobsDone = (jobs: Jobs, limitMs: number) =>
+    until("the jobs to have run", limitMs, async () => {
+      const [times, told] = [await jobTimes(jobs), await jobsTold(jobs)];
+      return (
+        times.length === jobs.minutely.length &&
+        times.every((row) => row.ended) &&
+        told.length === every(jobs).length &&
+        told.every((row) => row.ran) && { times, told }
+      );
+    });
+
+  const admissionElsewhere = (admission: string) =>
+    until("the admission to be another worker's", 10_000, async () => {
+      const taken = await pools.control!.query(
+        "INSERT INTO platform_control_leases (lease_name, owner_id, fencing_token, expires_at, acquired_at, renewed_at, metadata) VALUES ($1, 'elsewhere', 1, now() + interval '1 hour', now(), now(), '{}') ON CONFLICT DO NOTHING",
+        ["projection-host-admission:" + admission],
+      );
+      return taken.rowCount === 1;
+    });
+  const admissionFree = (admission: string) =>
+    pools.control!.query("DELETE FROM platform_control_leases WHERE lease_name = $1", [
+      "projection-host-admission:" + admission,
+    ]);
+
+  step("jobs that the host's schedule runs leave what the worker's own loop leaves", async () => {
+    await alone();
+    const left: unknown[] = [];
+    for (const schedule of ["off", "native"] as const) {
+      await pools.control!.query("DELETE FROM platform_scheduled_runners WHERE runner_name = ANY($1)", [every(mixed)]);
+      await pools.control!.query("DELETE FROM platform_runner_statuses WHERE runner_name = ANY($1)", [every(mixed)]);
+      const worker = await pod("jobs-" + schedule, "native", withJobs(mixed, schedule));
+      const { times, told } = await jobsDone(mixed, 90_000);
+      for (const row of told) expect([row.owner_id, Number(row.fencing_token) > 0]).toEqual([worker.id, true]);
+      const said = await until("the worker to tell each run", 10_000, async () => {
+        const lines = (await worker.lines()).filter((line) => line.message === "Native scheduled job completed.");
+        const types = new Set(lines.map((line) => line.type));
+        return mixed.minutely.every((job) => types.has(job)) && [...types].sort();
+      });
+      // Whoever asks for it, the long job waits while another worker has the admission of those.
+      const [long] = mixed.minutely;
+      const began = async () => (await jobTimes(mixed)).find((row) => row.name === long)!.began;
+      const before = await began();
+      await admissionElsewhere("notification-dispatch");
+      await pools.control!.query(
+        "UPDATE platform_scheduled_runners SET next_run_at = now() - interval '1 second' WHERE runner_name = $1",
+        [long],
+      );
+      await sleep(4_000);
+      expect(await began()).toBe(before);
+      await admissionFree("notification-dispatch");
+      await until("the long job to run again", 30_000, async () => (await began()) !== before);
+      if (schedule === "native") {
+        // Nothing here reads its context, so the host has a pass of the dispatcher each second, which claims its schedule.
+        const claimed = async () =>
+          (
+            await rowsOf<{ at: string }>(
+              pools.control!,
+              "SELECT last_started_at::text AS at FROM platform_scheduled_runners WHERE runner_name = $1",
+              [mixed.idle[0]],
+            )
+          )[0]!.at;
+        const again = async (what: string) => {
+          const at = await claimed();
+          await until(what, 30_000, async () => (await claimed()) !== at);
+        };
+        await again("the dispatcher to run");
+        await admissionElsewhere("delivery");
+        const at = await claimed();
+        await sleep(4_000);
+        expect(await claimed()).toBe(at);
+        await admissionFree("delivery");
+        await again("the dispatcher to run again");
+      }
+      await jobsDone(mixed, 30_000);
+      expect((await worker.lines("native-job-schedule.started")).length).toBe(schedule === "native" ? 1 : 0);
+      expect(await worker.lines("platform-worker.runner.failed")).toEqual([]);
+      expect(await worker.signal("SIGTERM")).toBe(0);
+      expect(await jobLeases()).toEqual([]);
+      left.push({
+        said,
+        times: times.map((row) => [row.name, row.interval, row.next]),
+        told: told.map((row) => [row.runner_name, row.runner_kind, row.state, row.last_processed, row.last_error]),
+      });
+    }
+    expect(left[1]).toEqual(left[0]);
+    note("what the jobs leave " + JSON.stringify(left[1]));
+  });
+
+  step("jobs that wait for their turn when their worker dies do not begin, and another worker runs them", async () => {
+    const dying = await pod("jobs-dying", "native", withJobs(taking, "native"));
+    await jobsDue();
+    await jobsDone(taking, 90_000);
+    const written = async () =>
+      new Map(
+        (
+          await rowsOf<{ row_key: string; count: string }>(
+            poolOf("waitlist"),
+            "SELECT row_key, count(*) FROM audit.writes GROUP BY 1",
+          )
+        ).map((row) => [row.row_key, Number(row.count)]),
+      );
+    const earlier = await written();
+    const { last } = await midPass("waitlist");
+    const before = await jobTimes(taking);
+    await jobsDue();
+    const waiting = await until("both jobs to wait for their turn", 10_000, async () => {
+      const leases = await jobLeases();
+      return leases.length === taking.minutely.length && leases;
+    });
+    expect(waiting.map((lease) => lease.owner)).toEqual([dying.id, dying.id]);
+    expect((await jobTimes(taking)).map((row) => row.began)).toEqual(before.map((row) => row.began));
+    const host = await dying.host();
+    await dying.signal("SIGKILL");
+    // Its host ends with the container, so here it goes on: it gives both their turn and leaves it unused.
+    await until("the host to give the jobs' leases back", 60_000, async () => (await jobLeases()).length === 0);
+    await sleep(3_000);
+    expect(await alive(host)).toBe(true);
+    expect(await jobLeases()).toEqual([]);
+    expect((await jobTimes(taking)).map((row) => row.began)).toEqual(before.map((row) => row.began));
+    await pace("waitlist", 0);
+
+    const began = performance.now();
+    const next = await pod("jobs-next", "native", withJobs(taking, "native"));
+    const { told } = await until("the other worker to have run them", 180_000, async () => {
+      const done = await jobsDone(taking, 5_000);
+      const others = done.told.every((row) => row.owner_id === next.id);
+      return others && done.times.every((row, i) => row.began !== before[i]!.began) && done;
+    });
+    note("run by another worker after ms " + Math.round(performance.now() - began));
+    expect(told.map((row) => row.owner_id)).toEqual(every(taking).map(() => next.id));
+    await level("waitlist", last, 180_000);
+    // The cases before replayed the group, so only the row of this one has a write for each of its events.
+    const later = [...(await written())].filter(([row, count]) => count !== earlier.get(row));
+    expect(later.map(([row, count]) => [earlier.has(row), count])).toEqual([[false, 240]]);
+    expect(await next.lines("platform-worker.runner.failed")).toEqual([]);
+    expect(await next.signal("SIGTERM")).toBe(0);
+  });
 });

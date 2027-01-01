@@ -54,9 +54,11 @@ mod candidates;
 mod cards;
 mod listed;
 mod patience;
+mod reads;
 mod reapply;
 pub use listed::listed;
 use patience::Patience;
+pub use reads::Reads;
 
 /// How long a set may take to be read.
 const READING: Duration = Duration::from_secs(40);

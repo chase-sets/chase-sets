@@ -1,6 +1,6 @@
 import { z } from "zod";
 import * as period from "../domain/scrydex-billing-period";
-import { guardDisabledMutant } from "./count-capture-mutants";
+import { guardDisabledMutant } from "./guard-disabled-mutant";
 
 export const periodAt = "2026-10-13T08:02:00.000Z";
 export const syntheticPeriod = {

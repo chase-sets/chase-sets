@@ -252,18 +252,23 @@ struct Optimization {
     listing: String,
 }
 
+const HASH: &str = "cr_";
 const ACCEPTED: &str = "accepted";
 const DECLINED: &str = "declined";
 const NONE: &str = "none";
 
 /// The first of two names that says anything.
-fn either<'a>(fields: &'a Map<String, Value>, name: &str, other: &str) -> Option<&'a Value> {
+pub(crate) fn either<'a>(
+    fields: &'a Map<String, Value>,
+    name: &str,
+    other: &str,
+) -> Option<&'a Value> {
     let said = |name: &str| fields.get(name).filter(|value| !value.is_null());
     said(name).or_else(|| said(other))
 }
 
 /// `stringValue`, where an empty text is none.
-fn word(value: Option<&Value>) -> Option<&str> {
+pub(crate) fn word(value: Option<&Value>) -> Option<&str> {
     let word = js::trim(value?.as_str()?);
     (!word.is_empty()).then_some(word)
 }
@@ -505,14 +510,17 @@ pub fn snapshot(
     };
     let told: Vec<Value> = outcomes.iter().map(Outcome::json).collect();
     let proposed = proposal.as_ref().map(|proposal| proposal.proposed.id);
-    let id = hashed(&json!({
-        "sourceRevision": revision,
-        "includedLineIds": included,
-        "lineOutcomes": told,
-        "optimizationDecision": decision,
-        "proposedListingId": proposed,
-        "fulfillmentGroups": groups,
-    }));
+    let id = hashed(
+        HASH,
+        &json!({
+            "sourceRevision": revision,
+            "includedLineIds": included,
+            "lineOutcomes": told,
+            "optimizationDecision": decision,
+            "proposedListingId": proposed,
+            "fulfillmentGroups": groups,
+        }),
+    );
     // A buyer who has decided nothing is not told what would be cheaper.
     let optimization = |proposal: Option<&Proposal<'_, '_>>| {
         json!({
@@ -668,11 +676,14 @@ fn groups(
         .map(|mut group| {
             js::sort(&mut group.lines);
             js::sort(&mut group.listings);
-            let id = hashed(&json!({
-                "lineIds": group.lines,
-                "listingIds": group.listings,
-                "sellerAccountId": group.seller,
-            }));
+            let id = hashed(
+                HASH,
+                &json!({
+                    "lineIds": group.lines,
+                    "listingIds": group.listings,
+                    "sellerAccountId": group.seller,
+                }),
+            );
             let id = id.replacen("cr_", "cfg_", 1);
             let reference = format!("CSG-{}", id["cfg_".len()..].to_ascii_uppercase());
             let told = json!({
@@ -742,7 +753,7 @@ fn revision(lines: &[&Line<'_>]) -> String {
             })
         })
         .collect();
-    hashed(&facts.into())
+    hashed(HASH, &facts.into())
 }
 
 /// `unionSourceRevisionFor`
@@ -783,21 +794,24 @@ fn union_revision(lines: &[&Line<'_>], union: Union<'_>) -> Result<String, Faile
             }))
         })
         .collect();
-    Ok(hashed(&json!({
-        "accountId": js::trim(union.account),
-        "presentedAnonymousCartId": js::trim(union.presented),
-        "lines": facts?,
-    })))
+    Ok(hashed(
+        HASH,
+        &json!({
+            "accountId": js::trim(union.account),
+            "presentedAnonymousCartId": js::trim(union.presented),
+            "lines": facts?,
+        }),
+    ))
 }
 
-/// `stableHash`
-fn hashed(value: &Value) -> String {
+/// `stableHash`, under what says whose hash it is.
+pub(crate) fn hashed(of: &str, value: &Value) -> String {
     let mut text = String::new();
     stable(value, &mut text);
     let hash = text.encode_utf16().fold(2_166_136_261_u32, |hash, unit| {
         (hash ^ u32::from(unit)).wrapping_mul(16_777_619)
     });
-    format!("cr_{}", base_36(hash))
+    format!("{of}{}", base_36(hash))
 }
 
 /// `stableStringify`: JSON whose keys are in the order of their collation.
@@ -1022,7 +1036,7 @@ mod tests {
                 "cr_ubjog2",
             ),
         ] {
-            assert_eq!(hashed(&value), hash, "{value}");
+            assert_eq!(hashed(HASH, &value), hash, "{value}");
         }
     }
 

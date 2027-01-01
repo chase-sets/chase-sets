@@ -31,13 +31,14 @@ const fingerprintInput = {
   build: "build-1",
   ownerId: "worker-1:7",
   apart: [] as readonly string[],
+  deliveries: [] as readonly string[],
   pools: { discovery: pool("discovery-runtime"), catalog: pool("catalog-runtime") },
   control: pool("control-runtime"),
   databases,
 };
 // Byte for byte the line the native host attests for these bindings.
 const LINE =
-  "fingerprint v1 build=build-1 check=schedule owner=worker-1:7 apart= " +
+  "fingerprint v1 build=build-1 check=schedule owner=worker-1:7 apart= deliveries= " +
   "catalog=catalog_db.catalog.catalog_role@pooler:25061/catalog-runtime " +
   "discovery=discovery_db.discovery.discovery_role@pooler:25061/discovery-runtime " +
   "control=control_db.control.control_role@pooler:25061/control-runtime\n";
@@ -105,7 +106,7 @@ describe("the schedule", () => {
       end: () => void;
       told: string[];
     }[] = [];
-    const port: SchedulePort = {
+    const port: Omit<SchedulePort, "runJobs"> = {
       attest,
       hold,
       run: (fingerprint, lines, onLine) => {
@@ -473,9 +474,11 @@ describe("the schedule's socket", () => {
 
   it("attests the same line as the host, and only a whole one", async () => {
     expect(scheduleHostFingerprint(fingerprintInput)).toBe(LINE);
-    expect(scheduleHostFingerprint({ ...fingerprintInput, apart: ["job-one", "job-two"] })).toContain(
-      " apart=job-one,job-two ",
+    const apart = ["job-one", "job-two"];
+    expect(scheduleHostFingerprint({ ...fingerprintInput, apart, deliveries: ["job-two"] })).toContain(
+      " apart=job-one,job-two deliveries=job-two ",
     );
+    expect(() => scheduleHostFingerprint({ ...fingerprintInput, apart, deliveries: ["job-three"] })).toThrow();
     expect(() => scheduleHostFingerprint({ ...fingerprintInput, ownerId: "worker 1" })).toThrow();
     expect(() => scheduleHostFingerprint({ ...fingerprintInput, apart: ["a,b"] })).toThrow();
     expect(() => scheduleHostFingerprint({ ...fingerprintInput, pools: {} })).toThrow();
@@ -523,7 +526,10 @@ describe("the schedule's socket", () => {
     await released;
   });
 
-  it("sends the groups, reads line by line and asks to stop", async () => {
+  it.each([
+    ["schedule.run", "run"],
+    ["jobs.run", "runJobs"],
+  ] as const)("sends the lines of %s, reads line by line and asks to stop", async (verb, name) => {
     const asked: string[] = [];
     const port = await host((socket, line) => {
       asked.push(line);
@@ -538,13 +544,13 @@ describe("the schedule's socket", () => {
     const both = new Promise<void>((resolve) => {
       two = resolve;
     });
-    const run = port.run(LINE, ["first", "last"], (line) => {
+    const run = port[name](LINE, ["first", "last"], (line) => {
       if (read.push(line) === 2) two();
     });
     await both;
     run.stop();
     await run.ended;
-    expect(asked).toEqual([`schedule.run ${LINE.trimEnd()}`, "first", "last", "stop"]);
+    expect(asked).toEqual([`${verb} ${LINE.trimEnd()}`, "first", "last", "stop"]);
     expect(read).toEqual(["started", '{"event":"looked"}', '{"event":"done"}']);
   });
 

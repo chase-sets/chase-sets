@@ -5,7 +5,7 @@ import * as domain from "../domain/count-acquisition";
 import * as period from "../domain/scrydex-billing-period";
 import * as usageAuthority from "../domain/scrydex-usage-authority";
 import { createCountStore } from "../read-model/count-store";
-import { guardDisabledMutant } from "./count-capture-mutants";
+import { guardDisabledMutant } from "./guard-disabled-mutant";
 import { periodAt, periodGateForTest, syntheticPeriod } from "./scrydex-period-fixture";
 
 type HistoryEvent = {

@@ -222,8 +222,9 @@ async fn of_a_user(commands: &Commands<'_>, call: &ToolCall) -> Result<Answer, S
             user::reach(commands, id, &contact).await?
         }
         PROVE => {
-            let contact = call.id("contactMethodId", "ctm")?;
-            user::verify(commands, id, &contact, changes::now() as i64).await?
+            let given = call.text("contactMethodId").unwrap_or_default();
+            let contact = user::contact(&given, id).map_err(|answer| refusal(&answer))?;
+            user::verify(commands, id, contact, changes::now() as i64).await?
         }
         LET_IN => user::sign_in_by(commands, id, way()?, true).await?,
         LET_IN_NO_MORE => {

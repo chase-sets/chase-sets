@@ -41,15 +41,15 @@ type Told = Readonly<{
   screen: Readonly<{ lines: Readonly<Record<string, Line>>; canContinue: boolean; recoveryCode: string }>;
 }>;
 
-const inCheckout = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
+export const inCheckout = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
   for (const side of sides) await databases.on(side, checkout).query(sql, [...values]);
 };
-const keep = async ({ databases }: Bench, table: string, row: Row) => {
+export const keep = async ({ databases }: Bench, table: string, row: Row) => {
   for (const side of sides) await insert(databases.on(side, checkout), table, row);
 };
 
 /** Nothing is left of the lists, offers and listings of an earlier phase. */
-async function begin(bench: Bench, terms: readonly Row[] = [schedule(1)]) {
+export async function begin(bench: Bench, terms: readonly Row[] = [schedule(1)]) {
   await held(bench, terms);
   await inForce(bench, policyKey, null);
   // Nobody is away.
@@ -86,14 +86,19 @@ async function begin(bench: Bench, terms: readonly Row[] = [schedule(1)]) {
 }
 
 /** `ResolvedListingEvidenceRequirements` of one photo from the front. */
-const front = {
+export const front = {
   slotId: "front",
   viewKind: "front",
   minimumWidthPixels: null,
   minimumHeightPixels: null,
   maximumAgeHours: null,
 };
-const asks = { minimumPhotoCount: 0, requiredSlots: [], sellerTrustRequirements: [], buyerAcknowledgment: "none" };
+export const asks = {
+  minimumPhotoCount: 0,
+  requiredSlots: [],
+  sellerTrustRequirements: [],
+  buyerAcknowledgment: "none",
+};
 /** What a listing was published with. */
 export const evidence = (requirements: unknown = asks): Row => ({
   policyHash: "h".repeat(64),
@@ -115,7 +120,7 @@ const onOffer = (one: string, change: Row = {}): Row => ({
   ...change,
 });
 /** A listing at both, or what Checkout has heard of it alone. */
-async function listing(bench: Bench, change: Row = {}, isForSale = true) {
+export async function listing(bench: Bench, change: Row = {}, isForSale = true) {
   const one = await stock.stocked(bench, 9, isForSale ? [onSale] : [onSale, withdrawn]);
   await keep(bench, "checkout_marketplace_seller_options", onOffer(one, change));
   return one;
@@ -139,7 +144,7 @@ const asOffered = (one: string, change: Row = {}): Row => ({
   ...change,
 });
 /** An offer in Marketplace and what Checkout has heard of it, which may be something else. */
-async function offer(bench: Bench, inMarketplace: Row = {}, heard: Row = {}) {
+export async function offer(bench: Bench, inMarketplace: Row = {}, heard: Row = {}) {
   const one = await offered(bench, [], {
     buyerAccountId: accounts[buyer],
     catalogItemId: card(cards.whole),

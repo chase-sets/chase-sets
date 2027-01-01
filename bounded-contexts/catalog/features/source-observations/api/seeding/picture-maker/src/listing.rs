@@ -1,5 +1,5 @@
 //! A photo of a seller's listing: `drawListingPhoto` with `sharpListingPhotoImageProcessor` of
-//! Marketplace's `listing-photo-normalization.ts`.
+//! Marketplace's `listing-photo-normalization.ts`, and the JPEG of its `getListingPhotoJpeg`.
 use crate::{
     picture::{Told, hex},
     vips::{Api, Asked, Input, Output},
@@ -18,6 +18,9 @@ const SIZES: [(i32, i32); 6] = [
 /// `STORED_PHOTO_LONGEST_SIDE` and `STORED_PHOTO_QUALITY`
 const LONGEST: i32 = 4032;
 const QUALITY: i32 = 95;
+/// `LISTING_PHOTO_JPEG_BACKGROUND` and `LISTING_PHOTO_JPEG_QUALITY`
+const WHITE: [f64; 3] = [255.0; 3];
+const JPEG: Output = Output::Jpeg { quality: 90 };
 
 fn webp(quality: i32) -> Output {
     Output::Webp {
@@ -60,4 +63,15 @@ pub fn made(api: &Api, body: &[u8]) -> Result<Result<Told, String>, String> {
     let line = json!({ "source": [width, height, kept.len()], "shown": shown, "sizes": sizes });
     bodies.insert(0, kept);
     Ok(Ok(Told(line, bodies)))
+}
+
+/// The copy that is kept of a photo as a JPEG, for a seller who sells it elsewhere too.
+pub fn jpeg(api: &Api, kept: &[u8]) -> Result<Told, String> {
+    let asked = Asked {
+        flatten: Some(WHITE),
+        ..Asked::default()
+    };
+    let made = api.run(Input::Encoded(kept), &asked, JPEG)?;
+    let line = json!({ "jpeg": [made.width, made.height, made.bytes.len()] });
+    Ok(Told(line, vec![made.bytes]))
 }

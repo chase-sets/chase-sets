@@ -4,11 +4,13 @@
 //! that starts them: the groups are scheduled until the worker sends another line or
 //! hangs up, and what happens to them is told as JSON lines meanwhile. `schedule.hold
 //! <group>`: the schedule leaves that group alone while the connection is open, so that a
-//! pass the worker asks for itself never meets a scheduled one.
+//! pass the worker asks for itself never meets a scheduled one. A third, `jobs.run`, starts
+//! the schedule of the host's jobs (see `job_schedule`).
 //!
 //! A scheduled pass is a request to the group's own socket like any other, so one place
 //! decides what runs, and a pass that ends uncertainly retires the host as ever.
 use crate::guard::Told;
+use crate::job_schedule::JobSchedule;
 use crate::reach::Refused;
 use crate::{Accept, IO_LIMIT, read_frame, wait_stop};
 use chase_sets_projection_runner::Replay;
@@ -178,6 +180,7 @@ pub struct Scheduler<'a> {
     refused: watch::Receiver<Refused>,
     places: &'a Places,
     told: &'a Told,
+    pub jobs: JobSchedule<'a>,
     running: Cell<bool>,
     /// The contexts the running schedule could not read when it last looked.
     unread: RefCell<Vec<&'static str>>,
@@ -196,6 +199,7 @@ impl<'a> Scheduler<'a> {
         refused: watch::Receiver<Refused>,
         places: &'a Places,
         told: &'a Told,
+        jobs: JobSchedule<'a>,
     ) -> Self {
         Self {
             attested,
@@ -205,6 +209,7 @@ impl<'a> Scheduler<'a> {
             refused,
             places,
             told,
+            jobs,
             running: Cell::new(false),
             unread: RefCell::default(),
         }
@@ -280,6 +285,13 @@ impl<'a> Scheduler<'a> {
                     self.running.set(false);
                     true
                 }
+            }
+            (_, Some("jobs.run")) => {
+                let (databases, refused) = (&self.databases, self.refused.clone());
+                self.jobs
+                    .answer(databases, refused, read, &mut write, stopping)
+                    .await;
+                true
             }
             (_, Some(asked)) => {
                 let name = asked.strip_prefix("schedule.hold ");
@@ -447,7 +459,7 @@ impl<'a> Scheduler<'a> {
 }
 
 /// Completes once at least one of them has, and drops those.
-async fn one_ends(connections: &mut Vec<Connection<'_>>) {
+pub async fn one_ends(connections: &mut Vec<Connection<'_>>) {
     std::future::poll_fn(|cx| {
         let open = connections.len();
         connections.retain_mut(|connection| connection.as_mut().poll(cx).is_pending());
@@ -462,7 +474,7 @@ async fn one_ends(connections: &mut Vec<Connection<'_>>) {
 
 /// The next line without its end. None once the other side has hung up, and for a line that
 /// is too long or no text.
-async fn line(read: &mut (impl AsyncBufRead + Unpin)) -> Option<String> {
+pub async fn line(read: &mut (impl AsyncBufRead + Unpin)) -> Option<String> {
     let mut line = Vec::new();
     let mut limited = read.take(LINE_LIMIT);
     limited.read_until(b'\n', &mut line).await.ok()?;
@@ -470,7 +482,7 @@ async fn line(read: &mut (impl AsyncBufRead + Unpin)) -> Option<String> {
     String::from_utf8(line).ok()
 }
 
-async fn tell(write: &mut (impl AsyncWrite + Unpin), line: &str) -> bool {
+pub async fn tell(write: &mut (impl AsyncWrite + Unpin), line: &str) -> bool {
     let sent = timeout(IO_LIMIT, write.write_all(line.as_bytes())).await;
     matches!(sent, Ok(Ok(())))
 }
@@ -538,8 +550,8 @@ impl Host for Turns<'_> {
     }
 }
 
-/// One request of a group's socket, as the worker sends it.
-async fn ask(path: &Path, verb: &str, attested: &str) -> Result<String, Cause> {
+/// One request of a group's or job's socket, as the worker sends it.
+pub async fn ask(path: &Path, verb: &str, attested: &str) -> Result<String, Cause> {
     let request = format!("{verb} {attested}");
     let sent = timeout(IO_LIMIT, async {
         let mut stream = connect(path).await?;
