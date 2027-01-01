@@ -37,7 +37,7 @@ describeDb("the custody identifier of an unidentified package", () => {
         receivedAt: at,
         recordedAt: at,
         packageCondition: "intact",
-        sealCondition: "sealed",
+        sealCondition: "intact",
         measuredWeightOunces: null,
         evidence: [
           {
@@ -150,7 +150,7 @@ describeDb("the custody identifier of an unidentified package", () => {
             operatorUserId: "usr_ops",
             receivedAt: at,
             packageCondition: "intact",
-            sealCondition: "sealed",
+            sealCondition: "intact",
             measuredWeightOunces: null,
             evidence: [],
             custodyIdentifier: "bin-1",
