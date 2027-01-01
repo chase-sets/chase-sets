@@ -161,7 +161,7 @@ describeDb("a set's TCGplayer card request", () => {
           )
         ).rows[0]?.status;
     }
-    async function ask(products: string, start = startBatch) {
+    async function ask(products: string, start: () => Promise<() => Promise<unknown>> = startBatch) {
       const status = await start();
       let request: { requestId: string } | null = null;
       await expect
