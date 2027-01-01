@@ -16,6 +16,10 @@ export const connector: Subject = {
       "SELECT, UPDATE ON channel_connections, channel_outbound_operations",
       // Whether the account closes.
       "SELECT ON channel_tcgplayer_seller_binding_accounts",
+      // How fast an extension uploads, which nobody changes while it is told, and how what it took stands.
+      "SELECT, UPDATE ON platform_policy_documents",
+      `SELECT ON platform_policy_document_history, channel_tcgplayer_seller_bindings, channels_channel_listing_links,
+        channel_inventory_snapshots, channel_inventory_snapshot_rows, channel_sync_runs, channel_sync_run_rows`,
       "SELECT, INSERT ON event_store_events",
       "SELECT, INSERT, UPDATE ON event_store_streams",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",

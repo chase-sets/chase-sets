@@ -190,14 +190,8 @@ export async function refusals(bench: Bench) {
 /** A database that is not there is never told as access that is no good. */
 export async function unanswered(bench: Bench) {
   const { compare, databases } = bench;
-  const away = async (name: typeof context | "auth", table: string, during: () => Promise<void>) => {
-    const rename = async (from: string, to: string) => {
-      for (const side of sides) await databases.on(side, name).query(`ALTER TABLE ${from} RENAME TO ${to}`);
-    };
-    await rename(table, `${table}_away`);
-    await during();
-    await rename(`${table}_away`, table);
-  };
+  const away = (name: typeof context | "auth", table: string, during: () => Promise<void>) =>
+    held.away(bench, name, table, during);
   await held.forgotten(bench);
   for (const door of doors) {
     const { connection, client, pairing, access, refresh } = await paired(bench, door);

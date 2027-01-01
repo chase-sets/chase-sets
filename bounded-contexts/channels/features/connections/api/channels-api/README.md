@@ -221,6 +221,7 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
 | `GET /channel-connector/oauth/authorize` | `connector/pairings.rs` and `connector/grants.rs` |
 | `POST /channel-connector/oauth/token` | `connector/grants.rs` and `connector/pairings.rs` |
 | `POST /channel-connector/oauth/revoke` | `connector/pairings.rs` |
+| `GET /channel-connector/oauth/tcgplayer-staged-import-dispatch-policy` | `connector/policy.rs` and `connector/basis.rs` |
 
 What the extension relies on, and so what a change here must keep:
 
@@ -237,6 +238,14 @@ What the extension relies on, and so what a change here must keep:
    `error=access_denied`, `state` and one of `authorization_refused`, `pairing_code_missing` and
    `pairing_code_ambiguous`. A request that is not known to be the extension's is sent nowhere.
 5. Every answer is `no-store`, and an error is one word.
+6. Before it uploads it asks how long to wait between two requests to TCGplayer, for the changes it has taken. It
+   gets that only from a policy document that is in force, and uploads nothing while the answer is 503
+   `{"code":"staged-import-policy-unavailable"}`. A refusal is 400 `{"code":"invalid-input"}` or 403
+   `{"code":"authorization-refused"}`, and anything else that went wrong 503 `{"code":"unavailable"}`.
+7. With `basis` it is also told of each listing it took, and with `sparse-staged` how that stands in the seller's
+   last Live export. An export older than seven hours, one that a move of ours came after, and a row longer than the
+   12,288 bytes the extension reads are `stale`. With `staged-leftovers` it is told what our last eight uploads may
+   have left there. It knows only the fields of what it asks for, so none gets more.
 
 A pairing goes through both runtimes as it likes, since neither keeps anything of it in memory:
 
@@ -250,8 +259,8 @@ A pairing goes through both runtimes as it likes, since neither keeps anything o
 4. The `GET` of a pairing closes one that is over. Each revision of a pairing is an event of
    `channels.connector-pairing-{pairingId}`.
 5. Each request is one row of `channel_connector_audit`, with the connection and the pairing it turned out to be
-   about. Where that row cannot be stored the answer is 500, whatever came of the request. A request that is handed
-   on is noted by the TypeScript API alone.
+   about. Where that row cannot be stored the answer is 500, whatever came of the request, and 503 for the pace of
+   uploads. A request that is handed on is noted by the TypeScript API alone.
 
 Where it differs from the TypeScript:
 
@@ -269,7 +278,11 @@ one of them is out of its bounds no tokens and no code of a grant are given, and
    `channel_connector_liveness_authority`, `INSERT` on `channel_connector_audit`, `SELECT` and `UPDATE` on
    `channel_connections` and `channel_outbound_operations`, `SELECT` on
    `channel_tcgplayer_seller_binding_accounts`, which tells whether the account closes, and what an event needs, above.
-   For a read after a write it needs what the reads of Channels need for one.
+   For a read after a write it needs what the reads of Channels need for one. For the pace of uploads it needs
+   `SELECT` and `UPDATE` on `platform_policy_documents`, which it locks against changes, and `SELECT` on
+   `platform_policy_document_history`, `channel_tcgplayer_seller_bindings`, `channels_channel_listing_links`,
+   `channel_inventory_snapshots`, `channel_inventory_snapshot_rows`, `channel_sync_runs` and
+   `channel_sync_run_rows`.
 2. In Auth, `SELECT` and `INSERT` on `auth_connector_clients`, `SELECT`, `INSERT` and `UPDATE` on
    `auth_connector_grants`, and `SELECT` on `auth_first_contact_proofs`. While Channels' locks are held these statements have no limit
    of their own. The transaction in Channels is ended when it has been idle for

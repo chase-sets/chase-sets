@@ -3,6 +3,7 @@ import { describeParity } from "./native-parity/spec";
 const seller = () => import("./native-parity/connector-seller");
 const access = () => import("./native-parity/connector-access");
 const limits = () => import("./native-parity/connector-limits");
+const policy = () => import("./native-parity/connector-policy");
 
 describeParity(
   "the native host pairs a seller's extension as the TypeScript API does",
@@ -17,6 +18,10 @@ describeParity(
     "work that waited for the seller": async () => (await access()).recovered,
     "access that is given up": async () => (await access()).revocations,
     "a pairing the seller ends": async () => (await seller()).unpaired,
+    "a pace somebody has said": async () => (await policy()).policies,
+    "how what was taken stands": async () => (await policy()).bases,
+    "who is told no pace": async () => (await policy()).refusals,
+    "a pace nobody can read": async () => (await policy()).unanswered,
     "every caller": async () => (await limits()).callers,
     "requests nobody understands": async () => (await limits()).refusals,
     "databases that do not answer": async () => (await limits()).unanswered,

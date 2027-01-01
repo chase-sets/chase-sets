@@ -182,6 +182,21 @@ export async function alike({ compare, databases }: Bench, when: string) {
     );
 }
 
+/** While a table is not there. */
+export async function away(
+  { databases }: Bench,
+  name: typeof context | "auth",
+  table: string,
+  during: () => Promise<void>,
+) {
+  const rename = async (from: string, to: string) => {
+    for (const side of sides) await databases.on(side, name).query(`ALTER TABLE ${from} RENAME TO ${to}`);
+  };
+  await rename(table, `${table}_away`);
+  await during();
+  await rename(`${table}_away`, table);
+}
+
 /** SQL on what Auth keeps, on both sides. */
 export const inAuth = async ({ databases }: Bench, sql: string, ...values: unknown[]) => {
   for (const side of sides) await databases.on(side, "auth").query(sql, values);
