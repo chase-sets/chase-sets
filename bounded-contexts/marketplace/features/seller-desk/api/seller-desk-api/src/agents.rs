@@ -65,11 +65,10 @@ impl Agents {
 }
 
 /// The sources that are left out for somebody who may do this, each with why.
-fn withheld(permissions: &[String]) -> Vec<(&'static str, &'static str)> {
-    let may = |permission: &str| permissions.iter().any(|one| one == permission);
+fn withheld(permissions: &[&str]) -> Vec<(&'static str, &'static str)> {
     let left_out = PERMISSIONED
         .iter()
-        .filter(|(_, permission, _)| !may(permission));
+        .filter(|(_, permission, _)| !permissions.contains(permission));
     left_out.map(|(source, _, why)| (source.id, *why)).collect()
 }
 
@@ -98,8 +97,7 @@ mod tests {
     #[test]
     fn what_somebody_may_not_see_is_left_out_by_name() {
         let ids = |permissions: &[&str]| {
-            let permissions: Vec<String> = permissions.iter().map(|&it| it.into()).collect();
-            let withheld = withheld(&permissions);
+            let withheld = withheld(permissions);
             withheld.into_iter().map(|(id, _)| id).collect::<Vec<_>>()
         };
         assert_eq!(ids(&[]), ["channel-action", "pricing-repricing"]);
@@ -121,7 +119,7 @@ mod tests {
             (&OFFERS, Err(MISSHAPEN)),
         ])
         .unwrap();
-        for_an_agent(&mut queue, &withheld(&["pricing.view".into()]));
+        for_an_agent(&mut queue, &withheld(&["pricing.view"]));
         assert_eq!(queue["items"].as_array().unwrap().len(), MOST);
         assert_eq!(queue["rollup"]["total"], MOST + 1);
         let unavailable = |id: &str, why: &str, code: &str| {
