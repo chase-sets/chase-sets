@@ -4,6 +4,7 @@
 //! database: the file is the schema exported with this release.
 
 use crate::schema_look::schema_in;
+use chase_sets_schema_bootstrap::Database;
 use serde::Serialize;
 
 /// The argument that asks for this in place of the host.
@@ -53,13 +54,19 @@ fn report(file: &str, setting: impl Fn(&str) -> Option<String>) -> Result<String
     let schema = schema_in(file)?;
     let auth = schema.contexts.iter().find(|context| context.name == AUTH);
     let auth = auth.ok_or("the schema file has no database of sign-ins.")?;
+    // The file has those of the runtime, which every context gets, before a context's own.
+    let is_own = |id: &str| {
+        let has = |context: &Database| context.migrations.iter().any(|it| it.id == id);
+        !schema.contexts.iter().all(has)
+    };
+    let own = auth.migrations.iter().map(|it| it.id.as_str());
     let named = |name: &str| setting(name).filter(|value| !value.is_empty());
     serde_json::to_string(&Report {
         schema_version: "auth-session-generation-capability/v1",
         capability_version: VERSION,
         commit: named("CHASE_SETS_IMPLEMENTATION_SHA"),
         release: named("CHASE_SETS_DEPLOYMENT_INSTANCE"),
-        schema_ledger: auth.migrations.iter().map(|it| it.id.as_str()).collect(),
+        schema_ledger: own.filter(|id| is_own(id)).collect(),
     })
     .map_err(|error| error.to_string())
 }
