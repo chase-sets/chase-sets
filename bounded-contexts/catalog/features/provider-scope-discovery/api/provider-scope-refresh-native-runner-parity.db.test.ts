@@ -23,6 +23,7 @@ import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-se
 import { module as catalogModule } from "../../../index";
 import { createCatalogServices } from "../../../support/authoring-support/services";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../../source-observations/api/provider-integration-profile-store";
+import { counting } from "../../source-observations/api/worker-counts-parity.test-support";
 import type { ProviderScopeRefreshSummary } from "./runtime";
 
 const name = "catalog_provider_scope_refresh_runner_parity";
@@ -224,7 +225,10 @@ async function startProviders() {
 /** One runtime's own copy of everything. */
 type Side = Readonly<{ db: PgTransactionalPool; control: PgTransactionalPool }>;
 
-const services = ({ db }: Side) => createCatalogServices(createProjectionAwarePool(db));
+/** What both runtimes count. */
+const counts = counting();
+const services = ({ db }: Side, ports: Parameters<typeof createCatalogServices>[1] = {}) =>
+  createCatalogServices(createProjectionAwarePool(db), ports);
 
 async function leased<T>(control: PgQueryable, owner: string, work: () => Promise<T>) {
   const result = await tryRunWithRenewedLease(
@@ -240,7 +244,8 @@ async function leased<T>(control: PgQueryable, owner: string, work: () => Promis
 function incumbentRunner(side: Side) {
   const says = { last: "not due" };
   const runners = catalogModule.workerJobFactories.createCatalogProviderScopeRefreshRunners({
-    services: { catalog: services(side) },
+    // What an operator does meanwhile is not the job's, so only this one counts.
+    services: { catalog: services(side, { sourceObservationTelemetry: counts.telemetry }) },
     config: { catalogProviderScopeRefreshIntervalMs: intervalMs },
     controlPlane: createPostgresPlatformControlPlane(side.control),
     logger: {
@@ -327,7 +332,7 @@ async function keeps({ db }: Side, since: string) {
 }
 
 // The row count of every table: a job that wrote anywhere else would show.
-async function counts(db: PgQueryable) {
+async function rowCounts(db: PgQueryable) {
   const tables = await all(
     db,
     "SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind='r' ORDER BY 1",
@@ -392,11 +397,12 @@ async function withProbe(
       const run = async ({ settings = {}, interval = intervalMs, wakes, other }: ProbeInput = {}) => {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
-          stdio: ["pipe", "pipe", "ignore"],
+          stdio: ["pipe", "pipe", "pipe"],
           timeout: 85_000,
           windowsHide: true,
         });
         running = proc;
+        counts.hear(proc);
         let result = "";
         proc.stdout.setEncoding("utf8");
         proc.stdout.on("data", (chunk: string) => {
@@ -603,7 +609,7 @@ it.skipIf(!config)(
           for (const row of mine[table]!) expect(row, `${tag}: ${table}`).toMatchObject({ in_order: true });
         for (const event of mine.events!) expect(event, tag).toMatchObject({ minted: true, one_time: true });
         for (const head of mine.heads!) expect(head, tag).toMatchObject({ moved_with_event: true });
-        expect(await counts(native), tag).toEqual(await counts(inc));
+        expect(await rowCounts(native), tag).toEqual(await rowCounts(inc));
         expect(await schedules(control), tag).toEqual(await schedules(otherControl));
       };
 
@@ -665,6 +671,7 @@ it.skipIf(!config)(
         /** The native job and then the incumbent's, over the same rows and the same answers. */
         const both = async (tag: string, { settings, reworded = [] }: Both = {}) => {
           await news();
+          counts.taken();
           await begins(ours);
           const ran = await probe.run({ settings });
           const asked = heard(ours);
@@ -683,6 +690,8 @@ it.skipIf(!config)(
             ]);
           }
           await parity(tag);
+          const metrics = counts.taken();
+          expect(metrics.ours, tag).toEqual(metrics.theirs);
         };
         /** The native job where the incumbent does otherwise, or has no part. */
         const alone = async (tag: string, input?: ProbeInput) => {
@@ -896,6 +905,9 @@ it.skipIf(!config)(
         await under("emergency", { CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP: "all" });
         await under("closed", { CATALOG_INTEGRATION_PROVIDER_OPTION_QUERIES: "disabled" });
         await under("closed-one", { CATALOG_INTEGRATION_PROVIDER_OPTION_QUERY_PROVIDERS_DISABLED: "lorcast" });
+        // More options than the incumbent reads at once, still fresh.
+        await due("scryfall");
+        await both("e-stored-many", { settings: { CATALOG_INTEGRATION_PROVIDER_OPTION_QUERIES: "cache-only" } });
         await onBoth("UPDATE catalog_provider_option_query_cache SET expires_at=fetched_at-interval '1 minute'");
         await under("stored", { CATALOG_INTEGRATION_PROVIDER_OPTION_QUERIES: "cache-only" });
         await onBoth(
@@ -1219,6 +1231,7 @@ const RECEIPTS: readonly string[] = [
   "e-emergency=ran 3 0 0 mtgjson:refresh-failed lorcast:refresh-failed tcgdex:refresh-failed | due 3 failed 3 kept 0 mapped 0 | asked 0 0 | lorcast Provider API emergency stop is active for the configured provider scope. Not refreshed: lorcast:lorcana:single-card:reference-data, lorcast:lorcana:set:reference-data.; mtgjson Provider API emergency stop is active for the configured provider scope. Not refreshed: mtgjson:mtg:single-card:reference-data, mtgjson:mtg:set:reference-data.; tcgdex Provider API emergency stop is active for the configured provider scope. Not refreshed: tcgdex:pokemon:single-card:source-observation-import. | no mapping",
   "e-closed=ran 3 0 0 mtgjson:refresh-failed lorcast:refresh-failed tcgdex:refresh-failed | due 3 failed 3 kept 0 mapped 0 | asked 0 0 | lorcast Provider option queries are disabled. Not refreshed: lorcast:lorcana:single-card:reference-data, lorcast:lorcana:set:reference-data.; mtgjson Provider option queries are disabled. Not refreshed: mtgjson:mtg:single-card:reference-data, mtgjson:mtg:set:reference-data.; tcgdex Provider option queries are disabled. Not refreshed: tcgdex:pokemon:single-card:source-observation-import. | no mapping",
   "e-closed-one=ran 3 2 2 lorcast:refresh-failed | due 3 failed 1 kept 63 mapped 0 | asked 12 13 | lorcast Provider option queries are disabled for the configured provider scope. Not refreshed: lorcast:lorcana:single-card:reference-data, lorcast:lorcana:set:reference-data.; mtgjson succeeded 14; tcgdex succeeded 49 | no mapping",
+  "e-stored-many=ran 1 1 1 | due 1 failed 0 kept 65 mapped 0 | asked 0 0 | scryfall succeeded 65 | no mapping",
   "e-stored=ran 3 3 3 | due 3 failed 0 kept 77 mapped 0 | asked 0 0 | lorcast succeeded 14; mtgjson succeeded 14; tcgdex succeeded 49 | no mapping",
   "e-stored-too-long=ran 3 2 2 mtgjson:refresh-failed | due 3 failed 1 kept 63 mapped 0 | asked 1 2 | lorcast succeeded 14; mtgjson Provider option query cache is empty for cache-only mode.; tcgdex succeeded 49 | no mapping",
   "e-both-ways=ran 3 1 1 mtgjson:refresh-failed tcgdex:refresh-failed | due 3 failed 2 kept 14 mapped 0 | asked 0 0 | lorcast succeeded 14; mtgjson Provider option query cache is empty for cache-only mode.; tcgdex Provider adapter access is disabled for the configured provider scope. Not refreshed: tcgdex:pokemon:single-card:source-observation-import. | no mapping",

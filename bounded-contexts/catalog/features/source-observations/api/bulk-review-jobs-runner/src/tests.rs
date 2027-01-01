@@ -19,6 +19,9 @@ const IDENTITY: &str = include_str!("../../source-observation-stream-identity.ts
 const DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const CANDIDATES: &str = include_str!("../../../domain/catalog-merge-candidate.ts");
 const CANDIDATE_REVIEWS: &str = include_str!("../../source-observation-merge-candidate-runtime.ts");
+const COUNTS: &str = include_str!("../../providers/provider-option-queries.ts");
+const EVENTS: &str = include_str!("../../governance/catalog-integration-observability.ts");
+const METRICS: &str = include_str!("../../../../../../../infrastructure/observability/index.ts");
 
 const NOW: &str = "2026-12-24T10:00:00.000Z";
 const ACTOR: Actor<'static> = Actor {
@@ -1083,6 +1086,42 @@ fn the_rules_are_the_incumbent_text() {
             "  async function applyCatalogMergeCandidateReviewAtVersion(",
             "\n  }\n",
             0xf1db_4759_2487_0256,
+        ),
+        (
+            COUNTS,
+            "export function recordBulkReviewControlPlaneTelemetry(",
+            "\n}\n",
+            0x0dc6_95dd_3bca_6d6e,
+        ),
+        (
+            COUNTS,
+            "export function promotionScopeTelemetryRef(",
+            "\n}\n",
+            0xba5c_2234_79ef_8ba8,
+        ),
+        (
+            EVENTS,
+            "export function normalizeCatalogControlPlaneTelemetryEvent(",
+            "\n}\n",
+            0x889d_e66b_0520_b7c8,
+        ),
+        (
+            EVENTS,
+            "function safeTelemetryDimension(",
+            "\n}\n",
+            0xa54c_19bd_08fe_6296,
+        ),
+        (
+            METRICS,
+            "export function catalogIntegrationJobAttributes(",
+            "\n}\n",
+            0x6450_9de4_298f_86af,
+        ),
+        (
+            METRICS,
+            "export function catalogControlPlaneEventAttributes(",
+            "\n}\n",
+            0x5ea9_cc23_1ad5_a91d,
         ),
     ];
     assert_eq!(moved(&pins), Vec::<String>::new());

@@ -25,6 +25,7 @@ import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/cont
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as catalogModule } from "../../../index";
 import { createCatalogServices } from "../../../support/authoring-support/services";
+import { counting } from "./worker-counts-parity.test-support";
 
 const name = "catalog_bulk_review_jobs_runner_parity";
 export const lane = "job:catalog.source-observation-bulk-jobs.lane-1";
@@ -242,8 +243,10 @@ export async function mirrored(
   return { tables, plainly, copy, elsewhere };
 }
 
+/** What both runtimes count. */
+export const counts = counting();
 export const servicesOf = (target: PgTransactionalPool, ports: Parameters<typeof createCatalogServices>[1] = {}) =>
-  createCatalogServices(createProjectionAwarePool(target), ports);
+  createCatalogServices(createProjectionAwarePool(target), { sourceObservationTelemetry: counts.telemetry, ...ports });
 export type Services = ReturnType<typeof servicesOf>;
 /** What is made while the process has these settings. */
 export function under<T>(settings: Readonly<Record<string, string>>, make: () => T): T {
@@ -561,10 +564,11 @@ export async function withProbe(
       const start = (input: ProbeInput = {}): Pass => {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
-          stdio: ["pipe", "pipe", "ignore"],
+          stdio: ["pipe", "pipe", "pipe"],
           timeout: 75_000,
           windowsHide: true,
         });
+        counts.hear(proc);
         let result = "";
         proc.stdout.setEncoding("utf8");
         proc.stdout.on("data", (chunk: string) => {

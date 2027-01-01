@@ -6,10 +6,11 @@ use chase_sets_catalog_bulk_review_jobs_runner::{
     },
     promotion::rollout::{Rollout, Work},
 };
-use chase_sets_projection_runner::postgres::{
-    append::commit_wakes, contexts::keep, lane::worker_stopping,
+use chase_sets_projection_runner::{
+    postgres::{append::commit_wakes, contexts::keep, lane::worker_stopping},
+    signals,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, Read, Write},
     sync::Arc,
@@ -154,6 +155,11 @@ fn line() -> io::Result<Vec<u8>> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
+    // What the host would count, one to a line.
+    signals::watch(
+        |name, labels| eprintln!("{}", json!([name, labels])),
+        |_, _, _| {},
+    );
     let input = serde_json::from_slice(&line()?);
     // As the host does once the worker asks it to stop.
     thread::spawn(|| {

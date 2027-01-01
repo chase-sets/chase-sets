@@ -49,6 +49,12 @@ meanwhile count as done with. Each other one is named with a code: `refresh-fail
 `out-of-time`, `record-refused` or `record-unavailable`. Why is on its schedule row, never
 in the log.
 
+Its host's metrics count each question in `chase_sets_catalog_integration_option_queries_total`, with the
+incumbent's labels. One that got more than 50 options counts once for each 50, as the incumbent reads
+them in pages. A failed question counts as a failure, or as a degraded success where operators can still
+pick from the options stored earlier; its run fails either way. Alerts read both, so a worker that gives this job to its native host needs
+`WORKER_NATIVE_TELEMETRY=native`.
+
 ## Behavior
 
 Of turns and records:

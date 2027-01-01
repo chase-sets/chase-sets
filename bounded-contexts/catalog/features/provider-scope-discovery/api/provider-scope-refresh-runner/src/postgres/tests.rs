@@ -1,6 +1,6 @@
 use super::{
     keeping::{PROPOSALS, PROPOSE, RECORDS, STORE as KEEP},
-    reading::{STORE, STORED},
+    reading::{FRESH, LIVE, STALE, STORE, STORED, pages},
     *,
 };
 use crate::cadence::CADENCES;
@@ -40,6 +40,17 @@ fn the_job_is_the_incumbents_and_leaves_time_to_record() {
     assert!(JOBS.contains(&format!("\"{}\"", schedule.name)));
     assert!(STARTING + READING < KEEPING);
     assert!(KEEPING < schedule.pass_timeout);
+}
+
+#[test]
+fn options_count_as_the_pages_the_incumbent_reads_them_in() {
+    assert!(CACHE.contains("const DEFAULT_PAGE_LIMIT = 50;"));
+    assert_eq!(pages(0, false, true), [LIVE]);
+    assert_eq!(pages(50, false, true), [LIVE]);
+    assert_eq!(pages(51, false, true), [LIVE, FRESH]);
+    assert_eq!(pages(1_250, false, true).len(), 25);
+    assert_eq!(pages(101, true, true), [STALE, FRESH, FRESH]);
+    assert_eq!(pages(51, true, false), [STALE, STALE]);
 }
 
 #[test]

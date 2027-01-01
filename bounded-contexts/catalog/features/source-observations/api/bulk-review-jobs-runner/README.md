@@ -60,6 +60,13 @@ that call a pass answers `Error::Session`.
 A pass counts the claims it took, those it was done with and those that wrote, and names
 the jobs whose claim failed. Logs hold ids and fixed codes only.
 
+Its host's metrics count each unit that ended or was given back, and each job that a pass ended, in
+`chase_sets_catalog_integration_jobs_total`, and each `promote` unit that ended in
+`chase_sets_catalog_control_plane_events_total`, with the incumbent's labels. They are counted once that
+is stored. A unit counts as given back (`released`) also where its worker stops or its claim is gone;
+none is counted as `cancelled`. Alerts read the failures, so a worker that gives this lane to its native
+host needs `WORKER_NATIVE_TELEMETRY=native`.
+
 ## Behavior
 
 Of its records:

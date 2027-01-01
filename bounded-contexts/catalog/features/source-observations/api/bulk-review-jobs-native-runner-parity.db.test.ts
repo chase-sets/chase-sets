@@ -29,6 +29,7 @@ import {
   asked,
   channels,
   configuration,
+  counts,
   disturbances,
   drained,
   heads,
@@ -481,8 +482,11 @@ it.skipIf(!config)(
         const worked = (input?: ProbeInput) => passes(() => probe(input));
         /** Both lanes until they are idle, and what each left. */
         const both = async (tag: string) => {
+          counts.taken();
           note(tag, await worked(), await ts(), await news());
           await parity();
+          const { ours, theirs } = counts.taken();
+          expect(ours, tag).toEqual(theirs);
         };
 
         await copy();
@@ -843,6 +847,7 @@ it.skipIf(!config)(
           reconciled[age + "-ended"] = await review("defer", left);
           reconciled[age + "-more"] = await review("defer", left);
           reconciled[age + "-reapplied"] = await review("defer", left);
+          reconciled[age + "-promoted-none"] = await review("reject", left);
           reconciled[age + "-set-aside-none"] = await setAside(["mrg_g"]);
           reconciled[age + "-set-aside-empty"] = await setAside([]);
           reconciled[age + "-set-aside-ended"] = await setAside(["mrg_g"]);
@@ -853,7 +858,7 @@ it.skipIf(!config)(
           whats.flatMap((what) => [reconciled["young-" + what], reconciled["old-" + what]]);
         await inc.query(`UPDATE ${JOBS} SET progress=progress||'{"total":0}' WHERE job_id=ANY($1)`, [those("empty")]);
         await inc.query(`DELETE FROM ${UNITS} WHERE job_id=ANY($1)`, [
-          those("none", "empty", "carried", "set-aside-none"),
+          those("none", "empty", "carried", "promoted-none", "set-aside-none"),
         ]);
         await inc.query(
           `UPDATE ${UNITS} SET state='completed',attempt_count=1,completed_at=created_at,result=jsonb_build_object(
@@ -864,6 +869,10 @@ it.skipIf(!config)(
         await inc.query(
           `UPDATE ${JOBS} SET job_kind='reapply',payload=payload||'{"action":"reapply"}' WHERE job_id=ANY($1)`,
           [those("reapplied")],
+        );
+        await inc.query(
+          `UPDATE ${JOBS} SET job_kind='promote',payload=payload||'{"action":"promote"}' WHERE job_id=ANY($1)`,
+          [those("promoted-none")],
         );
         await inc.query(
           `UPDATE ${UNITS} SET unit_kind='reapply',result=result||'{"status":"reapplied"}' WHERE job_id=ANY($1)`,
@@ -1294,6 +1303,7 @@ const RECEIPTS: readonly string[] = [
   "g-young-ended=completed completed 1/1 deferred deferred 1 requested 1",
   "g-young-more=completed completed 1/1 deferred deferred 1 requested 1",
   "g-young-reapplied=completed completed 1/1 reapplied reapplied 1 requested 1",
+  "g-young-promoted-none=queued queued 0/1",
   "g-young-set-aside-none=queued queued 0/1",
   "g-young-set-aside-empty=completed completed 0/0",
   "g-young-set-aside-ended=completed completed 1/1 deferred deferred 1 requested 1",
@@ -1305,6 +1315,7 @@ const RECEIPTS: readonly string[] = [
   "g-old-ended=completed completed 1/1 deferred deferred 1 requested 1",
   "g-old-more=completed completed 3/3 deferred deferred 1 requested 3 skipped 1",
   "g-old-reapplied=completed completed 1/1 reapplied reapplied 1 requested 1",
+  "g-old-promoted-none=failed failed 0/1 Source Observation bulk job is missing enumerated work units.",
   "g-old-set-aside-none=failed failed 0/1 Catalog Merge Candidate bulk job is missing enumerated work units.",
   "g-old-set-aside-empty=completed completed 0/0",
   "g-old-set-aside-ended=completed completed 1/1 deferred deferred 1 requested 1",

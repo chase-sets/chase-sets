@@ -1413,6 +1413,24 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
                 "../../../../source-observations/api/providers/provider-option-query-resolver.ts"
             ),
         ),
+        (
+            "what a question counts as",
+            section(
+                include_str!(
+                    "../../../../source-observations/api/providers/provider-option-queries.ts"
+                ),
+                "      cacheStatus: page.cache.status,",
+                "\n}\n",
+            ),
+        ),
+        (
+            "its labels",
+            section(
+                include_str!("../../../../../../../infrastructure/observability/index.ts"),
+                "export function catalogIntegrationOptionQueryAttributes(",
+                "\n}\n",
+            ),
+        ),
     ];
     let pins = sections.map(|(name, text)| (name, text.len(), fnv(text)));
     assert_eq!(
@@ -1435,6 +1453,8 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             ("a stop's settings", 3933, 0x441a_0413_f067_37ef),
             ("kept options", 15955, 0x1f83_7c67_43c2_428a),
             ("the options of a record", 18466, 0x29d6_9b0e_8db5_c092),
+            ("what a question counts as", 544, 0x290d_c58d_818d_595c),
+            ("its labels", 501, 0xbbd7_c6a2_f28c_b1e2),
         ]
     );
 }

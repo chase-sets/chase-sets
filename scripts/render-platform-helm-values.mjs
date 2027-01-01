@@ -826,11 +826,17 @@ export const nativeApiStagingExcept = [
   "settlement:writes",
 ];
 
-// Those production's host answers. Every write a context has or gains stays with the TypeScript API. Taking
-// one out of both hands it back.
+// Those production's host answers. Every change a context has or gains stays with the TypeScript API. Five
+// GETs are native although they store something: both exports, an export's download and the private text of an
+// answer in Customer Feedback, and the cards that wait for a form in Inventory, which keep what the reader saw.
+// Taking a context out of both lists hands it back.
 export const nativeApiProductionContexts = {
   checkout: nativeApiContexts.checkout,
   collections: nativeApiContexts.collections,
+  "commercial-terms": nativeApiContexts["commercial-terms"],
+  "customer-feedback": nativeApiContexts["customer-feedback"],
+  identity: nativeApiContexts.identity,
+  inventory: nativeApiContexts.inventory,
   notifications: nativeApiContexts.notifications,
   ordering: nativeApiContexts.ordering,
   payments: nativeApiContexts.payments,
@@ -840,6 +846,10 @@ export const nativeApiProductionContexts = {
 export const nativeApiProductionExcept = [
   "checkout:writes",
   "collections:writes",
+  "commercial-terms:writes",
+  "customer-feedback:writes",
+  "identity:writes",
+  "inventory:writes",
   "notifications:writes",
   "ordering:writes",
   "payments:writes",
