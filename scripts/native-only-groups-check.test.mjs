@@ -84,4 +84,22 @@ describe("the release's check of groups only the native host runs", () => {
     const unread = Object.assign(new Error("secret body"), { status: 1 });
     await expect(run([unread])).rejects.toThrow(/^(?!.*secret).*kubectl exited 1/u);
   });
+
+  it("fails a release that names a group no new pod owns, also while a pod of the release before still does", async () => {
+    const statuses = { old: status(served, served), new: status(served, undefined) };
+    const asked = [];
+    await expect(
+      checkNativeOnlyGroups({
+        readPods: () => [pod("old", `sha256:${"b".repeat(64)}`), pod("new")],
+        readStatus: (name) => (asked.push(name), statuses[name]),
+        digest,
+        budgetMs: 60_000,
+        delayMs: 10_000,
+        now: () => 0,
+        sleep: async () => undefined,
+        groups,
+      }),
+    ).rejects.toThrow("cases");
+    expect(asked).toEqual(["new"]);
+  });
 });
