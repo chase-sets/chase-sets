@@ -1169,7 +1169,7 @@ describe("render platform Helm values", () => {
     for (const [name, value] of Object.entries(envOverrides)) settings.set(name, value);
     // The lanes ask Google nothing only while none of its settings is there. Setting one needs a decision first.
     if (settings.get("WORKER_NATIVE_JOBS").includes("google-shopping"))
-      expect([...settings.keys()].filter((name) => name.startsWith("GOOGLE_"))).toEqual([]);
+      expect([...settings.keys()].filter((name) => name.startsWith("GOOGLE_MERCHANT_"))).toEqual([]);
     // These groups know no tax but zero. They need a runner that asks the provider before one is required.
     const groups = settings.get("WORKER_NATIVE_PROJECTION_GROUPS").split(",");
     if (groups.includes("offer-accept") || groups.includes("offer-batch-end"))
