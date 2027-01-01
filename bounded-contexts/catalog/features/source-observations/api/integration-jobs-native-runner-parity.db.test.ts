@@ -50,6 +50,7 @@ import {
   WORKER,
   JOBS,
   JOB_EVENTS,
+  PENDING,
   heard,
   roles,
   schemas,
@@ -296,7 +297,13 @@ it.skipIf(!config)(
       };
 
       await withProbe(config, passwords, provider.base, async (start) => {
-        const probe = (input?: ProbeInput) => start(input).receipt();
+        /** A pass that does something is one that the worker would have asked for. */
+        const probe = async (input?: ProbeInput) => {
+          const waited = (await all(native, PENDING)).length > 0;
+          const receipt = await start(input).receipt();
+          if (/(?:^|; )ran [1-9]/u.test(receipt)) expect(waited, receipt).toBe(true);
+          return receipt;
+        };
         const worked = (input?: ProbeInput) => passes(() => probe(input));
         /** Both lanes until they are idle: what each did, asked and left. */
         const both = async (tag: string, job?: string, settings: Settings = {}) => {
@@ -316,6 +323,7 @@ it.skipIf(!config)(
         await tryRunWithRenewedLease(createPostgresWorkerLeasePort(control), otherLease, async () =>
           note("a-contended", await probe(), await ts(native, control)),
         );
+        expect(await all(native, PENDING)).toEqual([]);
         await both("a-idle");
         note("a-interval", await probe({ interval: 300_000 }), await probe({ interval: 300_000 }));
         await control.query("UPDATE platform_scheduled_runners SET next_run_at=now()");

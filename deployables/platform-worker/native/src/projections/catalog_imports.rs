@@ -46,7 +46,7 @@ impl Settings {
 
 /// Names them once, before the first pass. False if they were named already.
 pub fn keep(settings: Settings) -> bool {
-    lane::keep(settings.lane) && batches::keep(settings.batches)
+    lane::set_up(settings.lane) && batches::set_up(settings.batches)
 }
 
 pub async fn run_imports(

@@ -208,17 +208,17 @@ impl Settings {
     }
 }
 
-static KEPT: OnceLock<Settings> = OnceLock::new();
+static SET_UP: OnceLock<Settings> = OnceLock::new();
 
 /// Names the settings once, before the first pass. False if they were named already.
-pub fn keep(settings: Settings) -> bool {
-    KEPT.set(settings).is_ok()
+pub fn set_up(settings: Settings) -> bool {
+    SET_UP.set(settings).is_ok()
 }
 
 /// What the import lane sees to before its jobs, in its own pass, after the host has named the
 /// settings.
 pub async fn see_to(steps: &mut Steps<'_>, owner: &str) -> Result<Done, Error> {
-    let settings = KEPT.get().ok_or(Error::Session)?;
+    let settings = SET_UP.get().ok_or(Error::Session)?;
     pass(steps, owner, settings).await
 }
 

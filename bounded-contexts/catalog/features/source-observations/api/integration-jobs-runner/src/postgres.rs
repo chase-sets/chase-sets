@@ -230,7 +230,7 @@ impl Settings {
 static SETTINGS: OnceLock<Settings> = OnceLock::new();
 
 /// Names the settings once, before the first pass. False if they were named already.
-pub fn keep(settings: Settings) -> bool {
+pub fn set_up(settings: Settings) -> bool {
     SETTINGS.set(settings).is_ok()
 }
 

@@ -1,5 +1,7 @@
 //! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
+use chase_sets_catalog_integration_jobs_runner::postgres as imports;
 use chase_sets_catalog_scope_sync_batch_runner::postgres::*;
+use chase_sets_projection_runner::postgres::contexts::keep;
 use serde_json::Value;
 use std::io::{self, Read, Write};
 use url::Url;
@@ -52,8 +54,25 @@ async fn probe(data: Value) -> Option<String> {
     let owner = data.get("owner")?.as_str()?;
     let set = |name: &str| data["variables"][name].as_str().map(str::to_owned);
     let settings = Settings::read(set).ok()?;
+    let ran = match data["lane"].as_str() {
+        None => run_served(interval, target, control, owner, &settings).await,
+        // The pass is the import lane's, as the host has it, and the stand-in answers for every
+        // provider.
+        Some(base) => {
+            let lane = imports::Settings::read(set, Some(base)).ok()?;
+            // The lane is not asked for anything that another context holds.
+            let has_all = base.starts_with("http://127.0.0.1:")
+                && set_up(settings)
+                && keep([("marketplace", target)]);
+            if !has_all {
+                return None;
+            }
+            let before: imports::Before = |steps, owner| Box::pin(see_to(steps, owner));
+            imports::run_joined(before, interval, target, control, owner, lane).await
+        }
+    };
     Some(
-        match run_served(interval, target, control, owner, &settings).await {
+        match ran {
             Ok(done) => match done.pass {
                 JobPass::Contended => "contended".into(),
                 JobPass::NotDue => "not due".into(),
