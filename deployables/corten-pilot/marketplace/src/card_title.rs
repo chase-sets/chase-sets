@@ -44,8 +44,10 @@ fn is_grade(word: &str) -> bool {
     whole.parse::<u8>().is_ok_and(|n| (1..=10).contains(&n)) && half == "5" && !whole.starts_with('0')
 }
 
-/// Whether a word is a company's name joined to its grade, as CGC10 or PSA-9.
+/// Whether a word is a company's name joined to its grade, as CGC10, PSA-9, #PSA10 or CGC10/10.
 fn is_joined_grade(word: &str) -> bool {
+    let word = word.trim_start_matches('#');
+    let word = word.strip_suffix("/10").unwrap_or(word);
     GRADERS.iter().any(|name| {
         let (start, grade) = word.split_at_checked(name.len()).unwrap_or_default();
         start.eq_ignore_ascii_case(name) && is_grade(grade.trim_start_matches('-'))
@@ -500,11 +502,14 @@ mod tests {
     #[test]
     fn a_companys_name_joined_to_its_grade_is_no_cards_number() {
         let first = |title: &str| searches(title).first().cloned().unwrap_or_default();
-        for grade in ["CGC10", "cgc10", "CGC-10", "PSA10", "PSA9", "BGS9.5", "TAG10"] {
+        let marked = ["#PSA10", "#CGC-10", "CGC10/10", "BGS9.5/10", "#CGC9/10"];
+        for grade in ["CGC10", "cgc10", "CGC-10", "PSA10", "PSA9", "BGS9.5", "TAG10"].into_iter().chain(marked) {
             assert_eq!(first(&format!("Articuno 144 Japanese 151 {grade}")), "articuno 144", "{grade}");
             assert_eq!(first(&format!("{grade} Articuno 144 Japanese 151")), "articuno 144", "{grade}");
         }
-        assert_eq!(searches("Charizard PSA10"), Vec::<String>::new());
+        for title in ["Charizard PSA10", "Charizard #PSA10", "Charizard CGC10/10"] {
+            assert_eq!(searches(title), Vec::<String>::new(), "{title}");
+        }
         // A set's letters before a number are still the card's.
         assert_eq!(first("Galarian Moltres SWSH284 CGC10"), "moltres SWSH284");
         assert_eq!(first("Mewtwo TG30 PSA10"), "mewtwo TG30");
