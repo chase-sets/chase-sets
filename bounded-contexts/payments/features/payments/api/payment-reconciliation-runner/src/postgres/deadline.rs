@@ -214,7 +214,7 @@ async fn stand(
     }
     let asked = reach.ask(async |stripe| stripe.closure(reference).await);
     let mut closure = asked.await?.ok_or(Fault::Left(NO_RESULT))?;
-    if closure.closable && !reach.steps.evidence_window_open().await? {
+    if closure.closable {
         // Whatever this answers, only what Stripe has afterwards says whether it ended.
         let _ = reach
             .order(async |stripe| stripe.close(&closure).await)

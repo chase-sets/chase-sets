@@ -170,6 +170,8 @@ pub struct Held {
     pub amount: i64,
     /// None for one that cannot be read.
     pub currency: Option<String>,
+    /// Stripe's own word for it.
+    pub status: String,
 }
 
 impl Stripe {
@@ -291,6 +293,7 @@ impl Stripe {
                 refund_id: own.map(str::to_owned),
                 amount,
                 currency: currency(refund),
+                status: status.to_owned(),
             });
         }
         Ok(held)

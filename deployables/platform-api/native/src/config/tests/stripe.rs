@@ -5,7 +5,11 @@ fn what_asks_stripe_is_native_only_with_an_account_there() {
     const TEST: &str = "sk_test_fixture";
     const LIVE: &str = "sk_live_fixture";
     let told = |more: &[(&str, &str)]| {
-        let vars = [&NATIVE[..], &[(CONTEXTS, "settlement,payments")], more].concat();
+        let own = [
+            (CONTEXTS, "settlement,payments"),
+            ("CHASE_SETS_CHECKOUT_CLOSED", "false"),
+        ];
+        let vars = [&NATIVE[..], &own, more].concat();
         let var = |name: &str| {
             let mut set = vars.iter().rev();
             let found = set.find(|(key, _)| *key == name);
@@ -53,16 +57,8 @@ fn what_asks_stripe_is_native_only_with_an_account_there() {
                 .as_ref()
                 .is_none_or(|stripe| stripe.accounts() == accounts)
         );
-        let proven = told(&[&more[..], &[(CONTROL, URL)]].concat()).unwrap();
-        let is_live = more.contains(&(STRIPE_KEY, LIVE));
         for (method, path) in ASKING_STRIPE.iter().copied().flatten() {
-            assert_eq!(is_native(&proven, method, path), has_account, "{path}");
-            // Proofs of Stripe's test mode have to be known of.
-            let needs_proofs = *path == chase_sets_payments_api::SETUPS
-                || chase_sets_settlement_api::SESSIONS.contains(path);
-            let is_known = is_live || !needs_proofs;
-            let here = has_account && is_known;
-            assert_eq!(is_native(&config, method, path), here, "{path}");
+            assert_eq!(is_native(&config, method, path), has_account, "{path}");
         }
         let payment = "/api/marketplace/account/payments/pay_1";
         let asked = |query| {
@@ -110,6 +106,24 @@ fn what_asks_stripe_is_native_only_with_an_account_there() {
             assert_eq!(heard, [0, 1].map(|of| is_heard && of == at), "{more:?}");
             assert!(!format!("{config:?}").contains("whsec"), "{more:?}");
         }
+    }
+    // Who does all of it says how it is set up.
+    let all = [
+        key,
+        (CONNECT_SECRET, "whsec_fixture"),
+        (PAYMENTS_SECRET, "whsec_fixture"),
+        ("DEPLOYMENT_ENVIRONMENT", "test"),
+    ];
+    let mode = chase_sets_payments_api::MODE;
+    let is_told = |vars: &[(&str, &str)]| {
+        let own = [&[(PUBLISHABLE_KEY, "pk_test_fixture")], vars].concat();
+        is_native(&told(&own).unwrap(), &Method::GET, mode)
+    };
+    assert!(is_told(&all));
+    for without in 0..all.len() {
+        let mut some = all.to_vec();
+        some.remove(without);
+        assert!(!is_told(&some), "{some:?}");
     }
     let production = ("DEPLOYMENT_ENVIRONMENT", "production");
     for (more, refused) in [

@@ -29,8 +29,7 @@ import {
   type PaymentsServices,
 } from "@chase-sets/payments/server";
 import {
-  createEvidenceWindowCorrelation,
-  createPostgresEvidenceWindowRegistration,
+  createNullEvidenceWindowCorrelation,
   createPostgresPlatformControlPlane,
   platformControlPlaneSchemaSql,
 } from "@chase-sets/platform-runtime/control-plane";
@@ -169,8 +168,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO wallet_reconciliation_target_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO wallet_reconciliation_target_writer`);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO wallet_reconciliation_lease_writer;
-        GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO wallet_reconciliation_lease_writer;
-        GRANT SELECT ON evidence_window TO wallet_reconciliation_lease_writer`);
+        GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO wallet_reconciliation_lease_writer`);
   await wallets.query(`GRANT SELECT,INSERT ON event_store_events TO wallet_reconciliation_settlement_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO wallet_reconciliation_settlement_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO wallet_reconciliation_settlement_writer`);
@@ -182,11 +180,12 @@ type Reply = Readonly<{ status?: number; body?: unknown; hangsUp?: true; first?:
 /** Replies by what a request is about, each list in the order they are asked for. */
 type Script = Readonly<Record<string, readonly Reply[]>>;
 
-/** Such as "GET pi_1", "FIND wfp_1", "POST pi_1/cancel", "REFUND wfr_1", "LIST pi_1" or "GET re_1". */
+/** Such as "GET pi_1", "FIND wfp_1", "POST pi_1/cancel", "REFUND wfr_1", "LIST pi_1", "GET re_1" or "DISPUTES pi_1". */
 function about(method: string, url: URL, form: URLSearchParams) {
   const path = url.pathname.replace(/^\/v1\/(?:payment_intents\/|charges\/|refunds\/?)/u, "");
   if (path === "search")
     return "FIND " + /^metadata\['payment_id'\]:'(.*)'$/u.exec(url.searchParams.get("query") ?? "")?.[1];
+  if (path === "/v1/disputes") return "DISPUTES " + url.searchParams.get("payment_intent");
   if (path) return method + " " + path;
   if (method === "POST") return "REFUND " + form.get("metadata[refund_id]");
   const after = url.searchParams.get("starting_after");
@@ -292,6 +291,18 @@ const refusal = (status: number, error: Record<string, unknown> = {}): Reply => 
   status,
   body: { error: { message: "2 Market St", ...error } },
 });
+/** A dispute of funding `of`, as Stripe has it. */
+const dispute = (of: string, status: string, more: Record<string, unknown> = {}) => ({
+  id: "dp_" + of,
+  object: "dispute",
+  status,
+  amount: 2603,
+  currency: "usd",
+  payment_intent: "pi_" + of,
+  charge: "ch_" + of,
+  balance_transactions: [{ id: "txn_1", fee: 1500, currency: "usd" }],
+  ...more,
+});
 /** Stripe will never make the refund as it was asked for. */
 const unmade = refusal(400, { type: "invalid_request_error", code: "charge_already_refunded" });
 
@@ -311,23 +322,18 @@ function side(
   settlementDb: PgTransactionalPool,
   apiBaseUrl: string,
 ): Side {
-  const evidenceWindowCorrelation = createEvidenceWindowCorrelation(createPostgresEvidenceWindowRegistration(control));
-  const processorGateway = {
-    ...createPaymentProcessorGateway(
-      {
-        kind: "stripe",
-        secretKey: key,
-        publishableKey: "pk_test_wallet_reconciliation_fixture",
-        webhookSecret: "whsec_wallet_reconciliation_fixture",
-        previousWebhookSecrets: [],
-        apiBaseUrl,
-      },
-      { evidenceWindowCorrelation },
-    ),
-    // The native job does not look for returned money whose report never arrived, so this compares
-    // everything else. Remove this line when the native job makes the same check.
-    retrievePaymentDisputes: undefined,
-  };
+  const evidenceWindowCorrelation = createNullEvidenceWindowCorrelation();
+  const processorGateway = createPaymentProcessorGateway(
+    {
+      kind: "stripe",
+      secretKey: key,
+      publishableKey: "pk_test_wallet_reconciliation_fixture",
+      webhookSecret: "whsec_wallet_reconciliation_fixture",
+      previousWebhookSecrets: [],
+      apiBaseUrl,
+    },
+    { evidenceWindowCorrelation },
+  );
   const authority = createSettlementPrepaidRefundAuthority(settlementDb);
   const services = payments.createServices(db, {
     processorGateway,
@@ -421,11 +427,14 @@ const heads = (db: PgQueryable) =>
     `SELECT s.stream_id,s.current_version,s.updated_at=e.recorded_at AS moved_with_fact FROM event_store_streams s
         LEFT JOIN event_store_events e ON e.stream_id=s.stream_id AND e.stream_version=s.current_version ORDER BY 1`,
   );
-// Every column of the reservations but their times, and whose turn is next.
+// Every column of the reservations but their times, whose turn is next, and in how many hours each is asked about again.
 const reservations = (db: PgQueryable) =>
   all(
     db,
-    `SELECT to_jsonb(r)-ARRAY['created_at','reconciled_at'] AS kept,reconciled_at IS NOT NULL AS reconciled,
+    `SELECT to_jsonb(r)-ARRAY['created_at','reconciled_at','returned_money_check_at','returned_money_unanswered_since'] AS kept,
+        reconciled_at IS NOT NULL AS reconciled,returned_money_unanswered_since IS NOT NULL AS unanswered,
+        CASE WHEN returned_money_check_at<now()+interval '2 days'
+          THEN round(extract(epoch FROM returned_money_check_at-now())/3600)::int END AS hours,
         rank() OVER (ORDER BY reconciled_at NULLS FIRST,created_at)::int AS turn
         FROM payments_wallet_funding_creation_reservations r ORDER BY funding_id`,
   );
@@ -470,7 +479,7 @@ function readable(said: string) {
   return ran + pass[4]!.split("=").length - 1 <= due && acted <= ran;
 }
 /** What a pass said of each funding it left open, and how many matters it said wait for a person. */
-const leaves = (said: string) => [...said.matchAll(/ ([\w.-]+)=/gu)].map(([, item]) => item);
+const leaves = (said: string) => [...new Set([...said.matchAll(/ ([\w.-]+)=/gu)].map(([, item]) => item))];
 const amounts = (said: string) => [...said.matchAll(/Amount:(\d+)\.00/gu)].map(([, count]) => Number(count));
 
 async function withProbe(
@@ -623,6 +632,14 @@ const steps = {
   belated: (_, id) => heard(id, "succeeded", "evt_belated_" + id),
   committed: (_, id) => ({ type: "SettleRefundAuthority", refundId: "wfr_" + id, outcome: "committed", at }),
   released: (_, id) => ({ type: "SettleRefundAuthority", refundId: "wfr_" + id, outcome: "released", at }),
+  dispute_lost: (of) => ({
+    type: "RecordDispute",
+    disputeId: "dp_" + of,
+    lifecycle: "lost",
+    amount: "26.03",
+    feeAmount: "15.00",
+    at,
+  }),
 } satisfies Record<string, (of: string, id: string) => WalletFundingCommand>;
 type Step = keyof typeof steps;
 const sent: readonly Step[] = ["claimed", "created"];
@@ -704,7 +721,10 @@ it.skipIf(!config)(
       const sides = [ours, theirs] as const;
 
       let made = 0;
-      /** A funding quoted so many hours ago, and what happened to it and to its refund of the same name since. */
+      /**
+       * A funding quoted so many hours ago, and what happened to it and to its refund of the same name since. Whether its
+       * money came back is not asked until `ask` says so.
+       */
       const funds = async (id: string, hours: number, then: readonly Step[] = []) => {
         made += 1;
         const quote = {
@@ -720,7 +740,7 @@ it.skipIf(!config)(
         };
         for (const side of sides) {
           await side.db.query(
-            "INSERT INTO payments_wallet_funding_creation_reservations (funding_id,account_id,requested_amount,created_at) VALUES ($1,'acc_1',25,$2::timestamptz+$3*interval '1 second')",
+            "INSERT INTO payments_wallet_funding_creation_reservations (funding_id,account_id,requested_amount,created_at,returned_money_check_at) VALUES ($1,'acc_1',25,$2::timestamptz+$3*interval '1 second','2099-01-01')",
             [funding(id), at, made],
           );
           await side.services.walletFunding.command(funding(id), { type: "Quote", quote }, context);
@@ -1205,25 +1225,6 @@ it.skipIf(!config)(
         await parity();
         console.info("g: two workers");
 
-        // While an evidence window is open neither job cancels a payment. Refunds go on.
-        const windowId = "a".repeat(32);
-        const windows = [control, otherControl].map((c) => createPostgresEvidenceWindowRegistration(c));
-        for (const window of windows) await window.open({ windowId, retentionSeconds: 3600 });
-        await funds("windowed", 25, sent);
-        await funds("windowed_refund", 1, reserved);
-        await funds("windowed_unsent", 25);
-        const cancels: Script = {
-          "GET pi_windowed": [stands("windowed", "requires_action")],
-          "POST pi_windowed/cancel": [stands("windowed", "canceled")],
-        };
-        stripe.says({ ...cancels, "REFUND wfr_windowed_refund": [refunded("windowed_refund", "failed")] });
-        await again("h-open");
-        for (const window of windows) await window.close({ windowId, expectedVersion: 1 });
-        stripe.says(cancels);
-        await again("h-closed");
-        await forget();
-        console.info("h: evidence window");
-
         // Money of another currency or amount is not counted. Whose the payment says it is does not matter, nor
         // does the amount of one nobody paid.
         await funds("other", 1, sent);
@@ -1351,6 +1352,118 @@ it.skipIf(!config)(
         await forget();
         console.info("m: no added funds");
 
+        // Stripe is asked again about money that was added: whether it was disputed, and whether a refund that was paid
+        // out came back.
+        const held = "payments_wallet_funding_creation_reservations";
+        /** Has each of these asked about in the next pass, in this order. */
+        const ask = async (...ids: string[]) => {
+          for (const { db } of sides)
+            await db.query(
+              `UPDATE ${held} r SET returned_money_check_at='2026-06-01'::timestamptz+i.turn*interval '1 minute'
+                FROM unnest($1::text[]) WITH ORDINALITY i(id,turn) WHERE r.funding_id=i.id`,
+              [ids.map(funding)],
+            );
+        };
+        const settledRefund: readonly Step[] = [...submitting, "succeeded", "committed"];
+        const disputes = (...ofIt: unknown[]): Reply => ({ body: { object: "list", has_more: false, data: ofIt } });
+        const undisputed = ["quiet", "listed", "came_back", "called_off"];
+        for (const id of ["quiet", "opened", "won_it", "lost_it", "prevented", "two"]) await funds(id, 1, paid);
+        await funds("changed_end", 1, [...paid, "dispute_lost"]);
+        for (const id of ["listed", "came_back", "called_off"]) await funds(id, 1, settledRefund);
+        await funds("not_due", 1, paid);
+        await ask("quiet", "opened", "won_it", "lost_it", "prevented", "two", "changed_end", ...undisputed.slice(1));
+        stripe.says({
+          ...Object.fromEntries(undisputed.map((id) => ["DISPUTES pi_" + id, [disputes()]])),
+          "DISPUTES pi_opened": [disputes(dispute("opened", "needs_response"))],
+          "DISPUTES pi_won_it": [disputes(dispute("won_it", "won"))],
+          "DISPUTES pi_lost_it": [disputes(dispute("lost_it", "lost"))],
+          "DISPUTES pi_prevented": [disputes(dispute("prevented", "prevented"))],
+          "DISPUTES pi_two": [
+            disputes(dispute("two", "under_review"), dispute("two", "warning_closed", { id: "dp_two_more" })),
+          ],
+          "DISPUTES pi_changed_end": [disputes(dispute("changed_end", "won"))],
+          "LIST pi_listed": [listed([refund("listed", "succeeded")])],
+          "LIST pi_came_back": [listed([refund("came_back", "failed")])],
+          "GET re_came_back": [
+            refunded("came_back", "failed", {
+              failure_reason: "lost_or_stolen_card",
+              failure_balance_transaction: "txn_9",
+            }),
+          ],
+          "LIST pi_called_off": [listed([])],
+          "GET re_called_off": [refunded("called_off", "canceled")],
+        });
+        await again("o-returned");
+        // The next day everything is as it is on record.
+        await ask("opened", "lost_it", "came_back");
+        await again("o-known");
+        await forget();
+        await parity();
+
+        // What cannot be acted on is asked about again in an hour, and what is clear in it is recorded all the same.
+        for (const id of ["unclear", "never_asked"]) await funds(id, 1, paid);
+        for (const id of ["other_amount", "untold"]) await funds(id, 1, settledRefund);
+        await ask("unclear", "other_amount", "untold", "never_asked");
+        const unclear = {
+          "DISPUTES pi_unclear": [
+            disputes(
+              dispute("unclear", "settled"),
+              dispute("unclear", "lost", { id: "dp_euros", currency: "eur" }),
+              dispute("unclear", "lost", { id: "dp_clear" }),
+            ),
+          ],
+          "DISPUTES pi_other_amount": [disputes()],
+          "LIST pi_other_amount": [listed([refund("other_amount", "succeeded", { amount: 499 })])],
+          "GET re_other_amount": [refunded("other_amount", "succeeded", { amount: 499 })],
+          "DISPUTES pi_untold": [disputes()],
+          "LIST pi_untold": [listed([refund("untold", "reversed")])],
+          "GET re_untold": [refunded("untold", "reversed")],
+          "DISPUTES pi_never_asked": [disputes()],
+        };
+        stripe.says(unclear);
+        await again("o-unclear");
+        await again("o-left-over");
+        await ask("unclear", "other_amount", "untold");
+        await again("o-unclear-again");
+        await forget();
+
+        // Nor is anything known while Stripe does not answer, answers for another payment or does not say all of it.
+        for (const id of ["silent", "half", "elsewhere"]) await funds(id, 1, paid);
+        await ask("silent", "half", "elsewhere");
+        stripe.says({
+          "DISPUTES pi_silent": [{ hangsUp: true }],
+          "DISPUTES pi_half": [{ body: { object: "list", has_more: true, data: [dispute("half", "lost")] } }],
+          "DISPUTES pi_elsewhere": [disputes(dispute("silent", "lost"))],
+        });
+        await again("o-silent");
+        // After six hours it waits for a person, and it is asked about however long ago anything was recorded of it.
+        for (const { db } of sides) {
+          await db.query(`UPDATE ${held} SET returned_money_unanswered_since=now()-interval '6 hours'`);
+          await db.query("UPDATE payments_wallet_funding_pages SET updated_at=now()-interval '541 days'");
+        }
+        await ask("silent", "half", "elsewhere");
+        await again("o-silent-for-hours");
+        await ask("silent", "half", "elsewhere");
+        stripe.says({
+          "DISPUTES pi_silent": [refusal(500)],
+          "DISPUTES pi_half": [disputes()],
+          "DISPUTES pi_elsewhere": [disputes()],
+        });
+        await again("o-answered");
+        await ask("silent", "half", "elsewhere");
+        await again("o-too-old");
+        await forget();
+
+        // Another pass may have asked about it meanwhile. When it is asked about next is then as that one said.
+        await funds("meanwhile", 1, paid);
+        await ask("meanwhile");
+        const later = () => running.db.query(`UPDATE ${held} SET returned_money_check_at=now()+interval '1 day'`);
+        stripe.says({ "DISPUTES pi_meanwhile": [{ hangsUp: true, first: later }] });
+        await again("o-meanwhile");
+        await forget();
+        await parity();
+        console.info("o: money that came back");
+
         // A host that names no database for Settlement settles nothing there.
         await funds("unbound", 1, [...submitting, "succeeded"]);
         await project();
@@ -1406,8 +1519,6 @@ const RECEIPTS: string[] = [
   "g-lost-meanwhile=lease lost | REFUND wfr_taken, LIST pi_taken | taken+refund:submitting taken+refund:success-awaiting-commit taken+refunded",
   "g-second-takes-over=ran 1 0 0 taken=refund-provider-outcome-unknown operatorAttentionAmount:3.00 refusedCreationsAmount:4.00",
   "g-next=ran 1 1 1 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 |  | taken+refund:committed wallet+prepaid-refund-committed.v1:taken",
-  "h-open=ran 3 2 2 windowed=evidence-window-open operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 3 1 windowed:funding-reconciliation-required | GET pi_windowed, REFUND wfr_windowed_refund | windowed_refund+refund:submitting windowed_refund+refund:failure-awaiting-release windowed_refund+refund:released windowed_unsent+failed wallet+prepaid-refund-released.v1:windowed_refund",
-  "h-closed=ran 1 1 1 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 1 0 | GET pi_windowed, POST pi_windowed/cancel | windowed+failed",
   "i-mismatched=ran 5 3 3 euros=funding-provider-amount-mismatch short=funding-provider-amount-mismatch operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 5 2 euros:funding-provider-amount-mismatch short:funding-provider-amount-mismatch | GET pi_other, GET ch_other, GET pi_euros, GET ch_euros, GET pi_short, GET ch_short, GET pi_late_short, POST pi_late_short/cancel, FIND wfp_anonymous, GET ch_anonymous | other+captured late_short+failed anonymous+created anonymous+captured",
   "i-matched=ran 2 2 2 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 2 0 | GET pi_euros, GET ch_euros, GET pi_short, GET ch_short | euros+captured short+captured",
   "j-strange=ran 2 1 0 strange=record-refused operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 2 1 strange:funding-reconciliation-required | GET pi_after | ",
@@ -1422,6 +1533,16 @@ const RECEIPTS: string[] = [
   "l-native-waits=not due",
   "m-off=ran 7 2 2 off_intent=authority-refused off_reserved=authority-unavailable off_won=authority-unavailable off_lost=authority-unavailable off_bounced=authority-unavailable operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 7 5 off_intent:authority-refused off_reserved:authority-unavailable off_won:authority-unavailable off_lost:authority-unavailable off_bounced:authority-unavailable | GET pi_off_open, POST pi_off_open/cancel, REFUND wfr_off_reserved | off_open+failed off_unsent+failed off_intent+refund:refused off_reserved+refund:submitting off_reserved+refund:success-awaiting-commit off_reserved+refunded off_reserved+refund:success-awaiting-commit off_won+refund:success-awaiting-commit off_lost+refund:failure-awaiting-release off_bounced+refund:failure-awaiting-credit",
   "m-on-again=ran 4 4 4 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 4 0 |  | off_reserved+refund:committed off_won+refund:committed off_lost+refund:released off_bounced+refund:credited wallet+prepaid-refund-committed.v1:off_reserved wallet+prepaid-refund-committed.v1:off_won wallet+prepaid-refund-released.v1:off_lost wallet+prepaid-refund-failure-credited.v1:off_bounced",
-  "n-unbound=ran 1 0 0 unbound=authority-unavailable operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 |  | unbound+refund:success-awaiting-commit",
-  "n-bound=ran 1 1 1 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 |  | unbound+refund:committed wallet+prepaid-refund-committed.v1:unbound",
+  "o-returned=ran 10 9 7 changed_end=funding-dispute-outcome-conflict operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 0 1 changed_end:funding_dispute_outcome_conflict | DISPUTES pi_quiet, DISPUTES pi_opened, DISPUTES pi_won_it, DISPUTES pi_lost_it, DISPUTES pi_prevented, DISPUTES pi_two, DISPUTES pi_changed_end, DISPUTES pi_listed, LIST pi_listed, DISPUTES pi_came_back, LIST pi_came_back, GET re_came_back, DISPUTES pi_called_off, LIST pi_called_off, GET re_called_off | opened+dispute-recorded won_it+dispute-recorded lost_it+dispute-recorded prevented+dispute-recorded two+dispute-recorded two+dispute-recorded came_back+refund:failure-awaiting-credit came_back+refund-failed came_back+refund:credited called_off+refund:failure-awaiting-credit called_off+refund-failed called_off+refund:credited wallet+prepaid-refund-failure-credited.v1:came_back wallet+prepaid-refund-failure-credited.v1:called_off",
+  "o-known=ran 3 3 0 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 0 0 | DISPUTES pi_opened, DISPUTES pi_lost_it, DISPUTES pi_came_back | ",
+  "o-unclear=ran 4 0 0 unclear=funding-dispute-evidence-incomplete other_amount=refund-observation-conflict untold=refund-provider-outcome-unknown operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 0 7 unclear:funding_dispute_evidence_incomplete unclear:funding_dispute_evidence_incomplete unclear:funding-returned-money-unknown other_amount:refund_observation_conflict other_amount:funding-returned-money-unknown untold:refund-provider-outcome-unknown untold:funding-returned-money-unknown | DISPUTES pi_unclear, DISPUTES pi_other_amount, LIST pi_other_amount, GET re_other_amount, DISPUTES pi_untold, LIST pi_untold, GET re_untold | unclear+dispute-recorded other_amount+refund-attention-recorded",
+  "o-left-over=ran 1 1 0 operatorAttentionAmount:4.00 refusedCreationsAmount:4.00 | 0 0 | DISPUTES pi_never_asked | ",
+  "o-unclear-again=ran 3 0 0 unclear=funding-dispute-evidence-incomplete other_amount=refund-observation-conflict untold=refund-provider-outcome-unknown operatorAttentionAmount:4.00 refusedCreationsAmount:4.00 | 0 7 unclear:funding_dispute_evidence_incomplete unclear:funding_dispute_evidence_incomplete unclear:funding-returned-money-unknown other_amount:refund_observation_conflict other_amount:funding-returned-money-unknown untold:refund-provider-outcome-unknown untold:funding-returned-money-unknown | DISPUTES pi_unclear, DISPUTES pi_other_amount, LIST pi_other_amount, GET re_other_amount, DISPUTES pi_untold, LIST pi_untold, GET re_untold | ",
+  "o-silent=ran 3 0 0 silent=funding-returned-money-unknown half=funding-returned-money-unknown elsewhere=funding-returned-money-unknown operatorAttentionAmount:4.00 refusedCreationsAmount:4.00 | 0 3 silent:funding-returned-money-unknown half:funding-returned-money-unknown elsewhere:funding-returned-money-unknown | DISPUTES pi_silent, DISPUTES pi_half, DISPUTES pi_elsewhere | ",
+  "o-silent-for-hours=ran 3 0 0 silent=funding-returned-money-unknown half=funding-returned-money-unknown elsewhere=funding-returned-money-unknown operatorAttentionAmount:7.00 refusedCreationsAmount:4.00 | 0 3 silent:funding-returned-money-unknown half:funding-returned-money-unknown elsewhere:funding-returned-money-unknown | DISPUTES pi_silent, DISPUTES pi_half, DISPUTES pi_elsewhere | ",
+  "o-answered=ran 3 2 0 silent=funding-returned-money-unknown operatorAttentionAmount:5.00 refusedCreationsAmount:4.00 | 0 1 silent:funding-returned-money-unknown | DISPUTES pi_silent, DISPUTES pi_half, DISPUTES pi_elsewhere | ",
+  "o-too-old=ran 1 0 0 silent=funding-returned-money-unknown operatorAttentionAmount:5.00 refusedCreationsAmount:4.00 | 0 1 silent:funding-returned-money-unknown | DISPUTES pi_silent | ",
+  "o-meanwhile=ran 1 0 0 meanwhile=funding-returned-money-unknown operatorAttentionAmount:4.00 refusedCreationsAmount:4.00 | 0 1 meanwhile:funding-returned-money-unknown | DISPUTES pi_meanwhile | ",
+  "n-unbound=ran 1 0 0 unbound=authority-unavailable operatorAttentionAmount:4.00 refusedCreationsAmount:4.00 |  | unbound+refund:success-awaiting-commit",
+  "n-bound=ran 1 1 1 operatorAttentionAmount:4.00 refusedCreationsAmount:4.00 |  | unbound+refund:committed wallet+prepaid-refund-committed.v1:unbound",
 ];
