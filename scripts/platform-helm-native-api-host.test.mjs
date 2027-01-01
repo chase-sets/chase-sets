@@ -298,20 +298,17 @@ describe("the platform API's native host in its pod", () => {
     const [api, native] = containers.map(settings);
     const service = all.find((one) => one.kind === "Service" && isApi(one) && !one.metadata.name.endsWith("-canary"));
     const { componentEnv } = nativeApiProductionHost.nativeHost;
+    const answered = [
+      ...["checkout", "collections", "commercial-terms", "customer-feedback", "identity", "inventory"],
+      ...["notifications", "ordering", "payments", "platform-operations", "settlement"],
+    ];
     expect(native).toStrictEqual({
       HOST: { value: "0.0.0.0" },
       PORT: { value: "8080" },
       PLATFORM_API_UPSTREAM: { value: "http://127.0.0.1:8081" },
       HOSTS: { value: `${service.metadata.name},api.example.test` },
-      PLATFORM_API_NATIVE_CONTEXTS: {
-        value: "checkout,collections,notifications,ordering,payments,platform-operations,settlement",
-      },
-      PLATFORM_API_NATIVE_EXCEPT: {
-        value: [
-          ...["checkout:writes", "collections:writes", "notifications:writes", "ordering:writes", "payments:writes"],
-          ...["platform-operations:writes", "settlement:writes"],
-        ].join(","),
-      },
+      PLATFORM_API_NATIVE_CONTEXTS: { value: answered.join(",") },
+      PLATFORM_API_NATIVE_EXCEPT: { value: answered.map((context) => `${context}:writes`).join(",") },
       DATABASE_POOL_MAX: { value: "3" },
       ...Object.fromEntries(componentEnv.map((name) => [name, api[name]])),
     });

@@ -2,6 +2,7 @@
 use crate::{
     Decision, Event, Outcome, UNBOUND,
     candidate::{self, Actor},
+    counts::{self, Place},
     job::{self, CANCELLED, Served, Settled, Told},
     observation::{self, Review, Row as Observation},
     promotion::{apply, rollout::Rollout},
@@ -17,10 +18,11 @@ use chase_sets_projection_runner::{
         Handler,
         append::{Context, Decided, now},
         lane::{
-            Claim, DurableJobStatus, Ended, Halt, Held, Jobs, Lane, Parent, Reconciled, Record,
-            Unit, UnitEnd, UnitState, Units, run_lane_fenced,
+            self, Claim, DurableJobStatus, Ended, Halt, Held, Jobs, Lane, Parent, Reconciled,
+            Record, Unit, UnitEnd, UnitState, Units, run_lane_fenced,
         },
     },
+    signals,
 };
 use pictures::Studio;
 use serde_json::{Value, json};
@@ -324,6 +326,15 @@ impl Lane for BulkReviews {
             Some(review) => review.failed(),
             None if is_candidate(&job.kind) => candidate::FAILED,
             None => Self::FAILED,
+        }
+    }
+
+    fn told(&self, job: &Record, outcome: lane::Outcome) {
+        signals::count(counts::JOBS, &counts::ended(&job.kind, outcome.as_str()));
+        if counts::is_promotion(&job.kind, outcome) {
+            let place = Place::of(&job.payload);
+            let is_failed = outcome == lane::Outcome::Failed;
+            signals::count(counts::CONTROL_PLANE, &place.promoted(is_failed));
         }
     }
 }

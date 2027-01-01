@@ -403,17 +403,19 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    sold elsewhere stays held until a later look at the channel agrees too, which the TypeScript worker
    checks.
 5. Neither changes any stock. Each is one transaction, and those of one account wait for each other.
-6. A record that needs more than a request may hold here is left to the TypeScript API, as a file is.
+6. A record is read 500 rows at a time, both for the comparison with the stock and for the digest a start
+   keeps. Of each row and each item only its numbers are kept, about 100 bytes for the two and up to twice
+   that with the room the tables have left, and the few that are told in full are read again. So the largest
+   record fits in what a request may hold, beside some 100,000 items. A seller with more of them
+   is left to the TypeScript API, as is a file that needs more.
 
 ## Before the TypeScript routes go
 
-Three things are left to them that this host has to do itself first:
+Two things are left to them that this host has to do itself first:
 
 1. A file above the limits of "How a file is sent". The largest request the TypeScript API takes is 18 MiB,
    which is a file of 8 MiB as text in JSON.
-2. The start from a seller's own record that needs more than that. Its digest is taken of all its rows at
-   once, and they are compared with all of the seller's stock.
-3. `POST /checkout-reservations/batch`.
+2. `POST /checkout-reservations/batch`.
 
 ## Database access
 
