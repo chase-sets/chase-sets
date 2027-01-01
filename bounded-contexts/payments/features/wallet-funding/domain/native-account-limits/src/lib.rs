@@ -31,9 +31,9 @@ WHERE policy_key = $1::text AND status = 'active' AND effective_from <= $2::text
   AND (effective_until IS NULL OR $2::text::timestamptz < effective_until) \
 ORDER BY effective_from DESC, updated_at DESC, document_id DESC LIMIT 1";
 
-/// `walletFundingStartTimes`, with the ids as one JSON list.
+/// `walletFundingStartTimes`, with the ids as one JSON list. What was started before the method was kept is a card's.
 pub const STARTED: &str = "\
-SELECT funding_id, created_at::text FROM payments_wallet_funding_creation_reservations \
+SELECT funding_id, created_at::text, payment_method_category FROM payments_wallet_funding_creation_reservations \
 WHERE funding_id IN (SELECT jsonb_array_elements_text($1::text::jsonb))";
 
 /// `createAccountCreatedAtReader`
@@ -61,11 +61,45 @@ pub trait Reads {
     ) -> impl Future<Output = Result<Rows, Unread>>;
 }
 
+/// How an account pays when it adds money (`WalletFundingMethod`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Card,
+    Bank,
+}
+
+impl Method {
+    pub fn of(name: &str) -> Option<Self> {
+        match name {
+            "card" => Some(Self::Card),
+            "bank-account" => Some(Self::Bank),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Card => "card",
+            Self::Bank => "bank-account",
+        }
+    }
+}
+
 /// How many hours added money waits (`WalletFundingSpendWait`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Wait {
     pub new: i64,
     pub established: i64,
+}
+
+impl Wait {
+    pub fn hours(self, is_new: bool) -> i64 {
+        if is_new { self.new } else { self.established }
+    }
+
+    fn longest(self) -> i64 {
+        self.new.max(self.established) * HOUR_MS
+    }
 }
 
 /// `WalletFundingAccountLimits`, with its amounts in cents.
@@ -79,21 +113,25 @@ pub struct Limits {
     pub new_most: i64,
     /// Of all that a new account adds in the window.
     pub new_in_all: i64,
-    /// Of money paid by card, the only way there is.
+    /// Of money paid by card.
     pub card: Wait,
+    /// Of money taken from a bank account.
+    pub bank: Wait,
 }
 
 impl Default for Limits {
     fn default() -> Self {
+        let wait = Wait {
+            new: 72,
+            established: 0,
+        };
         Self {
             most_held: 200_000,
             new_days: 30,
             new_most: 10_000,
             new_in_all: 20_000,
-            card: Wait {
-                new: 72,
-                established: 0,
-            },
+            card: wait,
+            bank: wait,
         }
     }
 }
@@ -149,19 +187,24 @@ impl Limits {
         ];
         let document = closed(stored, &members)?;
         let waits = inner(document, "spendWaitHours");
-        let card = inner(closed(&waits, &["card"])?, "card");
-        let card = closed(&card, &["newAccount", "established"])?;
-        let hours = |name, otherwise| count(card.get(name), otherwise, MOST_HOURS);
+        let waits = closed(&waits, &[Method::Card.name(), Method::Bank.name()])?;
+        let wait = |method: Method| {
+            let (usual, given) = (usual.wait(method), inner(waits, method.name()));
+            let given = closed(&given, &["newAccount", "established"])?;
+            let hours = |name, otherwise| count(given.get(name), otherwise, MOST_HOURS);
+            Some(Wait {
+                new: hours("newAccount", usual.new)?,
+                established: hours("established", usual.established)?,
+            })
+        };
         let of = |name, otherwise| amount(document.get(name), otherwise);
         let limits = Self {
             most_held: of("maximumBalanceAmount", usual.most_held)?,
             new_days: count(document.get("newAccountDays"), usual.new_days, MOST_DAYS)?,
             new_most: of("newAccountMaximumAmount", usual.new_most)?,
             new_in_all: of("newAccountRollingThirtyDayMaximumAmount", usual.new_in_all)?,
-            card: Wait {
-                new: hours("newAccount", usual.card.new)?,
-                established: hours("established", usual.card.established)?,
-            },
+            card: wait(Method::Card)?,
+            bank: wait(Method::Bank)?,
         };
         (limits.new_most <= limits.new_in_all).then_some(limits)
     }
@@ -176,19 +219,26 @@ impl Limits {
         self.new_days != 0 && self.new_until(created).is_none_or(|until| at < until)
     }
 
-    /// `longestSpendWaitMs`
-    fn longest(&self) -> i64 {
-        self.card.new.max(self.card.established) * HOUR_MS
+    pub fn wait(&self, method: Method) -> Wait {
+        match method {
+            Method::Card => self.card,
+            Method::Bank => self.bank,
+        }
     }
 
-    /// `fundingSpendableAt`. How old the account was when the payment was started decides, and one nobody knows the
-    /// start of waits as a new account's.
-    fn spendable_at(&self, created: Option<i64>, started: Option<i64>, captured: i64) -> i64 {
-        let is_new = started.is_none_or(|started| self.is_new(created, started));
-        let hours = if is_new {
-            self.card.new
-        } else {
-            self.card.established
+    /// `longestSpendWaitMs`
+    fn longest(&self) -> i64 {
+        self.card.longest().max(self.bank.longest())
+    }
+
+    /// `fundingSpendableAt`. How old the account was when the payment was started decides. Of one nobody knows the
+    /// start of the method is not known either: it waits as a new account's that waits longest.
+    fn spendable_at(&self, created: Option<i64>, started: Option<Start>, captured: i64) -> i64 {
+        let hours = match started {
+            Some(start) => self
+                .wait(start.method)
+                .hours(self.is_new(created, start.at)),
+            None => self.card.new.max(self.bank.new),
         };
         captured + hours * HOUR_MS
     }
@@ -235,14 +285,28 @@ pub async fn created(reads: &mut impl Reads, account: &str) -> Result<Option<i64
     first.map(millis).transpose()
 }
 
-/// `spendableAt`: when each funding of an account can first be spent, by its id. Each is given with when it was
-/// captured.
+/// When a funding's payment was started, and how it pays (`FundingStart`).
+#[derive(Clone, Copy, Debug)]
+struct Start {
+    at: i64,
+    method: Method,
+}
+
+/// When fundings can first be spent, by their ids.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Spendable {
+    pub from: BTreeMap<String, String>,
+    /// Why nobody could say how old the account is. The fundings whose wait depends on it are left out then.
+    pub unread: Option<Unread>,
+}
+
+/// `spendableAt`: when each funding of an account can first be spent. Each is given with when it was captured.
 pub async fn spendable_at(
     reads: &mut impl Reads,
     account: &str,
     at: &str,
     fundings: &[(&str, &str)],
-) -> Result<BTreeMap<String, String>, Unread> {
+) -> Result<Spendable, Unread> {
     let limits = in_force(reads).await?;
     let at = millis(at)?;
     let captured: Vec<(&str, i64)> = fundings
@@ -253,18 +317,44 @@ pub async fn spendable_at(
     let may_wait = may_wait.filter(|(_, captured)| captured + limits.longest() > at);
     let may_wait: Vec<&str> = may_wait.map(|(id, _)| *id).collect();
     // Money older than the longest wait can be spent whatever the account's age, so nobody is asked.
-    let (mut created_at, mut started) = (None, BTreeMap::new());
+    let mut started = BTreeMap::new();
     if !may_wait.is_empty() {
-        created_at = created(reads, account).await?;
         let ids = Value::from(may_wait).to_string();
         for row in reads.payments(STARTED, &[&ids]).await? {
-            started.insert(text(&row, 0)?.to_owned(), millis(text(&row, 1)?)?);
+            let method = Method::of(text(&row, 2)?);
+            let start = Start {
+                at: millis(text(&row, 1)?)?,
+                method: method.ok_or_else(|| "a method that is not known".to_owned())?,
+            };
+            started.insert(text(&row, 0)?.to_owned(), start);
         }
     }
-    let told = captured.into_iter().map(|(id, captured)| {
-        let from = limits.spendable_at(created_at, started.get(id).copied(), captured);
+    // The age is asked for only where it decides, so money that waits for nothing never depends on Identity.
+    let needs_age = |id: &str, captured: i64| {
+        started.get(id).is_some_and(|start: &Start| {
+            let wait = limits.wait(start.method);
+            wait.new != wait.established && captured + wait.longest() > at
+        })
+    };
+    let (mut created_at, mut unread) = (None, None);
+    if captured
+        .iter()
+        .any(|(id, captured)| needs_age(id, *captured))
+    {
+        match created(reads, account).await {
+            Ok(found) => created_at = found,
+            Err(why) => unread = Some(why),
+        }
+    }
+    let told = captured.iter();
+    let told = told.filter(|(id, captured)| unread.is_none() || !needs_age(id, *captured));
+    let from = told.map(|(id, captured)| {
+        let from = limits.spendable_at(created_at, started.get(*id).copied(), *captured);
         let from = time::iso(from).ok_or_else(|| "a time out of range".to_owned())?;
-        Ok((id.to_owned(), from))
+        Ok(((*id).to_owned(), from))
     });
-    told.collect()
+    Ok(Spendable {
+        from: from.collect::<Result<_, Unread>>()?,
+        unread,
+    })
 }

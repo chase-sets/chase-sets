@@ -25,6 +25,11 @@ either does not start.
 - **A payment that can still be paid is cancelled** a day after its quote, or at once while
   Settlement holds no added funds. It is left alone when its capture or cancellation was
   recorded while Stripe was asked how it stands.
+- **A debit the bank is working on is authorized**, also before Stripe reports that. It is never
+  cancelled, and its amount counts for as long as it takes.
+- **A debit that failed** is recorded with one of three reasons and then cancelled at once, because
+  Stripe would let it be tried again. Its amount counts until Stripe confirms that. If the bank
+  turns out to be working on it again, it is authorized again and its amount counts again.
 - **A payment Stripe does not have ends its funding** only a day after somebody first set out to
   create it. Until then it is `funding-provider-outcome-unknown`.
 - Once nothing can come of a funding, its amount stops counting against its account's limit.

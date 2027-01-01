@@ -27,6 +27,7 @@ chase-sets-event-store = { path = "../../../infrastructure/event-core-postgres/n
 chase-sets-fulfillment-api = { path = "../../../bounded-contexts/fulfillment/features/shipments/api/fulfillment-api" }
 chase-sets-identity-api = { path = "../../../bounded-contexts/identity/features/accounts/api/identity-api" }
 chase-sets-inventory-api = { path = "../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api" }
+chase-sets-managed-postgres = { path = "../../../infrastructure/event-core-postgres/native" }
 chase-sets-marketplace-api = { path = "../../../bounded-contexts/marketplace/features/listings/api/marketplace-api" }
 chase-sets-notifications-api = { path = "../../../bounded-contexts/notifications/features/notification-center/api/notifications-api" }
 chase-sets-observability = { path = "../../../infrastructure/observability/native" }
