@@ -219,6 +219,21 @@ pub async fn run(handler: &mut Handler<'_>, planned: &Statement) -> Result<Vec<R
     handler.query(&stmt, &refs).await
 }
 
+/// `run` for a write whose answer nothing here reads.
+pub async fn write(handler: &mut Handler<'_>, planned: &Statement) -> Result<(), Error> {
+    let stmt = handler.prepare(planned.sql).await?;
+    if stmt.params().len() != planned.values.len() || !stmt.params().iter().all(TextBind::accepts) {
+        return Err(Error::State);
+    }
+    let binds: Vec<TextBind<'_>> = planned
+        .values
+        .iter()
+        .map(|v| TextBind(v.as_deref()))
+        .collect();
+    let refs: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect();
+    handler.write(&stmt, &refs).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

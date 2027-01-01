@@ -115,7 +115,7 @@ async fn run(handler: &mut Handler<'_>, planned: &Statement) -> Result<(), Error
         .map(|v| TextBind(v.as_deref()))
         .collect();
     let refs: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect();
-    handler.execute(&stmt, &refs).await.map(drop)
+    handler.write(&stmt, &refs).await
 }
 
 /// Writes the products of one run of `batches`: a single one with the incumbent's own
@@ -136,9 +136,8 @@ async fn write(handler: &mut Handler<'_>, upserts: &[Statement]) -> Result<(), E
     let stmt = handler.prepare(BATCH_SQL).await?;
     let [product, item, options, measure] = &columns;
     handler
-        .execute(&stmt, &[product, item, options, measure])
+        .write(&stmt, &[product, item, options, measure])
         .await
-        .map(drop)
 }
 
 struct Measures;
@@ -187,6 +186,9 @@ impl Projection for Measures {
             run(handler, statement).await?;
         }
         Ok(())
+    }
+    fn leaves(&self, event: &Fact, next: &Fact) -> bool {
+        measures::leaves(event, next)
     }
 }
 
