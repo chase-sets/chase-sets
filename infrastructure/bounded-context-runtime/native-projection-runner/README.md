@@ -43,9 +43,17 @@ minute, not after the job's interval. Use it for a list that one pass may not fi
 A host that calls `signals::watch` is told what its metrics count: each read of an event store and
 each append to one, as `chase_sets_event_store_operations_total` and
 `chase_sets_event_store_operation_duration_ms` with the labels `operation` and `status`, and what a lane
-counts of its jobs. Each page that a stream or a replay is read in counts once. What
-`target_stream_then` reads together with a stream is in the stream's time. An append whose transaction
-is rolled back later has counted as `ok`, as in the TypeScript event store.
+counts of its jobs. The operations are `read_all`, `read_stream`, `append_to_stream_in_transaction` and
+`append_to_streams_in_transaction`.
+
+- Each page that is read counts once. A long stream's first page can be read twice, and then counts twice.
+- The time of `read_all` is that of the page alone. In the TypeScript event store it includes the
+  look at how far reading is safe, so the two times are not comparable.
+- What `target_stream_then` reads together with a stream is in the stream's time, and its failure
+  counts as the stream's.
+- A read or an append that a pass leaves, because its time is up, its lease is lost or the worker
+  stops, counts as `error`.
+- An append whose transaction is rolled back later has counted as `ok`, as in the TypeScript event store.
 
 ## When an event waits for another projection
 
