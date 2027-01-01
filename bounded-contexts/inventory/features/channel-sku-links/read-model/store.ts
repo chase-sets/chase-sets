@@ -199,12 +199,6 @@ function sortedSkuIds(skuIds: Iterable<string>): string[] {
  * the SKU is a slab (so it is asked about again, never defaulted to raw), and retires any outstanding claim so an answer about earlier evidence can
  * never land, even if the evidence later changes back. Creation and reopening hold the SKUs'
  * fences, so they wait for a stock commit that has gated on the same SKUs, and it for them.
- *
- * A SKU in stock is due 100 years earlier than it would be otherwise. That is longer than any SKU
- * waits, so the claims, which take the earliest due SKU, read every SKU in stock before a sold-out
- * one. One that waits unread from an earlier export moves ahead once, with its evidence, revision and
- * claim as they were. One whose retry or lease has not run out is left alone, as is one that was
- * answered or ignored.
  */
 export async function openChannelSkuLinks(
   pool: PgTransactionalPool,
@@ -242,6 +236,8 @@ export async function openChannelSkuLinks(
       input.accountId,
       skus.map((sku) => sku.skuId),
     );
+    // A SKU in stock is due 100 years early. That is longer than any SKU waits, and the claims take the
+    // earliest due SKU, so every SKU in stock is read before a sold-out one.
     const result = await db.query<{ sku_id: string }>(
       `INSERT INTO inventory_channel_sku_links AS link
          (account_id, provider_key, sku_id, connection_id, evidence_digest, listing, state, next_attempt_at, updated_at)
@@ -274,6 +270,8 @@ export async function openChannelSkuLinks(
         input.now,
       ],
     );
+    // One that waits unread from an earlier export moves ahead once, with its evidence, revision and claim
+    // as they were. One whose retry or lease has not run out, or that is answered or ignored, stays.
     const inStock = skus.filter((sku) => sku.inStock).map((sku) => sku.skuId);
     if (inStock.length > 0)
       await db.query(
