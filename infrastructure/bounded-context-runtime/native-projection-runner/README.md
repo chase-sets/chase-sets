@@ -112,6 +112,15 @@ what it needs for each fact and holds nothing itself.
   The page rolls back and its events run again, each with statements of its own. No event is
   quarantined for it.
 
+The ledger's own statements do not take a round trip for each fact. The inserts that claim a
+page's facts are sent together before the first handler runs, and the updates that mark them
+applied after the last, 50 at a time; each 50 share the time that is left when they are sent.
+Only a fact that an earlier attempt left has round trips of its own. A claim that waits until
+the pass's time is over ends the pass before any of the page's facts is applied. A fact the page
+does not reach any more gives its claim back in the same transaction (`UNCLAIM`), so none is
+stored for a fact that nobody has applied. Where each fact that publishes ends the transaction
+(`ToOutput`), and where facts run alone, each is claimed and marked at its turn.
+
 A job that calls `Handler::prepare` prepares each time. `Handler::rows` and `Handler::run` prepare a
 text of the program once in the process, to learn what its parameters are, and then send it with them
 in one round trip. It goes unnamed, so nothing of it stays on a session behind a pooler. If a migration

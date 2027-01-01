@@ -1095,12 +1095,13 @@ describe("render platform Helm values", () => {
       "job:inventory.import-batch-jobs.lane-1",
       "channels-live-export-snapshots",
       "retention-sweeps",
+      "channels-tcgplayer-orders",
       "inventory.checkout-hold-expiry",
       "catalog.product-measure-sweep",
       "auth.session-closure-recovery",
       "fulfillment.carrier-event-retry",
     ]);
-    expect(new Set(doksStagingNativeJobs).size).toBe(54);
+    expect(new Set(doksStagingNativeJobs).size).toBe(55);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
@@ -1816,7 +1817,7 @@ spec:
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
       "platform-api": 135,
-      "platform-bootstrap": 60,
+      "platform-bootstrap": 61,
       "platform-worker": 133,
     });
     const retiredNames = Object.values(values.components).flatMap((component) =>
@@ -2020,16 +2021,26 @@ spec:
     };
 
     expect(production.components, "production overlay must carry per-component resources").toBeDefined();
-    // Exactly the two long-lived platform app components. platform-bootstrap is a
-    // short pre-rollout hook that finishes before the cutover it guards, so
+    // Of the platform's own components only the two long-lived ones. platform-bootstrap
+    // is a short pre-rollout hook that finishes before the cutover it guards, so
     // reserving a node share for it would only shrink what the app pods can
-    // land on.
+    // land on. The overlay names it for its native look at the schema alone.
     // The Corten admin, marketplace and public apps are the only other running components, each with its own
     // Burstable 100m / 128Mi request. They always serve admin.chasesets.com, marketplace.chasesets.com and the apex
     // and www; the base values carry no admin-web or public-web.
     expect(Object.keys(production.components).sort()).toEqual(
-      [...Object.keys(expectedRequests), "admin-corten", "marketplace-corten", "public-corten"].sort(),
+      [
+        ...Object.keys(expectedRequests),
+        "admin-corten",
+        "marketplace-corten",
+        "platform-bootstrap",
+        "public-corten",
+      ].sort(),
     );
+    expect(production.components["platform-bootstrap"]).toEqual({
+      envOverrides: { CHASE_SETS_NATIVE_SCHEMA_LOOK: "true" },
+      job: { ttlSecondsAfterFinished: 3_600, hook: { deletePolicy: ["before-hook-creation"] } },
+    });
     expect(production.components).not.toHaveProperty("admin-web");
     expect(production.components).not.toHaveProperty("public-web");
     for (const pilot of ["admin-corten", "marketplace-corten", "public-corten"]) {
@@ -2103,7 +2114,9 @@ spec:
         ].join("\n"),
       );
     }
-    expect(generated).not.toContain("platform-bootstrap");
+    expect(generated.split(/^  (?=\S)/mu).find((section) => section.startsWith("platform-bootstrap:"))).not.toContain(
+      "resources:",
+    );
   });
 
   it("production-app-components-spread-by-hostname", () => {

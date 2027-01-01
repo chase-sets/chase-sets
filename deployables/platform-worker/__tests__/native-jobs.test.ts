@@ -12,7 +12,7 @@ import {
   RETENTION_SWEEP_RUNNER_NAME,
 } from "@chase-sets/platform-runtime/retention-sweep";
 import { WORK_SIGNAL_CLEANUP_RUNNER_NAME } from "@chase-sets/platform-runtime/projection-wake-scheduler";
-import { createWorkerRunnerLoop, jobHostFingerprint } from "@chase-sets/platform-runtime/worker";
+import { createJobSocket, createWorkerRunnerLoop, jobHostFingerprint } from "@chase-sets/platform-runtime/worker";
 import {
   ebayListingChecksWaitingSql,
   ebayListingLabelsWaitingSql,
@@ -363,7 +363,27 @@ async function listen(path: string, answer: (line: string) => string | Promise<s
   });
 }
 
+/** What the worker makes of this reply to a job's run. */
+async function answered(reply: string) {
+  const path = join((await scratch()).root, "job.sock");
+  await listen(path, () => reply);
+  return createJobSocket(path, RESTORES).run(fingerprint(), new AbortController().signal);
+}
+
 describe("native scheduled jobs", () => {
+  it("accepts every reply the host writes, whatever a job counts", async () => {
+    if (process.platform === "win32") return;
+    // The host's own test writes this file (whatever_a_job_counts_its_reply_is_one_the_worker_accepts).
+    const replies = readFileSync(new URL("../native/src/projections/job-replies.txt", import.meta.url), "utf8");
+    const lines = replies.split("\n").slice(0, -1);
+    expect(lines.length).toBeGreaterThan(10);
+    for (const line of lines) {
+      const kind = line.startsWith("ran ") ? "ran" : line;
+      await expect(answered(line + "\n"), line).resolves.toMatchObject({ kind });
+    }
+    await expect(answered("ran 7 7 33\n")).rejects.toThrow("invalid reply");
+  });
+
   it("registers the jobs the host's registry serves, on the contexts each works on", () => {
     const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
     const listed = [

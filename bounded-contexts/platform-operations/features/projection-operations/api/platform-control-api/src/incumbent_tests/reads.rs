@@ -12,6 +12,9 @@ const TRADES: &str = include_str!(
 const OFFER_HTTP: &str = include_str!(
     "../../../../../../../../bounded-contexts/platform-operations/features/offer-economics/api/offer-economics-http.ts"
 );
+const OFFER_AGENTS: &str = include_str!(
+    "../../../../../../../../bounded-contexts/platform-operations/features/offer-economics/api/mcp.ts"
+);
 const OFFER: &str = include_str!(
     "../../../../../../../../bounded-contexts/platform-operations/features/offer-economics/api/offer-economics-runtime.ts"
 );
@@ -82,6 +85,12 @@ const FRAUD: &str = include_str!(
 #[test]
 fn the_typescript_of_the_reads_is_the_one_this_follows() {
     let pins = [
+        (
+            OFFER_AGENTS,
+            "function readOptionalText(",
+            "",
+            0x114e_330e_f212_fe5e,
+        ),
         (
             OPS_HTTP,
             "function requireActor(",

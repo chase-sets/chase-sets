@@ -499,6 +499,13 @@
     "add_named": "Add {title} to inventory",
     "added": "Added certificate {number} to your inventory. When you’ve added the rest, choose “Check for existing eBay listings” to match them."
   },
+  "ebay_move": {
+    "nothing": "Nothing was moved.",
+    "none": "Nothing was moved. Choose at least one listing.",
+    "over_limit": "Nothing was moved. You chose {count} listings, and only 25 can move at a time. Clear some and try again.",
+    "wait_seller": "You’ve used your eBay checks for now, and a move takes one. You can move listings after {time}.",
+    "wait_all": "Chase Sets has reached the number of requests it can make to eBay for now. You can move listings after {time}."
+  },
   "ebay_labels": {
     "title": "Add custom labels on eBay",
     "intro": "Chase Sets tells your eBay listings apart by their custom label (SKU). Listings that match your inventory but have none can get one here, without editing each in Seller Hub.",
@@ -2622,7 +2629,7 @@
     "not_started_title": "Checkout didn't start",
     "not_started": "We couldn't start your checkout. Nothing was ordered. Try again in a moment.",
     "cart_too_large_title": "This cart is too large for one checkout",
-    "cart_too_large": "Remove some items, check out, and then buy the rest. Nothing was ordered or charged.",
+    "cart_too_large": "Nothing was ordered or charged.",
     "go": "Continue to checkout",
     "go_offer": "Continue",
     "sign_in": "Sign in",
