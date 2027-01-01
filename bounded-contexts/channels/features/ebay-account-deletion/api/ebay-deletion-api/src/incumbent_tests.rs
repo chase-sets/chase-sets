@@ -51,7 +51,7 @@ fn the_typescript_is_the_one_this_follows() {
             SIGNATURE,
             "export class EbayDeletionBoundaryError",
             "",
-            0xb812_f8d3_7ec5_6973,
+            0xde89_e3f2_27d0_b81e,
         ),
         (
             RUNTIME,
