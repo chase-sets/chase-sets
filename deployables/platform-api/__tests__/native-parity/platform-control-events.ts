@@ -1,3 +1,4 @@
+import { emitPostgresWorkSignalNotification } from "@chase-sets/platform-runtime/work-signal-composite";
 import type { Bench } from "./bench";
 import { id, insert, refusal, type CallerName } from "./callers";
 import type { Ask } from "./compare";
@@ -47,17 +48,16 @@ const begin = ({ databases }: Bench, n: number, state = "running") =>
 async function add(bench: Bench, n: number, from: number, all: readonly unknown[]) {
   await both(
     bench,
-    `WITH told AS (
-        INSERT INTO platform_projection_operation_events (operation_id, sequence, event_name, snapshot, created_at)
-        SELECT $1, $2::int + at - 1, 'status', said, now()
-        FROM jsonb_array_elements($3::jsonb) WITH ORDINALITY AS of(said, at) RETURNING sequence
-      )
-      SELECT pg_notify('platform_projection_operation_events', jsonb_build_object(
-        'schemaVersion', 1, 'payloadVersion', 1, 'kind', 'projection-operation.event',
-        'source', 'platform-control-plane', 'emittedAt', $4::text,
-        'payload', jsonb_build_object('operationId', $1::text, 'sequence', max(sequence)))::text) FROM told`,
-    [operationId(n), from, JSON.stringify(all), new Date().toISOString()],
+    `INSERT INTO platform_projection_operation_events (operation_id, sequence, event_name, snapshot, created_at)
+      SELECT $1, $2::int + at - 1, 'status', said, now()
+      FROM jsonb_array_elements($3::jsonb) WITH ORDINALITY AS of(said, at)`,
+    [operationId(n), from, JSON.stringify(all)],
   );
+  const payload = { operationId: operationId(n), sequence: from + all.length - 1 };
+  const envelope = { kind: "projection-operation.event", source: "platform-control-plane", payload } as const;
+  const channel = "platform_projection_operation_events";
+  for (const side of sides)
+    await emitPostgresWorkSignalNotification(bench.databases.on(side, context), { channel, envelope });
 }
 
 const become = (bench: Bench, n: number, state: string) =>

@@ -130,7 +130,7 @@ export async function toldOf(bench: Bench) {
   const answers = await compare.ask(ask);
   const [typescript, native] = sides.map((side) => {
     const { activeConnectionCount, stores } = answers[side].json<Status>();
-    const named = stores.toSorted((a, b) => a.contextName.localeCompare(b.contextName));
+    const named = [...stores].sort((a, b) => a.contextName.localeCompare(b.contextName));
     return { activeConnectionCount, stores: named };
   });
   compare.note(
