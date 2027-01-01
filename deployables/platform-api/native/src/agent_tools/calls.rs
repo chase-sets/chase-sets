@@ -29,6 +29,10 @@ use std::{collections::HashMap, sync::Arc};
 /// What the contexts offer.
 pub const OFFERED: &[&Tools] = &[
     &agents::TOOLS,
+    &chase_sets_catalog_api::agents::TOOLS,
+    &chase_sets_catalog_api::agents::changes::TOOLS,
+    &chase_sets_catalog_api::agents::many::TOOLS,
+    &chase_sets_catalog_api::agents::upkeep::TOOLS,
     &chase_sets_channels_api::agents::TOOLS,
     &chase_sets_checkout_api::agents::TOOLS,
     &chase_sets_fulfillment_api::agent_changes::TOOLS,
@@ -135,11 +139,15 @@ impl Told {
         Self::Error(stringify(&json!({ "code": code, "message": message })))
     }
 
-    /// `mcpToolErrorResult`
     fn refusal(words: &str) -> Self {
-        let content = json!([{ "type": "text", "text": words }]);
-        Self::Result(stringify(&json!({ "isError": true, "content": content })))
+        Self::Result(refusal(words))
     }
+}
+
+/// `mcpToolErrorResult`
+pub fn refusal(words: &str) -> String {
+    let content = json!([{ "type": "text", "text": words }]);
+    stringify(&json!({ "isError": true, "content": content }))
 }
 
 /// Whom a call is run for. Why somebody is not let in is what they are told, and what is kept.
@@ -289,7 +297,7 @@ impl Calls {
             return Ok(Some(Told::refusal(TOO_OFTEN)));
         }
         let arguments = given.cloned().unwrap_or_default();
-        let call = self.for_context(offer, arguments, caller, calling.clone());
+        let mut call = self.for_context(offer, arguments, caller, calling.clone());
         let admitted = self.native(offer).runs.admit(&call).await;
         if let Err(stopped) = logged(offer, admitted) {
             if room::ran_short() {
@@ -301,9 +309,13 @@ impl Calls {
         }
         let key = (offer.keeper == Some(Keeper::Platform))
             .then(|| Key::new(&offer.name, &call.arguments, call.caller.as_ref()));
+        let answers_once = call.tool.answers_once;
         if let Some(key) = &key {
             match self.kept.reserve(key).await? {
                 Found::Free => {}
+                Found::Answered(told) if answers_once && kept::succeeded(&told) => {
+                    call.is_repeat = true;
+                }
                 Found::Answered(told) => {
                     keep(Outcome::Allowed, Some(AGAIN.into()), None);
                     return Ok(Some(told));
@@ -315,6 +327,12 @@ impl Calls {
                 }
             }
         }
+        // What a repetition comes to changes nothing about its key.
+        let (key, keeper) = if call.is_repeat {
+            (None, None)
+        } else {
+            (key, offer.keeper)
+        };
         let principal = Principal {
             account: calling.asker.map(|asker| asker.caller.account_id.as_str()),
             actor: calling.asker.map(|asker| asker.caller.user_id.as_str()),
@@ -332,9 +350,11 @@ impl Calls {
             }
         };
         let ran = self.run(offer, call).await;
-        let ended = ended(ran, called, Told::refusal, offer.keeper).await;
+        let ended = ended(ran, called, Told::refusal, keeper).await;
         if let Ok(Some(ended)) = &ended {
             if let (Some(key), true, Told::Result(told)) = (&key, ended.is_known, &ended.told) {
+                let is_good_once = answers_once && ended.outcome == Outcome::Allowed;
+                let told = if is_good_once { &*kept::NOT_KEPT } else { told };
                 self.kept.complete(&offer.name, key, told).await;
             }
             keep(ended.outcome, ended.reason.clone(), None);
@@ -456,6 +476,7 @@ impl Calls {
             acting: calling.asker.map(|asker| asker.acting.clone()),
             // Nobody else was let in.
             is_operators: offer.boundary.scope == Scope::Operator,
+            is_repeat: false,
             origin: calling.origin.to_owned(),
             trace: calling.trace,
         }
@@ -616,7 +637,7 @@ mod tests {
         super::catalog::{Boundary, Catalog},
         *,
     };
-    use chase_sets_api_mounts::{Access, Acting, Context, Limits, Rule};
+    use chase_sets_api_mounts::{Access, Acting, Answers, Context, Limits, Rule};
     use std::time::Duration;
 
     #[tokio::test]
@@ -840,9 +861,13 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 19] = [
+        const COMPARED: [&str; 23] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
+            include_str!("../../../__tests__/native-parity/agent-catalog-bulk.ts"),
+            include_str!("../../../__tests__/native-parity/agent-catalog-changes.ts"),
+            include_str!("../../../__tests__/native-parity/agent-catalog-upkeep.ts"),
+            include_str!("../../../__tests__/native-parity/agent-catalog.ts"),
             include_str!("../../../__tests__/native-parity/agent-channels.ts"),
             include_str!("../../../__tests__/native-parity/agent-economics.ts"),
             include_str!("../../../__tests__/native-parity/agent-fulfillment.ts"),
@@ -862,7 +887,13 @@ mod tests {
             include_str!("../../../__tests__/native-parity/agent-support.ts"),
         ];
         /// What only asks, by a route that is sent a body to say what about.
-        const ASKS: [&str; 2] = [
+        const ASKS: [&str; 8] = [
+            "catalog.preview-bulk-blueprint-lifecycle",
+            "catalog.preview-bulk-catalog-item-edit",
+            "catalog.preview-bulk-catalog-item-lifecycle",
+            "catalog.preview-bulk-category-lifecycle",
+            "catalog.preview-bulk-publish-catalog-items",
+            "catalog.preview-product-measure-profile",
             "inventory.preview-stock-cost",
             "ordering.preview-postage-policy",
         ];

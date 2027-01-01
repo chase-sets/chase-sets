@@ -18,6 +18,7 @@ pub static TOOLS: Tools = Tools {
     tools: &[Tool {
         name: "marketplace.get-seller-attention-queue",
         same_as: (Method::GET, QUEUE),
+        answers_once: false,
         reads_too: &[],
     }],
     runs: |hosted| Arc::new(Agents(Desk::new(hosted))),

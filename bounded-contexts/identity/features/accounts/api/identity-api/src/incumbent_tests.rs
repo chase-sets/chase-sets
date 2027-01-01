@@ -250,7 +250,7 @@ fn the_typescript_is_the_one_this_follows() {
             USER_AGENTS,
             "  const updateUserProfile: McpToolHandler",
             "\n  return {",
-            0x9373_7e72_d1bf_9a1b,
+            0xd5cf_d548_a937_a26f,
         ),
         (
             KEY_AGENTS,

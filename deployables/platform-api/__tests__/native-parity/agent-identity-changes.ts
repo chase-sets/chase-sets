@@ -1,6 +1,18 @@
-import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import { keysOf, sameKept, throwAway } from "./agent-call-logs";
-import { call, expected, nobody, same, told, unavailable, wrong } from "./agent-calls";
+import { expected, nobody, told, unavailable, wrong } from "./agent-calls";
+import {
+  changes as changesOf,
+  content,
+  doors,
+  found,
+  granted,
+  inProgress,
+  internal,
+  operator,
+  unknown,
+  type Done,
+  type Row,
+} from "./agent-changing";
 import { forget, sameKeys } from "./agent-kept-keys";
 import { during, minted, throughMemberships } from "./agent-operators";
 import { atOnce, type Bench } from "./bench";
@@ -15,13 +27,7 @@ import { faceless } from "./identity-discreet";
 import { account, invented, invitation, key, member, tell, user } from "./identity-fixtures";
 import { relied, without } from "./identity-memberships";
 import { chained } from "./pricing-configuration";
-import { context, happened, off, on, type Step } from "./user-history";
-
-type Row = Readonly<Record<string, unknown>>;
-type Headers = Readonly<Record<string, string>>;
-type Given = Row | ((side: Side) => Row);
-/** Which version and status come of a change, and how many events it stores. */
-type Done = Readonly<{ version: number; status: string; stored?: number }>;
+import { happened, off, on, type Step } from "./user-history";
 
 const rename = "identity.update-account-profile";
 const suspend = "identity.suspend-account";
@@ -72,11 +78,6 @@ const sentences = {
 type Change = keyof typeof sentences;
 
 const [shop, ilse, email, phone] = strangers;
-const doors = ["front", "back"] as const satisfies readonly Door[];
-const internal = "Internal server error.";
-const unknown =
-  "The outcome of the call with this idempotency key is unknown. Look up whether it took effect. The key will not run it again.";
-const inProgress = "A matching MCP tool call is already in progress. Retry later.";
 const why = { reason: "policy-violation", reference: null };
 const later = "2027-06-30T00:00:00.000Z";
 
@@ -106,47 +107,7 @@ const ofNobody: Readonly<Record<Change, Row>> = {
 };
 const changes = Object.keys(ofNobody) as readonly Change[];
 
-let asked = 0;
-/** The owner operates the platform from the first phase on, by what the stream of their membership says. */
-const operator = ({ fixture }: Bench) => fixture.callers.owner.headers;
-/** One change under a key of its own, whose arguments may be others on each side. */
-const asks = (tool: Change, given: Given, headers: Headers) => {
-  const own = { idempotencyKey: `changed ${(asked += 1)}`, confirmed: true, confirmationText: sentences[tool] };
-  return (side: Side): Ask => call(tool, { ...own, ...(typeof given === "function" ? given(side) : given) }, headers);
-};
-/** Compares two answers without printing what they tell of somebody. */
-const alike = ({ compare }: Bench, name: string, status: number, ask: (side: Side) => Ask, door: Door = "front") =>
-  same(compare, name, status, ask, { told: (answer: Answer) => faceless(told(answer)), door });
-const content = (answer: Answer) =>
-  answer.json<Readonly<{ result?: Readonly<{ structuredContent?: Row }> }>>().result?.structuredContent;
-const found = ({ compare }: Bench, name: string, is: unknown, wanted: unknown) =>
-  compare.note(name, is === wanted ? null : `is ${String(is)}, not ${String(wanted)}`);
-
-/**
- * Asks for a change, and again at the other host. `wanted` is what comes of it, the words it is refused in, or null
- * for a refusal in whatever words both have. The second answer is the first, and nothing more is stored.
- */
-async function change(bench: Bench, name: string, tool: Change, given: Given, wanted: Done | string | null) {
-  const door = doors[asked % 2]!;
-  const ask = asks(tool, given, operator(bench));
-  const before = await events(bench);
-  const answers = await alike(bench, name, 200, ask, door);
-  const stored = (await events(bench)) - before;
-  if (wanted === null) bench.compare.note(name, wrong(answers) === null ? "is not refused" : null);
-  else expected(bench, name, answers, typeof wanted === "string" ? wanted : null);
-  if (wanted === null || typeof wanted === "string") {
-    found(bench, `${name}: its events`, stored, 0);
-    if (wrong(answers)?.startsWith(internal)) bench.compare.note(name, "failed");
-  } else {
-    const { version, status } = content(answers.native) ?? {};
-    found(bench, name, `${String(version)} ${String(status)}`, `${wanted.version} ${wanted.status}`);
-    found(bench, `${name}: its events`, stored, wanted.stored ?? 1);
-  }
-  const again = await alike(bench, `${name}, again`, 200, ask, door === "front" ? "back" : "front");
-  found(bench, `${name}, again: its words`, wrong(again), wrong(answers));
-  found(bench, `${name}, again: its events`, (await events(bench)) - before, stored);
-  return answers;
-}
+const { asks, alike, change } = changesOf("identity", sentences, (answer) => faceless(told(answer)));
 
 const active = (version: number, stored = 1): Done => ({ version, status: "active", stored });
 
@@ -159,7 +120,7 @@ async function founded({ databases }: Bench, n: number) {
   return accountId;
 }
 
-const born = (n: number): Step => [
+const born = (n: number, contactMethodId: string = id("ctm", n)): Step => [
   "created",
   {
     userId: id("usr", n),
@@ -168,30 +129,13 @@ const born = (n: number): Step => [
     familyName: "",
     primaryEmail: `agents-${n}@example.test`,
     primaryContactMethod: {
-      contactMethodId: id("ctm", n),
+      contactMethodId,
       type: "email",
       value: `agents-${n}@example.test`,
       verifiedAt: "2026-12-01T00:00:00.000Z",
     },
   },
 ];
-
-async function granted({ databases }: Bench, n: number, roleKey: string, accountId: string, person = n) {
-  const membershipId = id("mbr", n);
-  for (const side of sides)
-    await createPostgresEventStore({ pool: databases.on(side, "identity") }).appendToStream({
-      streamId: `identity.membership-${membershipId}`,
-      expectedVersion: "any",
-      context: context(id("usr", 9)),
-      events: [
-        {
-          eventType: "identity.membership.granted",
-          payload: { membershipId, userId: id("usr", person), accountId, roleKey },
-        },
-      ],
-    });
-  return membershipId;
-}
 
 /** Whoever does not operate the platform is told nothing of what these do. */
 export async function everybody(bench: Bench) {
@@ -303,9 +247,10 @@ export async function closed(bench: Bench) {
 
 export async function peopled(bench: Bench) {
   const { databases } = bench;
-  const [one, other] = [id("usr", 600), id("usr", 601)];
+  const [one, other, first] = [id("usr", 600), id("usr", 601), id("usr", 602)];
   await happened(bench, one, [born(600)]);
   await happened(bench, other, [born(601)]);
+  await happened(bench, first, [born(602, `${first}-primary-email`)]);
   await bench.sync();
   const names = { userId: one, displayName: ` ${ilse} `, givenName: "Ilse", familyName: "Marrowby" };
   await change(bench, "somebody who is named", renameUser, names, active(2));
@@ -333,6 +278,16 @@ export async function peopled(bench: Bench) {
   await change(bench, "a phone that is proved again", prove, contact, active(6));
   const theirs = { userId: one, contactMethodId: id("ctm", 601) };
   await change(bench, "another's address that is proved", prove, theirs, null);
+  for (const [name, contactMethodId] of [
+    ["the address somebody else registered with", `${other}-primary-email`],
+    ["a phone as if it were registered", `${one}-primary-phone`],
+    ["a person as a contact", one],
+    ["a contact of spaces", " "],
+  ] as const)
+    await change(bench, `${name}, proved`, prove, { userId: one, contactMethodId }, null);
+  const registered = { userId: first, contactMethodId: ` ${first}-primary-email` };
+  await change(bench, "the address somebody registered with, proved", prove, registered, active(2));
+  await change(bench, "the address somebody registered with, proved again", prove, registered, active(3));
   await forget(bench);
 
   const way = (authMethod: string, userId = one) => ({ userId, authMethod });
@@ -348,9 +303,9 @@ export async function peopled(bench: Bench) {
   await change(bench, "given back", reactivateUser, { userId: one }, active(12));
 
   // Whoever operates the platform keeps a way to sign in.
-  const boss = id("usr", 602);
-  await happened(bench, boss, [born(602)]);
-  await granted(bench, 602, "platform-admin", accounts.platform);
+  const boss = id("usr", 603);
+  await happened(bench, boss, [born(603)]);
+  await granted(bench, 603, "platform-admin", accounts.platform);
   await bench.sync();
   const last = "Nothing was changed: this is the only way left to sign in to this account.";
   await change(bench, "the last way of an operator", letInNoMore, way("magic-link", boss), last);

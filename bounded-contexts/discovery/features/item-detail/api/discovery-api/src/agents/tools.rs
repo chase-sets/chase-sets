@@ -34,6 +34,7 @@ const fn tool(name: &'static str, path: &'static str, reads_too: &'static [&'sta
     Tool {
         name,
         same_as: (Method::GET, path),
+        answers_once: false,
         reads_too,
     }
 }
@@ -42,6 +43,7 @@ const fn change(name: &'static str, path: &'static str) -> Tool {
     Tool {
         name,
         same_as: (Method::POST, path),
+        answers_once: false,
         reads_too: &[],
     }
 }
@@ -258,6 +260,7 @@ mod tests {
             caller: None,
             acting: None,
             is_operators: false,
+            is_repeat: false,
             origin: "https://shop.example".into(),
             trace: None,
         }

@@ -34,6 +34,9 @@ pub struct Tool {
     pub name: &'static str,
     /// The route that does the same. Where that one is left to the TypeScript API, the tool is too.
     pub same_as: (Method, &'static str),
+    /// `repeat`: whether its answer is good only once or for minutes, as a link to a hosted page is. The host keeps
+    /// no such answer. A repetition of a call that succeeded runs the tool again, with [`ToolCall::is_repeat`].
+    pub answers_once: bool,
     /// The other `GET` routes whose reads it tells. It is left to the TypeScript API with any of them too.
     pub reads_too: &'static [&'static str],
 }
@@ -48,6 +51,9 @@ pub struct ToolCall {
     pub acting: Option<Acting>,
     /// Whether Identity says that the caller operates the platform, which the host asks for an operators' tool.
     pub is_operators: bool,
+    /// Whether the change was made already under this key. The tool then makes the answer anew, and changes nothing
+    /// else.
+    pub is_repeat: bool,
     /// The origin the caller used.
     pub origin: String,
     pub trace: Option<Trace>,
@@ -188,7 +194,7 @@ pub type Admitting<'a> = Pin<Box<dyn Future<Output = Result<(), Stopped>> + Send
 ///
 /// The host has seen that a change has a key. Where the catalog names the context as the authority of keys, it
 /// is the one that makes the change once under that key. For every other change the host keeps the key, and
-/// calls this once.
+/// calls this once, and again only for a tool that [`Tool::answers_once`].
 pub trait Runs: Send + Sync {
     /// The routes whose changes a tool may make besides that of [`Tool::same_as`]. It is left to the TypeScript
     /// API with any of them. None where this host lacks what the tool needs, which leaves it there too.
@@ -215,6 +221,7 @@ mod tests {
     static TOOL: Tool = Tool {
         name: "lists.add-line",
         same_as: (Method::POST, "/api/lists/{listId}/lines"),
+        answers_once: false,
         reads_too: &[],
     };
 
@@ -228,6 +235,7 @@ mod tests {
             caller: None,
             acting: None,
             is_operators: false,
+            is_repeat: false,
             origin: String::new(),
             trace: None,
         }

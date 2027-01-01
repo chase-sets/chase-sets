@@ -130,6 +130,7 @@ const fn tool(name: &'static str, path: &'static str) -> Tool {
     Tool {
         name,
         same_as: (Method::POST, path),
+        answers_once: false,
         reads_too: &[],
     }
 }
@@ -142,6 +143,7 @@ pub static TOOLS: Tools = Tools {
         Tool {
             name: CREATE,
             same_as: (Method::POST, IMPORTS),
+            answers_once: false,
             reads_too: &[LOCATIONS],
         },
         tool(COMMIT, IMPORT_COMMIT),
