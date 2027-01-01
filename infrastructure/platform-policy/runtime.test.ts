@@ -576,7 +576,12 @@ describe("a policy change whose COMMIT got no answer", () => {
     const runtime = createPolicyRuntime({ eventStore: losingAnswers(eventStore).eventStore, db });
 
     await expect(
-      runtime.revisePolicyDocument(gracePeriodPolicy, documentId, { ...createParams, value: { graceDays: 6 } }, context),
+      runtime.revisePolicyDocument(
+        gracePeriodPolicy,
+        documentId,
+        { ...createParams, value: { graceDays: 6 } },
+        context,
+      ),
     ).rejects.toSatisfy(isPgCommitOutcomeUnknown);
   });
 
