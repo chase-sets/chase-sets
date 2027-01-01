@@ -14,10 +14,10 @@ use crate::{
     starting::Lifetimes,
 };
 use chase_sets_api_mounts::{
-    Answer, Hosted, Limit,
+    Answer, Failed, Hosted, Limit,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{NewEvent, create_id, now};
+use chase_sets_event_store::{NewEvent, Pool, create_id, now};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -74,6 +74,31 @@ pub const CODES: [Surface; 2] = [
         key: "AUTH_PHONE_CODE_REQUEST_IP",
     },
 ];
+
+/// What signs somebody in once.
+pub struct Link<'a> {
+    pub id: &'a str,
+    pub user: Option<&'a str>,
+    pub email: &'a str,
+    pub token: &'a str,
+    /// Whether the worker sends it, which then has to be able to read it.
+    pub is_delivered: bool,
+    pub expires_at: &'a str,
+}
+
+pub async fn keep(db: &Pool, link: &Link<'_>) -> Result<(), Failed> {
+    let hash = secrets::hashed(link.token);
+    let binds = [
+        Bind::Text(link.id),
+        Bind::Maybe(link.user),
+        Bind::Text(link.email),
+        Bind::Text(&hash),
+        Bind::Maybe(link.is_delivered.then_some(link.token)),
+        Bind::Text(link.expires_at),
+    ];
+    rows::all(db, KEEP_LINK, &binds).await?;
+    Ok(())
+}
 
 pub struct Requests {
     pub admission: Admission,
@@ -136,16 +161,15 @@ impl Requests {
             secrets::opaque("magic"),
             lifetimes.link_ends()?,
         );
-        let hash = secrets::hashed(&token);
-        let binds = [
-            Bind::Text(&id),
-            Bind::Maybe(user.as_deref()),
-            Bind::Text(&email),
-            Bind::Text(&hash),
-            Bind::Text(&token),
-            Bind::Text(&expires_at),
-        ];
-        rows::all(changes.db, KEEP_LINK, &binds).await?;
+        let link = Link {
+            id: &id,
+            user: user.as_deref(),
+            email: &email,
+            token: &token,
+            is_delivered: true,
+            expires_at: &expires_at,
+        };
+        keep(changes.db, &link).await?;
         let payload = json!({
             "tokenId": id,
             "userId": user,

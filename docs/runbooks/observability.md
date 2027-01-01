@@ -75,6 +75,7 @@ Starter alerts intentionally stay low-noise:
 - pending projection freshness rows with sanitized last-error presence;
 - UCP signature verification failures;
 - UCP idempotency conflicts;
+- agent tool calls that fail on our side ([Agent Tool Failure Alert](./ucp-agent-commerce.md#agent-tool-failure-alert));
 - a refund that was reserved over 15 minutes ago and that Stripe was never asked for ([Refund Waiting On The Payment Processor](./checkout-support-operations.md#refund-waiting-on-the-payment-processor));
 - no worker running projections in staging or in production ([Missing Worker Alert](./projection-operations.md#missing-worker-alert)).
 

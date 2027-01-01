@@ -114,6 +114,9 @@ export type StripeStandIns = Readonly<{
   close: () => Promise<void>;
 }>;
 
+/** Without its length, which would be the first difference of all. */
+const unmeasured = (request: string) => request.replace(/content-length: \d+/u, "content-length");
+
 /** Stands in for Stripe on this machine, for each side alone, and keeps every request to the byte. */
 export async function startStripe(): Promise<StripeStandIns> {
   const [typescript, native] = await Promise.all(sides.map(standIn));
@@ -138,8 +141,8 @@ export async function startStripe(): Promise<StripeStandIns> {
       const [one, other] = sides.map((side) => {
         const all = asked()[side].map((request) => {
           const text = JSON.stringify(request);
-          // An id behind an escaped colon, slash or equals sign looks like the end of a longer word.
-          return twins ? text.replaceAll(/%(?:3A|2F|3D)/gu, "$& ") : text;
+          // An id behind an escaped colon, slash, comma or equals sign looks like the end of a longer word.
+          return twins ? text.replaceAll(/%(?:2C|2F|3A|3D)/gu, "$& ") : text;
         });
         return isUnordered ? all.sort() : all;
       }) as [string[], string[]];
@@ -148,7 +151,9 @@ export async function startStripe(): Promise<StripeStandIns> {
       const at = one.findIndex((request, n) =>
         twins ? twins.difference(request, other[n]!) !== null : request !== other[n],
       );
-      return at < 0 ? null : `asked Stripe ${one[at]} and ${other[at]}`;
+      if (at < 0) return null;
+      const what = twins ? ` (${twins.difference(unmeasured(one[at]!), unmeasured(other[at]!))})` : "";
+      return `asked Stripe${what} ${one[at]} and ${other[at]}`;
     },
     close: async () => {
       for (const side of sides) await both[side].close();

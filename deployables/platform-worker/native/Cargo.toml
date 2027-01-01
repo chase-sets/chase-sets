@@ -285,6 +285,7 @@ discovery-projections = [
     "dep:chase-sets-support-request-page-runner",
     "dep:chase-sets-support-return-label-runner",
     "dep:chase-sets-support-shipment-source-runner",
+    "dep:chase-sets-worker-front",
     "dep:chase-sets-worker-settings",
     "dep:getrandom",
     "dep:libc",
@@ -604,6 +605,7 @@ chase-sets-object-storage = { path = "../../../infrastructure/object-storage/nat
 chase-sets-observability = { path = "../../../infrastructure/observability/native", optional = true }
 chase-sets-ses-email = { path = "../../../infrastructure/ses-email/native", optional = true }
 chase-sets-stripe = { path = "../../../infrastructure/stripe-connect/native", optional = true }
+chase-sets-worker-front = { path = "../../../infrastructure/platform-runtime/native-worker-front", optional = true }
 chase-sets-worker-settings = { path = "../../../infrastructure/platform-runtime/native-worker-settings", optional = true }
 serde_json = "1"
 

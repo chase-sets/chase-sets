@@ -8,10 +8,11 @@ use rustls::pki_types::{CertificateDer, DnsName, pem::PemObject};
 use rustls::{ClientConfig, RootCertStore};
 use std::env;
 use std::ffi::OsStr;
-use std::future::Future;
+use std::future::{Future, poll_fn};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tokio_postgres::{Client, Config, config::SslMode};
+use tokio_postgres::tls::MakeTlsConnect;
+use tokio_postgres::{AsyncMessage, Client, Config, Connection, Socket, config::SslMode};
 use tokio_postgres_rustls::MakeRustlsConnect;
 use url::{Host, Url};
 
@@ -234,6 +235,32 @@ pub async fn connect_noticing(
     open(input, Some(loss)).await
 }
 
+/// [`connect_noticing`], whose driver also calls `heard` with what each notification says on a channel
+/// that the caller listens on. Nobody has verified that.
+pub async fn connect_hearing(
+    input: &str,
+    loss: PeerLoss,
+    heard: impl Fn(&str) + Send + 'static,
+) -> Result<
+    (
+        ManagedClient,
+        impl Future<Output = Result<(), ConnectionError>> + Send + 'static,
+    ),
+    ConnectionError,
+> {
+    let (client, mut driver) = start(input, Some(loss)).await?;
+    Ok((ManagedClient(client), async move {
+        loop {
+            match poll_fn(|cx| driver.poll_message(cx)).await {
+                Some(Ok(AsyncMessage::Notification(said))) => heard(said.payload()),
+                Some(Ok(_)) => {}
+                Some(Err(_)) => return Err(ConnectionError::ConnectionFailed),
+                None => return Ok(()),
+            }
+        }
+    }))
+}
+
 async fn open(
     input: &str,
     loss: Option<PeerLoss>,
@@ -244,6 +271,15 @@ async fn open(
     ),
     ConnectionError,
 > {
+    let (client, driver) = start(input, loss).await?;
+    Ok((ManagedClient(client), async move {
+        driver.await.map_err(|_| ConnectionError::ConnectionFailed)
+    }))
+}
+
+type Driver = Connection<Socket, <MakeRustlsConnect as MakeTlsConnect<Socket>>::Stream>;
+
+async fn start(input: &str, loss: Option<PeerLoss>) -> Result<(Client, Driver), ConnectionError> {
     if env::var("NODE_TLS_REJECT_UNAUTHORIZED").as_deref() == Ok("0") {
         return Err(ConnectionError::UnverifiedTransport);
     }
@@ -263,13 +299,9 @@ async fn open(
     if let Some(loss) = loss {
         loss.notice(&mut cfg);
     }
-    let (client, driver) = cfg
-        .connect(transport(&trust.ca)?)
+    cfg.connect(transport(&trust.ca)?)
         .await
-        .map_err(|error| failed(error.code().map(|state| state.code())))?;
-    Ok((ManagedClient(client), async move {
-        driver.await.map_err(|_| ConnectionError::ConnectionFailed)
-    }))
+        .map_err(|error| failed(error.code().map(|state| state.code())))
 }
 
 #[cfg(test)]

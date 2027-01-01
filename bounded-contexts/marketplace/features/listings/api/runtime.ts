@@ -16,7 +16,7 @@ import { createEventStoreError, type EventStoreError } from "@chase-sets/event-c
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createPostgresAggregateSnapshotStore } from "@chase-sets/event-core-postgres";
+import { createPostgresAggregateSnapshotStore, isPgCommitOutcomeUnknown } from "@chase-sets/event-core-postgres";
 import { inventoryItemIdForDraftRow } from "@chase-sets/inventory-draft-listing";
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
 import {
@@ -1169,8 +1169,15 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     return resolved.value;
   }
 
+  /**
+   * Whether another change came first, so the command can be decided again. After a COMMIT without an answer it can't:
+   * the change may be stored, also a moment later, and deciding again could refuse what was done.
+   */
   function isConcurrencyConflict(error: unknown): error is EventStoreError {
-    return Boolean(error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict");
+    return (
+      Boolean(error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict") &&
+      !isPgCommitOutcomeUnknown(error)
+    );
   }
 
   /**
