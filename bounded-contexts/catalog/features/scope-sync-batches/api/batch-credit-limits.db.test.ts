@@ -601,9 +601,9 @@ const periodUnknown =
       await expect(services.scopeSyncBatches.resume({ batchId: second, context })).rejects.toMatchObject(
         refusal(first),
       );
-      await services.scopeSyncBatches.resume({ batchId: first, context });
       await services.scopeSyncBatches.cancel({ batchId: first, context });
       expect(await statuses()).toEqual(["failed"]);
+      await services.scopeSyncBatches.resume({ batchId: second, context });
     });
 
     it("stops an import on cancel that its set is not linked to yet", async () => {
@@ -641,6 +641,43 @@ const periodUnknown =
         "SELECT result FROM catalog_source_observation_integration_durable_jobs WHERE job_kind='import'",
       );
       expect(JSON.stringify(rows)).toContain("The batch of this import was cancelled.");
+    });
+
+    it("starts nothing of a cancelled batch again until its paid import has ended", async () => {
+      const batchId = await confirm(["op1", "op2"], 9);
+      await turn();
+      const { scopeRecordId: importing } = (await batch(batchId)).units.find((unit) => unit.syncRunId)!;
+      const idle = importing === "op1" ? "op2" : "op1";
+      await cancelRows(pool, batchId);
+      const { resume, retryUnit } = services.scopeSyncBatches;
+      const again = [
+        () => resume({ batchId, context }),
+        () => retryUnit({ batchId, scopeRecordId: importing, context }),
+        () => retryUnit({ batchId, scopeRecordId: idle, context }),
+      ];
+      for (const attempt of again) await expect(attempt()).rejects.toMatchObject(refusal(batchId));
+      expect((await batch(batchId)).status).toBe("cancelled");
+      await services.sourceObservations.processNextIntegrationJob({ claimOwnerId: "import", claimTtlMs: 30_000 });
+      expect(otherRequests).toEqual([]);
+      await ended("failed");
+      await retryUnit({ batchId, scopeRecordId: idle, context });
+      expect((await standing(batchId))[idle]![0]).toBe("queued");
+    });
+
+    it("tries a failed set again only once its own paid import has ended", async () => {
+      const batchId = await confirm(["op1", "op2"], 9);
+      await turn();
+      await turn();
+      await pool.query("UPDATE catalog_scope_sync_batch_units SET state='failed' WHERE scope_record_id='op1'");
+      const retry = () => services.scopeSyncBatches.retryUnit({ batchId, scopeRecordId: "op1", context });
+      await expect(retry()).rejects.toMatchObject(refusal(batchId));
+      await pool.query(
+        `UPDATE catalog_source_observation_integration_durable_jobs SET status='failed'
+         WHERE job_kind='import' AND payload->>'syncRunId'=(SELECT sync_run_id FROM catalog_scope_sync_batch_units WHERE scope_record_id='op1')`,
+      );
+      // The import of the other set still runs.
+      await retry();
+      expect((await standing(batchId)).op1![0]).toBe("queued");
     });
 
     it.each([true, false])(

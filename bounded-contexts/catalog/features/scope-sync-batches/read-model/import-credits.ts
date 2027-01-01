@@ -131,20 +131,6 @@ export function storeBatchImport<T>(
 }
 
 /**
- * Whether the batch that a run imports for was cancelled. Cancelling a batch cancels its imports too; this stops one
- * that the cancel could not reach.
- */
-export async function isBatchOfRunCancelled(db: PgQueryable, syncRunId: string): Promise<boolean> {
-  const { rows } = await db.query(
-    `SELECT 1 FROM catalog_source_observation_integration_durable_jobs AS run
-     JOIN catalog_scope_sync_batches AS batch ON batch.batch_id = run.payload->>'batchId'
-     WHERE run.job_id = $1 AND run.job_kind = 'catalog-sync-scope' AND batch.status = 'cancelled'`,
-    [syncRunId],
-  );
-  return rows.length > 0;
-}
-
-/**
  * A worker that stalled may come back after its set was cancelled and started again, or after another worker took its
  * claim over and linked a run. The set is then no longer its to import.
  */

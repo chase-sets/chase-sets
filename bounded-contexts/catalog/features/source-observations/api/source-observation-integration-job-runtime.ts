@@ -13,7 +13,7 @@ import { stoppedByWorker } from "@chase-sets/platform-runtime/worker-stop";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
-import { isBatchOfRunCancelled } from "../../scope-sync-batches/read-model/import-credits";
+import { createScopeSyncBatchStore } from "../../scope-sync-batches/read-model/store";
 import { listSourceObservationIdsForReapply, type SourceObservationFilterScope } from "../read-model/queries";
 import { assertProductCoordinateImportAllowed } from "./providers/product-coordinate-import-guard";
 import {
@@ -1185,7 +1185,7 @@ export function createSourceObservationIntegrationJobRuntime({
       beforeProviderRequest: async () => {
         throwIfJobRunCancelled(input.context);
         await jobContext.renew();
-        if (input.job.syncRunId && (await isBatchOfRunCancelled(deps.db, input.job.syncRunId)))
+        if (await createScopeSyncBatchStore(deps.db).isPaidImportCancelled(input.job.jobId))
           throw new Error("The batch of this import was cancelled.");
       },
       runImportSideEffect: createSourceObservationSideEffectRunner(jobContext),

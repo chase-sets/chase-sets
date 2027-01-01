@@ -2,6 +2,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   providerConcurrencyAvailable,
+  ScopeSyncBatchOverlapError,
   scopeSyncBatchStatusFromUnits,
   type ScopeSyncBatchBudget,
   type ScopeSyncBatchPlannedScope,
@@ -284,6 +285,31 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     return result.rows.map((row) => row.job_id);
   }
 
+  /** Whether a paid import belongs to a batch that was cancelled. It may be one that the cancel could not reach. */
+  async function isPaidImportCancelled(jobId: string): Promise<boolean> {
+    const result = await db.query(
+      `SELECT 1 FROM (${activePaidImportsSql}) AS import
+       JOIN catalog_scope_sync_batches batch ON batch.batch_id = import.batch_id
+       WHERE import.job_id = $1 AND batch.status = 'cancelled'`,
+      [jobId],
+    );
+    return result.rows.length > 0;
+  }
+
+  /**
+   * A set is not started again while an import that was asked for it still runs: the new one could be paid for as well.
+   * Of a cancelled batch no set is, because its imports stop on finding it cancelled.
+   */
+  async function refuseWhileImporting(batch: ScopeSyncBatchSnapshot, scopeRecordId?: string): Promise<void> {
+    const active = await db.query(
+      `SELECT 1 FROM (${activePaidImportsSql}) AS import
+       WHERE batch_id = $1 AND ($2::text IS NULL OR scope_record_id = $2)
+       LIMIT 1`,
+      [batch.batchId, batch.status === "cancelled" ? null : scopeRecordId],
+    );
+    if (active.rows.length > 0) throw new ScopeSyncBatchOverlapError(batch.batchId);
+  }
+
   /** Whoever changes what a batch stands at takes turns, and sees what the one before it stored. */
   async function lockBatch(batchId: string): Promise<void> {
     await db.query("SELECT 1 FROM catalog_scope_sync_batches WHERE batch_id = $1 FOR UPDATE", [batchId]);
@@ -468,6 +494,7 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     const batch = await get(batchId, context);
     if (!batch) return null;
     if (batch.status !== "cancelled") return batch;
+    await refuseWhileImporting(batch);
     await db.query(
       `UPDATE catalog_scope_sync_batch_units
        SET state = 'queued', sync_run_id = NULL, error_message = NULL, completed_at = NULL, updated_at = now()
@@ -491,14 +518,15 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     await lockBatch(batchId);
     const batch = await get(batchId, context);
     if (!batch) return null;
-    const requeued = await db.query<{ scope_record_id: string }>(
+    const state = batch.units.find((unit) => unit.scopeRecordId === scopeRecordId)?.state;
+    if (state !== "failed" && state !== "cancelled") return batch;
+    await refuseWhileImporting(batch, scopeRecordId);
+    await db.query(
       `UPDATE catalog_scope_sync_batch_units
        SET state = 'queued', sync_run_id = NULL, error_message = NULL, completed_at = NULL, updated_at = now()
-       WHERE batch_id = $1 AND scope_record_id = $2 AND state IN ('failed', 'cancelled')
-       RETURNING scope_record_id`,
+       WHERE batch_id = $1 AND scope_record_id = $2`,
       [batchId, scopeRecordId],
     );
-    if (requeued.rows.length === 0) return batch;
     await db.query(
       `UPDATE catalog_scope_sync_batches SET status = 'queued', completed_at = NULL, updated_at = now() WHERE batch_id = $1`,
       [batchId],
@@ -538,6 +566,7 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     findUnderWay,
     findPaidOverlap,
     listActivePaidImports,
+    isPaidImportCancelled,
     listUnits,
     cancel,
     resume,

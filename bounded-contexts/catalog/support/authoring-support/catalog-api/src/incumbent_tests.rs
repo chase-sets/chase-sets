@@ -1909,7 +1909,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCHES,
             "  async function findCompletedByFingerprint(",
             "  async function listUnits(",
-            0x6ea0_2114_b3df_18af,
+            0x148a_b38c_f8f6_9a3f,
         ),
         (
             BATCHES,
@@ -1927,7 +1927,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCHES,
             "  async function cancel(batchId: string",
             "  async function markBatchRunning(",
-            0x8836_8665_4f11_9546,
+            0xc1a4_a9d1_55ca_b971,
         ),
         (
             BATCHES,
