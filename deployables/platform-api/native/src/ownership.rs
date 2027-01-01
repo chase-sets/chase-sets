@@ -234,6 +234,7 @@ fn matches(template: &str, path: &str) -> bool {
     loop {
         match (wanted.next(), given.next()) {
             (None, None) => return true,
+            (Some(wanted), Some(_)) if wanted.starts_with("{*") => return true,
             (Some(wanted), Some(given)) if parameter(wanted) || wanted == given => {}
             _ => return false,
         }
@@ -388,6 +389,18 @@ mod tests {
             (Method::POST, "/api/other"),
         ] {
             assert_eq!(path(&ownership, method, unowned), None, "{unowned}");
+        }
+    }
+
+    #[test]
+    fn the_rest_of_a_path_has_at_least_one_part() {
+        for (path, is_so) in [
+            ("/files/a", true),
+            ("/files/a/b/c", true),
+            ("/files", false),
+            ("/other/a", false),
+        ] {
+            assert_eq!(matches("/files/{*key}", path), is_so, "{path}");
         }
     }
 
