@@ -147,7 +147,7 @@ if the scopes still come to the same. `src/batch.rs` has the rules, and
    nothing it asked for can have changed. `importAgain` with `previewedAt` starts another one, once for each preview.
 5. A batch is stored under the lock of the ledger, and only while no other work holds the account's credits and
    every count it was planned by is still the one that is kept. Otherwise it is 409 `count-acquisition-refused`.
-6. One batch is planned at a time in each process.
+6. One batch is planned at a time in each process. Others wait for it, also while it waits for Scrydex.
 
 A batch of more than 250 scopes is left to the TypeScript API, before a provider is asked. One for which the host
 has no room is left to it as well, as long as nothing was stored. That may be after the check, so that API may ask
@@ -197,7 +197,7 @@ In the Catalog's database:
    `catalog_provider_refresh_schedule`.
 4. For a batch, `SELECT` on `catalog_scope_records`, `catalog_provider_scope_mappings`, `catalog_scope_sync_state`,
    `catalog_merge_candidates`, `catalog_provider_option_query_cache`,
-   `catalog_source_observation_integration_durable_jobs` and `catalog_scope_sync_count_capture_history`, and
+   `catalog_source_observation_integration_durable_jobs` and `catalog_provider_scope_observations`, and
    `SELECT, INSERT` on `catalog_scope_sync_batches` and `catalog_scope_sync_batch_units`.
 
 ## What it promises
@@ -232,7 +232,8 @@ These answers differ from those of the TypeScript API:
     TypeScript API answers 500.
 11. Planning a batch asks Scrydex at most once for the check that is not taken from the cache, and not once for
     each of its scopes.
-12. A preview whose check of the account cannot be kept is 500, and not told with that as a blocker.
+12. A preview or a confirmation whose check of the account cannot be kept is 500, and not told with that as a
+    blocker.
 13. A `previewedAt` in a form that is not ISO 8601 with a zone is left to the TypeScript API.
 
 ## Proof
