@@ -78,7 +78,7 @@ pub use feedback::list as platform_feedback;
 pub use policies::GOVERNED as POLICIES;
 pub use queue::waiting as waiting_cases;
 pub use reported::list as reported_content;
-pub use routes::{CONTEXT, PROJECTIONS};
+pub use routes::{CONTEXT, PROJECTIONS, photos_left};
 
 /// The context, as events, databases and counters name it.
 const NAME: &str = "platform-operations";

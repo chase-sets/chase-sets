@@ -27,7 +27,7 @@ use chase_sets_api_mounts::{
 use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_object_storage::Bucket;
-use chase_sets_support_evidence_pictures::{BUCKET_SETTINGS, PICTURE_SETTINGS, bucket};
+use chase_sets_support_evidence_pictures::{Able, BUCKET_SETTINGS, PICTURE_SETTINGS, bucket};
 use http::{Method, StatusCode};
 use std::sync::Arc;
 
@@ -207,6 +207,12 @@ macro_rules! projections {
             }],
         }),+]
     };
+}
+
+/// The route that takes a facility's picture, which a host leaves to the TypeScript API without a bucket or the
+/// program that draws it.
+pub fn pictures_left(setting: impl Fn(&str) -> Option<String>) -> Option<(Method, &'static str)> {
+    (!Able::of(setting).draws).then_some((Method::POST, PICTURES))
 }
 
 pub static CONTEXT: Context = Context {

@@ -23,7 +23,7 @@ use chase_sets_api_mounts::{
 use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_policy_documents::{self as documents, reads};
 use chase_sets_settlement_payout_review_hold::Decider;
-use chase_sets_support_evidence_pictures::{BUCKET_SETTINGS, PICTURE_SETTINGS};
+use chase_sets_support_evidence_pictures::{Able, BUCKET_SETTINGS, PICTURE_SETTINGS};
 use http::Method;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -357,6 +357,21 @@ const fn projection(name: &'static str, subscriptions: &'static [Subscription]) 
 
 const fn from(source: &'static str, checkpoint: &'static str) -> Subscription {
     Subscription { source, checkpoint }
+}
+
+/// The routes of photos that a host with these settings leaves to the TypeScript API: all without a bucket, and
+/// those that take some without the program that draws them.
+pub fn photos_left(
+    setting: impl Fn(&str) -> Option<String>,
+) -> impl Iterator<Item = (Method, &'static str)> {
+    let able = Able::of(setting);
+    let routes = [
+        (able.shows, Method::GET, PHOTO),
+        (able.draws, Method::POST, PHOTOS),
+        (able.draws, Method::POST, INTAKE),
+    ];
+    let left = routes.into_iter().filter(|(is_able, ..)| !is_able);
+    left.map(|(_, method, path)| (method, path))
 }
 
 /// In the order the TypeScript API runs them, which is how it names those that are behind.

@@ -4,7 +4,7 @@
 use crate::Pictures;
 use chase_sets_object_storage::{Bucket, Settings};
 use chase_sets_picture_maker::Maker;
-use std::path::PathBuf;
+use std::{collections::HashMap, path::PathBuf};
 
 const KIND: &str = "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND";
 const BUCKET: &str = "MARKETPLACE_LISTING_PHOTO_S3_BUCKET";
@@ -49,6 +49,30 @@ pub fn pictures<'a>(of: impl Fn(&str) -> Option<&'a str>) -> Option<Pictures> {
     Maker::new(path(MAKER)?, path(LIBRARY)?).map(Pictures::new)
 }
 
+/// What a host can do with pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Able {
+    pub shows: bool,
+    /// Whether it may take some. It still has to draw them as the TypeScript API does.
+    pub draws: bool,
+}
+
+impl Able {
+    /// A host with these settings.
+    pub fn of(setting: impl Fn(&str) -> Option<String>) -> Self {
+        let names = BUCKET_SETTINGS.into_iter().chain(PICTURE_SETTINGS);
+        let set: HashMap<&str, String> = names
+            .filter_map(|name| Some((name, setting(name)?)))
+            .collect();
+        let of = |name: &str| set.get(name).map(String::as_str);
+        let shows = bucket(of).is_some();
+        Self {
+            shows,
+            draws: shows && pictures(of).is_some(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +114,29 @@ mod tests {
             settings.push((name, value));
             assert_eq!(is_one(&settings), is_so, "{name} {value}");
         }
+    }
+
+    #[test]
+    fn a_host_without_a_bucket_does_nothing_with_pictures() {
+        let here = std::env::temp_dir().to_str().unwrap().to_owned();
+        let able = |without: &str| {
+            Able::of(|name| {
+                let value = match name {
+                    _ if name == without => return None,
+                    KIND => "s3",
+                    ENDPOINT => "https://pictures.test",
+                    PATH_STYLE => "true",
+                    MAKER | LIBRARY => &here,
+                    _ => "given",
+                };
+                Some(value.to_owned())
+            })
+        };
+        let told = |shows, draws| Able { shows, draws };
+        assert_eq!(able(""), told(true, true));
+        assert_eq!(able(MAKER), told(true, false));
+        assert_eq!(able(LIBRARY), told(true, false));
+        assert_eq!(able(BUCKET), told(false, false));
     }
 
     #[test]

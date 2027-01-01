@@ -52,7 +52,7 @@ mod taking;
 mod unshipped;
 mod webhook;
 
-pub use routes::CONTEXT;
+pub use routes::{CONTEXT, pictures_left};
 
 use chase_sets_api_mounts::{Failed, rows};
 use serde_json::{Map, Value};

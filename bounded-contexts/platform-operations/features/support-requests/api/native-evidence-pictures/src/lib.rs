@@ -17,7 +17,7 @@ mod place;
 #[cfg(test)]
 mod tests;
 
-pub use place::{BUCKET_SETTINGS, PICTURE_SETTINGS, bucket, pictures};
+pub use place::{Able, BUCKET_SETTINGS, PICTURE_SETTINGS, bucket, pictures};
 
 /// `SUPPORT_EVIDENCE_ATTACHMENT_MAX_BYTES`, for the picture that comes and for the one that is kept.
 pub const MOST: usize = 10 * 1024 * 1024;

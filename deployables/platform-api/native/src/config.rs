@@ -370,6 +370,11 @@ impl Config {
             ownership.hand_back(&Method::POST, ACTIVATED);
         }
 
+        let photos = chase_sets_platform_operations_api::photos_left(set);
+        for (method, path) in photos.chain(chase_sets_fulfillment_api::pictures_left(set)) {
+            ownership.hand_back(&method, path);
+        }
+
         if set(CURSOR_SECRET).is_some() {
             ownership.hand_back(&Method::GET, realtime::ACCOUNT);
             ownership.hand_back(&Method::GET, realtime::PUBLIC);
@@ -1058,6 +1063,47 @@ mod tests {
             "tcgdex",
             REAPPLY
         ));
+    }
+
+    #[test]
+    fn photos_are_native_only_with_a_place_to_keep_them_and_a_program_to_draw_them() {
+        let photos = "/api/marketplace/support-requests/case/attachments";
+        let one = format!("{photos}/one");
+        let taken = [
+            photos,
+            "/api/marketplace/support-requests/participant-attempts/one/attachments",
+            "/api/marketplace/operations/return-intake/evidence",
+        ];
+        let native = |more: &[(&str, &str)]| {
+            let owned = built("fulfillment,platform-operations", more).ownership;
+            let none = HeaderMap::new();
+            let is_native =
+                |method: &Method, path: &str| owned.route(method, path, None, &none).is_some();
+            // What a case is does not depend on any of it.
+            let case = "/api/marketplace/support-requests/case";
+            assert!(is_native(&Method::GET, case));
+            (
+                is_native(&Method::GET, &one),
+                taken.map(|path| is_native(&Method::POST, path)),
+            )
+        };
+        let bucket = [
+            ("MARKETPLACE_LISTING_PHOTO_STORAGE_KIND", "s3"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_BUCKET", "photos"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_REGION", "auto"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID", "id"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY", "secret"),
+        ];
+        let here = std::env::temp_dir();
+        let here = here.to_str().unwrap();
+        let program = [
+            ("NATIVE_LISTING_PICTURE_MAKER", here),
+            ("NATIVE_LISTING_PICTURE_LIBRARY", here),
+        ];
+        assert_eq!(native(&[]), (false, [false; 3]));
+        assert_eq!(native(&program), (false, [false; 3]));
+        assert_eq!(native(&bucket), (true, [false; 3]));
+        assert_eq!(native(&[&bucket[..], &program].concat()), (true, [true; 3]));
     }
 
     #[test]

@@ -142,7 +142,7 @@ a short `status` beside it.
    (`features/projection-operations/api/platform-control-api`).
 3. Evidence that names files or an upload, by its body and whoever sends it, and a request that is opened with photos.
 4. The three routes of photos where this host has no bucket, and the two that take some where it has no program to
-   draw them with or too little room. [Photos of a case](#photos-of-a-case) says more.
+   draw them with (`photos_left`), or too little room. [Photos of a case](#photos-of-a-case) says more.
 
 A test fails when the context has a `GET` that is neither served nor in this list, and when the feedback has a route
 or a permission this host does not know.
