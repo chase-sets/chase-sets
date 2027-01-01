@@ -8,7 +8,7 @@ const all = "/product-measure-profiles";
 type Body = Readonly<Record<string, unknown>>;
 
 /** Not a card, and nothing in code knows it. */
-const shirt = {
+export const shirt = {
   profileId: "pmp_shirt",
   key: "shirt",
   name: "Shirt",
@@ -27,7 +27,7 @@ const size = (optionId: string, dimensionId = "dim_shirt") => ({ dimensionId, op
 const fabric = (value: string, fieldId = "fld_shirt") => ({ fieldId, value });
 
 /** Shirts of two sizes: some of wool, some in a category, one that is still a draft. */
-const made = [
+export const made = [
   `INSERT INTO catalog_dimensions (dimension_id, key, name, status) VALUES
     ('dim_shirt', 'shirt-size', 'Size', 'active'), ('dim_fit', 'shirt-fit', 'Fit', 'active')`,
   `INSERT INTO catalog_dimension_options (option_id, dimension_id, code, applies_when) VALUES
@@ -50,7 +50,7 @@ const made = [
     ('cat_shirt_4', 'draft', 'bpr_shirt', '[]', '[]'),
     ('cat_scarf_1', 'active', 'bpr_scarf', '["ctg_tops"]', '[{"value":"wool","fieldId":"fld_shirt","more":1}]')`,
 ];
-const gone = [
+export const gone = [
   "DELETE FROM catalog_items WHERE catalog_item_id LIKE 'cat_shirt_%' OR catalog_item_id = 'cat_scarf_1'",
   "DELETE FROM catalog_blueprints WHERE blueprint_id IN ('bpr_shirt', 'bpr_scarf')",
   "DELETE FROM catalog_fields WHERE field_id = 'fld_shirt'",
@@ -59,7 +59,7 @@ const gone = [
   "DELETE FROM catalog_dimensions WHERE dimension_id IN ('dim_shirt', 'dim_fit')",
 ];
 
-async function everywhere({ databases }: Bench, statements: readonly string[]) {
+export async function everywhere({ databases }: Bench, statements: readonly string[]) {
   for (const side of sides) for (const sql of statements) await databases.on(side, "catalog").query(sql);
 }
 
@@ -74,7 +74,7 @@ async function kept({ compare, databases, at }: Bench, name: string) {
 }
 
 /** What a request cannot say, each told in the words of the schema. */
-const wrong: readonly unknown[] = [
+export const wrong: readonly unknown[] = [
   "{",
   "",
   "null",
@@ -116,7 +116,7 @@ const wrong: readonly unknown[] = [
 ];
 
 /** What a profile cannot be. */
-const refused: readonly Body[] = [
+export const refused: readonly Body[] = [
   { key: "Shirt" },
   { key: "a--b" },
   { key: "-a" },
