@@ -9,7 +9,7 @@ use crate::{
     attempts::{Attempts, Surface, Try},
     changes::{self, Changes, Ended, Evidence},
     first_proof::{self, Stands},
-    member,
+    is_said, member,
     notice::{self, Notice},
     passkey_making, password_change,
     passwords::{self, Stored},
@@ -63,7 +63,11 @@ pub const TRIES: [Surface; 2] = [
 
 pub const INVALID: &str = "Invitation acceptance attempt is invalid.";
 pub const REQUIRED: &str = "Invitation acceptance attempt is required.";
+pub const TERMS_NEEDED: &str = "Agree to the current terms before accepting this invitation.";
 pub const RECOVERY: &str = "Check the status or sign in. Do not submit another acceptance.";
+
+/// What Identity would say of it, had it been asked.
+const EXPIRED: &str = "registration_consent_expired";
 
 /// How long a request waits for the one before it.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -535,6 +539,9 @@ impl Journey<'_> {
         if kind == Kind::Password && input.password().is_none() {
             return Err(Unfit::Invalid.into());
         }
+        if lets.person.is_none() && is_out_of_date(input.agreed.as_ref()) {
+            return Err(Stop::Refused(terms_needed()));
+        }
         let proof = match &lets.person {
             Some(person) => Some(self.prove(person, &lets.email).await?),
             None => None,
@@ -732,9 +739,15 @@ impl Journey<'_> {
         let admission = self.with.reached.admission;
         let email = Sort::Email.told(&lets.email);
         let is_founder = admission.is_founder(&email).await?;
+        let agreed = self.with.reached.registering;
+        let agreed = agreed.brought(self.input.agreed.as_ref())?;
+        let named = Named {
+            agreed: agreed.map_err(not_registered)?,
+            ..Named::only(reached::called(&lets.email))
+        };
         let registered = self.identity.register_as(
             (Sort::Email, &lets.email),
-            Named::only(reached::called(&lets.email)),
+            named,
             is_founder.then_some(since),
             Some(&state.binding.user),
         );
@@ -883,6 +896,17 @@ fn goes_on(input: &Input, binding: &Binding) -> bool {
         && binding.external_id == input.external_id
 }
 
+/// `requireCurrentRegistrationConsent`: whether somebody was shown something else than what has to be agreed to now,
+/// which is nothing. It only spares them an attempt that could not end. Identity still says whether it counts.
+fn is_out_of_date(brought: Option<&Value>) -> bool {
+    let brought = brought.filter(|it| is_said(it));
+    brought.is_some_and(|it| it["resolution"]["requirements"] != json!([]))
+}
+
+fn terms_needed() -> Answer {
+    Answer::error(StatusCode::BAD_REQUEST, EXPIRED, TERMS_NEEDED)
+}
+
 fn not_registered(refused: Answer) -> Stop {
     if refused.status != StatusCode::BAD_REQUEST {
         return Stop::Unknown;
@@ -954,6 +978,30 @@ mod tests {
         }
         let other = "registration_operation_contact_required";
         assert!(matches!(of(StatusCode::BAD_REQUEST, other), Stop::Unknown));
+    }
+
+    #[test]
+    fn what_was_shown_has_to_be_what_is_asked_now() {
+        let shown = |texts: Value| json!({ "resolution": { "requirements": texts } });
+        for (brought, is_old) in [
+            (None, false),
+            (Some(json!(null)), false),
+            (Some(json!("")), false),
+            (Some(json!(false)), false),
+            (Some(shown(json!([]))), false),
+            (Some(shown(json!([{ "policyKey": "terms" }]))), true),
+            (Some(shown(json!({}))), true),
+            (Some(json!({ "resolution": null })), true),
+            (Some(json!({})), true),
+            (Some(json!([])), true),
+            (Some(json!("agreed")), true),
+        ] {
+            assert_eq!(is_out_of_date(brought.as_ref()), is_old, "{brought:?}");
+        }
+        let told = terms_needed();
+        assert_eq!(told.status, StatusCode::BAD_REQUEST);
+        assert!(registering::is_about_consent(&told));
+        assert_eq!(told.body["error"]["message"], TERMS_NEEDED);
     }
 
     #[test]

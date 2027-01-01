@@ -100,17 +100,20 @@ async function goes(bench: Bench, name: string, ask: AskOf, door: Door = "front"
   bench.compare.note(name, answers.native.text === "" ? null : "says something");
   return answers;
 }
-/** Turned away, for this reason and with nothing given. */
+/** Turned away, for this reason and with nothing given. What `clears` names is taken from them. */
 export async function away(bench: Bench, name: string, code: string, ask: AskOf, more: Away = {}) {
-  const { at = "/sign-in", to, door } = more;
+  const { at = "/sign-in", to, door, clears } = more;
   const { native, typescript } = await goes(bench, name, ask, door);
   const wanted = new URLSearchParams({ socialLoginError: code, ...(to === undefined ? {} : { returnTo: to }) });
   const { location } = native.headers;
   bench.compare.note(name, location === `${at}?${wanted}` ? null : `goes to ${location?.slice(0, 200)}`);
-  const isGiven = [native, typescript].some(({ headers }) => headers["set-cookie"] !== undefined);
+  const isGiven = [native, typescript].some(({ headers }) => {
+    const set = headers["set-cookie"];
+    return clears === undefined ? set !== undefined : !set?.startsWith(`${clears}=; `) || !set.includes("Max-Age=0");
+  });
   bench.compare.note(name, isGiven ? "gives something" : null);
 }
-type Away = Readonly<{ at?: string; to?: string; door?: Door }>;
+type Away = Readonly<{ at?: string; to?: string; door?: Door; clears?: string }>;
 /** Where somebody links a login whom the company alone cannot tell. */
 const linkStart = (returnTo = page, company: Company = "google") =>
   `/api/auth/social/${company}/start?${new URLSearchParams({ journey: "link", returnTo })}`;
