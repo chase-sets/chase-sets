@@ -196,9 +196,9 @@
 //   policies.*, .info.terms.* as terms.*, each document's eyebrow as eyebrow.*, and each policy route's
 //   meta title and description as meta.*).
 // - public/policies.json: the policy corpus as its pages draw it (features/policies/domain's
-//   publicPolicyRegistry): each document's metadata, whether it is published (see policies()), and
-//   each section's title, counsel badge, text (split at the links to sibling pages) and claim
-//   disclosures.
+//   publicPolicyRegistry): each document's metadata, whether it is published (see policies()), its
+//   opening, and each section's numbered title, counsel badge, blocks (numbered clauses, lists and
+//   tables, with their strong text and links) and claim disclosures.
 // - public/help.json: the help center's articles as public-web compiles them (features/help/domain's
 //   generated helpArticles: each article's place, title, description, review date, headings, blocks and
 //   the policy values it cites) and the public policy value whitelist's types and value contracts, which
@@ -844,8 +844,11 @@ async function help() {
 
 /**
  * The policy corpus as the policy pages draw it. Two of its rules are applied here: a document is
- * in effect only when it is ready and carries a valid effective date, and a section's text links
- * its mentions of the sibling pages. `approved` tells an approved text without a date from a draft.
+ * in effect only when it is ready and carries a valid effective date, and `approved` tells an
+ * approved text without a date from a draft.
+ *
+ * A `numbered-clauses` document carries its section and clause numbers, because its text refers to
+ * them ("section 10 of the Terms"). Any other section is one paragraph.
  */
 async function policies() {
   const domain = (file) =>
@@ -853,21 +856,25 @@ async function policies() {
   const { publicPolicyRegistry } = await domain("policy-registry.ts");
   const { evaluatePublicPolicyPublicationReadiness, isPublicPolicyEffectiveAt } = await domain("policy-artifact.ts");
   const { resolveUnresolvedPublicDisclosureText } = await domain("canonical-claims.ts");
-  const references =
-    /(?<![\w./@-])chasesets\.com\/(seller-agreement|payments-terms|agent-terms|authenticity-terms|privacy|founders)(?![\w/-]|\.\w)/g;
-  const parts = (text) => {
-    const out = [];
-    let offset = 0;
-    for (const match of text.matchAll(references)) {
-      out.push({ text: text.slice(offset, match.index) });
-      out.push({ text: match[0], href: `/${match[1]}` });
-      offset = match.index + match[0].length;
+  const { numberedPolicyBlocks, parsePolicyMarkup } = await domain("policy-markup.ts");
+  const paragraph = (text) =>
+    text.trim().length > 0 ? [{ type: "paragraph", content: [{ type: "text", text }] }] : [];
+  const inline = ({ text, strong, href }) =>
+    href ? { type: "link", text, href } : { type: strong ? "strong" : "text", text };
+  const line = (content) => content.map(inline);
+  const block = (from) => {
+    switch (from.type) {
+      case "paragraph":
+        return { type: "paragraph", ...(from.number && { number: from.number }), content: line(from.content) };
+      case "list":
+        return { type: "list", items: from.items.map(line) };
+      case "table":
+        return { type: "table", head: from.head.map(line), rows: from.rows.map((row) => row.map(line)) };
     }
-    out.push({ text: text.slice(offset) });
-    return out.filter((part) => part.text.length > 0);
   };
   return publicPolicyRegistry.map(({ artifact, requiredSubjectIds }) => {
     const { metadata } = artifact;
+    const numbered = artifact.textFormat === "numbered-clauses";
     const published =
       evaluatePublicPolicyPublicationReadiness(artifact, requiredSubjectIds).ready &&
       isPublicPolicyEffectiveAt(metadata.effectiveAt);
@@ -877,14 +884,14 @@ async function policies() {
       version: metadata.version,
       locale: metadata.locale,
       title: artifact.title,
-      description: artifact.description,
+      intro: numbered ? parsePolicyMarkup(artifact.description).map(block) : paragraph(artifact.description),
       effective_at: published ? metadata.effectiveAt : null,
       approved: metadata.publicationStatus !== "counsel-review-required",
-      sections: artifact.sections.map((section) => ({
+      sections: artifact.sections.map((section, index) => ({
         id: section.id,
-        title: section.title,
+        title: numbered ? `${index + 1}. ${section.title}` : section.title,
         counsel_required: section.reviewStatus === "counsel-required",
-        text: section.draftText.trim().length > 0 ? parts(section.draftText) : [],
+        blocks: numbered ? numberedPolicyBlocks(section.draftText, index).map(block) : paragraph(section.draftText),
         disclosures: (section.claimDisclosures ?? []).map((disclosure) =>
           resolveUnresolvedPublicDisclosureText(disclosure.claimId),
         ),

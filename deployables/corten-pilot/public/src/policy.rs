@@ -25,7 +25,8 @@ pub struct Policy {
     pub version: String,
     pub locale: String,
     pub title: String,
-    pub description: String,
+    /// The text before the first section.
+    pub intro: Vec<Block>,
     /// When it takes effect, only once it is published: ready for publication and dated
     /// (the export's `policies()` decides). Otherwise the page says it is not in effect.
     pub effective_at: Option<String>,
@@ -37,18 +38,39 @@ pub struct Policy {
 #[derive(Debug, Deserialize)]
 pub struct Section {
     pub id: String,
+    /// With its number, in a document whose text refers to its sections by number.
     pub title: String,
     pub counsel_required: bool,
-    /// The operative text, split where it names a sibling document's page.
-    pub text: Vec<Part>,
+    /// The operative text.
+    pub blocks: Vec<Block>,
     /// What the canonical claims registry says about an unresolved claim the section touches.
     pub disclosures: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
-pub struct Part {
-    pub text: String,
-    pub href: Option<String>,
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum Block {
+    Paragraph {
+        /// The clause's number, such as 2.1.
+        number: Option<String>,
+        content: Vec<Inline>,
+    },
+    List {
+        items: Vec<Vec<Inline>>,
+    },
+    /// Each row's first cell names the row.
+    Table {
+        head: Vec<Vec<Inline>>,
+        rows: Vec<Vec<Vec<Inline>>>,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum Inline {
+    Text { text: String },
+    Strong { text: String },
+    Link { text: String, href: String },
 }
 
 static CORPUS: LazyLock<Vec<Policy>> =
