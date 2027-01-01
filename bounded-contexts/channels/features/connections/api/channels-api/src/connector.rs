@@ -3,7 +3,7 @@
 //! the extension relies on.
 //!
 //! Every answer is one the extension knows. It deletes its access when it reads that this is no good, so only a
-//! token that lets nobody in is told so, and a database that does not answer is `unavailable`.
+//! token with nothing to end is told so, and a database that does not answer is `unavailable`.
 
 mod basis;
 mod grants;

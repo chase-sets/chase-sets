@@ -147,7 +147,7 @@ fn the_typescript_is_the_one_this_follows() {
             inner,
             0xd8b4_a595_41c8_82d4,
         ),
-        (FEED, "async function revoke(", inner, 0xb16d_d2e3_4788_1d2c),
+        (FEED, "async function revoke(", inner, 0x4565_273f_c655_0299),
         (
             LIVENESS,
             "export async function changeConnectorLivenessPairing(",
@@ -184,7 +184,7 @@ fn the_typescript_is_the_one_this_follows() {
             GRANTS,
             "function createConnectorOAuthServiceForPort(",
             whole,
-            0xf89a_dea6_6147_2c7d,
+            0x95aa_ac00_560e_45a2,
         ),
         (
             FEED,

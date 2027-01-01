@@ -10,12 +10,12 @@ use crate::{
 };
 use chase_sets_api_mounts::{
     self as mounts, Access, Answers, Call, Commits, Context, Failed, Hosted, LARGEST_BODY, Limits,
-    Patience, Query, Rule, Unfresh, Unread, wait,
+    Patience, Query, Rule, Unfresh, Unread, Wanted, wait,
 };
 use chase_sets_auth_request_actor::{Actors, Credentials};
 use chase_sets_event_store::{
     Pool, Trace,
-    room::{self, Full, Held, Kept, Room, SIZES, holds, takes_in},
+    room::{self, Full, Held, Kept, Room, SIZES, holds, takes_files, takes_in},
 };
 use corten::{
     Answer, AnyAnswer, Params, Signal,
@@ -23,9 +23,12 @@ use corten::{
     extract::bytes_up_to,
     http::{Body, Bytes, HeaderValue, IntoResponse, Method, Request, Response, StatusCode},
 };
+use http_body::Body as _;
 use std::{
     collections::HashMap,
     fmt,
+    future::poll_fn,
+    pin::pin,
     sync::{Arc, Mutex, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
@@ -57,10 +60,33 @@ struct Shared {
 pub struct HandedOver {
     /// The body of a write, which was read here.
     pub body: Option<Bytes>,
+    /// Or the one that was not.
+    pub unread: Option<Unopened>,
     /// The room of that body.
     pub kept: Option<Arc<Kept>>,
     /// Of a request that is too large for this host, until its answer has been taken.
     pub turn: Option<Arc<OwnedSemaphorePermit>>,
+}
+
+/// A body nobody has read, for the first who asks.
+#[derive(Clone)]
+pub struct Unopened(Arc<Mutex<Option<Body>>>);
+
+impl Unopened {
+    fn new(body: Body) -> Self {
+        Self(Arc::new(Mutex::new(Some(body))))
+    }
+
+    pub fn take(&self) -> Option<Body> {
+        let mut body = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        body.take()
+    }
+}
+
+impl fmt::Debug for Unopened {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Unopened")
+    }
 }
 
 /// The enabled contexts' handlers, and what decides who reaches them.
@@ -103,6 +129,12 @@ impl Native {
         self.0.streams.clone()
     }
 
+    /// Whether answers under a rule may take longer than others.
+    pub fn is_slow(&self, owned: &Owned) -> bool {
+        let answers = self.0.contexts.get(owned.mount.name);
+        answers.is_some_and(|answers| answers.is_slow(owned.rule))
+    }
+
     /// Leaves a request that needs more than it may have here to the TypeScript API, when it is its
     /// turn there.
     async fn too_large(&self, rule: &Rule, body: Option<(Bytes, Kept)>) -> Response {
@@ -122,6 +154,7 @@ impl Native {
                 body,
                 kept: kept.map(Arc::new),
                 turn: Some(Arc::new(turn)),
+                unread: None,
             }),
             _ => errors::response(mounts::Answer::busy()),
         }
@@ -233,7 +266,7 @@ impl Native {
             answers.clone().answer_acting(rule, call, acting.clone())
         };
         let has_stored = || !commits.headers().is_empty();
-        let mut sent_body = None;
+        let (mut sent_body, mut unread_body) = (None, None);
         let is_read = rule.method == Method::GET && !answers.stores(rule);
         let (answered, held) = if is_read {
             // No read has a body to look at.
@@ -249,11 +282,19 @@ impl Native {
             let size = mounts::body_length(&parts.headers);
             let (sent, costly) = (Arc::new(OnceLock::new()), Arc::new(OnceLock::new()));
             let (keeps, refuses) = (sent.clone(), costly.clone());
-            let unread = Arc::new(Mutex::new(Some(body)));
+            let unread = Unopened::new(body);
             let still = unread.clone();
-            let body = mounts::Body::up_to(async move |most| {
-                let body = take(&still).ok_or(Unread::Broken)?;
-                let body = read(body, size, most, &refuses).await?;
+            let body = mounts::Body::wanted(async move |wanted: Wanted| {
+                let most = wanted.most;
+                if wanted.is_files && size.is_some_and(|size| size <= most && !takes_files(size)) {
+                    return Err(Unread::NoRoom);
+                }
+                let body = still.take().ok_or(Unread::Broken)?;
+                let body = if wanted.is_files {
+                    files_of(body, size.filter(|size| *size <= most)).await?
+                } else {
+                    read(body, size, most, &refuses).await?
+                };
                 Ok(keeps.get_or_init(|| body).clone())
             });
             // What a write has begun it also ends, so its caller's leaving never leaves it between
@@ -263,10 +304,12 @@ impl Native {
             let (answered, held) = signal
                 .finish(|_| async move { room.write(answering).await })
                 .await;
+            unread_body = unread.take();
             // What is in a body can need too much too, whatever its handler made of that.
             if held.left_nothing() && !has_stored() {
                 // A handler that needs nothing of a body leaves it unread.
-                let body = match (held.had_no_room(), take(&unread)) {
+                let no_room = held.had_no_room();
+                let body = match (no_room, unread_body.take_if(|_| no_room)) {
                     (false, _) => costly.get().cloned(),
                     (true, None) => sent.get().cloned(),
                     (true, Some(body)) => bytes_up_to(body, LARGEST_BODY).await.ok().flatten(),
@@ -281,22 +324,22 @@ impl Native {
             (answered, held)
         };
         let mut response = match answered {
+            Ok(answer) if answer.is_relayed() && (has_stored() || !held.left_nothing()) => {
+                failed("handler", &"only what stored nothing is relayed")
+            }
             Ok(answer) if answer.is_relayed() => {
-                let may_go = !has_stored() && held.left_nothing();
-                match (rule.method == Method::GET, sent_body) {
-                    (true, _) if may_go => return handed_over(HandedOver::default()),
-                    (false, Some(body)) if may_go => {
-                        return handed_over(HandedOver {
-                            kept: Some(Arc::new(held.keep(body.len()))),
-                            body: Some(body),
-                            turn: None,
-                        });
-                    }
-                    _ => failed(
-                        "handler",
-                        &"only what stored nothing, and has its body, is relayed",
-                    ),
+                if rule.method == Method::GET {
+                    return handed_over(HandedOver::default());
                 }
+                // One of the two is there: a body that broke off was refused.
+                return handed_over(HandedOver {
+                    kept: Some(Arc::new(
+                        held.keep(sent_body.as_ref().map_or(0, Bytes::len)),
+                    )),
+                    body: sent_body,
+                    unread: unread_body.map(Unopened::new),
+                    turn: None,
+                });
             }
             Ok(answer) => {
                 if let Some(feed) = answer.take_feed() {
@@ -385,10 +428,21 @@ fn kept(text: String, held: Held) -> Body {
     Bytes::from_owner(Text(text, kept)).into()
 }
 
-/// A body nobody has read yet.
-fn take(unread: &Mutex<Option<Body>>) -> Option<Body> {
-    let mut unread = unread.lock().unwrap_or_else(PoisonError::into_inner);
-    unread.take()
+/// A body that is files, of the length it says it has. It is in one piece, which is made once.
+async fn files_of(body: Body, size: Option<usize>) -> Result<Bytes, Unread> {
+    let size = size.ok_or(Unread::TooLarge)?;
+    let mut all = Vec::with_capacity(size);
+    let mut body = pin!(body);
+    while let Some(frame) = poll_fn(|cx| body.as_mut().poll_frame(cx)).await {
+        let data = frame.map_err(|_| Unread::Broken)?.into_data();
+        all.extend_from_slice(&data.unwrap_or_default());
+        if all.len() > size {
+            return Err(Unread::Broken);
+        }
+    }
+    (all.len() == size)
+        .then(|| all.into())
+        .ok_or(Unread::Broken)
 }
 
 /// A body. One that was read and would need too much is refused, and kept in `costly`.
@@ -490,6 +544,28 @@ async fn answer_agent_access(
     matched(signal, request).await
 }
 
+async fn answer_extension(
+    _: Params<extension::Rest<'_>>,
+    signal: Signal,
+    request: Request,
+) -> Answered {
+    matched(signal, request).await
+}
+
+/// One that may take longer: the relay asks for it below a prefix of its own, which has another deadline.
+async fn answer_slowly(
+    _: Params<slow::Rest<'_>>,
+    signal: Signal,
+    mut request: Request,
+) -> Answered {
+    let asked = request.uri().path_and_query();
+    let asked = asked.and_then(|asked| asked.as_str().strip_prefix(SLOW)?.parse().ok());
+    if let Some(asked) = asked {
+        *request.uri_mut() = asked;
+    }
+    matched(signal, request).await
+}
+
 async fn matched(signal: Signal, mut request: Request) -> Answered {
     let Some(Matched { native, owned }) = request.extensions_mut().remove() else {
         tracing::error!(
@@ -501,8 +577,8 @@ async fn matched(signal: Signal, mut request: Request) -> Answered {
     Answered(native.answer(owned, signal, request).await)
 }
 
-/// One route for all of them, and others for `/.well-known`, `/mcp` and `/ucp/oauth`: Corten's are
-/// types, one for each address, while these are data a context's crate lists and configuration turns
+/// One route for all of them, and others for `/.well-known`, `/mcp`, `/ucp/oauth` and
+/// `/channel-connector`: Corten's are types, one for each address, while these are data a context's crate lists and configuration turns
 /// on. The relay has matched the rule.
 #[corten::routes(api = ApiRoot)]
 pub mod routes {
@@ -510,6 +586,23 @@ pub mod routes {
     pub struct ApiRoot;
 
     #[route("/api/{*rest}", any = answer)]
+    pub struct Rest<'a> {
+        pub rest: &'a str,
+    }
+}
+
+/// Where the relay asks for what may take longer. A caller who asks there is relayed, as for any
+/// address no context has.
+pub const SLOW: &str = "/native-host/slow";
+/// As long as the ingress waits for an answer.
+pub const SLOWLY: Duration = Duration::from_secs(60);
+
+#[corten::routes(api = SlowRoot)]
+pub mod slow {
+    #[route("/native-host/slow")]
+    pub struct SlowRoot;
+
+    #[route("/native-host/slow/{*rest}", any = answer_slowly)]
     pub struct Rest<'a> {
         pub rest: &'a str,
     }
@@ -548,12 +641,42 @@ pub mod agent_access {
     }
 }
 
+#[corten::routes(api = ExtensionRoot)]
+pub mod extension {
+    #[route("/channel-connector")]
+    pub struct ExtensionRoot;
+
+    #[route("/channel-connector/{*rest}", any = answer_extension)]
+    pub struct Rest<'a> {
+        pub rest: &'a str,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::{CONTEXTS, UPSTREAM};
     use chase_sets_event_store::Session;
     use std::{collections::BTreeMap, time::Duration};
+
+    /// A rule outside them would match, and then find no route.
+    #[test]
+    fn every_rule_is_below_a_route() {
+        let below = [
+            "/api/",
+            "/.well-known/",
+            "/mcp/",
+            "/ucp/oauth/",
+            "/channel-connector/",
+        ];
+        for context in crate::CONTEXTS {
+            for rule in context.mount.rules {
+                let is_below =
+                    rule.path == "/mcp" || below.iter().any(|at| rule.path.starts_with(at));
+                assert!(is_below, "{}: {}", context.mount.name, rule.path);
+            }
+        }
+    }
 
     #[test]
     fn a_context_announces_its_own_commits_whoever_shares_its_database() {

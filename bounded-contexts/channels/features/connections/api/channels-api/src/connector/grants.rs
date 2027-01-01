@@ -136,17 +136,23 @@ pub async fn by_id(db: &mut Session, id: &str) -> Result<Option<Grant>, Failed> 
     one(db, BY_ID, id).await
 }
 
-/// `resolveToken`: the grant an access token stands for now.
-pub async fn by_access(auth: &mut Session, token: &str) -> Result<Option<Grant>, Failed> {
+/// `readTokenGrant`: the grant an access token is of, if that has not ended. Of use as `resolveTokenToRevoke`: the
+/// token itself may have expired, so this lets nobody read or send anything.
+pub async fn to_end(auth: &mut Session, token: &str) -> Result<Option<Grant>, Failed> {
     if !token.starts_with("cc_at_") {
         return Ok(None);
     }
     let grant = one(auth, BY_ACCESS, &hashed(token)).await?;
-    let now = now_ms()?;
     match grant {
-        Some(grant) if grant.is_valid(now)? && grant.lasts("access_expires_at", now)? => {
-            Ok(Some(grant))
-        }
+        Some(grant) if grant.is_valid(now_ms()?)? => Ok(Some(grant)),
+        _ => Ok(None),
+    }
+}
+
+/// `resolveToken`: the grant an access token stands for now.
+pub async fn by_access(auth: &mut Session, token: &str) -> Result<Option<Grant>, Failed> {
+    match to_end(auth, token).await? {
+        Some(grant) if grant.lasts("access_expires_at", now_ms()?)? => Ok(Some(grant)),
         _ => Ok(None),
     }
 }
