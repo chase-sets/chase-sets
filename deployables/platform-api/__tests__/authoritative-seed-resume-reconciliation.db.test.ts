@@ -344,7 +344,7 @@ describe("authoritative seed resume", () => {
       indeterminateReport.report.eventCount,
     );
     const defaultArmViolations = corpusViolations(defaultArmMutant);
-    expect(defaultArmViolations).toContain("corpus cardinality 299 does not equal the pinned 298");
+    expect(defaultArmViolations).toContain("corpus cardinality 302 does not equal the pinned 301");
     expect(mountBindingViolations(defaultArmMutant), "the default-arm mutant must stay green on mount binding").toEqual(
       [],
     );
