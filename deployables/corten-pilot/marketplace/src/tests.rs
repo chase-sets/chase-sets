@@ -36594,7 +36594,9 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             _ if adopted => json!({"moved":1,"refused":[{"title":"Pikachu · Jungle 60/64","errorId":25002}]}),
             "ebay_left" => json!({"moved":25,"refused":[],"left":[{"title":"Charizard · Base Set 4/102"}],"unclear":[]}),
             "ebay_all_moved" => json!({"moved":1,"refused":[],"left":[],"unclear":[]}),
-            "ebay_unread" => json!({"moved":5,"refused":[],"left":[{"title":"Charizard · Base Set 4/102"}],"unclear":[{"title":"Mew 8/64"}]}),
+            "ebay_unread" => {
+                json!({"moved":5,"refused":[],"left":[{"title":"Charizard · Base Set 4/102"}],"unclear":[{"title":"Mew 8/64"}]})
+            }
             _ => Value::Null,
         };
         let failure = match case {
@@ -40180,8 +40182,7 @@ async fn ebay_listing_matches_show_listings_made_outside_chase_sets_and_move_onl
 async fn a_move_of_ebay_listings_shows_how_far_it_is_and_what_is_left() {
     let pilot = Pilot::new().await;
     let shown = async |id: &str| {
-        let (status, _, html) =
-            pilot.send(get(&format!("/account/channels/ebay/{id}/listings"), Some("channeler"))).await;
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay/{id}/listings"), Some("channeler"))).await;
         assert_eq!(status, StatusCode::OK, "{html}");
         (text(&html), html)
     };
@@ -40193,7 +40194,10 @@ async fn a_move_of_ebay_listings_shows_how_far_it_is_and_what_is_left() {
     // eBay was read again: what moved is linked, and the rest can move from the same page.
     let (words, html) = shown("ebay_left").await;
     assert!(words.contains("Moved 25 listings.") && !words.contains("Moved 25 listings. Check again"), "{words}");
-    assert!(words.contains("We didn’t get to these yet, so they didn’t move. The list below shows what you can move now."), "{words}");
+    assert!(
+        words.contains("We didn’t get to these yet, so they didn’t move. The list below shows what you can move now."),
+        "{words}"
+    );
     assert!(words.contains("eBay doesn’t show it as moved yet. Check your listings again in a few minutes."), "{words}");
     assert!(html.contains(r#"value="adopt-charizard" checked"#) && words.contains("Move selected listings"), "{html}");
     assert!(!words.contains("We couldn’t tell whether these moved"), "{words}");

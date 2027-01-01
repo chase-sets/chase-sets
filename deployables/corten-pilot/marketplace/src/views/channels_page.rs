@@ -3210,7 +3210,9 @@ fn EbayLegacyPanel<'a>(
             } else if legacy.census == "deferred" {
                 <p class={Callout::WARNING}>{t.ebay_matches_legacy_deferred()}</p>
             } else if legacy.rows.is_empty() {
-                if let Some(adoption) = &screen.adoption { <MoveOutcome t={t} p={p} adoption={adoption} listed={screen.confirmable()} /> }
+                if let Some(adoption) = &screen.adoption {
+                    <MoveOutcome t={t} p={p} adoption={adoption} listed={screen.confirmable()} />
+                }
                 <p class={Muted}>{t.ebay_matches_legacy_none()}</p>
             } else {
                 <p class={Muted}>{t.ebay_matches_legacy_intro()}</p>
@@ -3222,7 +3224,9 @@ fn EbayLegacyPanel<'a>(
                         {t.ebay_matches_legacy_stay(staying)}
                     </span>
                 </div>
-                if let Some(adoption) = &screen.adoption { <MoveOutcome t={t} p={p} adoption={adoption} listed={screen.confirmable()} /> }
+                if let Some(adoption) = &screen.adoption {
+                    <MoveOutcome t={t} p={p} adoption={adoption} listed={screen.confirmable()} />
+                }
                 if !screen.confirmable() || screen.adoption.as_ref().is_some_and(|adoption| adoption.left.is_none()) {
                     // Nothing on this list can be confirmed before the next check.
                 } else if let Some(refused) = screen.move_refused.as_ref().filter(|_| !screen.needs_access) {
