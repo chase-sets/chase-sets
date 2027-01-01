@@ -124,7 +124,7 @@ impl Basis {
     /// `applyTaxToPlan`, which adds nothing.
     pub fn taxed(&self, plan: &Plan) -> Result<(), Stop> {
         if self.needs_tax_quotes && !plan.drafts.is_empty() {
-            return Err(Stop::refused(NO_TAX));
+            return Err(Stop::threw(NO_TAX));
         }
         Ok(())
     }
@@ -134,7 +134,7 @@ impl Basis {
         let [draft] = &plan.drafts[..] else {
             return Ok(None);
         };
-        let policy = self.check.as_ref().map_err(|told| Stop::refused(told))?;
+        let policy = self.check.as_ref().map_err(|told| Stop::threw(told))?;
         Quote::of(draft.quote.subtotal, policy, &self.now).map(Some)
     }
 
@@ -518,6 +518,6 @@ pub mod tests {
         let line = json!([{ "productId": "p", "quantity": 1 }]);
         let mut basis = basis(&json!({ "lines": line }), &[json!({})], Vec::new());
         basis.needs_tax_quotes = true;
-        assert_eq!(basis.preview(), Err(Stop::refused(NO_TAX)));
+        assert_eq!(basis.preview(), Err(Stop::threw(NO_TAX)));
     }
 }

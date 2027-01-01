@@ -144,6 +144,11 @@ set aside as unreadable gets the name the record has now. The other corrections 
 title, the name and what readers are shown, all in one append. An Item that never had a display
 identity is shown by its own words. One that had gets its template's, and keeps its old name while
 that template lacks something.
+A Pokemon card whose finish TCGdex states differently now gets that one, and the same append unlinks
+the products that TCGdex named for the other finish only. The next import links those of the new one.
+Its finish stays when somebody set or reviewed it, when the card is still printed in the approved one,
+when nobody knows the new one and when another candidate holds it. The record's
+other facts count with a corrected finish and with an unknown one.
 
 ### What follows for a Japanese Pokemon card
 
@@ -266,7 +271,7 @@ include Items that Catalog has and has not, candidates that cannot be promoted, 
 incumbent began, histories that a plan does not go on from, stopped promotions, workers that die,
 stop or lose their lease, two at once, candidates and profiles that others change, reserved
 categories, provider send windows, jobs that end early, pictures that can and cannot be made or
-kept or that an operator chose, sets whose keys others hold, published cards whose printed names
+kept or that an operator chose, finishes that TCGdex corrects, sets whose keys others hold, published cards whose printed names
 nobody can read, and Japanese cards that get an English name or the rarity of an English print.
 `src/promotion/text.rs` pins the TypeScript that all this follows.
 

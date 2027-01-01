@@ -792,7 +792,7 @@ describeDb("Channels reconciliation real scheduled runner", () => {
       degraded: true,
       items: [],
       sources: [
-        { id: "channel-action", status: "unavailable", reason: "channel-action-unavailable" },
+        { id: "channel-action", status: "unavailable", reason: "source unavailable" },
         { id: "listing-action", status: "available" },
       ],
     });

@@ -1,6 +1,10 @@
 import { ensureMcpActorAccount, readMcpStringArgument, type McpToolHandler } from "@chase-sets/platform-runtime/mcp";
-import type { SellerAttentionQueue, SellerAttentionSourceHealth } from "@chase-sets/seller-attention-queue";
-import type { SellerAttentionQueuePort, WithheldSellerAttentionSources } from "../read-model/runtime";
+import type {
+  SellerAttentionQueue,
+  SellerAttentionSourceHealth,
+  SellerAttentionSourceId,
+} from "@chase-sets/seller-attention-queue";
+import type { SellerAttentionQueuePort } from "../read-model/runtime";
 
 const SELLER_ATTENTION_PERMISSIONS = [
   "inventory.view",
@@ -22,8 +26,9 @@ const UNREADABLE_SOURCE_REASON = "This could not be read right now. Try again la
 /** The most items one call returns, most urgent first. The counts include the rest. */
 const MAX_ATTENTION_ITEMS = 100;
 
-type AgentAttentionSource = SellerAttentionSourceHealth &
+type AgentAttentionSource = Omit<SellerAttentionSourceHealth, "reason"> &
   Readonly<{
+    reason?: string;
     // Tells an agent whether trying again can help. Present only when unavailable.
     reasonCode?: "permission-required" | "read-failed";
   }>;
@@ -42,8 +47,8 @@ function requireSellerAttentionPermissions(actor: Readonly<{ permissions: readon
   }
 }
 
-function withheldSources(actor: Readonly<{ permissions: readonly string[] }>): WithheldSellerAttentionSources {
-  return new Map(
+function withheldSources(actor: Readonly<{ permissions: readonly string[] }>) {
+  return new Map<SellerAttentionSourceId, string>(
     PERMISSIONED_SOURCES.filter(({ permission }) => !actor.permissions.includes(permission)).map(({ id, reason }) => [
       id,
       reason,
@@ -51,34 +56,26 @@ function withheldSources(actor: Readonly<{ permissions: readonly string[] }>): W
   );
 }
 
-// A failed source carries its error text, which is for operators: it is logged, and an agent gets a plain reason.
 function toAgentSource(
   source: SellerAttentionSourceHealth,
-  withheld: WithheldSellerAttentionSources,
-  accountId: string,
+  withheld: ReadonlyMap<SellerAttentionSourceId, string>,
 ): AgentAttentionSource {
   if (source.status === "available") return source;
   const withheldReason = withheld.get(source.id);
   if (withheldReason !== undefined) {
     return { ...source, reason: withheldReason, reasonCode: "permission-required" };
   }
-  console.warn("[marketplace] a seller attention source could not be read for an agent", {
-    sourceId: source.id,
-    accountId,
-    error: source.reason,
-  });
   return { ...source, reason: UNREADABLE_SOURCE_REASON, reasonCode: "read-failed" };
 }
 
 function toAgentQueue(
   queue: SellerAttentionQueue,
-  withheld: WithheldSellerAttentionSources,
-  accountId: string,
+  withheld: ReadonlyMap<SellerAttentionSourceId, string>,
 ): AgentAttentionQueue {
   return {
     ...queue,
     items: queue.items.slice(0, MAX_ATTENTION_ITEMS),
-    sources: queue.sources.map((source) => toAgentSource(source, withheld, accountId)),
+    sources: queue.sources.map((source) => toAgentSource(source, withheld)),
   };
 }
 
@@ -95,8 +92,8 @@ export function createSellerDeskMcpHandlers(
     const scopedActor = ensureMcpActorAccount(actor, accountId);
     requireSellerAttentionPermissions(scopedActor);
     const withheld = withheldSources(scopedActor);
-    const loaded = await queue.loadQueue({ accountId: scopedActor.accountId, now: now() }, withheld);
-    return toAgentQueue(loaded, withheld, scopedActor.accountId);
+    const context = { accountId: scopedActor.accountId, now: now() };
+    return toAgentQueue(await queue.loadQueue(context, new Set(withheld.keys())), withheld);
   };
 
   return {

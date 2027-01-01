@@ -1,6 +1,7 @@
 //! The three documents under `/.well-known` that tell an agent where it can shop here and how it
-//! signs in. README.md says what each is made of.
+//! signs in, and the form of every answer it gets when it shops. README.md says what each is made of.
 
+pub mod envelope;
 #[cfg(test)]
 mod incumbent_tests;
 mod keys;
@@ -24,7 +25,8 @@ pub const SIGNING_KEYS: &str = "UCP_BUSINESS_SIGNING_PUBLIC_JWKS";
 
 const PROFILE: &str = "/.well-known/ucp";
 const SIGN_IN: &str = "/.well-known/oauth-authorization-server";
-const RESOURCE: &str = "/.well-known/oauth-protected-resource";
+/// `MCP_OAUTH_PROTECTED_RESOURCE_METADATA_PATH`
+pub const RESOURCE: &str = "/.well-known/oauth-protected-resource";
 
 /// Stands for the origin a caller used wherever a document names it.
 const ORIGIN: &str = "https://origin.invalid";
@@ -46,6 +48,24 @@ const fn open(path: &'static str) -> Rule {
     }
 }
 
+pub const SETTINGS: &[Setting] = &[
+    Setting {
+        name: SIGNING_KEYS,
+        is_needed: false,
+    },
+    Setting {
+        name: origin::TRUST_FORWARDED,
+        is_needed: false,
+    },
+];
+
+/// The versions in which this business offers a capability, as its profile says.
+pub fn versions(capability: &str) -> impl Iterator<Item = &'static str> {
+    let offered = DOCUMENTS[PROFILE]["body"]["ucp"]["capabilities"][capability].as_array();
+    let offered = offered.into_iter().flatten();
+    offered.filter_map(|one| one["version"].as_str())
+}
+
 pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
@@ -54,31 +74,29 @@ pub static CONTEXT: Context = Context {
         projections: &[],
     },
     reads: &[],
-    settings: &[
-        Setting {
-            name: SIGNING_KEYS,
-            is_needed: false,
-        },
-        Setting {
-            name: origin::TRUST_FORWARDED,
-            is_needed: false,
-        },
-    ],
+    settings: SETTINGS,
     answers: |hosted| Arc::new(Documents::new(hosted)),
 };
 
-struct Documents {
+/// The documents of a host.
+pub struct Documents {
     keys: Option<PublicKeys>,
     trusts_forwarded: bool,
 }
 
 impl Documents {
-    fn new(hosted: &Hosted) -> Self {
+    /// The host's [`SETTINGS`] say what they are made of.
+    pub fn new(hosted: &Hosted) -> Self {
         let keys = hosted.setting(SIGNING_KEYS);
         Self {
             keys: keys.and_then(|keys| PublicKeys::read(keys).ok()),
             trusts_forwarded: origin::trusts_forwarded(|name| hosted.setting(name)),
         }
+    }
+
+    /// What this business can do for an agent. None is for the TypeScript API to answer.
+    pub fn profile(&self, header: impl Fn(&str) -> Option<String>) -> Option<Answer> {
+        self.document(PROFILE, header)
     }
 
     /// None for what only the TypeScript API can answer: a profile whose keys this host was not

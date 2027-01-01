@@ -3,6 +3,7 @@
 //! `persistCatalogMergeCandidatesFromObservations`.
 pub mod matching;
 pub mod plan;
+pub mod references;
 pub mod stored;
 #[cfg(test)]
 mod tests;

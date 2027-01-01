@@ -143,6 +143,24 @@ impl Limiter {
         self.waiting(self.compiled, key)
     }
 
+    /// Whether the next request of `key` would be one too many under the rule it was made with, and counts
+    /// none: `peek`.
+    pub fn is_used_up(&self, key: &str) -> Option<i64> {
+        let decision = self.look(self.compiled, key, now_ms())?;
+        decision.limited.then_some(decision.retry_after_seconds)
+    }
+
+    /// None for a key without a window.
+    fn look(&self, limit: Limit, key: &str, now: i64) -> Option<Decision> {
+        let key: Kept = Sha256::digest(key).into();
+        let held = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+        let bucket = held.by_key.get(&key).filter(|it| it.resets_at > now)?;
+        Some(Decision {
+            limited: !limit.disabled && bucket.count >= limit.max,
+            retry_after_seconds: (bucket.resets_at - now + 999) / 1_000,
+        })
+    }
+
     fn waiting(&self, limit: Limit, key: &str) -> Option<i64> {
         let decision = self.count(limit, key, now_ms());
         decision.limited.then_some(decision.retry_after_seconds)
@@ -327,6 +345,30 @@ mod tests {
         // A rule that changes counts what was already there.
         let tighter = Limit { max: 1, ..COMPILED };
         assert!(limiter.count(tighter, "b", 2_002).limited);
+    }
+
+    #[test]
+    fn a_look_says_what_the_next_request_would_meet_and_counts_none() {
+        let limiter = Limiter::new("ucp.profile-fetch.ip", COMPILED);
+        let look = |limit, now| {
+            let decision = limiter.look(limit, "a", now)?;
+            Some((decision.limited, decision.retry_after_seconds))
+        };
+        assert_eq!(look(COMPILED, 0), None);
+        for limited in [false, true] {
+            limiter.count(COMPILED, "a", 1_000);
+            for _ in 0..3 {
+                assert_eq!(look(COMPILED, 1_001), Some((limited, 10)));
+            }
+        }
+        let lifted = Limit {
+            disabled: true,
+            ..COMPILED
+        };
+        assert_eq!(look(lifted, 1_001), Some((false, 10)));
+        assert_eq!(look(COMPILED, 10_999), Some((true, 1)));
+        assert_eq!(look(COMPILED, 11_000), None);
+        assert_eq!(limiter.is_used_up("b"), None);
     }
 
     #[test]

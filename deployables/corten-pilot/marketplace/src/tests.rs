@@ -13314,7 +13314,7 @@ async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
     for (order, buyer, seller) in [
         (
             "inquiry",
-            "Your order goes on as usual. Any refund from us waits",
+            "Your order goes on as usual. If we refund only part of this payment",
             "You can still ship. The bank’s question doesn’t take any money",
         ),
         (
@@ -13331,7 +13331,11 @@ async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
         ),
         ("won_started", "Your bank closed it without returning the money.", "If you haven’t shipped this order, you can now."),
         ("lost_started", "If the seller hasn’t sent this order yet, they can’t now.", "shipped this order, you can’t now."),
-        ("inquiry_done", "Any refund from us waits", "Any refund to the buyer waits until the bank has closed"),
+        (
+            "inquiry_done",
+            "If you paid for several orders together, this refund waits",
+            "A refund of only part of the payment waits",
+        ),
         ("open_done", "Any refund from us waits until then.", "Any refund to the buyer waits until the bank has decided."),
         ("won_done", "Your bank closed it without returning the money.", "without returning the money to the buyer."),
         ("lost_done", "returned the disputed amount.", "The bank returned the money to the buyer. "),
@@ -17831,6 +17835,8 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
                 { "catalogItemId": "cat_prismatic", "title": "Buneary", "subtitle": "Prismatic Evolutions #83", "slug": "prismatic", "category": "singles" },
             ], "count": 2 })).into_response(),
             "q=sv9%20120" => Json(json!({ "items": [{ "catalogItemId": "cat_ja", "title": "ノココッチex", "subtitle": "バトルパートナーズ #120", "slug": "ja", "category": "singles" }], "count": 1 })).into_response(),
+            // A Japanese card the catalog shows by its English name, with its own in brackets.
+            "q=glaceon%20211" => Json(json!({ "items": [{ "catalogItemId": "cat_named", "title": "Glaceon VSTAR (グレイシアVSTAR)", "subtitle": "VSTARユニバース #211", "slug": "named", "category": "singles" }], "count": 1 })).into_response(),
             "q=pikachu%2024" => Json(json!({ "items": [{ "catalogItemId": "cat_en", "title": "Pikachu VMAX", "subtitle": "30th Celebration #24", "slug": "en", "category": "singles" }], "count": 1 })).into_response(),
             // One name and number in a set of another year than the title begins with, and in one of that year.
             "q=gengar%2027" => Json(json!({ "items": [
@@ -17880,6 +17886,7 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
                 set("cat_party", "en", "Celebrations", "cel", Some(25), 2021),
                 set("cat_prismatic", "en", "Prismatic Evolutions", "pre", None, 2025),
                 set("cat_ja", "ja", "バトルパートナーズ", "sv9", Some(100), 2025),
+                set("cat_named", "ja", "VSTARユニバース", "s12a", Some(172), 2022),
                 set("cat_en", "en", "30th Celebration", "cel", Some(128), 2026),
                 set("cat_slab", "en", "Base Set", "bs", Some(102), 1999),
             ];
@@ -39930,6 +39937,15 @@ async fn a_slab_listed_on_ebay_is_added_to_the_inventory_from_its_listing() {
     let (_, _, html) = pilot.send(get(&new("Dudunsparce%20ex%20120%2F100%20SV9%20JP"), Some("slab_lister"))).await;
     assert!(html.contains(r#"name="choose" value="cat_ja""#), "{html}");
     assert!(text(&html).contains("バトルパートナーズ #120 · Japanese"), "{html}");
+    // By its English name, where the title says it is Japanese and gives no code. The link's own title names a set.
+    let new = |title: &str| new(title).replace("Base%20Set", "");
+    assert!(!new("x").contains("Base"), "{}", new("x"));
+    let glaceon = "Glaceon%20VSTAR%20211%2F172%20VSTAR%20Universe";
+    let (_, _, html) = pilot.send(get(&new(&format!("{glaceon}%20Japanese")), Some("slab_lister"))).await;
+    assert!(html.contains(r#"name="choose" value="cat_named""#), "{html}");
+    assert!(text(&html).contains("VSTARユニバース #211 · Japanese"), "{html}");
+    let (_, _, html) = pilot.send(get(&new(glaceon), Some("slab_lister"))).await;
+    assert!(!html.contains("cat_named"), "{html}");
 
     // Chosen, with the company and grade its title says.
     let (_, _, html) = pilot.send(get(&format!("{}&choose=cat_slab", links[0]), Some("slab_lister"))).await;
