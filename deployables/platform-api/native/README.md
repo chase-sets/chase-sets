@@ -715,7 +715,12 @@ runs it yet.
 A failure ends with 1 and two lines on the error output: its code and a diagnostic, which name no address. One thing
 differs: a connection that cannot be made or that ends is told as a refused login or a failed connection, without the class
 of its SQLSTATE, also where the TypeScript command calls it a failed read.
-`native-grant-revocation-parity.test.ts` compares both.
+
+`chase-sets-platform-api report-session-generation-capability <file>` tells what the script's receipt for sign-ins that end
+together asks of every pod: the version this build keeps to, its commit and release, and Auth's migrations in their order.
+The line is the TypeScript command's. It asks no database and takes the migrations from the schema file of the image
+(`/usr/local/share/chase-sets/schema.json`), which the TypeScript command doesn't need to be told. Nothing runs it yet.
+`native-grant-revocation-parity.test.ts` compares both commands with TypeScript's.
 
 ## Before the TypeScript API goes
 
