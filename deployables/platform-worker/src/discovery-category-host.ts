@@ -113,6 +113,7 @@ import {
   createScheduleSocket,
   idleHostFingerprint,
   jobHostFingerprint,
+  ProjectionReplyRefusedError,
   ProjectionRequestNotRunError,
   scheduleHostFingerprint,
   type CategoryHostDatabase,
@@ -2037,10 +2038,15 @@ export function createHostAdmission(
       try {
         value = await work();
       } catch (error) {
-        // Without a reply the host may still be running this pass, unless it never got it.
+        // Without a reply the host may still be running this pass, unless it never got it. One
+        // that this worker refuses ended the pass as any other reply does.
         await serial(async () => {
           if (busy !== "pass") return;
-          if (exitedDuringPass || error instanceof ProjectionRequestNotRunError) {
+          if (
+            exitedDuringPass ||
+            error instanceof ProjectionRequestNotRunError ||
+            error instanceof ProjectionReplyRefusedError
+          ) {
             await release();
             return;
           }
