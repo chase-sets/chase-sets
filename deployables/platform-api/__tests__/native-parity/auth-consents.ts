@@ -18,7 +18,10 @@ let newcomers = 0;
 const forged = () => ({ resolution: signed({}, "another"), affirmed: true });
 /** A time so long before now. */
 const before = (milliseconds: number) => new Date(Date.now() - milliseconds).toISOString();
-const agreedAt = (resolvedAt: unknown) => ({ resolution: signed({ resolvedAt: resolvedAt as string }), affirmed: true });
+const agreedAt = (resolvedAt: unknown) => ({
+  resolution: signed({ resolvedAt: resolvedAt as string }),
+  affirmed: true,
+});
 /** An address nobody has yet. */
 const nobodys = () => `consenting-${(newcomers += 1)}@example.test`;
 /** A number nobody has yet. */
