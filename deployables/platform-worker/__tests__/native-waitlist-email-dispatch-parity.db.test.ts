@@ -410,19 +410,23 @@ it.skipIf(!config)(
         await everywhere("UPDATE platform_policy_documents SET effective_until=NULL");
       }
 
-      // The policy ends while the answer is on its way: it still held by the database's clock, which is an hour
-      // behind here, and no longer does when the answer is there. The address is not used, and the email waits.
+      // The policy ends while the answer is on its way: it has a second left when it is read, and its address takes
+      // two. The address is not used, and the email waits until its claim runs out.
       await queue("ending");
-      await everywhere(
-        "CREATE FUNCTION clock_timestamp() RETURNS timestamptz LANGUAGE sql AS $$ SELECT pg_catalog.clock_timestamp() - interval '1 hour' $$",
-      );
-      await everywhere("UPDATE platform_policy_documents SET effective_until=now() - interval '30 minutes'");
+      await everywhere(`ALTER TABLE platform_policy_documents RENAME TO kept_policy_documents;
+        CREATE FUNCTION in_a_second() RETURNS timestamptz LANGUAGE plpgsql STABLE
+          AS $$ BEGIN RETURN clock_timestamp() + interval '1 second'; END $$;
+        CREATE FUNCTION slowly(jsonb) RETURNS jsonb LANGUAGE plpgsql STABLE
+          AS $$ BEGIN PERFORM pg_sleep(2); RETURN $1; END $$;
+        CREATE VIEW platform_policy_documents AS
+          SELECT document_id,policy_key,status,effective_from,updated_at,in_a_second() AS effective_until,slowly(value) AS value
+          FROM kept_policy_documents;
+        GRANT SELECT ON platform_policy_documents TO notification_dispatch_public_presence`);
       const ending = await both();
       expect(ending).toMatchObject({ ran: "ran 0 0 0", asked: [] });
       expect(ending.rows).toEqual(["ending sending 1 - - claimed"]);
-      await everywhere("DROP FUNCTION clock_timestamp()");
-      await everywhere("UPDATE platform_policy_documents SET effective_until=NULL");
-      await everywhere("DELETE FROM notification_outbox");
+      await everywhere(`DROP VIEW platform_policy_documents;
+        ALTER TABLE kept_policy_documents RENAME TO platform_policy_documents`);
 
       // The link that stops them works on a delivery queued for another public origin, and ends it.
       await queue("moved", { link: `https://old.example.test/unsubscribe?key=${keyOf("moved")}` });
