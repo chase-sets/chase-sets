@@ -7,35 +7,39 @@ export type AskedCheckoutLine = Readonly<{
   quantity: number;
 }>;
 
+/** How many copies of an asked line the orders hold. */
+export type OrderedCheckoutLine = Readonly<{ lineKey: string; quantity: number }>;
+
 type OrderedLine = Readonly<{ listingId: string; productId: string; quantity: number }>;
 
 /**
- * The keys of the asked lines that the orders hold in full, in the order they were asked for. A line of which only some
- * copies were ordered is not among them: it stays with the buyer, who can see that not all of it was bought.
+ * The asked lines the orders hold, with their copies, in the order they were asked for. It can be fewer copies than were
+ * asked: a line that takes any listing can be split over sellers, and one of them can have no room for another order.
  */
-export function orderedLineKeys(asked: readonly AskedCheckoutLine[], ordered: readonly OrderedLine[]): string[] {
-  const byListing = new Map<string, OrderedLine>();
-  for (const line of ordered) {
-    const quantity = (byListing.get(line.listingId)?.quantity ?? 0) + line.quantity;
-    byListing.set(line.listingId, { ...line, quantity });
-  }
-  const held = new Set<AskedCheckoutLine>();
+export function orderedCheckoutLines(
+  asked: readonly AskedCheckoutLine[],
+  ordered: readonly OrderedLine[],
+): OrderedCheckoutLine[] {
+  const byListing = new Map<string, number>();
+  for (const { listingId, quantity } of ordered) byListing.set(listingId, (byListing.get(listingId) ?? 0) + quantity);
+  const held = new Map<AskedCheckoutLine, number>();
+  const give = <Key>(line: AskedCheckoutLine, copies: Map<Key, number>, key: Key) => {
+    const left = copies.get(key) ?? 0;
+    const quantity = Math.min(left, line.quantity);
+    copies.set(key, left - quantity);
+    if (quantity > 0) held.set(line, quantity);
+  };
   // Lines that name a listing take their copies first; what is left covers the lines that take any listing.
-  for (const line of asked) {
-    const from = line.listingId === null ? undefined : byListing.get(line.listingId);
-    if (!from || from.quantity < line.quantity) continue;
-    byListing.set(from.listingId, { ...from, quantity: from.quantity - line.quantity });
-    held.add(line);
-  }
+  for (const line of asked) if (line.listingId !== null) give(line, byListing, line.listingId);
   const byProduct = new Map<string, number>();
-  for (const { productId, quantity } of byListing.values()) {
-    byProduct.set(productId, (byProduct.get(productId) ?? 0) + quantity);
+  const productOf = new Map(ordered.map(({ listingId, productId }) => [listingId, productId]));
+  for (const [listingId, quantity] of byListing) {
+    const productId = productOf.get(listingId);
+    if (productId !== undefined) byProduct.set(productId, (byProduct.get(productId) ?? 0) + quantity);
   }
-  for (const line of asked) {
-    const left = byProduct.get(line.productId) ?? 0;
-    if (line.listingId !== null || left < line.quantity) continue;
-    byProduct.set(line.productId, left - line.quantity);
-    held.add(line);
-  }
-  return asked.filter((line) => held.has(line)).map((line) => line.lineKey);
+  for (const line of asked) if (line.listingId === null) give(line, byProduct, line.productId);
+  return asked.flatMap((line) => {
+    const quantity = held.get(line);
+    return quantity === undefined ? [] : [{ lineKey: line.lineKey, quantity }];
+  });
 }

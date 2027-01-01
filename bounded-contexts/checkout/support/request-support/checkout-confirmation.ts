@@ -20,6 +20,7 @@ import {
   checkoutHoldLines,
   type CheckoutFulfillmentPreview as RecordedFulfillmentPreview,
 } from "../../features/sessions/domain/fulfillment-preview";
+import type { OrderedCheckoutLine } from "../../features/sessions/domain/domain";
 import type { CheckoutSessionRow } from "../../features/sessions/read-model/queries";
 import { CheckoutDomainError } from "../runtime-support/common";
 import type { GuestContactAuthority } from "./guest-contact-authority";
@@ -188,14 +189,16 @@ function parseOrderIds(value: unknown) {
   return Array.isArray(value) ? value.map(String).filter(Boolean) : [];
 }
 
-/** The lines Ordering says its orders hold; undefined when it does not say, and then nothing counts as ordered. */
-function parseOrderedLineKeys(value: unknown) {
-  return Array.isArray(value) && value.every((key): key is string => typeof key === "string") ? value : undefined;
+/** What Ordering says its orders hold; undefined when it does not say, and then nothing counts as ordered. */
+function parseOrderedLines(value: unknown): readonly OrderedCheckoutLine[] | undefined {
+  const readable = (line: Partial<OrderedCheckoutLine> | null) =>
+    typeof line?.lineKey === "string" && Number.isInteger(line.quantity) && line.quantity! > 0;
+  return Array.isArray(value) && value.every(readable) ? value : undefined;
 }
 
 export type CheckoutOrders = Readonly<{
   orderIds: readonly string[];
-  orderedLineKeys: readonly string[] | undefined;
+  orderedLines: readonly OrderedCheckoutLine[] | undefined;
   writeResult?: unknown;
 }>;
 
@@ -332,7 +335,7 @@ export async function createCheckoutOrdersThroughOrdering(
 
   return {
     orderIds: parseOrderIds((result as { orderIds?: unknown }).orderIds),
-    orderedLineKeys: parseOrderedLineKeys(result.orderedLineKeys),
+    orderedLines: parseOrderedLines(result.orderedLines),
     writeResult: result,
   };
 }
@@ -342,14 +345,14 @@ export async function findCheckoutOrdersThroughOrdering(
   request: Request,
   session: CheckoutSessionRow,
 ): Promise<CheckoutOrders> {
-  if (!checkoutSessionSourceCreatesOrders(session.source_type)) return { orderIds: [], orderedLineKeys: undefined };
+  if (!checkoutSessionSourceCreatesOrders(session.source_type)) return { orderIds: [], orderedLines: undefined };
   const result = await createOrderingRequestApiClient(request).findCheckoutOrders({
     checkoutSessionId: session.session_id,
     sourceType: toOrderingSourceForCheckoutOrderCreation(session.source_type),
   });
   return {
     orderIds: parseOrderIds(result.orderIds),
-    orderedLineKeys: parseOrderedLineKeys(result.orderedLineKeys),
+    orderedLines: parseOrderedLines(result.orderedLines),
   };
 }
 

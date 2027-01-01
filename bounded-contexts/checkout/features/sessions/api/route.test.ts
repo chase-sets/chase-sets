@@ -64,6 +64,9 @@ vi.mock("../../../support/request-support/checkout-confirmation", async (importO
 
 import { createAccountCheckoutSessionRoutes } from "./route";
 
+/** Lines of one copy that the orders hold in full. */
+const whole = (...lineKeys: string[]) => lineKeys.map((lineKey) => ({ lineKey, quantity: 1 }));
+
 const BOUND_GUEST_CONTACT = { state: "bound", contactEmail: "guest@example.com", contactName: "Guest Buyer" } as const;
 
 // Every case runs with the real guest predicate and a bound guest contact unless it says otherwise.
@@ -396,7 +399,7 @@ describe("checkout session routes", () => {
     };
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
       writeResult: orderingApiWriteResult,
     });
     mockCreateCheckoutPaymentThroughPayments.mockResolvedValue(createPaymentResult(summary.payment_id));
@@ -2083,7 +2086,7 @@ describe("checkout session routes", () => {
     const checkoutObservabilityTelemetry = { recordCheckoutEvent: vi.fn() };
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
       writeResult: orderingApiWriteResult,
     });
     mockCreateCheckoutPaymentThroughPayments.mockResolvedValue({
@@ -2214,7 +2217,7 @@ describe("checkout session routes", () => {
     const error = { code, message: "Payment hasn't started." };
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
       writeResult: orderingApiWriteResult,
     });
     mockCreateCheckoutPaymentThroughPayments.mockRejectedValue(
@@ -2241,7 +2244,7 @@ describe("checkout session routes", () => {
   it("keeps a Payments code it does not know to itself", async () => {
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
       writeResult: orderingApiWriteResult,
     });
     const message = "Payment could not start.";
@@ -2455,7 +2458,7 @@ describe("checkout session routes", () => {
     });
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_card_vault", "ord_second_seller"],
-      orderedLineKeys: ["cli_card_vault", "cli_second_seller"],
+      orderedLines: whole("cli_card_vault", "cli_second_seller"),
     });
     mockCreateCheckoutPaymentThroughPayments.mockResolvedValue(createPaymentResult("pay_multi_seller"));
     const services = createServices({
@@ -2514,7 +2517,7 @@ describe("checkout session routes", () => {
       expect.objectContaining({
         sessionId: "chk_multi_seller",
         orderIds: ["ord_card_vault", "ord_second_seller"],
-        fulfilledLineKeys: ["cli_card_vault", "cli_second_seller"],
+        orderedLines: whole("cli_card_vault", "cli_second_seller"),
       }),
       expect.any(Object),
     );
@@ -2791,7 +2794,7 @@ describe("checkout session routes", () => {
   it("confirms with Ordering when a visibly refreshed fulfillment preview is acknowledged", async () => {
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
       writeResult: orderingApiWriteResult,
     });
     mockCreateCheckoutPaymentThroughPayments.mockResolvedValue(createPaymentResult("pay_1"));
@@ -2961,7 +2964,7 @@ describe("checkout session routes", () => {
   it("passes requested balance credit when confirming checkout", async () => {
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
     });
     mockCreateCheckoutPaymentThroughPayments.mockResolvedValue(createPaymentResult("pay_1"));
     const services = createServices({
@@ -3008,7 +3011,7 @@ describe("checkout session routes", () => {
     };
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
     });
     mockCreateCheckoutPaymentThroughPayments.mockRejectedValue(
       Object.assign(new Error("Review the latest payable total before payment starts."), {
@@ -3230,7 +3233,7 @@ describe("checkout session routes", () => {
   it("still lets a guest buyer pay", async () => {
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
       writeResult: orderingWriteResult,
     });
     const services = createServices({
@@ -3261,7 +3264,7 @@ describe("checkout session routes", () => {
   it("asks checkout review to retry when Payments has not observed newly created orders", async () => {
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
       writeResult: orderingWriteResult,
     });
     mockCreateCheckoutPaymentThroughPayments.mockRejectedValue(
@@ -3415,7 +3418,7 @@ describe("checkout session routes", () => {
   it("asks checkout review to retry when Payments sees newly created orders before pending-payment", async () => {
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
       writeResult: orderingWriteResult,
     });
     mockCreateCheckoutPaymentThroughPayments.mockRejectedValue(
@@ -3486,7 +3489,7 @@ describe("checkout session routes", () => {
   it("asks checkout review to retry when Payments order-input fresh-read times out", async () => {
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
       writeResult: orderingWriteResult,
     });
     mockCreateCheckoutPaymentThroughPayments.mockRejectedValue(
@@ -3557,7 +3560,7 @@ describe("checkout session routes", () => {
   it("keeps unrelated payment validation failures as validation errors after orders are created", async () => {
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
     });
     mockCreateCheckoutPaymentThroughPayments.mockRejectedValue(
       Object.assign(new Error("Payment method is unavailable."), {
@@ -3686,7 +3689,7 @@ describe("checkout session routes", () => {
   it("passes saved checkout instruments through signed-in confirmation", async () => {
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
     });
     mockCreateCheckoutPaymentThroughPayments.mockResolvedValue(createPaymentResult("pay_1"));
     const services = createServices({
@@ -3726,7 +3729,7 @@ describe("checkout session routes", () => {
   it("treats blank saved checkout instruments as absent", async () => {
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
     });
     mockCreateCheckoutPaymentThroughPayments.mockResolvedValue(createPaymentResult("pay_1"));
     const services = createServices({
@@ -3860,7 +3863,7 @@ describe("checkout session routes", () => {
   it("uses the guest payment return path when confirming guest checkout", async () => {
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
     });
     mockCreateCheckoutPaymentThroughPayments.mockResolvedValue(createPaymentResult("pay_1"));
     const services = createServices({
@@ -3904,7 +3907,7 @@ describe("checkout session routes", () => {
     };
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
     });
     mockCreateCheckoutPaymentThroughPayments.mockResolvedValue(createPaymentResult("pay_1"));
     const services = createServices({
@@ -4372,7 +4375,7 @@ async function unionCleanupHarness() {
     record: {
       ...params,
       orderIds: ["ord_union"],
-      fulfilledLineKeys: [first.lineId, second.lineId],
+      orderedLines: whole(first.lineId, second.lineId),
       orderWriteCommitPositions: [
         { sourceContextName: "ordering", maxGlobalPosition: "800", eventIds: ["evt_ordering"] },
       ],
@@ -4408,7 +4411,7 @@ describe("HTTP union cleanup caller closure", () => {
     if (copies) await h.copy(h.ids[0]!);
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: h.record.orderIds,
-      orderedLineKeys: h.ids,
+      orderedLines: whole(...h.ids),
       writeResult: { commitPositions: h.record.orderWriteCommitPositions },
     });
     const response = await buildApp(h.runtime()).fetch(requestFor(h.params.sessionId));
@@ -4426,7 +4429,7 @@ describe("HTTP union cleanup caller closure", () => {
     async (answer) => {
       const h = await unionCleanupHarness();
       const [ordered, leftOut] = h.ids;
-      const orders = { orderIds: h.record.orderIds, orderedLineKeys: [ordered] };
+      const orders = { orderIds: h.record.orderIds, orderedLines: whole(ordered) };
       // Checkout's own preview had both lines ready; Ordering could no longer order the second.
       mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue({
         ...readyBuyNowSupplyPreview(),
@@ -4487,7 +4490,7 @@ describe("HTTP union cleanup caller closure", () => {
         const initialPage = await h.runtime().getSession(h.params.sessionId, h.buyer);
         mockCreateCheckoutOrdersThroughOrdering.mockClear().mockResolvedValue({
           orderIds: h.record.orderIds,
-          orderedLineKeys: h.ids,
+          orderedLines: whole(...h.ids),
           writeResult: { commitPositions: h.record.orderWriteCommitPositions },
         });
         mockCreateCheckoutInventoryReservations.mockClear();
@@ -4561,7 +4564,7 @@ describe("HTTP union cleanup caller closure", () => {
       command: {
         type: "RecordOrdersCreated",
         orderIds: ["ord_union" as never],
-        fulfilledLineKeys: h.ids,
+        orderedLines: whole(...h.ids),
         recordedAt: "2026-09-01T00:00:00Z",
       },
     });
@@ -4605,7 +4608,7 @@ describe("HTTP union cleanup caller closure", () => {
         command: {
           type: "RecordOrdersCreated",
           orderIds: ["ord_concurrent" as never],
-          fulfilledLineKeys: h.ids,
+          orderedLines: whole(...h.ids),
           recordedAt: "2026-09-01T00:00:00Z",
         },
       });
@@ -4957,7 +4960,7 @@ describe("confirmation bound-hash conflict", () => {
     mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
       writeResult: orderingApiWriteResult,
     });
     mockCreateCheckoutPaymentThroughPayments.mockResolvedValue(createPaymentResult("pay_1"));
@@ -5586,7 +5589,7 @@ describe("guest contact confirm guard", () => {
     mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
-      orderedLineKeys: ["cli_1"],
+      orderedLines: whole("cli_1"),
       writeResult: orderingWriteResult,
     });
     return createServices({

@@ -244,7 +244,10 @@ describe("ordering purchase routes", () => {
   it("answers which orders a checkout became, for the asking buyer or guest only", async () => {
     const services = {
       ...createServices(),
-      findCheckoutOrders: vi.fn(async () => ({ orderIds: ["ord_1" as never], orderedLineKeys: ["cli_1"] })),
+      findCheckoutOrders: vi.fn(async () => ({
+        orderIds: ["ord_1" as never],
+        orderedLines: [{ lineKey: "cli_1", quantity: 1 }],
+      })),
     } satisfies OrderingOrderServices;
     const actor = {
       sessionId: "ses_1",
@@ -261,7 +264,7 @@ describe("ordering purchase routes", () => {
     for (const asking of [actor, guest]) {
       const response = await buildApp({ actor: asking, services }).request(`${path}&sourceType=buy-now`);
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ orderIds: ["ord_1"], orderedLineKeys: ["cli_1"] });
+      expect(await response.json()).toEqual({ orderIds: ["ord_1"], orderedLines: [{ lineKey: "cli_1", quantity: 1 }] });
       expect(services.findCheckoutOrders).toHaveBeenLastCalledWith({
         buyerAccountId: asking.accountId,
         checkoutSessionId: "chk_1",

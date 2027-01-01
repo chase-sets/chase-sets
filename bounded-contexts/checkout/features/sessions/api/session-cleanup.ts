@@ -69,8 +69,11 @@ export function createCheckoutSessionCleanupService(
     ownerKey: string,
     target: CartLineId,
     context: EventStoreContext,
+    quantity?: number,
   ) {
-    const commands: CheckoutCartLineCommandInput[] = [{ type: "remove", lineId: target }];
+    const commands: CheckoutCartLineCommandInput[] = [
+      { type: "remove", lineId: target, ...(quantity !== undefined && { quantity }) },
+    ];
     const { result } = await deps.cart.executeCartAttempt(
       {
         ownerKey,
@@ -109,6 +112,9 @@ export function createCheckoutSessionCleanupService(
         for (const lineId of cleanup.plan.lineIds) {
           await applyOrderCartCleanupAttempt(params.sessionId, ownerKey, lineId as CartLineId, context);
         }
+        for (const { lineId, quantity } of cleanup.plan.partlyOrderedLines ?? []) {
+          await applyOrderCartCleanupAttempt(params.sessionId, ownerKey, lineId as CartLineId, context, quantity);
+        }
       }
       const completed = await deps.applySessionCommandForBuyer(
         { ...params, command: { type: "CompleteOrderCartCleanup", completedAt: new Date().toISOString() } },
@@ -143,7 +149,7 @@ export function createCheckoutSessionCleanupService(
           command: {
             type: "RecordOrdersCreated",
             orderIds: params.orderIds as OrderId[],
-            fulfilledLineKeys: params.fulfilledLineKeys,
+            orderedLines: params.orderedLines,
             orderWriteCommitPositions: params.orderWriteCommitPositions,
             orderHash: params.orderHash,
             fulfillmentPreviewRevision: params.fulfillmentPreviewRevision,

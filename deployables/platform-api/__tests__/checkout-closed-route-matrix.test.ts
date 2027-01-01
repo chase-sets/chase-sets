@@ -828,6 +828,8 @@ describe("checkout-closed-session-lifecycle", () => {
       if (sql.includes("UPDATE ordering_order_source_claims") && sourceClaim) {
         sourceClaim.status = "created";
         sourceClaim.order_ids = JSON.parse(String(values[3]));
+        sourceClaim.ordered_lines = typeof values[4] === "string" ? JSON.parse(values[4]) : null;
+        return { rows: [sourceClaim], rowCount: 1 };
       }
       if (sql.includes("FROM ordering_market_listing_inputs"))
         return {
@@ -1108,7 +1110,7 @@ describe("checkout-closed-session-lifecycle", () => {
       });
     }
     await sessions.recordOrdersCreated(
-      { sessionId, accountId: "acc_synthetic", orderIds, fulfilledLineKeys: created.orderedLineKeys },
+      { sessionId, accountId: "acc_synthetic", orderIds, orderedLines: created.orderedLines },
       context,
     );
     expect(checkoutStore.allEvents.filter((event) => event.eventType === "checkout.cart.line-removed")).toHaveLength(1);

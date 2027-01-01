@@ -442,7 +442,7 @@ describeDb("a checkout's own holds on Postgres", () => {
 
     const { orderIds } = await orders.createOrdersFromCheckout(checkout(), context);
     expect(orderIds).toHaveLength(1);
-    const found = { orderIds, orderedLineKeys: ["cli_0"] };
+    const found = { orderIds, orderedLines: [{ lineKey: "cli_0", quantity: 1 }] };
     expect(await orders.findCheckoutOrders(asked)).toEqual(found);
     for (const elsewhere of [
       { buyerAccountId: "acc_elsewhere" as AccountId },
@@ -462,10 +462,47 @@ describeDb("a checkout's own holds on Postgres", () => {
 
     // Orders from before the lines were kept: the answer does not say which lines they hold.
     await claimIs("created");
-    await pools.ordering.query("UPDATE ordering_order_source_claims SET ordered_line_keys = NULL");
+    await pools.ordering.query("UPDATE ordering_order_source_claims SET ordered_lines = NULL");
     expect(await orders.findCheckoutOrders(asked)).toEqual({ orderIds });
-    expect(await orders.createOrdersFromCheckout(checkout(), context)).not.toHaveProperty("orderedLineKeys");
+    expect(await orders.createOrdersFromCheckout(checkout(), context)).not.toHaveProperty("orderedLines");
   });
+
+  /** The database as an attempt sees it whose first `hidden` reads of a claim come before another attempt commits. */
+  function beforeCommitOfClaim(hidden: number): PgTransactionalPool {
+    let reads = 0;
+    return {
+      query: async <Row = Record<string, unknown>>(sql: string, values?: readonly unknown[]) => {
+        const result = await pools.ordering.query<Row>(sql, values);
+        const readsClaim = sql.trimStart().startsWith("SELECT") && sql.includes("FROM ordering_order_source_claims");
+        if (!readsClaim || ++reads > hidden) return result;
+        return { ...result, rows: result.rows.map((row) => ({ ...row, status: "pending", ordered_lines: null })) };
+      },
+      connect: () => pools.ordering.connect(),
+    };
+  }
+
+  it.each([
+    ["find", 1],
+    ["create", 1],
+    ["create", 2],
+  ] as const)(
+    "names the ordered lines to an attempt that read the claim before another one committed (%s, %i early reads)",
+    async (path, hidden) => {
+      await stock(1);
+      const { orderIds } = await runtime().createOrdersFromCheckout(checkout(), context);
+      const late = runtime(undefined, undefined, beforeCommitOfClaim(hidden));
+      const answer =
+        path === "find"
+          ? await late.findCheckoutOrders({
+              buyerAccountId: buyer,
+              checkoutSessionId: "chk_own",
+              sourceType: "cart-checkout",
+            })
+          : await late.createOrdersFromCheckout(checkout(), context);
+      expect(answer).toMatchObject({ orderIds, orderedLines: [{ lineKey: "cli_0", quantity: 1 }] });
+      expect(await reservationRequests()).toHaveLength(1);
+    },
+  );
 
   it("finds no order while a checkout's orders are still being created", async () => {
     await claimOrderSource(pools.ordering, {
@@ -865,7 +902,7 @@ describeDb("a checkout's own holds on Postgres", () => {
     const result = await orders.createOrdersFromCheckout(checkout(lines), context);
     expect(result.orderIds).toHaveLength(1);
     expect(result.rejectedSellerAccountIds).toEqual([seller]);
-    expect(result.orderedLineKeys).toEqual(["cli_2"]);
+    expect(result.orderedLines).toEqual([{ lineKey: "cli_2", quantity: 1 }]);
     expect(await claimed()).toEqual([
       { listing_id: "lst_card", quantity: 1, status: "released" },
       { listing_id: "lst_other", quantity: 1, status: "claimed" },
@@ -884,10 +921,36 @@ describeDb("a checkout's own holds on Postgres", () => {
     // Confirming again answers the same order and gives nothing back twice.
     expect(await orders.createOrdersFromCheckout(checkout(lines), context)).toMatchObject({
       orderIds: result.orderIds,
-      orderedLineKeys: ["cli_2"],
+      orderedLines: [{ lineKey: "cli_2", quantity: 1 }],
     });
     const next = checkout([{ quantity: 5, locked: true }], { checkoutSessionId: "chk_next" });
     expect((await orders.createOrdersFromCheckout(next, context)).orderIds).toHaveLength(1);
+  });
+  it("counts the copies it ordered of a line split over sellers when one has no room for its orders", async () => {
+    await stock(3, { listings: ["lst_card", "lst_second", "lst_other"], cap: 1 });
+    await pools.ordering.query(
+      "INSERT INTO ordering_account_pages (account_id, display_name, status) VALUES ('acc_other', 'Other', 'active')",
+    );
+    await pools.ordering.query(
+      "UPDATE ordering_market_listing_inputs SET seller_account_id = 'acc_other' WHERE listing_id = 'lst_other'",
+    );
+    await pools.ordering.query(
+      "UPDATE ordering_market_listing_inputs SET ship_from_address = $1::jsonb WHERE listing_id = 'lst_second'",
+      [JSON.stringify({ ...shipFromAddress, line1: "9 Second Street" })],
+    );
+    await pools.ordering.query(
+      "INSERT INTO ordering_seller_order_capacity_inputs (seller_account_id, max_open_orders) VALUES ($1, 1)",
+      [seller],
+    );
+    const asked = checkout([{ quantity: 3 }]);
+    const orders = runtime();
+    expect((await orders.previewCheckoutFulfillment(asked)).readyLineKeys).toEqual(["cli_0"]);
+    const result = await orders.createOrdersFromCheckout(asked, context);
+    expect(result).toMatchObject({
+      rejectedSellerAccountIds: [seller],
+      orderedLines: [{ lineKey: "cli_0", quantity: 1 }],
+    });
+    expect((await reservationRequests()).flat().map(({ quantity }) => quantity)).toEqual([1]);
   });
   it("names only the lines it ordered when a buyer accepts that the others can't be had", async () => {
     await stock(5, { listings: ["lst_card", "lst_second"] });
@@ -903,7 +966,7 @@ describeDb("a checkout's own holds on Postgres", () => {
       { ...asked, fulfillmentPreviewRevision: "rev_earlier", acknowledgedMaterialChanges: true },
       context,
     );
-    expect(result).toMatchObject({ orderedLineKeys: ["cli_1"] });
+    expect(result).toMatchObject({ orderedLines: [{ lineKey: "cli_1", quantity: 1 }] });
     expect(result.orderIds).toHaveLength(1);
   });
   it("orders an accepted offer without giving it a checkout's hold", async () => {

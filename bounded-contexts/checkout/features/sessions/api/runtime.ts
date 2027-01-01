@@ -27,6 +27,7 @@ import {
   type CheckoutShippingAddress,
   type CheckoutOptimizationGoal,
   type CheckoutSourceCommitPosition,
+  type OrderedCheckoutLine,
 } from "../domain/domain";
 import { checkoutDeliveryServiceabilityIssue } from "../domain/delivery-serviceability";
 import type { CheckoutFulfillmentPreview } from "../domain/fulfillment-preview";
@@ -218,7 +219,7 @@ export type CheckoutSessionServices = Readonly<{
       sessionId: string;
       accountId: AccountId;
       orderIds: readonly string[];
-      fulfilledLineKeys?: readonly string[];
+      orderedLines?: readonly OrderedCheckoutLine[];
       orderWriteCommitPositions?: readonly CheckoutSourceCommitPosition[];
       orderHash?: string | null;
       fulfillmentPreviewRevision?: string | null;

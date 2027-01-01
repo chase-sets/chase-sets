@@ -3,6 +3,7 @@ import type { OrderId } from "@chase-sets/primitives/typed-ids";
 import { OrderingDomainError, type OrderSourceType } from "../domain/common";
 import { releasePurchaseLimitClaimsForFailedSource } from "./purchase-limits";
 import { releaseListingQuantityClaims } from "./listing-quantity-claims";
+import type { OrderedCheckoutLine } from "./ordered-lines";
 
 export type OrderSourceClaim = Readonly<{
   sourceType: OrderSourceType;
@@ -11,7 +12,7 @@ export type OrderSourceClaim = Readonly<{
   orderIds: readonly OrderId[];
   status: "pending" | "created" | "compensating";
   /** The checkout's lines its orders hold; null where nobody recorded them. */
-  orderedLineKeys: readonly string[] | null;
+  orderedLines: readonly OrderedCheckoutLine[] | null;
 }>;
 
 type OwnedOrderSourceClaim = Pick<OrderSourceClaim, "sourceType" | "sourceReferenceId" | "buyerAccountId" | "orderIds">;
@@ -33,7 +34,7 @@ type OrderSourceClaimRow = Readonly<{
   buyer_account_id: string;
   order_ids: unknown;
   status: OrderSourceClaim["status"];
-  ordered_line_keys: unknown;
+  ordered_lines: unknown;
 }>;
 
 function mapOrderSourceClaim(row: OrderSourceClaimRow): OrderSourceClaim {
@@ -50,10 +51,7 @@ function mapOrderSourceClaim(row: OrderSourceClaimRow): OrderSourceClaim {
     buyerAccountId: row.buyer_account_id,
     orderIds: row.order_ids as OrderId[],
     status: row.status,
-    orderedLineKeys:
-      Array.isArray(row.ordered_line_keys) && row.ordered_line_keys.every((key) => typeof key === "string")
-        ? row.ordered_line_keys
-        : null,
+    orderedLines: Array.isArray(row.ordered_lines) ? row.ordered_lines : null,
   };
 }
 
@@ -63,7 +61,7 @@ export async function getOrderSourceClaim(
   sourceReferenceId: string,
 ): Promise<OrderSourceClaim | null> {
   const result = await db.query<OrderSourceClaimRow>(
-    `SELECT source_type, source_reference_id, buyer_account_id, order_ids, status, ordered_line_keys
+    `SELECT source_type, source_reference_id, buyer_account_id, order_ids, status, ordered_lines
      FROM ordering_order_source_claims
      WHERE source_type = $1
        AND source_reference_id = $2`,
@@ -93,7 +91,7 @@ export async function claimOrderSource(
        updated_at
      ) VALUES ($1, $2, $3, $4::jsonb, 'pending', now(), now())
      ON CONFLICT (source_type, source_reference_id) DO NOTHING
-     RETURNING source_type, source_reference_id, buyer_account_id, order_ids, status, ordered_line_keys`,
+     RETURNING source_type, source_reference_id, buyer_account_id, order_ids, status, ordered_lines`,
     [claim.sourceType, claim.sourceReferenceId, claim.buyerAccountId, JSON.stringify(claim.orderIds)],
   );
   const insertedRow = inserted.rows[0];
@@ -128,40 +126,43 @@ export async function lockPendingOrderSourceClaim(client: PgQueryable, claim: Ow
   if (owned.rows.length === 0) throw new OrderingDomainError(orderCreationInProgressMessage);
 }
 
+/** Completes the claim, or finds it completed by the same orders. Either way the answer is what is stored now. */
 export async function completeOrderSourceClaim(
   client: PgQueryable,
   claim: Pick<OrderSourceClaim, "sourceType" | "sourceReferenceId" | "buyerAccountId">,
   orderIds: readonly OrderId[],
-  orderedLineKeys: readonly string[] | null,
-) {
-  const result = await client.query(
+  orderedLines: readonly OrderedCheckoutLine[] | null,
+): Promise<OrderSourceClaim> {
+  const result = await client.query<OrderSourceClaimRow>(
     `UPDATE ordering_order_source_claims
      SET order_ids = $4::jsonb,
          status = 'created',
-         ordered_line_keys = $5::jsonb,
+         ordered_lines = $5::jsonb,
          updated_at = now()
      WHERE source_type = $1
        AND source_reference_id = $2
        AND buyer_account_id = $3
-       AND status = 'pending'`,
+       AND status = 'pending'
+     RETURNING source_type, source_reference_id, buyer_account_id, order_ids, status, ordered_lines`,
     [
       claim.sourceType,
       claim.sourceReferenceId,
       claim.buyerAccountId,
       JSON.stringify(orderIds),
-      orderedLineKeys && JSON.stringify(orderedLineKeys),
+      orderedLines && JSON.stringify(orderedLines),
     ],
   );
-  if (result.rowCount === 0) {
-    const existing = await getOrderSourceClaim(client, claim.sourceType, claim.sourceReferenceId);
-    if (
-      existing?.status !== "created" ||
-      existing.buyerAccountId !== claim.buyerAccountId ||
-      JSON.stringify(existing.orderIds) !== JSON.stringify(orderIds)
-    ) {
-      throw new Error("Order source claim could not be completed.");
-    }
+  const completed = result.rows[0];
+  if (completed) return mapOrderSourceClaim(completed);
+  const existing = await getOrderSourceClaim(client, claim.sourceType, claim.sourceReferenceId);
+  if (
+    existing?.status !== "created" ||
+    existing.buyerAccountId !== claim.buyerAccountId ||
+    JSON.stringify(existing.orderIds) !== JSON.stringify(orderIds)
+  ) {
+    throw new Error("Order source claim could not be completed.");
   }
+  return existing;
 }
 
 async function deleteCompensatedOrderSourceClaim(client: PgQueryable, claim: OwnedOrderSourceClaim) {

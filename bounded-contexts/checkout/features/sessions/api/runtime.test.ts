@@ -627,7 +627,7 @@ describe("checkout session runtime", () => {
         sessionId: first.sessionId,
         accountId: "acc_buyer" as never,
         orderIds: ["ord_stuck"],
-        fulfilledLineKeys: ["lst_1"],
+        orderedLines: whole("lst_1"),
       },
       context,
     );
@@ -909,7 +909,7 @@ describe("checkout session runtime", () => {
         sessionId: sessionIds.orders,
         accountId: "acc_buyer" as never,
         orderIds: ["ord_union"],
-        fulfilledLineKeys: ["cli_1"],
+        orderedLines: whole("cli_1"),
       },
       context,
     );
@@ -1270,7 +1270,7 @@ describe("checkout session runtime", () => {
         sessionId: created.sessionId,
         accountId: "acc_buyer" as never,
         orderIds: ["ord_1"],
-        fulfilledLineKeys: ["lst_1"],
+        orderedLines: whole("lst_1"),
         orderWriteCommitPositions: [
           {
             sourceContextName: "ordering",
@@ -1374,7 +1374,7 @@ describe("checkout session runtime", () => {
         sessionId: created.sessionId,
         accountId: "acc_buyer" as never,
         orderIds: ["ord_1"],
-        fulfilledLineKeys: ["lst_1"],
+        orderedLines: whole("lst_1"),
         orderWriteCommitPositions: [
           {
             sourceContextName: "ordering",
@@ -1958,7 +1958,7 @@ describe("checkout session runtime", () => {
           sessionId: created.sessionId,
           accountId: "acc_buyer" as never,
           orderIds: ["ord_1"],
-          fulfilledLineKeys: ["cli_1"],
+          orderedLines: whole("cli_1"),
         },
         context,
       ),
@@ -2031,7 +2031,7 @@ describe("checkout session runtime", () => {
           sessionId: "chk_unassigned",
           accountId: "acc_buyer" as never,
           orderIds: ["ord_1"],
-          fulfilledLineKeys: [],
+          orderedLines: [],
         },
         context,
       ),
@@ -2369,7 +2369,7 @@ describe("checkout session runtime", () => {
           sessionId: created.sessionId,
           accountId: "acc_buyer" as never,
           orderIds: ["ord_1"],
-          fulfilledLineKeys: ["cli_1"],
+          orderedLines: whole("cli_1"),
         },
         context,
       ),
@@ -2657,9 +2657,12 @@ function eventTypesOf(inputs: readonly AppendToStreamInput[]) {
   return inputs.flatMap((input) => input.events.map((event) => event.eventType));
 }
 
+/** Lines of one copy that the orders hold in full. */
+const whole = (...lineKeys: string[]) => lineKeys.map((lineKey) => ({ lineKey, quantity: 1 }));
+
 // The oracle is the real event-sourced Cart, including its typed missing-line refusal.
 async function unionCleanupHarness(
-  options: Readonly<{ claimAnonymousSource?: boolean; claimSeparateSource?: boolean }> = {},
+  options: Readonly<{ claimAnonymousSource?: boolean; claimSeparateSource?: boolean; secondQuantity?: number }> = {},
 ) {
   const { eventStore } = createInMemoryEventStore();
   let projected: CheckoutSessionRow | null = null;
@@ -2721,6 +2724,11 @@ async function unionCleanupHarness(
     );
   const first = await add(anonymous);
   const second = await add(anonymous);
+  if (options.secondQuantity)
+    await cartAttemptDriver(cart).setLineQuantity(
+      { accountId: anonymous as never, lineId: second.lineId, quantity: options.secondQuantity },
+      context,
+    );
   const copy = async (lineId: string, owner = String(buyer), quantity = 1) => {
     const line = (await cartState(anonymous)).lines.find((entry) => entry.lineId === lineId)!;
     await cart.commandHandler({
@@ -2847,7 +2855,7 @@ async function unionCleanupHarness(
     record: {
       ...params,
       orderIds: ["ord_union"],
-      fulfilledLineKeys: [first.lineId, second.lineId],
+      orderedLines: whole(first.lineId, second.lineId),
       orderWriteCommitPositions: [
         { sourceContextName: "ordering", maxGlobalPosition: "800", eventIds: ["evt_ordering"] },
       ],
@@ -2900,18 +2908,18 @@ describe("durable union cleanup", () => {
     );
   });
 
-  it.each([{ fulfilledLineKeys: undefined }, { fulfilledLineKeys: [] }, { fulfilledLineKeys: ["no-match"] }])(
-    "leaves both carts alone when no line is known to be ordered: $fulfilledLineKeys",
-    async ({ fulfilledLineKeys }) => {
+  it.each([{ orderedLines: undefined }, { orderedLines: [] }, { orderedLines: whole("no-match") }])(
+    "leaves both carts alone when no line is known to be ordered: $orderedLines",
+    async ({ orderedLines }) => {
       const h = await unionCleanupHarness();
       await h.copy(h.ids[0]!);
-      await h.runtime().recordOrdersCreated({ ...h.record, fulfilledLineKeys }, context);
+      await h.runtime().recordOrdersCreated({ ...h.record, orderedLines }, context);
       expect((await h.cartState(h.anonymous)).lines.map((line) => line.lineId)).toEqual(h.ids);
       expect((await h.cartState(h.buyer)).lines).toHaveLength(1);
       const before = await h.sessionEvents();
       await h
         .runtime()
-        .recordOrdersCreated({ ...h.record, fulfilledLineKeys: ["changed"], orderIds: ["ord_other"] }, context);
+        .recordOrdersCreated({ ...h.record, orderedLines: whole("changed"), orderIds: ["ord_other"] }, context);
       expect(await h.sessionEvents()).toEqual(before);
     },
   );
@@ -2934,15 +2942,50 @@ describe("durable union cleanup", () => {
       command: {
         type: "RecordOrdersCreated",
         orderIds: ["ord_union" as never],
-        fulfilledLineKeys: [h.ids[0]!],
+        orderedLines: whole(h.ids[0]!),
         recordedAt: new Date().toISOString(),
       },
     });
-    await h.runtime().recordOrdersCreated({ ...h.record, fulfilledLineKeys: h.ids }, context);
+    await h.runtime().recordOrdersCreated({ ...h.record, orderedLines: whole(...h.ids) }, context);
     expect((await h.cartState(h.buyer)).lines).toEqual([]);
     expect((await h.cartState(h.anonymous)).lines.map((line) => line.lineId)).toEqual([h.ids[1], later.lineId]);
     expect((await h.cartState("acc_foreign")).lines.map((line) => line.lineId)).toEqual([h.ids[0]]);
     expect((await h.state()).orderCartCleanup?.plan.lineIds).toEqual([h.ids[0]]);
+  });
+
+  it.each([false, true])(
+    "keeps the copies of a line its orders do not hold, and takes the others out once (interrupted: %s)",
+    async (interrupted) => {
+      const h = await unionCleanupHarness({ secondQuantity: 3 });
+      const [full, partly] = h.ids as [string, string];
+      const record = { ...h.record, orderedLines: [...whole(full), { lineKey: partly, quantity: 2 }] };
+      const cart = async () => (await h.cartState(h.anonymous)).lines.map(({ lineId, quantity }) => [lineId, quantity]);
+      if (interrupted) {
+        const original = h.eventStore.appendToStream.bind(h.eventStore);
+        const spy = vi.spyOn(h.eventStore, "appendToStream").mockImplementation(async (input) => {
+          if (eventTypesOf([input]).includes("checkout.session.cart-cleanup-completed")) throw new Error("store lost");
+          return original(input);
+        });
+        await expect(h.runtime().recordOrdersCreated(record, context)).rejects.toBeInstanceOf(OrderCartCleanupError);
+        spy.mockRestore();
+        expect(await cart()).toEqual([[partly, 1]]);
+      }
+      await h.runtime().recordOrdersCreated(record, context);
+      await h.runtime().recordOrdersCreated(record, context);
+      expect(await cart()).toEqual([[partly, 1]]);
+      expect((await h.state()).orderCartCleanup?.status).toBe("complete");
+    },
+  );
+
+  it("takes out the whole line when the cart has no more copies than were ordered", async () => {
+    const h = await unionCleanupHarness({ secondQuantity: 3 });
+    const partly = h.ids[1]!;
+    await cartAttemptDriver(h.cart).setLineQuantity(
+      { accountId: h.anonymous as never, lineId: partly, quantity: 2 },
+      context,
+    );
+    await h.runtime().recordOrdersCreated({ ...h.record, orderedLines: [{ lineKey: partly, quantity: 2 }] }, context);
+    expect((await h.cartState(h.anonymous)).lines.map(({ lineId }) => lineId)).toEqual([h.ids[0]]);
   });
 
   it.each([
@@ -3036,7 +3079,7 @@ describe("durable union cleanup", () => {
       command: {
         type: "RecordOrdersCreated",
         orderIds: ["ord_union" as never],
-        fulfilledLineKeys: h.ids,
+        orderedLines: whole(...h.ids),
         recordedAt: new Date().toISOString(),
       },
     });
@@ -3180,7 +3223,7 @@ describe("union cleanup concurrent cart writes", () => {
       command: {
         type: "RecordOrdersCreated",
         orderIds: ["ord_union" as never],
-        fulfilledLineKeys: h.ids,
+        orderedLines: whole(...h.ids),
         recordedAt: "2026-09-01T00:00:00Z",
       },
     });
@@ -3548,7 +3591,7 @@ describe("checkout session post-claim source authority", () => {
             sessionId: sessionIds.recordOrdersCreated as never,
             accountId: OWNER as never,
             orderIds: ["ord_stale_alias"],
-            fulfilledLineKeys: ["cli_other_account"],
+            orderedLines: whole("cli_other_account"),
           },
           contextFor(OWNER),
         ),

@@ -65,7 +65,8 @@ export type CheckoutCartLineCommandInput =
       selectedListingSnapshot?: CheckoutSelectedListingSnapshotInput | null;
       availabilityState?: "available" | "unavailable" | "changed" | "waiting-for-supply";
     }>
-  | Readonly<{ type: "remove"; lineId: CartLineId }>
+  /** Takes `quantity` copies out of the line, or the whole line when it has no more, or when none is named. */
+  | Readonly<{ type: "remove"; lineId: CartLineId; quantity?: number }>
   | Readonly<{ type: "checkout" }>;
 
 export type CheckoutCartAttemptRequest = Readonly<{
@@ -367,7 +368,15 @@ export function createCheckoutCartAttemptExecutor(deps: CheckoutCartAttemptDeps)
             for (const ownerKey of [request.ownerKey, ...claimedOwnerKeys]) {
               const stream = await load(ownerKey);
               try {
-                apply(stream, { type: "RemoveCartLine", actingOwnerKey: request.ownerKey, lineId: command.lineId });
+                const line = stream.state.lines.find(({ lineId }) => lineId === command.lineId);
+                const kept = line && command.quantity !== undefined ? line.quantity - command.quantity : 0;
+                const change = { actingOwnerKey: request.ownerKey, lineId: command.lineId };
+                apply(
+                  stream,
+                  kept > 0
+                    ? { ...change, type: "SetCartLineQuantity", quantity: kept }
+                    : { ...change, type: "RemoveCartLine" },
+                );
                 touched.push(stream);
               } catch (error) {
                 if (!(error instanceof CheckoutDomainError && error.message === "Cart line not found.")) throw error;

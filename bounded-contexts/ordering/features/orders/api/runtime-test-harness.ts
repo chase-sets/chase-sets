@@ -163,7 +163,7 @@ export function createSupplyDb(resolver: (params: readonly unknown[] | undefined
       buyer_account_id: string;
       order_ids: string[];
       status: "pending" | "created" | "compensating";
-      ordered_line_keys?: unknown;
+      ordered_lines?: unknown;
     }
   >();
 
@@ -194,13 +194,14 @@ export function createSupplyDb(resolver: (params: readonly unknown[] | undefined
         if (!claim || claim.buyer_account_id !== String(params?.[2]) || claim.status !== "pending") {
           return { rows: [], rowCount: 0 };
         }
-        sourceClaims.set(sourceClaimKey, {
+        const updated = {
           ...claim,
           order_ids: JSON.parse(String(params?.[3])) as string[],
-          status: sql.includes("SET status = 'compensating'") ? "compensating" : "created",
-          ordered_line_keys: typeof params?.[4] === "string" ? JSON.parse(params[4]) : null,
-        });
-        return { rows: [], rowCount: 1 };
+          status: sql.includes("SET status = 'compensating'") ? ("compensating" as const) : ("created" as const),
+          ordered_lines: typeof params?.[4] === "string" ? JSON.parse(params[4]) : null,
+        };
+        sourceClaims.set(sourceClaimKey, updated);
+        return { rows: sql.includes("RETURNING") ? [updated] : [], rowCount: 1 };
       }
 
       if (sql.includes("DELETE FROM ordering_order_source_claims")) {

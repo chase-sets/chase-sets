@@ -1570,7 +1570,7 @@ export function createAccountCheckoutSessionRoutes(
               sessionId,
               accountId: access.actor.accountId as AccountId,
               orderIds: orders.orderIds,
-              fulfilledLineKeys: orders.orderedLineKeys,
+              orderedLines: orders.orderedLines,
               orderWriteCommitPositions: orderingCommitPositionsFromSource(orders.writeResult),
               orderHash: checkoutConfirmationBinding(confirmationInput, readySession).orderHash,
               fulfillmentPreviewRevision,
