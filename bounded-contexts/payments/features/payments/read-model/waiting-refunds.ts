@@ -4,7 +4,8 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 export type WaitingRefundAges = Readonly<{
   /** Reserved or resumed here, and no try to ask the payment processor for it has ended since. */
   reservedSeconds: number;
-  /** At least one try ended without the processor confirming it. Counted from its reservation. */
+  /** At least one try ended without the processor confirming it. Counted from its reservation. A resumed
+   * refund keeps its old failure, so it counts here from the first new claim on. */
   askedSeconds: number;
 }>;
 

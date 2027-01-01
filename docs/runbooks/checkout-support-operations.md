@@ -308,7 +308,8 @@ open. Resume the recorded refund instead (step 4).
      (`attempts` above zero) without recording how the try ended, because the
      pass may have hung or died before it. The worker takes the reading every
      minute, outside its jobs. When `payments-refund-waiting-unread` fires
-     instead, a worker has not been able to take it: look for
+     instead, a worker has not been able to take it, or its metrics do not
+     arrive: look for
      `platform-worker.waiting-refunds.unread` in its log and at its connection
      to Payments' database, and read the effect rows by hand meanwhile. What
      that worker last reported goes on rising until it reads again, also after

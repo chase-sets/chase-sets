@@ -75,15 +75,17 @@ describe("the alerts on waiting refunds", () => {
   const source = readFileSync(join(root, "stack/grafana/provisioning/alerting/payments-alerts.yml"), "utf8");
   const group = (parse(source) as { groups: Array<{ interval: string; rules: Rule[] }> }).groups[0]!;
   const model = (rule: Rule, refId: string) => rule.data.find((query) => query.refId === refId)!.model;
-  const [unsent, unsentInStaging, unread] = [
+  const [unsent, unsentInStaging, unread, unreadInStaging] = [
     "payments-refund-not-sent",
     "payments-refund-not-sent-staging",
     "payments-refund-waiting-unread",
+    "payments-refund-waiting-unread-staging",
   ];
 
-  /** Each series' age in minutes, minute by minute, and the alert that fires for it in which minutes. */
+  /** Each series' age in minutes, minute by minute, and the alert that fires for it in which minutes.
+   * Without an age it sends nothing. */
   const series: ReadonlyArray<
-    Readonly<{ environment: string; stage: Stage; age: (minute: number) => number; fires?: [string, number[]] }>
+    Readonly<{ environment: string; stage: Stage; age: (minute: number) => number | null; fires?: [string, number[]] }>
   > = [
     // Reserved at minute 0, so past 15 minutes at 16, and five minutes later at 21. Sent at 30.
     {
@@ -93,7 +95,8 @@ describe("the alerts on waiting refunds", () => {
       fires: [unsent!, [21, 29]],
     },
     { environment: "production", stage: "asked", age: (minute) => minute },
-    { environment: "production", stage: "unread", age: () => 1 },
+    // Last seen at minute 10, so missing for over 15 minutes at 26.
+    { environment: "production", stage: "unread", age: (minute) => (minute > 10 ? null : 1), fires: [unread!, [40]] },
     // Resumed at minute 18, when the pass that sent it had not come.
     {
       environment: "staging",
@@ -101,18 +104,19 @@ describe("the alerts on waiting refunds", () => {
       age: (minute) => (minute < 18 ? minute : minute - 18),
       fires: [unsentInStaging!, [40]],
     },
-    { environment: "staging", stage: "unread", age: (minute) => minute, fires: [unread!, [21, 29, 30, 40]] },
+    { environment: "staging", stage: "unread", age: (minute) => minute, fires: [unreadInStaging!, [21, 29, 30, 40]] },
     { environment: "preview", stage: "reserved", age: (minute) => minute },
   ];
 
-  it("fire five minutes after the fifteenth, each for its own stage, and not once Stripe was asked", () => {
+  it("fire five minutes after the fifteenth, each for its own stage, and when nothing arrives", () => {
     expect(group.rules.map(({ uid, labels }) => [uid, labels.severity])).toEqual([
       [unsent, "critical"],
       [unsentInStaging, "warning"],
       [unread, "warning"],
+      [unreadInStaging, "warning"],
     ]);
     const rules = group.rules.map((rule) => {
-      expect(rule.noDataState).toBe("OK");
+      expect(rule.noDataState).toBe(rule.uid.startsWith(unsent!) ? "OK" : "Alerting");
       const threshold = model(rule, "C").conditions![0]!.evaluator;
       expect(threshold.type).toBe("gt");
       const expr = `(${model(rule, "A").expr}) > ${threshold.params[0]}`;
@@ -136,7 +140,10 @@ describe("the alerts on waiting refunds", () => {
               interval: "1m",
               input_series: series.map(({ environment, stage, age }) => ({
                 series: `${METRIC}{environment="${environment}",stage="${stage}",instance="worker"}`,
-                values: Array.from({ length: 41 }, (_, minute) => age(minute) * 60).join(" "),
+                values: Array.from({ length: 41 }, (_, minute) => {
+                  const minutes = age(minute);
+                  return minutes === null ? "_" : minutes * 60;
+                }).join(" "),
               })),
               alert_rule_test: [15, 20, 21, 29, 30, 40].flatMap((minute) =>
                 group.rules.map((rule) => ({
@@ -144,7 +151,21 @@ describe("the alerts on waiting refunds", () => {
                   alertname: rule.uid,
                   exp_alerts: series
                     .filter(({ fires }) => fires?.[0] === rule.uid && fires[1].includes(minute))
-                    .map(({ environment, stage }) => ({ exp_labels: { ...rule.labels, environment, stage } })),
+                    .map(({ environment, stage }) => ({
+                      exp_labels: { ...rule.labels, environment, ...(rule.labels.environment ? {} : { stage }) },
+                    })),
+                })),
+              ),
+            },
+            // Nothing arrives at all: the two rules on that metric say so, and the other two stay silent.
+            {
+              interval: "1m",
+              input_series: [],
+              alert_rule_test: [4, 5].flatMap((minute) =>
+                group.rules.map((rule) => ({
+                  eval_time: `${minute}m`,
+                  alertname: rule.uid,
+                  exp_alerts: minute === 5 && !rule.uid.startsWith(unsent!) ? [{ exp_labels: rule.labels }] : [],
                 })),
               ),
             },
