@@ -433,8 +433,8 @@ export const creationSettled = withTcgdex(async (bench, { make }) => {
     "2",
     "1,unnamed provider-names-differ",
     [
-      "1,dated matched-by-release-date,moved provider-set-differs,others mapped-by-someone-else",
-      "used provider-set-used-elsewhere",
+      "1,dated matched-by-release-date,moved provider-set-differs,used provider-set-used-elsewhere",
+      "others mapped-by-someone-else",
     ].join(),
   ];
   for (const [n, is] of reasons.entries())
@@ -489,6 +489,11 @@ export const creationHeld = withTcgdex(async (bench, { asking, both, kept, make,
   }
   await compare.alone("the same sets on the other side", "typescript", ask, "front", 200);
   await compare.same("the same sets at last", 200, ask);
+  // Two requests may have made one set each on the native side, where the TypeScript was asked once.
+  await both(
+    "UPDATE event_store_events SET trace_id = NULL, span_id = NULL, parent_span_id = NULL WHERE stream_id = ANY($1)",
+    [raced.map((one) => historyOf(recordOf(one)))],
+  );
 
   // Without what Scrydex is asked with, the TypeScript API answers it all.
   await start({ SCRYDEX_API_KEY: "" });

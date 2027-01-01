@@ -29,6 +29,11 @@ use http::StatusCode;
 use serde_json::{Map, Value, json, value::to_raw_value};
 use tokio::sync::Mutex;
 
+/// Every column of a scope, because a quote is held to all of them, and its day as the midnight it begins with.
+pub const RECORDS: &str = r#"scope_record_id, product_domain, scope_kind, reference_type_key, reference_record_id,
+    reference_record_key, name_i18n, name, parent_scope_record_id, product_line_scope_record_id,
+    series_scope_record_id, to_char(release_date, 'YYYY-MM-DD"T00:00:00.000Z"') AS release_date,
+    official_set_code, language_editions, attributes, relationships, lifecycle_status, updated_at"#;
 /// Each as the TypeScript has it, because a quote is held to all of them: `resolveAcceptedMappings`.
 const MAPPINGS: &str = r#"SELECT *,
         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at
@@ -52,7 +57,7 @@ pub async fn resolved(
     selection: &Selection,
 ) -> Result<CountSelectionResolution, Stop> {
     let mut db = asking.catalog.session().await?;
-    let records = named(chosen(&mut db, "*", selection).await?)?;
+    let records = named(chosen(&mut db, RECORDS, selection).await?)?;
     if records.len() > MOST {
         return Err(Stop::Told(Answer::relayed()));
     }

@@ -173,9 +173,12 @@ export async function syncs(bench: Bench) {
     200,
   );
   type Unit = Readonly<{ providerKey: string; unitKey: string; eligibility: string; childExecutionScope: unknown }>;
-  const { scope: shown, units } = daily.json<{
-    readModel: { catalogSync: { preview: { scope: Row; units: readonly Unit[] } } };
-  }>().readModel.catalogSync.preview;
+  const planned = daily.json<{
+    readModel: { catalogSync: { scope: Row; preview: { units: readonly Unit[] } } };
+  }>().readModel.catalogSync;
+  const { languageCode, productForm } = planned.scope;
+  const shown: Row = { ...paid.scope, languageCode, ...(productForm ? { productForm } : {}) };
+  const { units } = planned.preview;
   const selected = units.filter(
     ({ eligibility, childExecutionScope }) => eligibility === "eligible" && childExecutionScope,
   );
@@ -310,7 +313,7 @@ export async function singles(bench: Bench) {
       FROM (SELECT provider_key, profile_key, profile_version,
                    row_number() OVER (ORDER BY provider_key, profile_key, profile_version) AS n FROM ${versions}) own
       WHERE (own.provider_key, own.profile_key, own.profile_version)
-          = (one.provider_key, one.profile_key, one.profile_version) AND one.activated_at IS NOT NULL`,
+          = (one.provider_key, one.profile_key, one.profile_version) AND one.active`,
   );
   const set = { provider: "tcgdex", seriesId: "base", setId: "base1", language: "en" };
   const seen = new Set<string | null>();

@@ -55,6 +55,7 @@ const QUOTES: &str = batches!("api/count-acquisition.ts");
 const PERIODS: &str = batches!("domain/scrydex-billing-period.ts");
 const COUNTS: &str =
     include_str!("../../../../features/scope-sync-batches/read-model/count-store.ts");
+const SCOPE_TABLE: &str = include_str!("../../../../features/scope-registry/read-model/schema.ts");
 
 /// From the one place where a source says `from` to where it next says `to`.
 fn part(source: &str, from: &str, to: &str) -> String {
@@ -775,4 +776,21 @@ fn the_refusals_of_the_workbench_are_those_of_the_typescript() {
         );
         assert!(WORDS.replace('\r', "").contains(&line), "{line}");
     }
+}
+
+/// A quote is held to every column of a scope, as the table has them.
+#[test]
+fn a_quote_reads_every_column_of_a_scope() {
+    let table = part(
+        SCOPE_TABLE,
+        "CREATE TABLE IF NOT EXISTS catalog_scope_records (",
+        "  CHECK (",
+    );
+    let columns = table
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.split_whitespace().next());
+    let read = crate::counts::RECORDS.split(',').map(str::trim);
+    let read = read.filter_map(|one| one.rsplit(' ').next().filter(|name| !name.contains('\'')));
+    assert_eq!(read.collect::<Vec<_>>(), columns.collect::<Vec<_>>());
 }

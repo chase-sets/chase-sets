@@ -25,6 +25,8 @@ use chase_sets_event_store::room::changes_only_databases;
 use chase_sets_projection_runner::{js, postgres::Error, time};
 use http::{HeaderValue, Method, StatusCode, header};
 use kept::Kept;
+#[cfg(test)]
+pub use selected::RECORDS;
 use serde_json::{
     Value, json,
     value::{RawValue, to_raw_value},
