@@ -30,6 +30,7 @@ use std::{collections::HashMap, sync::Arc};
 /// What the contexts offer.
 pub const OFFERED: &[&Tools] = &[
     &agents::TOOLS,
+    &chase_sets_auth_api::agents::TOOLS,
     &chase_sets_catalog_api::agents::TOOLS,
     &chase_sets_catalog_api::agents::changes::TOOLS,
     &chase_sets_catalog_api::agents::many::TOOLS,
@@ -840,7 +841,7 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 17] = [
+        const COMPARED: [&str; 18] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-bulk.ts"),
@@ -857,6 +858,7 @@ mod tests {
             include_str!("../../../__tests__/native-parity/agent-marketplace.ts"),
             include_str!("../../../__tests__/native-parity/agent-ordering.ts"),
             include_str!("../../../__tests__/native-parity/agent-pricing.ts"),
+            include_str!("../../../__tests__/native-parity/agent-sessions.ts"),
             include_str!("../../../__tests__/native-parity/agent-support.ts"),
         ];
         /// What only asks, by a route that is sent a body to say what about.
