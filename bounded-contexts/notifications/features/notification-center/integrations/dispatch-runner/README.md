@@ -16,6 +16,17 @@ The message, its channel and preferences are in `src/lib.rs`, the emails in
 the shared runner's `postgres::steps`; none is open while SES is asked. The caller
 passes the check that asks Customer Feedback whether a follow-up may still be sent.
 
+## Waitlist emails
+
+Public Presence's outbox holds news and invitations to people on the waitlist, who can stop them at any time. After
+everything else that may hold one back, and right before its request to SES, one statement asks whether the claim
+still stands, what the address of its unsubscribe link chose and what our postal address is now
+(`createWaitlistSendCheck` in Public Presence). It goes by the database's clock as it runs. An email whose claim is
+gone is left alone, and so is one whose claim, or the policy with our postal address, ran out before the answer was there. One whose address stopped, that has no working link, or
+for which no postal address is set is recorded as suppressed, for good. The last of these is logged.
+Otherwise it goes out with the postal address of that moment, in one request: a failure waits for the outbox's next
+attempt, which asks again. No other message is asked about.
+
 ## A pass
 
 - It lasts at most 60 seconds. Batches of 10 are claimed in the first 15 seconds and
@@ -39,7 +50,7 @@ passes the check that asks Customer Feedback whether a follow-up may still be se
 
 - A pass claims batches of 10 for 15 seconds. The incumbent claims 50 once.
 - An email is tried again within an attempt only when SES could not be reached or
-  answered 429 or 5xx. The incumbent asks three times after any error, on top of the AWS
+  answered 429 or 5xx, and a waitlist email never is, on either side. For others the incumbent asks three times after any error, on top of the AWS
   client's own retries, so an email whose reply was lost can go out several times. Here the
   outbox tries it again later, which can still send it twice.
 - One request to SES has 10 seconds and one email 20. The incumbent sets no limit.
@@ -65,12 +76,15 @@ stand-in for SES. It compares every email's request, the outbox, the feed, the d
 reports with their wakes, the row counts and the schedule, and covers claims, retries,
 suppressions, refusals, a lost lease, slow replies and handback. It also kills a worker of
 each runtime once SES has taken an email, and lets SES answer after the claim ran out, with
-each runtime taking over.
+each runtime taking over. `native-waitlist-email-dispatch-parity.db.test.ts`, in
+`deployables/platform-worker/__tests__/`, does the same for Public Presence's job and the
+last check of waitlist emails.
 
 Each job binds its own context, Notifications, Customer Feedback and the control plane.
 Their roles need:
 
-- its own context: SELECT and UPDATE on `notification_outbox`;
+- its own context: SELECT and UPDATE on `notification_outbox`; Public Presence's also SELECT on
+  `public_presence_waitlist_email_choices` and `platform_policy_documents`;
 - Notifications: SELECT on `notification_preferences`; SELECT and INSERT on
   `web_notifications` and `event_store_events`; SELECT, INSERT and UPDATE on
   `event_store_streams`; and USAGE on the sequences of the feed and the events;
