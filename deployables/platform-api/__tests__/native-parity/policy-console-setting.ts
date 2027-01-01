@@ -62,6 +62,7 @@ const others: Readonly<Record<string, (launch: Row) => Row>> = {
     ],
     ...more,
   }),
+  "public-presence.waitlist-emails": () => ({ postalAddress: " 1 Example\n\tStreet,\u00a0 Testville\ufeff ", ...more }),
   "settlement.clearance-window": () => ({
     baseClearanceDays: "3",
     extendedClearanceDays: [8],
@@ -243,6 +244,8 @@ const othersTried: Readonly<Record<string, (launch: Row) => Iterable<unknown>>> 
   "marketplace.listing-report-auto-unlist": named,
   "platform-operations.risk-alert-thresholds": named,
   "public-presence.beta-waves": wavesTried,
+  "public-presence.waitlist-emails": () =>
+    ["a", "\u{1f409}", " a"].flatMap((word) => [150, 151, 300, 301].map((n) => ({ postalAddress: word.repeat(n) }))),
   "platform-operations.seller-compliance-cohort": () => [
     ...bent(cohort, 3),
     { ...cohort, activated: false, currencyCode: null, lookbackMonths: 11 },

@@ -6,7 +6,7 @@ use chase_sets_api_mounts::{Answer, Commits, Failed};
 use chase_sets_event_store::{
     Append, Context, Expected, NewEvent, Pool, Session, StoreError, Stored, append, read_stream,
 };
-use chase_sets_owner_writes::{Failure, Finished, OwnerWrite};
+use chase_sets_owner_writes::{Failure, Finished, OwnerWrite, Step};
 use http::StatusCode;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -196,6 +196,9 @@ impl From<Failure> for Stop {
     fn from(failure: Failure) -> Self {
         match failure {
             Failure::Db(error) => error.into(),
+            Failure::TimedOut(Step::Commit) => {
+                Self::Told(conflict(&failure.to_string()).unconfirmed())
+            }
             failure => Self::Told(conflict(&failure.to_string())),
         }
     }

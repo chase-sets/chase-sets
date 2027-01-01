@@ -61,10 +61,12 @@ describe("canonical link intents", () => {
     // The sitemap and published links keep resolving to the pages the Corten
     // public app serves from these metadata-only records. The hash is the
     // catalog main composed while public-web still had route modules.
-    expect(publicWeb.partition).toHaveLength(25);
+    // Since then it adds only public-presence.unsubscribe, the page of the link in
+    // waitlist emails; without that record the catalog hashes to 0a2281a8...94d475 as before.
+    expect(publicWeb.partition).toHaveLength(26);
     expect(publicWeb.intents).toHaveLength(0);
     expect(createHash("sha256").update(JSON.stringify(publicWeb)).digest("hex")).toBe(
-      "0a2281a84675e3709ed0965bc2b0e5d0c0cb762ec3876a11aad9a81daa94d475",
+      "1dc83574eb01e79b9d198439d476c5ce3cba1d8fbf385512a48c00996209fef2",
     );
   });
 

@@ -27,6 +27,7 @@ mod help_page;
 mod home_page;
 mod market_page;
 mod policy_page;
+mod unsubscribe_page;
 mod welcome_page;
 
 pub use compare_page::{ComparePage, ContactPage, FeeCalculator, FeeCalculatorId};
@@ -34,6 +35,7 @@ pub use help_page::{DeveloperArticle, DeveloperPortal, HelpArticlePage, HelpCate
 pub use home_page::{AppearancePicker, HomePage};
 pub use market_page::{MarketPage, Screen};
 pub use policy_page::PolicyPage;
+pub use unsubscribe_page::UnsubscribePage;
 pub use welcome_page::{WaveStatus, WelcomePage};
 
 /// Every page's components: the design system's tokens, the error page's, the home page's and the
@@ -41,7 +43,7 @@ pub use welcome_page::{WaveStatus, WelcomePage};
 /// visitors open first, so its stylesheet is in `components.css`; the policy pages are seven
 /// addresses at the root, which no area's prefix can cover (todd-skelton/corten#93), and their
 /// stylesheet is small (README decision 79). The welcome page is where Join lands, so most of
-/// the home page's visitors who act open it next. The kit's `VisuallyHidden` is the market chart's
+/// the home page's visitors who act open it next; the unsubscribe page shares its stylesheet. The kit's `VisuallyHidden` is the market chart's
 /// summary, its `Segmented` the hero's role choice, and its `Progress` the welcome page's referral bar.
 /// Its `Button` is on every page but the policies', the error page's too, so it is here and before the pages' own sheets.
 pub const COMPONENTS: &[Component] = &[

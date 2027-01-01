@@ -228,11 +228,12 @@ impl Listed {
 }
 
 /// What Inventory itself refuses is told alike. What nobody knows is no refusal: where another change was
-/// first or took too long, it may be done all the same, and the checkout looks up what became of its attempt.
+/// first, took too long or got no answer to its COMMIT, it may be done all the same, and the checkout looks up what
+/// became of its attempt.
 fn declined(stop: Stop, code: &str, message: &str) -> Result<Answer, Failed> {
     match stop {
         Stop::Failed(failed) => Err(failed),
-        Stop::Overtaken(why) => Err(Failed(why.into())),
+        Stop::Overtaken(why) | Stop::Unconfirmed(why) => Err(Failed(why.into())),
         _ => Ok(Answer::error(StatusCode::CONFLICT, code, message)),
     }
 }
@@ -767,9 +768,11 @@ mod tests {
             assert_eq!(answer.body["error"]["message"], NOT_KEPT_TEXT);
         }
         for why in [mutations::OVERTAKEN, mutations::TIMED_OUT] {
-            let stop = || Stop::Overtaken(why.into());
-            assert!(declined(stop(), NO_MORE_TIME, NO_MORE_TIME_TEXT).is_err());
-            assert!(unkept(stop()).is_err());
+            for stop in [Stop::Overtaken, Stop::Unconfirmed] {
+                let stop = || stop(why.into());
+                assert!(declined(stop(), NO_MORE_TIME, NO_MORE_TIME_TEXT).is_err());
+                assert!(unkept(stop()).is_err());
+            }
         }
         assert_eq!(
             missing(NOT_FOUND).body,
