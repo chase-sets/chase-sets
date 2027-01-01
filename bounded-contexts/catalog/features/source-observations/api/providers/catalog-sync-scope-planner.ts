@@ -285,6 +285,8 @@ export async function previewCatalogSyncProviderParticipation(input: {
   providerAdapterRegistry: ProviderAdapterRegistry;
   rolloutControlPolicy?: CatalogIntegrationRolloutControlPolicy;
   includeOperationalGates?: boolean;
+  /** Also names, as optional, the unit that asks the paired extension for a mapped set's cards. */
+  offerExtensionCards?: boolean;
 }): Promise<CatalogSyncProviderParticipationPreview> {
   const scope = normalizeCatalogSyncScope(input.scope);
   // Only mappings resolved for THIS scope record supply provider coordinates.
@@ -307,6 +309,12 @@ export async function previewCatalogSyncProviderParticipation(input: {
   // SetNames units have a separate browser path and never call the adapter.
   const candidates = catalogSyncProviderProfileUnits(input.providerProfileVersions, input.providerAdapterRegistry);
   // An inactive version is only a blocker when its unit has no active version to plan with.
+  const isOffered = (unitKey: string) =>
+    input.offerExtensionCards === true &&
+    restrictToExplicitParticipation &&
+    !selectedUnitKeys.has(unitKey) &&
+    !requiredUnitKeys.has(unitKey) &&
+    cardRequestProductLine(unitKey) !== null;
   const matchingCandidates = candidates.filter(({ version, unitKey }) => {
     if (excludedUnitKeys.has(unitKey)) {
       return false;
@@ -314,7 +322,7 @@ export async function previewCatalogSyncProviderParticipation(input: {
     if (requiredUnitKeys.has(unitKey) || selectedUnitKeys.has(unitKey)) {
       return true;
     }
-    if (restrictToExplicitParticipation) {
+    if (restrictToExplicitParticipation && !(isOffered(unitKey) && namesSetScope(scope.reference.kind))) {
       return false;
     }
     if (requestsSetProducts(unitKey, scope.reference.kind))
@@ -322,7 +330,13 @@ export async function previewCatalogSyncProviderParticipation(input: {
         namesSetScope(scope.reference.kind) &&
         unitMatchesProductDomain(unitKey, scope.productDomain) &&
         (!scope.productForm || unitMatchesProductForm(unitKey, scope.productForm)) &&
-        acceptedScopeMappings.some((mapping) => mapping.unitKey === unitKey && mapping.sealedCoordinates)
+        // A mapping of another language than the page's names no set for it.
+        (isOffered(unitKey)
+          ? Boolean(
+              acceptedMappingFor(acceptedScopeMappings, version.providerKey, unitKey, scope.languageCode)
+                ?.sealedCoordinates,
+            )
+          : acceptedScopeMappings.some((mapping) => mapping.unitKey === unitKey && mapping.sealedCoordinates))
       );
     if (catalogSetNamesProductLineId(unitKey) !== null)
       return scope.reference.kind === "product-line" && unitMatchesProductDomain(unitKey, scope.productDomain);
@@ -343,6 +357,7 @@ export async function previewCatalogSyncProviderParticipation(input: {
     }));
   if (requiredDefaults.size === 0) {
     for (const candidate of matchingCandidates) {
+      if (isOffered(candidate.unitKey)) continue;
       if (!selectedUnitKeys.has(candidate.unitKey) && !isActiveProviderProfileVersion(candidate.version)) {
         continue;
       }
