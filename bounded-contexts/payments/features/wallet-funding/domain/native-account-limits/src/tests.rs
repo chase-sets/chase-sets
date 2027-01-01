@@ -61,13 +61,13 @@ fn the_typescript_is_the_one_this_follows() {
             STORED,
             "export const defaultWalletFundingAccountLimits",
             "\n  schemaSummary:",
-            0x4e2e_6575_da5e_86b0,
+            0x5c3d_df60_71f7_0e60,
         ),
         (
             WAIT,
             "export function createFundingSpendWait(",
             "\n/** The same over Payments' own stored policy",
-            0x4365_2a1a_545f_2ca5,
+            0x9b2b_82dd_b564_f9c3,
         ),
         (
             WAIT,
@@ -79,7 +79,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "export async function walletFundingStartTimes(",
             FUNCTION,
-            0xfb74_7ff7_16d3_02f0,
+            0x131b_a316_cbbc_80ee,
         ),
         (
             AGE,
