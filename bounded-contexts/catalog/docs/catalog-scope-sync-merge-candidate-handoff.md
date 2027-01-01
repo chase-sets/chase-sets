@@ -147,7 +147,15 @@ guarded, not rewritten; there is no global historical-binding scan.
 Each key is bound once, in the append that writes the Item: when the Item is
 created, when a later promotion brings another key, or by the first repair that
 finds the key unbound. The bindings that create an Item also carry the plan's
-fingerprint and events. Promoting an unchanged record again writes no event.
+fingerprint and events.
+
+The Item events of a record promoted on its own name it in their metadata
+(`promotedFromObservationId`). When it is promoted again, an Item event is left
+out only if it changes nothing and the last event for the same field, category,
+reference or other value names the same record. Otherwise it is written, because
+a candidate may correct only a value it wrote last. An unchanged repeat writes
+no Item event and no binding. An Item of an earlier release carries no names,
+so its first repeat writes them once.
 
 Each append owns one READ COMMITTED transaction. It
 takes the canonical profile relation's SHARE lock, validates profile identity,

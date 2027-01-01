@@ -129,6 +129,8 @@ export type PromotionTargetExclusion = Readonly<{
     input: Readonly<{
       keys: readonly PromotionTargetKey[];
       additionalTargetIds: readonly string[];
+      /** The Source Observation that is promoted on its own. The Item events of its plans name it. */
+      observationId?: string;
       context: EventStoreContext;
       validateAuthority: PromotionTargetAuthority;
       selectTarget: (evidence: PromotionTargetDiscovery, guard: PromotionTargetSession["guard"]) => Promise<string>;
@@ -517,11 +519,18 @@ export function createPromotionTargetExclusion(ports: {
         },
         async applyPlan(plan, context, keeper) {
           const streamId = `catalog.item-${targetId}`;
-          const { completed, batches, execution, begun } = bindPlan(plan, evidence.histories.get(streamId)!);
+          const history = evidence.histories.get(streamId)!;
+          const { completed, batches, execution, begun } = bindPlan(plan, history);
           const remaining = batches.slice(completed).flat();
           // Later repairs compare the Item with a kept plan, and a resume with a bound one, so those are written whole.
-          const whole = keeper !== undefined || begun || plan.mode === "create";
-          const events = whole ? remaining : changesOf(evidence.items.get(targetId)!, remaining);
+          const { observationId } = input;
+          const whole = observationId === undefined || keeper !== undefined || begun || plan.mode === "create";
+          const planned = whole
+            ? remaining
+            : changesOf(evidence.items.get(targetId)!, history, remaining, observationId);
+          const events = observationId
+            ? planned.map((event) => ({ ...event, metadata: { [promotedFromMetadataKey]: observationId } }))
+            : planned;
           // Only what created the Item is read from a binding later. A refresh is complete in the append that binds it.
           const bindings = plan.mode === "create" ? bindKeys(execution, (binding) => !binding.execution) : bindKeys();
           const item = { streamId, expectedVersion: versions.get(streamId)!, context, events };
@@ -539,26 +548,41 @@ const pictureEventTypes: readonly string[] = [
   "catalog.catalog-item.product-asset-sets-set",
 ] satisfies readonly CatalogItemEvent["type"][];
 
+/** Names the Source Observation whose own promotion wrote an Item event. */
+const promotedFromMetadataKey = "promotedFromObservationId";
+
 /**
- * The events that change the Item. The address and the sizes of a picture stay together, because an address without
- * its sizes counts as an operator's (`operatorRemovedAddress`).
+ * The events that change the Item, or that say again what another writer said last. A candidate may only correct a
+ * value it wrote last, so this record has to take over the values it repeats. The address and the sizes of a picture
+ * stay together, because an address without its sizes counts as an operator's (`operatorRemovedAddress`).
  */
 function changesOf<T extends Readonly<{ eventType: string; payload: CatalogItemEvent["data"] }>>(
   item: CatalogItemState,
+  history: readonly StoredEvent[],
   events: readonly T[],
+  observationId: string,
 ): readonly T[] {
+  const lastWriters = new Map(history.map((event) => [writtenPart(event), event.metadata[promotedFromMetadataKey]]));
   let state = item;
-  const changing = new Set(
-    events.filter(({ eventType, payload }) => {
+  const needed = new Set(
+    events.filter((event) => {
       const before = state;
-      state = evolveCatalogItem(before, { type: eventType, data: payload } as CatalogItemEvent);
-      return !isDeepStrictEqual(before, state);
+      state = evolveCatalogItem(before, { type: event.eventType, data: event.payload } as CatalogItemEvent);
+      const part = writtenPart(event);
+      const saidByOther = lastWriters.has(part) && lastWriters.get(part) !== observationId;
+      return saidByOther || !isDeepStrictEqual(before, state);
     }),
   );
-  const changesPicture = [...changing].some(({ eventType }) => pictureEventTypes.includes(eventType));
-  return events.filter(
-    (event) => changing.has(event) || (changesPicture && pictureEventTypes.includes(event.eventType)),
-  );
+  const writesPicture = [...needed].some(({ eventType }) => pictureEventTypes.includes(eventType));
+  return events.filter((event) => needed.has(event) || (writesPicture && pictureEventTypes.includes(event.eventType)));
+}
+
+/** What an event writes: one field, category or reference, or the only value of its type. */
+function writtenPart({ eventType, payload }: Readonly<{ eventType: string; payload: unknown }>): string {
+  const { fieldId, categoryId, providerKey, externalKey } = payload as Readonly<Record<string, unknown>>;
+  // An Item is created with the texts that a revision replaces.
+  const part = eventType === "catalog.catalog-item.created" ? "catalog.catalog-item.metadata-revised" : eventType;
+  return JSON.stringify([part, fieldId, categoryId, providerKey, externalKey]);
 }
 
 function assertPromotionTargetExecutionComplete(binding: PromotionTargetBinding, itemHistory: readonly StoredEvent[]) {

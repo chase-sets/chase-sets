@@ -109,7 +109,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-target-exclusion.ts",
-            0xfdbe_46f9_111a_3a24
+            0x6233_1319_40d3_7bea
         ),
         whole!(
             "promotion/",
@@ -134,7 +134,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "source-observation-target-exclusion.ts",
-            0xf1ec_947f_49d2_14c7
+            0x6c7a_8975_e1f6_faac
         ),
         whole!(
             "",
@@ -205,7 +205,7 @@ fn the_rules_are_the_incumbent_text() {
             REVIEWS,
             "async function promoteAliasesForObservation(",
             "  // What a review will say of an observation",
-            0x86f7_025f_644e_f5bb,
+            0x40d4_52df_ef2d_17c6,
         ),
         (
             READINESS,

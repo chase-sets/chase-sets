@@ -222,7 +222,18 @@ export function createSourceObservationPromotionReapplyRuntime({
       });
     }
 
-    return promoteCatalogItemObservationFromRow(input);
+    try {
+      return await promoteCatalogItemObservationFromRow(input);
+    } catch (error) {
+      if (!(error instanceof Error) || !("code" in error) || error.code !== "concurrency_conflict") throw error;
+      // Another writer was first. Plan once more from what is stored now, so nobody has to ask for it again.
+      return promoteCatalogItemObservationFromRow(input).catch((retryError: unknown) => {
+        // The record itself changed, so somebody has to look at it first. The conflict says so.
+        const recordChanged =
+          retryError instanceof Error && retryError.message === "promotion-target-source-projection-outdated";
+        throw recordChanged ? error : retryError;
+      });
+    }
   }
 
   async function promoteCatalogItemObservationFromRow(input: {

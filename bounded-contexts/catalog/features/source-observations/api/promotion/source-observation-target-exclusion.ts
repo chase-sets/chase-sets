@@ -104,6 +104,7 @@ export async function acquireSourceObservationTarget(input: {
   return input.boundary.acquire({
     keys: incomingKeys,
     additionalTargetIds: [...new Set([fallback, ...(input.selectedTargetId ? [input.selectedTargetId] : [])])],
+    observationId: input.observation.observation_id,
     context: input.context,
     validateAuthority: input.validateAuthority,
     selectTarget: async (evidence, guard) => {

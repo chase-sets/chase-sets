@@ -1911,6 +1911,41 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       expect(await eventsOf(promote)).toEqual({ "catalog.catalog-item.field-value-set": 1 });
       expect(await eventsOf(promote)).toEqual({});
     });
+
+    it("let no candidate correct a value that a record promoted on its own said last", async () => {
+      const promoteCandidate = async () => {
+        await submit();
+        await drainWorker(services.sourceObservations);
+      };
+      const promoteRecord = async () => {
+        const promoted = await services.sourceObservations.promoteObservation({ observationId: "obs_said", context });
+        await drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
+        return promoted.catalogItemId!;
+      };
+      const { expectedTarget } = await arrange("create", "obs_said", "253");
+      const other = await arrange("create", "obs_unsaid", "254");
+      await promoteCandidate();
+      const before = await readItem(expectedTarget);
+      // The record says what the candidate wrote, so nothing changes but who said it last.
+      const repeated = await eventsOf(async () => expect(await promoteRecord()).toBe(expectedTarget));
+      expect(repeated["catalog.catalog-item.field-value-set"]).toBeGreaterThan(1);
+      const after = await readItem(expectedTarget);
+      const releaseYears = after.history.filter(
+        ({ payload }) => (payload as { fieldId?: string }).fieldId === catalogSeedIds.fields.releaseYear,
+      );
+      expect(releaseYears.map(({ metadata }) => metadata.promotedFromObservationId)).toEqual([undefined, "obs_said"]);
+      expect(releaseYears[1]!.payload).toEqual(releaseYears[0]!.payload);
+      expect(releaseYears[1]!.streamVersion).toBeGreaterThan(before.history.length);
+      expect(await eventsOf(promoteRecord)).toEqual({});
+
+      await record("obs_said", "253", { releaseYear: 2024 }, "Second Illustrator");
+      await record("obs_unsaid", "254", { releaseYear: 2024 }, "Second Illustrator");
+      expect(await eventsOf(promoteCandidate)).toEqual({ "catalog.catalog-item.field-value-set": 1 });
+      expect((await readItem(expectedTarget)).history).toEqual(after.history);
+      expect((await readItem(other.expectedTarget)).state.fieldValues).toContainEqual(
+        expect.objectContaining({ value: 2024 }),
+      );
+    });
   });
 
   it("keeps what a cancelled promotion applied, and a second job applies the rest once", async () => {
@@ -2116,18 +2151,40 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       await expectPromoted(job.jobId, cards);
     });
 
-    it("leaves a record promotable after an operator's edit", async () => {
+    it("promotes a record although an operator edits its Item", async () => {
       const itemId = await existingItem();
       await record("obs_shared_first", "221", {}, "Second Illustrator");
       const { runtime, interruption } = interrupted(itemId, () => edit(itemId));
-      await runtime.promoteObservation({ observationId: "obs_shared_first", context }).catch(() => undefined);
+      await expect(runtime.promoteObservation({ observationId: "obs_shared_first", context })).resolves.toMatchObject({
+        catalogItemId: itemId,
+      });
       expect(interruption.ran).toBe(true);
-      await drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
-      await expect(
-        services.sourceObservations.promoteObservation({ observationId: "obs_shared_first", context }),
-      ).resolves.toMatchObject({ catalogItemId: itemId });
       expect(JSON.stringify((await readItem(itemId)).state.fieldValues)).toContain("Second Illustrator");
     });
+  });
+
+  it("plans a record's promotion twice at most while others write its Item, and stores nothing of it", async () => {
+    await record("obs_busy", "226");
+    const { catalogItemId } = await services.sourceObservations.promoteObservation({
+      observationId: "obs_busy",
+      context,
+    });
+    await record("obs_busy", "226", {}, "Second Illustrator");
+    const before = (await readItem(catalogItemId!)).history.length;
+    let edits = 0;
+    const runtime = runtimeWith({
+      beforeItem: () =>
+        services.items.commandHandler({
+          streamId: `catalog.item-${catalogItemId}`,
+          command: { type: "SetCatalogItemTags", tags: [`operator-choice-${(edits += 1)}`] },
+          context,
+        }),
+    });
+    await expect(runtime.promoteObservation({ observationId: "obs_busy", context })).rejects.toMatchObject({
+      code: "concurrency_conflict",
+    });
+    expect(edits).toBe(2);
+    expect((await readItem(catalogItemId!)).history).toHaveLength(before + 2);
   });
 
   describe("a set that moves to another Reference Record while a card is promoted", () => {
@@ -2185,7 +2242,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       expect(await setOf(expectedTarget)).toBe(nextSet);
     });
 
-    it("refuses a record until it is promoted again", async () => {
+    it("plans a record again with the record the set has now", async () => {
       await record("obs_set_moved", "232");
       let moved = false;
       // A record's own promotion holds the Item before it looks the set up, and creates the set when there is none.
@@ -2195,13 +2252,10 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
         },
       });
       const itemId = sourceObservationTargetId("obs_set_moved");
-      await expect(runtime.promoteObservation({ observationId: "obs_set_moved", context })).rejects.toMatchObject({
-        code: "concurrency_conflict",
-      });
+      await runtime.promoteObservation({ observationId: "obs_set_moved", context });
       expect(moved).toBe(true);
-      expect((await readItem(itemId)).history).toEqual([]);
-      await services.sourceObservations.promoteObservation({ observationId: "obs_set_moved", context });
       expect(await setOf(itemId)).toBe(nextSet);
+      expect(await itemCreations()).toBe(1);
     });
   });
 
