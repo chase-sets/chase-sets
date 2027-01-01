@@ -51,6 +51,12 @@ A group that declares its sources independent (`independentSources`) goes on wit
 
 A group whose turn ended with such a wait is also asked before that pause is over, once a checkpoint it awaits has moved since that turn began and is past the group's own in the same source. The schedule sees a move of its own at once and another worker's when it next looks at the rows, if it has the awaited group in its own list. So an event follows what it waited for within about a second and not after up to 5 polls. A checkpoint that has not moved, or is still behind, brings no turn. If the event still waits after such an early turn, the next one comes at the usual pace, so a checkpoint that moves all the time at most doubles the turns. An early turn takes its place in line like any other. `early_turn_tests.rs` checks this.
 
+## What An Operator Asks For
+
+`operations.rs` works off `platform_projection_operations`: a group or a whole context rebuilt, or one blocked stream tried again. It claims, renews, ends and gives back an operation with the statements of `control-plane.ts` (`postgres/operations.rs`), under the same limits, backoff and words, so a TypeScript worker and a native one can share the table and either can take over what the other left. A claim that was lost ends the work at once. A worker that stops gives the operation back without an attempt. It has a connection of its own, because a write there is several questions long and the admission's renewal must not wait for it.
+
+The host does the work (`deployables/platform-worker/native/src/projections/operator.rs`), and nothing starts it yet: only a worker without Node will. Of a rebuild it asks for the first step alone. Then the schedule finds the group unfinished and goes on with it in turn, and the operation ends once the rows say that the group is whole. An operation that meets a rebuild under way, its own after a lost claim or a recovery of the schedule, joins it instead of asking for another. This differs from the TypeScript worker in one way: a later step that fails is tried again by the schedule, so it does not fail the operation, which then ends with its own time limit. The same goes for a first step that ran out of time after it had reset the group. A rebuild that only a blocked stream holds open fails at once in both, except that natively one of a group that is cut over at its end (`generation-cutover`) ends with the operation's time limit. After a cancelled operation the runner's status row says `running`, as after any other that it worked off; the TypeScript worker writes `degraded` there, with no blocked stream and no poison event.
+
 ## Quiet Groups
 
 A caught-up group costs no statement of its own: the look at its context covers it. It still has a pass at least every 300 s, which keeps its published status current and shows that its own sessions open. After a start, or an event that many groups read, those passes come one right after another. They would come together again every 300 s, so each group has a moment of its own in the interval, which only its name decides (`pace.rs`). Its first pass after the start is followed by one at that moment, and by one every 300 s from there. A group that has passed for an event returns to its moment, or to the one half an interval off, and never rests for less than 150 s, so events cost no second round of passes.
@@ -68,3 +74,12 @@ The opt-in `deployables/platform-worker/__tests__/native-projection-schedule.db.
 3. `NATIVE_SCHEDULE_BINARY`: the absolute path of the host binary, `discovery-projections`.
 4. `NATIVE_SCHEDULE_PG_MAJOR`: `18` (default) or `16`.
 5. `NATIVE_SCHEDULE_TURNS`: the `WORKER_NATIVE_TURNS` of the first worker, `one` (default), `small` or `any`. With the last two both groups must have been written at the same moment, and with `one` never.
+
+## Operations Beside TypeScript
+
+The opt-in `infrastructure/platform-runtime/projection-operations-native-parity.db.test.ts` asks the example `operations_parity` and the functions of `control-plane.ts` the same things of two equal databases and holds every answer, row, event and notice against each other. Then both work in one database: they ask for one request at the same moment, and each takes over a rebuild that the other left in the middle or gave back. Set:
+
+1. `PROJECTION_OPERATIONS_URL`: a fresh, disposable PostgreSQL 16 or 18 cluster on 127.0.0.1 and not on port 5432, whose superuser and database are both named `projection_operations_parity`, with a password of 64 hexadecimal digits.
+2. `PROJECTION_OPERATIONS_MARKER`: 64 hexadecimal digits, which the database's comment repeats as `projection-operations-parity:<marker>`.
+3. `PROJECTION_OPERATIONS_BINARY`: the absolute path of the example's binary.
+4. `PROJECTION_OPERATIONS_PG_MAJOR`: `18` (default) or `16`.
