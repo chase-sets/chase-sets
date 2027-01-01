@@ -9,6 +9,7 @@ use crate::{Cascades, Fact, Replay, rejection_kind};
 use chase_sets_bounded_context_runtime::{
     SubscriptionHandlerFailureKind, SubscriptionHandlerProgress,
 };
+use std::sync::OnceLock;
 use tokio_postgres::{
     Client, Row, Statement,
     error::SqlState,
@@ -200,6 +201,9 @@ pub struct Handler<'a> {
     unsettled: Vec<String>,
     /// Whether it left work for after its rollback.
     pub(super) deferred: bool,
+    /// Where it says since when it has the lock every append of the context shares. Only a projection's
+    /// transaction asks.
+    pub(super) append_locked: Option<&'a OnceLock<std::time::Instant>>,
 }
 
 pub(super) fn rejection(error: tokio_postgres::Error) -> Error {
@@ -297,6 +301,7 @@ impl<'a> Handler<'a> {
             on_rejection: None,
             unsettled: Vec::new(),
             deferred: false,
+            append_locked: None,
         }
     }
 
@@ -330,6 +335,7 @@ impl<'a> Handler<'a> {
             on_rejection: None,
             unsettled: Vec::new(),
             deferred: false,
+            append_locked: None,
         }
     }
 
@@ -409,6 +415,11 @@ impl<'a> Handler<'a> {
     /// each of its facts is applied in a transaction of its own in the same pass.
     pub fn follows_append(&self) -> bool {
         self.follows_append
+    }
+
+    pub(super) fn telling(mut self, append_locked: &'a OnceLock<std::time::Instant>) -> Self {
+        self.append_locked = Some(append_locked);
+        self
     }
 
     pub(super) fn only_reading(mut self, only_reads: bool) -> Self {

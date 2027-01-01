@@ -19,6 +19,7 @@ import { guardStagingProofPolicy } from "../../features/wallets/api/staging-proo
 import type { DeploymentEnvironment } from "@chase-sets/platform-runtime/config-schema";
 import { createProtectionCoverageRuntime } from "../../features/protection-coverage/api/protection-coverage-runtime";
 import { createSupportHoldLifecycleRuntime } from "../../features/wallets/integrations/support-hold-lifecycle/support-hold-lifecycle-runtime";
+import { createPayoutRequestCommit } from "../../features/payouts/api/payout-request-commit";
 import { createPayoutRuntime } from "../../features/payouts/api/runtime";
 import { createPayoutReadinessCommit } from "../../features/payout-readiness/api/readiness-commit";
 import { createPayoutReadinessRuntime } from "../../features/payout-readiness/api/runtime";
@@ -186,6 +187,7 @@ export function createSettlementServices(
     operationsRecorder,
     notificationOutbox,
     policies,
+    requestCommit: createPayoutRequestCommit({ pool, eventStore }),
     payoutDestinationFrictionPolicy: ports.payoutDestinationFrictionPolicy,
     webhookTelemetry: ports.webhookTelemetry,
     closedAccounts: ports.closedAccounts,

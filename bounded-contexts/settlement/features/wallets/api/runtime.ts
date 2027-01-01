@@ -280,6 +280,27 @@ export type WalletServices = Readonly<{
     }>,
     context: EventStoreContext,
   ) => Promise<WalletAdjustmentEntryPlan>;
+  /**
+   * Decides the debits of a payout that is being requested, its net amount and then its fee, without
+   * committing them: the payout request commits `append` together with the payout, so there is never a
+   * payout whose money was not taken, or only part of it. Throws when the earnings no hold reserves do
+   * not cover both. The commit fails if the wallet changed since.
+   */
+  planPayoutDebits: (
+    params: Readonly<{
+      accountId: AccountId;
+      payoutId: PayoutId;
+      debits: readonly Readonly<{
+        ledgerEntryId: LedgerEntryId;
+        kind: "payout" | "fee";
+        amount: string;
+        description: string;
+      }>[];
+      currencyCode: CurrencyCode;
+      postedAt: string;
+    }>,
+    context: EventStoreContext,
+  ) => Promise<AppendToStreamInput>;
   releasePendingEntry: (
     params: Readonly<{
       accountId: AccountId;
@@ -977,6 +998,25 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
         createsOrIncreasesNegativeBalance:
           entry.direction === "debit" && compareMoney(wallet.availableBalanceAmount, entry.amount) < 0,
       };
+    },
+    async planPayoutDebits({ accountId, payoutId, debits, currencyCode, postedAt }, context) {
+      const streamId = `settlement.wallet-${accountId}`;
+      const { state, version } = await repository.load(streamId);
+      let wallet = state;
+      const events = debits.flatMap((debit) => {
+        const posted = decideWallet(wallet, {
+          type: "PostLedgerEntry",
+          ...debit,
+          direction: "debit",
+          currencyCode,
+          fundsStatus: "available",
+          payoutId,
+          postedAt,
+        });
+        wallet = posted.reduce(evolveWallet, wallet);
+        return posted;
+      });
+      return { streamId, expectedVersion: version, context, events: events.map(codec.encode) };
     },
     async releasePendingEntry(params, context) {
       const result = await commandHandler({

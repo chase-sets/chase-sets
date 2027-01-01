@@ -29682,6 +29682,10 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
         ("POST", "/api/settlement/payouts") if sent["amount"] == "13.00" => {
             refusal(StatusCode::BAD_REQUEST, "validation_failed", "Recent sales are held until delivery and risk checks clear.")
         }
+        // Settlement cannot say whether the payout was stored.
+        ("POST", "/api/settlement/payouts") if sent["amount"] == "14.00" => {
+            refusal(StatusCode::SERVICE_UNAVAILABLE, "payout_request_unconfirmed", "We couldn't confirm your payout request.")
+        }
         ("POST", "/api/settlement/payouts") => {
             committed(StatusCode::CREATED, "settlement", "42", json!({ "id": "pyo_new", "version": 1, "status": "requested" }))
         }
@@ -30960,6 +30964,20 @@ async fn a_payout_is_previewed_then_confirmed_with_its_attempt() {
     let (status, _, _) = pilot.send(post(MONEY, "banker", "intent=confirm-payout&amount=5.00&attempt=nope", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "no attempt, nothing sent");
     assert_eq!(money_writes(&pilot).iter().filter(|(p, ..)| p == "/api/settlement/payouts").count(), 2);
+
+    // One that may have been made is no refusal. The page offers no new form with a new attempt, and the
+    // 5xx makes the browser keep the attempt of the form it has (`SubmitKey`), so sending it again is the
+    // same request to Settlement.
+    let unconfirmed = format!("intent=confirm-payout&amount=14.00&attempt={ATTEMPT}");
+    for sent in 3..=4 {
+        let (status, _, html) = pilot.send(post(MONEY, "banker", &unconfirmed, false)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
+        assert!(text(&html).contains("Check your payouts before you ask for another, or contact support."), "{html}");
+        assert!(!html.contains(r#"name="attempt""#) && !html.contains("That didn’t work"), "{html}");
+        let writes: Vec<_> = money_writes(&pilot).into_iter().filter(|(p, ..)| p == "/api/settlement/payouts").collect();
+        assert_eq!(writes.len(), sent);
+        assert_eq!(writes.last().unwrap().2.as_deref(), Some(ATTEMPT));
+    }
 }
 
 #[tokio::test]

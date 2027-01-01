@@ -31,6 +31,8 @@ const OVERTAKEN: &str = "Expected stream version does not match current version.
 #[derive(Debug, PartialEq)]
 pub enum Ended {
     Told(Answer),
+    /// Nothing was changed, because a projection that has to be asked is behind.
+    Unsure,
     Failed(Failed),
 }
 
@@ -53,6 +55,7 @@ impl Ended {
     pub fn answer(self) -> Result<Answer, Failed> {
         match self {
             Self::Told(answer) => Ok(answer),
+            Self::Unsure => Err(Failed("an identity projection cannot be believed".into())),
             Self::Failed(failed) => Err(failed),
         }
     }
@@ -102,8 +105,11 @@ impl From<owners::Invalid> for Ended {
 }
 
 impl From<Unsure> for Ended {
-    fn from(_: Unsure) -> Self {
-        Self::Failed(Failed("an identity projection cannot be believed".into()))
+    fn from(unsure: Unsure) -> Self {
+        match unsure {
+            Unsure::Behind => Self::Unsure,
+            Unsure::Failed(failed) => Self::Failed(failed),
+        }
     }
 }
 

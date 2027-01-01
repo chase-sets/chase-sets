@@ -544,13 +544,19 @@ impl Routes {
         let body = call.body.read().await?;
         let body = coerce::parse(&body)
             .ok_or_else(|| Failed("a body is no request for a payout".into()))?;
-        let asked = request::Asked::read(&body, key.as_deref())?;
         let books = self.books(&context, &commits)?;
         let seller = Seller {
             account: &caller.account_id,
             books,
         };
-        Requester { seller, books }.request(&asked).await
+        let told = match request::Asked::read(&body, key.as_deref()) {
+            Ok(asked) => (Requester { seller, books }).request(&asked).await,
+            Err(why) => Err(why),
+        };
+        match told {
+            Err(Stop::Failed(why)) => Ok(request::unconfirmed(&why, key.as_deref())),
+            told => told,
+        }
     }
 
     /// Where Stripe's money is written down, in the name of `context`.

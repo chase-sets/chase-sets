@@ -298,8 +298,14 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `server/discover`, `initialize`                                | The versions of the protocol, and what is spoken |
 | `POST /mcp`: `tools/call` of `discovery.search-market`, `discovery.get-item-detail` and `discovery.get-chatgpt-product-feed` | What the shop's search and an item's page tell |
 | `POST /mcp`: `tools/call` of `discovery.get-google-shopping-sync-job` and `discovery.list-google-shopping-feed-rows` | What the operators' routes for them tell |
+| `POST /mcp`: `tools/call` of `discovery.enqueue-google-shopping-dry-run-full-sync`, `discovery.enqueue-google-shopping-dry-run-maintenance-sync` and `discovery.enqueue-google-shopping-diagnostics-refresh` | The job that was added |
 | `POST /mcp`: `tools/call` of `checkout.get-cart`, `checkout.add-cart-line`, `checkout.update-cart-line` and `checkout.remove-cart-line` | The account's cart, or the line that was changed |
 | `POST /mcp`: `tools/call` of `identity.get-account`, and for operators of the ten other tools of Identity that read | What Identity's routes for them tell |
+| `POST /mcp`: `tools/call` of 21 tools of Identity that change something, for operators | What came of the change |
+| `POST /mcp`: `tools/call` of the 24 tools of the Catalog that need `catalog.view`, for operators | What the Catalog's routes for them tell |
+| `POST /mcp`: `tools/call` of 35 tools of the Catalog that change one Category, Blueprint, Reference Record or item, for operators | The record as it is after the change |
+| `POST /mcp`: `tools/call` of ten tools of the Catalog that preview or confirm a change of many Categories, Blueprints or items, for operators | What would come of it, or the job that was added |
+| `POST /mcp`: `tools/call` of 13 tools of the Catalog on shipping measures, contents of products, refreshes, mappings of sets, and batches and jobs that are stopped or repeated, for operators | What the Catalog's routes for them tell |
 | `POST /mcp`: `tools/call` of the tools that [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-read) reads for, and of `pricing.recommend-price` | An account's listings, offers, reviews and unlisted stock, the evidence policy for operators, and what to ask for a card |
 | `POST /mcp`: `resources/read` of a listing, an offer, a review, a reputation and the recommendations of a card | The same of one of them |
 | `POST /mcp`: `tools/call` of the tools that [Ordering](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#what-agents-read) and [Inventory](../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api/README.md#what-agents-read) read for | What an account bought and sold, its stock, its files and the result of a change, and for operators the postage policies and what came back |
@@ -329,23 +335,33 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    permission is missing. An account that a call names has to be the caller's own. Somebody who asks for an operators'
    tool and is no operator is told only that it is not available to them, and the reason is kept. An operator acts
    with the platform admin's permissions, whatever the role of their session.
-6. **A change** needs three more things, looked at in this order. Its `idempotencyKey` has to be a UUID of version 4 in
-   small letters. Its caller has to be sure: `confirmed` and the tool's title with a full stop, beside the
-   arguments as `confirmation` or among them, and the sentence always among them too. An agent may not have used the
-   tool too often under its grant. That count is in this process and starts anew with it. A tool is answered by one
-   server, so no other one counts it, but for a call that was sent on. The context makes the change once under its key
-   and tells whoever asks again what became of it, on either server. Tools whose key is kept by the platform instead
-   of the context are not answered here.
-7. **Places** are counted in the platform's own database, with those of the TypeScript API and under the same names: one
+6. **A change** needs three more things, looked at in this order. It needs an `idempotencyKey`: a UUID of version 4 in
+   small letters where the context keeps the keys, and otherwise up to 200 characters. Its caller has to be sure:
+   `confirmed` and the tool's title with a full stop, beside the arguments as `confirmation` or among them, and the
+   sentence always among them too. An agent may not have used the tool too often under its grant. That count is in
+   this process and starts anew with it. A tool is answered by one server, so no other one counts it, but for a call
+   that was sent on. It is made once under its key, on either server. The catalog says for each tool who sees to that:
+   the context, which knows its own keys, or the platform.
+7. **Keys the platform keeps** (`src/agent_tools/kept.rs`) are in `platform_ucp_idempotency_records`, under a hash of the
+   tool, the account and the key, with a hash of the other arguments. A call reserves its key once its tool has not
+   refused it beforehand (`Runs::admit`), and is not sent on after that. Whoever asks again with the same arguments is
+   told the first answer for seven days, also when it was a refusal by the tool. So after a refusal that passes by
+   itself, such as one because something else is still under way, a call needs a new key. After seven days, and where a
+   call never came to an answer, they are told that and nothing is done again. For two minutes such a call counts as
+   under way. The same key with other arguments is refused. A call that found no place gives its key back. A failure
+   here may have come after the change, so its caller is told that the outcome is unknown, and the key stays used.
+   An answer that is good only once, such as a link to a hosted page (`Tool::answers_once`), is not kept. A repetition
+   runs the tool again, which makes the answer anew and changes nothing else.
+8. **Places** are counted in the platform's own database, with those of the TypeScript API and under the same names: one
    for all calls and one for each caller. A place is given back before the caller is answered. Reading a resource
    takes none. Without that database, or with `REALTIME_STREAM_LIMITER=memory`, no call is answered here.
-8. **What became of a call** is counted, logged and stored in `platform_mcp_audit_log` as there. The caller does not wait
+9. **What became of a call** is counted, logged and stored in `platform_mcp_audit_log` as there. The caller does not wait
    for that, and is not told when it fails. A call that found no room here is not kept but
    sent on, and one that found no connection is answered 503. A change is sent on only while nothing of it was sent
    to be stored. After that it is told and kept here that it failed, and asking again under its key tells what became
    of it. A host that is told to stop goes on counting and storing
    until its last request has ended.
-9. **What stays there.** Every other tool, resource and method; what is not JSON or a batch; an id
+10. **What stays there.** Every other tool, resource and method; what is not JSON or a batch; an id
    that is a list, an object or a number JavaScript may write another way; and every request of a page, because the
    rules for pages of others are not here: one with an `Origin` header, and a `POST` with `Sec-Fetch-Site`. A
    `POST /mcp` of more than 64 KiB, or that does not say how long it is, is sent on as it arrives. Any other is read
@@ -354,7 +370,10 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 
 The other tools and resources and the rules for `Origin` have to be written before the TypeScript API can go.
 `native-agent-tools-parity.test.ts`, `native-agent-calls-parity.test.ts`, `native-agent-carts-parity.test.ts`,
-`native-agent-identity-parity.test.ts`, `native-agent-marketplace-parity.test.ts`,
+`native-agent-identity-parity.test.ts`, `native-agent-identity-changes-parity.test.ts`,
+`native-agent-kept-keys-parity.test.ts`, `native-agent-catalog-parity.test.ts`,
+`native-agent-catalog-changes-parity.test.ts`, `native-agent-catalog-bulk-parity.test.ts`,
+`native-agent-catalog-upkeep-parity.test.ts`, `native-agent-marketplace-parity.test.ts`,
 `native-agent-pricing-parity.test.ts`, `native-agent-ordering-parity.test.ts`,
 `native-agent-inventory-parity.test.ts`, `native-agent-fulfillment-parity.test.ts`,
 `native-agent-channels-parity.test.ts`, `native-agent-support-parity.test.ts` and
@@ -451,7 +470,7 @@ What the host's login needs whichever context it answers. A context's own README
 
 5. With `PLATFORM_CONTROL_DATABASE_URL`, in that database `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
    `platform_realtime_stream_leases` and `platform_realtime_stream_counters`, and with `agent-tools` `INSERT` on
-   `platform_mcp_audit_log`.
+   `platform_mcp_audit_log` and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `platform_ucp_idempotency_records`.
 6. With `realtime`, in the databases of Catalog, Discovery, Marketplace, Platform Operations and Pricing, as far
    as the host has their addresses, `SELECT` on `realtime_projection_outbox`, `realtime_projection_outbox_retention`,
    `realtime_projection_outbox_topics` and `realtime_projection_topic_heads`.
