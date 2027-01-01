@@ -591,12 +591,18 @@ async fn a_picture_its_item_has_is_not_kept_again() {
     let here = Here::new(|_| answer("200 OK", "image/png", b"picture"));
     let studio = studio(&here.base, &script);
     let known = json!({ "sourceHash": "00ff", "kind": "product-image" });
-    let mut order = fetch(Way::Bounded, "scryfall", CARD);
-    if let Order::Fetch { held, .. } = &mut order {
-        held.push(known.clone());
+    let lorcana = "https://images.scrydex.com/1.png";
+    for (way, provider, address) in [
+        (Way::Bounded, "scryfall", CARD),
+        (Way::Lorcana, "scrydex", lorcana),
+    ] {
+        let mut order = fetch(way, provider, address);
+        if let Order::Fetch { held, .. } = &mut order {
+            held.push(known.clone());
+        }
+        assert_eq!(studio.make(&order).await, Ok(Some(known.clone())));
     }
-    assert_eq!(studio.make(&order).await, Ok(Some(known)));
-    assert_eq!(here.lines().len(), 1);
+    assert_eq!(here.lines().len(), 2);
 }
 
 #[tokio::test]

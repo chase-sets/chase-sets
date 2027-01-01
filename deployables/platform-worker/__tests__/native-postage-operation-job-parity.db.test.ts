@@ -915,13 +915,21 @@ it.skipIf(!config)(
         await gives("left", {}, [{ type: "DispatchShipment", dispatchedAt: at(9) }]);
         await gives("other", { request: { providerLabelId: "pl_elsewhere" } });
         await gives("nameless", { request: { providerLabelId: null } });
+        await gives("void-again");
+        await gives("void-down");
         easypost.says({
           ...refund("asked", "submitted"),
           ...refund("repaid", "refunded"),
           ...refund("denied", "rejected"),
-          // The carrier's word for a label it cannot refund, which the shipment knows no name for.
+          // The carrier's word for a label it cannot refund.
           ...refund("never", "not_applicable"),
           "eps_unvoided/refund": { status: 422, body: refusal },
+          ...stands("unvoided", null),
+          // It was asked before, and that request stands.
+          "eps_void-again/refund": { status: 422, body: refusal },
+          ...stands("void-again", "submitted"),
+          "eps_void-down/refund": { status: 503, body: { error: { ...refusal.error, code: "SHIPMENT.UNAVAILABLE" } } },
+          ...stands("void-down", null),
         });
         await again("d-voids");
         console.info("d: voids");
@@ -1249,7 +1257,7 @@ const RECEIPTS: readonly string[] = [
   "c-insured=ran 2 2 1 | 2 0 0 0 | new insured, eps_insured/buy | shp_uninsured+label-attached insured+effect-applied",
   "k-looked=ran 17 12 8 shp_dropped-underinsured.dropped-underinsured:label-uninsured shp_underinsured.underinsured:label-uninsured shp_unnumbered.unnumbered:label-uninsured silent:carrier-unreachable untracked:carrier-unreadable | 19 2 0 8 | ?page_size=100, ?page_size=100, ?page_size=100, ?page_size=100, ?page_size=100, eps_dropped-bought, eps_dropped-bought/refund, eps_dropped-underinsured, eps_dropped-underinsured, eps_dropped-underinsured/refund, eps_underinsured, eps_underinsured/refund, eps_unnumbered, key_claimed, key_contested, key_covered, key_down, key_dropped, key_dropped-bought, key_dropped-underinsured, key_hung, key_latest, key_overdue, key_silent, key_underinsured, key_unlabelled, key_unnumbered, key_untracked, key_young | shp_covered+label-attached shp_down+label-attached shp_hung+label-purchase-failed shp_latest+label-attached shp_overdue+label-purchase-failed shp_underinsured+label-purchase-failed shp_unlabelled+label-purchase-failed shp_unnumbered+label-purchase-failed covered+effect-applied/invocation-outcome-unknown down+effect-applied/invocation-outcome-unknown dropped+failed-safe/provider-not-purchased dropped-bought+failed-safe/label-voided dropped-underinsured+failed-safe/label-uninsured hung+failed-safe/provider-not-purchased latest+effect-applied/invocation-outcome-unknown overdue+failed-safe/provider-not-purchased underinsured+failed-safe/label-uninsured unlabelled+failed-safe/provider-not-purchased unnumbered+failed-safe/label-uninsured unused:dropped-bought+effect-applied unused:dropped-underinsured+failed-safe/provider-refund-rejected unused:underinsured+effect-applied unused:unnumbered+reserved",
   "k-again=ran 2 2 1 | 2 0 0 0 | eps_unnumbered, eps_unnumbered/refund | unused:unnumbered+effect-applied",
-  "d-voids=ran 9 6 5 never:postage-operation-authority-mismatch unvoided:carrier-refused-422 nameless:postage-operation-authority-mismatch | 9 0 2 2 | eps_asked/refund, eps_repaid/refund, eps_denied/refund, eps_never/refund, eps_unvoided/refund | shp_asked+label-voided shp_denied+label-voided shp_denied+label-refund-status-recorded shp_repaid+label-voided shp_repaid+label-refund-status-recorded asked+effect-applied denied+effect-applied left+failed-safe/shipment-refuses-postage-operation never+provider-succeeded other+failed-safe/shipment-refuses-postage-operation repaid+effect-applied unvoided+ambiguous/invocation-outcome-unknown shp_nameless+quarantined shp_never+quarantined",
+  "d-voids=ran 11 9 8 nameless:postage-operation-authority-mismatch void-down:carrier-refused-503 | 11 0 1 2 | eps_asked/refund, eps_repaid/refund, eps_denied/refund, eps_never/refund, eps_unvoided/refund, eps_unvoided, eps_void-again/refund, eps_void-again, eps_void-down/refund, eps_void-down | shp_asked+label-voided shp_denied+label-voided shp_denied+label-refund-status-recorded shp_never+label-voided shp_never+label-refund-status-recorded shp_repaid+label-voided shp_repaid+label-refund-status-recorded shp_unvoided+label-voided shp_unvoided+label-refund-status-recorded shp_void-again+label-voided asked+effect-applied denied+effect-applied left+failed-safe/shipment-refuses-postage-operation never+effect-applied other+failed-safe/shipment-refuses-postage-operation repaid+effect-applied unvoided+effect-applied void-again+effect-applied void-down+ambiguous/invocation-outcome-unknown shp_nameless+quarantined",
   "e-answered=ran 11 9 6 gone:carrier-refused-418 stopped:invocation-outcome-unknown | 11 1 0 0 | eps_gone | shp_bought+label-attached shp_bought-moved+label-attached shp_taken+label-voided shp_taken-back+label-voided shp_taken-back+label-refund-status-recorded bought+effect-applied bought-moved+effect-applied gone+failed-safe/label-voided known+effect-applied stopped+ambiguous/invocation-outcome-unknown taken+effect-applied taken-back+effect-applied voided+effect-applied unused:gone+reserved",
   "l-unused=ran 20 18 12 outage:carrier-refused-500 cut-off:invocation-outcome-unknown | 20 1 0 5 | eps_returned, eps_submitted, eps_submitted/refund, eps_kept, eps_kept/refund, eps_kept, eps_outage, eps_surplus, eps_gone, eps_unsettled | renumbered+effect-applied replaced+effect-applied surplus+failed-safe/label-voided surplus-again+failed-safe/label-voided unused:cut-off+ambiguous/invocation-outcome-unknown unused:gone+effect-applied unused:kept+failed-safe/provider-refund-rejected unused:moved-off+failed-safe/postage-account-changed unused:moved-out+failed-safe/postage-account-changed unused:returned+effect-applied unused:submitted+effect-applied unused:surplus+failed-safe/provider-refund-rejected unused:told+effect-applied unused:unsettled+effect-applied/invocation-outcome-unknown unused:used+failed-safe/label-in-use",
   "l-again=ran 7 7 2 | 7 0 0 0 | eps_outage, eps_cut-off | unused:cut-off+effect-applied/invocation-outcome-unknown unused:outage+effect-applied",

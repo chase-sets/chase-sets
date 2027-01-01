@@ -214,7 +214,8 @@ pub enum Order {
         address: String,
         corner: Option<f64>,
         at: String,
-        /// The pictures its Item has. One of the same source is not made again.
+        /// The pictures its Item has, and then those that a begun plan gives it. One of the same
+        /// source is not made again.
         held: Vec<Value>,
         is_owned: bool,
         /// `is_worked_out`
