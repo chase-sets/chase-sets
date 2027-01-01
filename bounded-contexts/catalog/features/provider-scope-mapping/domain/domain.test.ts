@@ -220,10 +220,14 @@ describe("Provider Scope Mapping lifecycle", () => {
   it.each<Partial<BuildProviderScopeMappingCandidateInput>>([
     { coordinates: { setName: "Paldean Fates (updated label)" } },
     { coordinates: { language: { providerLocale: "en-GB" } } },
-    { provenance: { source: "scope-registry-backfill", sourceId: "obs_scope_2" } },
+    { provenance: { source: "provider-scope-observation" } },
+    { provenance: { source: "scope-registry-backfill", sourceProfileKey: "pokemon-tcg-sets" } },
+    { provenance: { source: "scope-registry-backfill", sourceProfileVersion: "2026.07.04" } },
     { evidence: { nested: { first: 1, second: 3 }, ordered: ["first", "second"] } },
     { evidence: { nested: { first: 1, second: 2 }, ordered: ["second", "first"] } },
     { confidence: "candidate" },
+    { reviewStatus: "auto-accepted" },
+    { coordinates: {}, disposition: "no-equivalent", dispositionReason: "The provider lists no such set." },
   ])("refreshes a proposed mapping when its values change: %j", (overrides) => {
     const proposed = apply(initialProviderScopeMappingState, {
       type: "ProposeProviderScopeMapping",
@@ -238,7 +242,30 @@ describe("Provider Scope Mapping lifecycle", () => {
       provenance: candidate.provenance,
       evidence: candidate.evidence,
       confidence: candidate.confidence,
+      reviewStatus: candidate.reviewStatus,
+      disposition: candidate.disposition,
+      dispositionReason: candidate.dispositionReason,
     });
+  });
+
+  it("does not propose a mapping again when only the observation it came from changed", () => {
+    const observed = (observationHash: string, label = "Paldean Fates") =>
+      mappingCandidate({
+        provenance: {
+          source: "provider-scope-observation",
+          sourceId: observationHash,
+          mappingFingerprint: observationHash,
+        },
+        evidence: { observationHash, label },
+      });
+    const propose = (state: ProviderScopeMappingState, candidate: ReturnType<typeof mappingCandidate>) =>
+      apply(state, { type: "ProposeProviderScopeMapping", candidate, actor: "usr_1" });
+    const proposed = propose(initialProviderScopeMappingState, observed("hash-1"));
+    expect(propose(proposed.state, observed("hash-2")).events).toEqual([]);
+
+    const renamed = propose(proposed.state, observed("hash-3", "Paldean Fates Set"));
+    expect(renamed.events).toHaveLength(1);
+    expect(renamed.state.evidence).toEqual({ observationHash: "hash-3", label: "Paldean Fates Set" });
   });
 
   it("does not downgrade or duplicate an accepted mapping when changed provider evidence is observed again", () => {

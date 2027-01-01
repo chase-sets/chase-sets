@@ -601,6 +601,8 @@ export const doksWorkerNativeSchedulerEnv = [{ name: "WORKER_NATIVE_SCHEDULER", 
 // That schedule may pass a group with little to do beside a long pass over other databases. The two open no more
 // sessions than the widest group does alone, so the connection envelope stays.
 export const doksWorkerNativeTurnsEnv = [{ name: "WORKER_NATIVE_TURNS", value: "small" }];
+// The host sends its own log lines and metrics to the worker's collector. Staging only.
+export const doksStagingWorkerNativeTelemetryEnv = [{ name: "WORKER_NATIVE_TELEMETRY", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
@@ -611,6 +613,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
   ...doksWorkerNativeIdleCheckEnv,
   ...doksWorkerNativeSchedulerEnv,
   ...doksWorkerNativeTurnsEnv,
+  ...doksStagingWorkerNativeTelemetryEnv,
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
@@ -757,17 +760,21 @@ export const nativeApiStagingExcept = [
 // Those production's host answers. Every write a context has or gains stays with the TypeScript API. Taking
 // one out of both hands it back.
 export const nativeApiProductionContexts = {
+  checkout: nativeApiContexts.checkout,
   collections: nativeApiContexts.collections,
   notifications: nativeApiContexts.notifications,
   ordering: nativeApiContexts.ordering,
   payments: nativeApiContexts.payments,
+  "platform-operations": nativeApiContexts["platform-operations"],
   settlement: nativeApiContexts.settlement,
 };
 export const nativeApiProductionExcept = [
+  "checkout:writes",
   "collections:writes",
   "notifications:writes",
   "ordering:writes",
   "payments:writes",
+  "platform-operations:writes",
   "settlement:writes",
 ];
 
