@@ -912,7 +912,7 @@ fn the_rules_are_the_incumbent_text() {
             RETRIES,
             "\nasync function claimableJobs(",
             "\n}\n",
-            0x25a9_db3b_b4af_b325,
+            0x6d90_73c4_61df_b763,
         ),
         (
             SERIALIZED,
