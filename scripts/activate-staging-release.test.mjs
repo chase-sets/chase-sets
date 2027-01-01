@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { activateStagingRelease } from "./activate-staging-release.mjs";
+import { gitListingOptions } from "./lib/git-listing.mjs";
 
 const script = "scripts/activate-staging-release.mjs";
 const stepName = "Activate immutable release before staging mutation";
@@ -263,5 +264,80 @@ describe("the Deploy Staging step", () => {
         `\${{ needs.build-corten-pilot-images.outputs.corten_${app}_image }}`,
       );
     }
+  });
+});
+
+// SHOULD_DEPLOY turns the rest of Deploy Staging off for a release that has left main. Steps that cannot see it
+// set carry no condition on it: every step of Deploy Production, which is another job, and every staging step
+// before the one that decides. These are the rules that keep that safe.
+function deploySwitchViolations(document) {
+  const violations = [];
+  const named = (value) => JSON.stringify(value ?? "").includes("SHOULD_DEPLOY");
+  const decides = ({ run = "" }) => run.includes(script);
+  for (const [jobId, { steps = [], ...settings }] of Object.entries(document.jobs)) {
+    const decision = jobId === "deploy-staging" ? steps.findIndex(decides) : -1;
+    if (named(settings)) violations.push(`${jobId} names the switch outside its steps`);
+    steps.forEach(({ if: condition, ...step }, index) => {
+      const label = `${jobId}: ${step.name ?? step.uses}`;
+      // Only the deciding script writes it, and only that one step runs the script.
+      if (named(step) || (decides(step) && index !== decision)) violations.push(`${label} can write the switch`);
+      if (named(condition) && (decision < 0 || index < decision))
+        violations.push(`${label} reads a switch nothing set`);
+    });
+  }
+  if (named({ ...document, jobs: undefined })) violations.push("the workflow names the switch outside its jobs");
+  return violations;
+}
+
+describe("the switch that turns a staging deploy off", () => {
+  const workflow = () => parse(readFileSync(".github/workflows/platform-production.yml", "utf8"));
+
+  it("is written by the deciding step alone and read only after it", () => {
+    expect(deploySwitchViolations(workflow())).toEqual([]);
+    // Scripts and local actions a step could call: none but the deciding script names it.
+    const sources = execFileSync(
+      "git",
+      ["grep", "-l", "SHOULD_DEPLOY", "--", "scripts", ".github/actions", ":!scripts/*.test.mjs"],
+      gitListingOptions({ encoding: "utf8" }),
+    );
+    expect(sources.trim().split("\n")).toEqual([script]);
+  });
+
+  it.each([
+    [
+      "a production step that writes it",
+      (jobs) =>
+        jobs["deploy-production"].steps.unshift({ name: "Skip", run: 'echo "SHOULD_DEPLOY=false" >> "$GITHUB_ENV"' }),
+      ["deploy-production: Skip can write the switch"],
+    ],
+    [
+      "a production step that runs the deciding script",
+      (jobs) => jobs["deploy-production"].steps.unshift({ name: "Decide", run: `node ${script}` }),
+      ["deploy-production: Decide can write the switch"],
+    ],
+    [
+      "a staging step that writes it before the decision",
+      (jobs) => jobs["deploy-staging"].steps.unshift({ name: "Skip", env: { SHOULD_DEPLOY: "false" }, run: "true" }),
+      ["deploy-staging: Skip can write the switch"],
+    ],
+    [
+      "a job that sets it for all of its steps",
+      (jobs) => (jobs["deploy-production"].env = { ...jobs["deploy-production"].env, SHOULD_DEPLOY: "false" }),
+      ["deploy-production names the switch outside its steps"],
+    ],
+    [
+      "a production step that reads it",
+      (jobs) => (jobs["deploy-production"].steps[0].if = "env.SHOULD_DEPLOY != 'false'"),
+      ["deploy-production: Configure Git defaults reads a switch nothing set"],
+    ],
+    [
+      "a staging step that reads it before the decision",
+      (jobs) => (jobs["deploy-staging"].steps[0].if = "env.SHOULD_DEPLOY != 'false'"),
+      [`deploy-staging: ${job.steps[0].name ?? job.steps[0].uses} reads a switch nothing set`],
+    ],
+  ])("refuses %s", (_, change, violations) => {
+    const changed = workflow();
+    change(changed.jobs);
+    expect(deploySwitchViolations(changed)).toEqual(violations);
   });
 });
