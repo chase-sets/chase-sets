@@ -164,6 +164,7 @@ import {
 } from "@chase-sets/platform-runtime/runtime-lifecycle";
 import {
   getObservabilityRuntime,
+  recordProjectionEventToTurn,
   recordProjectionInterestIndexLookup,
   recordProjectionStatus,
   recordProjectionWakeIntentEnqueueOutcome,
@@ -677,11 +678,16 @@ const discoveryCategory = await startDiscoveryCategoryNative({
           controlUrl: config.discoveryLocalHost ? config.discoveryCategoryHostUrls.control : config.controlDatabaseUrl,
           pollIntervalMs: config.pollIntervalMs,
           turns: config.nativeTurns,
+          // Default off. When native, the wake relay below tells the schedule of events and stores no
+          // wakes for its groups.
+          wakes: config.nativeWake === "native" ? "told" : "stored",
         },
       }
     : {}),
   // How long the host's schedule leaves a group without a turn, for its alert.
   trackWait: trackScheduleWait,
+  // And how long an event takes to its group's turn, with stored wakes or without.
+  onEventToTurn: recordProjectionEventToTurn,
   // Default off. When native, the host sends its own log lines to the collector this worker uses:
   // why it ended, and what a pass that did not finish ran into.
   ...(config.nativeTelemetry === "native" ? { telemetry: nativeHostTelemetry(process.env) } : {}),
@@ -1300,6 +1306,7 @@ const projectionWakeRelaySupervisor = config.projectionWakeRelay.enabled
           leaseTtlMs: config.leaseTtlMs,
           leaseRenewIntervalMs: config.leaseRenewIntervalMs,
           catchUpBatchSize: config.projectionWakeRelay.catchUpBatchSize,
+          scheduledWakes: nativeSchedule?.wakes,
           signal,
           observer: projectionWakeRelayRuntimeObserver,
         }),
@@ -1515,7 +1522,12 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
       : { mode: "off", ...(config.nativeIdleCheck === "native" ? { fallback: true } : {}) },
     // Likewise: this worker polls the host's groups itself.
     nativeScheduler: nativeSchedule
-      ? { mode: "native", turns: config.nativeTurns, jobs: nativeJobSchedule !== undefined }
+      ? {
+          mode: "native",
+          turns: config.nativeTurns,
+          jobs: nativeJobSchedule !== undefined,
+          wakes: config.nativeWake === "native" ? "told" : "stored",
+        }
       : { mode: "off", ...(config.nativeScheduler === "native" ? { fallback: true } : {}) },
     nativeProjectionRecovery: nativeRecoveryHealth.snapshot(),
     projectionWakeControls: {
@@ -1926,10 +1938,16 @@ function createProjectionWakeRelayLogObserver(): ProjectionWakeRelayRuntimeObser
         intentCount: 0,
         enqueuedCount: 0,
       });
-      logger.info("Projection wake relay fan-out found no interests.", {
-        type: "projection-wake-relay.fan_out.no_interests",
-        ...event,
-      });
+      if (event.reason === "scheduled")
+        logger.info("Projection wake relay left an event to the native schedule.", {
+          type: "projection-wake-relay.fan_out.scheduled",
+          ...event,
+        });
+      else
+        logger.info("Projection wake relay fan-out found no interests.", {
+          type: "projection-wake-relay.fan_out.no_interests",
+          ...event,
+        });
     },
     fanOutSucceeded: (event) => {
       recordProjectionWakeRelayFanOut({

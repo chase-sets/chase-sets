@@ -191,6 +191,7 @@ const projectionWakeNotificationPayloadBytes = lazyHistogram("chase_sets_project
 const projectionWakeNotificationAge = lazyHistogram("chase_sets_projection_wake_notification_age_ms", {
   unit: "ms",
 });
+const projectionEventToTurn = lazyHistogram("chase_sets_projection_event_to_turn_ms", { unit: "ms" });
 const projectionWakeRelayCatchUpCounter = lazyCounter("chase_sets_projection_wake_relay_catch_up_total");
 const projectionWakeRelayCatchUpDuration = lazyHistogram("chase_sets_projection_wake_relay_catch_up_duration_ms", {
   unit: "ms",
@@ -455,7 +456,7 @@ export type ProjectionWakeNotificationEmittedSignal = Readonly<{
 
 export type ProjectionWakeRelayCatchUpSignal = Readonly<{
   sourceContextName: string;
-  reason: "startup" | "notification" | "reconnect";
+  reason: "startup" | "notification" | "reconnect" | "schedule-ended";
   eventCount: number;
   cursorAdvanceCount: number;
   durationMs: number;
@@ -1701,6 +1702,14 @@ export function recordProjectionWakeNotificationEmitted(event: ProjectionWakeNot
   projectionWakeNotificationPayloadBytes.record(event.payloadBytes, {
     source_context: sourceContext,
   });
+}
+
+/**
+ * How long an event of a group that the native host's schedule runs took to the end of the turn that
+ * applied it, by how the group came to that turn: a `stored` wake, or the host `told` of the event.
+ */
+export function recordProjectionEventToTurn(turn: Readonly<{ wake: "stored" | "told"; durationMs: number }>): void {
+  if (Number.isFinite(turn.durationMs)) projectionEventToTurn.record(Math.max(0, turn.durationMs), { wake: turn.wake });
 }
 
 export function recordProjectionWakeRelayCatchUp(event: ProjectionWakeRelayCatchUpSignal): void {
