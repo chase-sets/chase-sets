@@ -3,6 +3,10 @@ import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec"
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import {
+  tcgplayerSharedPrintings,
+  tcgplayerSharedProductKey,
+} from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import { CatalogDomainError } from "../../../support/runtime-support/common";
 import {
   decideCatalogItem,
@@ -17,9 +21,12 @@ import {
   type CardProductMatches,
   type CatalogCardPrinting,
 } from "./providers/tcgplayer/card-product-matching";
+import { matchPokemonCardProducts } from "./providers/tcgplayer/pokemon-card-product-matching";
 
 const providerKey = "tcgplayer";
 const externalKeyOf = (productId: number) => `product:${productId}`;
+const sharedKeysOf = (productId: number) =>
+  tcgplayerSharedPrintings.map(({ sharedPrinting }) => tcgplayerSharedProductKey(String(productId), sharedPrinting));
 const productIdOf = (externalKey: string) => Number(/^product:([1-9]\d*)$/.exec(externalKey)?.[1] ?? 0);
 
 /**
@@ -53,7 +60,7 @@ export async function linkTcgplayerCardProducts(
           AND candidate.identity_json->>'collectorNumber' IS NOT NULL
           AND candidate.proposed_catalog_item_facts_json->>'name' IS NOT NULL
           AND item.status <> 'archived'`,
-      [input.scopeRecordId, `${game}-card-print`],
+      [input.scopeRecordId, game === "pokemon" ? "single" : `${game}-card-print`],
     )
   ).rows;
   const references = (
@@ -63,20 +70,18 @@ export async function linkTcgplayerCardProducts(
       [
         providerKey,
         printings.map(({ catalogItemId }) => catalogItemId),
-        input.post.products.map(({ productId }) => externalKeyOf(productId)),
+        input.post.products.flatMap(({ productId }) => [externalKeyOf(productId), ...sharedKeysOf(productId)]),
       ],
     )
   ).rows;
-  const linkedProducts = new Map<string, Set<number>>();
-  for (const { external_key: key, catalog_item_id: itemId } of references)
-    linkedProducts.set(itemId, (linkedProducts.get(itemId) ?? new Set()).add(productIdOf(key)));
-  const { matches, exclusions } = matchCardProducts({
-    game,
-    products: input.post.products,
-    printings,
-    linkedProducts,
-    linkedItems: new Map(references.map((row) => [productIdOf(row.external_key), row.catalog_item_id])),
-  });
+  const { matches, exclusions } =
+    game === "pokemon"
+      ? matchPokemonCardProducts({
+          products: input.post.products,
+          printings,
+          references: references.map((row) => ({ externalKey: row.external_key, catalogItemId: row.catalog_item_id })),
+        })
+      : matchByVersion(game, input.post.products, printings, references);
   const { commandHandler } = createAggregateCommandHandler({
     eventStore: input.eventStore,
     codec: createPassthroughDomainEventCodec<CatalogItemEvent>(),
@@ -86,14 +91,14 @@ export async function linkTcgplayerCardProducts(
   });
   let recorded = 0;
   const refused: CardProductMatches["exclusions"][number][] = [];
-  for (const { product, printing } of matches) {
+  for (const { product, catalogItemId, externalKey } of matches) {
     try {
       const { newEvents } = await commandHandler({
-        streamId: `catalog.item-${printing.catalogItemId}`,
+        streamId: `catalog.item-${catalogItemId}`,
         command: {
           type: "LinkExternalCatalogItemReference",
           providerKey,
-          externalKey: externalKeyOf(product.productId),
+          externalKey,
         },
         context: input.context,
       });
@@ -113,6 +118,32 @@ export async function linkTcgplayerCardProducts(
       productId: product.productId,
       code,
       label: [product.number, product.productName, product.rarityName].filter(Boolean).join(" / "),
+    })),
+  };
+}
+
+function matchByVersion(
+  game: string,
+  products: TcgplayerCardProductObservationPost["products"],
+  printings: readonly CatalogCardPrinting[],
+  references: readonly Readonly<{ external_key: string; catalog_item_id: string }>[],
+) {
+  const linkedProducts = new Map<string, Set<number>>();
+  for (const { external_key: key, catalog_item_id: itemId } of references)
+    linkedProducts.set(itemId, (linkedProducts.get(itemId) ?? new Set()).add(productIdOf(key)));
+  const { matches, exclusions } = matchCardProducts({
+    game,
+    products,
+    printings,
+    linkedProducts,
+    linkedItems: new Map(references.map((row) => [productIdOf(row.external_key), row.catalog_item_id])),
+  });
+  return {
+    exclusions,
+    matches: matches.map(({ product, printing }) => ({
+      product,
+      catalogItemId: printing.catalogItemId,
+      externalKey: externalKeyOf(product.productId),
     })),
   };
 }

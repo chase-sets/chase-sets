@@ -14,8 +14,8 @@ export const tcgplayerCardProductObservationLimits = Object.freeze({
   maxProducts: 500,
 });
 
-// The games whose card source does not name the TCGplayer product, so the extension reads it.
-const cardProductGames = ["yugioh", "one-piece"];
+// The games whose card source names no TCGplayer product, or not for every card, so the extension reads it.
+const cardProductGames = ["yugioh", "one-piece", "pokemon"];
 export const cardProductUnits: readonly Readonly<{ unitKey: string; productLineId: number }>[] = Object.freeze(
   tcgplayerSetNameUnits.flatMap(({ unitKey, productLineId }) =>
     productLineId !== null && cardProductGames.includes(unitKey.split(":")[1]!) ? [{ unitKey, productLineId }] : [],
