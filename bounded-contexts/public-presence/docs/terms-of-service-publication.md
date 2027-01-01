@@ -6,13 +6,13 @@ The Terms of Service is one tenant of the public policy registry (`features/poli
 
 ## Current posture
 
-The checked-in `v3` artifact is approved by the owner under [Todd's interim decision](https://github.com/chase-sets/chase-sets/issues/4388#issuecomment-6115402920), for use before general availability only, and is on `/terms` to read. No lawyer's review is recorded, so its sections are `owner-approved`, `ownerApprovalReference` names the decision and `counselApprovalReference` stays `null`. Its status is `approved-not-in-effect` and it has no effective date: the page says the version is not in effect, `consentActivatable` is `false`, and no Consent Activation Authority is active. Neither `v1`, a draft, nor `v2` ever took effect. Old recorded consents to `v1` do not count for `v3`, because acceptance matches the exact version.
+The checked-in `v3` artifact is approved by the owner under [Todd's interim decision](https://github.com/chase-sets/chase-sets/issues/4388#issuecomment-6115402920), for use before general availability only, and is on `/terms` to read. No lawyer's review is recorded, so its sections are `owner-approved`, `ownerApprovalReference` names the decision and `counselApprovalReference` stays `null`. Its status is `published` with an effective date of `2027-01-03T06:00:00.000Z`. This makes it eligible for activation at or after that instant, not active automatically. Each environment needs its own explicit activation. Neither `v1`, a draft, nor `v2` ever took effect. Old recorded consents to `v1` do not count for `v3`, because acceptance matches the exact version.
 
 `v3` is the owner's own text and is published word for word. Its sections and clauses are numbered from their order, because the documents refer to each other that way, so adding or moving a section changes the numbers other documents use. Four positions are the owner's decisions (`owner-decided` in `canonical-claims.ts`): no interest on the wallet, no bank deposit or FDIC insurance, what an agent does for its account, and when an account answers for its agent. The text states them, and each one keeps its question for counsel in `reviewManifest.openQuestions`, which only the review packet shows.
 
 Before general availability, qualified counsel must review the actual launch jurisdictions and wallet purchase/payout capabilities, including prepaid access, money transmission, stored value, unclaimed property, consumer notice and error resolution, and state-specific cash-refund implications. Store the resulting non-privileged approval reference in the artifact metadata; do not commit privileged advice. The liability cap follows [Todd's decision](https://github.com/chase-sets/chase-sets/issues/4388#issuecomment-6125484645).
 
-## Publication procedure
+## Publishing a future revision
 
 Use the shared [Legal Corpus Publication runbook](../../../docs/runbooks/legal-corpus-publication.md) for the document revision, authenticated activation, readback and rollback path. Saving a policy document is not activation. These mechanics do not supply counsel approval or an authenticated display-and-affirmation journey.
 

@@ -53,7 +53,7 @@ Three things take attempts off an import's count, and what those asked is known 
 
 A sync of one set (`POST /source-observations/catalog-sync-scope/runs`, the Sync form on the set's page) has no credit limit. It may skip a selected Scrydex unit that is already imported, but it never asks Scrydex. When a selected Scrydex unit would be asked, for the first time or again, the request is refused with 409 `credit_limit_required` before a run or job exists. A repeated request while the same sync is still under way returns that run.
 
-A set's page and a batch find each other's imports, although the page names a language and a product form and a batch may name neither. The latest attempt of a provider unit counts, and it is skipped only when it would send the provider the same request. So after a batch has imported a set, a sync on the set's page skips its Scrydex units.
+A set's page and a batch find each other's imports, although the page names a language and, for most sets, a product form, and a batch may name neither. The latest attempt of a provider unit counts, and it is skipped only when it would send the provider the same request. So after a batch has imported a set, a sync on the set's page skips its Scrydex units.
 
 On the set's page, a Scrydex unit that a sync would be refused for starts unchecked, with the reason beside its box, so Start as the page shows it works. When the page cannot tell, it leaves every Scrydex unit unchecked. A set with no other unit to sync has nothing to start there. The page offers the batch preview for that set instead, where the credit limit applies. There is no agent tool that syncs one set; agents use the batch tools.
 

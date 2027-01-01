@@ -59,6 +59,8 @@ On `NOT ALLOWED` or an error, choose a later target or deploy a fix forward. Aft
 
 ## Wallet Funding
 
+Do not rebuild `identity-consent-projection` from an empty table while balance payments are open. A withdrawn agreement can look current until the rebuild reaches its withdrawal.
+
 ### Enabling US bank debits
 
 The default is card only. This procedure does not authorize a policy change, a provider test

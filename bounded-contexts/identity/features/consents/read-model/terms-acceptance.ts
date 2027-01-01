@@ -18,7 +18,7 @@ export type PaymentsTermsAcceptanceStatus = Readonly<{
 export async function resolvePaymentsTermsAcceptanceStatus(
   db: PgQueryable,
   authority: ConsentActivationAuthorityReader,
-  subject: Readonly<{ userId?: string | null; accountId?: string | null }>,
+  subject: Readonly<{ accountId: string }>,
 ): Promise<PaymentsTermsAcceptanceStatus> {
   const authorityKey = identityConsentActiveVersionPolicyFor("payments-terms").policyKey;
   const snapshot = decodeConsentActivationAuthoritySnapshot(authorityKey, await authority.read(authorityKey));
@@ -36,7 +36,7 @@ export async function resolvePaymentsTermsAcceptanceStatus(
 }
 
 /**
- * Resolves whether a subject (user and/or account) has accepted the currently
+ * Resolves whether the paying person under this account has accepted the currently
  * active Terms of Service version. This is the single source of truth both for
  * the authenticated acceptance-status route (`../api/terms-route.ts`) and for
  * the cross-context `TermsAcceptanceResolver` host port consumed by Settlement
@@ -59,7 +59,7 @@ export async function resolvePaymentsTermsAcceptanceStatus(
 export async function resolveTermsAcceptanceStatus(
   db: PgQueryable,
   authority: ConsentActivationAuthorityReader,
-  subject: Readonly<{ userId?: string | null; accountId?: string | null }>,
+  subject: Readonly<{ userId: string; accountId: string }>,
   publication?: Parameters<typeof acceptance.resolveConsentPolicyAcceptanceStatusAgainstPublication>[2]["publication"],
 ): Promise<TermsAcceptanceStatus> {
   const params = { policyKey: TERMS_OF_SERVICE_CONSENT_POLICY_KEY, subject } as const;
