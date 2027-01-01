@@ -4,14 +4,15 @@ import type { PublicPolicyPublicationRecord } from "../policy-corpus";
 
 export const publicAgentConnectorTermsPublicationRecord = {
   policyKey: "agent-connector-terms",
-  version: "v1",
+  version: "v2",
   locale: "en",
   href: "/agent-terms",
-  publicationStatus: "counsel-review-required",
+  publicationStatus: "approved-not-in-effect",
   effectiveAt: null,
   counselApprovalReference: null,
-  rolloutJurisdictionsOrProductLimits: [],
+  ownerApprovalReference: "todd-ruling-4388-6115402920",
+  rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
   launchRequired: true,
-  contentFingerprint: "sha256:49ba793f43d7328f1e09df7cdb42eed04acf3fc19d215b8078f54a56fc5eea63",
+  contentFingerprint: "sha256:4393bcc7a0cd87cb000db431635f6d5de64780e26aa4326b1fc2ae989960619e",
   consentActivatable: false,
 } as const satisfies PublicPolicyPublicationRecord<"agent-connector-terms">;

@@ -798,8 +798,8 @@ export function createEventCorePostgresMock() {
       }
       return typeof candidate.message === "string" && candidate.message.toLowerCase().includes("connection terminated");
     },
-    createPostgresEventStore: ({ pool }: { pool: object }) => ({
-      readAll: async ({
+    createPostgresEventStore: ({ pool }: { pool: object }) => {
+      const readAll = async ({
         afterGlobalPosition,
         limit,
         eventTypes,
@@ -824,20 +824,24 @@ export function createEventCorePostgresMock() {
             (event) => !streamPrefixes?.length || streamPrefixes.some((prefix) => event.streamId.startsWith(prefix)),
           )
           .slice(0, limit);
-      },
-      readStream: async ({
-        streamId,
-        fromVersion = 1,
-        limit = 500,
-      }: {
-        streamId: string;
-        fromVersion?: number;
-        limit?: number;
-      }) =>
-        (sourceEventsByPool.get(pool) ?? [])
-          .filter((event) => event.streamId === streamId && event.streamVersion >= fromVersion)
-          .slice(0, limit),
-    }),
+      };
+      return {
+        readAll,
+        readAllPage: async (input: Parameters<typeof readAll>[0]) => ({ events: await readAll(input), cut: false }),
+        readStream: async ({
+          streamId,
+          fromVersion = 1,
+          limit = 500,
+        }: {
+          streamId: string;
+          fromVersion?: number;
+          limit?: number;
+        }) =>
+          (sourceEventsByPool.get(pool) ?? [])
+            .filter((event) => event.streamId === streamId && event.streamVersion >= fromVersion)
+            .slice(0, limit),
+      };
+    },
     createPostgresProjectionStore: ({ db }: { db: object }) => ({
       listBlockedStreams: async (projectionKey: string) =>
         [...getBlockedStreamStore(db).values()].filter(
