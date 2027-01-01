@@ -808,34 +808,46 @@ export const nativeApiStagingExcept = [
   "settlement:writes",
 ];
 
-// Those production's host answers. Every change a context has or gains stays with the TypeScript API. Five
+// Those production's host answers. Every change a context has or gains stays with the TypeScript API. Six
 // GETs are native although they store something: both exports, an export's download and the private text of an
-// answer in Customer Feedback, and the cards that wait for a form in Inventory, which keep what the reader saw.
-// Taking a context out of both lists hands it back.
+// answer in Customer Feedback, the cards that wait for a form in Inventory, which keep what the reader saw, and the
+// refresh schedule in the Catalog, which makes its policies' rows. Taking a context out of both lists hands it back.
 export const nativeApiProductionContexts = {
+  catalog: nativeApiContexts.catalog,
+  channels: nativeApiContexts.channels,
   checkout: nativeApiContexts.checkout,
   collections: nativeApiContexts.collections,
   "commercial-terms": nativeApiContexts["commercial-terms"],
   "customer-feedback": nativeApiContexts["customer-feedback"],
+  fulfillment: nativeApiContexts.fulfillment,
   identity: nativeApiContexts.identity,
   inventory: nativeApiContexts.inventory,
   notifications: nativeApiContexts.notifications,
   ordering: nativeApiContexts.ordering,
   payments: nativeApiContexts.payments,
   "platform-operations": nativeApiContexts["platform-operations"],
+  pricing: nativeApiContexts.pricing,
+  "public-presence": nativeApiContexts["public-presence"],
   settlement: nativeApiContexts.settlement,
 };
 export const nativeApiProductionExcept = [
+  // Who reads how a sync by hand stands may end a pairing, so it is no plain read.
+  ...manualSyncRoutes.filter((route) => route.startsWith("GET ")),
+  "catalog:writes",
+  "channels:writes",
   "checkout:writes",
   "collections:writes",
   "commercial-terms:writes",
   "customer-feedback:writes",
+  "fulfillment:writes",
   "identity:writes",
   "inventory:writes",
   "notifications:writes",
   "ordering:writes",
   "payments:writes",
   "platform-operations:writes",
+  "pricing:writes",
+  "public-presence:writes",
   "settlement:writes",
 ];
 
@@ -918,10 +930,8 @@ const nativeApiStagingSettings = ["SETTLEMENT_PREPAID_BALANCE_ENABLED"];
 
 // The connections the host keeps to each database in staging and production, instead of as many as the TypeScript
 // API. The limit of PgBouncer's clients is not known, so what production's host can open in all does not grow
-// without a decision (scripts/platform-helm-native-api-host.test.mjs). Staging goes first with fewer, to show
-// whether they are enough before production opens more databases with as many.
-const nativeApiStagingConnections = 2;
-const nativeApiProductionConnections = 3;
+// without a decision (scripts/platform-helm-native-api-host.test.mjs). Staging had this number first.
+const nativeApiConnections = 2;
 
 /** The TypeScript API's settings the native host needs too, by name. */
 function nativeApiSettings(contexts, databases, more, connections) {
@@ -998,11 +1008,11 @@ export const nativeApiPreviewHost = nativeApiHostOf(nativeApiPreviewContexts);
 export const nativeApiStagingHost = nativeApiHostOf(nativeApiContexts, {
   except: nativeApiStagingExcept,
   more: nativeApiStagingSettings,
-  connections: nativeApiStagingConnections,
+  connections: nativeApiConnections,
 });
 export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, {
   except: nativeApiProductionExcept,
-  connections: nativeApiProductionConnections,
+  connections: nativeApiConnections,
 });
 
 // Who may let an account's platform admins open the photos on every support case, by exact Identity User id (the
