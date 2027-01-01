@@ -185,6 +185,26 @@ mod tests {
     }
 
     #[test]
+    fn a_run_is_named_by_what_a_reserve_says() {
+        let fixtures: Value = from_str(include_str!("../tests/count-period-cases.json")).unwrap();
+        let run = |patch: &Value| {
+            period_run(&to_raw_value(&overlay(&fixtures["base"]["reserve"], patch)).unwrap())
+        };
+        // Its length is counted in characters, as zod counts it.
+        let long = "\u{1f600}".repeat(200);
+        assert_eq!(run(&json!({ "runId": long })), Some(long.clone()));
+        for refused in [
+            json!({ "runId": long + "a" }),
+            json!({ "runId": "" }),
+            json!({ "runId": null }),
+            json!({ "credits": -1 }),
+            json!({ "other": 1 }),
+        ] {
+            assert_eq!(run(&refused), None, "{refused}");
+        }
+    }
+
+    #[test]
     fn shared_incumbent_billing_period_decisions() {
         let fixtures: Value = from_str(include_str!("../tests/count-period-cases.json")).unwrap();
         let base = &fixtures["base"];

@@ -1,12 +1,14 @@
 use super::*;
+use catalog_scope_sync_count_quote::ScrydexCountKind;
 use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
+    task::JoinHandle,
 };
 
-/// What is answered to one request, and the request.
-async fn asked(reply: String) -> (Outcome, String) {
+/// Scrydex where one request is answered, and the request.
+async fn standing_in(reply: String) -> (Scrydex, JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}/account/v1/", listener.local_addr().unwrap());
     let served = tokio::spawn(async move {
@@ -18,11 +20,30 @@ async fn asked(reply: String) -> (Outcome, String) {
             request.push(byte[0]);
         }
         stream.write_all(reply.as_bytes()).await.unwrap();
-        String::from_utf8(request).unwrap().to_lowercase()
+        String::from_utf8(request).unwrap()
     });
     let scrydex = Scrydex::new(" key-1 ", "team-1", Some(&address)).unwrap();
+    (scrydex, served)
+}
+
+/// What is answered to one request, and the request.
+async fn asked(reply: String) -> (Outcome, String) {
+    let (scrydex, served) = standing_in(reply).await;
     let outcome = scrydex.check().await;
-    (outcome, served.await.unwrap())
+    (outcome, served.await.unwrap().to_lowercase())
+}
+
+/// What one page is taken for, and the request.
+async fn counted(
+    domain: &str,
+    kind: ScrydexCountKind,
+    reply: String,
+) -> (Result<String, CountAttemptFailure>, String) {
+    let (scrydex, served) = standing_in(reply).await;
+    let request = ScrydexCountRequest::page_one(kind, "OP 01").unwrap();
+    let page = scrydex.page(domain, &request).await;
+    let body = page.map(|page| page.body.get().to_owned());
+    (body, served.await.unwrap())
 }
 
 fn reply(status: &str, headers: &str, body: &str) -> String {
@@ -118,6 +139,66 @@ async fn an_answer_that_cannot_be_read_is_a_failed_check() {
     assert_eq!(why(scrydex.check().await).0, "provider-degraded");
 }
 
+#[tokio::test]
+async fn a_set_is_counted_where_its_game_is() {
+    use ScrydexCountKind::{LorcanaCards, OnePieceCards, OnePieceSealed};
+    for (domain, kind, path) in [
+        (
+            "one-piece",
+            OnePieceCards,
+            "/onepiece/v1/cards?page=1&page_size=250&q=printings%3A%22OP+01%22&select=",
+        ),
+        (
+            "one-piece",
+            OnePieceSealed,
+            "/onepiece/v1/expansions/OP%2001/sealed?page=1&page_size=100&select=",
+        ),
+        (
+            "lorcana",
+            LorcanaCards,
+            "/lorcana/v1/cards?page=1&page_size=250&q=expansion.id%3A%22OP+01%22&select=",
+        ),
+    ] {
+        let body = "{\"data\":[],\"total_count\":1.0}";
+        // What is kept of it is what was told, but for a mark of its encoding.
+        let told = format!("\u{feff}{body}");
+        let (page, request) = counted(domain, kind, reply("200 OK", "", &told)).await;
+        assert_eq!(page.unwrap(), body);
+        assert!(request.starts_with(&format!("GET {path}")), "{request}");
+        assert!(request.to_lowercase().contains("\r\nx-api-key: key-1\r\n"));
+    }
+}
+
+#[tokio::test]
+async fn a_page_that_is_refused_is_told_from_one_that_was_lost() {
+    use CountAttemptFailure::{Definitive, Uncertain};
+    let kind = ScrydexCountKind::OnePieceCards;
+    for (answer, failure) in [
+        (
+            reply("302 Found", "location: http://127.0.0.1:1/\r\n", ""),
+            Definitive,
+        ),
+        (reply("402 No", "", "{}"), Definitive),
+        (reply("429 No", "retry-after: 1\r\n", "{}"), Definitive),
+        (reply("503 No", "", "{}"), Definitive),
+        (reply("200 OK", "", "{\"data\":"), Definitive),
+        (reply("200 OK", "", ""), Definitive),
+        // It was sent, and nobody knows what came of it.
+        (String::new(), Uncertain),
+        (
+            "HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\n{".to_owned(),
+            Uncertain,
+        ),
+    ] {
+        let (page, _) = counted("one-piece", kind, answer.clone()).await;
+        assert_eq!(page.unwrap_err(), failure, "{answer}");
+    }
+    let scrydex = Scrydex::new("key", "team", Some("http://127.0.0.1:1")).unwrap();
+    let request = ScrydexCountRequest::page_one(kind, "OP01").unwrap();
+    let page = scrydex.page("pokemon", &request).await;
+    assert_eq!(page.err(), Some(Definitive));
+}
+
 #[test]
 fn only_this_machine_stands_in_for_scrydex() {
     for (address, is_taken) in [
@@ -137,6 +218,10 @@ fn only_this_machine_stands_in_for_scrydex() {
     assert_eq!(
         Scrydex::new("key", "team", None).unwrap().usage.as_str(),
         "https://api.scrydex.com/account/v1/usage"
+    );
+    assert_eq!(
+        Scrydex::new("key", "team", None).unwrap().games,
+        "https://api.scrydex.com"
     );
     for (key, team) in [(" ", "team"), ("key", ""), ("a\nb", "team")] {
         assert!(Scrydex::new(key, team, None).is_none());

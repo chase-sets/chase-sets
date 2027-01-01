@@ -277,3 +277,6 @@ impl<'a> CountAcquisitionPorts for Till<'a> {
         ended.await.is_ok()
     }
 }
+
+#[cfg(test)]
+mod tests;

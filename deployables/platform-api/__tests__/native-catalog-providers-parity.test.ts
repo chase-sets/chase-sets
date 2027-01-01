@@ -9,6 +9,7 @@ const lists = () => import("./native-parity/catalog-daily-lists");
 const batches = () => import("./native-parity/catalog-batch-previews");
 const confirms = () => import("./native-parity/catalog-batch-confirms");
 const counts = () => import("./native-parity/catalog-counts");
+const bought = () => import("./native-parity/catalog-counts-acquired");
 
 describeParity(
   "the native host tells how the Catalog's providers stand",
@@ -42,5 +43,7 @@ describeParity(
     "a batch whose requests are paid for": async () => (await confirms()).paidConfirms,
     "a quote of counts": async () => (await counts()).quotedCounts,
     "a quote of counts, and what becomes of it": async () => (await counts()).retainedCounts,
+    "a quote of counts that is paid for": async () => (await bought()).acquiredCounts,
+    "counts that are paid for, and what Scrydex answers": async () => (await bought()).answeredCounts,
   },
 );

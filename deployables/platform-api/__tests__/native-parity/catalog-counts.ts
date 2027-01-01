@@ -10,11 +10,11 @@ import { sides, type Side } from "./databases";
 import type { Scrydex } from "./scrydex";
 
 const path = "/scope-sync-batches/counts/quote";
-const admin = "platform admin";
-const history = "catalog_scope_sync_count_history";
-const authority = "catalog_scope_sync_count_usage_authority";
+export const admin = "platform admin";
+export const history = "catalog_scope_sync_count_history";
+export const authority = "catalog_scope_sync_count_usage_authority";
 const cards = "scrydex:one-piece:single-card:source-observation-import";
-const site = { host: "admin.test", origin: "http://admin.test" };
+export const site = { host: "admin.test", origin: "http://admin.test" };
 
 type Quote = Readonly<{
   quoteId: string;
@@ -23,9 +23,9 @@ type Quote = Readonly<{
   cap: number;
   targets: readonly Readonly<{ source: unknown; blocked: boolean }>[];
 }>;
-type Quotes = Readonly<Record<Side, Quote>>;
+export type Quotes = Readonly<Record<Side, Quote>>;
 
-const desk = (bench: Bench, scrydex: Scrydex) => {
+export const desk = (bench: Bench, scrydex: Scrydex) => {
   const it = confirms(bench, scrydex);
   const { compare, databases, at } = bench;
   const made = new Set<string>();

@@ -1,6 +1,7 @@
 # Catalog providers API
 
-The routes of the Catalog that tell how its providers stand, and those that plan and store a batch of syncs and quote its counts, for the
+The routes of the Catalog that tell how its providers stand, and those that plan and store a batch of syncs, quote
+its counts and pay for them, for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). They are a crate and a mount
 of their own, because they ask a provider, which none of [the Catalog's other routes](../catalog-api/README.md)
 do.
@@ -21,6 +22,7 @@ named with or without `catalog`.
 | `POST /api/catalog/scope-sync-batches/confirm` | `confirm.rs` |
 | `POST /api/catalog/scope-sync-batches/counts/quote` | `counts.rs` |
 | `GET /api/catalog/scope-sync-batches/counts/quote/{quoteId}` | `counts.rs` |
+| `POST /api/catalog/scope-sync-batches/counts/acquire` | `counts/acquire.rs` |
 
 Each `GET` needs `catalog.view`, and each `POST` `catalog.manage`. The attention queue, the workbench and a quote that is
 read again wait for every projection of the Catalog, the others for none. What an import would bring, which the daily page asks for later
@@ -162,10 +164,11 @@ does without it.
 **A quote of counts.** How many cards a set of Scrydex has costs a credit to find out. A quote says, for the scopes that
 were chosen, which of their sets were counted in the last 15 minutes, which would have to be, and what that takes. It is
 kept in the ledger for 15 minutes, and [the count crate](../../../features/scope-sync-batches/read-model/count-quote-backend)
-has its rules. Scrydex is not asked for it, and the counts themselves stay with the TypeScript API.
+has its rules. Scrydex is not asked for it.
 
-1. Only an administrator of the platform is told of counts, and only the admin's own page may ask for a quote: its
-   `Origin` has to be the site that was asked, and the request may not come from another site. Nothing of it is cached.
+1. Only an administrator of the platform is told of counts, and only the admin's own page may ask for a quote or
+   pay for one: its `Origin` has to be the site that was asked, and the request may not come from another site.
+   Nothing of it is cached.
 2. `selection` chooses scopes as a batch does. All of them have to be there and active. `cap` is the most that may be
    spent, a whole number up to 10,000. A quote never says more than what is to be counted, and what the account has.
 3. A set is counted by the accepted mapping of a unit of cards or sealed products, and by the one version in force
@@ -178,6 +181,25 @@ has its rules. Scrydex is not asked for it, and the counts themselves stay with 
    quote holds credits, and the requests that were made for it.
 
 A selection of more than 250 scopes is left to the TypeScript API, and so is one with a unit that a setting stops.
+
+**Paying for a quote.** Each set of a quote that has no count is asked for at Scrydex, one after another:
+`GET https://api.scrydex.com/<game>/v1/cards`, or `.../expansions/<set>/sealed`, with the first page alone. That page says
+how many there are. A request costs a credit whatever comes of it, so these rules are about never asking twice.
+
+1. Whoever pays sends the id of their quote, its fingerprint and `periodReserve`: what else the account owes in its
+   billing period. Without a reserve that can be read the answer is 409 `usage-period-cap`, and nothing is read.
+2. The quote has to be the caller's own, as it was stored and no older than 15 minutes, and what it was made from
+   has to be as it was. What the account was seen to have may not have changed either.
+3. What the quote may still cost has to fit under the 50,000 credits of the period, with what was used, what is
+   reserved and what was asked since. Each single request is looked at again. A refusal says what was decided.
+4. `admission` `whole-quote` holds the credits of all of its sets before the first request, or refuses. It can be asked
+   for once. Otherwise the sets are asked for as far as the cap and the credits go.
+5. A request is stored under the lock of the ledger, and committed, before it is sent. Where that cannot be known, it is
+   not sent. A set with a request that nobody knows the end of is not asked for again, by this host or the other API.
+6. A request is sent once. It has 30 seconds and 16 MiB. Without an answer that arrives whole it is `uncertain`. One
+   that is refused, or whose page does not add up, has `failed`. Either ends the quote with what was counted until then.
+7. A set that somebody else counted meanwhile is taken from there.
+8. What came of a request is stored after it. Where that fails, the request stays open, as in rule 5.
 
 ## When the TypeScript API answers
 
@@ -215,7 +237,8 @@ In the Catalog's database:
    `catalog_provider_scope_observations`, `catalog_scope_sync_state`, `catalog_provider_option_query_cache`,
    `catalog_source_observation_bulk_review_job_events`, `catalog_categories`, `catalog_display_templates` and
    `catalog_reference_types`.
-2. `SELECT, INSERT` on `catalog_scope_sync_count_history`.
+2. `SELECT, INSERT` on `catalog_scope_sync_count_history`, and to pay for a quote `SELECT` on
+   `catalog_scope_sync_count_capture_history`.
 3. `SELECT, INSERT, UPDATE` on `catalog_scope_sync_count_usage_authority` and, for a provider's page, on
    `catalog_provider_refresh_schedule`.
 4. For a batch, `SELECT` on `catalog_scope_records`, `catalog_provider_scope_mappings`, `catalog_scope_sync_state`,
@@ -259,6 +282,8 @@ These answers differ from those of the TypeScript API:
 13. A `previewedAt` in a form that is not ISO 8601 with a zone is left to the TypeScript API.
 14. A quote for a selection that means nothing, or of scopes that are not all there and active, is 400
     `validation_failed`, with what is wrong. The TypeScript API answers 500.
+15. Whoever pays for a quote is answered within 60 seconds or not at all. The sets that are left are asked for all
+    the same, and the quote, read again, says what came of them.
 
 ## Proof
 

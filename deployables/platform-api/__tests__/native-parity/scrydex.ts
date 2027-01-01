@@ -10,13 +10,19 @@ const provider = "https://api.scrydex.com";
 
 export type Asked = Readonly<{ path: string; accept: string | undefined; hasKey: boolean; hasTeam: boolean }>;
 /** No status means that nothing is answered at all. */
-export type Reply = Readonly<{ status?: number; headers?: Readonly<Record<string, string>>; text: string }>;
+export type Reply = Readonly<{
+  status?: number;
+  headers?: Readonly<Record<string, string>>;
+  text: string;
+  /** How long it takes. Without it, late enough for others to ask meanwhile. */
+  after?: number;
+}>;
 
 export type Scrydex = Readonly<{
   /** Where the native host asks. */
   address: string;
-  /** What everybody is answered from now on. */
-  answer: (reply: Reply) => void;
+  /** What everybody is answered from now on, whatever is asked or by what is asked. */
+  answer: (reply: Reply | ((path: string) => Reply)) => void;
   /** What was asked since the last time. */
   asked: (side: Side) => readonly Asked[];
   close: () => Promise<void>;
@@ -28,18 +34,17 @@ export type Scrydex = Readonly<{
  */
 export async function startScrydex(): Promise<Scrydex> {
   const asked = new Map<string, Asked[]>();
-  let reply: Reply = { status: 500, text: "{}" };
+  let reply: Reply | ((path: string) => Reply) = { status: 500, text: "{}" };
   const server = createServer((request, response) => {
     const [, side = "", ...path] = (request.url ?? "").split("/");
     const { accept, "x-api-key": key, "x-team-id": team } = request.headers;
     const one = { path: path.join("/"), accept, hasKey: key === scrydexKey, hasTeam: team === scrydexTeam };
     asked.set(side, [...(asked.get(side) ?? []), one]);
-    const { status, headers, text } = reply;
-    // Late enough for others to ask meanwhile.
+    const { status, headers, text, after = 150 } = typeof reply === "function" ? reply(one.path) : reply;
     setTimeout(() => {
       if (status === undefined) response.destroy();
       else response.writeHead(status, { "content-type": "application/json", ...headers }).end(text);
-    }, 150).unref();
+    }, after).unref();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
