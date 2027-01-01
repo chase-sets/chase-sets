@@ -46,12 +46,14 @@ impl SearchRequest {
         let SearchRequest {
             search,
             category,
+            categories,
             tag,
             blueprint_id,
             language,
             market_activity,
             price_min,
             price_max,
+            price_currency,
             in_stock,
             sort,
             status,
@@ -82,11 +84,11 @@ impl SearchRequest {
         (
             LexicalRequest {
                 paging,
-                status: Some(match status {
+                status: status.map(|status| match status {
                     Status::Active => "active".into(),
                 }),
                 category,
-                categories: vec![],
+                categories,
                 tag,
                 blueprint_id,
                 language,
@@ -97,7 +99,7 @@ impl SearchRequest {
                 }),
                 price_min,
                 price_max,
-                price_currency: None,
+                price_currency,
                 in_stock,
                 field_filters: field_filters
                     .into_iter()

@@ -468,7 +468,6 @@ jobs:
           STRIPE_MONEY_SMOKE_MARKETPLACE_WEB: absent
           SMOKE_REGISTER_SELLER: "true"
           SMOKE_SELLER_EMAIL: stripe-verification+${{ github.run_id }}-${{ github.run_attempt }}@chasesets.test
-          SMOKE_SELLER_PASSWORD: verification-stripe-${{ github.run_id }}-${{ github.run_attempt }}
           SMOKE_SELLER_DISPLAY_NAME: Stripe Verification ${{ github.run_id }}-${{ github.run_attempt }}
         run: pnpm run stripe:money-smoke -- --edge-check --seller-flow
 

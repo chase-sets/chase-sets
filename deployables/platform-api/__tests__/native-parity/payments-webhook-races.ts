@@ -1,7 +1,5 @@
 import { atOnce, type Bench } from "./bench";
-import { id } from "./callers";
 import type { Ask } from "./compare";
-import { payment } from "./payments-fixtures";
 import {
   add,
   askedFor,
@@ -13,7 +11,6 @@ import {
   on,
   refused,
   sessionOf,
-  standings,
   stored,
   succeeded,
   then,
@@ -22,7 +19,7 @@ import {
 import { disputed } from "./payments-webhook-intents";
 import { stripeOf } from "./settlement-stripe";
 import { keys, type Reply } from "./stripe";
-import { event, outcomeOf, type Outcome } from "./stripe-deliveries";
+import { event, outcomeOf } from "./stripe-deliveries";
 import { crowded, deaths, writesIn, type Death } from "./writes";
 
 const method = (n: number): Reply => ({
@@ -238,35 +235,6 @@ export async function crowds(bench: Bench) {
   });
   await crowd("in dispute", [disputed(n)], { "payment-disputed": 1 });
   await gaps(bench);
-}
-
-/** What this host leaves to the TypeScript API, before it asks Stripe or stores anything. */
-export async function handedOver(bench: Bench) {
-  let n = 7_900;
-  await writesIn("payments").align(bench);
-  const stripe = stripeOf(bench);
-  const says = async (name: string, report: Row, outcome: Outcome, replies: readonly Reply[] = []) => {
-    stripe.answers(replies);
-    const status = outcome === "handler-failure" ? 400 : 200;
-    const { native } = await bench.compare.same(name, status, delivery(report), { relayed: true });
-    const is = outcomeOf(native.text);
-    bench.compare.note(name, is === outcome ? null : `is ${is}, not ${outcome}`);
-    bench.compare.note(name, stripe.difference(replies.length));
-    await stored(bench, name, n);
-  };
-  n += 1;
-  const ofFunding = (n: number) => ({ metadata: { payment_id: id("wfp", n) } });
-  await says("money for a balance", succeeded(n, ofFunding(n)), "handler-failure");
-  await add(bench, "payments_wallet_funding_pages", {
-    funding_id: id("wfp", n),
-    account_id: namesOf(n).account,
-    state: JSON.stringify({ fundingId: id("wfp", n) }),
-    status: "pending",
-    processor_payment_reference: namesOf(n).intent,
-    last_stream_version: 1,
-    updated_at: then,
-  });
-  await says("money for a balance, by its name at Stripe", succeeded(n, { metadata: null }), "handler-failure");
 }
 
 /** A host that does not know how Stripe signs leaves its reports to the TypeScript API. */

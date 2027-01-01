@@ -112,7 +112,7 @@ impl Stripe {
     }
 
     /// Has Stripe make something, and what Stripe calls it.
-    async fn made(
+    pub(crate) async fn made(
         &self,
         path: &[&str],
         form: &[(&str, &str)],
@@ -130,7 +130,7 @@ impl Stripe {
 }
 
 /// `value?.trim()`: an empty text stays one.
-fn word(value: &Value) -> Result<Option<&str>, Error> {
+pub(crate) fn word(value: &Value) -> Result<Option<&str>, Error> {
     match value {
         Value::Null => Ok(None),
         Value::String(text) => Ok(Some(trim(text))),

@@ -29,6 +29,18 @@ fn the_typescript_is_the_one_this_follows() {
     let function = |source: &str, name: &str| part(source, &format!("function {name}("), "\n}\n");
     let pins = [
         (
+            part(CONTRACTS, "export const UCP_VERSION", "\n"),
+            0x3f86_a4bd_16f3_3a60,
+        ),
+        (
+            part(CONTRACTS, "export function ucpErrorSeverity(", "\n}\n"),
+            0x8582_2393_e428_12af,
+        ),
+        (
+            part(CONTRACTS, "export function createUcpEnvelope<", "\n}\n"),
+            0x925e_26db_3b56_e83f,
+        ),
+        (
             function(UCP, "createUcpProfileRoutes"),
             0x954d_8262_113c_d3fe,
         ),

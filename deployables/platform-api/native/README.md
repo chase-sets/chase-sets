@@ -193,10 +193,10 @@ a context taken out takes its exceptions with it.
    `platform-control` and `platform-health`, which are no contexts, have `PLATFORM_CONTROL_DATABASE_URL`
    in its place, and so has a context that reads the platform's own database, `control`. The mounts
    `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's, and
-   `agent-authorizations`, which has the platform's besides those of Auth, Identity and Marketplace, are no
-   contexts either. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address
-   the TypeScript API uses in plaintext is reached over TLS, with the authority the chart mounts for that
-   release.
+   `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
+   Payments, are no contexts either. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
+   `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
+   chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
    value that is not a positive number stops the start, or for
    `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED` one that is not a boolean. Without
@@ -228,9 +228,16 @@ a context taken out takes its exceptions with it.
    is no context and has no database. Its
    [README](../../../infrastructure/platform-runtime/native-agent-documents/README.md) says what they hold. The host
    does not start with a key that is not public.
-11. `agent-tools` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself, without a database or a setting of
-   its own ("What agents find" below). It finds the built widgets in the `build` directory of
-   `deployables/agent-apps`, from where the process is started, as the TypeScript API does.
+11. `agent-tools` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself, without a database of its own
+   ("What agents find" below). `MCP_MAX_CONCURRENT_TOOL_CALLS`, `MCP_MAX_CONCURRENT_TOOL_CALLS_PER_PRINCIPAL`,
+   `MCP_MAX_CONCURRENT_WRITE_TOOL_CALLS_PER_PRINCIPAL` and
+   `MCP_MAX_CONCURRENT_EXTERNAL_PROVIDER_TOOL_CALLS_PER_PRINCIPAL` say how many calls run at once: 100, 8, 2 and 2
+   unless they are set. They have to be what the TypeScript API is told, which counts in the same place. The built
+   widgets are looked for in the `build` directory of `deployables/agent-apps`, from where the process is started, as
+   the TypeScript API does. `AGENT_GRANT_WRITE_RATE_LIMIT_MAX` and `AGENT_GRANT_WRITE_RATE_LIMIT_WINDOW_MS` say how
+   often an agent may use one tool that changes something under one grant, 60 times in 60,000 ms unless they are set,
+   and `AGENT_GRANT_WRITE_RATE_LIMIT_DISABLED` whether that is not looked at. The host does not start with one that
+   cannot be read.
 12. `NATIVE_STRIPE_SECRET_KEY`: a secret key of the platform's account at Stripe. Without it every route that asks
    Stripe stays with the TypeScript API. As there, the host does not start with a text that is no such key, with one
    whose mode is not that of `STRIPE_PUBLISHABLE_KEY`, with a live key where `DEPLOYMENT_ENVIRONMENT` is not
@@ -240,7 +247,9 @@ a context taken out takes its exceptions with it.
    `STRIPE_CONNECT_WEBHOOK_SECRET`: what Stripe signs its reports of payouts and payout accounts with. Without it
    they stay with the TypeScript API. `STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS`: the secrets before it, with commas
    between them, for as long as Stripe still signs with one of them. `STRIPE_WEBHOOK_SECRET` and
-   `STRIPE_WEBHOOK_SECRET_PREVIOUS`: the same of its reports of payments and saved methods.
+   `STRIPE_WEBHOOK_SECRET_PREVIOUS`: the same of its reports of payments and saved methods. Only with the key and both
+   secrets, and with a `DEPLOYMENT_ENVIRONMENT` the TypeScript API knows, does this host say how the platform is set up
+   with Stripe (`GET /api/marketplace/payment-provider-mode`).
 13. `VOYAGE_API_KEY`, a secret, with `VOYAGE_EMBEDDING_MODEL`, `DISCOVERY_SEARCH_EMBEDDINGS`,
     `DISCOVERY_SEARCH_RESCUE` and `DISCOVERY_QUERY_EMBEDDING_*`: the TypeScript API's settings of the same
     names. `GET /api/marketplace/items` stays with the TypeScript API while searches by meaning are not
@@ -252,7 +261,13 @@ a context taken out takes its exceptions with it.
 15. The settings of the mount `notification-webhooks`, one of them a secret:
    [README](../../../bounded-contexts/notifications/features/notification-center/api/notifications-api/README.md#webhooks).
    It uses the database of `notifications`. Its log and error texts hold only the names of settings.
-16. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+16. `agent-commerce` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself ("What agents that shop read"
+   below). It needs the databases of `discovery`, `ordering`, `checkout` and `commercial-terms` and
+   `PLATFORM_CONTROL_DATABASE_URL`, and reads the settings of points 9 and 10, those of Discovery's search,
+   `CATALOG_ASSET_PUBLIC_BASE_URL`, `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`, `CHASE_SETS_CHECKOUT_CLOSED`, which is
+   required, `DEPLOYMENT_ENVIRONMENT` and `TAX_PROVIDER_BACKED_QUOTES_REQUIRED`. All are the TypeScript API's settings
+   of the same names.
+17. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the
@@ -267,14 +282,19 @@ relayed.
 
 ## What agents find
 
-The mount `agent-tools` (`src/agent_tools.rs`) tells an agent, before it calls anything, which tools and resources
-there are for it. No environment names it, so the TypeScript API goes on answering all of `/mcp`.
+The mount `agent-tools` (`src/agent_tools.rs`) tells an agent which tools and resources there are for it, and
+answers some of them. No environment names it, so the TypeScript API goes on answering all of `/mcp`.
 
 | Request                                                                     | Answer                                           |
 | --------------------------------------------------------------------------- | ------------------------------------------------ |
 | `GET /mcp/services`, `GET /mcp/tools`, `GET /mcp/resources`                 | What the caller may use                          |
 | `POST /mcp`: `tools/list`, `resources/list`                                 | The same, as JSON-RPC                            |
 | `POST /mcp`: `server/discover`, `initialize`                                | The versions of the protocol, and what is spoken |
+| `POST /mcp`: `tools/call` of `discovery.search-market`, `discovery.get-item-detail` and `discovery.get-chatgpt-product-feed` | What the shop's search and an item's page tell |
+| `POST /mcp`: `tools/call` of `discovery.get-google-shopping-sync-job` and `discovery.list-google-shopping-feed-rows` | What the operators' routes for them tell |
+| `POST /mcp`: `tools/call` of `checkout.get-cart`, `checkout.add-cart-line`, `checkout.update-cart-line` and `checkout.remove-cart-line` | The account's cart, or the line that was changed |
+| `POST /mcp`: `tools/call` of `identity.get-account`, and for operators of the ten other tools of Identity that read | What Identity's routes for them tell |
+| `POST /mcp`: `resources/read` of an item, of a cart, of an account and of the three widgets | The item, the cart, the account, or the page that shows an answer in a chat |
 
 1. **The catalog** is `mcpServiceCatalog`, written to `src/agent_tools/services.json` by
    `deployables/platform-api/__tests__/native-agent-tools.test.ts`. Run that file with `--update=all` after a change of a tool,
@@ -286,15 +306,100 @@ there are for it. No environment names it, so the TypeScript API goes on answeri
    from the role of the session. If those cannot be read, they are not told of these tools.
 3. **A widget** is listed when its file was built and is not empty. Where the directory of the widgets is missing,
    services and resources are left to the TypeScript API.
-4. **What stays there.** `tools/call`, `resources/read` and every other method; what is not JSON or a batch; an id
+4. **A call** (`src/agent_tools/calls.rs`) goes the way of `callTool`: arguments are held to the tool's schema, a place
+   is taken for it, and the context that offers the tool runs it. Contexts offer theirs as `Tools`, and `OFFERED`
+   lists them. A tool is answered here only while the route that does the same is
+   (`PLATFORM_API_NATIVE_CONTEXTS`, `PLATFORM_API_NATIVE_EXCEPT`), so `<context>:writes` leaves a context's changes to the
+   TypeScript API here too. Every other tool is sent on before it is counted or kept.
+5. **Who may call it** (`src/agent_tools/admission.rs`). What is not public needs a caller: without one the answer is
+   401 with `WWW-Authenticate`, which names where to learn how to sign in. An agent whose scopes are too few, while the
+   member it acts for may do it, gets 401 too, with the scopes to ask for. Anybody else who may not is told which
+   permission is missing. An account that a call names has to be the caller's own. Somebody who asks for an operators'
+   tool and is no operator is told only that it is not available to them, and the reason is kept. An operator acts
+   with the platform admin's permissions, whatever the role of their session.
+6. **A change** needs three more things, looked at in this order. Its `idempotencyKey` has to be a UUID of version 4 in
+   small letters. Its caller has to be sure: `confirmed` and the tool's title with a full stop, beside the
+   arguments as `confirmation` or among them, and the sentence always among them too. An agent may not have used the
+   tool too often under its grant. That count is in this process and starts anew with it. A tool is answered by one
+   server, so no other one counts it, but for a call that was sent on. The context makes the change once under its key
+   and tells whoever asks again what became of it, on either server. Tools whose key is kept by the platform instead
+   of the context are not answered here.
+7. **Places** are counted in the platform's own database, with those of the TypeScript API and under the same names: one
+   for all calls and one for each caller. A place is given back before the caller is answered. Reading a resource
+   takes none. Without that database, or with `REALTIME_STREAM_LIMITER=memory`, no call is answered here.
+8. **What became of a call** is counted, logged and stored in `platform_mcp_audit_log` as there. The caller does not wait
+   for that, and is not told when it fails. A call that found no room here is not kept but
+   sent on, and one that found no connection is answered 503. A change is sent on only while nothing of it was sent
+   to be stored. After that it is told and kept here that it failed, and asking again under its key tells what became
+   of it. A host that is told to stop goes on counting and storing
+   until its last request has ended.
+9. **What stays there.** Every other tool, resource and method; what is not JSON or a batch; an id
    that is a list, an object or a number JavaScript may write another way; and every request of a page, because the
    rules for pages of others are not here: one with an `Origin` header, and a `POST` with `Sec-Fetch-Site`. A
    `POST /mcp` of more than 64 KiB, or that does not say how long it is, is sent on as it arrives. Any other is read
    before it is known what it asks, stores nothing here, and is sent on with its body, so its caller is looked up
    twice, once in each server.
 
-`tools/call`, `resources/read` and the rules for `Origin` have to be written before the TypeScript API can go.
-`native-agent-tools-parity.test.ts` compares both hosts.
+The other tools and resources and the rules for `Origin` have to be written before the TypeScript API can go.
+`native-agent-tools-parity.test.ts`, `native-agent-calls-parity.test.ts`, `native-agent-carts-parity.test.ts` and
+`native-agent-identity-parity.test.ts` compare both hosts.
+
+## What agents that shop read
+
+The mount `agent-commerce` (`src/agent_commerce.rs`) answers what an agent asks of the shop without changing
+anything. No environment names it, so the TypeScript API goes on answering all of `/ucp/v1`.
+
+| Request                         | Answer                                                         |
+| ------------------------------- | -------------------------------------------------------------- |
+| `GET /ucp/v1`                   | The business profile, as at `/.well-known/ucp`                 |
+| `POST /ucp/v1/catalog/search`   | Items that a search finds, each with what it is sold for       |
+| `POST /ucp/v1/catalog/lookup`   | Up to 20 items by id or name, each with its first listing      |
+| `POST /ucp/v1/catalog/product`  | One item with all its listings in one currency                 |
+| `GET /ucp/v1/checkout-sessions/{id}` | A checkout of the account the agent acts for, or of a guest |
+| `GET /ucp/v1/orders/{id}`       | A purchase or a sale of the account the agent acts for         |
+
+1. **What it tells** of the catalog is made by Discovery's
+   [crate](../../../bounded-contexts/discovery/features/item-detail/api/discovery-api/README.md#what-agents-are-told).
+   Nobody has to sign in for it, and no account's own data is among it. An order is told by Ordering's
+   [crate](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#who-may-do-what), and a
+   checkout by Checkout's
+   [crate](../../../bounded-contexts/checkout/features/sessions/api/checkout-api/README.md#what-an-agent-is-told), each
+   to who may read it. What a checkout would come to now is asked of Ordering's crate in the same process.
+2. **Whose agent it is.** An agent names its platform's profile in `UCP-Agent: profile="https://..."`. It has to
+   for a checkout or an order, and may for the catalog. Then that profile has to speak the version of the
+   protocol that is spoken here and to offer the capability that is asked for. An agent with a grant has to name
+   the profile it was granted under, letter for letter. Otherwise the answer is a refusal in the form of the
+   protocol, `chase_sets_ucp_operations_total` counts it, and `ucp.negotiation.rejected` is logged with the host
+   of the profile and never the rest of its address.
+3. **A profile** is kept for five minutes in the platform's own database, for both servers. It is fetched
+   over HTTPS from a public address only: the name is resolved first, every address it has must be public, and the
+   request goes to one that was checked. No redirect is followed. It may take 5 seconds and have 128 KiB. One request at a
+   time is made for the same profile, four at once for all, and 60 in a minute for each process. Past that, and
+   whenever nothing comes, the agent is refused with 424. One client address can have ten asked for in a minute
+   by each process, which `CHASE_SETS_RATE_LIMIT_UCP_PROFILE_FETCH_IP_*` change. A profile that is kept or on its way does not count.
+   The next is 429 with `Retry-After`. An address that is not to be asked is 400, and what is no profile 422. None
+   of that is kept. Up to 1,000 profiles are kept at once. One past that is used for its request only. Whenever one
+   is kept, up to 100 that are past their time go.
+4. **What stays there.** Everything that begins, changes, completes or cancels a checkout, and `/ucp/mcp`.
+   `GET /ucp/v1` without `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`. `POST /ucp/v1/catalog/search` while `VOYAGE_API_KEY` is
+   missing and searches by meaning are on. Every request of a page: one with an `Origin` header, and a `POST`
+   with `Sec-Fetch-Site`. A body of more than 64 KiB, one that does not say how long it is, and one that does
+   not read as JSON here. A caller at a host with characters that no name has.
+5. **What differs.** A name with several addresses is asked at each in turn, where the TypeScript API asks the
+   first only. A profile with half of a surrogate pair, with a number no double holds, or more than 128 levels
+   deep is `profile_malformed`. An address with `/ucp/mcp` in its query is a request like any other.
+   Of a limit for one address that is no whole number, the fraction does not count. While no
+   connection to a database is free, a checkout is 503 with `Retry-After`, where the TypeScript API says that it
+   is not valid.
+
+Before an environment names it, this host needs `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`, the two addresses of
+pictures, `CHASE_SETS_CHECKOUT_CLOSED`, the four databases and the grants below. If
+`CHASE_SETS_RATE_LIMIT_UCP_PROFILE_FETCH_IP_*` are set, both hosts need the same. The three `POST` routes only
+read, but `agent-commerce:writes` leaves them to the TypeScript API, as it does every route that is no `GET`.
+
+`native-agent-commerce-parity.test.ts`, `native-agent-checkouts-parity.test.ts` and
+`native-agent-orders-parity.test.ts` compare both hosts. Nothing outside the machine is asked for a profile there: the
+rules for fetching one are held by `src/agent_commerce/profiles/tests.rs`, with stand-ins on the machine.
 
 ## Before the TypeScript API goes
 
@@ -327,10 +432,20 @@ What the host's login needs whichever context it answers. A context's own README
    For a source it has no address of, a read waits for the checkpoint too, and nothing failed.
 
 5. With `PLATFORM_CONTROL_DATABASE_URL`, in that database `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
-   `platform_realtime_stream_leases` and `platform_realtime_stream_counters`.
+   `platform_realtime_stream_leases` and `platform_realtime_stream_counters`, and with `agent-tools` `INSERT` on
+   `platform_mcp_audit_log`.
 6. With `realtime`, in the databases of Catalog, Discovery, Marketplace, Platform Operations and Pricing, as far
    as the host has their addresses, `SELECT` on `realtime_projection_outbox`, `realtime_projection_outbox_retention`,
    `realtime_projection_outbox_topics` and `realtime_projection_topic_heads`.
+7. With `agent-commerce`, in the platform's own database `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
+   `platform_ucp_agent_profiles`, and in Discovery's what its README lists for reads and for a search. In Ordering's
+   `SELECT` on `ordering_order_pages`, `ordering_order_line_pages`, `ordering_account_pages`,
+   `ordering_payment_deadline_inputs`, `ordering_fulfillment_cancellation_inputs` and
+   `ordering_order_payment_disputes`, and for what a checkout would come to on the tables
+   that [its README](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#database-access)
+   lists for the changes, from point 3 on. In
+   Checkout's `SELECT` on `checkout_session_pages`, `checkout_payment_summary_pages` and `event_store_events`. In
+   Commercial Terms' `SELECT` on `platform_policy_documents`.
 
 One test needs a database and is ignored without being asked for:
 `cargo test the_server_ends -- --ignored`. It wants `PLATFORM_API_TEST_DATABASE_URL` set as the
@@ -352,7 +467,10 @@ Server-sent events of the routes in `streams::ROUTES` (`src/streams.rs`):
 3. A stream is read every 500 ms, and at once after it had something to tell. A caller who was told nothing for
    15 seconds gets a comment that says the stream is alive.
 4. What was read and is not yet on its way to a caller is at most 8 MiB for all streams. Past it no stream
-   reads until a caller takes theirs, and a caller who takes nothing for 60 seconds is cut off.
+   reads until a caller takes theirs, and a caller who takes nothing for 60 seconds is cut off. A stream waits
+   for its turn to read and for room there until its caller was told nothing for 15 seconds. Then they get the
+   comment that the stream is alive, the check of point 5 is made if it is due, and the stream waits again,
+   behind the others. A slow read or check can make the silence longer.
 5. Whether the caller may still read is asked again every 60 seconds. The stream ends once their session is over
    or no longer allows it. When that cannot be found out the stream goes on, until it failed three times in a
    row. The TypeScript API asks only when a stream opens.
