@@ -1,7 +1,7 @@
 import { describeParity } from "./native-parity/spec";
 
 const creations = () => import("./native-parity/marketplace-listing-create");
-const forms = () => import("./native-parity/marketplace-listing-forms");
+const forms = () => import("./native-parity/marketplace-pictured-listings");
 const attempts = () => import("./native-parity/marketplace-attempts");
 
 /** New listings of what a seller has in stock, on databases of their own. */

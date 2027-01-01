@@ -1,6 +1,6 @@
 import { describeParity } from "./native-parity/spec";
 
-const forms = () => import("./native-parity/marketplace-listing-forms");
+const forms = () => import("./native-parity/marketplace-pictured-listings");
 
 /**
  * New listings that a seller's page sends with their photos, on databases of their own. The native host is told two
