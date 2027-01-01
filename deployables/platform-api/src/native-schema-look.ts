@@ -6,8 +6,10 @@ import { exportSchema } from "./schema-export";
 
 /** The deployment script finds the lines by this, as deployables/platform-api/native/src/schema_look.rs writes them. */
 const MARK = "[native-schema-look]";
+const APPLY_MARK = "[native-schema-apply]";
 /** A little longer than the program gives itself. */
 const LONGEST_MS = 25_000;
+const LONGEST_APPLY_MS = 310_000;
 
 export interface NativeSchemaLook {
   readonly program: string;
@@ -31,13 +33,35 @@ export async function lookAtSchemaNatively(
   { program, file, longestMs = LONGEST_MS }: NativeSchemaLook = inTheImage,
 ): Promise<void> {
   try {
-    if ((await readFile(file, "utf8")) !== exportSchema({ contexts: apiContextRegistry }))
-      throw new Error("the schema file is not of this release");
+    await assertOfThisRelease(file);
     await run(program, ["schema-look", moment, file], environment(databases), longestMs);
   } catch (error) {
-    console.error(`${MARK} ${moment} problem: ${error instanceof Error ? error.message : "unknown"}.`);
+    console.error(`${MARK} ${moment} problem: ${messageOf(error)}.`);
   }
 }
+
+/**
+ * Lets the native schema bootstrap bring every database to this release's schema. Whatever becomes of it, this
+ * bootstrap goes on and does what is missing, after waiting for a statement that the program left behind.
+ */
+export async function applySchemaNatively(
+  databases: Pick<PlatformApiBaseConfig, "contextDatabaseUrls" | "controlDatabaseUrl">,
+  { program, file, longestMs = LONGEST_APPLY_MS }: NativeSchemaLook = inTheImage,
+): Promise<void> {
+  try {
+    await assertOfThisRelease(file);
+    await run(program, ["schema-apply", file], environment(databases), longestMs);
+  } catch (error) {
+    console.error(`${APPLY_MARK} problem: ${messageOf(error)}.`);
+  }
+}
+
+async function assertOfThisRelease(file: string): Promise<void> {
+  if ((await readFile(file, "utf8")) !== exportSchema({ contexts: apiContextRegistry }))
+    throw new Error("the schema file is not of this release");
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : "unknown");
 
 /** So that the deployment script can tell a look that is switched off from one that failed. */
 export function skipNativeSchemaLook(): void {

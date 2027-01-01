@@ -18,6 +18,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::{Context, Pool};
 use chase_sets_object_storage::Bucket;
+use chase_sets_support_evidence_pictures::bucket;
 use http::Method;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -56,7 +57,7 @@ pub static TOOLS: Tools = Tools {
         Arc::new(Changes {
             db: hosted.database(NAME),
             ordering: hosted.database(ORDERING),
-            pictures: evidence::bucket(hosted),
+            pictures: bucket(|name| hosted.setting(name)),
         })
     },
 };
@@ -182,10 +183,10 @@ impl Changes {
 
     /// The pictures a call names, once each was found as it is described. To read them changes nothing where they are.
     async fn pictures(&self, facility: &str, body: &Value) -> Result<Vec<Value>, Stopped> {
-        let bucket = self.pictures.as_ref();
-        let bucket = bucket.ok_or_else(|| Stopped::told(NO_STORAGE))?;
+        let pictures = self.pictures.as_ref();
+        let pictures = pictures.ok_or_else(|| Stopped::told(NO_STORAGE))?;
         let evidence = list(body, "evidence");
-        let verified = evidence::verify(bucket, facility, &evidence).await;
+        let verified = evidence::verify(pictures, facility, &evidence).await;
         verified.map_err(refused)?;
         Ok(evidence)
     }

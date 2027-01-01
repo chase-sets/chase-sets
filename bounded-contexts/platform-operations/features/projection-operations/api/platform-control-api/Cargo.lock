@@ -561,6 +561,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-picture-maker"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-platform-control-api"
 version = "0.1.0"
 dependencies = [
@@ -585,17 +593,22 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-object-storage",
  "chase-sets-platform-public-rate-limit-window",
  "chase-sets-platform-support-deadline-window",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "chase-sets-reported-content-facts",
  "chase-sets-settlement-payout-review-hold",
+ "chase-sets-support-cleanup-locator-runner",
+ "chase-sets-support-evidence-pictures",
  "chase-sets-support-hold-collision-runner",
  "chase-sets-support-request-page-runner",
+ "getrandom 0.4.4",
  "http",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]
@@ -668,6 +681,26 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
  "tracing",
+]
+
+[[package]]
+name = "chase-sets-support-cleanup-locator-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-support-evidence-pictures"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-object-storage",
+ "chase-sets-picture-maker",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]

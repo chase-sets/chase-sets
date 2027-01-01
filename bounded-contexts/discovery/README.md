@@ -142,26 +142,8 @@ Identity terms are replaced only when the served-row freshness guard accepts the
 and term shadows with their indexes and cuts them over in the same transaction, retaining the existing final market
 refresh and same-hash vector preservation.
 
-For the initial population, the host must first upgrade **all writers**, then run
-`scripts/discovery-search-identity-terms-populate.mjs` in staging and then production with the deployed app-role
-`DATABASE_URL_DISCOVERY`, `PLATFORM_CONTROL_DATABASE_URL` and `DISCOVERY_ALIAS_SEARCH` configuration:
-
-```sh
-node scripts/discovery-search-identity-terms-populate.mjs --environment=staging --writer-sha=<deployed-sha> --writers-upgraded --alias-search=enabled --authorization=<host-run-or-retry-reference>
-```
-
-Use `--alias-search=disabled` when the deployed kill-switch is closed. The command acquires the existing
-`projection-group:discovery.discovery-search-item-projection` writer lease through `tryRunWithRenewedLease`;
-the Discovery population adapter owns the transaction and checks lease loss around each query and the fence before
-commit. It rebuilds from the source mirror without resetting checkpoints or bumping subscription/projection versions,
-verifies complete term-set equality before releasing the lease, and emits a JSON receipt only after commit.
-Pre-cutover failure rolls back source/Product Contents writes as well as both shadows. Lease contention is non-execution.
-Receipts record the operator-attested deployed writer SHA and authorization, alias setting, lease/fence, actual database
-role and observed extension/migration/index readiness, unchanged search checkpoints, cutover and set equality.
-They do not independently attest that deployment completed: the host must establish that before authorizing the run.
-Retain both environment receipts before closing #9101 or dispatching #9105. A failed run needs a new authorized retry.
-If app-role extension creation is denied, the authorized database operator enables `pg_trgm`, then deployment is retried;
-never grant the app additional privileges. Hosted DB tests are not actual-role staging/production population receipts.
+Items from before the terms existed got them from one population run, in staging on 2026-10-10 and in production on
+2026-10-13. An environment whose search rows lack terms gets them from a rebuild.
 
 Blueprint name and dimension facts shape Search Results and Facets, so Search subscribes to their created, revised, and
 dimensions-set facts. Blueprint publication and product-resolution-rule facts do not shape the Search Index and are
