@@ -1960,7 +1960,7 @@ describe("Platform Deploy staging recovery", () => {
     }
   });
 
-  it("lets pull requests and merge groups take the native hosts main compiled", () => {
+  it("lets the image checks take the native hosts main compiled for them", () => {
     const dockerfile = readFileSync("Dockerfile", "utf8").replaceAll("\r\n", "\n");
     const hostCopies = (stage) =>
       dockerfile
@@ -1979,15 +1979,12 @@ describe("Platform Deploy staging recovery", () => {
     const save = writer.jobs.build.steps.find((step) => step.uses?.startsWith("actions/cache@"));
     expect(save.with).toEqual({
       path: "${{ runner.temp }}/native-hosts",
-      key: "${{ matrix.key }}${{ github.sha }}",
-      "restore-keys": "${{ matrix.key }}",
+      key: "native-hosts-checks-v1-${{ github.sha }}",
+      "restore-keys": "native-hosts-checks-v1-",
     });
-    // Previews run optimised hosts and the checks do not, so each reads the folder built its own way.
-    const [previews, checks] = writer.jobs.build.strategy.matrix.include;
-    expect(previews).toEqual({ for: "previews", key: "native-hosts-v1-", "opt-level": "" });
-    expect(checks).toEqual({ for: "checks", key: "native-hosts-checks-v1-", "opt-level": "0" });
     const { env, run } = writer.jobs.build.steps.find((step) => step.name === "Build the native hosts");
-    expect(env).toEqual({ NATIVE_HOST_OPT_LEVEL: "${{ matrix.opt-level }}" });
+    // Unoptimised, as both checks build them.
+    expect(env).toEqual({ NATIVE_HOST_OPT_LEVEL: "0" });
     expect(run).toContain('--build-arg "NATIVE_HOST_OPT_LEVEL=${NATIVE_HOST_OPT_LEVEL}"');
     expect(run).toContain("--target native-hosts");
     expect(run).toContain('--cache-from "type=local,src=${hosts}"');
@@ -1995,23 +1992,16 @@ describe("Platform Deploy staging recovery", () => {
     expect(run).toMatch(
       /hosts="\$\{RUNNER_TEMP\}\/native-hosts"[\s\S]+rm -rf "\$hosts"\n\s*mv "\$\{hosts\}-new" "\$hosts"/,
     );
-    for (const [file, job, name, { key }] of [
-      ["platform-pr.yml", "docker-image", "Build runtime image", checks],
-      ["platform-compose-boot-smoke.yml", "verify", "Build runtime image", checks],
-      ["platform-pr.yml", "preview-deploy-smoke", "Build and push platform image", previews],
+    for (const [file, job] of [
+      ["platform-pr.yml", "docker-image"],
+      ["platform-compose-boot-smoke.yml", "verify"],
     ]) {
       const { steps } = read(file).jobs[job];
       const restore = steps.findIndex((step) => step.uses?.startsWith("actions/cache/restore@"));
-      const build = steps.findIndex((step) => step.name === name);
+      const build = steps.findIndex((step) => step.name === "Build runtime image");
       expect(restore, job).toBeGreaterThan(-1);
       expect(build, job).toBeGreaterThan(restore);
-      expect(steps[restore].with, job).toEqual({
-        path: save.with.path,
-        key: `${key}\${{ github.sha }}`,
-        "restore-keys": key,
-      });
-      // The preview's build is a script, which build-preview-image.test.mjs covers.
-      if (name !== "Build runtime image") continue;
+      expect(steps[restore].with, job).toEqual(save.with);
       expect(steps[build].run, job).toContain('--cache-from "type=local,src=${RUNNER_TEMP}/native-hosts"');
     }
   });

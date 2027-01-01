@@ -1702,6 +1702,18 @@ fn checkout_session(id: &str) -> Value {
             session["fulfillment_preview_snapshot"] = Value::Null;
         }
         "chk_paid" => session["payment_id"] = json!("pay_1"),
+        // Ordered from a cart of two, one of which could no longer be had.
+        "chk_left_out" => {
+            session["payment_id"] = json!("pay_1");
+            session["order_ids"] = json!(["ord_1"]);
+            session["source_type"] = json!("cart");
+            let mut left = session["lines"][0].clone();
+            left["cartLineId"] = json!("cln_left");
+            left["itemTitle"] = json!("Blastoise");
+            session["lines"][0]["cartLineId"] = json!("cln_lugia");
+            session["lines"].as_array_mut().unwrap().push(left);
+            session["cart_line_ids_left_out"] = json!(["cln_left"]);
+        }
         "chk_paydown" => session["payment_id"] = json!("pay_down"),
         "chk_paymismatch" => session["payment_id"] = json!("pay_mismatch"),
         "chk_payunknown" => session["payment_id"] = json!("pay_unknown"),
@@ -2382,6 +2394,7 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
     }
     match id {
         "pay_1" => {}
+        "pay_left_out" => payment["source_reference_id"] = json!("chk_left_out"),
         "pay_cs" => payment["processor_client_secret"] = json!("cs_test_1_secret"),
         // Confirmed with the card the buyer entered on the checkout page: no secret to draw fields with.
         "pay_deferred" => {
@@ -26836,6 +26849,28 @@ async fn checkout_received_shows_the_started_payment_and_continues_to_marketplac
     let page = text(&html);
     assert!(page.contains("Preparing payment Payment total Pending"), "{page}");
     assert!(html.contains(r#"href="/account/payments/pay_down""#), "{html}");
+}
+
+#[tokio::test]
+async fn every_page_after_pay_now_names_what_stayed_in_the_cart() {
+    let pilot = Pilot::new().await;
+    for path in [
+        "/checkout/buy/session/chk_left_out",
+        "/checkout/buy/session/chk_left_out/confirmation",
+        "/account/payments/pay_left_out",
+    ] {
+        let (status, _, html) = pilot.send(get(path, Some("payer"))).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {html}");
+        let said = html.split("data-checkout-left-out").nth(1).unwrap_or_else(|| panic!("{path}: {html}"));
+        let said = said.split("</section>").next().unwrap();
+        assert!(said.contains("Not everything was ordered"), "{path}: {said}");
+        assert!(said.contains("Blastoise") && !said.contains("Lugia"), "{path}: {said}");
+        assert_eq!(hrefs(said, "Go to your cart"), ["/account/cart"], "{path}: {said}");
+    }
+    for path in ["/checkout/buy/session/chk_paid", "/account/payments/pay_1"] {
+        let (_, _, html) = pilot.send(get(path, Some("payer"))).await;
+        assert!(!html.contains("data-checkout-left-out"), "everything was ordered: {path}");
+    }
 }
 
 #[tokio::test]

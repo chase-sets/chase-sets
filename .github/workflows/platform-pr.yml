@@ -1550,6 +1550,11 @@ jobs:
   preview-deploy-smoke:
     name: Deploy Preview and Smoke
     runs-on: ubuntu-latest
+    permissions:
+      # The native hosts main compiled are artifacts of its runs.
+      actions: read
+      contents: read
+      pull-requests: read
     timeout-minutes: 75
     # The static guards and Terraform plans must pass before anything is deployed. The type, unit,
     # database, browser and image checks run beside this job: it builds its own image and uses
@@ -1669,18 +1674,23 @@ jobs:
         with:
           driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
 
-      # Main saves this folder (native-host-image-cache.yml). Without it, both hosts compile here.
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ${{ runner.temp }}/native-hosts
-          key: native-hosts-v1-${{ github.sha }}
-          restore-keys: native-hosts-v1-
+      - name: Look for native hosts main compiled
+        id: native_hosts
+        # As in a release (platform-production.yml): a host whose inputs this pull request does not change comes from
+        # main, and the script waits up to 10 minutes while main still compiles it. Any other host compiles in the build.
+        continue-on-error: true
+        timeout-minutes: 13
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: node ./scripts/native-release-hosts.mjs reuse .
 
       - name: Build and push platform image
         id: image
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           PREVIEW_IMAGE_TAG: ${{ env.TF_VAR_platform_image_tag }}
+          NATIVE_HOST_CONTEXTS: ${{ steps.native_hosts.outputs.contexts }}
         run: node ./scripts/build-preview-image.mjs
 
       - name: Configure preview Kubernetes context
