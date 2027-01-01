@@ -349,7 +349,7 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "  const createOrdersFromPlan = async (",
             "  return {\n    commandHandler,",
-            0x7693_d4ad_435e_16a1,
+            0x3ea7_4cff_5ede_a7c2,
         ),
         (
             units_claimed,

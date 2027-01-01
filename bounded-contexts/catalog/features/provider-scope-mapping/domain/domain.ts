@@ -299,6 +299,8 @@ export const evolveProviderScopeMapping: AggregateEvolver<ProviderScopeMappingSt
   }
 };
 
+// Which observation a proposal came from is not news in itself: the provider may have changed a detail that no mapping
+// uses, and the observation's own row keeps the latest.
 function isIdenticalProposal(state: ProviderScopeMappingState, candidate: ProviderScopeMappingCandidate): boolean {
   if (state.mappingId !== candidate.mappingId) {
     return false;
@@ -309,8 +311,10 @@ function isIdenticalProposal(state: ProviderScopeMappingState, candidate: Provid
     state.disposition === candidate.disposition &&
     state.dispositionReason === candidate.dispositionReason &&
     stableJsonStringify(state.coordinates) === stableJsonStringify(candidate.coordinates) &&
-    stableJsonStringify(state.provenance) === stableJsonStringify(candidate.provenance) &&
-    stableJsonStringify(state.evidence) === stableJsonStringify(candidate.evidence);
+    stableJsonStringify({ ...state.provenance, sourceId: null, mappingFingerprint: null }) ===
+      stableJsonStringify({ ...candidate.provenance, sourceId: null, mappingFingerprint: null }) &&
+    stableJsonStringify({ ...state.evidence, observationHash: null }) ===
+      stableJsonStringify({ ...candidate.evidence, observationHash: null });
 
   if (!proposalMatches) {
     return false;
