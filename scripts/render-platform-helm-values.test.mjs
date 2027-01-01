@@ -1164,9 +1164,11 @@ describe("render platform Helm values", () => {
     ["staging", buildPlatformHelmStagingValues],
     ["production", buildPlatformHelmProductionValues],
   ])("lists nothing in %s that would ask Google or needs a tax quote", (_environment, build) => {
-    const { env, envOverrides = {} } = build().components["platform-worker"];
-    const settings = new Map(env.map(({ name, value }) => [name, value]));
-    for (const [name, value] of Object.entries(envOverrides)) settings.set(name, value);
+    const { components, global } = build();
+    const { env, envOverrides } = components["platform-worker"];
+    // As the chart has it: an override counts for what the worker names, and its own comes before one for all.
+    const overrides = { ...global?.envOverrides, ...envOverrides };
+    const settings = new Map(env.map(({ name, value }) => [name, overrides[name] ?? value]));
     // The lanes ask Google nothing only while none of its settings is there. Setting one needs a decision first.
     if (settings.get("WORKER_NATIVE_JOBS").includes("google-shopping"))
       expect([...settings.keys()].filter((name) => name.startsWith("GOOGLE_MERCHANT_"))).toEqual([]);
