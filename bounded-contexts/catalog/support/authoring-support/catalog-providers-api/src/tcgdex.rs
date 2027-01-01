@@ -180,8 +180,8 @@ pub async fn ask(desk: &Desk, proposals: &[Proposal], until: Instant) -> HashMap
 /// One that TCGdex gives no usable answer for is not asked about again.
 async fn one(providers: &Providers, profile: &Profile, set: &Set) -> Said {
     let until = tokio::time::Instant::now() + ONE;
-    let read = providers.read(&set.url(profile), LONGEST, until, |_| false);
-    let facts = match read.await {
+    let url = set.url(profile);
+    let facts = match providers.read(&url, LONGEST, until, |_| false).await {
         Ok((_, body)) => facts(&body, &set.id).ok_or("it is not what was asked for".to_owned()),
         Err(unread) => Err(format!("{unread:?}")),
     };
