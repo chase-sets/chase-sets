@@ -74,10 +74,16 @@ the numbers, and it asks Settlement, through the `prepaidHoldings` port, what is
   is counted, and a funding credited between the two reads counts too much and never too little. A
   start that no longer fits is closed as never created, its amount is released, and the card is not
   charged. Each read uses one database connection with no transaction open on another, so Payments
-  and Settlement may share a pool. The transaction waits at most five seconds for a lock and five
-  for a statement, and the lots must be read within five; otherwise the start is refused
-  (`funding_balance_unavailable`).
-  Money that comes back to a lot (a refund that failed, a label that was voided) is never refused, so
+  and Settlement may share a pool.
+- What an account holds must be known before it can add money. The transaction waits at most five
+  seconds for a lock and five for a statement. The first read of the lots, also for a quote, and the
+  whole second look have five seconds each. A read that fails or takes longer is logged and refuses
+  the request (`funding_balance_unavailable`).
+- A payment is never made for a funding that has ended. The second look requires that the start's own
+  reservation is still counted, and the processor is asked only while the claim to create the payment
+  is at most a minute old. Reconciliation ends a claimed funding without a payment after a day, so a
+  request that stalled for longer finds its claim too old. Both refuse as above.
+- Money that comes back to a lot (a refund that failed, a label that was voided) is never refused, so
   it can lift an account above the amount. It then adds nothing until it is below it again.
 - An account that is new has lower limits for one payment and for thirty days. Its age counts from
   the first event of its Identity stream. An account whose age is not known is treated as new.

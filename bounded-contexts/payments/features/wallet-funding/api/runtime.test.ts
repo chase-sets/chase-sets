@@ -98,6 +98,31 @@ function providerResult(
   };
 }
 
+/** Lists the fundings a pool stored and did not release, which a start looks for. All else is the pool's own. */
+function listingReservations(pool: PgTransactionalPool): PgTransactionalPool {
+  const started = new Map<unknown, unknown>();
+  const listing =
+    (rest: PgQueryFunction): PgQueryFunction =>
+    async <Row>(sql: string, values: readonly unknown[] = []) => {
+      const answer = await rest<Row>(sql, values);
+      if (sql.startsWith("INSERT INTO payments_wallet_funding_creation_reservations"))
+        started.set(values[0], values[2]);
+      if (sql.includes("SET released = true")) started.delete(values[0]);
+      if (!sql.startsWith("SELECT funding_id, requested_amount")) return answer;
+      return { rows: [...started].map(([funding_id, amount]) => ({ funding_id, amount })) as Row[] };
+    };
+  return {
+    query: listing(<Row>(sql: string, values?: readonly unknown[]) => pool.query<Row>(sql, values)),
+    connect: async () => {
+      const client = await pool.connect();
+      return {
+        query: listing(<Row>(sql: string, values?: readonly unknown[]) => client.query<Row>(sql, values)),
+        release: () => client.release(),
+      };
+    },
+  };
+}
+
 function harness(options: Partial<WalletFundingRuntimeDeps> = {}) {
   const store = options.eventStore ?? createInMemoryEventStore().eventStore;
   const reservations = new Map<string, PrepaidRefundReservation>();
@@ -156,7 +181,6 @@ function harness(options: Partial<WalletFundingRuntimeDeps> = {}) {
   };
   const runtime = createWalletFundingRuntime({
     eventStore: store,
-    pool,
     processorGateway: gateway,
     prepaidRefundAuthority: authority,
     now: () => new Date(at),
@@ -174,6 +198,7 @@ function harness(options: Partial<WalletFundingRuntimeDeps> = {}) {
     // resolver; a test of the unwired case passes the resolver as `undefined`.
     checkoutProcessingFeePolicyResolver: checkoutProcessingFeePolicyResolverFor(quotedCheckoutProcessingFeePolicyValue),
     ...options,
+    pool: listingReservations(options.pool ?? pool),
   });
   const quote = quoteMarketplaceCheckoutFee(
     {

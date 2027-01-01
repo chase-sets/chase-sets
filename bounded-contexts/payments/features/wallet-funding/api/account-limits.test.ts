@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryFunction, PgTransactionalPool } from "@chase-sets/event-core-postgres";
@@ -29,7 +29,7 @@ type Reservation = { fundingId: string; amount: string; released: boolean; recen
 function reservationPool(
   rows: Reservation[],
   watch: Readonly<{
-    onQuery?: (sql: string) => void;
+    onQuery?: (sql: string) => void | Promise<void>;
     connection?: Readonly<{ take: () => Promise<void>; give: () => void }>;
   }> = {},
 ): PgTransactionalPool {
@@ -60,7 +60,7 @@ function reservationPool(
     query: async <Row>(sql: string, values?: readonly unknown[]) => {
       await watch.connection?.take();
       try {
-        watch.onQuery?.(sql);
+        await watch.onQuery?.(sql);
         return await query<Row>(sql, values);
       } finally {
         watch.connection?.give();
@@ -71,7 +71,7 @@ function reservationPool(
       let unlock = () => {};
       return {
         query: async <Row>(sql: string, values?: readonly unknown[]) => {
-          watch.onQuery?.(sql);
+          await watch.onQuery?.(sql);
           if (sql.includes("pg_advisory_xact_lock")) {
             const held = tail;
             tail = new Promise((resolve) => (unlock = resolve));
@@ -94,7 +94,7 @@ function harness(
     reservations?: Reservation[];
     accountLimits?: Partial<WalletFundingAccountLimits>;
     deps?: Partial<WalletFundingRuntimeDeps>;
-    onQuery?: (sql: string) => void;
+    onQuery?: (sql: string) => void | Promise<void>;
     connection?: Readonly<{ take: () => Promise<void>; give: () => void }>;
   }> = {},
 ) {
@@ -315,36 +315,140 @@ describe("the most added money an account may hold", () => {
     expect((await stuck.start("10.00", "wfp_next")).outcome).toBe("created");
   });
 
-  it("refuses a start whose second look at the Wallet gets no answer", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      const read = vi
-        .fn()
-        .mockResolvedValueOnce([])
-        .mockImplementation(() => new Promise(() => {}));
-      const h = harness({ deps: { prepaidHoldings: { read } } });
-      const refused = expect(h.start("10.00")).rejects.toMatchObject({ code: "funding_balance_unavailable" });
-      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-      await vi.advanceTimersByTimeAsync(5_000);
-      await refused;
-      expect(h.createPaymentSession).not.toHaveBeenCalled();
-      expect(h.reservations).toEqual([reserved("wfp_one", "10.00", { released: true })]);
-    } finally {
+  describe("when what the account holds cannot be read", () => {
+    const unavailable = { code: "funding_balance_unavailable" };
+    const ended = [reserved("wfp_one", "10.00", { released: true })];
+    const failed = async () => Promise.reject(new Error("synthetic-secret"));
+    const never = () => new Promise<never>(() => {});
+    let warned: MockInstance<typeof console.warn>;
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+    afterEach(() => {
       vi.useRealTimers();
-    }
+      vi.restoreAllMocks();
+    });
+    /** Refused only once five seconds have passed without an answer. */
+    const refusedAfterFiveSeconds = async (answer: Promise<unknown>, asked: () => boolean) => {
+      const refused = vi.fn();
+      const settled = answer.then(
+        () => refused("answered"),
+        (error: unknown) => refused(error),
+      );
+      // `vi.waitFor` would move the clock.
+      while (!asked()) await new Promise((resolve) => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(refused).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await settled;
+      expect(refused).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(unavailable));
+    };
+
+    it("refuses a quote, a start and the availability when the first read fails", async () => {
+      const h = harness({ deps: { prepaidHoldings: { read: failed } } });
+      await expect(h.quote("10.00")).rejects.toMatchObject(unavailable);
+      await expect(h.start("10.00")).rejects.toMatchObject(unavailable);
+      expect(await h.runtime.availability(accountId)).toEqual({ available: false, reason: unavailable.code });
+      expect(h.reservations).toEqual([]);
+      expect(warned).toHaveBeenCalledTimes(3);
+      expect(warned).toHaveBeenCalledWith(expect.stringContaining("[payments]"), { error: "Error" });
+      expect(JSON.stringify(warned.mock.calls)).not.toContain("synthetic-secret");
+
+      const unbound = harness({ deps: { prepaidHoldings: undefined } });
+      await expect(unbound.quote("10.00")).rejects.toMatchObject(unavailable);
+      expect(await unbound.runtime.availability(accountId)).toEqual({ available: false, reason: unavailable.code });
+    });
+
+    it("refuses when the first read gets no answer", async () => {
+      const read = vi.fn(never);
+      const h = harness({ deps: { prepaidHoldings: { read } } });
+      await refusedAfterFiveSeconds(h.start("10.00"), () => read.mock.calls.length === 1);
+      expect(h.reservations).toEqual([]);
+    });
+
+    it.each([
+      ["fails", failed],
+      ["gets no answer", never],
+    ])("ends a start whose second read of the Wallet %s", async (_, second) => {
+      const read = vi
+        .fn<() => Promise<readonly PrepaidHolding[]>>()
+        .mockResolvedValueOnce([])
+        .mockImplementation(second);
+      const h = harness({ deps: { prepaidHoldings: { read } } });
+      if (second === never) await refusedAfterFiveSeconds(h.start("10.00"), () => read.mock.calls.length === 2);
+      else await expect(h.start("10.00")).rejects.toMatchObject(unavailable);
+      expect(h.createPaymentSession).not.toHaveBeenCalled();
+      expect(h.reservations).toEqual(ended);
+      expect(warned).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining("[payments]"),
+        expect.objectContaining({ fundingId: "wfp_one" }),
+      );
+    });
+
+    it.each([
+      ["fails", failed],
+      ["gets no answer", never],
+    ])("ends a start whose second read of the started fundings %s", async (_, second) => {
+      let looks = 0;
+      const h = harness({
+        onQuery: (sql) =>
+          sql.startsWith("SELECT funding_id, requested_amount") && ++looks === 2 ? second() : undefined,
+      });
+      if (second === never) await refusedAfterFiveSeconds(h.start("10.00"), () => looks === 2);
+      else await expect(h.start("10.00")).rejects.toMatchObject(unavailable);
+      expect(h.createPaymentSession).not.toHaveBeenCalled();
+      expect(h.reservations).toEqual(ended);
+    });
   });
 
-  it("refuses while the Wallet cannot say what the account holds", async () => {
-    const unbound = harness({ deps: { prepaidHoldings: undefined } });
-    await expect(unbound.quote("10.00")).rejects.toMatchObject({ code: "funding_balance_unavailable" });
-    expect(await unbound.runtime.availability(accountId)).toEqual({
-      available: false,
-      reason: "funding_balance_unavailable",
+  describe("a start that stalls before the processor is asked", () => {
+    /** Runs `stall` while the start looks at the Wallet the second time. */
+    const stalled = (stall: (h: ReturnType<typeof harness>, pass: (ms: number) => void) => unknown) => {
+      let time = Date.parse(at);
+      const read = vi
+        .fn<() => Promise<readonly PrepaidHolding[]>>()
+        .mockResolvedValueOnce([])
+        .mockImplementation(async () => {
+          await stall(h, (ms) => (time += ms));
+          return [];
+        });
+      const h: ReturnType<typeof harness> = harness({
+        deps: { prepaidHoldings: { read }, now: () => new Date(time) },
+      });
+      return h;
+    };
+
+    it("sends nothing once its own reservation was released", async () => {
+      const h = stalled(({ reservations }) => (reservations[0]!.released = true));
+      await expect(h.start("10.00")).rejects.toMatchObject({ code: "funding_balance_unavailable" });
+      expect(h.createPaymentSession).not.toHaveBeenCalled();
+      expect(await h.runtime.check(accountId, "wfp_one", context)).toMatchObject({ paymentState: "closed" });
     });
-    const failing = harness({
-      deps: { prepaidHoldings: { read: async () => Promise.reject(new Error("wallet unavailable")) } },
+
+    it("sends nothing after reconciliation ended the funding a day later", async () => {
+      const h = stalled(async ({ runtime, reservations }, pass) => {
+        pass(day + 1);
+        await runtime.command(
+          "wfp_one",
+          { type: "FailNeverCreated", at: new Date(Date.parse(at) + day + 1).toISOString() },
+          context,
+        );
+        reservations[0]!.released = true;
+      });
+      await expect(h.start("10.00")).rejects.toMatchObject({ code: "funding_balance_unavailable" });
+      expect(h.createPaymentSession).not.toHaveBeenCalled();
+      expect(await h.start("10.00")).toMatchObject({ funding: { status: "failed" } });
     });
-    await expect(failing.quote("10.00")).rejects.toThrow("wallet unavailable");
+
+    it("sends a claim that is a minute old and none that is older", async () => {
+      const minute = stalled((_, pass) => pass(60_000));
+      expect((await minute.start("10.00")).outcome).toBe("created");
+      const older = stalled((_, pass) => pass(60_001));
+      await expect(older.start("10.00")).rejects.toMatchObject({ code: "funding_balance_unavailable" });
+      expect(older.createPaymentSession).not.toHaveBeenCalled();
+      expect(older.reservations).toEqual([reserved("wfp_one", "10.00", { released: true })]);
+    });
   });
 });
 

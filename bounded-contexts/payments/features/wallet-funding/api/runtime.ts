@@ -70,7 +70,7 @@ import {
 } from "./prepaid-refund-authority";
 import { defaultWalletFundingAccountLimits } from "./account-limits-policy";
 import { logWalletFundingFailure } from "./failure-log";
-import type { PrepaidHoldingsReader } from "./prepaid-holdings";
+import { balanceUnavailable, lookAtBalance, type PrepaidHoldingsReader } from "./prepaid-holdings";
 import {
   countRefusedRefundCreations,
   listWalletFundingRefundAttention,
@@ -178,6 +178,11 @@ type ProviderObservation = Readonly<{
 
 /** How long a funding may wait for its payment before reconciliation ends it. */
 const FUNDING_WAIT_MS = 24 * 60 * 60 * 1000;
+/**
+ * The oldest a claim may be when its payment is sent to the processor. Far less than the wait above, so
+ * a request that stalled never makes a payment for a funding that reconciliation has ended.
+ */
+const CLAIM_SEND_LIMIT_MS = 60 * 1000;
 
 /**
  * How many captured fundings one pass asks the processor about again. When more are due, each waits
@@ -315,7 +320,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       accountLimits,
       isNew,
       limits: accountFundingLimits(await currentLimits(), accountLimits, isNew),
-      holdings: await readHoldings(),
+      holdings: await lookAtBalance(readHoldings),
       readHoldings,
       maximumBalanceAmount: accountLimits.maximumBalanceAmount,
     };
@@ -1097,7 +1102,8 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       );
       fundingRule(quoted.state.quote, "funding_quote_required");
       await reserveWalletFundingCreation(deps.pool, quoted.state.quote, allowance);
-      const claimed = await command(input.fundingId, { type: "ClaimCreation", at: now() }, context);
+      const claimedAt = now();
+      const claimed = await command(input.fundingId, { type: "ClaimCreation", at: claimedAt }, context);
       if (claimed.newEvents.length === 0) return startedPayment(input.fundingId, claimed.state);
       try {
         await requireReservedFundingStillFits(
@@ -1106,6 +1112,8 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
           allowance.maximumBalanceAmount,
           allowance.readHoldings,
         );
+        // Last, with nothing waited for between this and the call to the processor.
+        if (Date.parse(now()) - Date.parse(claimedAt) > CLAIM_SEND_LIMIT_MS) throw balanceUnavailable();
       } catch (error) {
         // Only the request that claimed a creation asks the processor for it. This one did and never will,
         // so the funding ends here and no longer counts.

@@ -30430,7 +30430,7 @@ async fn a_new_account_is_told_its_limits_and_when_it_can_spend_what_it_added() 
     let new = "Your account is new. Until Jan 20, 2027, you can add up to $100.00 at a time and $200.00 in any 30 days.";
     let limits = format!(
         "You can hold up to $2,000.00 in added money. There’s room for $1,940.00 more. {new} \
-         You can spend new money 3 days after your card is charged."
+         New money waits at least 3 days after your card is charged."
     );
     let (status, _, html) = pilot.send(get(MONEY, Some("funder_new"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
