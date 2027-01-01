@@ -195,10 +195,11 @@ export async function otherwise(bench: Bench) {
   await guests.claims(bench, "a guest", guest, guests.uses(bench, guest, await guests.sent(bench, guest)));
   await guests.gave(bench, "a guest", guest, [1, 1]);
 
+  // Identity is asked in a span of its own by the TypeScript, and in the request's by the native host.
   const rows = await compare.rows(
     "what was agreed to",
     (side) => bench.databases.on(side, "identity"),
-    `SELECT (to_jsonb(row) - 'global_position')::text AS row FROM event_store_events row
+    `SELECT (to_jsonb(row) - 'global_position' - 'span_id' - 'parent_span_id')::text AS row FROM event_store_events row
       WHERE event_type = 'identity.consent.recorded' ORDER BY global_position`,
   );
   compare.note("what was agreed to", rows > 20 ? null : `are ${rows}`);
