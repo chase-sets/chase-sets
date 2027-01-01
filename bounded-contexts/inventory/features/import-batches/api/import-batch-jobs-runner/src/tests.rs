@@ -157,7 +157,7 @@ fn the_rules_are_the_incumbent_text() {
             CSV,
             "export class ImportCsvError",
             "function nativeInventoryExportOptionColumns",
-            0x5ac0_cb87_685a_aeab,
+            0xc6e8_a341_affc_b0ba,
         ),
         (CSV, "function parseRecords", "", 0x524f_9492_abcc_57d7),
         (CONFLICTS, "", "", 0x36fa_5026_abab_fe72),
