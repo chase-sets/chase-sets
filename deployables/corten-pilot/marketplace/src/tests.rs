@@ -39025,6 +39025,8 @@ async fn an_ebay_setup_that_stopped_working_says_what_is_wrong_and_opens_the_for
     // The seller desk's "Connection setup" item opens the connection, which leads to the setup.
     let (_, _, html) = pilot.send(get("/account/channels/conn_ebay", Some("channeler"))).await;
     assert_eq!(hrefs(&html, "eBay setup"), ["/account/channels/ebay?connectionId=conn_ebay"]);
+    // The manual sync is TCGplayer's alone, whether or not it can be read.
+    assert!(!text(&html).contains("TCGplayer sync") && !html.contains("manual-sync"), "{html}");
 }
 
 #[tokio::test]
