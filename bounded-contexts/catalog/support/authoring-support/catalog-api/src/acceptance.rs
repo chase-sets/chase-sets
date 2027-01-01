@@ -809,7 +809,7 @@ impl From<Accepted> for Answer {
 }
 
 /// Whether someone else wrote to a stream first.
-/// So is a COMMIT that nobody answered: it is looked at again either way, and what is stored is not stored twice.
+/// A COMMIT that nobody answered counts as that too: what is stored is looked at again, and is not stored twice.
 pub fn is_overtaken(stop: &Stop) -> bool {
     matches!(stop, Stop::Told(told) if told.body["error"]["code"] == "conflict")
 }
