@@ -1,5 +1,5 @@
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
-import { keysOf, sameKept, throwAway } from "./agent-call-logs";
+import { keysOf, logOf, sameKept, throwAway } from "./agent-call-logs";
 import { busy, call, expected, same, told, wrong } from "./agent-calls";
 import { lacking } from "./agent-carts";
 import { forget, sameKeys } from "./agent-kept-keys";
@@ -51,6 +51,14 @@ const notTheirs = "MCP tool accountId must match the authenticated actor account
 const movedOn = "Expected stream version does not match current version.";
 const tooFar = "This checkout already created orders or started payment, so cancel it from your purchases instead.";
 const uncertain = "We couldn't hold the stock for this checkout just now. Nothing was ordered. Try again in a moment.";
+const unheld = "That didn't work. Check your checkout, then try again.";
+/** What only the TypeScript API says of a hold, beside the words its own route and the native host have for a buyer. */
+const reworded = [
+  ["API error 404", unheld],
+  ["Checkout reservation release is unavailable.", uncertain],
+] as const;
+const inOurs = (text: string) => reworded.reduce((all, [theirs, ours]) => all.replaceAll(theirs, ours), text);
+const ofHolds = { told: (answer: Answer) => inOurs(told(answer)) };
 const unknown =
   "The outcome of the call with this idempotency key is unknown. Look up whether it took effect. The key will not run it again.";
 const inProgress = "A matching MCP tool call is already in progress. Retry later.";
@@ -119,11 +127,11 @@ async function change(
   const count = () => events(bench, "native", streamOf(n), kind);
   const before = await count();
   const ask = asks(bench, tool, n, also);
-  const answers = await same(bench.compare, name, 200, ask);
+  const answers = await same(bench.compare, name, 200, ask, tool === giveUp ? ofHolds : {});
   if (wanted !== undefined) expected(bench, name, answers, wanted);
   else if (!wrong(answers) || wrong(answers)!.startsWith(internal)) bench.compare.note(name, `says ${wrong(answers)}`);
   is(bench, `${name}: its events`, (await count()) - before, more);
-  const again = await same(bench.compare, `${name}, again`, 200, ask, { door: "back" });
+  const again = await same(bench.compare, `${name}, again`, 200, ask, { door: "back", ...ofHolds });
   is(bench, `${name}, again: what is told`, told(again.native), told(answers.native));
   is(bench, `${name}, again: its events`, (await count()) - before, more);
   // What was not stored took a place all the same.
@@ -133,6 +141,15 @@ async function change(
 
 /** Each call is a row that is kept, and so is its key if it came that far. */
 async function keptOf(bench: Bench, name: string, calls: number, keys: number) {
+  const control = bench.databases.control();
+  for (const words of reworded) {
+    await control.query(`UPDATE ${logOf("typescript")} SET reason = $2 WHERE reason = $1`, [...words]);
+    await control.query(
+      `UPDATE ${keysOf("typescript")} SET response = replace(response::text, $1, $2)::jsonb
+        WHERE strpos(response::text, $1) > 0`,
+      [...words],
+    );
+  }
   await sameKept(bench, `what was kept of ${name}`, calls);
   await sameKeys(bench, `the keys of ${name}`, keys);
 }
@@ -334,7 +351,7 @@ export async function ended(bench: Bench) {
   }
   // Inventory's list does not show the hold yet, so nothing is let go and the checkout stays.
   await held(bench, 876, [{}], { ...ofOwner, isSeen: false });
-  await change(bench, "a checkout before its hold is seen", giveUp, 876, uncertain);
+  await change(bench, "a checkout before its hold is seen", giveUp, 876, unheld);
   await ends(bench, "a checkout before its hold is seen", 876, 0, 0);
   await sync("inventory");
   await change(bench, "a checkout once its hold is seen", giveUp, 876, null);
@@ -428,11 +445,11 @@ export async function failures(bench: Bench) {
     const name = `${tool} without ${table} of ${context}`;
     const ask = asks(bench, tool, n);
     await everywhere(`ALTER TABLE ${table} RENAME TO ${table}_away`);
-    const answers = await same(compare, name, 200, ask);
+    const answers = await same(compare, name, 200, ask, isKnown ? ofHolds : {});
     await everywhere(`ALTER TABLE ${table}_away RENAME TO ${table}`);
     expected(bench, name, answers, isKnown ? uncertain : `${internal} ${unknown}`);
     for (const door of doors) {
-      const again = await same(compare, `${name}, ${door}`, 200, ask, { door });
+      const again = await same(compare, `${name}, ${door}`, 200, ask, { door, ...(isKnown ? ofHolds : {}) });
       expected(bench, `${name}, ${door}`, again, isKnown ? uncertain : inProgress);
     }
     const other = { ...given(tool, 899), idempotencyKey: `checkout key ${keys - 1}` };

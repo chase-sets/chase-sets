@@ -140,7 +140,8 @@ Two more tools there change a checkout, in `agents/session_tools.rs`: `checkout.
 2. Where the host has no account at the carrier, the TypeScript API answers that tool. While
    `CHASE_SETS_CHECKOUT_CLOSED` closes, it is refused with `checkout_closed`.
 3. A cancel lets go of the holds and then ends the checkout, as its buyer's own does, also while checkouts are closed. Of a
-   checkout that is cancelled already it tells that.
+   checkout that is cancelled already it tells that. A hold that Inventory does not know, or that may not be gone, is
+   refused in the words a buyer is told at the route.
 4. Both name the checkout as `chase-sets://checkout/{account}/sessions/{session}`, and the events they stored.
 
 ## What a change stores
