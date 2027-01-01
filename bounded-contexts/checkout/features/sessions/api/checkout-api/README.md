@@ -231,7 +231,9 @@ again, to either host, goes on from there and does nothing twice.
    it is taken for this one. That ends it: nothing is held, ordered or paid.
 4. Stock is held at Inventory, one hold for all the units of a line, under an attempt that follows from the
    checkout, the line and the hold before it. The holds are stored on the checkout even if one of them failed.
-   Where nobody knows what became of one, its attempt is looked up, and one line of several is asked for once more.
+   Several lines are asked for 50 at a time, each under its own attempt, and what Inventory did not get to is asked
+   for again. Where nobody knows what became of one, it is asked for once more, and if that is no help its attempt is
+   looked up. A single line's attempt is looked up at once.
    Where somebody else has the stock it is 409 `checkout_reservation_unavailable`, with the lines. Holds that were
    made for an earlier quote and that nobody heard of are asked for before the new quote takes its place.
 5. Ordering makes the orders from what the preview says and the holds. If an earlier confirmation already has holds,

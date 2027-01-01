@@ -77,6 +77,11 @@ export const stock = {
   wantedCrowded: 98,
   wantedBefore: 100,
   wantedLonger: 101,
+  wantedTogether: 102,
+  wantedBeside: 103,
+  wantedAfter: 104,
+  wantedFew: 105,
+  wantedLate: 106,
   unsaid: 99,
 } as const;
 
@@ -200,6 +205,11 @@ const itemsOf: Readonly<Record<keyof typeof stock, Item>> = {
   wantedCrowded: { quantity: 8 },
   wantedBefore: { quantity: 12 },
   wantedLonger: { quantity: 9 },
+  wantedTogether: { quantity: 60 },
+  wantedBeside: { quantity: 60 },
+  wantedAfter: { quantity: 60 },
+  wantedFew: { quantity: 8 },
+  wantedLate: { quantity: 9 },
   unsaid: { quantity: 2, changes: [1, -1], reason: " ", holds: [{ n: 90, quantity: 1, reason: "" }] },
 };
 

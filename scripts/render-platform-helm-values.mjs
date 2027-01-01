@@ -772,6 +772,7 @@ export const nativeApiStagingExcept = [
   "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm",
   // Keeps stock for a checkout. It stays with the TypeScript API for now; extending and releasing it are native.
   "POST /api/inventory/checkout-reservations",
+  "POST /api/inventory/checkout-reservations/batch",
   "catalog:writes",
   "checkout:writes",
   "fulfillment:writes",

@@ -45,8 +45,9 @@ pub struct Others {
     pub risks: Risks,
     pub sales: Sales,
     pub contacts: Contacts,
-    /// Where stock is held, and what became of a try at it.
+    /// Where stock is held, for one line or for several, and what became of a try at it.
     pub hold: AskedRoute,
+    pub hold_all: AskedRoute,
     pub hold_attempt: AskedRoute,
     /// The orders a checkout became already, and where they are made.
     pub orders: AskedRoute,
@@ -77,6 +78,7 @@ impl Others {
             sales: Sales::new(hosted),
             contacts: Contacts::new(hosted),
             hold: change(inventory, "/api/inventory/checkout-reservations"),
+            hold_all: change(inventory, "/api/inventory/checkout-reservations/batch"),
             hold_attempt: read(inventory, "/api/inventory/mutation-attempts/{id}"),
             orders: read(
                 ordering,

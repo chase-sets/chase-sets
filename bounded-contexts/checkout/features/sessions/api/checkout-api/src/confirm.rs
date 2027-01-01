@@ -24,7 +24,7 @@ use crate::{
 use asked::Asked;
 use chase_sets_api_mounts::{Acting, Answer, Asker, Caller, Failed, Told};
 use chase_sets_easypost::EasyPost;
-use chase_sets_event_store::room;
+use chase_sets_event_store::room::{self, step};
 use http::StatusCode;
 use orders::Made;
 use serde_json::{Value, json};
@@ -508,12 +508,6 @@ impl Confirming<'_> {
         };
         Ok(Answer::error(status, code, &message))
     }
-}
-
-/// One step of a confirmation. What it reads is gone when it is done, and there is room for what it gives since the
-/// confirmation began.
-fn step<T>(work: impl Future<Output = T>) -> impl Future<Output = T> {
-    room::aside(work, |_| 0)
 }
 
 fn conflict(code: &str, message: &str) -> Answer {

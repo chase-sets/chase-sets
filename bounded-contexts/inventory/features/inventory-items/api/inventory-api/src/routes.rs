@@ -23,6 +23,7 @@ const OFFLINE_SALES: &str = "/api/inventory/items/{id}/offline-sales";
 const HOLDS: &str = "/api/inventory/items/{id}/holds";
 const RELEASE: &str = "/api/inventory/holds/{id}/release";
 const CHECKOUTS: &str = "/api/inventory/checkout-reservations";
+const CHECKOUT_BATCH: &str = "/api/inventory/checkout-reservations/batch";
 const CHECKOUT_MORE: &str = "/api/inventory/checkout-reservations/{id}/extend";
 pub(crate) const CHECKOUT_RELEASE: &str = "/api/inventory/checkout-reservations/{id}/release";
 const ALLOCATION: &str = "/api/inventory/items/{itemId}/channel-stock-allocation";
@@ -171,6 +172,7 @@ pub static CONTEXT: Context = Context {
             change(Method::POST, HOLDS, STOCK_CHANGES),
             change(Method::POST, RELEASE, STOCK_CHANGES),
             change(Method::POST, CHECKOUTS, BUYING),
+            change(Method::POST, CHECKOUT_BATCH, BUYING),
             change(Method::POST, CHECKOUT_MORE, BUYING),
             change(Method::POST, CHECKOUT_RELEASE, BUYING),
             change(Method::PUT, ALLOCATION, STOCK_CHANGES),
@@ -321,6 +323,9 @@ impl Routes {
             (&Method::POST, HOLDS) => holds::place(dbs, call, &id).await,
             (&Method::POST, RELEASE) => holds::release(dbs, call, &id).await,
             (&Method::POST, CHECKOUTS) => checkouts::reserve(dbs, &self.checkout, call).await,
+            (&Method::POST, CHECKOUT_BATCH) => {
+                checkouts::reserve_all(dbs, &self.checkout, call).await
+            }
             (&Method::POST, CHECKOUT_MORE) => {
                 checkouts::extend(dbs, &self.checkout, call, &id).await
             }
@@ -435,6 +440,8 @@ mod tests {
             SELLER_SKUS,
             INTAKE_COST,
             CHECKOUT_MORE,
+            // Each of its lines has a name.
+            CHECKOUT_BATCH,
         ];
         let has_name = move |rule: &&Rule| !unnamed.contains(&rule.path);
         rules.filter(move |rule| rule.method != Method::GET && has_name(rule))
@@ -487,6 +494,38 @@ mod tests {
             );
         }
         assert_eq!(changes().count(), 11);
+    }
+
+    #[tokio::test]
+    async fn a_batch_tells_of_every_line_once_it_is_whole() {
+        let line = format!(
+            r#"{{"mutationAttemptId":"{ID}","inventoryItemId":"inv_1","sellerAccountId":"acc_1"}}"#
+        );
+        let ask = async |body: String| {
+            let body = Body::new(async move { Ok(body.into()) });
+            sent(rule(CHECKOUT_BATCH), "", body, None).await.unwrap()
+        };
+        for body in [
+            "{".to_owned(),
+            "{}".to_owned(),
+            r#"{"checkoutSessionId":"chk_1","lines":[]}"#.to_owned(),
+            format!(r#"{{"checkoutSessionId":"chk_1","lines":[{line}],"lineKey":"1"}}"#),
+        ] {
+            let refused = ask(body.clone()).await;
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{body}");
+            let code = &refused.body["error"]["code"];
+            assert_eq!(code, "inventory_mutation_refused", "{body}");
+        }
+        let unnamed = ask(format!(r#"{{"lines":[{line}]}}"#)).await;
+        assert_eq!(unnamed.status, StatusCode::BAD_REQUEST);
+        // Without a database nobody can say what became of the first, and the second is not tried.
+        let told = ask(format!(
+            r#"{{"checkoutSessionId":"chk_1","lines":[{line},{line}]}}"#
+        ));
+        let results = serde_json::json!([{ "outcome": "unconfirmed" }, { "outcome": "not-tried" }]);
+        let told = told.await;
+        assert_eq!(told.status, StatusCode::OK);
+        assert_eq!(told.body["results"], results);
     }
 
     #[tokio::test]

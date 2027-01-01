@@ -73,6 +73,18 @@ pub async fn asked(
     known: &[&str],
     is_accepted: impl FnOnce(&Map<String, Value>) -> bool,
 ) -> Result<(Attempt, Value), Answer> {
+    let named = attempt(named);
+    closed_body(body, |body| {
+        named.filter(|_| closed(body, known).is_some_and(is_accepted))
+    })
+    .await
+}
+
+/// The body of a change, and what is made of one that says nothing unknown.
+pub async fn closed_body<T>(
+    body: Body,
+    read: impl FnOnce(&Value) -> Option<T>,
+) -> Result<(T, Value), Answer> {
     let refused = || {
         let code = "inventory_mutation_refused";
         Answer::error(StatusCode::BAD_REQUEST, code, REFUSED)
@@ -86,9 +98,7 @@ pub async fn asked(
         }
     })?;
     let body = coerce::parse(&body).ok_or_else(refused)?;
-    let is_accepted = closed(&body, known).is_some_and(is_accepted);
-    let named = attempt(named).filter(|_| is_accepted);
-    Ok((named.ok_or_else(refused)?, body))
+    Ok((read(&body).ok_or_else(refused)?, body))
 }
 
 /// `closedRequest`: an object that has no other fields.

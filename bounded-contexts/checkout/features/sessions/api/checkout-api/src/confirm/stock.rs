@@ -23,10 +23,12 @@ use chase_sets_projection_runner::{
 };
 use http::StatusCode;
 use serde_json::{Value, json};
-use std::mem;
+use std::{collections::VecDeque, mem};
 
 /// `checkoutHoldPlacementLimit`
 const MOST_TRIES: usize = 5;
+/// `CHECKOUT_RESERVATIONS_PER_REQUEST`
+const AT_ONCE: usize = 50;
 const FAMILY: &str = "hold-create";
 /// Names the try to Inventory.
 const NAMED: &str = "inventory-mutation-attempt";
@@ -140,6 +142,128 @@ fn lines(preview: &Value) -> Result<Vec<Line>, Failed> {
     Ok(held)
 }
 
+/// A line that is still to be held.
+struct Pending<'a> {
+    /// Which of the checkout's lines it is.
+    at: usize,
+    line: &'a Line,
+    /// The hold that its next try is named after, and how many tries it has had.
+    follows: Option<String>,
+    tries: usize,
+}
+
+impl Pending<'_> {
+    fn attempt(&self, session: &str) -> String {
+        self.line.attempt(session, self.follows.as_deref())
+    }
+
+    /// `checkoutHoldRequest`
+    fn asked(&self) -> Value {
+        json!({
+            "lineKey": self.line.key,
+            "sellerAccountId": self.line.seller,
+            "inventoryItemId": self.line.item,
+            "quantity": self.line.quantity,
+            // Inventory passes over the numbers this checkout has used before.
+            "reservationAttempt": if self.follows.is_some() { 2 } else { 1 },
+        })
+    }
+
+    /// Its time is up, so this was the hold's receipt. The next try follows it, if there is one left.
+    fn goes_on(&mut self, ended: &Value) -> bool {
+        let id = ended["holdId"].as_str().filter(|id| !id.is_empty());
+        self.follows = id.map(str::to_owned);
+        self.tries += 1;
+        self.tries < MOST_TRIES
+    }
+}
+
+/// What came of asking for a line.
+enum Came {
+    Held(Value),
+    /// Somebody else has the stock.
+    Taken,
+}
+
+/// How far a checkout got with the lines it has to hold.
+struct Placing {
+    /// What came of each line, by its place among the checkout's.
+    came: Vec<Option<Came>>,
+    /// The tries that may have stored a hold although nobody said so.
+    unsure: Vec<(usize, String)>,
+    /// A request whose answer was lost is sent once more.
+    may_repeat: bool,
+}
+
+impl Placing {
+    fn new(lines: usize) -> Self {
+        let mut came = Vec::new();
+        came.resize_with(lines, || None);
+        Self {
+            came,
+            unsure: Vec::new(),
+            may_repeat: true,
+        }
+    }
+
+    /// Takes in what was answered for several lines. Those to be asked for once more come back.
+    fn hear<'a>(
+        &mut self,
+        asked: Vec<(Pending<'a>, String)>,
+        answers: Vec<Value>,
+        uncertain: impl Fn(&str, &str) -> Halt,
+    ) -> Result<Vec<Pending<'a>>, Halt> {
+        // The first line is always tried. Without an answer for it, asking again would never end.
+        let is_odd = answers.len() != asked.len() || answers[0]["outcome"] == "not-tried";
+        let mut failure = is_odd.then(|| uncertain(&asked[0].1, "not every line was answered"));
+        let mut again = Vec::new();
+        let mut answers = answers.into_iter();
+        for (mut one, attempt) in asked {
+            let mut answer = answers.next().unwrap_or_default();
+            let failed = match answer["outcome"].as_str() {
+                Some("held") => {
+                    let hold = answer["reservation"].take();
+                    if is_usable(&hold, at()) {
+                        self.came[one.at] = Some(Came::Held(hold));
+                        continue;
+                    }
+                    if one.goes_on(&hold) {
+                        again.push(one);
+                        continue;
+                    }
+                    Halt::refused(INVALID, UNCERTAIN)
+                }
+                Some("refused") => {
+                    let status = answer["status"].as_u64();
+                    let status = status.and_then(|status| u16::try_from(status).ok());
+                    let status = status.and_then(|status| StatusCode::from_u16(status).ok());
+                    let status = status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+                    let body = answer["body"].take();
+                    if is_taken(status, &body) {
+                        self.came[one.at] = Some(Came::Taken);
+                        continue;
+                    }
+                    Halt::Heard { status, body }
+                }
+                Some("not-tried") => {
+                    again.push(one);
+                    continue;
+                }
+                _ => {
+                    self.unsure.push((one.at, attempt.clone()));
+                    again.push(one);
+                    if mem::take(&mut self.may_repeat) {
+                        continue;
+                    }
+                    uncertain(&attempt, "nobody knows whether a line is held")
+                }
+            };
+            failure.get_or_insert(failed);
+        }
+        failure.map_or(Ok(again), Err)
+    }
+}
+
 /// A whole number, however it was written.
 fn whole(value: &Value) -> Option<i64> {
     let number = value.as_f64().filter(|number| number.fract() == 0.0);
@@ -187,28 +311,32 @@ impl Confirming<'_> {
             ..Placed::default()
         };
         let kept_for = |line: &Line| kept.iter().find(|hold| line.is_of(hold));
-        // The TypeScript asks for several lines in one request, and sends it once more where no answer came.
-        let mut may_repeat = lines.iter().filter(|line| kept_for(line).is_none()).count() > 1;
-        for line in &lines {
-            if let Some(hold) = kept_for(line) {
-                placed.holds.push((*hold).clone());
-                continue;
+        let pending = lines.iter().enumerate().map(|(at, line)| Pending {
+            at,
+            line,
+            follows: follows(known, line),
+            tries: 0,
+        });
+        let pending = pending.filter(|pending| kept_for(pending.line).is_none());
+        let (came, failure) = self.place_all(lines.len(), pending.collect()).await;
+        for (line, came) in lines.iter().zip(came) {
+            match (kept_for(line), came) {
+                (Some(hold), _) => placed.holds.push((*hold).clone()),
+                (None, Some(Came::Held(hold))) => placed.holds.push(hold),
+                (None, Some(Came::Taken)) => placed.taken.push(line.taken()),
+                (None, None) => {}
             }
-            let follows = follows(known, line);
-            match self.place(line, follows, &mut may_repeat).await {
-                Ok(Some(hold)) => placed.holds.push(hold),
-                Ok(None) => placed.taken.push(line.taken()),
-                Err(halt) => {
-                    // Those that were kept for a line further on are still this checkout's.
-                    let mut all: Vec<Value> = kept.into_iter().cloned().collect();
-                    let new = placed.holds.iter().filter(|hold| !all.contains(hold));
-                    let new: Vec<Value> = new.cloned().collect();
-                    all.extend(new);
-                    placed.holds = all;
-                    placed.failure = Some(halt);
-                    break;
+        }
+        if failure.is_some() {
+            // Every hold that still keeps stock stays on record, also a second one of the same line.
+            let mut all: Vec<Value> = kept.into_iter().cloned().collect();
+            for hold in mem::take(&mut placed.holds) {
+                if !all.contains(&hold) {
+                    all.push(hold);
                 }
             }
+            placed.holds = all;
+            placed.failure = failure;
         }
         Ok(placed)
     }
@@ -225,27 +353,104 @@ impl Confirming<'_> {
         Ok(released.is_none_or(|told| coerce::string(told).as_deref() == Some(id)))
     }
 
-    /// `placeCheckoutHolds`, for one line. None where somebody else has the stock. An answer about a hold whose time
-    /// is up is that hold's receipt, and the next try follows it.
-    async fn place(
+    /// `placeCheckoutHolds`: what came of each line, and why not all of them were asked for. Every line keeps the
+    /// attempt it would have by itself, so a request that is sent once more finds what the first one stored.
+    async fn place_all(
         &self,
-        line: &Line,
-        mut follows: Option<String>,
-        may_repeat: &mut bool,
-    ) -> Result<Option<Value>, Halt> {
+        lines: usize,
+        mut pending: VecDeque<Pending<'_>>,
+    ) -> (Vec<Option<Came>>, Option<Halt>) {
+        let mut placing = Placing::new(lines);
+        let failure = loop {
+            if pending.len() > 1 {
+                let asked = pending.drain(..pending.len().min(AT_ONCE)).collect();
+                match self.place_some(asked, &mut placing).await {
+                    Ok(again) => again
+                        .into_iter()
+                        .rev()
+                        .for_each(|one| pending.push_front(one)),
+                    Err(halt) => break halt,
+                }
+                continue;
+            }
+            let Some(last) = pending.pop_front() else {
+                return (placing.came, None);
+            };
+            let at = last.at;
+            match self.place(last).await {
+                Ok(one) => placing.came[at] = Some(one),
+                Err(halt) => break halt,
+            }
+        };
+        let Placing {
+            mut came, unsure, ..
+        } = placing;
+        // What Inventory stored for these is this checkout's too, so that cancelling it lets go of them.
+        for (line, attempt) in unsure {
+            if came[line].is_some() {
+                continue;
+            }
+            match self.known_hold(&attempt).await {
+                Ok(Some(hold)) if is_usable(&hold, at()) => came[line] = Some(Came::Held(hold)),
+                Ok(_) => {}
+                // Inventory still does not answer. What it holds ends by itself.
+                Err(_) => break,
+            }
+        }
+        (came, Some(failure))
+    }
+
+    /// Asks for several lines in one request.
+    async fn place_some<'a>(
+        &self,
+        asked: Vec<Pending<'a>>,
+        placing: &mut Placing,
+    ) -> Result<Vec<Pending<'a>>, Halt> {
         let session = self.who.session;
-        let mut tries = 0;
-        while tries < MOST_TRIES {
-            let attempt = line.attempt(session, follows.as_deref());
-            let body = json!({
-                "checkoutSessionId": session,
-                "lineKey": line.key,
-                "sellerAccountId": line.seller,
-                "inventoryItemId": line.item,
-                "quantity": line.quantity,
-                // Inventory passes over the numbers this checkout has used before.
-                "reservationAttempt": if follows.is_some() { 2 } else { 1 },
-            });
+        let named = |one: Pending<'a>| {
+            let attempt = one.attempt(session);
+            (one, attempt)
+        };
+        let asked: Vec<_> = asked.into_iter().map(named).collect();
+        let lines = asked.iter().map(|(one, attempt)| {
+            let mut line = one.asked();
+            line["mutationAttemptId"] = attempt.as_str().into();
+            line
+        });
+        let body = json!({ "checkoutSessionId": session, "lines": lines.collect::<Vec<_>>() });
+        let question = Question {
+            body: Some(&body),
+            ..Question::default()
+        };
+        let uncertain = |attempt: &str, why: &str| self.uncertain("placement", attempt, why);
+        let why = match self.others.hold_all.ask(&self.asker, question).await {
+            Ok(mut told) if told.status.is_success() => {
+                let answers = match told.body["results"].take() {
+                    Value::Array(answers) => answers,
+                    _ => Vec::new(),
+                };
+                return placing.hear(asked, answers, uncertain);
+            }
+            Ok(told) if !is_unsure(told.status) => return Err(Halt::heard(told)),
+            Ok(told) => format!("holds were answered {}", told.status),
+            Err(failed) => failed.0,
+        };
+        let tries = asked.iter().map(|(one, attempt)| (one.at, attempt.clone()));
+        placing.unsure.extend(tries);
+        if mem::take(&mut placing.may_repeat) {
+            return Ok(asked.into_iter().map(|(one, _)| one).collect());
+        }
+        Err(uncertain(&asked[0].1, &why))
+    }
+
+    /// `placeCheckoutHold`, for one line. An answer about a hold whose time is up is that hold's receipt, and
+    /// the next try follows it.
+    async fn place(&self, mut one: Pending<'_>) -> Result<Came, Halt> {
+        let session = self.who.session;
+        loop {
+            let attempt = one.attempt(session);
+            let mut body = one.asked();
+            body["checkoutSessionId"] = session.into();
             let question = Question {
                 headers: &[(NAMED, &attempt)],
                 body: Some(&body),
@@ -253,15 +458,8 @@ impl Confirming<'_> {
             };
             let why = match self.others.hold.ask(&self.asker, question).await {
                 Ok(told) if told.status.is_success() => Ok(told.body),
-                Ok(told) if !is_unsure(told.status) => {
-                    let is_taken =
-                        told.status == StatusCode::CONFLICT && told.body["error"]["code"] == TAKEN;
-                    return if is_taken {
-                        Ok(None)
-                    } else {
-                        Err(Halt::heard(told))
-                    };
-                }
+                Ok(told) if is_taken(told.status, &told.body) => return Ok(Came::Taken),
+                Ok(told) if !is_unsure(told.status) => return Err(Halt::heard(told)),
                 Ok(told) => Err(format!("a hold was answered {}", told.status)),
                 Err(failed) => Err(failed.0),
             };
@@ -271,22 +469,17 @@ impl Confirming<'_> {
                     let known = self.known_hold(&attempt).await;
                     match known.ok().flatten() {
                         Some(known) => known,
-                        // Under the same name it is held once, whatever came of the first try.
-                        None if mem::take(may_repeat) => continue,
                         None => return Err(self.uncertain("placement", &attempt, &why)),
                     }
                 }
             };
             if is_usable(&hold, at()) {
-                return Ok(Some(hold));
+                return Ok(Came::Held(hold));
             }
-            follows = hold["holdId"]
-                .as_str()
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned);
-            tries += 1;
+            if !one.goes_on(&hold) {
+                return Err(Halt::refused(INVALID, UNCERTAIN));
+            }
         }
-        Err(Halt::refused(INVALID, UNCERTAIN))
     }
 
     /// The hold a try is known to have made: `getMutationAttempt`.
@@ -345,6 +538,11 @@ impl Confirming<'_> {
         );
         Halt::refused(INVALID, UNCERTAIN)
     }
+}
+
+/// `checkoutReservationIsUnavailable`
+fn is_taken(status: StatusCode, body: &Value) -> bool {
+    status == StatusCode::CONFLICT && body["error"]["code"] == TAKEN
 }
 
 fn is_unsure(status: StatusCode) -> bool {
@@ -498,6 +696,102 @@ mod tests {
         ];
         assert_eq!(follows(&known, line).as_deref(), Some("hld_2"));
         assert_eq!(follows(&known[2..], line), None);
+    }
+
+    /// What each line came to, which are asked for again after which hold, and the failure. Each is asked for by
+    /// its place.
+    fn came_of(placing: &mut Placing, lines: &[Line], tries: usize, answers: Value) -> Value {
+        let asked = lines.iter().enumerate().map(|(at, line)| {
+            let one = Pending {
+                at,
+                line,
+                follows: None,
+                tries,
+            };
+            (one, format!("try_{at}"))
+        });
+        let answers = answers.as_array().unwrap().clone();
+        let uncertain = |attempt: &str, _: &str| Halt::refused(INVALID, attempt);
+        let heard = placing.hear(asked.collect(), answers, uncertain);
+        let came = placing.came.iter().map(|came| match came {
+            None => json!(null),
+            Some(Came::Taken) => json!("taken"),
+            Some(Came::Held(hold)) => hold["holdId"].clone(),
+        });
+        let came: Vec<Value> = came.collect();
+        let unsure: Vec<usize> = placing.unsure.iter().map(|(at, _)| *at).collect();
+        let next = match heard {
+            Ok(again) => again
+                .iter()
+                .map(|one| json!([one.at, one.follows]))
+                .collect(),
+            Err(Halt::Refused { message, .. }) => json!(message),
+            Err(Halt::Heard { status, .. }) => json!(status.as_u16()),
+            Err(_) => unreachable!(),
+        };
+        json!([came, next, unsure])
+    }
+
+    #[test]
+    fn what_is_told_of_several_lines_decides_which_are_asked_for_again() {
+        let group: Vec<Value> = ["a", "b", "c"]
+            .iter()
+            .map(|key| line(key, &format!("inv_{key}"), json!(1)))
+            .collect();
+        let lines = lines(&preview(&[&group])).unwrap();
+        let held = |id: &str| {
+            let hold = hold(id, "active", "2999-01-01T00:00:00.000Z");
+            json!({ "outcome": "held", "reservation": hold })
+        };
+        let over = json!({
+            "outcome": "held",
+            "reservation": hold("hld_over", "active", "2001-01-01T00:00:00.000Z"),
+        });
+        let refused = |status: u16, code: &str| {
+            let body = json!({ "error": { "code": code, "message": "No." } });
+            json!({ "outcome": "refused", "status": status, "body": body })
+        };
+        let unsure = json!({ "outcome": "unconfirmed" });
+        let later = json!({ "outcome": "not-tried" });
+        let heard = |tries, answers| came_of(&mut Placing::new(3), &lines, tries, answers);
+
+        let all = heard(
+            0,
+            json!([held("hld_a"), refused(409, TAKEN), held("hld_c")]),
+        );
+        assert_eq!(all, json!([["hld_a", "taken", "hld_c"], [], []]));
+        // Those that come later are asked for again, and so is one whose hold is over, after that hold.
+        let some = heard(0, json!([held("hld_a"), over, later]));
+        let again = json!([[1, "hld_over"], [2, null]]);
+        assert_eq!(some, json!([["hld_a", null, null], again, []]));
+        let spent = heard(MOST_TRIES - 1, json!([held("hld_a"), over, later]));
+        assert_eq!(spent, json!([["hld_a", null, null], UNCERTAIN, []]));
+        // Any other refusal ends it, with what is held.
+        let ended = heard(0, json!([held("hld_a"), refused(409, "other"), later]));
+        assert_eq!(ended, json!([["hld_a", null, null], 409, []]));
+        // No line, or fewer than were asked for, was answered.
+        let none = json!([[null, null, null], "try_0", []]);
+        assert_eq!(heard(0, json!([later, later, later])), none);
+        let few = heard(0, json!([held("hld_a"), held("hld_b")]));
+        assert_eq!(few, json!([["hld_a", "hld_b", null], "try_0", [2]]));
+
+        // One that nobody knows of is asked for once more, and only once.
+        let mut placing = Placing::new(3);
+        let first = came_of(
+            &mut placing,
+            &lines,
+            0,
+            json!([held("hld_a"), unsure, later]),
+        );
+        let again = json!([[1, null], [2, null]]);
+        assert_eq!(first, json!([["hld_a", null, null], again, [1]]));
+        let then = came_of(
+            &mut placing,
+            &lines,
+            0,
+            json!([held("hld_a"), held("hld_b"), unsure]),
+        );
+        assert_eq!(then, json!([["hld_a", "hld_b", null], "try_2", [1, 2]]));
     }
 
     #[test]
