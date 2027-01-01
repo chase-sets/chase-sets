@@ -67,6 +67,21 @@ export const unanswered: readonly (readonly [string, Reply])[] = [
   ["no answer", { ends: "unsaid" }],
 ];
 
+/** Those of them with a status. Of the others the TypeScript routes do not know that it was Stripe that failed. */
+export const withStatus: ReadonlySet<string> = new Set(unanswered.slice(0, 3).map(([name]) => name));
+/** Stripe fails, which is 400 in our own words, and 500 from the TypeScript routes where they do not know it did. */
+export async function unconfirmed(bench: Bench, name: string, ask: Ask, isKnown: boolean, words: string) {
+  const { compare } = bench;
+  if (!isKnown) await compare.alone(name, "typescript", ask, "front", 500);
+  const native = isKnown
+    ? (await compare.same(name, 400, ask)).native
+    : await compare.alone(name, "native", ask, "front", 400);
+  if (native.status !== 400) return;
+  const { error } = native.json<Readonly<{ error: Readonly<{ code: string; message: string }> }>>();
+  const is = error.code === "validation_failed" && error.message === words;
+  compare.note(name, is ? null : `says ${error.code}: ${error.message}`);
+}
+
 /** Everything that is stored is the same on both sides. */
 export async function same(bench: Bench, name: string) {
   const { compare } = bench;

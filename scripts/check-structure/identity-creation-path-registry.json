@@ -99,7 +99,7 @@
       "label": "Marketplace register route action",
       "kind": "direct-register-client",
       "disposition": "bound",
-      "reason": "The product register form posts through this server-side route action, making it the only non-synthetic HTTP client of the register route; it resolves a registration consent resolution and submits the value it was handed.",
+      "reason": "The product register form posts through this server-side route action, making it the only non-synthetic HTTP client of the register route; it submits the registration consent resolution its page showed with the answer to it, and for a form that brings none the resolution it reads, unaffirmed.",
       "sites": [
         {
           "file": "deployables/corten-pilot/marketplace/src/register.rs",

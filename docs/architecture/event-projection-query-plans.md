@@ -23,10 +23,8 @@ LIMIT $n
 
 The deployed schema must keep these indexes in both `schema.sql` and generated `schema.ts`:
 
-- `event_store_events_tenant_type_global_idx`
+- `event_store_events_type_global_idx`
 - `event_store_events_stream_prefix_global_idx`
-- `event_store_events_context_category_type_global_idx`
-- `event_store_events_context_category_global_idx`
 
 ## Validation
 

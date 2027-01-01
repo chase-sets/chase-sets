@@ -177,6 +177,45 @@ const corrected: Readonly<Record<string, readonly JsonObject[]>> = {
   ],
   svp: [unrated("048", 172), unrated("207", 187)],
 };
+/** Cards of Asian sets that TCGdex marks as ordinary, and single cards it has wrong, each in its language. */
+const sinnoh = ["Torchic", "Empoleon", "Infernape", "Torterra LV.X"].map((name, i) => ({
+  localId: String(119 + i),
+  name,
+}));
+const secret = [
+  ...[unrated("188", 187), unrated("100", 187), unrated("142", 187), unrated("190"), unrated("189")],
+  { ...unrated("1", 187), name: "\u30ec\u30b7\u30e9\u30e0ex" },
+  { ...unrated("188", 187), id: "priced", pricing: sold(620, "normal") },
+  {
+    ...unrated("187", 187),
+    id: "both",
+    variants: marks("normal", "reverse"),
+    variants_detailed: reversed([ball("")]).variants_detailed!,
+  },
+  { ...unrated("152", 187), id: "filled", variants_detailed: filled },
+  { ...unrated("149", 187), id: "foil", variants: marks("holo") },
+];
+const holos = [
+  ...[unrated("048", 172), unrated("047", 172)],
+  {
+    ...unrated("52", 172),
+    id: "both",
+    variants: marks("normal", "reverse"),
+    variants_detailed: reversed([ball("")]).variants_detailed!,
+  },
+  { ...unrated("49", 172), id: "priced", pricing: sold(630, "normal") },
+];
+const marked: readonly (readonly [set: string, language: string, cards: readonly JsonObject[]])[] = [
+  ["dp1", "en", sinnoh],
+  ["dp1", "fr", sinnoh],
+  ["xy10", "en", [{ localId: "111a" }, { localId: "111b" }, { localId: "111a", id: "right", rarity: "Ultra Rare" }]],
+  ["SV8a", "ja", secret],
+  ["SV8a", "zh-tw", secret],
+  ["MF", "ja", secret],
+  ["SV-P", "ja", secret.slice(0, 2)],
+  ["S12a", "ja", holos],
+];
+
 const numbered = (set: string) => (printed[set] ?? corrected[set]!).map((given, i) => card(`${set}-${i + 1}`, given));
 
 /** A set in another language, and what English has at the same ids. */
@@ -410,8 +449,8 @@ export async function setsOfTcgdex(bench: Bench) {
 
   console.info("v4: what passes");
   // Sets in other languages. English is asked once for each card, where the incumbent asks for each of its variants.
-  const abroad = async (tag: string, given: JsonObject) => {
-    const job = await imported("ex13", given);
+  const abroad = async (tag: string, given: JsonObject, set = "ex13") => {
+    const job = await imported(set, given);
     await copy();
     provider.heard();
     const did = await worked();
@@ -439,6 +478,29 @@ export async function setsOfTcgdex(bench: Bench) {
   await abroad("v2-lost-once", { language: "it" });
   provider.says(sets("ex13", cards("ex13", 2), { serie: null }, "de"));
   await abroad("v2-none", { language: "de" });
+  await gone();
+  for (const [set, language, given] of marked) {
+    provider.says(
+      sets(
+        set,
+        given.map((one, i) =>
+          card(`${set}-${String(one.id ?? i + 1)}`, { ...one, id: `${set}-${String(one.id ?? i + 1)}` }),
+        ),
+        {},
+        language,
+      ),
+    );
+    if (language === "en") await both(`v2-${set}-en`, await imported(set));
+    else await abroad(`v2-${set}-${language}`, { language }, set);
+    const facts = await all(
+      native,
+      `SELECT concat_ws(' ',payload#>>'{normalized,cardNumber}',payload#>>'{normalized,name}',payload#>>'{normalized,rarity}',
+          payload#>>'{normalized,cardVariantLabel}') AS facts FROM event_store_events
+         WHERE event_type='catalog.source-observation.recorded' AND payload#>>'{normalized,setId}'='${set}'
+          AND lower(payload->>'languageCode')='${language}' ORDER BY stream_id COLLATE "C"`,
+    );
+    note(`v2-${set}-${language}-facts`, facts.map((row) => row.facts).join(", "));
+  }
   await gone();
 
   // An import that names no set takes each one that TCGdex lists, and lists them again for each.
