@@ -1494,6 +1494,7 @@ it.skipIf(!config)(
             await both("z-behind", await submit([hashed, mapped, changed]));
             // Nothing of a refused one is an Item.
             expect(await stored()).toEqual([changed, reapplied].map((id) => item(itemOf(id))).sort());
+            // Its row says that it changed, if not in what.
             await both("z-behind-reapplied", await reapply([reapplied]));
             // With the row as the import left it, the same card is promoted.
             await inc.query(
@@ -1818,8 +1819,8 @@ const RECEIPTS: readonly string[] = [
   "y-left-again-says=obs_left_changed: promoted; obs_left_dated: promoted; obs_left_known: promoted",
   "z-behind=ran 3 3 3 0 | processed 3",
   "z-behind-says=obs_behind_changed: failed An import changed this source observation while it was being applied. Apply it again.; obs_behind_hash: failed An import changed this source observation while it was being applied. Apply it again.; obs_behind_mapping: failed An import changed this source observation while it was being applied. Apply it again.",
-  "z-behind-reapplied=ran 1 1 1 0 | processed 1",
-  "z-behind-reapplied-says=obs_behind_promoted: failed promotion-target-source-projection-outdated",
+  "z-behind-reapplied=ran 1 1 0 0 | processed 1",
+  "z-behind-reapplied-says=obs_behind_promoted: skipped Source observation is changed.",
   "z-behind-after=ran 2 2 2 0 | processed 2",
   "z-behind-after-says=obs_behind_changed: promoted; obs_behind_hash: promoted",
 ];
