@@ -44,7 +44,7 @@ function marketplaceApiErrorMessage(status: number, body: unknown) {
 
 /**
  * Whether Marketplace answered the command itself. Anything else may have been applied, so it is looked up.
- * The one server error that is an answer says offers can't be accepted right now: it is sent before anything is stored.
+ * The one server error that is an answer says offers can't be accepted right now: it is sent before the offer is accepted.
  */
 function isDefiniteMarketplaceCommandResponse(error: unknown): boolean {
   if (!(error instanceof MarketplaceApiError)) return false;
