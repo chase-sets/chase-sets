@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { correctTcgdexCard } from "./card-corrections";
 import { tcgdexCardReferencesByVariant, tcgdexCardVariants } from "./card-variants";
+import { englishSetIdsOf } from "./english-print-rarity";
 import { tcgdexPokemonTcgProviderProfile as profile } from "./profiles";
 
 type Card = Parameters<typeof correctTcgdexCard>[0];
@@ -267,5 +268,65 @@ describe("curated TCGdex card facts", () => {
       variants_detailed: [{ type: "normal" }, { type: "reverse" }],
     };
     expect(correctTcgdexCard(card, "sm3", "en")).toEqual(card);
+  });
+});
+
+describe("the rarity of Japanese cards TCGdex has none for", () => {
+  const rarityOf = (setId: string, localId: string, rarity?: string, languageCode = "ja") =>
+    correctTcgdexCard({ localId, rarity, set: { cardCount: { official: 100 } } }, setId, languageCode).rarity;
+
+  it.each([
+    ["S9", "013", "Triple Rare"],
+    ["S9", "101", "Ultra Rare"],
+    ["S9", "124", "Hyper rare"],
+    ["S9", "127", "Secret Rare"],
+    ["S9a", "026", "Radiant Rare"],
+    ["S9a", "071", "Character Rare"],
+    ["S9a", "084", "Character Super Rare"],
+    ["S12", "122", "Hyper rare"],
+    ["SV2P", "083", "Illustration rare"],
+    ["SV2P", "084", "Ultra Rare"],
+    ["SV5a", "055", "ACE SPEC Rare"],
+    ["SV7", "103", "Illustration rare"],
+    ["SV7", "135", "Hyper rare"],
+    ["SV8a", "187", "ACE SPEC Rare"],
+    ["SV8a", "207", "Special illustration rare"],
+  ])("reads %s %s as %s, whether TCGdex leaves it out or says None", (setId, localId, rarity) => {
+    expect(rarityOf(setId, localId)).toBe(rarity);
+    expect(rarityOf(setId, localId, "None")).toBe(rarity);
+  });
+
+  // The cards the English prints leave without a rarity. Promoting again fills only cards of these sets.
+  it.each([
+    ["SV2P", "085 090 091 095 096 097 098 099"],
+    ["SV3", "125 129 130 131 132 137 138 139 140 141"],
+    ["SV4K", "071 084 085 086 087 091 092 093 094 095"],
+    ["SV4M", "071 080 085 086 087 091 092 093 094 095"],
+    ["SV7", "094 096 101 114 122 123 124 125 126 131 132 133 134 135"],
+    [
+      "SV8a",
+      "142 146 148 149 152 159 184 187 188 189 190 191 192 193 194 195 196 197 198 199 224 227 228 229 230 231 232 233 234 235 236 237",
+    ],
+  ])("has one for every card of %s without an English print", (setId, localIds) => {
+    for (const localId of localIds.split(" ")) {
+      expect(rarityOf(setId, localId), localId).toEqual(expect.any(String));
+      expect(englishSetIdsOf(`${setId}-${localId}`), localId).not.toEqual([]);
+    }
+  });
+
+  it("leaves a rarity TCGdex states, unlisted cards and other languages alone", () => {
+    expect(rarityOf("S9a", "071", "Rare")).toBe("Rare");
+    expect(rarityOf("S9", "012")).toBeUndefined();
+    expect(rarityOf("S9", "012", "None")).toBe("No rarity mark");
+    expect(rarityOf("S9", "128", "None")).toBeUndefined();
+    expect(rarityOf("S9a", "071", undefined, "zh-tw")).toBeUndefined();
+    expect(rarityOf("sv07", "103")).toBeUndefined();
+  });
+
+  it("does not change the finish", () => {
+    const card = { localId: "101", name: "card", variants: ordinaryOnly, variants_detailed: generated };
+    expect(correctTcgdexCard(card, "S9", "ja").variants).toEqual(
+      correctTcgdexCard(card, "S9", "zh-tw").variants,
+    );
   });
 });
