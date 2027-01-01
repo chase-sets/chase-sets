@@ -555,7 +555,8 @@ it.skipIf(!config)(
 
         // A list (a PostgreSQL array literal) and an object (its
         // JSON.stringify text, array-index keys first) where a text is
-        // expected, and a list where a time is, which PostgreSQL refuses.
+        // expected. PostgreSQL reads a list of one time as that time, and
+        // refuses a list of anything else there.
         await opened("case_c2", {
           sellerAccountId: ['a"b\\', null, 1.5, true, ["c"], { k: "x" }],
           buyerAccountId: [],
@@ -566,6 +567,7 @@ it.skipIf(!config)(
           startedAt: "2026-12-03T00:00:00.000Z",
         });
         await opened("case_t", { openedAt: ["2026-12-01T00:00:00.000Z"] });
+        await opened("case_u", { openedAt: ["not a time"] });
         note("c", await probe());
         await ts();
         await parity();
@@ -578,8 +580,11 @@ it.skipIf(!config)(
           buyer_account_id: '{"9":{"a":"\u00e9","b":null},"10":[1],"en":"x"}',
           inspector_account_id: '{"acc_inspector"}',
         });
-        expect(odd.has("case_t")).toBe(false);
-        expect((await quarantineDetail(native)).blocked.map((b) => b.stream_id)).toContain(stream("case_t"));
+        expect(odd.has("case_t")).toBe(true);
+        expect(odd.has("case_u")).toBe(false);
+        const blocked = (await quarantineDetail(native)).blocked.map((b) => b.stream_id);
+        expect(blocked).toContain(stream("case_u"));
+        expect(blocked).not.toContain(stream("case_t"));
         console.info("c: lists and objects are written as the incumbent sends them, or refused as it is");
 
         // A lost recovery marker with blocked streams in the history: both
@@ -623,7 +628,7 @@ it.skipIf(!config)(
         "d-retry=still blocked",
         "d-retry-none=already resolved",
         "d-retry-incumbent=still-blocked",
-        "c=applied 26 4",
+        "c=applied 27 5",
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'authenticity.authenticity-case-projection' cannot complete rebuild with blocked streams.",
       ]);
