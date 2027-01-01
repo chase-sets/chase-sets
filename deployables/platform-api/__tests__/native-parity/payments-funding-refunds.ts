@@ -43,8 +43,8 @@ export async function tellWallet(bench: Bench, account: string, events: readonly
   await tell(bench, wallet.stream, rows.length === 0 ? [wallet.opened, ...events] : events);
 }
 /** A payment that arrived, and the money of it in its account's wallet. */
-export async function arrives(bench: Bench, n: number, quote: Quote) {
-  await records(bench, n, [...begun(n, quote), paid()]);
+export async function arrives(bench: Bench, n: number, quote: Quote, change: JsonObject = {}) {
+  await records(bench, n, [...begun(n, quote, change), paid()]);
   await tellWallet(bench, accounts.owner, [walletOf(accounts.owner).funded(fundingOf(n), "20.00")]);
 }
 

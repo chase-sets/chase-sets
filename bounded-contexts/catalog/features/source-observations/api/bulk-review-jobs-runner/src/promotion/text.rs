@@ -39,7 +39,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0x27a9_0b96_f61b_51e5
+            0x0175_bf6c_0a6a_50e0
         ),
         whole!("promotion/", "operator-picture.ts", 0xb408_1734_a3fb_dd5f),
         whole!(
@@ -206,7 +206,7 @@ fn the_rules_are_the_incumbent_text() {
             REVIEWS,
             "async function promoteAliasesForObservation(",
             "  // What a review will say of an observation",
-            0xfe21_dbb3_c1cc_308b,
+            0x46d7_6b6f_c4ef_b684,
         ),
         (
             READINESS,
@@ -224,7 +224,7 @@ fn the_rules_are_the_incumbent_text() {
             EXECUTION,
             "function createCatalogDraftFromObservation(",
             "export function requireSourceObservationMappingContract(",
-            0xd5e3_6c6e_2d94_a716,
+            0x6a9e_e45b_eb93_63cf,
         ),
         (
             DOMAIN,
@@ -464,13 +464,13 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX,
             "function normalizeTcgdexImageAsset(",
             "\n}\n",
-            0x8401_b8b1_0817_853a,
+            0x0641_500c_5d59_e8ba,
         ),
         (
             TCGDEX,
             "const PICTURE_TIMEOUT_MS = ",
             "\n}\n",
-            0x7cd0_a84b_02d4_fe44,
+            0xfd09_745d_c5f6_5845,
         ),
         (
             REGISTRY,
