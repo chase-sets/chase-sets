@@ -13,7 +13,10 @@ use chase_sets_projection_runner::{
         steps::{Fault, Steps, Tally, run_steps_fenced},
     },
 };
-use chase_sets_settlement_fulfillment_source_runner::{postgres::stopped, wallet};
+use chase_sets_settlement_fulfillment_source_runner::{
+    postgres::{IDENTITY, PAYMENTS, stopped},
+    wallet,
+};
 use serde_json::{Value, json};
 use std::{num::NonZeroU32, time::Duration};
 
@@ -25,8 +28,10 @@ pub use shipments::{PostageOperations, run_postage_operations};
 
 const FULFILLMENT: &str = "fulfillment";
 const SETTLEMENT: &str = "settlement";
-/// The context this job opens beyond its own, for the wallets.
+/// The context the void job opens beyond its own, for the wallets.
 pub const FURTHER: &[&str] = &[SETTLEMENT];
+/// What finishing purchases opens: also the two that say when money added by card can be spent.
+pub const CHARGING: &[&str] = &[SETTLEMENT, PAYMENTS, IDENTITY];
 
 /// The incumbent's `voidSweepLimit`.
 const BATCH: i64 = 100;

@@ -17,7 +17,6 @@ import type { JsonValue } from "@chase-sets/primitives/json";
 import { createPlatformFeedbackRuntime } from "../../features/platform-feedback/api/runtime";
 import { createPublicDocReviewRuntime } from "../../features/public-doc-reviews/api/runtime";
 import { createCommercialTermsAttentionRuntime } from "../../features/commercial-terms-attention/api/runtime";
-import { createDashboardQueryService } from "../../features/insights-dashboards/read-model/queries";
 import { createOpsDashboardRuntime } from "../../features/insights-dashboards/api/ops-runtime";
 import type { OpsMarketAnalyticsCrossContextPort } from "../../features/insights-dashboards/api/ops-contracts";
 import { createOfferEconomicsRuntime } from "../../features/offer-economics/api/offer-economics-runtime";
@@ -127,7 +126,6 @@ export type PlatformOperationsHostPorts = Readonly<{
 export type PlatformOperationsServices = Readonly<{
   providerConnections: ReturnType<typeof createProviderConnectionsRuntime>;
   db: PgTransactionalPool;
-  insightsDashboards: ReturnType<typeof createDashboardQueryService>;
   opsDashboard: ReturnType<typeof createOpsDashboardRuntime>;
   offerEconomics: ReturnType<typeof createOfferEconomicsRuntime>;
   platformFeedback: ReturnType<typeof createPlatformFeedbackRuntime>;
@@ -257,7 +255,6 @@ export function createPlatformOperationsServices(
   return {
     db: pool,
     providerConnections: createProviderConnectionsRuntime(ports.providerConnectionsCrossContext),
-    insightsDashboards: createDashboardQueryService(new Map()),
     opsDashboard: createOpsDashboardRuntime({ db, crossContext: ports.opsMarketAnalyticsCrossContext }),
     offerEconomics: createOfferEconomicsRuntime({ crossContext: ports.offerEconomicsCrossContext }),
     platformFeedback,

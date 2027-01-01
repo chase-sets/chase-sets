@@ -388,7 +388,7 @@ export const refused = {
 } as const;
 
 /** The same with the names of each object in one order, as a run's digest is of it. */
-const canonical = (value: unknown): unknown => {
+export const canonical = (value: unknown): unknown => {
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.map(canonical);
   const sorted = Object.entries(value).sort(([left], [right]) => (left < right ? -1 : 1));

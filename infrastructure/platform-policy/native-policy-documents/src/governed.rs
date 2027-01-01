@@ -10,8 +10,9 @@ use crate::{
     reads::{Policy, Wrong, document_at},
     replace, unknown,
 };
+use chase_sets_api_mounts::coerce;
 use chase_sets_event_store::{Pool, now};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 pub const UNREADABLE: &str =
     "The value in effect cannot be read. Replace it now before you schedule a later one.";
@@ -32,6 +33,25 @@ pub fn decoded(policy: impl Policy, stored: &Value) -> Result<Value, Stop> {
         Wrong::Refused(words) => Stop::Refused(words),
         Wrong::Unread => Stop::refused(NO_TEXT),
     })
+}
+
+/// `Number(record[name])`, which is NaN for what is no number.
+pub fn number(fields: &Map<String, Value>, name: &str) -> Result<f64, Stop> {
+    let number = fields.get(name).map_or(Some(f64::NAN), coerce::number);
+    number.ok_or_else(|| Stop::refused(NO_TEXT))
+}
+
+/// The first name that is none of these, in the order of `Object.keys`: a name that is a place in a list comes
+/// before the others.
+pub fn beside<'a>(fields: &'a Map<String, Value>, known: &[&str]) -> Option<&'a str> {
+    let place = |name: &str| {
+        let place = name.parse::<u32>().ok();
+        place.filter(|place| *place != u32::MAX && place.to_string() == name)
+    };
+    let others = fields.keys().map(String::as_str);
+    others
+        .filter(|name| !known.contains(name))
+        .min_by_key(|name| place(name).unwrap_or(u32::MAX))
 }
 
 /// Stores what a body says of a policy, from now on or from later on. What is from now on changes the document in
@@ -89,4 +109,37 @@ pub async fn set(
         &made["version"],
         is_later && id.is_none(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_beside_the_known_is_found_in_the_order_of_javascript() {
+        let first = |fields: Value| {
+            let found = beside(fields.as_object().unwrap(), &["a", "7"]);
+            found.map(str::to_owned)
+        };
+        assert_eq!(first(json!({ "a": 1, "7": 1 })), None);
+        assert_eq!(first(json!({ "c": 1, "a": 1, "b": 1 })).unwrap(), "c");
+        let places = json!({ "": 1, "01": 1, "4294967295": 1, "12": 1, "7": 1, "9": 1 });
+        assert_eq!(first(places).unwrap(), "9");
+        assert_eq!(
+            first(json!({ "4294967295": 1, "b": 1 })).unwrap(),
+            "4294967295"
+        );
+    }
+
+    #[test]
+    fn a_number_is_read_as_javascript_reads_it() {
+        let fields =
+            json!({ "text": " 0x10 ", "none": null, "list": [7], "odd": { "toString": 1 } });
+        let read = |name| number(fields.as_object().unwrap(), name);
+        assert_eq!(read("text"), Ok(16.0));
+        assert_eq!(read("none"), Ok(0.0));
+        assert_eq!(read("list"), Ok(7.0));
+        assert!(read("absent").unwrap().is_nan());
+        assert_eq!(read("odd"), Err(Stop::refused(NO_TEXT)));
+    }
 }

@@ -183,6 +183,21 @@ async function pages(width, theme) {
     main.getByRole("link", { name: "Add funds to pay from your balance" }).and(page.locator(":visible")),
   ).toHaveCount(1);
   await check(page, "checkout", theme);
+  // A new account's limits and waiting money, and an account that holds as much as it may.
+  await as(context, "funder_new");
+  await visit(page, "/account/desk/money");
+  await expect(main.getByText("There’s room for $1,940.00 more.")).toBeVisible();
+  await expect(main.getByText("$10.00 you added can’t be spent yet.")).toBeVisible();
+  await check(page, "money-new-account", theme);
+  await visit(page, add);
+  await expect(main.getByRole("link", { name: "$100.00", exact: true })).toBeVisible();
+  await expect(main.getByRole("link", { name: "$250.00", exact: true })).toHaveCount(0);
+  await check(page, "amount-new-account", theme);
+  await as(context, "funder_full");
+  await visit(page, "/account/desk/money");
+  await expect(main.getByText("There’s room for $3.00 more.")).toBeVisible();
+  await expect(main.getByRole("link", { name: "Add funds" })).toHaveCount(0);
+  await check(page, "money-at-cap", theme);
   await as(context, "funder_off");
   await visit(page, add);
   await expect(main.getByText("Adding funds isn’t open yet.")).toBeVisible();
