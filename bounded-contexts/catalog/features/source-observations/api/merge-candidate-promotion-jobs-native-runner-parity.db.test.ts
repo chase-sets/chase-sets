@@ -901,6 +901,7 @@ it.skipIf(!config)(
           finish: keyof typeof printedIn,
           revision: string,
           rarity = "Common",
+          name = "Empoleon",
         ) => {
           const [variant, variants] = printedIn[finish];
           const products = [id, id + "-" + finish].map((key) => ({
@@ -909,11 +910,11 @@ it.skipIf(!config)(
           }));
           return pokemon(id, number, {
             ...{ variant: { ...variant, parallelSet: false, isPrimaryImage: true }, variants },
-            card: { ...tcgdexCard.card, localId: number, rarity },
+            card: { ...tcgdexCard.card, localId: number, rarity, name },
             mergeIdentity: { ...tcgdexCard.mergeIdentity, cardNumber: number, variant: variant.key },
             catalogHashMaterial: {
               ...tcgdexCard.catalogHashMaterial,
-              id: "sv01-" + number,
+              ...{ id: "sv01-" + number, name },
               variant: variant.key,
               revision,
             },
@@ -939,6 +940,44 @@ it.skipIf(!config)(
         await pictured("p-finished-again", await submit());
         for (const at of [0, 1]) await inFinish("obs_finish_" + at, `40${at}`, "standard", "back");
         await pictured("p-finished-back", await submit());
+        // TCGdex corrects the name of an applied card. Its Item goes by it while nobody gave it another one.
+        await scene("recalled");
+        const renamed = ["corrected", "corrected and foil", "titled by an operator", "the same"] as const;
+        const called = async (revision: string, name: string, finish: keyof typeof printedIn = "standard") => {
+          for (const [at, label] of renamed.entries())
+            await inFinish(
+              ...(["obs_renamed_" + at, `41${at}`, at === 1 ? finish : "standard", revision, "Common"] as const),
+              label === "the same" ? "Empoleon" : name,
+            );
+        };
+        for (const [at, label] of renamed.entries())
+          await matched(label, [await inFinish("obs_renamed_" + at, `41${at}`, "standard", "first")]);
+        await submit();
+        await drained(picturing, otherControl);
+        const renamedItem = (label: string) => "catalog.item-" + catalogMergeCandidateTargetId(idOf(label));
+        await services.items.commandHandler({
+          streamId: renamedItem("titled by an operator"),
+          command: { type: "ReviseCatalogItemMetadata", title: english("Empoleon Level X") },
+          context: others,
+        });
+        const renames = async (tag: string) => {
+          await pictured(tag, await submit());
+          for (const label of renamed) {
+            const titles = await all(
+              native,
+              `SELECT payload#>>'{title,values,en}' AS title FROM event_store_events WHERE stream_id=$1
+                AND event_type IN ('catalog.catalog-item.created','catalog.catalog-item.metadata-revised')
+                ORDER BY stream_version`,
+              [renamedItem(label)],
+            );
+            note(`${tag}-${label}`, titles.map(({ title }) => title).join(" > "));
+          }
+        };
+        await called("corrected", "Empoleon LV.X", "foil");
+        await renames("p-renamed");
+        await renames("p-renamed-again");
+        await called("back", "Empoleon", "foil");
+        await renames("p-renamed-back");
         // One that an operator gave the Item is not replaced, nor is another one asked for.
         await scene("operated");
         const supplied = scryfall("operated.png", { status: 404 });
@@ -2096,6 +2135,27 @@ const RECEIPTS: readonly string[] = [
   "p-finished-back=ran 7 7 2 0 | processed 7",
   "p-finished-back-says=both: skipped-not-eligible Catalog Merge Candidate application is already complete.; foil and rarer: promoted create; foil: promoted create; holder: skipped-not-eligible Catalog Merge Candidate application is already complete.; taken: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown and rarer: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "p-finished-back-kept=0 asked, 0 kept",
+  "p-renamed=ran 4 4 2 0 | processed 4",
+  "p-renamed-says=corrected and foil: promoted create; corrected: promoted create; the same: skipped-not-eligible Catalog Merge Candidate application is already complete.; titled by an operator: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "p-renamed-kept=0 asked, 0 kept",
+  "p-renamed-corrected=Empoleon > Empoleon LV.X",
+  "p-renamed-corrected and foil=Empoleon > Empoleon LV.X",
+  "p-renamed-titled by an operator=Empoleon > Empoleon Level X",
+  "p-renamed-the same=Empoleon",
+  "p-renamed-again=ran 4 4 0 0 | processed 4",
+  "p-renamed-again-says=corrected and foil: skipped-not-eligible Catalog Merge Candidate application is already complete.; corrected: skipped-not-eligible Catalog Merge Candidate application is already complete.; the same: skipped-not-eligible Catalog Merge Candidate application is already complete.; titled by an operator: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "p-renamed-again-kept=0 asked, 0 kept",
+  "p-renamed-again-corrected=Empoleon > Empoleon LV.X",
+  "p-renamed-again-corrected and foil=Empoleon > Empoleon LV.X",
+  "p-renamed-again-titled by an operator=Empoleon > Empoleon Level X",
+  "p-renamed-again-the same=Empoleon",
+  "p-renamed-back=ran 4 4 2 0 | processed 4",
+  "p-renamed-back-says=corrected and foil: promoted create; corrected: promoted create; the same: skipped-not-eligible Catalog Merge Candidate application is already complete.; titled by an operator: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "p-renamed-back-kept=0 asked, 0 kept",
+  "p-renamed-back-corrected=Empoleon > Empoleon LV.X > Empoleon",
+  "p-renamed-back-corrected and foil=Empoleon > Empoleon LV.X > Empoleon",
+  "p-renamed-back-titled by an operator=Empoleon > Empoleon Level X",
+  "p-renamed-back-the same=Empoleon",
   "p-operated=ran 2 2 0 0 | processed 2",
   "p-operated-says=operated magic: skipped-not-eligible Catalog Merge Candidate application is already complete.; operated: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "p-operated-kept=0 asked, 0 kept",
