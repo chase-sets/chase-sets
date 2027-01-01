@@ -161,6 +161,10 @@ export async function setsOfYugioh(bench: Bench) {
   provider.says({ [LIST]: answer(listed) });
   await both("kc-unknown-code", await cards({ setId: "none", setName: null }));
   await both("kc-nameless-code", await cards({ setId: "nul", setName: null }));
+  const undated = { set_name: "Without A Date", set_code: "WAD-001" };
+  const named = PRO + "cardinfo.php?cardset=Without+A+Date";
+  provider.says({ [LIST]: answer(listed), [named]: answer({ data: [card(1, [print("1", "Common", undated)])] }) });
+  await both("kc-by-code", await cards({ setId: "wad", setName: null }));
   await gone();
   console.info("kc: what YGOPRODeck refuses");
 
