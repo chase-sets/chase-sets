@@ -236,6 +236,8 @@ describeDb("a set's TCGplayer card request", () => {
       ["itm_fearow", "Fearow \u03b4", "18", "standard"],
       ["itm_fearow_reverse", "Fearow \u03b4", "18", "reverse-holo"],
       ["itm_mew", "Mew", "7", "holofoil"],
+      ["itm_ralts", "Ralts", "60", "standard"],
+      ["itm_gulpin", "Gulpin", "46", "reverse-holo"],
     ] as const) {
       await services.items.commandHandler({
         streamId: `catalog.item-${itemId}`,
@@ -262,6 +264,19 @@ describeDb("a set's TCGplayer card request", () => {
         ],
       );
     }
+    // Linked on its stream, which the read model has not reached yet.
+    await services.items.commandHandler({
+      streamId: "catalog.item-itm_ralts",
+      command: { type: "LinkExternalCatalogItemReference", providerKey: "tcgplayer", externalKey: "product:9" },
+      context: testContext,
+    });
+    // The ordinary finish of this card still waits for its review.
+    await pool.query(
+      `INSERT INTO catalog_merge_candidates (candidate_id, scope_record_id, identity_fingerprint, status,
+        identity_json, proposed_catalog_item_facts_json, promotion_intent)
+       VALUES ('cand_gulpin', 'scope-pokemon', 'cand_gulpin', 'ready', $1, '{"name":"Gulpin"}', 'create-catalog-item')`,
+      [JSON.stringify({ productForm: "single", languageCode: "en", collectorNumber: "46", variantKey: "standard" })],
+    );
     await pool.query(
       "INSERT INTO catalog_items (catalog_item_id, title, status) VALUES ('itm_elsewhere', 'Mew', 'active')",
     );
@@ -281,6 +296,8 @@ describeDb("a set's TCGplayer card request", () => {
         products: [
           { productId: 1, productName: "Fearow (Delta Species)", number: "018/101" },
           { productId: 2, productName: "Mew", number: "007/101" },
+          { productId: 3, productName: "Ralts", number: "060/101" },
+          { productId: 4, productName: "Gulpin", number: "046/101" },
         ],
       },
       unitKey: "tcgplayer:pokemon:single-card:source-observation-import",
@@ -290,17 +307,22 @@ describeDb("a set's TCGplayer card request", () => {
       eventStore: store,
     });
     expect(answer).toMatchObject({
-      recorded: 2,
+      recorded: 3,
       unchanged: 0,
-      exclusions: [{ productId: 2, code: "marketplace-product-on-another-item" }],
+      exclusions: [
+        { productId: 2, code: "marketplace-product-on-another-item" },
+        { productId: 3, code: "catalog-item-refused" },
+      ],
     });
     const { rows } = await pool.query(
       `SELECT stream_id, payload->>'externalKey' AS key FROM event_store_events
         WHERE event_type = 'catalog.catalog-item.external-catalog-item-reference-linked' ORDER BY global_position`,
     );
     expect(rows).toEqual([
+      { stream_id: "catalog.item-itm_ralts", key: "product:9" },
       { stream_id: "catalog.item-itm_fearow", key: "product:1" },
       { stream_id: "catalog.item-itm_fearow_reverse", key: "product:1:reverse-holofoil" },
+      { stream_id: "catalog.item-itm_gulpin", key: "product:4:reverse-holofoil" },
     ]);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TcgplayerCardProduct } from "../../../../operator-session/domain/extension/card-products/contract";
-import { matchPokemonCardProducts } from "./pokemon-card-product-matching";
+import { matchPokemonCardProducts, type PendingFinish } from "./pokemon-card-product-matching";
 
 const card = (productId: number, productName: string, number?: string): TcgplayerCardProduct => ({
   productId,
@@ -19,10 +19,12 @@ function match(
   products: readonly TcgplayerCardProduct[],
   printings: readonly ReturnType<typeof item>[],
   references: readonly (readonly [catalogItemId: string, externalKey: string])[] = [],
+  pending: readonly PendingFinish[] = [],
 ) {
   const result = matchPokemonCardProducts({
     products,
     printings,
+    pending,
     references: references.map(([catalogItemId, externalKey]) => ({ catalogItemId, externalKey })),
   });
   return {
@@ -54,6 +56,7 @@ describe("matching a set's TCGplayer cards to Pokemon Items", () => {
 
   it.each([
     ["a stamp", "Altaria - BW48 (Prerelease) [Staff]", "BW48", "card-version-unknown"],
+    ["a stamp beside the repeated number", "Altaria (BW48 Staff)", "BW48", "card-version-unknown"],
     ["a foil it does not know", "Altaria - BW48 (Cosmos Holo)", "BW48", "card-version-unknown"],
     ["another name", "Swablu - BW48", "BW48", "card-name-differs"],
     ["an ordinary card where the Item is a delta species", "Fearow", "BW49", "card-name-differs"],
@@ -159,6 +162,46 @@ describe("matching a set's TCGplayer cards to Pokemon Items", () => {
     });
     // With nothing to add, a product that is linked already is not listed as left out.
     expect(match([card(1, "Mewtwo", "007/101")], [standard], [kept])).toEqual({ links: [kept], left: [] });
+  });
+
+  it("gives no shared key where a finish is a product of its own", () => {
+    const printings = [item("Mew", "7", "standard"), item("Mew", "7", "reverse-holo")];
+    for (const mark of ["Reverse Holofoil", "Reverse Holo", "7 - Non-Holo", "Holo"])
+      expect(match([card(1, "Mew", "007/101"), card(2, `Mew (${mark})`, "007/101")], printings)).toEqual({
+        links: [],
+        left: [
+          [2, "card-version-unknown"],
+          [1, "marketplace-product-ambiguous"],
+        ],
+      });
+    // A promo foil is another card, and says nothing about the set's own finishes.
+    expect(match([card(1, "Mew", "007/101"), card(2, "Mew (Cosmos Holo)", "007/101")], printings).links).toHaveLength(
+      2,
+    );
+  });
+
+  it("keeps the plain key for a finish that waits for its Item", () => {
+    const mew = card(1, "Mew", "007/101");
+    const reverse = item("Mew", "7", "reverse-holo");
+    const linked: [string, string] = ["7/reverse-holo", "product:1:reverse-holofoil"];
+    const pending = [{ number: "007", variantKey: "standard" }];
+    expect(match([mew], [reverse], [], pending)).toEqual({ links: [linked], left: [] });
+    expect(match([mew], [reverse, item("Mew", "7", "standard")], [linked])).toEqual({
+      links: [linked, ["7/standard", "product:1"]],
+      left: [],
+    });
+    const first = item("Abra", "43", "1st-edition");
+    expect(match([card(1, "Abra", "043/102")], [first], [], [{ number: "43", variantKey: "shadowless" }])).toEqual({
+      links: [],
+      left: [[1, "catalog-item-missing"]],
+    });
+  });
+
+  it("says when the ordinary finish can't have the plain key", () => {
+    const kept: [string, string] = ["7/reverse-holo", "product:1"];
+    expect(
+      match([card(1, "Mew", "7")], [item("Mew", "7", "standard"), item("Mew", "7", "reverse-holo")], [kept]),
+    ).toEqual({ links: [kept], left: [[1, "marketplace-product-on-another-item"]] });
   });
 
   it("does not choose between two products or two Items", () => {

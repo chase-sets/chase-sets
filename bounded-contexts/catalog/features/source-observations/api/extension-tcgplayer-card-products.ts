@@ -21,13 +21,19 @@ import {
   type CardProductMatches,
   type CatalogCardPrinting,
 } from "./providers/tcgplayer/card-product-matching";
-import { matchPokemonCardProducts } from "./providers/tcgplayer/pokemon-card-product-matching";
+import { matchPokemonCardProducts, type PendingFinish } from "./providers/tcgplayer/pokemon-card-product-matching";
 
 const providerKey = "tcgplayer";
 const externalKeyOf = (productId: number) => `product:${productId}`;
 const sharedKeysOf = (productId: number) =>
   tcgplayerSharedPrintings.map(({ sharedPrinting }) => tcgplayerSharedProductKey(String(productId), sharedPrinting));
 const productIdOf = (externalKey: string) => Number(/^product:([1-9]\d*)$/.exec(externalKey)?.[1] ?? 0);
+
+function hasAnotherProduct(state: typeof initialCatalogItemState, externalKey: string): boolean {
+  return state.externalCatalogItemReferences.some(
+    (held) => held.providerKey === providerKey && held.externalKey.split(":")[1] !== externalKey.split(":")[1],
+  );
+}
 
 /**
  * Gives the Items of one scope the TCGplayer product id of their exact printing. Their own card source has
@@ -74,11 +80,29 @@ export async function linkTcgplayerCardProducts(
       ],
     )
   ).rows;
+  const pending =
+    game === "pokemon"
+      ? (
+          await input.db.query<PendingFinish>(
+            `SELECT DISTINCT candidate.identity_json->>'collectorNumber' AS "number",
+                    candidate.identity_json->>'variantKey' AS "variantKey"
+               FROM catalog_merge_candidates candidate
+              WHERE candidate.scope_record_id = $1 AND candidate.status <> 'rejected'
+                AND candidate.identity_json->>'productForm' = 'single'
+                AND candidate.identity_json->>'languageCode' = 'en'
+                AND candidate.identity_json->>'collectorNumber' IS NOT NULL
+                AND (candidate.status <> 'promoted' OR NOT EXISTS (
+                  SELECT 1 FROM catalog_items item WHERE item.catalog_item_id = candidate.applied_catalog_item_id))`,
+            [input.scopeRecordId],
+          )
+        ).rows
+      : [];
   const { matches, exclusions } =
     game === "pokemon"
       ? matchPokemonCardProducts({
           products: input.post.products,
           printings,
+          pending,
           references: references.map((row) => ({ externalKey: row.external_key, catalogItemId: row.catalog_item_id })),
         })
       : matchByVersion(game, input.post.products, printings, references);
@@ -87,7 +111,12 @@ export async function linkTcgplayerCardProducts(
     codec: createPassthroughDomainEventCodec<CatalogItemEvent>(),
     initialState: () => initialCatalogItemState,
     evolve: evolveCatalogItem,
-    decide: decideCatalogItem,
+    decide: (state, command) => {
+      // The read model these matches come from may not show a product the Item was given since.
+      if (command.type === "LinkExternalCatalogItemReference" && hasAnotherProduct(state, command.externalKey))
+        throw new CatalogDomainError("The Catalog Item has another TCGplayer product.");
+      return decideCatalogItem(state, command);
+    },
   });
   let recorded = 0;
   const refused: CardProductMatches["exclusions"][number][] = [];
