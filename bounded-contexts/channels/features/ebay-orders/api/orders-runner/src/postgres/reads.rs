@@ -27,19 +27,24 @@ pub(crate) const CLAIM: &str = "WITH due AS (
        SELECT reads.connection_id,binding.binding_id,link.counted_from FROM channels_ebay_order_reads reads
        JOIN channels_ebay_seller_bindings binding ON binding.current_connection_id=reads.connection_id
          AND binding.account_id=reads.account_id AND binding.environment=$1 AND binding.capabilities ? 'orders'
-       CROSS JOIN LATERAL (SELECT min(counted_from) AS counted_from FROM channels_ebay_sale_links
-         WHERE connection_id=reads.connection_id AND (ended_at IS NULL OR ended_at>now()-interval '2592000 seconds')) link
+       CROSS JOIN LATERAL (SELECT least(min(counted_from),(SELECT min(stock.updated_at)-interval '86400 seconds'
+  FROM channels_ebay_listing_stock stock WHERE stock.connection_id=reads.connection_id AND stock.status='added')) AS counted_from
+         FROM channels_ebay_sale_links WHERE connection_id=reads.connection_id AND (ended_at IS NULL OR ended_at>now()-interval '2592000 seconds')) link
        WHERE reads.due_at<=now() AND (reads.lease_until IS NULL OR reads.lease_until<=now())
          AND link.counted_from IS NOT NULL
        ORDER BY reads.due_at,reads.connection_id LIMIT 1 FOR UPDATE OF reads SKIP LOCKED)
      UPDATE channels_ebay_order_reads reads SET lease_id=gen_random_uuid(),lease_until=clock_timestamp()+interval '3 minutes'
      FROM due WHERE reads.connection_id=due.connection_id
      RETURNING reads.connection_id,reads.account_id,due.binding_id::text,now() AS now,reads.failures,due.counted_from,reads.read_through,
-       reads.recheck_through,reads.recheck_started_at,reads.lease_id::text";
+       reads.recheck_through,
+       CASE WHEN reads.added_cards_read_at IS NULL AND reads.recheck_through IS NULL THEN NULL
+         ELSE reads.recheck_started_at END AS recheck_started_at,reads.lease_id::text";
 pub(crate) const HOLD: &str = "UPDATE channels_ebay_order_reads SET lease_until=clock_timestamp()+interval '3 minutes'
      WHERE connection_id=$1 AND lease_id=$2::text::uuid AND lease_until>clock_timestamp() RETURNING connection_id";
 pub(crate) const FINISH: &str = "UPDATE channels_ebay_order_reads SET lease_id=NULL,lease_until=NULL,read_through=$3,recheck_through=$4,
-     recheck_started_at=$5,failures=0,problem=NULL,due_at=$6
+     recheck_started_at=$5,failures=0,problem=NULL,due_at=$6,
+     added_cards_read_at=CASE WHEN $4::timestamptz IS NULL AND $5::timestamptz IS NOT NULL
+       THEN coalesce(added_cards_read_at,now()) ELSE added_cards_read_at END
      WHERE connection_id=$1 AND lease_id=$2::text::uuid";
 pub(crate) const FAIL: &str = "UPDATE channels_ebay_order_reads SET lease_id=NULL,lease_until=NULL,failures=$3,problem=$4,
      due_at=now()+make_interval(secs=>$5),read_through=$6 WHERE connection_id=$1 AND lease_id=$2::text::uuid";
@@ -93,7 +98,7 @@ pub(crate) const MOVE: &str = "UPDATE channels_ebay_order_lines
      WHERE connection_id=$1 AND order_id=$2 AND line_item_id=$3 AND checked_at IS NULL RETURNING order_id";
 /// The stock change a recorded sale caused gets a moment to arrive before the listing is
 /// compared with eBay.
-pub(crate) const SOON: &str = "UPDATE channels_ebay_sale_links link SET check_due_at=now()+interval '2 minutes'
+pub const SOON: &str = "UPDATE channels_ebay_sale_links link SET check_due_at=now()+interval '2 minutes'
      FROM channels_ebay_order_lines line WHERE line.connection_id=$1 AND line.order_id=$2 AND line.line_item_id=$3
        AND link.connection_id=line.connection_id AND link.external_listing_id=line.external_listing_id
        AND link.check_due_at>now()+interval '2 minutes'";

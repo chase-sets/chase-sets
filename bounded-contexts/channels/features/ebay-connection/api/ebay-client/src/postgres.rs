@@ -37,6 +37,24 @@ impl Credential {
     }
 }
 
+/// Whose a Connection of eBay's is, one that ended too.
+pub struct Owner {
+    pub account: Option<String>,
+    pub environment: String,
+}
+
+/// `lockEbayConnectionBinding`: it stays locked until the transaction ends.
+pub async fn owner(handler: &Handler<'_>, connection: &str) -> Result<Option<Owner>, Error> {
+    let rows = handler.rows(BINDING, &[&connection]).await?;
+    let Some(binding) = rows.first() else {
+        return Ok(None);
+    };
+    Ok(Some(Owner {
+        account: binding.try_get(1).map_err(|_| Error::State)?,
+        environment: binding.try_get(2).map_err(|_| Error::State)?,
+    }))
+}
+
 /// The credential of `connection`, whose binding stays locked. None where the
 /// incumbent refuses with `stale-authorization`: the Connection is not the
 /// binding's current one, or its credential is missing or not its own.
@@ -109,38 +127,65 @@ pub struct Grant {
     pub access_token: Zeroizing<String>,
 }
 
+/// Why eBay cannot be asked about a seller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ungranted {
+    /// This deployment has no eBay application or no key that opens the credential.
+    Here,
+    /// `current` finds no credential.
+    Missing,
+    /// eBay's other environment issued it, it does not allow `sellerSetup`, or its access token
+    /// is past its time.
+    NotCurrent,
+}
+
 /// The grant of `connection`, whose binding stays locked until the caller's transaction
-/// ends (`withSellerSetupCredential`). eBay is asked after that, never within it.
-///
-/// None where the incumbent refuses: without an eBay application or a keyring here, where
-/// `current` finds no credential, for one that eBay's other environment issued, that does
-/// not allow `sellerSetup` or does not open, and once the access token is past its time.
+/// ends (`withSellerSetupCredential`). eBay is asked after that, never within it. None where
+/// the incumbent refuses.
 pub async fn grant(
     handler: &Handler<'_>,
     custody: &Custody,
     account: &str,
     connection: &str,
 ) -> Result<Option<Grant>, Error> {
-    let credential = current(handler, account, connection).await?;
-    let (Some(_), Some(keyring), Some(credential)) = (&custody.ebay, &custody.keyring, credential)
-    else {
-        return Ok(None);
+    let granted = granted(handler, custody, account, connection).await?;
+    Ok(granted.ok())
+}
+
+/// `grant`, and why there is none.
+pub async fn granted(
+    handler: &Handler<'_>,
+    custody: &Custody,
+    account: &str,
+    connection: &str,
+) -> Result<Result<Grant, Ungranted>, Error> {
+    if custody.ebay.is_none() {
+        return Ok(Err(Ungranted::Here));
+    }
+    let Some(credential) = current(handler, account, connection).await? else {
+        return Ok(Err(Ungranted::Missing));
     };
     if !custody.issued(&credential.envelope) || !credential.allows(SELLER_SETUP) {
-        return Ok(None);
+        return Ok(Err(Ungranted::NotCurrent));
     }
-    let Ok(tokens) = keyring.open(&credential.envelope, &credential.sealed) else {
-        return Ok(None);
+    let keyring = custody.keyring.as_ref();
+    let opened = keyring.map(|keyring| keyring.open(&credential.envelope, &credential.sealed));
+    let Some(Ok(tokens)) = opened else {
+        return Ok(Err(Ungranted::Here));
     };
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = since.map_err(|_| Error::State)?.as_millis();
     let good = tokens
         .access()
         .is_some_and(|(_, ends)| u128::try_from(ends).is_ok_and(|ends| ends > now));
-    Ok(good.then_some(Grant {
-        credential,
-        access_token: tokens.access_token,
-    }))
+    Ok(if good {
+        Ok(Grant {
+            credential,
+            access_token: tokens.access_token,
+        })
+    } else {
+        Err(Ungranted::NotCurrent)
+    })
 }
 
 /// Stores `tokens` in a credential whose binding is locked and that held `before`, and
