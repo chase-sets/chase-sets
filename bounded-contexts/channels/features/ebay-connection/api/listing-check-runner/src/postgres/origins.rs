@@ -1,6 +1,6 @@
 //! Which eBay listing a card in stock was added from, and whether it may still sell there.
 use crate::origins::Reading;
-use chase_sets_channels_ebay::card_origins::{ADDED, FOUND, LAG, LATEST, TO_ADD};
+use chase_sets_channels_ebay::card_origins::{ADDED, DAY, FOUND, LAG, LATEST, TO_ADD};
 use chase_sets_projection_runner::postgres::{Error, Handler};
 use chrono::{DateTime, Utc};
 
@@ -19,7 +19,7 @@ pub(crate) async fn found(
         return Ok(());
     };
     if handler
-        .rows(LATEST, &[&binding, &started])
+        .rows(LATEST, &[&binding, &started, &DAY])
         .await?
         .is_empty()
     {
