@@ -763,7 +763,9 @@ export async function heldUp(bench: Bench) {
     ["a release without an answer", released, letGo(bench, freed.hold, of(freed.wish))],
     ["a checkout without an answer", placed, unanswered],
   ] as const) {
-    await slowly(bench, "inventory", kind, () => told(bench, title, 500, ask, "internal_error"));
+    await slowly(bench, "inventory", kind, async () => {
+      await told(bench, title, 500, ask, "internal_error");
+    });
     await align(bench, "inventory");
   }
   const stored = await count(bench);
