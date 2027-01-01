@@ -234,6 +234,7 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "PLATFORM_CONTROL_DATABASE_URL" => Some("postgresql://nobody@localhost:1/control".into()),
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS" => Some("200".into()),
         "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL" => Some("https://photos.example.test".into()),
+        "NATIVE_SCRYDEX_CREDENTIALS" => Some("missing".into()),
         "STRIPE_PUBLISHABLE_KEY" => Some("pk_test_fixture".into()),
         "NATIVE_STRIPE_SECRET_KEY" => Some("sk_test_fixture".into()),
         "STRIPE_CONNECT_WEBHOOK_SECRET" => Some("whsec_fixture".into()),
