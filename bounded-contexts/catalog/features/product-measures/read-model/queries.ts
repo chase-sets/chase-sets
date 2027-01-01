@@ -18,11 +18,7 @@ export type CatalogProductMeasureProfileRow = Readonly<{
 
 export type CatalogResolvedProductMeasureRow = Readonly<{
   product_id: string;
-  catalog_item_id: string;
-  selected_options: readonly { dimensionId: string; optionId: string }[];
   measure_snapshot: ProductMeasureSnapshot | null;
-  missing_reason: string | null;
-  updated_at: string;
 }>;
 
 /**
@@ -95,40 +91,6 @@ export async function listResolvedProductMeasuresByProductIds(db: PgQueryable, p
     [productIds],
   );
   return result.rows;
-}
-
-export async function listResolvedProductMeasures(db: PgQueryable, catalogItemId?: string | null) {
-  const values: string[] = [];
-  const where = catalogItemId ? "WHERE catalog_item_id = $1" : "";
-  if (catalogItemId) {
-    values.push(catalogItemId);
-  }
-  const result = await db.query<{
-    product_id: string;
-    catalog_item_id: string;
-    selected_options: unknown;
-    measure_snapshot: unknown;
-    missing_reason: string | null;
-    updated_at: string;
-  }>(
-    catalogIsoUtcListSql(
-      `SELECT *
-     FROM catalog_resolved_product_measures
-     ${where}
-     ORDER BY catalog_item_id ASC, product_id ASC`,
-      "updated_at",
-    ),
-    values,
-  );
-
-  return result.rows.map((row) => ({
-    ...row,
-    selected_options: selectedOptionsFromUnknown(row.selected_options),
-    measure_snapshot:
-      typeof row.measure_snapshot === "object" && row.measure_snapshot !== null
-        ? (row.measure_snapshot as ProductMeasureSnapshot)
-        : null,
-  }));
 }
 
 /** The Fields that hold one text, which are the only ones a profile can match. */

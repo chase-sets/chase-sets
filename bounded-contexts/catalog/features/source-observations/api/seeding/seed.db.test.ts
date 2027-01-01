@@ -20,6 +20,7 @@ import { seedContext } from "../../../../support/seed-support/context";
 import { localizedTextMapFromEnglish } from "../../../../support/runtime-support/common";
 import type { BlueprintId, CatalogItemId, CategoryId, DisplayTemplateId, FieldId } from "../../../../ids";
 import { seedCatalogItems } from "../../../catalog-items/api/seed";
+import { itemProductsSql } from "../../../product-measures/read-model/item-products.test-support";
 import { readChannelItemSets, readChannelPickProducts } from "../../../product-measures/read-model/pick-products";
 import { tcgplayerOnePieceSingleCardProofDetail } from "../providers/tcgplayer/adapter";
 import { seedReferenceData } from "../../../reference-data/api/seed";
@@ -83,10 +84,10 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
     const fixture = tcgplayerOnePieceSingleCardProofDetail;
     const sku = String(fixture.skus[0]!.sku);
     const result = await pool.query<{ product_id: string }>(
-      `SELECT product.product_id FROM catalog_resolved_product_measures product
-       JOIN catalog_external_product_references ref ON ref.catalog_item_id=product.catalog_item_id
+      `SELECT product.product_id FROM (${itemProductsSql}) AS product
+       JOIN catalog_external_product_references ref ON ref.catalog_item_id=$1
          AND ref.selected_options @> product.selected_options AND product.selected_options @> ref.selected_options
-       WHERE product.catalog_item_id=$1 AND ref.provider_key='tcgplayer' AND ref.external_key=$2`,
+       WHERE ref.provider_key='tcgplayer' AND ref.external_key=$2`,
       [catalogItemId, "sku:" + sku],
     );
     expect(result.rows).toHaveLength(1);
@@ -117,8 +118,8 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
       },
     ];
     const played = await pool.query<{ product_id: string }>(
-      `SELECT product_id FROM catalog_resolved_product_measures
-       WHERE catalog_item_id=$1 AND selected_options @> $2::jsonb AND $2::jsonb @> selected_options`,
+      `SELECT product_id FROM (${itemProductsSql}) AS product
+       WHERE selected_options @> $2::jsonb AND $2::jsonb @> selected_options`,
       [catalogItemId, JSON.stringify(playedOptions)],
     );
     expect(played.rows).toHaveLength(1);
@@ -163,8 +164,8 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
     ) => {
       await servicesForProjection().productMeasures.resolveCatalogItemMeasures(catalogItemId);
       const found = await pool.query<{ product_id: string }>(
-        `SELECT product_id FROM catalog_resolved_product_measures
-         WHERE catalog_item_id=$1 AND selected_options @> $2::jsonb AND $2::jsonb @> selected_options`,
+        `SELECT product_id FROM (${itemProductsSql}) AS product
+         WHERE selected_options @> $2::jsonb AND $2::jsonb @> selected_options`,
         [catalogItemId, JSON.stringify(options)],
       );
       expect(found.rows).toHaveLength(1);

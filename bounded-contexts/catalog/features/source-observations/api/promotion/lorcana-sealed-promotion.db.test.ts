@@ -28,6 +28,7 @@ import { describeDb, useOperatorSessionDatabase } from "../../../operator-sessio
 import { composeSealedProducts, acceptSealedMapping } from "../../../operator-session/tests/sealed-product-db-fixture";
 import { salvage, sealedPost } from "../../../operator-session/tests/sealed-product-observation-fixture";
 import { seedProductMeasureProfiles } from "../../../product-measures/api/seed";
+import { itemProductsSql } from "../../../product-measures/read-model/item-products.test-support";
 import type { CatalogServices } from "../../../../support/authoring-support/services";
 import { testContext } from "../../../operator-session/tests/set-name-observation-fixture";
 
@@ -135,7 +136,9 @@ describeDb("TCGplayer Lorcana sealed promotion", () => {
       await seedProductMeasureProfiles(services as unknown as CatalogServices);
       const itemId = result.appliedCatalogItemId!;
       const measures = async () =>
-        (await services.productMeasures.listResolvedProductMeasures(itemId)).map((row) => row.measure_snapshot);
+        (await pool.query<{ measure_snapshot: unknown }>(itemProductsSql, [itemId])).rows.map(
+          (row) => row.measure_snapshot,
+        );
       await pool.query(
         `INSERT INTO catalog_items (catalog_item_id, status, blueprint_id, category_ids, field_values)
          VALUES ($1, 'active', $2, $3::jsonb, $4::jsonb)

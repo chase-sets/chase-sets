@@ -160,19 +160,19 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "async function resolveCatalogItemMeasures(",
             "type CatalogItemResolutionState",
-            0xdd46_6404_4ae6_97b6,
+            0x88ce_7c7c_5fa4_adc5,
         ),
         (
             runtime,
             "async function resolveMeasuresForCatalogItemEvent(",
-            "async function replaceResolvedProductMeasuresAtomically(",
+            "function resolveProductMeasures(",
             0xc8dd_a6c2_d01b_278f,
         ),
         (
             runtime,
             "function resolveProductMeasures(",
             "async function replaceResolvedProductMeasures(",
-            0x3772_9535_29dd_07ff,
+            0x6a7c_31e8_50fb_3f6c,
         ),
         (
             runtime,

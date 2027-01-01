@@ -1700,7 +1700,7 @@ describe("platform api bootstrap production reconciliation", () => {
     };
     const expectPublishedMeasures = async (catalogItemId: string) => {
       const resolved = await pools.catalog.query<Readonly<{ product_id: string }>>(
-        "SELECT product_id FROM catalog_resolved_product_measures WHERE catalog_item_id = $1 ORDER BY product_id",
+        "SELECT jsonb_object_keys(products) AS product_id FROM catalog_item_product_measures WHERE catalog_item_id = $1",
         [catalogItemId],
       );
       const supply = await pools.marketplace.query<Readonly<{ product_measure_snapshots: ProductMeasureSnapshot[] }>>(
@@ -1779,7 +1779,10 @@ describe("platform api bootstrap production reconciliation", () => {
     expect(products).toHaveLength(85);
     await drainWithoutNativeHost(runtime);
     const catalog = await pools.catalog.query<{ measure_snapshot: ProductMeasureSnapshot }>(
-      "SELECT measure_snapshot FROM catalog_resolved_product_measures WHERE catalog_item_id = $1 ORDER BY product_id",
+      `SELECT (item.measures->(product.value->>0)::int)
+         || jsonb_build_object('productId', product.key, 'selectedOptions', product.value->1) AS measure_snapshot
+       FROM catalog_item_product_measures item CROSS JOIN LATERAL jsonb_each(item.products) product
+       WHERE item.catalog_item_id = $1 ORDER BY product.key`,
       [catalogItemId],
     );
     const discovery = await pools.discovery.query<{ measure_snapshot: ProductMeasureSnapshot }>(

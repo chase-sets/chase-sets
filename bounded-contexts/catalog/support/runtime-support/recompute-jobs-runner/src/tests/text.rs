@@ -56,7 +56,7 @@ fn the_rules_are_the_incumbent_text() {
             SWEEP,
             "async function resolveCatalogItemMeasures(",
             "\n}\n",
-            0x3ff3_cc04_ab1b_8523,
+            0x6bf7_9129_4e21_ebe4,
         ),
         (
             SWEEP,
