@@ -1,6 +1,7 @@
 import { createActorEventStoreContext } from "@chase-sets/platform-runtime/auth";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import type { McpToolHandler } from "@chase-sets/platform-runtime/mcp";
+import { commandSnapshotResponse } from "../../../support/authoring-support/api-command-response";
 import { createReferenceRecord } from "./route";
 import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import { z } from "zod";
@@ -37,7 +38,7 @@ export function createReferenceDataMcpHandlers(services: ReferenceDataServices):
       args,
       createActorEventStoreContext(scoped),
     );
-    return { referenceRecordId: result.referenceRecordId, ...result.result };
+    return commandSnapshotResponse(result.referenceRecordId, result.result);
   };
   const publish: McpToolHandler = async ({ actor, arguments: args }) => {
     const scoped = operator(actor);
@@ -47,7 +48,7 @@ export function createReferenceDataMcpHandlers(services: ReferenceDataServices):
       command: { type: "PublishReferenceRecord" },
       context: createActorEventStoreContext(scoped),
     });
-    return { referenceRecordId, ...result };
+    return commandSnapshotResponse(referenceRecordId, result);
   };
   const list: McpToolHandler = async ({ actor, arguments: args }) => {
     if (actor?.roleKey !== "platform-admin" || !actor.permissions.includes("catalog.view")) {

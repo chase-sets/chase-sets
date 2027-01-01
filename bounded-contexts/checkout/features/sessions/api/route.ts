@@ -46,7 +46,7 @@ import {
   unsupportedCustomerEconomicsInputCode,
 } from "./checkout-economics-runtime";
 import { unresolvedFulfillmentError } from "./checkout-fulfillment-runtime";
-import { CART_TOO_LARGE } from "./session-entry";
+import { CART_TOO_LARGE, GUEST_CHECKOUT_MAX_CART_LINES } from "./session-entry";
 import { prepareBuyNowCheckout } from "./buy-now-preparation";
 import { changedCheckoutConfirmationBinding, checkoutConfirmationBinding } from "./confirmation-binding";
 import { cancelCheckout } from "./session-cancellation";
@@ -768,6 +768,7 @@ export function createAccountCheckoutSessionRoutes(
             readinessSnapshotId,
             readinessSourceRevision,
             readinessDecisions,
+            ...(access.actor.roleKey === "guest-buyer" ? { maxCartLines: GUEST_CHECKOUT_MAX_CART_LINES } : {}),
             sessionIdOverride,
             entryAttempt,
           },

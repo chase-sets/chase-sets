@@ -80,6 +80,7 @@ export {
   hostProjectionName,
   idleHostFingerprint,
   jobHostFingerprint,
+  ProjectionReplyRefusedError,
   ProjectionRequestNotRunError,
   scheduleHostFingerprint,
   type CategoryHostDatabase,

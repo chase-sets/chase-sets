@@ -4,6 +4,7 @@
 use crate::{
     agent_commerce::{self, NAME as AGENT_COMMERCE},
     agent_tools::{Most, NAME as AGENT_TOOLS, grants_rule},
+    local_files,
     ownership::{Ownership, OwnershipRefused},
     realtime,
     relay::{Upstream, UpstreamRefused},
@@ -18,10 +19,14 @@ use chase_sets_catalog_promotions_api::{
     ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, REAPPLY, Work, is_open,
 };
 use chase_sets_catalog_providers_api::NAME as CATALOG_PROVIDERS;
-use chase_sets_event_store::Limits;
+use chase_sets_event_store::{
+    Limits,
+    room::{SIZES, Sizes},
+};
 use chase_sets_notifications_api::webhooks;
 use chase_sets_operator_session_api::NAME as OPERATOR_SESSION;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
+use chase_sets_seller_desk_api::NAME as SELLER_DESK;
 use chase_sets_stripe::{
     Stripe, accounts::AccountsApi, is_live_publishable, key_kind, webhooks::Secrets,
 };
@@ -39,6 +44,9 @@ pub const CONTEXTS: &str = "PLATFORM_API_NATIVE_CONTEXTS";
 pub const EXCEPT: &str = "PLATFORM_API_NATIVE_EXCEPT";
 /// The TypeScript API.
 pub const UPSTREAM: &str = "PLATFORM_API_UPSTREAM";
+/// How much memory the answers under way may hold together, in MiB. Unset, half of what the chart gives
+/// this process. A process that is given more can be told so here.
+const ANSWERS: &str = "PLATFORM_API_NATIVE_ANSWERS_MIB";
 /// Corten's own setting: the names it answers to. An owned route refuses any other.
 const HOSTS: &str = "HOSTS";
 
@@ -95,7 +103,7 @@ pub const PLATFORM_OPERATIONS: &str = "platform-operations";
 pub const PLATFORM_CONTROL: &str = "control";
 
 /// The setting that says where the database of a context is, or the platform's own.
-fn database_setting(name: &str) -> String {
+pub(crate) fn database_setting(name: &str) -> String {
     if name == PLATFORM_CONTROL || CONTROLLED.contains(&name) {
         return chase_sets_platform_control_api::DATABASE.to_owned();
     }
@@ -104,7 +112,7 @@ fn database_setting(name: &str) -> String {
 }
 
 /// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 9] = [
+const NO_DATABASE: [&str; 11] = [
     AGENT_AUTHORIZATIONS,
     AGENT_COMMERCE,
     AGENT_DOCUMENTS,
@@ -112,6 +120,8 @@ const NO_DATABASE: [&str; 9] = [
     CATALOG_PROMOTIONS,
     CATALOG_PROVIDERS,
     OPERATOR_SESSION,
+    SELLER_DESK,
+    local_files::NAME,
     realtime::NAME,
     webhooks::NAME,
 ];
@@ -148,6 +158,8 @@ pub struct Config {
     /// What the enabled contexts read of the environment themselves.
     pub settings: HashMap<&'static str, String>,
     pub patience: Patience,
+    /// How much answers may hold.
+    pub room: Sizes,
     pub wakes: Wakes,
     /// None where streams stay with the TypeScript API.
     pub streams: Option<Control>,
@@ -165,6 +177,7 @@ impl fmt::Debug for Config {
             .field("databases", &self.databases)
             .field("settings", &self.settings.keys())
             .field("patience", &self.patience)
+            .field("room", &self.room)
             .field("wakes", &self.wakes)
             .finish()
     }
@@ -463,13 +476,6 @@ impl Config {
                     .ok_or(ConfigRefused::MissingDatabase(own))?;
                 urls.insert(*context, verified(url));
             }
-            // What a read of this mount waits for is the Catalog's.
-            let mut mounts = ownership.contexts().iter().map(|one| one.mount.name);
-            if mounts.any(|name| name == CATALOG_PROVIDERS)
-                && let Some(url) = urls.get("catalog").cloned()
-            {
-                urls.insert(CATALOG_PROVIDERS, url);
-            }
         }
         let mut settings = HashMap::new();
         for setting in ownership.contexts().iter().flat_map(|one| one.settings) {
@@ -505,6 +511,18 @@ impl Config {
             poll: duration("READ_CONSISTENCY_POLL_INTERVAL_MS")?.unwrap_or(ms(75)),
             handled_events_only: is_on("READ_CONSISTENCY_HANDLED_EVENTS_ENABLED")?,
         };
+        let room = match set(ANSWERS) {
+            None => SIZES,
+            Some(mib) => {
+                let mib: Option<usize> = mib.parse().ok();
+                mib.and_then(|mib| mib.checked_mul(1024 * 1024))
+                    .and_then(Sizes::of)
+                    .ok_or(ConfigRefused::UnusableSetting(
+                        ANSWERS,
+                        "must be a whole number of MiB, 64 or more",
+                    ))?
+            }
+        };
         Ok(Self {
             upstream,
             ownership,
@@ -512,6 +530,7 @@ impl Config {
             databases: Databases { urls, limits },
             settings,
             patience,
+            room,
             wakes: Wakes::from(var),
             streams,
             stripe,
@@ -909,7 +928,7 @@ mod tests {
 
     #[test]
     fn the_mounts_beside_the_catalog_need_its_database_and_no_other_of_their_own() {
-        for (name, databases) in [(CATALOG_PROMOTIONS, 4), (CATALOG_PROVIDERS, 5)] {
+        for (name, databases) in [(CATALOG_PROMOTIONS, 4), (CATALOG_PROVIDERS, 4)] {
             let asked = |setting: &str| {
                 let told = match setting {
                     CONTEXTS => name,
@@ -925,6 +944,54 @@ mod tests {
             let config = Config::from(asked, crate::CONTEXTS).unwrap();
             assert_eq!(config.databases.urls.len(), databases, "{name}");
         }
+    }
+
+    /// A mount that is no context waits for the projections of one, in that context's database.
+    #[test]
+    fn every_read_that_waits_has_the_database_it_waits_in() {
+        let mut beside = Vec::new();
+        for context in crate::CONTEXTS {
+            let mount = context.mount;
+            if mount.rules.iter().all(|rule| rule.waits == Waits::None) {
+                continue;
+            }
+            let var = |name: &str| {
+                let is_needed = |one: &Setting| one.is_needed && one.name == name;
+                let told = match name {
+                    CONTEXTS => mount.name,
+                    _ if context.settings.iter().any(is_needed) => "true",
+                    _ => NATIVE.iter().find(|(key, _)| *key == name)?.1,
+                };
+                Some(told.to_owned())
+            };
+            let config = Config::from(var, crate::CONTEXTS).unwrap();
+            let waits_in: Vec<_> = mount.projections.iter().map(|one| one.context).collect();
+            assert!(
+                waits_in.windows(2).all(|two| two[0] == two[1]),
+                "{} waits in several databases",
+                mount.name
+            );
+            let reactions = mount.rules.iter().filter_map(|rule| match rule.waits {
+                Waits::Through { reaction, .. } => Some(reaction.source),
+                Waits::None | Waits::On(_) | Waits::All => None,
+            });
+            for name in waits_in.iter().copied().chain(reactions) {
+                let is_there = config.databases.urls.contains_key(name);
+                assert!(is_there, "{} waits in {name}", mount.name);
+            }
+            if waits_in.first().is_some_and(|name| *name != mount.name) {
+                beside.push((mount.name, waits_in[0]));
+            }
+        }
+        beside.sort_unstable();
+        assert_eq!(
+            beside,
+            [
+                (CATALOG_PROVIDERS, "catalog"),
+                (chase_sets_platform_control_api::NAME, PLATFORM_OPERATIONS),
+                (SELLER_DESK, "marketplace"),
+            ]
+        );
     }
 
     #[test]
@@ -1113,6 +1180,18 @@ mod tests {
                 ConfigRefused::NotPositive("DATABASE_POOL_MAX")
             );
         }
+        for wrong in ["63", "64.5", "-64", "much", "99999999999999999999"] {
+            assert!(
+                matches!(
+                    with(&[(ANSWERS, wrong)]).unwrap_err(),
+                    ConfigRefused::UnusableSetting(ANSWERS, _)
+                ),
+                "{wrong}"
+            );
+        }
+        assert_eq!(with(&[]).unwrap().room, SIZES);
+        let twice = with(&[(ANSWERS, "128")]).unwrap().room;
+        assert_eq!(Some(twice), Sizes::of(128 * 1024 * 1024));
         // More than a duration holds.
         assert_eq!(
             with(&[("READ_CONSISTENCY_TIMEOUT_MS", "1e300")]).unwrap_err(),

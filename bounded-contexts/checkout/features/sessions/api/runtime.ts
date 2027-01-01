@@ -103,6 +103,8 @@ export type CheckoutSessionServices = Readonly<{
       readinessSourceRevision: string;
       readinessDecisions?: CartReadinessDecisionInput | null;
       presentedAnonymousCartId?: string | null;
+      /** The most different items this buyer's checkout takes, `CHECKOUT_MAX_CART_LINES` if not said. */
+      maxCartLines?: number;
       sessionIdOverride?: CheckoutSessionId;
       entryAttempt?: CheckoutEntryAttempt;
     }>,

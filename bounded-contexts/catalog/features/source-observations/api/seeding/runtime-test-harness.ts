@@ -1256,6 +1256,7 @@ export function createChangedObservationRefreshHarness(
     providerKey?: string;
     externalKey?: string;
     sourceUrl?: string;
+    sourceRecordHash?: string;
     sourceProfileKey?: string;
     sourceProfileVersion?: string;
     sourceMappingFingerprint?: string;
@@ -1318,7 +1319,7 @@ export function createChangedObservationRefreshHarness(
     external_key: input.externalKey ?? "me02.5-136:reverse-holo",
     source_url: input.sourceUrl ?? "https://api.tcgdex.net/v2/en/cards/me02.5-136",
     language_code: "en",
-    source_record_hash: "new-hash",
+    source_record_hash: input.sourceRecordHash ?? "new-hash",
     source_updated_at: "2026-05-20T00:00:00.000Z",
     observed_at: "2026-05-20T00:00:00.000Z",
     source_profile_key: input.sourceProfileKey ?? "pokemon-tcg",
@@ -1368,7 +1369,7 @@ export function createChangedObservationRefreshHarness(
       externalKey: observationRow.external_key,
       sourceUrl: observationRow.source_url,
       languageCode: observationRow.language_code,
-      sourceRecordHash: observationStatus === "observed" ? observationRow.source_record_hash : "old-hash",
+      sourceRecordHash: observationStatus === "changed" ? "old-hash" : observationRow.source_record_hash,
       sourceUpdatedAt: observationStatus === "observed" ? observationRow.source_updated_at : null,
       observedAt: observationStatus === "observed" ? observationRow.observed_at : "2026-05-19T00:00:00.000Z",
       sourceProfileKey: observationRow.source_profile_key,
@@ -1612,12 +1613,14 @@ export function createChangedObservationRefreshHarness(
             shared: new Map(),
             bindings: new Map(),
           },
-          applyCommands: async (commands, commandContext) => {
-            for (const command of commands)
-              await items.commandHandler({ streamId: `catalog.item-${targetId}`, command, context: commandContext });
-            return state;
+          applyCommands: async () => {
+            throw new Error("Synthetic orchestration port applies whole plans");
           },
           preparePlan: async () => 0,
+          applyPlan: async ({ commands }, commandContext) => {
+            for (const command of commands)
+              await items.commandHandler({ streamId: `catalog.item-${targetId}`, command, context: commandContext });
+          },
           guard: () => undefined,
           append: async () => {
             throw new Error("Synthetic orchestration port only accepts commands");

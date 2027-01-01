@@ -38,6 +38,57 @@ const GALLERIES: [(&str, &str); 6] = [
 ];
 const FINISHES: [&str; 3] = ["normal", "holo", "reverse"];
 
+/// The marks of a card in place of an ordinary one that was only filled in.
+type Marks = &'static [(&'static str, bool)];
+const ORDINARY: Marks = &[("normal", true)];
+const FOIL: Marks = &[("normal", false), ("holo", true)];
+const FOIL_AND_REVERSE: Marks = &[("normal", false), ("holo", true), ("reverse", true)];
+/// `unknownFinishSourceKey`: none of TCGdex's own marks. It becomes a variant of its own, which cannot
+/// be promoted as it is.
+const UNKNOWN: Marks = &[("normal", false), ("unknownFinish", true)];
+/// `foilRarities`: those that are only printed as foils.
+const FOIL_RARITIES: [&str; 3] = ["Ultra Rare", "Secret Rare", "Shiny rare"];
+/// `foilPromoSetIds`: promo sets whose cards are foils but for those of `KNOWN`.
+const FOIL_PROMOS: [&str; 2] = ["xyp", "bwp"];
+/// `knownPrints`: cards whose name or rarity does not tell their finish, or tells the wrong one.
+const KNOWN: [(&str, Marks, &[&str]); 12] = [
+    ("xy12", ORDINARY, &["109"]),
+    ("sm115", ORDINARY, &["51", "52", "56"]),
+    (
+        "xyp",
+        ORDINARY,
+        &[
+            "XY33", "XY91", "XY99", "XY105", "XY159", "XY169", "XY172", "XY177", "XY199", "XY201",
+            "XY211",
+        ],
+    ),
+    (
+        "bwp",
+        ORDINARY,
+        &[
+            "BW14", "BW15", "BW16", "BW28", "BW35", "BW50", "BW54", "BW55", "BW65", "BW68", "BW69",
+            "BW95", "BW101",
+        ],
+    ),
+    ("xyp", UNKNOWN, &["XY67a", "XY176", "XY177a", "XY202"]),
+    ("bwp", UNKNOWN, &["BW41", "BW42", "BW52", "BW77", "BW78"]),
+    ("xy4", FOIL, &["97", "98"]),
+    ("sm115", FOIL_AND_REVERSE, &["55", "63"]),
+    ("sm7", FOIL_AND_REVERSE, &["145"]),
+    ("sm7.5", FOIL_AND_REVERSE, &["58"]),
+    ("sm9", FOIL_AND_REVERSE, &["133", "140"]),
+    ("sm10", FOIL_AND_REVERSE, &["184"]),
+];
+/// `foilRadiantCollectionNumbers`: cards of the Radiant Collection in Legendary Treasures that TCGdex
+/// lists as ordinary.
+const RADIANT: (&str, [&str; 14]) = (
+    "bw11",
+    [
+        "RC4", "RC5", "RC7", "RC10", "RC11", "RC13", "RC14", "RC15", "RC16", "RC17", "RC20",
+        "RC21", "RC24", "RC25",
+    ],
+);
+
 /// Versions TCGdex names only in the detailed list, by the words it uses there.
 const DETAILED: [&str; 4] = [
     "shadowless",
@@ -149,20 +200,60 @@ fn correct_printings(card: &mut Value, set: &str) {
         }
         return;
     }
-    let Some(sold) = sold(&card["pricing"]) else {
+    let number = plain(&card["localId"]).unwrap_or_default();
+    let is_radiant = set == RADIANT.0 && RADIANT.1.contains(&number.as_str());
+    if is_radiant && is_truthy(normal) && !is_truthy(holo) {
+        mark(card, FOIL);
+        rename(card, |detail| detail["type"] == "normal", "holo");
         return;
-    };
+    }
+    let sold = sold(&card["pricing"]);
     let details = list(card, "variants_detailed");
     let is_filled_in = |detail: &Value| detail["variantId"] == "generated";
     let is_plain = !is_truthy(holo) && !is_truthy(reverse);
     if is_plain && !details.is_empty() && details.iter().all(is_filled_in) {
         // TCGdex knows no version of this card, so its mark says nothing.
-        let sold: Vec<_> = FINISHES.into_iter().zip(sold).collect();
-        mark(card, &sold);
-        card["variants_detailed"] = Vec::<Value>::new().into();
-    } else if is_truthy(normal) && !is_truthy(holo) && sold[1] && !sold[0] {
-        mark(card, &[("normal", false), ("holo", true)]);
+        let sold = sold.map(|sold| FINISHES.into_iter().zip(sold).collect::<Vec<_>>());
+        let marks = match &sold {
+            Some(sold) => sold.as_slice(),
+            None if is_by_edition(&card["pricing"]) => ORDINARY,
+            None => guessed(card, set, &number),
+        };
+        if marks != ORDINARY {
+            mark(card, marks);
+            card["variants_detailed"] = Vec::<Value>::new().into();
+        }
+        return;
+    }
+    let Some([sold_normal, sold_holo, _]) = sold else {
+        return;
+    };
+    if is_truthy(normal) && !is_truthy(holo) && sold_holo && !sold_normal {
+        mark(card, FOIL);
         rename(card, |detail| detail["type"] == "normal", "holo");
+    }
+}
+
+/// `printedFinishes`: the finishes of a card TCGdex knows no version of and TCGplayer's prices do not
+/// tell either. Nothing tells the finish of a reprint whose number ends in a letter.
+fn guessed(card: &Value, set: &str, number: &str) -> Marks {
+    let mut known = KNOWN.iter();
+    let known = known.find(|(of, _, numbers)| *of == set && numbers.contains(&number));
+    if let Some((_, marks, _)) = known {
+        return marks;
+    }
+    let name = text(card, "name").unwrap_or_default();
+    let is_foil = ["-EX", "-GX"].iter().any(|end| name.ends_with(end)) || name.contains('\u{25c7}');
+    if is_foil || FOIL_PROMOS.contains(&set) {
+        return FOIL;
+    }
+    if PROMOS.contains(&set) || !number.ends_with(|c: char| c.is_ascii_digit()) {
+        return UNKNOWN;
+    }
+    match text(card, "rarity").unwrap_or_default() {
+        rarity if FOIL_RARITIES.contains(&rarity) => FOIL,
+        "Common" | "Uncommon" => ORDINARY,
+        _ => UNKNOWN,
     }
 }
 
@@ -199,16 +290,26 @@ fn is_logo_reverse(detail: &Value) -> bool {
     matches!(stamps(detail)[..], [stamp] if stamp == "set-logo")
 }
 
+/// `tcgplayerSections`: the printings that TCGplayer's prices have a product of.
+fn sections(pricing: &Value) -> Vec<&str> {
+    let sections = pricing["tcgplayer"].as_object().into_iter().flatten();
+    let sections = sections.filter(|(_, section)| is_truthy(&section["productId"]));
+    sections.map(|(name, _)| name.as_str()).collect()
+}
+
+/// `isPricedByEdition`
+fn is_by_edition(pricing: &Value) -> bool {
+    let is_edition = |name: &&str| name.contains("1st") || name.contains("unlimited");
+    sections(pricing).iter().any(is_edition)
+}
+
 /// `soldPrintings`: whether a card is sold as normal, holo and reverse. None where its prices name
 /// none of these, or tell editions apart.
 fn sold(pricing: &Value) -> Option<[bool; 3]> {
-    let sections = pricing["tcgplayer"].as_object()?.iter();
-    let sections = sections.filter(|(_, section)| is_truthy(&section["productId"]));
-    let sections: Vec<&str> = sections.map(|(name, _)| name.as_str()).collect();
-    let is_edition = |name: &&str| name.contains("1st") || name.contains("unlimited");
-    if sections.iter().any(is_edition) {
+    if is_by_edition(pricing) {
         return None;
     }
+    let sections = sections(pricing);
     let sold = ["normal", "holofoil", "reverse-holofoil"].map(|name| sections.contains(&name));
     sold.contains(&true).then_some(sold)
 }

@@ -797,6 +797,8 @@ it.skipIf(!config)(
         const sixty = Array.from({ length: 60 }, (_, n) =>
           JSON.stringify({ code: `s${n}`, name: `Set ${n}`, released_at: "2026-01-01", card_count: n }),
         ).join(",");
+        // MTGJSON's sets change only in details that no mapping uses, so 2ED and UNL, still to be reviewed, are not
+        // proposed again.
         let revised = resized(listed, 301);
         revised = edited(
           revised,
@@ -963,6 +965,7 @@ it.skipIf(!config)(
           lists.ygoprodeck,
           ['"num_of_cards":127', '"num_of_cards":128'],
           ['"45"', '"46"'],
+          ['"set_name":"Dated"', '"set_name":"Redated"'],
         );
         const stolen = async () => {
           await control.query(
@@ -1123,7 +1126,11 @@ it.skipIf(!config)(
 
         // A host given Catalog as a wake context wakes whoever waits for what it appended, as the incumbent does.
         let size = 301;
-        const grows = () => providers.says(resized(changed, ++size));
+        // The sizes alone propose nothing; the new name does.
+        const grows = () => {
+          const grown = resized(changed, ++size);
+          providers.says(edited(grown, lists.mtgjson, ['"name":123', `"name":"Odd ${size}"`]));
+        };
         /** What a pass said to its waiters, each wake naming one event it appended, and all of them named. */
         const woken = async (side: Side, work: () => Promise<string>) => {
           const positions =
@@ -1234,7 +1241,7 @@ const RECEIPTS: readonly string[] = [
   "b-new=ran 4 4 4 | due 4 failed 0 kept 84 mapped 52 | asked 14 16 | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 49; ygoprodeck succeeded 3 | LEA,LEA>lea exact-id-or-code/auto-accepted; 2ED,2ED>2ed_near release-date-proximity/proposed; UNL,UNL>unl_a exact-id-or-code/proposed; UNL,UNL>unl_b exact-id-or-code/proposed; BIG,BIG>cafe normalized-name/auto-accepted; 19 options>new new-canonical-scope/proposed; NEG,NEG>negative accepted-alias/auto-accepted; ODD,3,D23,D23C,É,Q1,P1>new exact-id-or-code/proposed; 😀>new normalized-name/proposed; 2,2>floodborn normalized-name/auto-accepted; 1,1>chapter exact-id-or-code/auto-accepted; 10,10>whispers exact-id-or-code/auto-accepted; Legend of Blue Eyes White Dragon>lob exact-id-or-code/auto-accepted; base>original exact-id-or-code/auto-accepted; swsh>eighth accepted-alias/auto-accepted; SV>ninth exact-id-or-code/auto-accepted; base1>base normalized-name/auto-accepted; none>none exact-id-or-code/auto-accepted; SV1S>scarlet exact-id-or-code/auto-accepted",
   "b-second=ran 3 3 3 | due 3 failed 0 kept 23 mapped 23 | asked 3 4 | lorcast succeeded 14; scryfall succeeded 5; ygojson succeeded 4 | lea>lea exact-id-or-code/auto-accepted; prm,X,40,nul,Z,0001,0002,0003,4>new new-canonical-scope/proposed; D100,D100>disney exact-id-or-code/auto-accepted; E,É,P1,E,É,P1,Z>new exact-id-or-code/proposed; 2,2>floodborn normalized-name/auto-accepted; 1,1>chapter exact-id-or-code/auto-accepted",
   "b-unchanged=ran 7 7 7 | due 7 failed 0 kept 107 mapped 0 | asked 17 20 | lorcanajson succeeded 18; lorcast succeeded 14; mtgjson succeeded 14; scryfall succeeded 5; tcgdex succeeded 49; ygojson succeeded 4; ygoprodeck succeeded 3 | no mapping",
-  "c-changed=ran 4 4 4 | due 4 failed 0 kept 84 mapped 13 | asked 14 16 | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 49; ygoprodeck succeeded 3 | 2ED,2ED>2ed_near release-date-proximity/proposed; UNL,UNL>unl_b exact-id-or-code/proposed; 😀,😀>wild normalized-name/auto-accepted; UNL>unl_a exact-id-or-code/proposed; ODD,3,D23C,3,D23C>new exact-id-or-code/proposed; 2-Player Starter Deck>new normalized-name/proposed",
+  "c-changed=ran 4 4 4 | due 4 failed 0 kept 84 mapped 5 | asked 14 16 | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 49; ygoprodeck succeeded 3 | 😀,😀>wild normalized-name/auto-accepted; 3,D23C>new exact-id-or-code/proposed; 2-Player Starter Deck>new normalized-name/proposed",
   "c-changed-second=ran 3 3 3 | due 3 failed 0 kept 83 mapped 63 | asked 3 4 | lorcast succeeded 14; scryfall succeeded 65; ygojson succeeded 4 | 60 options>new new-canonical-scope/proposed; Z,Z>new exact-id-or-code/proposed; 0002>new normalized-name/proposed",
   "c-newer-file=ran 2 2 2 | due 2 failed 0 kept 32 mapped 0 | asked 2 4 | lorcanajson succeeded 18; mtgjson succeeded 14 | no mapping",
   "c-renamed=ran 1 1 1 | due 1 failed 0 kept 3 mapped 1 | asked 1 1 | ygoprodeck succeeded 3 | Dated>new exact-id-or-code/proposed",
@@ -1276,7 +1283,7 @@ const RECEIPTS: readonly string[] = [
   "g-met=ran 1 1 1 | due 1 failed 0 kept 14 mapped 0 | asked 1 2 | mtgjson succeeded 14 | no mapping",
   "g-other-worker=contended",
   "g-lease-lost=lease lost | asked 1 | no run | no mapping | due ygojson,ygoprodeck",
-  "g-lease-back=ran 2 2 2 | due 2 failed 0 kept 7 mapped 1 | asked 2 2 | ygojson succeeded 4; ygoprodeck succeeded 3 | 2-Player Starter Deck>new normalized-name/proposed",
+  "g-lease-back=ran 2 2 2 | due 2 failed 0 kept 7 mapped 1 | asked 2 2 | ygojson succeeded 4; ygoprodeck succeeded 3 | Redated>new exact-id-or-code/proposed",
   "g-killed=asked 1 | due ygojson",
   "g-after-killed=ran 1 1 1 | asked 1 | ygojson succeeded 4 | no mapping | due none",
   "g-both-again=ran 2 2 2 | due 2 failed 0 kept 7 mapped 0 | asked 2 2 | ygojson succeeded 4; ygoprodeck succeeded 3 | no mapping",
@@ -1308,10 +1315,10 @@ const RECEIPTS: readonly string[] = [
   "i-conflicts-3-tries=3 | 3",
   "i-anew=ran 4 4 4 | due 4 failed 0 kept 84 mapped 52 | asked 14 16 | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 49; ygoprodeck succeeded 3 | LEA,LEA>lea exact-id-or-code/auto-accepted; 2ED,2ED>2ed_near release-date-proximity/proposed; UNL,UNL>unl_a exact-id-or-code/proposed; UNL,UNL>unl_b exact-id-or-code/proposed; BIG,BIG>cafe normalized-name/auto-accepted; 19 options>new new-canonical-scope/proposed; NEG,NEG>negative accepted-alias/auto-accepted; ODD,3,D23,D23C,É,Q1,P1>new exact-id-or-code/proposed; 😀>new normalized-name/proposed; 2,2>floodborn normalized-name/auto-accepted; 1,1>chapter exact-id-or-code/auto-accepted; 10,10>whispers exact-id-or-code/auto-accepted; Legend of Blue Eyes White Dragon>lob exact-id-or-code/auto-accepted; base>original exact-id-or-code/auto-accepted; swsh>eighth accepted-alias/auto-accepted; SV>ninth exact-id-or-code/auto-accepted; base1>base normalized-name/auto-accepted; none>none exact-id-or-code/auto-accepted; SV1S>scarlet exact-id-or-code/auto-accepted",
   "i-anew-second=ran 3 3 3 | due 3 failed 0 kept 83 mapped 83 | asked 3 4 | lorcast succeeded 14; scryfall succeeded 65; ygojson succeeded 4 | 69 options>new new-canonical-scope/proposed; lea>lea exact-id-or-code/auto-accepted; D100,D100>disney exact-id-or-code/auto-accepted; E,É,P1,E,É,P1,Z>new exact-id-or-code/proposed; 2,2>floodborn normalized-name/auto-accepted; 1,1>chapter exact-id-or-code/auto-accepted",
-  'j-woke=ran 1 1 1 | due 1 failed 0 kept 14 mapped 10 | 10 wakes | {"kind":"event-store.commit","payload":{"eventCount":1,"eventTypes":["catalog.provider-scope-mapping.proposed"],"sourceContextName":"catalog","streamCategory":"catalog.provider-scope-mapping"},"payloadVersion":1,"schemaVersion":1,"source":"event-core-postgres"}',
-  "k-native=ran 4 4 4 | not due | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 49; ygoprodeck succeeded 3 | 2ED,2ED>2ed_near release-date-proximity/proposed; UNL,UNL>unl_a exact-id-or-code/proposed; UNL,UNL>unl_b exact-id-or-code/proposed; ODD,ODD>new exact-id-or-code/proposed; 😀,😀>new normalized-name/proposed",
-  "k-incumbent=due 4 failed 0 kept 84 mapped 10 | not due | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 49; ygoprodeck succeeded 3 | 2ED,2ED>2ed_near release-date-proximity/proposed; UNL,UNL>unl_a exact-id-or-code/proposed; UNL,UNL>unl_b exact-id-or-code/proposed; ODD,ODD>new exact-id-or-code/proposed; 😀,😀>new normalized-name/proposed",
-  "k-native-again=ran 4 4 4 | not due | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 49; ygoprodeck succeeded 3 | 2ED,2ED>2ed_near release-date-proximity/proposed; UNL,UNL>unl_a exact-id-or-code/proposed; UNL,UNL>unl_b exact-id-or-code/proposed; ODD,ODD>new exact-id-or-code/proposed; 😀,😀>new normalized-name/proposed",
+  'j-woke=ran 1 1 1 | due 1 failed 0 kept 14 mapped 3 | 3 wakes | {"kind":"event-store.commit","payload":{"eventCount":1,"eventTypes":["catalog.provider-scope-mapping.proposed"],"sourceContextName":"catalog","streamCategory":"catalog.provider-scope-mapping"},"payloadVersion":1,"schemaVersion":1,"source":"event-core-postgres"}',
+  "k-native=ran 4 4 4 | not due | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 49; ygoprodeck succeeded 3 | ODD,ODD>new exact-id-or-code/proposed",
+  "k-incumbent=due 4 failed 0 kept 84 mapped 2 | not due | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 49; ygoprodeck succeeded 3 | ODD,ODD>new exact-id-or-code/proposed",
+  "k-native-again=ran 4 4 4 | not due | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 49; ygoprodeck succeeded 3 | ODD,ODD>new exact-id-or-code/proposed",
   "l-out-of-time=ran 2 0 0 scryfall:out-of-time | asked 1 | scryfall The refresh ran out of time before everything the provider listed was stored. It goes on at the next pass. | 375 options>new new-canonical-scope/proposed | due lorcast,scryfall",
   "l-the-rest=ran 2 2 2 | asked 2 | lorcast succeeded 14; scryfall succeeded 400 | 25 options>new new-canonical-scope/proposed | due none",
   "l-incumbent=due 2 failed 0 kept 414 mapped 400 | asked 3 | lorcast succeeded 14; scryfall succeeded 400 | due none",

@@ -47,6 +47,24 @@ route and knows which agent asks
 The same file gives Checkout's answer to an agent the orders of a checkout and what it would come to now. The latter is
 the preview that `/account/purchases/checkout/preview` answers with.
 
+## What agents read
+
+At `/mcp`, `agent_reads.rs` answers these tools and one address with what the read of a route finds. The
+[host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who may call them, and
+answers one only while each route it tells of is native.
+
+| Tool or address                                      | Route under `/api/marketplace`                                    |
+| ---------------------------------------------------- | ----------------------------------------------------------------- |
+| `ordering.list-orders`                               | `/account/purchases`, or `/account/sales` for `side` `sale`       |
+| `ordering.get-order`                                 | `/account/purchases/{id}`, or else `/account/sales/{id}`          |
+| `chase-sets://ordering/{accountId}/orders/{orderId}` | the same                                                          |
+| `ordering.list-postage-policies`                     | `/admin/postage-policies`                                         |
+| `ordering.get-postage-policy`                        | `/admin/postage-policies/{id}`, for an id that starts with `opp_` |
+| `ordering.preview-postage-policy`                    | `POST /admin/postage-policies/preview`                            |
+
+An order is told without `reviewOutcome`, and says on which `side` of it the account is. The preview takes the spaces
+around a text away, and refuses a blank name of an option or a flag. It stores nothing.
+
 ## Who may do what
 
 1. The reads of purchases and sales need `orders.view` and tell only what the session's account bought or
@@ -100,7 +118,8 @@ the preview that `/account/purchases/checkout/preview` answers with.
 6. A confirm that is repeated is told the orders there are, whatever else its body says, and the lines they hold
    as the claim has them. Whoever asks which orders a checkout made is told the same. Where nobody noted the
    lines, `orderedLines` is left out. An empty list means that the orders hold none. While another confirm
-   works it is refused. One whose process died is undone by the next confirm after 60 seconds.
+   works it is refused. One whose process died is undone by the next confirm, 60 seconds after its last sign of
+   life: the claim is made recent again once the purchase limits are taken, and at each seller.
 7. What a checkout of nothing or of one's own cards is refused for is found before anything is claimed. The
    TypeScript finds some of it after, and then gives back its claims, so both leave the same.
 
@@ -216,8 +235,10 @@ For the changes it needs besides:
    `ordering_seller_order_capacity_inputs`.
 6. `SELECT` and `UPDATE` on `ordering_listing_quantities`, whose rows it locks.
 
-In Marketplace, Checkout and Inventory it needs `SELECT` on `event_store_events`, and in Commercial Terms on
-`platform_policy_documents`.
+In Marketplace, Checkout, Inventory, Fulfillment, Catalog, Payments and Settlement it needs `SELECT` on
+`event_store_events`, and in Commercial Terms on `platform_policy_documents`. Of the last four of the seven only
+the waits read, to tell which events of a change Ordering handles, and for them it needs `USAGE` on
+`event_store_events_global_position_seq` in each.
 
 ## What it refuses and what it keeps
 
@@ -270,7 +291,8 @@ Of a checkout:
 `deployables/platform-api/__tests__/native-ordering-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases, and
 `native-ordering-writes-parity.test.ts` and `native-ordering-checkout-parity.test.ts` beside it do so for the
-changes and for checkouts, and compare all they store. Each
+changes and for checkouts, and compare all they store. `native-agent-ordering-parity.test.ts` does so for what agents
+read, and compares what is kept of each call. Each
 compares the status, headers and body of each answer. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 each on a cluster of its own.

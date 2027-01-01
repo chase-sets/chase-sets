@@ -72,6 +72,7 @@ vi.mock("@chase-sets/event-core-postgres", async (importOriginal) => {
       if (!memory) return actual.createPostgresEventStore(options);
       return {
         ...memory,
+        readAllPage: async (input) => ({ events: await memory.readAll(input), cut: false }),
         readStreamInTransaction: (_client, input) => memory.readStream(input),
         appendToStreamInTransaction: (_client, input) => memory.appendToStream(input),
         appendToStreamsInTransaction: async () => {
@@ -231,8 +232,9 @@ function fixture(checkoutServices?: ReturnType<typeof checkoutModule.createServi
   const createAccountPayment = vi.spyOn(payments.payments, "createAccountPayment");
   const recoverCheckoutPayment = vi.spyOn(payments.payments, "recoverCheckoutPayment");
   if (!paymentRuntime) {
-    createAccountPayment.mockRejectedValue(new Error("Synthetic rejected start"));
-    recoverCheckoutPayment.mockRejectedValue(new Error("Synthetic rejected recovery"));
+    const refused = (message: string) => Object.assign(new Error(message), { name: "PaymentsDomainError" });
+    createAccountPayment.mockRejectedValue(refused("Synthetic rejected start"));
+    recoverCheckoutPayment.mockRejectedValue(refused("Synthetic rejected recovery"));
   }
   const mountedModules = [
     { module: paymentsModule, services: payments },
@@ -825,7 +827,7 @@ describe("checkout-closed-session-lifecycle", () => {
         return { rows: [sourceClaim], rowCount: 1 };
       }
       if (sql.includes("FROM ordering_order_source_claims")) return { rows: sourceClaim ? [sourceClaim] : [] };
-      if (sql.includes("UPDATE ordering_order_source_claims") && sourceClaim) {
+      if (sql.includes("UPDATE ordering_order_source_claims") && sql.includes("status = 'created'") && sourceClaim) {
         sourceClaim.status = "created";
         sourceClaim.order_ids = JSON.parse(String(values[3]));
         sourceClaim.ordered_lines = typeof values[4] === "string" ? JSON.parse(values[4]) : null;

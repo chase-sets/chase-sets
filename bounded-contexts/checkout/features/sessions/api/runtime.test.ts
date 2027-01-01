@@ -28,7 +28,11 @@ import { cartAttemptDriver } from "../../../tests/cart-attempt-driver";
 import { CheckoutDomainError } from "../../../support/runtime-support/common";
 import type { CheckoutSessionRow } from "../read-model/queries";
 import { createCheckoutSessionRuntime, OrderCartCleanupError, type CheckoutSessionServices } from "./runtime";
-import { createCheckoutSessionEntryServices } from "./session-entry";
+import {
+  CHECKOUT_MAX_CART_LINES,
+  createCheckoutSessionEntryServices,
+  GUEST_CHECKOUT_MAX_CART_LINES,
+} from "./session-entry";
 import { createCheckoutSessionReadServices } from "./session-read";
 import { createCheckoutSessionCleanupService } from "./session-cleanup";
 
@@ -493,10 +497,13 @@ describe("checkout session runtime", () => {
     }
 
     it("is refused in plain words before anything is stored", async () => {
+      const lines = CHECKOUT_MAX_CART_LINES;
+      const longTitle = "x".repeat(Math.ceil(eventStoreMaxPayloadBytes("checkout.session.started") / lines));
       const test = harness(
-        Array.from({ length: 200 }, (_, index) => ({
+        Array.from({ length: lines }, (_, index) => ({
           ...readyCartLine,
           line_id: `cli_${index}`,
+          item_title: longTitle,
           locked_listing_id: `lst_${index}`,
           seller_options: [{ ...readyCartLine.seller_options[0]!, listing_id: `lst_${index}` }],
         })),
@@ -511,6 +518,42 @@ describe("checkout session runtime", () => {
       expect(test.allEvents).toEqual([]);
       expect(test.pool.connect).not.toHaveBeenCalled();
       expect(test.pool.query).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        "a buyer",
+        undefined,
+        CHECKOUT_MAX_CART_LINES,
+        "One checkout takes up to 250 different items, and this cart has 263.",
+      ],
+      [
+        "a guest",
+        GUEST_CHECKOUT_MAX_CART_LINES,
+        50,
+        "One checkout takes up to 50 different items, and this cart has 63.",
+      ],
+    ])("tells %s how many items have to wait, and starts one that just fits", async (_, maxCartLines, limit, words) => {
+      const cartOf = (count: number) =>
+        harness(
+          Array.from({ length: count }, (_line, index) => ({
+            ...readyCartLine,
+            line_id: `cli_${index}`,
+            locked_listing_id: `lst_${index}`,
+            seller_options: [{ ...readyCartLine.seller_options[0]!, listing_id: `lst_${index}` }],
+          })),
+        );
+      const over = cartOf(limit + 13);
+      const start = { ...over.start, ...(maxCartLines ? { maxCartLines } : {}) };
+      await expect(over.inMemory.createFromCart(start, context)).rejects.toMatchObject({
+        code: "cart_too_large",
+        message: `${words} Remove 13 of them, check out, and then buy the rest.`,
+      });
+      expect(over.allEvents).toEqual([]);
+
+      const fits = cartOf(limit);
+      await fits.inMemory.createFromCart({ ...fits.start, ...(maxCartLines ? { maxCartLines } : {}) }, context);
+      expect(fits.allEvents.map(({ eventType }) => eventType)).toEqual(["checkout.session.started"]);
     });
 
     it("is refused in the same words when only its preview does not fit", async () => {

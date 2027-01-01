@@ -21,22 +21,22 @@ use http::Method;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-const PURCHASES: &str = "/api/marketplace/account/purchases";
+pub(crate) const PURCHASES: &str = "/api/marketplace/account/purchases";
 const ACCEPTED_OFFERS: &str = "/api/marketplace/account/purchases/accepted-offers";
 const PREVIEW: &str = "/api/marketplace/account/purchases/checkout/preview";
 const CONFIRM: &str = "/api/marketplace/account/purchases/checkout";
 const CHECKOUT_ORDERS: &str = "/api/marketplace/account/purchases/checkout/orders";
-const PURCHASE: &str = "/api/marketplace/account/purchases/{id}";
+pub(crate) const PURCHASE: &str = "/api/marketplace/account/purchases/{id}";
 const CANCEL_PURCHASE: &str = "/api/marketplace/account/purchases/{id}/cancel";
 const CLEANUP: &str = "/api/marketplace/account/purchases/{id}/cleanup-authority";
-const SALES: &str = "/api/marketplace/account/sales";
+pub(crate) const SALES: &str = "/api/marketplace/account/sales";
 const ORDER_CAPACITY: &str = "/api/marketplace/account/sales/order-capacity";
-const SALE: &str = "/api/marketplace/account/sales/{id}";
+pub(crate) const SALE: &str = "/api/marketplace/account/sales/{id}";
 const CANCEL_SALE: &str = "/api/marketplace/account/sales/{id}/cancel";
-const POLICIES: &str = "/api/marketplace/admin/postage-policies";
+pub(crate) const POLICIES: &str = "/api/marketplace/admin/postage-policies";
 const ACTIVE_POLICY: &str = "/api/marketplace/admin/postage-policies/active";
-const POLICY_PREVIEW: &str = "/api/marketplace/admin/postage-policies/preview";
-const POLICY: &str = "/api/marketplace/admin/postage-policies/{id}";
+pub(crate) const POLICY_PREVIEW: &str = "/api/marketplace/admin/postage-policies/preview";
+pub(crate) const POLICY: &str = "/api/marketplace/admin/postage-policies/{id}";
 const ACTIVATE: &str = "/api/marketplace/admin/postage-policies/{id}/activate";
 const CLONE: &str = "/api/marketplace/admin/postage-policies/{id}/clone";
 const RETIRE: &str = "/api/marketplace/admin/postage-policies/{id}/retire";
@@ -215,7 +215,17 @@ pub static CONTEXT: Context = Context {
     },
     // The reaction's events are Marketplace's. A checkout's holds are Checkout's, and the fee of an
     // authenticity check is a policy of Commercial Terms. Inventory says what became of an order's stock.
-    reads: &["marketplace", "checkout", "commercial-terms", "inventory"],
+    // The others only for the waits, which look there for the events of a change that Ordering handles.
+    reads: &[
+        "marketplace",
+        "checkout",
+        "commercial-terms",
+        "inventory",
+        "fulfillment",
+        "catalog",
+        "payments",
+        "settlement",
+    ],
     settings: &[
         optional(PHOTO_BASE),
         optional(PHOTO_STORAGE),

@@ -741,16 +741,23 @@ export async function failures(bench: Bench) {
     on: "BEFORE INSERT ON ordering_listing_purchase_limit_claims",
     when: "NEW.quantity = 2",
   };
-  for (const [n, name, write, isStored, lines] of [
-    [501, "before its orders are stored", held.inserted(kind), false, [locked("plain")]],
-    [502, "as its orders are committed", held.committing("ordering.order.created"), true, [locked("plain")]],
-    [503, "as it claims what is limited", limit, false, [locked("perOrder", 2), locked("raced", 2)]],
+  for (const [n, name, write, isStored, lines, isRenewed] of [
+    [501, "before its orders are stored", held.inserted(kind), false, [locked("plain")], true],
+    [502, "as its orders are committed", held.committing("ordering.order.created"), true, [locked("plain")], true],
+    [503, "as it claims what is limited", limit, false, [locked("perOrder", 2), locked("raced", 2)], false],
   ] as const) {
     const asked = post(bench, confirmPath, body(n, lines));
     await strike(bench, context, name, asked, write, isStored);
     if (isStored) await compare.alone(`the other side, ${name}`, "typescript", asked, "front", 201);
     else {
       must(bench, `what is left ${name}`, (await left(bench, n)).split(",").at(-1), "source pending");
+      // Each step that was done has made the claim recent again.
+      const { rows } = await databases
+        .on("native", context)
+        .query<{
+          is_renewed: boolean;
+        }>("SELECT updated_at > created_at AS is_renewed FROM ordering_order_source_claims WHERE source_reference_id = $1", [source(n)]);
+      must(bench, `whether the claim is renewed ${name}`, rows[0]?.is_renewed, isRenewed);
       const told = await compare.alone(`at once after one that died ${name}`, "native", asked, "back", 400);
       must(
         bench,
