@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { defaultPostagePolicy, type PackagePlan, type PostagePolicy } from "@chase-sets/product-measures";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { maxAllocationsPriced } from "../domain/demand-plans";
@@ -353,6 +353,77 @@ describe("ordering order runtime: checkout supply and grouping", () => {
       expect((created!.payload as { totalAmount: string }).totalAmount).toBe(preview.totals.totalAmount);
     },
   );
+
+  it.each([
+    ["confirms after midnight where the seller is", "2027-01-01T05:59:55Z", "2027-01-01T06:00:08Z", true],
+    ["asks again once the seller's cutoff moved the dates", "2027-01-01T21:59:55Z", "2027-01-01T22:00:08Z", false],
+  ] as const)("%s", async (_, quotedAt, confirmedAt, isSameOffer) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(quotedAt) });
+    onTestFinished(() => void vi.useRealTimers());
+    const { eventStore, readAllEvents } = createInMemoryEventStore();
+    const services = createOrderingOrderRuntimeForTest({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createSupplyDb(() => [
+        {
+          listingId: "lst_1",
+          sellerAccountId: "acc_seller",
+          inventoryItemId: "inv_1",
+          catalogItemId: "cat_1",
+          productId: "cat_1::",
+          itemTitle: "Charizard",
+          itemSubtitle: null,
+          selectedOptions: [],
+          productSummary: null,
+          storageLocationName: null,
+          shipFromCode: "AUS",
+          priceAmount: "20.00",
+          availableQuantity: 1,
+          updatedAt: "2026-12-31T00:00:00.000Z",
+        },
+      ]) as never,
+    });
+    const params = {
+      buyerAccountId: "acc_buyer" as never,
+      checkoutSessionId: "chk_over_midnight",
+      sourceType: "cart-checkout" as const,
+      shippingOption: "standard" as const,
+      shippingAddress,
+      lines: [
+        {
+          listingId: "lst_1",
+          cartLineId: "cli_1",
+          catalogItemId: "cat_1",
+          productId: "cat_1::",
+          itemTitle: "Charizard",
+          itemSubtitle: null,
+          selectedOptions: [],
+          productSummary: null,
+          quantity: 1,
+        },
+      ],
+    };
+    const dates = ({ sellerGroups }: Awaited<ReturnType<typeof services.previewCheckoutFulfillment>>) =>
+      sellerGroups.map(({ deliveryEstimate }) => [deliveryEstimate.earliestDate, deliveryEstimate.latestDate]);
+
+    const shown = await services.previewCheckoutFulfillment(params);
+    vi.setSystemTime(new Date(confirmedAt));
+    const later = await services.previewCheckoutFulfillment(params);
+    const confirmed = services.createOrdersFromCheckout(
+      { ...params, fulfillmentPreviewRevision: shown.revision },
+      context,
+    );
+
+    if (isSameOffer) {
+      expect(dates(later)).toEqual(dates(shown));
+      expect(later.revision).toBe(shown.revision);
+      expect((await confirmed).orderIds).toHaveLength(1);
+    } else {
+      expect(dates(later)).not.toEqual(dates(shown));
+      await expect(confirmed).rejects.toThrow("Fulfillment changed. Review the latest checkout preview");
+      expect(readAllEvents()).toEqual([]);
+    }
+  });
 
   it("plans 250 products together and refuses more before it reads anything", async () => {
     const most = wideMarket(250, 3, 1);

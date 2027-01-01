@@ -1351,6 +1351,10 @@ async function buildCheckoutDemandOptions(
   return options;
 }
 
+/**
+ * What a buyer agreed to, which a confirm compares with what it would order. The estimate's dates count, not
+ * the sentence on how they came about: that changes at the seller's midnight though the dates stay.
+ */
 function previewRevision(preview: Omit<CheckoutFulfillmentPreview, "revision">) {
   return [
     preview.optimizationGoal,
@@ -1373,7 +1377,6 @@ function previewRevision(preview: Omit<CheckoutFulfillmentPreview, "revision">) 
           group.postageRequirements.shippingEvidenceTier,
           group.deliveryEstimate.earliestDate,
           group.deliveryEstimate.latestDate,
-          group.deliveryEstimate.basis,
           group.lines
             .map((line) =>
               [
