@@ -31,10 +31,10 @@ import { ago, day } from "./times";
 type Row = Readonly<Record<string, unknown>>;
 type Cases = readonly (readonly [name: string, change: Row])[];
 
-const lineId = (n: number) => id("sll", n);
+export const lineId = (n: number) => id("sll", n);
 let addresses = 0;
 /** A change of a guest's list, each time from an address of its own. */
-const guests = (
+export const guests = (
   bench: Bench,
   owner: string,
   path: string,
@@ -46,9 +46,9 @@ const guests = (
     "x-checkout-anonymous-sell-list-id": owner,
     "x-forwarded-for": address,
   });
-const ofList = (owner: string) => `stream_id = 'checkout.sell-list-${owner}'`;
+export const ofList = (owner: string) => `stream_id = 'checkout.sell-list-${owner}'`;
 const line = (change: Row = {}) => ({ ...toAdd, attemptId: another(), ...change });
-const seen = (owner: string) => ({ headers: { "x-checkout-anonymous-sell-list-id": owner } });
+export const seen = (owner: string) => ({ headers: { "x-checkout-anonymous-sell-list-id": owner } });
 
 /** Every kind of caller on every change. */
 export async function writers(bench: Bench) {
@@ -104,7 +104,7 @@ const failingAdds: Cases = [
   ["a least price that is no text", { minimumListingPriceAmount: odd }],
 ];
 /** What can be added, each to a list of its own, and how many lines two of it are. */
-const goodAdds: readonly (readonly [name: string, change: Row, lines: number])[] = [
+export const goodAdds: readonly (readonly [name: string, change: Row, lines: number])[] = [
   ["a card", {}, 1],
   ["a card with its options", mint, 1],
   ["a card without the one that may be missing", raw, 1],
@@ -416,7 +416,7 @@ export async function removed(bench: Bench) {
 }
 
 /** A line as an event tells it. */
-const told = (owner: string, n: number, change: Row = {}): Fact => [
+export const told = (owner: string, n: number, change: Row = {}): Fact => [
   "checkout.sell-list.line-added",
   {
     sellerAccountId: owner,

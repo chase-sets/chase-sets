@@ -10,7 +10,8 @@
 //! that is not made again, or what the bytes after it are.
 //!
 //! For a listing's photo the first line is `{"listing"}` with the most pixels it may have. The
-//! output then begins with the largest copy that is kept, and its sizes follow.
+//! output then begins with the largest copy that is kept, and its sizes follow. With `{"jpeg"}` and
+//! the same number that copy comes back as a JPEG, whose width, height and length the line says.
 #[cfg(unix)]
 mod limits;
 #[cfg(unix)]

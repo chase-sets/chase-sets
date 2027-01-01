@@ -75,7 +75,7 @@ export function writesIn(context: PlatformApiContextName) {
     const undo = await trap(native, false, write);
     await holding(native, async (caught) => {
       const { method = "POST", path, headers, body } = ask;
-      const text = body === undefined ? "" : JSON.stringify(body);
+      const sent = Buffer.isBuffer(body) ? body : body === undefined ? "" : JSON.stringify(body);
       const left = httpRequest({
         host: "127.0.0.1",
         port: bench.native().port,
@@ -83,14 +83,14 @@ export function writesIn(context: PlatformApiContextName) {
         method,
         path,
         headers: {
+          "content-type": "application/json",
           ...headers,
           host: publicHost,
-          "content-type": "application/json",
-          "content-length": Buffer.byteLength(text),
+          "content-length": Buffer.byteLength(sent),
         },
       });
       left.on("error", () => {});
-      left.end(text);
+      left.end(sent);
       await caught();
       left.destroy();
       // Long enough for the host to see it.

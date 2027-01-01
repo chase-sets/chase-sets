@@ -50,6 +50,13 @@ export type WorkerRunner<TProjectionStatus = never> = Readonly<{
    * so exactly-once and the idle-lease yield stay intact.
    */
   refreshPriority?: () => Promise<void>;
+  /**
+   * Asks cheaply whether a run would find work. A loop asks once a poll while the runner is idle,
+   * and on a yes starts it ahead of the round, at most once between two of its own turns. So a
+   * yes that a run cannot act on takes no turns away from the others, and a no, a slow answer or
+   * a failure only leaves the runner to its own turn.
+   */
+  hasWork?: () => Promise<boolean>;
   projectionStatusSnapshot?: () => TProjectionStatus;
   /**
    * See BcProjectionGroupDeclaration.independentSources. A pass that ends because an event
@@ -909,6 +916,12 @@ export type BcSchemaMigration = Readonly<{
    * nor `statements` may use `CONCURRENTLY`.
    */
   readonly dataStep?: (db: BcSchemaMigrationClient) => Promise<void>;
+  /**
+   * What leaves an empty database, one without any event or applied migration, as `dataStep` would: the
+   * same schema and the same rows. A bootstrap that cannot run TypeScript applies these there, and refuses
+   * the migration in any other database. Every migration with a `dataStep` names them, if only as none.
+   */
+  readonly emptyDatabaseStatements?: readonly string[];
 }>;
 
 /**

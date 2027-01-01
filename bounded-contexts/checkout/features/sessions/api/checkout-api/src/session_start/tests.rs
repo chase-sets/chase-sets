@@ -102,6 +102,24 @@ fn a_parcel_names_a_listing_once_however_many_of_its_lines_are_of_it() {
 }
 
 #[test]
+fn two_parcels_of_one_name_are_refused() {
+    let mut readiness = judged(&["cli_1"], &["lst_1"]);
+    let other = judged(&["cli_2"], &["lst_2"])["fulfillmentGroups"][0].take();
+    let parcels = readiness["fulfillmentGroups"].as_array_mut().unwrap();
+    parcels.push(other);
+    let new = New {
+        source: "cart",
+        shipping: "standard",
+        goal: "lowest-total",
+        lines: vec![line("cli_1", "lst_1"), line("cli_2", "lst_2")],
+        readiness,
+        ..New::default()
+    };
+    let told = refusal(new.event("chk_1", "acc_1", "T1").map(|event| event.kind));
+    assert_eq!(told, (INVALID, TWICE.into()));
+}
+
+#[test]
 fn an_offer_begins_with_one_whole_price_and_ships_as_offers_do() {
     let begun = |price: Option<(&str, &str)>, quantity: f64, shipping: &'static str| {
         let line = Draft {

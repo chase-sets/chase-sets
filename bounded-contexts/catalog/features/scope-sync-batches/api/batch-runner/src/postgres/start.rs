@@ -3,42 +3,28 @@
 use super::{
     CANCELLED, Observed, Settings, observed,
     paid::{self, Purse},
+    planned::planned,
     requests::{self, Wanted},
 };
 use chase_sets_catalog_integration_jobs_runner::{
     job::{self, RETIRED, Told},
-    postgres::{Stand, counted, keep, listed, versions},
+    postgres::{Reads, Stand, counted, keep, versions},
     profile::{self, Stored},
     run::{self, Selected},
     sync,
 };
-use chase_sets_catalog_sync_scope_planner::{
-    game,
-    mapping::Mapping,
-    plan,
-    scope::ReferenceKind,
-    scrydex::{Counts, PROVIDER},
-};
+use chase_sets_catalog_sync_scope_planner::{game, scrydex::PROVIDER};
 use chase_sets_platform_runtime::{DURABLE_JOB_STORE_SOURCE, durable_job_event_notice};
-use chase_sets_projection_runner::{
-    js,
-    postgres::{Error, Handler, append::now, lane::Halt},
-};
+use chase_sets_projection_runner::postgres::{Error, Handler, append::now, lane::Halt};
 use serde_json::{Value, json};
 use std::ops::ControlFlow;
-use tokio_postgres::{Row, types::FromSql};
+use tokio_postgres::{
+    Row,
+    types::{FromSql, ToSql, Type},
+};
 
 const CHANNEL: &str = "catalog_source_observation_durable_job_events";
 
-/// `listAcceptedProviderScopeMappingsByScopeRecord`
-const MAPPINGS: &str =
-    "SELECT provider_key, unit_key, product_line_id, series_id, set_id, set_name,
-            language_coordinates, mapping_id,
-            to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
-            disposition, disposition_reason
-     FROM catalog_provider_scope_mappings
-     WHERE scope_record_id = $1 AND review_status IN ('accepted', 'auto-accepted')
-     ORDER BY provider_key ASC, unit_key ASC, set_name ASC NULLS LAST, set_id ASC NULLS LAST";
 /// Takes the lease of a start that takes turns with others, if nobody has it, until this transaction
 /// ends. A worker of the incumbent that had it and was slow then writes nothing more.
 const TAKE: &str =
@@ -180,17 +166,10 @@ pub(super) async fn start(
         Err(Halt::Error(error)) => return Err(error),
         Err(_) => return Err(Error::State),
     };
-    let mappings = mappings(handler, start.scope).await?;
-    let profiles: Vec<_> = stored.iter().map(run::planned).collect();
-    let planned = |counts: &Counts| plan(start.scope, &mappings, &profiles, counts);
-    let mut plan = match planned(&Counts::new()) {
+    let plan = match planned(&*handler, &settings.environment, &stored, start.scope).await? {
         Ok(plan) => plan,
         Err(words) => return Ok(Started::Refused(words.into())),
     };
-    let counts = paid::counted(handler, settings, &plan, &profiles).await?;
-    if !counts.is_empty() {
-        plan = planned(&counts).map_err(|_| Error::State)?;
-    }
     if plan["startAllowed"] != true {
         let words = plan["blockers"][0]["message"].as_str();
         let words = words.unwrap_or("Required provider units are blocked.");
@@ -272,66 +251,6 @@ async fn is_active(handler: &Handler<'_>, scope: &Value) -> Result<bool, Error> 
     Ok(status.as_deref() == Some("active")
         && kind == Some(said(&reference["kind"]))
         && game::domain(&own.unwrap_or_default()) == game::domain(&said(&scope["productDomain"])))
-}
-
-/// The accepted mappings of a scope, each with where the marketplace lists its set.
-async fn mappings(handler: &Handler<'_>, scope: &Value) -> Result<Vec<Mapping>, Error> {
-    let reference = |member: &str| scope["reference"][member].as_str().unwrap_or_default();
-    let record = js::trim(reference("scopeRecordId"));
-    let is_set = ["set", "expansion"].contains(&reference("kind"));
-    let mut mappings = Vec::new();
-    for row in handler.rows(MAPPINGS, &[&record]).await? {
-        let said = |of: Option<String>| {
-            let of = of.map(|text| js::trim(&text).to_owned());
-            of.filter(|text| !text.is_empty())
-        };
-        let unit: String = at(&row, 1)?;
-        let asks_for_products = game::asks_for_products(&unit, ReferenceKind::Set);
-        let set_name: Option<String> = at(&row, 5)?;
-        let set_name = match asks_for_products {
-            // As the marketplace writes it.
-            true => set_name.filter(|name| !name.is_empty()),
-            false => said(set_name),
-        };
-        let language: Option<Value> = at(&row, 6)?;
-        let language = language.and_then(|of| of["languageCode"].as_str().map(str::to_owned));
-        mappings.push(Mapping {
-            scope_record_id: record.to_owned(),
-            provider_key: js::trim(at(&row, 0)?).to_lowercase(),
-            unit_key: js::trim(&unit).to_owned(),
-            product_line_id: said(at(&row, 2)?),
-            series_id: said(at(&row, 3)?),
-            set_id: said(at(&row, 4)?),
-            set_name,
-            language_code: said(language).map(|code| code.to_lowercase()),
-            mapping_id: at(&row, 7)?,
-            mapping_version: at(&row, 8)?,
-            disposition: at(&row, 9)?,
-            disposition_reason: at(&row, 10)?,
-            sealed_coordinates: None,
-        });
-    }
-    if is_set {
-        place(handler, &mut mappings).await?;
-    }
-    Ok(mappings)
-}
-
-/// `resolveSealedRequestCoordinates`. It holds no row: the extension's answer is checked again.
-async fn place(handler: &Handler<'_>, mappings: &mut [Mapping]) -> Result<(), Error> {
-    let line = |of: &Mapping| {
-        let line = game::products_line(&of.unit_key)?;
-        of.names_a_set_of(line).then_some(line)
-    };
-    let named: Vec<&Mapping> = mappings.iter().filter(|of| line(of).is_some()).collect();
-    if named.is_empty() {
-        return Ok(());
-    }
-    let sets = listed(handler, &named).await?;
-    for mapping in mappings {
-        mapping.sealed_coordinates = line(mapping).and_then(|line| mapping.found(line, &sets));
-    }
-    Ok(())
 }
 
 /// An import, as far as a scope is told of it.
@@ -434,6 +353,37 @@ impl Asked {
             at,
         }
     }
+}
+
+/// The import that a unit of a scope can do without another for, if it may be skipped at all:
+/// `resolveCatalogScopeSyncFastForwardJobId`.
+pub(super) async fn settled(
+    db: &impl Reads,
+    [tenant, account, user]: &[&str; 3],
+    scope: &Value,
+    (unit, holds_conflicts): (&Selected, bool),
+    since: Option<&str>,
+) -> Result<Option<Row>, Error> {
+    if !unit.may_be_skipped(holds_conflicts) {
+        return Ok(None);
+    }
+    let keys = unit.keys(scope);
+    let (provider, key) = (unit.provider(), unit.unit());
+    let binds: [(&(dyn ToSql + Sync), Type); 7] = [
+        (tenant, Type::TEXT),
+        (account, Type::TEXT),
+        (user, Type::TEXT),
+        (&keys, Type::TEXT_ARRAY),
+        (&provider, Type::TEXT),
+        (&key, Type::TEXT),
+        (&since, Type::TEXT),
+    ];
+    let mut rows = db.read(SETTLED, &binds).await?;
+    let Some(row) = rows.pop() else {
+        return Ok(None);
+    };
+    let is_settled = unit.is_settled(at(&row, 8)?, &at(&row, 9)?);
+    Ok(is_settled.then_some(row))
 }
 
 struct Fan<'a> {
@@ -555,27 +505,16 @@ impl Fan<'_> {
         Ok(id)
     }
 
-    /// `resolveCatalogScopeSyncFastForwardJobId`
     async fn settled(
         &self,
         handler: &Handler<'_>,
         unit: &Selected,
         holds_conflicts: bool,
     ) -> Result<Option<Import>, Error> {
-        if !unit.may_be_skipped(holds_conflicts) {
-            return Ok(None);
-        }
-        let [tenant, account, user] = &self.asks;
-        let keys = unit.keys(&self.plan["scope"]);
-        let (provider, key, since) = (unit.provider(), unit.unit(), self.start.since);
-        let binds: [&(dyn tokio_postgres::types::ToSql + Sync); 7] =
-            [tenant, account, user, &keys, &provider, &key, &since];
-        let rows = handler.rows(SETTLED, &binds).await?;
-        let Some(row) = rows.first() else {
-            return Ok(None);
-        };
-        let is_settled = unit.is_settled(at(row, 8)?, &at(row, 9)?);
-        is_settled.then(|| Import::read(row)).transpose()
+        let scope = &self.plan["scope"];
+        let since = self.start.since;
+        let found = settled(handler, &self.asks, scope, (unit, holds_conflicts), since).await?;
+        found.as_ref().map(Import::read).transpose()
     }
 
     /// `enqueueIntegrationJob`. `Halt::Fail` is why the unit is refused.

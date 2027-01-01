@@ -13,6 +13,7 @@ use serde_json::Value;
 const API: &str = include_str!("../../../../../api.ts");
 const INDEX: &str = include_str!("../../../../../index.ts");
 const ROUTES: &str = include_str!("../../route.ts");
+const PROVIDERS: &str = include_str!("../../providers.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const VALIDATION: &str = include_str!("../../../domain/validation.ts");
@@ -137,6 +138,8 @@ const MANUAL_FILE: &str = include_str!("../../../../manual-sync/domain/ingest.ts
 const MANUAL_CONTRACTS: &str = include_str!("../../../../manual-sync/domain/contracts.ts");
 const STAGED_STATUS: &str = include_str!("../../../../manual-sync/domain/staged-status.ts");
 const INBOUND: &str = include_str!("../../../../manual-sync/domain/inbound-coverage.ts");
+const EVIDENCE_STORE: &str =
+    include_str!("../../../../connector-feed/read-model/seller-market-evidence.ts");
 const FEED: &str = include_str!("../../../../connector-feed/api/runtime.ts");
 const GRANTS: &str = include_str!("../../../../../../auth/support/ucp-support/connector-oauth.ts");
 const RUNS: &str = include_str!("../../../../tcgplayer-csv/api/runtime.ts");
@@ -190,6 +193,60 @@ fn the_typescript_is_the_one_this_follows() {
             "app.get(\"/:id\", async (c) => {",
             "\n  });\n",
             0xb618_c2d7_a3fb_b8e7,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/:id/activate\", async (c) => {",
+            "\n  });\n",
+            0xcef6_5d21_1cac_ff96,
+        ),
+        (
+            ROUTES,
+            "app.get(\"/providers\", async (c) => {",
+            "\n  });\n",
+            0xccf3_ca1e_ade9_c1a2,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/:id/disconnect\", async (c) => {",
+            "\n  });\n",
+            0xb1cd_5a9e_1e25_bc51,
+        ),
+        (
+            PROVIDERS,
+            "export async function listConnectableChannelProviders(",
+            "",
+            0x06b9_8711_13ee_441d,
+        ),
+        (
+            RUNTIME,
+            "activateChannelConnection: async (",
+            "\n    },\n",
+            0xbbf2_254a_710f_c6d7,
+        ),
+        (
+            RUNTIME,
+            "disconnectChannelConnection: async (",
+            "\n    },\n",
+            0xc6d5_20ef_2fd8_fc63,
+        ),
+        (
+            FEED,
+            "async function latest(",
+            "\n  }\n",
+            0xadcb_8e00_9ebe_ebfb,
+        ),
+        (
+            FEED,
+            "  async function disconnect(",
+            "\n  }\n",
+            0x7ed3_f92c_3846_47d4,
+        ),
+        (
+            EVIDENCE_STORE,
+            "export async function withdrawSellerMarketEvidence(",
+            "\n}\n",
+            0x4d54_3a3a_ae29_9c32,
         ),
         (
             ROUTES,
@@ -2292,10 +2349,9 @@ fn the_policies_of_a_run_are_the_typescript_ones() {
 
 const BASE: &str = "/api/channels";
 
-/// What tells how the TypeScript API is configured, uses a credential, takes part in signing in, or
+/// What tells how a connection to eBay stands, uses a credential, takes part in signing in, or
 /// writes. README.md says which is which.
-const LEFT: [&str; 11] = [
-    "/api/channels/connections/providers",
+const LEFT: [&str; 10] = [
     "/api/channels/connections/{id}/connector-pairing",
     "/api/channels/ebay/connections/{id}",
     "/api/channels/ebay/connections/{id}/listing-labels",
@@ -2515,5 +2571,5 @@ fn a_read_waits_for_what_the_context_names() {
         }
         named += usize::from(!owners.is_empty());
     }
-    assert_eq!(named, 3);
+    assert_eq!(named, 4);
 }
