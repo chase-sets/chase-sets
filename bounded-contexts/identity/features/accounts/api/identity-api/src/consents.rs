@@ -16,6 +16,9 @@ use http::StatusCode;
 use serde_json::{Map, Value, json};
 
 pub const RECORDED: &str = "identity.consent.recorded";
+/// For whom somebody agrees: for themselves, or for their account.
+pub const FOR_USER: &str = "user";
+pub const FOR_ACCOUNT: &str = "account";
 pub const NOT_FOUND: &str = "Consent not found.";
 pub const NOT_THEIRS: &str = "You cannot withdraw this consent.";
 pub const SUPERSEDED: &str = "Only the current consent record can be withdrawn.";
@@ -170,13 +173,22 @@ impl Consent {
         }
     }
 
-    /// Whether this user agreed in this account to this version of a policy, and did not take it back.
-    pub fn is_given_by(&self, [user, account, policy, version]: [&str; 4]) -> bool {
-        let Some([_, told @ ..]) = &self.told else {
+    /// Whether this user agreed in this account to this version of a policy, and it was not taken back. For an
+    /// account anybody may have.
+    pub fn is_given(
+        &self,
+        sort: &str,
+        [user, account]: [&str; 2],
+        [policy, version]: [&str; 2],
+    ) -> bool {
+        let Some([_, for_whom, by, told @ ..]) = &self.told else {
             return false;
         };
-        let of = ["user", user, account, policy, version];
-        self.withdrawn_at.is_none() && told.iter().zip(of).all(|(told, wanted)| *told == wanted)
+        let of = [account, policy, version];
+        self.withdrawn_at.is_none()
+            && *for_whom == sort
+            && (sort == FOR_ACCOUNT || *by == user)
+            && told.iter().zip(of).all(|(told, wanted)| *told == wanted)
     }
 
     /// `about`, of what its stream says.

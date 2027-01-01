@@ -11,7 +11,7 @@
 use crate::{
     NAME, Row, activation, changes, closing,
     commands::{Commands, Ended, Told, refused},
-    consents::Consent,
+    consents::{Consent, FOR_USER},
     members::{self, Member, OWNER},
     names,
     owners::{Account, Owner, User, event},
@@ -373,8 +373,9 @@ impl Found {
     fn agreed_to_it(&self, who: &Participants) -> bool {
         let mut each = self.agreed.iter().zip(&who.agreed);
         each.all(|((consent, version), given)| {
-            let of = [&who.user, &who.account, &given.policy, &given.version];
-            *version == 0 || consent.is_given_by(of.map(String::as_str))
+            let of = [who.user.as_str(), &who.account];
+            let text = [given.policy.as_str(), &given.version];
+            *version == 0 || consent.is_given(FOR_USER, of, text)
         })
     }
 
@@ -473,7 +474,7 @@ impl Found {
         let of = [who.user.as_str(), &who.account];
         for ((_, version), given) in self.agreed.iter().zip(&who.agreed) {
             let text = [given.policy.as_str(), &given.version];
-            let recorded = || activation::recorded(&given.id, of, text, &now());
+            let recorded = || activation::recorded(&given.id, FOR_USER, of, text, &now());
             plan.agreed
                 .push((*version == 0).then(recorded).into_iter().collect());
         }

@@ -86,6 +86,9 @@ pub static TEXTS: [&Text; 4] = [&TERMS, &PRIVACY, &SELLING, &PAYMENTS];
 /// What a new person agrees to, in the order they are asked: the bundle `registration`.
 pub static REGISTRATION: [&Text; 2] = [&TERMS, &PRIVACY];
 
+/// What is agreed to for an account that sells: the bundle `seller-onboarding`.
+pub static ONBOARDING: [&Text; 2] = [&SELLING, &PAYMENTS];
+
 /// What is so of a text now: `ConsentBundleMemberOutcome`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Standing {

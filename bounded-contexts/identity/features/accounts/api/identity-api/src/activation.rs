@@ -5,9 +5,9 @@
 //! documents. Nobody has to agree to one before an operator has put it in force.
 
 use crate::{
-    NAME, changes,
+    NAME, agreements, changes,
     commands::Ended,
-    consents,
+    consents::{self, FOR_USER},
     owners::event,
     registering::{self, Lost},
 };
@@ -222,27 +222,51 @@ fn refused(error: StoreError) -> Refused {
     }
 }
 
+/// Agents do not agree to anything.
+pub const NOT_A_PERSON: (&str, &str) = (
+    "agreement_forbidden",
+    "A person must agree at /account/consents.",
+);
+/// The version and the fingerprint that were shown are not those in force.
+pub const OTHER_TEXT: (&str, &str) = (
+    "agreement_changed",
+    "Review the current Terms of Service at /account/consents.",
+);
+
 /// `GET /consents/terms-of-service`: which version the caller has to agree to, and what they agreed to last.
 pub async fn terms(db: &Pool, caller: &Caller) -> Result<Answer, Failed> {
     let (user, account) = (&caller.user_id, &caller.account_id);
     let acceptance = TERMS.acceptance(db, Some(user), account).await?;
-    Ok(Answer::ok(acceptance.told()))
+    let mut told = acceptance.told();
+    if acceptance.is_required() {
+        told["contentFingerprint"] = TERMS.fingerprint.into();
+    }
+    Ok(Answer::ok(told))
 }
 
-/// `POST /consents/terms-of-service/accept`: that the caller agrees to the version in force, which they do not name.
-/// It is stored only while that one still is.
+/// `POST /consents/terms-of-service/accept`: that the caller agrees to the version in force, which has to be the one
+/// they were shown. It is stored only while that one still is.
 pub async fn accept_terms(
     db: &Pool,
-    caller: &Caller,
+    (caller, is_agent): (&Caller, bool),
+    body: Body,
     context: &Context,
     commits: &Commits,
 ) -> Result<Answer, Ended> {
+    if is_agent {
+        let (code, why) = NOT_A_PERSON;
+        return Ok(Answer::error(StatusCode::FORBIDDEN, code, why));
+    }
+    let shown = match body.read().await {
+        Ok(body) => coerce::parse(&body).unwrap_or_default(),
+        Err(refused) => return Ok(refused),
+    };
     let (user, account) = (caller.user_id.as_str(), caller.account_id.as_str());
     if let Some((code, why)) = consents::shared(user, account) {
         return Ok(Answer::error(StatusCode::FORBIDDEN, code, why));
     }
     let (id, at) = (create_id("cns"), now());
-    let scope = ["user", user, TERMS.key];
+    let scope = [FOR_USER, user, TERMS.key];
     let scope = changes::consent_scope(&caller.tenant_id, scope);
     let mut tried = 0;
     loop {
@@ -255,8 +279,13 @@ pub async fn accept_terms(
             let code = "terms_of_service_not_active";
             return Ok(Answer::error(StatusCode::CONFLICT, code, NOT_IN_FORCE));
         };
+        if !agreements::is_shown(&TERMS, &shown) {
+            let (code, why) = OTHER_TEXT;
+            return Ok(Answer::error(StatusCode::CONFLICT, code, why));
+        }
         let agreed = [recorded(
             &id,
+            FOR_USER,
             [user, account],
             [TERMS.key, TERMS.version],
             &at,
@@ -282,16 +311,17 @@ pub async fn accept_terms(
     }
 }
 
-/// `RecordConsent`: that a user agreed for themselves, in the account they act in.
+/// `RecordConsent`: that a user agreed for themselves or for the account they act in.
 pub fn recorded(
     id: &str,
+    sort: &str,
     [user, account]: [&str; 2],
     [policy, version]: [&str; 2],
     at: &str,
 ) -> NewEvent {
     let recorded = json!({
         "consentId": id,
-        "subjectType": "user",
+        "subjectType": sort,
         "userId": user,
         "accountId": account,
         "policyKey": policy,
@@ -440,9 +470,10 @@ mod tests {
     }
 
     #[test]
-    fn a_user_agrees_for_themselves() {
+    fn what_a_user_agreed_to_is_told() {
         let recorded = recorded(
             "cns_1",
+            FOR_USER,
             ["usr_1", "acc_1"],
             ["terms-of-service", "v3"],
             "at",
