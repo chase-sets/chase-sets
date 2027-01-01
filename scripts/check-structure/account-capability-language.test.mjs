@@ -58,6 +58,12 @@ describe("account capability language guard", () => {
     );
   });
 
+  it("takes a property of a JSON schema for no route", () => {
+    const file = "deployables/platform-api/native/src/agent_commerce/tools.json";
+    expect(labelsFor(file, '"$ref": "checkout.json#/properties/buyer"')).toEqual([]);
+    expect(labelsFor(file, '"path": "/properties/buyer"')).toEqual(["/buyer route namespace"]);
+  });
+
   it("allows buyer and seller when they identify transaction endpoints", () => {
     const transactionLanguage = `
       An Order is between a buyer account and a seller account.

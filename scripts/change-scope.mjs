@@ -219,17 +219,20 @@ const cortenReleaseCargoPatterns = [
   /^infrastructure\/event-core-postgres\/native\/Cargo\.toml$/,
   /^infrastructure\/observability\/native\/(?:Cargo\.toml|src\/.*\.rs)$/,
 ];
-// The Corten pilot check is required for the apps, their build and export files, the action,
-// and the sources that feed the marketplace route and analytics exports.
+// The Corten pilot check is required for everything that can change its result: the apps, their build and
+// export files, the action, the sources that feed the marketplace route and analytics exports, and what
+// the apps' Rust compiles in from elsewhere (change-scope.test.mjs finds those). Every other source of the
+// export can only make a committed export stale, which Static Source Checks refuses for every change.
 const cortenPilotCheckPatterns = [
   /^deployables\/corten-pilot\/(?:admin|discovery-api|marketplace|platform|public)\/(?!.*\.md$)/,
   ...cortenReleaseCargoPatterns,
   /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/src\/.*\.rs$/,
   /^bounded-contexts\/discovery\/features\/search\/domain\/query-vocabulary-default\.json$/,
+  /^bounded-contexts\/discovery\/features\/(?:item-detail\/read-model\/item-page|search\/read-model\/similar-items)-backend\/(?:http\/)?(?:Cargo\.toml$|src\/)/,
   /^infrastructure\/event-core-postgres\/native\/src\/.*\.rs$/,
-  /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
+  /^deployables\/corten-pilot\/(?:Cargo\.(?:toml|lock)|rustfmt\.toml)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
-  /^\.github\/actions\/corten-pilot-check\//,
+  /^\.github\/actions\/(?:corten-pilot-check|setup-pnpm-workspace)\//,
   // The marketplace and public tests draw every state this contract lists.
   /^packages\/design-system\/ROUTE_VISUAL_CONTRACT\.json$/,
   boundedContextManifest,
@@ -238,6 +241,12 @@ const cortenPilotCheckPatterns = [
   /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
   // Its printings are tested against Catalog's field and card Blueprint ids.
   /^contracts\/catalog-seed\/ids\.ts$/,
+  // Its fallback pictures are tested against Catalog's.
+  /^contracts\/catalog-seed\/fallback-assets\.ts$/,
+  // The export writes the design tokens and the favicons from these without committing them.
+  /^packages\/design-system\/src\/(?:styles\/styles\.css|brand\/chase-sets-logo\.tsx)$/,
+  // The check compiles the apps' scripts with the workspace's TypeScript.
+  /^pnpm-lock\.yaml$/,
   // Its connected agent page is tested to have a sentence for every reason in this list.
   /^infrastructure\/platform-runtime\/mcp-activity-reasons\.ts$/,
 ];
@@ -320,7 +329,6 @@ const imageAssetPatterns = [
   /^scripts\/native-host-sources\.mjs$/,
   // Not in the image, but it checks one: a change to it must run against a real image before a release uses it.
   /^scripts\/platform-image-boot-smoke\.mjs$/,
-  /^scripts\/discovery-search-identity-terms-populate\.mjs$/,
 ];
 const rootRuntimePatterns = [
   /^package\.json$/,

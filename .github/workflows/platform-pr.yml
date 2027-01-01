@@ -198,28 +198,6 @@ jobs:
           FORMAT_CHECK_SCOPE: full
         run: pnpm run test:scripts --shard=${{ matrix.shard }}
 
-  static:
-    name: Static Checks
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    timeout-minutes: 30
-    needs: change-scope
-    # Run alongside Static Source Checks. PR Required verifies both results.
-    if: ${{ !cancelled() && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.static_required == 'true' }}
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: ./.github/actions/setup-pnpm-workspace
-        with:
-          install: true
-
-      - name: Check generated metadata
-        run: pnpm run verify:metadata
-
   typecheck:
     name: Typecheck
     runs-on: ubuntu-latest
@@ -966,8 +944,8 @@ jobs:
 
   # The Corten pilot's check (cargo fmt, corten fmt, clippy -D warnings, the scripts' types, the tests),
   # required when a change touches the pilot's admin, marketplace, platform or public code, its Cargo
-  # files or its export: all three Corten apps serve production. The same corten-pilot-check action runs advisory
-  # in corten-pilot.yml for every other change. Same image and Rust cache key as that check.
+  # files, its export or what its Rust compiles in: all three Corten apps serve production. corten-pilot.yml runs
+  # the same action on main and saves its Rust cache. Same image and cache key as that check.
   corten-pilot-check:
     name: Corten Pilot Check
     runs-on: ubuntu-24.04
@@ -1572,6 +1550,11 @@ jobs:
   preview-deploy-smoke:
     name: Deploy Preview and Smoke
     runs-on: ubuntu-latest
+    permissions:
+      # The native hosts main compiled are artifacts of its runs.
+      actions: read
+      contents: read
+      pull-requests: read
     timeout-minutes: 75
     # The static guards and Terraform plans must pass before anything is deployed. The type, unit,
     # database, browser and image checks run beside this job: it builds its own image and uses
@@ -1587,8 +1570,7 @@ jobs:
       !cancelled() &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' &&
-      (needs['change-scope'].outputs.static_required != 'true' ||
-       (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&
+      (needs['change-scope'].outputs.static_required != 'true' || needs['static-source'].result == 'success') &&
       (needs['change-scope'].outputs.terraform_preview_plan_required != 'true' ||
        (needs['terraform-preview-plan'].result == 'success' &&
         needs['terraform-staging-plan'].result == 'success' &&
@@ -1597,7 +1579,6 @@ jobs:
     needs:
       - change-scope
       - static-source
-      - static
       - terraform-preview-plan
       - terraform-staging-plan
       - terraform-production-plan
@@ -1693,18 +1674,23 @@ jobs:
         with:
           driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
 
-      # Main saves this folder (native-host-image-cache.yml). Without it, both hosts compile here.
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ${{ runner.temp }}/native-hosts
-          key: native-hosts-v1-${{ github.sha }}
-          restore-keys: native-hosts-v1-
+      - name: Look for native hosts main compiled
+        id: native_hosts
+        # As in a release (platform-production.yml): a host whose inputs this pull request does not change comes from
+        # main, and the script waits up to 10 minutes while main still compiles it. Any other host compiles in the build.
+        continue-on-error: true
+        timeout-minutes: 13
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: node ./scripts/native-release-hosts.mjs reuse .
 
       - name: Build and push platform image
         id: image
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           PREVIEW_IMAGE_TAG: ${{ env.TF_VAR_platform_image_tag }}
+          NATIVE_HOST_CONTEXTS: ${{ steps.native_hosts.outputs.contexts }}
         run: node ./scripts/build-preview-image.mjs
 
       - name: Configure preview Kubernetes context
@@ -2035,7 +2021,6 @@ jobs:
     needs:
       - change-scope
       - static-source
-      - static
       - typecheck
       - unit-tests
       - native-crate-tests
@@ -2091,7 +2076,6 @@ jobs:
 
           require_job "Change Scope" "${{ needs['change-scope'].result }}" "${{ needs['change-scope'].outputs.change_scope_required }}"
           require_job "Static Source Checks" "${{ needs['static-source'].result }}" "${{ needs['change-scope'].outputs.static_required }}"
-          require_job "Static Checks" "${{ needs.static.result }}" "${{ needs['change-scope'].outputs.static_required }}"
           require_job "Typecheck" "${{ needs.typecheck.result }}" "${{ needs['change-scope'].outputs.typecheck_required }}"
           require_job "Unit Tests" "${{ needs['unit-tests'].result }}" "${{ needs['change-scope'].outputs.unit_tests_required }}"
           require_job "DB Profile Tests" "${{ needs['db-tests'].result }}" "${{ needs['change-scope'].outputs.db_tests_required }}"

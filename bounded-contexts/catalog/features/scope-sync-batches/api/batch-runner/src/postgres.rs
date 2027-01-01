@@ -29,9 +29,15 @@ mod start;
 #[cfg(test)]
 pub(crate) use paid::ASKED_ALREADY;
 use paid::Purse;
+use requests::{Advanced, advance};
+pub use requests::{
+    Closed, answered,
+    current::{Current, current},
+};
 use start::{Start, Started, at, start};
 
 const CATALOG: &str = "catalog";
+const TCGPLAYER: &str = "tcgplayer";
 /// No scope is taken later in a pass than this.
 const STARTING: Duration = Duration::from_secs(10);
 /// On this attempt and any later one a scope that the database did not let start has failed.
@@ -150,6 +156,27 @@ pub(crate) const NOT_FOUND: &str = "Scope Sync Run was not found while reconcili
 const UNREADABLE: &str = "Scope Sync Run could not be read.";
 pub(crate) const NOT_ADVANCED: &str = "Scope Sync Run could not be advanced.";
 
+/// Every variable that `Settings::read` asks for.
+pub const SETTINGS: [&str; rollout::IMPORT_SETTINGS.len() + 4] = {
+    let own = [
+        rollout::WORKER_MODE,
+        rollout::ENVIRONMENT,
+        "NODE_ENV",
+        WINDOWS,
+    ];
+    let mut all = [""; rollout::IMPORT_SETTINGS.len() + 4];
+    let mut at = 0;
+    while at < all.len() {
+        all[at] = if at < own.len() {
+            own[at]
+        } else {
+            rollout::IMPORT_SETTINGS[at - own.len()]
+        };
+        at += 1;
+    }
+    all
+};
+
 /// What the worker is set up with.
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -217,11 +244,11 @@ pub async fn run_served(
 async fn pass(steps: &mut Steps<'_>, owner: &str, settings: &Settings) -> Result<Done, Error> {
     let (mut seen, mut left, mut ended, mut failed) = (0_u32, 0_u32, 0, Vec::new());
     let mut moved = 0_u64;
-    let advance = async |handler: &mut Handler<'_>| requests::advance(handler).await;
+    let advance = async |handler: &mut Handler<'_>| advance(handler).await;
     while settings.may_advance && moved < 2 && steps.active() {
         match steps.on(CATALOG, advance).await {
-            Ok(true) => moved += 1,
-            Ok(false) => break,
+            Ok(Advanced::Nothing) => break,
+            Ok(Advanced::Opened | Advanced::Closed(_)) => moved += 1,
             // The scopes have their turn all the same, and an operator sees that it did not work.
             Err(Error::Database | Error::Handler | Error::State) => {
                 failed.push(Failed {

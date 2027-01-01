@@ -197,7 +197,7 @@ export async function revised(bench: Bench) {
   const { compare, at } = bench;
   await forget(bench);
   const policies = await known();
-  for (const key of ["pricing.price-signal", "ordering.shipping-rates"]) {
+  for (const key of ["public-presence.beta-waves", "identity.terms-of-service-active-version"]) {
     const { contextName, defaultValue: value } = policies.find(({ policyKey }) => policyKey === key)!;
     const set = async (when: string, body: Row, revisions: number, upcoming: number) => {
       const title = `${key} ${when}`;

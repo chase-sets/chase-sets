@@ -89,7 +89,7 @@ export function imageCommands({ root, run = runCommand, log = console.log }) {
  * Build arguments that replace a native host's stage with files main already compiled, which
  * native-release-hosts.mjs has checked. A host it did not accept has no entry and compiles here.
  */
-function hostContexts(contexts = "") {
+export function hostContexts(contexts = "") {
   return contexts
     .split(/\s+/)
     .filter(Boolean)
