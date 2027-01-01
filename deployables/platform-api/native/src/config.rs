@@ -1067,10 +1067,12 @@ mod tests {
 
     #[test]
     fn photos_are_native_only_with_a_place_to_keep_them_and_a_program_to_draw_them() {
-        let photos = "/api/marketplace/support-requests/case/attachments";
-        let one = format!("{photos}/one");
+        let shown = [
+            "/api/marketplace/support-requests/case/attachments/one",
+            "/api/marketplace/operations/return-intake/evidence/one",
+        ];
         let taken = [
-            photos,
+            "/api/marketplace/support-requests/case/attachments",
             "/api/marketplace/support-requests/participant-attempts/one/attachments",
             "/api/marketplace/operations/return-intake/evidence",
         ];
@@ -1084,7 +1086,7 @@ mod tests {
             let case = "/api/marketplace/support-requests/case";
             assert!(is_native(&Method::GET, case));
             (
-                is_native(&Method::GET, &one),
+                shown.map(|path| is_native(&Method::GET, path)),
                 taken.map(|path| is_native(&Method::POST, path)),
             )
         };
@@ -1101,10 +1103,13 @@ mod tests {
             ("NATIVE_LISTING_PICTURE_MAKER", here),
             ("NATIVE_LISTING_PICTURE_LIBRARY", here),
         ];
-        assert_eq!(native(&[]), (false, [false; 3]));
-        assert_eq!(native(&program), (false, [false; 3]));
-        assert_eq!(native(&bucket), (true, [false; 3]));
-        assert_eq!(native(&[&bucket[..], &program].concat()), (true, [true; 3]));
+        assert_eq!(native(&[]), ([false; 2], [false; 3]));
+        assert_eq!(native(&program), ([false; 2], [false; 3]));
+        assert_eq!(native(&bucket), ([true; 2], [false; 3]));
+        assert_eq!(
+            native(&[&bucket[..], &program].concat()),
+            ([true; 2], [true; 3])
+        );
     }
 
     #[test]

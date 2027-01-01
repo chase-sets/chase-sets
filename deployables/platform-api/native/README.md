@@ -285,10 +285,11 @@ a context taken out takes its exceptions with it.
    native routes that take pictures need a bucket.
 18. `MARKETPLACE_LISTING_PHOTO_S3_*` with `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND`, which are the TypeScript API's
    settings of the same names, and `NATIVE_LISTING_PICTURE_MAKER` with `NATIVE_LISTING_PICTURE_LIBRARY`. Without a
-   bucket the host leaves the photos of support cases to the TypeScript API, those it shows and those it takes, and
-   the pictures a facility takes of a parcel. Without the program it leaves those it takes. Giving it the bucket turns
-   on `GET /api/marketplace/support-requests/{id}/attachments/{attachmentId}` wherever `platform-operations` is
-   answered, in production too, unless the route is handed back.
+   bucket the host leaves the photos of support cases and the pictures a facility takes of a parcel to the TypeScript
+   API, those it shows and those it takes. Without the program it leaves those it takes. Giving it the bucket turns on
+   `GET /api/marketplace/support-requests/{id}/attachments/{attachmentId}` wherever `platform-operations` is answered,
+   in production too, and `GET /api/marketplace/operations/return-intake/evidence/{attachmentId}` wherever
+   `fulfillment` is, unless they are handed back.
 19. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 

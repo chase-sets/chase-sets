@@ -209,10 +209,18 @@ macro_rules! projections {
     };
 }
 
-/// The route that takes a facility's picture, which a host leaves to the TypeScript API without a bucket or the
-/// program that draws it.
-pub fn pictures_left(setting: impl Fn(&str) -> Option<String>) -> Option<(Method, &'static str)> {
-    (!Able::of(setting).draws).then_some((Method::POST, PICTURES))
+/// The routes of a facility's pictures that a host with these settings leaves to the TypeScript API: both without
+/// a bucket, and the one that takes a picture without the program that draws it.
+pub fn pictures_left(
+    setting: impl Fn(&str) -> Option<String>,
+) -> impl Iterator<Item = (Method, &'static str)> {
+    let able = Able::of(setting);
+    let routes = [
+        (able.shows, Method::GET, PICTURE),
+        (able.draws, Method::POST, PICTURES),
+    ];
+    let left = routes.into_iter().filter(|(is_able, ..)| !is_able);
+    left.map(|(_, method, path)| (method, path))
 }
 
 pub static CONTEXT: Context = Context {
