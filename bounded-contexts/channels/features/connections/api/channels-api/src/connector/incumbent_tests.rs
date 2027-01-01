@@ -490,7 +490,13 @@ fn a_bound_is_the_typescript_ones() {
     ] {
         let said = part(source, &format!("const {name} = "), ";\n");
         let (_, said) = said.split_once(" = ").unwrap();
-        assert_eq!(said.replace('_', ""), is, "{name}");
+        // A number may have its thousands apart.
+        let said = if said.starts_with('"') {
+            said.to_owned()
+        } else {
+            said.replace('_', "")
+        };
+        assert_eq!(said, is, "{name}");
     }
 }
 

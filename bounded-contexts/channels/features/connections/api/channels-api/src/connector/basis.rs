@@ -292,7 +292,7 @@ mod tests {
         }
         // The last byte there is room for.
         let long = |length: usize| {
-            let mut columns = many(11, 1000);
+            let mut columns = many(12, 1000);
             columns["last"] = "x".repeat(length).into();
             fresh(json!(150), columns)
         };
