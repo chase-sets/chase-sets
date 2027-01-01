@@ -228,6 +228,32 @@ describe("checkout confirmation request support", () => {
     expect(new Set(attemptIds).size).toBe(1);
   });
 
+  it("looks a release up after a 500, and calls a hold released only when Inventory says so", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const reservation = checkoutHold();
+    const session = checkoutSessionForReservationTests({ checkout_reservations: [reservation] });
+    const release = () => releaseCheckoutInventoryReservations(new Request("https://checkout.test"), session);
+    const answers = (status: number) =>
+      mockReleaseCheckoutReservation.mockRejectedValue(
+        Object.assign(new Error(`API error ${status}`), { status, body: { error: { code: "said" } } }),
+      );
+
+    answers(500);
+    mockReadAttempt.mockResolvedValueOnce({
+      family: "hold-release",
+      result: { ...reservation, status: "released" },
+    });
+    await expect(release()).resolves.toMatchObject([{ holdId: reservation.holdId, status: "released" }]);
+
+    mockReadAttempt.mockResolvedValueOnce(null);
+    await expect(release()).rejects.toThrow("Try again in a moment.");
+    expect(mockReadAttempt).toHaveBeenCalledTimes(2);
+
+    answers(409);
+    await expect(release()).rejects.toMatchObject({ status: 409 });
+    expect(mockReadAttempt).toHaveBeenCalledTimes(2);
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
