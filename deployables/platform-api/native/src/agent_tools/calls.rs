@@ -670,7 +670,7 @@ mod tests {
         super::catalog::{Boundary, Catalog},
         *,
     };
-    use chase_sets_api_mounts::{Access, Acting, Answers, Context, Limits, Rule};
+    use chase_sets_api_mounts::{Access, Acting, Context, Limits, Rule};
     use std::time::Duration;
 
     #[tokio::test]
