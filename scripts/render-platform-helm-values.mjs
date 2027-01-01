@@ -749,17 +749,15 @@ export const nativeApiStagingExcept = [
   "POST /api/channels/connections/{id}/activate",
   // Ends a connection for good, with its extension's grant in Auth. Tried in previews first.
   "POST /api/channels/connections/{id}/disconnect",
+  // Keeps stock for a checkout. It stays with the TypeScript API for now; extending and releasing it are native.
+  "POST /api/inventory/checkout-reservations",
   "catalog:writes",
   "checkout:writes",
-  "discovery:writes",
   "fulfillment:writes",
   "identity:writes",
-  "inventory:writes",
   "ordering:writes",
   "payments:writes",
   "platform-operations:writes",
-  "pricing:writes",
-  "public-presence:writes",
   "settlement:writes",
 ];
 
