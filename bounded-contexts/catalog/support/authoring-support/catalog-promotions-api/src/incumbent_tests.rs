@@ -193,13 +193,13 @@ fn the_typescript_is_the_one_this_follows() {
             STARTS,
             "  app.post(\"/integration-jobs\",",
             "\n  });\n",
-            0xe23c_9708_fbcb_52e6,
+            0x85dc_188b_6f9b_e958,
         ),
         (
             STARTS,
             "  app.post(\"/catalog-sync-scope/runs\",",
             "\n  });\n",
-            0x9a77_f3ea_3ef2_a388,
+            0x2c00_20f9_c72b_3974,
         ),
         (
             STARTS,

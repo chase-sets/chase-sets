@@ -14,10 +14,7 @@ use chase_sets_event_store::{
 };
 use chase_sets_projection_runner::{
     js,
-    postgres::{
-        Error, Handler,
-        append::{Audit, Context},
-    },
+    postgres::{Audit, Error, Handler, append::Context},
 };
 use http::StatusCode;
 use serde_json::json;

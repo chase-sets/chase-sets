@@ -487,7 +487,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCH_ROUTES,
             "async function adminCountAccess(",
             "  app.post(\"/counts/acquire\"",
-            0x8f07_d2c1_516a_b46a,
+            0x54e6_77d7_e0bc_dc70,
         ),
         (
             BATCH_ROUTES,
@@ -566,7 +566,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCH_COUNTS,
             "  const engine = createCountAcquisition({",
             "  const owner = (context: EventStoreContext) =>",
-            0x94b7_8352_2036_29b4,
+            0x84fb_8867_413c_fde8,
         ),
         (
             BATCH_COUNTS,

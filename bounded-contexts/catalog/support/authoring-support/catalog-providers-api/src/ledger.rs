@@ -126,7 +126,8 @@ fn unread(_: Error) -> Failed {
 impl CountLedgerTransaction<Failed> for Books {
     async fn lock_headroom(&mut self, lock: CountLedgerLock) -> Result<(), Failed> {
         let lock = lock.binding();
-        let locked = self.session().query(COUNT_LEDGER_LOCK_SQL, &[text(&lock)]);
+        let binds = [text(&lock)];
+        let locked = self.session().query(COUNT_LEDGER_LOCK_SQL, &binds);
         locked.await?;
         Ok(())
     }
