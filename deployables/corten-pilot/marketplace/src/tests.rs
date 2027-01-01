@@ -39667,7 +39667,7 @@ async fn ebay_photos_show_what_each_card_has_and_what_it_still_needs() {
         "3 cards need photos",
         "Its draft has one photo.",
         "This listing isn’t active on eBay any more",
-        "This card has no draft listing.",
+        "This card has no draft listing yet. If none shows up in your listings, create the listing from the card’s inventory page. Then bring the photos again.",
         "Get the photos of all 3 cards",
         "2 cards are ready to look over",
         "Front and back saved",

@@ -928,6 +928,11 @@ fn only_a_conflict_is_permanent() {
             false,
         ),
         (
+            Refused::Unmeasured,
+            "inventory-draft-unavailable:shipping-measure-pending",
+            false,
+        ),
+        (
             Refused::NotReady,
             "inventory-draft-unavailable:receipt-ledger-not-ready",
             false,
