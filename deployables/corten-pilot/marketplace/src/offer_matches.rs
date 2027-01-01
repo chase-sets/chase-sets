@@ -272,6 +272,10 @@ pub(crate) async fn write(
                 declined = caller.decline_offer_match(&id, &attempt).await;
                 if let Err(error) = &declined {
                     tracing::warn!("a decline sent again could not be confirmed either: {error:?}");
+                    // A declined offer leaves the matches, and then this page has nothing left to show.
+                    if matches!(caller.offer_match(&id).await, Ok(None)) {
+                        return req.redirect(&url::OfferMatches { place: Place { after_write: None } });
+                    }
                     let said = Some(p.offer_matches_decline_unconfirmed().to_owned());
                     return render(&req, &viewer, &config, &headers, &id, said, StatusCode::BAD_GATEWAY).await;
                 }

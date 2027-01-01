@@ -21556,8 +21556,10 @@ fn offer_matches(session: &str, method: &Method, path: &str) -> Option<Response>
         ("POST", "/off_taken/decline") => {
             refusal(StatusCode::BAD_REQUEST, "offer_command_rejected", "Offer match has already been declined.")
         }
-        // Nobody knows whether this one was stored.
-        ("POST", "/off_short/decline") => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Private words."),
+        // Nobody knows whether these were stored. `off_left` is no longer a match when the page reads it.
+        ("POST", "/off_short/decline" | "/off_left/decline") => {
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Private words.")
+        }
         ("POST", rest) if rest.ends_with("/decline") => {
             committed(StatusCode::CREATED, "marketplace", "61", json!({ "id": "off_ready", "status": "declined" }))
         }
@@ -22515,6 +22517,11 @@ async fn an_offer_change_without_a_known_result_says_so_and_can_be_sent_again() 
     // The page asked once more, as the same attempt.
     let sent = format!(r#"POST /api/marketplace/account/offers/matches/off_short/decline {{"attemptId":"{key}"}}"#);
     assert_eq!(list_calls(&pilot, "/api/marketplace/account/offers/matches/off_short/decline"), [sent.clone(), sent]);
+    // An offer that has left the matches has no page any more, so the seller goes back to the list.
+    let (status, headers, _) = pilot
+        .send(post("/account/offers/matches/off_left", "trader", &format!("intent=decline-offer&attemptId={key}"), false))
+        .await;
+    assert_eq!((status, &headers[header::LOCATION]), (StatusCode::SEE_OTHER, &"/account/offers/matches".parse().unwrap()));
 }
 
 #[tokio::test]
