@@ -20,6 +20,7 @@ export type Told = Readonly<{
   blockers: readonly Readonly<{ code: string }>[];
   excludedScopes?: readonly unknown[];
   alreadyImportedScopes: number;
+  samples: readonly Readonly<{ profileVersions: readonly Readonly<{ unitKey: string; profileKey: string }>[] }>[];
 }>;
 
 export const id = (name: string) => `csr_batch_${name}`;
@@ -49,6 +50,8 @@ export const records: readonly Row[] = [
   // Their providers have nothing like them: all of them, and all but one.
   record("without", "lorcana", "set"),
   record("partly", "lorcana", "set"),
+  // It is mapped to nobody whose sets have to be looked up first.
+  record("free", "magic", "set"),
   // Upper case sorts apart from lower case in one of two ways.
   record("Upper", "magic", "set"),
 ];
@@ -339,10 +342,15 @@ export const batchGates = withScrydex(async (bench, scrydex) => {
   await ask("nothing imported", every, imported(0));
   const page = await daily("a set to import", `/catalog/scopes/${id("paid")}`);
   const { units: planned } = page?.readModel.catalogSync.preview ?? { units: [] };
-  const selected = planned.filter(
-    ({ providerKey, eligibility }) => providerKey === "scrydex" && eligibility === "eligible",
-  );
-  compare.note("a set to import", selected.length > 0 ? null : "is planned with nobody");
+  const first = planned.find(({ providerKey, eligibility }) => providerKey === "scrydex" && eligibility === "eligible");
+  compare.note("a set to import", first ? null : "is planned with nobody");
+  // The page asks for one kind of product, and a batch for all of them in the same way.
+  const whole = await ask("a set to import, in a batch", chosen("paid"), imported(0));
+  const selected = (whole?.samples[0]?.profileVersions ?? []).map(({ unitKey, profileKey }) => ({
+    unitKey,
+    childExecutionScope: { ...first?.childExecutionScope, ingestionUnitKey: unitKey, profileKey },
+  }));
+  compare.note("a set to import", selected.length > 1 ? null : `is of ${selected.length} kinds`);
   const settled = job("batch_settled", 1, {}, { action: "import" });
   await add(jobs, [settled, job("batch_goes_on", 2, { status: "queued", started_at: null, completed_at: null })]);
   const key = (productForm: string | null, languageCode: string | null) =>

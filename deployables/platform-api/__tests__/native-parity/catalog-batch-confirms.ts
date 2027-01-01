@@ -107,6 +107,7 @@ async function prepare({ start, add, both, units: every }: ReturnType<typeof con
       mapping(one, `${game(one.unit)}_set`, n),
       ...(game(one.unit) === "magic" ? [mapping(one, "Upper", n)] : []),
       ...(one.provider_key === "scrydex" && game(one.unit) === "one-piece" ? [mapping(one, "paid", n)] : []),
+      ...(one.provider_key === "scryfall" ? [mapping(one, "free", n)] : []),
     ]),
   );
   return own;
@@ -134,7 +135,8 @@ export const batchConfirms = withScrydex(async (bench, scrydex) => {
 
   // A batch that completed answers for the same plan, as long as nothing would come of asking again.
   await gone();
-  const first = await confirm("a batch", magic);
+  const free = await looked("a set that only Scryfall is asked for", chosen("free"), ready);
+  const first = await confirm("a batch", free);
   if (!first) return;
   await add(jobs, [
     job("k_done", 1, { ...done, result: whole }),
@@ -154,22 +156,27 @@ export const batchConfirms = withScrydex(async (bench, scrydex) => {
     );
   };
   await ended("k_sync");
-  const answered = await confirm("a plan that a batch has carried out", magic, { stores: false });
+  const answered = await confirm("a plan that a batch has carried out", free, { stores: false });
   compare.note("a plan that a batch has carried out", answered?.fastNoOp ? null : "is not answered by it");
   await add("catalog_merge_candidates", [
-    candidate("k_torn", 1, { scope_record_id: id("Upper"), status: "has-conflicts" }),
+    candidate("k_torn", 1, { scope_record_id: id("free"), status: "has-conflicts" }),
   ]);
-  await confirm("one of whose sets has conflicts", magic);
+  await confirm("one of whose sets has conflicts", free);
   await both("DELETE FROM catalog_merge_candidates WHERE scope_record_id LIKE 'csr\\_batch\\_%'");
   await ended("k_sync_open");
-  await confirm("one whose import goes on", magic);
+  await confirm("one whose import goes on", free);
   await ended(null);
-  await confirm("one whose sync is gone", magic);
+  await confirm("one whose sync is gone", free);
   await ended("k_sync");
   await both(
     `UPDATE ${batches} SET event_context = jsonb_set(event_context, '{audit,performedByUserId}', '"usr_else"')`,
   );
-  await confirm("one of somebody else", magic);
+  await confirm("one of somebody else", free);
+  // A set that TCGplayer's sets are looked up for is asked for each time.
+  await gone();
+  await confirm("sets that are looked up first", magic);
+  await ended("k_sync");
+  await confirm("sets that are looked up first, once more", magic);
 
   // Sets are imported again once for each preview, whoever asks how often.
   await gone();
@@ -186,7 +193,9 @@ export const batchConfirms = withScrydex(async (bench, scrydex) => {
   await ended("k_sync");
   await confirm("a preview from before it ended", { ...at1, previewedAt: "2027-03-02T04:04:05Z" }, { stores: false });
   await confirm("a preview from after it ended", { ...at1, previewedAt: "2091-01-02T03:04:05Z" });
-  await both(`UPDATE ${mapped} SET updated_at = now() WHERE scope_record_id = '${id("Upper")}'`);
+  await both(
+    `UPDATE ${mapped} SET updated_at = '2026-04-02T03:04:05.123456Z' WHERE scope_record_id = '${id("Upper")}'`,
+  );
   await confirm("one that was started, of a plan that has changed", at1, { stores: false });
   await confirm(
     "one that was not started, of a plan that has changed",
