@@ -111,6 +111,8 @@ around a text away, and refuses a blank name of an option or a flag. It stores n
    units.
 5. When a step fails, a confirm gives back what it claimed. It runs to its end when the caller leaves.
    An order too large for one event is 400 `cart_too_large`: nothing is stored, and the claims are given back.
+   Where giving back fails, the answer is 500 whatever stopped the confirm. The log says why, and whether a refusal
+   or which failure came before. The claims stay, and a later confirm of the checkout gives them back.
 6. A confirm that is repeated is told the orders there are, whatever else its body says. While another one
    works it is refused. One whose process died is undone by the next confirm after 60 seconds.
 7. What a checkout of nothing or of one's own cards is refused for is found before anything is claimed. The
@@ -255,9 +257,12 @@ Of a change:
 1. A time is a day, or a day with a time and a zone, as in `2026-07-01` or `2026-07-01T14:00:00Z`; without a
    zone it is in UTC. The TypeScript also takes what only JavaScript reads.
 2. A connection or a commit that was lost is 500, and so is an event, an address or a payload in the database
-   that nobody writes. The TypeScript answers 400.
+   that nobody writes. For a postage policy the TypeScript answers 400.
 3. A body with a number that no double holds, such as `1e999`, is no JSON here.
 4. A history of more than 10,000 events is 500.
+5. A cancellation is 400 only for what the order or its page says against it. When another change of the order was
+   stored first it is 409 `conflict`, and nothing of it is kept. Anything else is 500, says nothing of the cause
+   and is logged, on both.
 
 Of a checkout:
 
@@ -266,6 +271,13 @@ Of a checkout:
 3. A checkout that would make no order is refused before anything is claimed. The TypeScript claims first and
    gives that back, which leaves a row of order capacity for a seller without a limit.
 4. Shipping rates are read for each request. The TypeScript uses them for a second.
+5. A preview, a confirm and the question which orders there are answer 400 only for a refusal of Ordering's own. A
+   body with a line that is null, or an id or a number that cannot be read, is one of them. Anything else is 500, on
+   both: a failed database, an amount beyond what money can be, a policy or a claim that cannot be read, tax that no
+   provider can quote, or events that changed meanwhile. The log says why.
+6. A listing whose seller has no complete address to ship from counts as one without stock, on both: another one
+   serves the line, or the line is left out. One whose fees are more than its seller gets for it is refused with
+   words for the buyer.
 
 ## Proof
 

@@ -214,6 +214,8 @@ const references = (db: PgQueryable) =>
         FROM event_store_events WHERE stream_id LIKE 'catalog.reference-%' ORDER BY stream_id,stream_version`,
   );
 
+export type ItemEvent = Readonly<{ eventType: string; payload: JsonObject; metadata?: JsonObject }>;
+
 type Bench = Readonly<{
   native: PgTransactionalPool;
   inc: PgTransactionalPool;
@@ -234,6 +236,12 @@ type Bench = Readonly<{
   state: (db: PgQueryable, job: string) => Promise<string>;
   outcomes: (db: PgQueryable, job: string) => Promise<string>;
   facts: (db: PgQueryable) => Promise<string>;
+  review: (how: "promote" | "ignore" | "defer", ...of: string[]) => Promise<void>;
+  item: (id: string, ...events: ItemEvent[]) => Promise<void>;
+  linked: (externalKey: string) => ItemEvent;
+  appliedTo: (of: string, catalogItemId: string, finishField?: string) => Promise<void>;
+  holder: (observation: string) => Promise<string>;
+  choices: (db: PgQueryable, from: string) => Promise<string>;
 }>;
 
 /** Sets of TCGdex, whose cards are asked for one after another. */
@@ -558,6 +566,8 @@ export async function setsOfTcgdex(bench: Bench) {
   await gone();
 
   console.info("w: TCGdex sets of a sync run");
+  await finishes(bench, imported, both);
+  console.info("f: cards whose finish TCGdex learns after their review");
   // Someone else creates sets. It waits for that, and later its attempt ends.
   provider.says(three);
   const held = (seconds: number) =>
@@ -625,4 +635,74 @@ export async function setsOfTcgdex(bench: Bench) {
   await parity(false);
   await gone();
   console.info("z: a worker that dies between two cards");
+}
+
+/** TCGdex says a card is ordinary until it knows better. Its candidate may have been reviewed by then. */
+async function finishes(
+  { inc, native, provider, note, gone, project, placed, ...bench }: Bench,
+  imported: (setId: string, given: JsonObject, more: { run: string }) => Promise<string>,
+  both: (tag: string, job: string) => Promise<void>,
+) {
+  const FIELD = "fld_finish";
+  const [ORDINARY, FOIL] = ["Standard Set", "Standard Set Foil"];
+  const named = (at: number) => "tcgdex_en_xy4_" + at;
+  const plain = (at: number, product: number) =>
+    card("xy4-" + at, { variants: marks("normal"), pricing: sold(product, "normal") });
+  const foil = (at: number, product?: number) =>
+    card("xy4-" + at, { variants: marks("holo"), ...(product && { pricing: sold(product, "holofoil") }) });
+  const gather = async (tag: string, of: readonly JsonObject[]) => {
+    await project();
+    provider.says(sets("xy4", of));
+    // Another run each time, because one run asks for a card once.
+    const job = await imported("xy4", {}, { run: "run_" + tag });
+    const [now] = await all(inc, "SELECT clock_timestamp()::text AS at");
+    await both(tag, job);
+    note(tag + "-decided", await bench.choices(native, String(now!.at)));
+  };
+  const states = (value: string, by?: string): ItemEvent => ({
+    eventType: "catalog.catalog-item.field-value-set",
+    payload: { fieldId: FIELD, value },
+    ...(by && { metadata: { correctedByCandidateId: by } }),
+  });
+  const unlinked = (externalKey: string, by?: string): ItemEvent => ({
+    eventType: "catalog.catalog-item.external-catalog-item-reference-unlinked",
+    payload: { providerKey: "tcgplayer", externalKey },
+    ...(by && { metadata: { correctedByCandidateId: by } }),
+  });
+
+  await placed("scope_xy4", { provider_key: "tcgdex", unit_key: UNIT, set_id: "xy4", set_name: "Set xy4" });
+  const first = [plain(1, 1001), plain(2, 1002), plain(3, 1003), plain(4, 1004), foil(5, 1005), foil(6), foil(7)];
+  await gather("f-first", [...first, plain(8, 1008), plain(9, 1009), plain(10, 1010)]);
+  await bench.review("promote", ...[1, 2, 5, 6, 7, 8, 9, 10].map(named));
+  await bench.review("defer", named(3));
+  const { linked } = bench;
+  const items: Readonly<Record<number, (by: string) => readonly ItemEvent[]>> = {
+    1: () => [states(ORDINARY), linked("product:1001")],
+    // Somebody knew the finish before TCGdex did.
+    2: () => [states(FOIL)],
+    // An Item whose finish is another than that of its record, and one with the same.
+    6: () => [states(ORDINARY)],
+    7: () => [states(FOIL)],
+    // Corrected by a later promotion, and the same where a person unlinked the product.
+    8: (by) => [states(ORDINARY), linked("product:1008"), states(FOIL, by), unlinked("product:1008", by)],
+    9: (by) => [states(ORDINARY), states(FOIL, by), linked("product:2009"), unlinked("product:2009")],
+    // Corrected and back again.
+    10: (by) => [states(FOIL, by), linked("product:1010"), unlinked("product:1010", by), states(ORDINARY, by)],
+  };
+  for (const [at, events] of Object.entries(items)) {
+    const of = named(Number(at));
+    await bench.item("itm_f" + at, ...events(await bench.holder(of)));
+    await bench.appliedTo(of, "itm_f" + at, Number(at) > 7 ? FIELD : undefined);
+  }
+  const learned = [
+    ...[foil(1, 2001), foil(2, 2002), foil(3, 2003), foil(4, 2004)],
+    // The old finish of a reviewed card is recorded anew, beside the one it was printed in too.
+    card("xy4-5", { variants: marks("normal", "holo"), pricing: sold(1005, "normal", "holofoil") }),
+    ...[foil(6, 2006), foil(7, 2007), foil(8, 2008), foil(9, 2009), plain(10, 1010)],
+    // Nothing tells the finish of this one.
+    card("xy4-11", { variants_detailed: filled }),
+  ];
+  await gather("f-learned", learned);
+  await gather("f-learned-again", learned);
+  await gone();
 }

@@ -9,6 +9,7 @@ use chase_sets_api_mounts::{Answer, Failed, rows::unread};
 use chase_sets_event_store::{NewEvent, Param, Pool, Session, Stored, Type, column, now};
 use chase_sets_ordering_support_cancellation_runner::{CANCELLED, order::Order};
 use chase_sets_projection_runner::{Fact, postgres::row::node_row};
+use http::StatusCode;
 use serde_json::{Value, json};
 
 const LISTINGS: &str = "SELECT listing_id FROM ordering_order_line_pages WHERE order_id = $1";
@@ -37,6 +38,7 @@ SET day_quantity = CASE
 WHERE buyer_account_id = $1
   AND listing_id = $2";
 
+pub(crate) const CHANGED: &str = "This order changed at the same moment. Check it, then try again.";
 const UNRESOLVED: &str = "This purchase's payment is still being confirmed, so it cannot be cancelled until the payment completes or fails.";
 
 /// Why an order cannot be cancelled by this side, as the read model has it.
@@ -95,7 +97,11 @@ pub async fn cancel(db: &Pool, side: Side, id: &str, maker: &Maker) -> Result<An
         release(session, &order, &listings).await?;
         append(session, id, reason, maker).await
     });
-    let (version, stored) = cancelled.await?;
+    // It is one transaction, so nothing of it was stored then.
+    let (version, stored) = cancelled.await.map_err(|stop| match stop {
+        Stop::Overtaken => Stop::Answered(Answer::error(StatusCode::CONFLICT, "conflict", CHANGED)),
+        stop => stop,
+    })?;
     maker.tell(&stored);
     Ok(Answer::ok(
         json!({ "id": id, "version": version, "status": "cancelled" }),

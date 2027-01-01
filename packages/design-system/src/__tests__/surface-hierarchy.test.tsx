@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -5,11 +6,14 @@ import os from "node:os";
 import path from "node:path";
 import { createRef, forwardRef, type AnchorHTMLAttributes, type ReactElement } from "react";
 import ts from "@chase-sets/typescript-compiler-api";
-import { fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { SurfaceOwnProps } from "../primitives/layout";
 import { Card, DetailConfidenceModule, Inset, OrderProtectionModule, SpecificationList, Surface } from "../index";
+
+// The script tests run this file too, without the test globals that would clean up by themselves.
+afterEach(cleanup);
 
 type SurfaceKind = "surface" | "inset";
 
