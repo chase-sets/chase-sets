@@ -776,6 +776,34 @@ describe("TCGdex client", () => {
       expect(observation?.normalized).toMatchObject({ imageBaseUrl: image, imageUrls: [`${image}/high.webp`] });
     });
 
+    it.each([
+      ["mep", "027", "me/mep"],
+      ["svp", "191", "sv/svp"],
+    ])("finds the picture of a promo from %s whose record names none", async (setId, localId, folder) => {
+      const [observation, ...others] = await importCard({ setId, localId, variants: { holo: true } });
+
+      const imageBaseUrl = `https://assets.tcgdex.net/en/${folder}/${localId}`;
+      expect(others).toEqual([]);
+      expect(observation?.normalized).toMatchObject({ imageBaseUrl, imageUrls: [`${imageBaseUrl}/high.webp`] });
+      expect(observation?.sourcePayload).not.toHaveProperty("image");
+    });
+
+    it("keeps the picture TCGdex names for a promo itself", async () => {
+      const image = "https://assets.tcgdex.net/en/sv/named-by-tcgdex/085";
+      const [observation] = await importCard({ setId: "svp", localId: "085", image, variants: { holo: true } });
+
+      expect(observation?.normalized).toMatchObject({ imageBaseUrl: image, imageUrls: [`${image}/high.webp`] });
+    });
+
+    it.each([
+      ["ecard2", "50a"],
+      ["xy8", "146a"],
+    ])("guesses no picture for %s %s, whose number another print shares", async (setId, localId) => {
+      const [observation] = await importCard({ setId, localId, variants: { holo: true } });
+
+      expect(observation?.normalized).toMatchObject({ imageUrls: [] });
+    });
+
     it.each(["swsh12.5", "xy5tg"])("guesses no picture for a card from %s", async (setId) => {
       const [observation] = await importCard({ setId, localId: "TG01", variants: { holo: true } });
 

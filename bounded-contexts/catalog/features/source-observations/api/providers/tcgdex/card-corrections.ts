@@ -51,16 +51,19 @@ const setIdsWithoutReverseFoils: ReadonlySet<string> = new Set([
 const setIdsWithLogoReverseFoils: ReadonlySet<string> = new Set(["ex11", "ex12", "ex13", "ex14", "ex15", "ex16"]);
 
 /**
- * Gallery sets TCGdex lists as sets of their own, with no picture on any card, and where it keeps
- * their pictures: under the main set the gallery was packed with.
+ * Sets with cards whose picture TCGdex has but does not name, and where it keeps them. A gallery's are
+ * under the main set it was packed with. The promos' are in their own folder, for some numbers only:
+ * TCGdex answers 404 for the others, and such a card is promoted without a picture.
  */
-const galleryPictureFolders: ReadonlyMap<string, string> = new Map([
+const unnamedPictureFolders: ReadonlyMap<string, string> = new Map([
   ["swsh4.5sv", "swsh/swsh4.5"],
   ["swsh9tg", "swsh/swsh9"],
   ["swsh10tg", "swsh/swsh10"],
   ["swsh11tg", "swsh/swsh11"],
   ["swsh12tg", "swsh/swsh12"],
   ["swsh12.5gg", "swsh/swsh12.5"],
+  ["svp", "sv/svp"],
+  ["mep", "me/mep"],
 ]);
 
 type CorrectableCard = Readonly<{
@@ -140,7 +143,7 @@ export function tcgdexCardPicture(
   languageCode: string,
 ): string | null {
   if (card.image) return card.image;
-  const folder = galleryPictureFolders.get(setId);
+  const folder = unnamedPictureFolders.get(setId);
   return folder ? `https://assets.tcgdex.net/${languageCode}/${folder}/${card.localId}` : null;
 }
 
