@@ -199,6 +199,19 @@ pub async fn claim_subscription_application<'a, E>(
     key: &'a str,
     event: ApplicationEvent<'a>,
     lease: ApplicationLease<'_>,
+    lease_active: impl FnMut() -> bool,
+    execute: impl AsyncFnMut(ApplicationOperation<'_>) -> Result<ApplicationReply, E>,
+) -> Result<ApplicationClaim<'a>, ApplicationError<E>> {
+    claim_from(key, event, lease, None, lease_active, execute).await
+}
+
+/// The claim of an event whose insert this transaction may have executed before, with
+/// the reply to it.
+pub(crate) async fn claim_from<'a, E>(
+    key: &'a str,
+    event: ApplicationEvent<'a>,
+    lease: ApplicationLease<'_>,
+    inserted: Option<ApplicationReply>,
     mut lease_active: impl FnMut() -> bool,
     mut execute: impl AsyncFnMut(ApplicationOperation<'_>) -> Result<ApplicationReply, E>,
 ) -> Result<ApplicationClaim<'a>, ApplicationError<E>> {
@@ -219,9 +232,12 @@ pub async fn claim_subscription_application<'a, E>(
             token: lease.fencing_token,
         })
     };
-    let inserted = execute(ApplicationOperation::Insert { key, event, lease })
-        .await
-        .map_err(Query)?;
+    let inserted = match inserted {
+        Some(reply) => reply,
+        None => execute(ApplicationOperation::Insert { key, event, lease })
+            .await
+            .map_err(Query)?,
+    };
     if !lease_active() {
         return Err(LeaseLost);
     }
@@ -245,10 +261,7 @@ pub async fn claim_subscription_application<'a, E>(
             return Ok(ApplicationClaim::AlreadyApplied);
         }
         ApplicationReply::Status(Some(status))
-            if matches!(status.as_str(), "started" | "poison" | "transient") =>
-        {
-            ()
-        }
+            if matches!(status.as_str(), "started" | "poison" | "transient") => {}
         ApplicationReply::Status(_) => return Err(MissingApplication),
         _ => return Err(InvalidReply),
     }
@@ -293,32 +306,43 @@ impl ClaimedApplication<'_> {
         mut lease_active: impl FnMut() -> bool,
         execute: impl AsyncFnOnce(ApplicationOperation<'_>) -> Result<ApplicationReply, E>,
     ) -> Result<(), ApplicationError<E>> {
-        use ApplicationError::{InvalidInput, InvalidReply, LeaseLost, Query, StaleFence};
+        use ApplicationError::{LeaseLost, Query};
+        let operation = self.completion(completion)?;
+        if !lease_active() {
+            return Err(LeaseLost);
+        }
+        let reply = execute(operation).await.map_err(Query)?;
+        if !lease_active() {
+            return Err(LeaseLost);
+        }
+        completed(&reply)
+    }
+
+    /// What marks the application. `completed` has to accept the reply to it.
+    pub(crate) fn completion<'c, E>(
+        &'c self,
+        completion: ApplicationCompletion<'c>,
+    ) -> Result<ApplicationOperation<'c>, ApplicationError<E>> {
         if completion
             .output_positions()
             .is_some_and(|positions| positions.iter().any(|position| *position < 0))
         {
-            return Err(InvalidInput);
+            return Err(ApplicationError::InvalidInput);
         }
-        if !lease_active() {
-            return Err(LeaseLost);
-        }
-        let reply = execute(ApplicationOperation::Complete {
+        Ok(ApplicationOperation::Complete {
             key: self.key,
             event_id: self.event_id,
             token: self.token,
             completion,
         })
-        .await
-        .map_err(Query)?;
-        if !lease_active() {
-            return Err(LeaseLost);
-        }
-        match reply {
-            ApplicationReply::Affected(1) => Ok(()),
-            ApplicationReply::Affected(0) => Err(StaleFence),
-            _ => Err(InvalidReply),
-        }
+    }
+}
+
+pub(crate) fn completed<E>(reply: &ApplicationReply) -> Result<(), ApplicationError<E>> {
+    match reply {
+        ApplicationReply::Affected(1) => Ok(()),
+        ApplicationReply::Affected(0) => Err(ApplicationError::StaleFence),
+        _ => Err(ApplicationError::InvalidReply),
     }
 }
 

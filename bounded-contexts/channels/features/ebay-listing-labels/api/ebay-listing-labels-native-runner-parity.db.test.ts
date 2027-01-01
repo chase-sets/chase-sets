@@ -1019,10 +1019,11 @@ it.skipIf(!config)(
               ])
             )[0]!.binding_id,
           );
-        // Labels have a few reads a day of their own, and all sellers together may ask eBay for so much.
+        // Labels have their own reads a day, four times as many while they take few calls, and all sellers
+        // together may ask eBay for so much.
         await selling("c-seller-daily", { card: {} });
         await reads(inc, "c-seller-daily");
-        await spent(await bindingOf("c-seller-daily"), 12, 1);
+        await spent(await bindingOf("c-seller-daily"), 48, 1);
         await pass("c-seller-daily", "c-seller-daily");
         await selling("c-app-daily", { card: {} });
         await reads(inc, "c-app-daily");
@@ -1722,7 +1723,7 @@ const RECEIPTS: readonly string[] = [
   "c-damaged=ran 1 1 0 | interval completed | processed 1 | failed access",
   "c-changed=ran 1 1 0 | interval completed | c-changed items+search | processed 1 | reading read partly tried 1, due in 20 s | calls 1 of 33",
   "c-changed-next=ran 1 1 1 | interval completed | c-changed items | processed 1 | ready | can label 1 card | calls 1 of 1",
-  "c-seller-daily=ran 1 1 0 | interval completed | processed 1 | failed seller-daily | 12 reads",
+  "c-seller-daily=ran 1 1 0 | interval completed | processed 1 | failed seller-daily | 48 reads",
   "c-app-daily=ran 1 1 0 | interval completed | processed 1 | failed app-daily",
   "d-gone=ran 1 1 1 | interval completed | d-gone items+search | processed 1 | done | card changed, other changed | calls 1 of 1+1 of 1",
   "d-sold=ran 1 1 1 | interval completed | d-sold items+search+create+upload | processed 1 | sent tried 0, due in 10 s | card changed, other sending | calls 1 of 1+1 of 1",
