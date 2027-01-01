@@ -654,8 +654,8 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("job:pricing.repricing-evaluation-jobs.lane-1", true)).toBe(5);
     // Nor does an upload of prices ask more: Inventory has what a seller's SKUs stand for.
     expect(nativeDispatchPassSessions("job:pricing.bulk-reprice-jobs.lane-1", true)).toBe(5);
-    // Marketplace, control, Pricing, and the three that know the fees, the names and the seller.
-    expect(nativeDispatchPassSessions("marketplace.unlisted-stock-work", true)).toBe(6);
+    // Marketplace, control, Pricing, the three that know the fees, the names and the seller, and Channels.
+    expect(nativeDispatchPassSessions("marketplace.unlisted-stock-work", true)).toBe(7);
     // A dry run has no use for Marketplace's.
     expect(nativeDispatchPassSessions("job:pricing.repricing-dry-run-jobs.lane-1", true)).toBe(4);
     // The deletion consumer opens Marketplace's and Auth's beside Channels' and control's, the refresh no other.

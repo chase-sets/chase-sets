@@ -1,8 +1,14 @@
 //! Unlisted stock put on sale.
 use super::*;
-use crate::{attempt::listing_id, engine as commands, stock};
+use crate::{attempt::listing_id, engine as commands, outside, stock};
 
 const CAPACITY_TS: &str = include_str!("../../../../domain/inventory-listing-capacity.ts");
+const ORIGINS_TS: &str =
+    include_str!("../../../../../../../channels/features/ebay-card-origins/read-model/store.ts");
+const ADDED_TS: &str =
+    include_str!("../../../../../../../channels/features/ebay-orders/read-model/added-cards.ts");
+const OUTSIDE_TS: &str =
+    include_str!("../../../../../../support/request-support/outside-listing.ts");
 const KEY: &str = "7fb5be4902528fa344960ffd70eb083b7cc858c6bdc05f1cb2854beb4a118066";
 const LISTING: &str = "lst_2WPSGJ3C8RRCE6B7QQ2N1ASB5C";
 
@@ -45,6 +51,7 @@ fn only_what_is_said_of_the_item_refuses_it() {
         (create::NO_ITEM, "inventory-item-not-found"),
         (create::UNMEASURED, "shipping-measure-missing"),
         (commands::SOLD_OUT, "quantity-sold"),
+        (outside::ELSEWHERE, "listed-elsewhere"),
         (commands::UNCERTIFIED, "certification-number-required"),
         (stock::INCOMPLETE, "photos-required"),
         (stock::FULL, "quantity-exceeds-stock"),
@@ -116,4 +123,31 @@ fn the_rules_of_unlisted_stock_are_the_incumbent_text() {
             0x5f1e_9ae4_75f7_77ea,
         ),
     ]);
+}
+
+/// The text between two others of a file.
+fn between<'a>(text: &'a str, from: &str, to: &str) -> &'a str {
+    let (_, rest) = text.split_once(from).unwrap();
+    rest.split_once(to).unwrap().0
+}
+
+/// What keeps an item that was added from an eBay listing off sale is Channels' own statement.
+#[test]
+fn an_item_listed_elsewhere_is_found_by_the_incumbent_statement() {
+    let [origins, added] = [ORIGINS_TS, ADDED_TS].map(|text| text.replace('\r', ""));
+    let added = between(&added, "export const addedCardVariation = \"", "\";");
+    let managed = between(&origins, "const managedSql = `", "`;");
+    let managed = managed.replace("${addedCardVariation}", added);
+    let settled = between(&origins, "const settledSql = `", "`;");
+    let settled = settled.replace("${managedSql}", &managed);
+    let asks = between(&origins, "export async function cardMayGoOnSale(", "\n}\n");
+    let asked = between(asks, "db.query(\n    `", "`,\n    [accountId, itemId],");
+    assert_eq!(asked.replace("${settledSql}", &settled), outside::LISTED);
+    assert!(asks.ends_with("  return rows.length === 0;"));
+    pinned(&[(
+        OUTSIDE_TS,
+        "export async function isListedElsewhere(",
+        "\n}\n",
+        0xcf35_4d32_6f63_c54b,
+    )]);
 }

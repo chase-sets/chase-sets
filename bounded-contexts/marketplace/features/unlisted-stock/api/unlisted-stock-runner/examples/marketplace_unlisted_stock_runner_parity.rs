@@ -94,6 +94,11 @@ async fn probe(data: Value) -> Option<Vec<String>> {
             "unlisted_stock_identity",
             "unlisted_stock_seller_reader",
         ),
+        (
+            "channels",
+            "unlisted_stock_channels",
+            "unlisted_stock_origin_reader",
+        ),
     ]) {
         further.push((*context, of(key, schema, role)?));
     }
