@@ -85,10 +85,16 @@ const ASKING_STRIPE: &[&[(Method, &str)]] = &[
 ];
 /// The databases that only the changes of a context read, by its name. Its `reads` name them too. Where the TypeScript
 /// API makes all of its changes, this host starts without them.
-const READ_BY_CHANGES: &[(&str, &[&str])] = &[(
-    chase_sets_checkout_api::NAME,
-    chase_sets_checkout_api::READ_BY_CHANGES,
-)];
+const READ_BY_CHANGES: &[(&str, &[&str])] = &[
+    (
+        chase_sets_checkout_api::NAME,
+        chase_sets_checkout_api::READ_BY_CHANGES,
+    ),
+    (
+        chase_sets_marketplace_api::NAME,
+        chase_sets_marketplace_api::READ_BY_CHANGES,
+    ),
+];
 
 /// What only the changes of this context read, as [`READ_BY_CHANGES`] has it.
 fn read_by_changes(context: &str) -> &'static [&'static str] {
@@ -1198,8 +1204,8 @@ mod tests {
     fn a_database_that_another_context_reads_is_opened_all_the_same() {
         let asked = |setting: &str| {
             let told = match setting {
-                CONTEXTS => "checkout,collections",
-                EXCEPT => "checkout:writes,collections:writes",
+                CONTEXTS => "checkout,collections,fulfillment",
+                EXCEPT => "checkout:writes,collections:writes,fulfillment:writes",
                 "STRIPE_PUBLISHABLE_KEY" | "CHASE_SETS_CHECKOUT_CLOSED" => "something",
                 _ => NATIVE.iter().find(|(key, _)| *key == setting)?.1,
             };
