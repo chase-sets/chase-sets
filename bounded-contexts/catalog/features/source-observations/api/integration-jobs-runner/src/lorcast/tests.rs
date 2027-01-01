@@ -5,9 +5,12 @@ fn plan(unit: &str, values: &[(&'static str, &str)]) -> Result<Plan, String> {
     Plan::read(unit, &values.collect())
 }
 
+fn of(unit: &str, values: &[(&'static str, &str)]) -> Result<String, String> {
+    plan(unit, values).map(|plan| plan.url().replace(HOST, ""))
+}
+
 #[test]
 fn a_set_is_asked_for_by_its_code() {
-    let of = |unit, values| plan(unit, values).map(|plan| plan.url().replace(HOST, ""));
     assert_eq!(of(SETS, &[("setCode", " p1 ")]), Ok("sets/P1".into()));
     assert_eq!(
         of(CARDS, &[("setCode", "a/b c"), ("setName", "The First")]),

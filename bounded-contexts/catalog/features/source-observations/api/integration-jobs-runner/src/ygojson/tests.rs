@@ -8,9 +8,12 @@ fn plan(unit: &str, values: &[(&'static str, &str)]) -> Result<Plan, String> {
     Plan::read(unit, &values.collect())
 }
 
+fn of(unit: &str, values: &[(&'static str, &str)]) -> Result<String, String> {
+    plan(unit, values).map(|plan| plan.url().replace(HOST, ""))
+}
+
 #[test]
 fn a_file_is_asked_for_by_an_id() {
-    let of = |unit, values| plan(unit, values).map(|plan| plan.url().replace(HOST, ""));
     assert_eq!(
         of(SETS, &[("setId", " abc "), ("setName", "Starter Deck")]),
         Ok("individual/sets/abc.json".into())
