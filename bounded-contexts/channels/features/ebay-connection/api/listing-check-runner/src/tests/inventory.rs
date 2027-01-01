@@ -625,6 +625,7 @@ async fn a_slab_listed_twice_stays_visible() {
         stock: &[],
         previous: None,
         census: &Census::Complete(Vec::new()),
+        open: Vec::new(),
     };
     let rows = serde_json::to_value(check.scan().screen).unwrap()["rows"].clone();
     let rows = rows.as_array().unwrap();

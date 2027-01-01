@@ -1917,7 +1917,16 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
            WHERE shipment_id = $1`,
           [shipmentId, label.trackingIdentifier, label.providerShipmentId, label.providerLabelId],
         );
-        return harness;
+        /** The shipment as the seller sees it, and its void. */
+        const seen = async () => {
+          const { state } = await harness.repository.load(`fulfillment.shipment-${shipmentId}`);
+          const { rows } = await pool.query<{ status: string; closed_reason: string | null; refund: string | null }>(
+            `SELECT status, closed_reason, provider_result_json->>'refundStatus' AS refund
+             FROM fulfillment_postage_label_operations WHERE operation_kind = 'void-label'`,
+          );
+          return { shipment: [state.status, state.labelStatus, state.labelRefundStatus], void: rows[0]! };
+        };
+        return { ...harness, seen };
       }
 
       /** The seller's void the carrier was never heard to answer, minutes later, and what the seller still sees. */
@@ -1932,16 +1941,7 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
            WHERE operation_id = $1`,
           [voidId],
         );
-        const seen = async () => {
-          const { state } = await harness.repository.load(`fulfillment.shipment-${shipmentId}`);
-          const { rows } = await pool.query<{ status: string; closed_reason: string | null; refund: string | null }>(
-            `SELECT status, closed_reason, provider_result_json->>'refundStatus' AS refund
-             FROM fulfillment_postage_label_operations WHERE operation_id = $1`,
-            [voidId],
-          );
-          return { shipment: [state.status, state.labelStatus, state.labelRefundStatus], void: rows[0]! };
-        };
-        return { ...harness, voidId, seen };
+        return { ...harness, voidId };
       }
 
       it("is settled by the reconciliation from what the carrier says, and asks for no second refund", async () => {
@@ -2153,6 +2153,81 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
           shipment: ["awaiting-label", "voided", "refunded"],
           void: { status: "effect-applied", closed_reason: null, refund: "refunded" },
         });
+      });
+
+      it("records that the carrier refused, keeps the label, and asks once", async () => {
+        const { provider, runtime, seen } = await labelledShipment();
+        const request = {
+          shipmentId,
+          sellerAccountId: "acc_seller",
+          mutationAttemptId: "00000000-0000-4000-8000-000000000006",
+        };
+        provider.voidLabel.mockResolvedValueOnce({
+          providerName: "fake-postage",
+          providerMode: "test",
+          refundReference: null as never,
+          refundStatus: "rejected",
+          voidedAt: "2026-09-10T00:06:00.000Z",
+        });
+        for (let asked = 0; asked < 2; asked += 1) {
+          await expect(runtime.voidLabel(request, context)).resolves.toMatchObject({ shipmentId });
+          expect(await seen()).toEqual({
+            shipment: ["label-attached", "void-rejected", "rejected"],
+            void: { status: "effect-applied", closed_reason: null, refund: "rejected" },
+          });
+        }
+        expect(provider.voidLabel).toHaveBeenCalledOnce();
+        expect(await stale()).toEqual([]);
+      });
+
+      it.each([
+        [
+          "an answer that settles nothing",
+          new PostageLabelProviderError({
+            kind: "provider",
+            message: "Try again for 1 Example Street",
+            httpStatus: 503,
+            providerCode: "TRY.LATER",
+          }),
+          { error: "postage_provider_error", httpStatus: 503, providerCode: "TRY.LATER" },
+        ],
+        [
+          "no answer",
+          new TypeError("fetch failed for 1 Example Street"),
+          { error: "TypeError", httpStatus: null, providerCode: null },
+        ],
+      ])("keeps what is known of %s, without its text, until the void is settled", async (_name, error, failure) => {
+        const { provider, reconcile, runtime, seen } = await labelledShipment();
+        provider.voidLabel.mockRejectedValueOnce(error);
+        const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await expect(
+          runtime.voidLabel(
+            { shipmentId, sellerAccountId: "acc_seller", mutationAttemptId: "00000000-0000-4000-8000-000000000007" },
+            context,
+          ),
+        ).rejects.toThrow("reconciliation is required");
+        const { rows } = await pool.query<{ operation_id: string; result: unknown }>(
+          `SELECT operation_id, provider_result_json AS result FROM fulfillment_postage_label_operations
+           WHERE operation_kind = 'void-label' AND status = 'ambiguous'`,
+        );
+        expect(rows).toMatchObject([{ result: { failure } }]);
+        expect(warned.mock.calls).toEqual([
+          [
+            "The carrier's answer to a postage request is not known.",
+            { shipmentId, operationId: rows[0]!.operation_id, operationKind: "void-label", ...failure },
+          ],
+        ]);
+        warned.mockRestore();
+        expect(JSON.stringify(rows)).not.toContain("Example Street");
+
+        // The request that failed holds its claim for a minute.
+        await pool.query(
+          `UPDATE fulfillment_postage_label_operations
+           SET claim_expires_at = now() - interval '1 second' WHERE operation_id = $1`,
+          [rows[0]!.operation_id],
+        );
+        expect(await reconcile(rows[0]!.operation_id)).toMatchObject({ outcome: "effect-applied" });
+        expect(await seen()).toMatchObject({ void: { status: "effect-applied", refund: "submitted" } });
       });
 
       it("gives a repeated void its first answer after the postage account changed, and starts no new one", async () => {

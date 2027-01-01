@@ -9,7 +9,7 @@ import { createPlatformApiHost } from "../src/app";
 import { getPlatformApiContextsForRuntimeProfile } from "../src/config";
 
 const sourceOrder = [
-  ["payments", 2],
+  ["payments", 3],
   ["identity", 1],
   ["settlement", 7],
   ["commercial-terms", 3],

@@ -97,6 +97,16 @@ impl Funding {
         Ok(true)
     }
 
+    /// `FailNeverCreated`, by the caller that claimed its creation and will not ask for it. Its amount stops counting
+    /// against the account's limits.
+    pub fn never_asked(&mut self, at: &str) -> Result<(), Wrong> {
+        if self.claimed() && self.reference().is_none() && self.status() == Some("quoted") {
+            self.fail("never_created", at)?;
+        }
+        self.freed = true;
+        Ok(())
+    }
+
     /// `RecordCreated`, for the answer to its creation.
     pub fn made(&mut self, reference: &str) -> Result<(), Wrong> {
         let is_other = self.reference().is_some_and(|known| known != reference);

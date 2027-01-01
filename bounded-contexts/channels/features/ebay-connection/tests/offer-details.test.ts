@@ -77,7 +77,7 @@ const stock: Stock = {
   title: "Dragonite",
   subtitle: null,
 };
-const scope = { connectionId: "conn", bindingId: "seller", generation: 1, setupGeneration: 1, writable: true };
+const scope = { connectionId: "conn", bindingId: "seller", setupGeneration: 1, writable: true };
 const check = (offer: EbayOffer, census: LegacyCensus) =>
   matchEbayListings(scope, [offer], [stock], null, { intent: "scan" }, census);
 

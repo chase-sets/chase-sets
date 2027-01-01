@@ -12,6 +12,27 @@ type Door = "front" | "back";
 type Made = Readonly<{ id: string; version: number; scheduled: boolean }>;
 
 const more = { more: 'Tr\u00e8s \u{1f409} \\ "quietly"' };
+/** One that is activated, for which every part has to be known. */
+const cohort = {
+  activated: true,
+  currencyCode: "USD",
+  qualifyingTransactionCount: 200,
+  qualifyingGrossCents: 500_000,
+  disclosureGrossCents: "0002000000",
+  windowMonths: 12,
+  lookbackMonths: 24,
+  comparisonIsInclusive: true,
+  saleUnit: "captured-order",
+  qualifyingGrossBasis: "item-gross-plus-shipping",
+  refundTreatment: "count-refunded",
+  postCaptureCancellationTreatment: "exclude-if-fully-refunded",
+  mixedLineTreatment: "exclude-mixed",
+  unclassifiableTreatment: "count-unclassifiable",
+  classificationRules: [
+    { source: "productId", value: " one ", ...more },
+    { value: "two", source: "gradedCard" },
+  ],
+};
 /** By its key each policy the native host sets, and what else it can be than at launch, in words of its own. */
 const others: Readonly<Record<string, (launch: Row) => Row>> = {
   "platform-operations.rate-limits": (launch) => ({ ...launch, incidentMultiplier: " 1.5 ", ...more }),
@@ -29,6 +50,7 @@ const others: Readonly<Record<string, (launch: Row) => Row>> = {
     splitFundingAllowed: 1,
   }),
   "payments.wallet-funding-limits": (launch) => ({ ...launch, minimumAmount: "6.00" }),
+  "payments.card-authentication": (launch) => ({ ...launch, highPaymentAmount: "99999999.99" }),
   "settlement.clearance-window": () => ({
     baseClearanceDays: "3",
     extendedClearanceDays: [8],
@@ -50,6 +72,12 @@ const others: Readonly<Record<string, (launch: Row) => Row>> = {
     highValueCreditThresholdAmount: 5,
     recentAuthMaxAgeMinutes: "0x10",
   }),
+  "settlement.account-linkage-flags": (launch) => ({
+    ...launch,
+    ...more,
+    minimumClusterSize: " 0x10 ",
+    sharedAddressEnabled: false,
+  }),
   "commercial-terms.marketplace-sales-fee-schedule": (launch) => ({
     ...launch,
     ...more,
@@ -65,6 +93,23 @@ const others: Readonly<Record<string, (launch: Row) => Row>> = {
     maxActiveAnonymousListingDrafts: "25",
     maxListingEvidenceCount: null,
   }),
+  "marketplace.listing-bulk-price-update": () => ({ chunkSize: "0x10", yieldIntervalMs: null, ...more }),
+  "marketplace.listing-report-auto-unlist": () => ({ windowDays: 90, distinctReporterThreshold: 2 }),
+  "marketplace.seller-behavioral-metrics": () => ({
+    ...more,
+    buyerFacingChipsEnabled: true,
+    dispatchWindowHours: [" 72 "],
+    minDisplayOrderCount: true,
+    windowDays: "365",
+  }),
+  "platform-operations.risk-alert-thresholds": (launch) => ({
+    "": 1,
+    ...launch,
+    newSellerListingValueCurrencyCode: " eur ",
+    newSellerListingValue24hCents: "",
+    reviewWindowHours: ["168"],
+  }),
+  "platform-operations.seller-compliance-cohort": () => ({ ...cohort, ...more }),
   "discovery.query-vocabulary": () => ({ expansions: { zard: " Shiny  Charizard ", bb: "booster box" } }),
   "marketplace.offer-payment-consent": () => ({ approvedConsentVersion: "offer-automatic-charge-v1" }),
 };
@@ -133,6 +178,28 @@ function* bent(value: unknown, deep = 2): Generator<unknown> {
   }
 }
 
+/** What else is tried of some policies: names they do not know, and what one part may be beside another. */
+const othersTried: Readonly<Record<string, (launch: Row) => Iterable<unknown>>> = {
+  "marketplace.listing-report-auto-unlist": named,
+  "platform-operations.risk-alert-thresholds": named,
+  "platform-operations.seller-compliance-cohort": () => [
+    ...bent(cohort, 3),
+    { ...cohort, activated: false, currencyCode: null, lookbackMonths: 11 },
+    { ...cohort, activated: false, currencyCode: null, disclosureGrossCents: 499_999 },
+    { ...cohort, currencyCode: "usd", lookbackMonths: 11, disclosureGrossCents: 1 },
+    { ...cohort, lookbackMonths: 12, disclosureGrossCents: "500000" },
+    { ...cohort, disclosureGrossCents: "0999999999999" },
+    { ...cohort, disclosureGrossCents: 1_000_000_000_000 },
+    { ...cohort, currencyCode: "\u00df" },
+  ],
+};
+/** Names a policy does not know. JavaScript walks those that are a place in a list before the others. */
+function named(launch: Row) {
+  return [{ b: 1, a: 1 }, { b: 1, "01": 1, "12": 1, "3": 1 }, { "": 1, b: 1 }, { b: 1, "": 1 }, { constructor: 1 }].map(
+    (names) => ({ ...names, ...launch }),
+  );
+}
+
 /** Every value a policy refuses is refused with the same words, and nothing is stored of one it takes either. */
 export async function refusals(bench: Bench) {
   const { compare } = bench;
@@ -147,7 +214,8 @@ export async function refusals(bench: Bench) {
     // It is the time that is refused where the value is not.
     const never = { effectiveFrom: "soon" };
     const taken = new Set<string>();
-    for (const [n, value] of [...oddities, launch, others[key]!(launch), ...bent(launch)].entries()) {
+    const further = othersTried[key]?.(launch) ?? [];
+    for (const [n, value] of [...oddities, launch, others[key]!(launch), ...bent(launch), ...further].entries()) {
       const { native } = await compare.same(`${key}: value ${n}`, 400, post(bench, key, { value, ...never }));
       if (native.status === 400) taken.add(String(native.json<{ error: Row }>().error.message));
     }

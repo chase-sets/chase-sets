@@ -18,6 +18,7 @@ import type { AccountId, LedgerEntryId } from "@chase-sets/primitives/typed-ids"
 import { module as settlementModule } from "../../../index";
 import { createWalletRuntime, WALLET_SNAPSHOT_SCHEMA_VERSION } from "../api/runtime";
 import { evolveWallet, initialWalletState, type WalletEvent, type WalletState } from "../domain/domain";
+import { noPrepaidSpendWait } from "./prepaid-spend-wait.test-data";
 import { COMPLETE_WALLET_HISTORY, EARLY_WALLET_HISTORY, IRREGULAR_WALLET_HISTORY } from "./wallet-history.test-data";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -122,6 +123,7 @@ describeDb("wallet snapshots on real Postgres", () => {
       eventStore: { ...eventStore, readStream, appendToStream },
       checkpointStore: {} as never,
       db: pool,
+      prepaidSpendWait: noPrepaidSpendWait,
     });
     const history = async () =>
       (await readCompleteStream(eventStore, { streamId })).map(

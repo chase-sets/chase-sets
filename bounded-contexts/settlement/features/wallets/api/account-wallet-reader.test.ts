@@ -4,6 +4,7 @@ import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { AccountId, LedgerEntryId } from "@chase-sets/primitives/typed-ids";
 import { createAccountWalletReader } from "./account-wallet-reader";
 import { createWalletRuntime } from "./runtime";
+import { noPrepaidSpendWait } from "../tests/prepaid-spend-wait.test-data";
 
 const SELLER = "acc_seller" as AccountId;
 const AT = "2026-12-01T00:00:00.000Z";
@@ -26,6 +27,7 @@ function setup() {
     checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION, saveCheckpoint: async () => {} },
     db: { query: async () => ({ rows: [] }) } as never,
     prepaidBalanceEnabled: () => true,
+    prepaidSpendWait: noPrepaidSpendWait,
   });
   const waitingFundingFacts = vi.fn(async (_accountId: string) => false);
   const unfinishedPayouts = vi.fn(async (payoutIds: readonly string[]) => ({

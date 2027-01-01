@@ -1,9 +1,11 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { t } from "@chase-sets/localization";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import {
   releaseCheckoutInventoryReservations,
   type CheckoutInventoryReservation,
 } from "../../../support/request-support/checkout-confirmation";
+import { CheckoutDomainError } from "../../../support/runtime-support/common";
 import type { CheckoutSessionMutationResult, CheckoutSessionServices } from "./runtime";
 
 export type CancelCheckoutResult = CheckoutSessionMutationResult &
@@ -11,6 +13,19 @@ export type CancelCheckoutResult = CheckoutSessionMutationResult &
     status: "cancelled" | "already-cancelled";
     releasedReservations: readonly CheckoutInventoryReservation[];
   }>;
+
+/** Inventory refuses to release a hold it does not know with a code only. Whoever cancels gets Checkout's words for it. */
+function inWords(error: unknown): unknown {
+  const { status, body } = (error ?? {}) as Readonly<{
+    status?: unknown;
+    body?: Readonly<{ error?: Readonly<{ message?: unknown }> }> | null;
+  }>;
+  const said = body?.error?.message;
+  const isRefusal = typeof status === "number" && status >= 400 && status < 500 && status !== 408;
+  return isRefusal && body && typeof body === "object" && !(typeof said === "string" && said.trim())
+    ? new CheckoutDomainError(t("checkout.features.sessions.api.route.request.failed"))
+    : error;
+}
 
 /**
  * Cancel checkout: the owner's reservations-only session releases every active
@@ -35,7 +50,9 @@ export async function cancelCheckout(
     };
   }
 
-  const releasedReservations = await releaseCheckoutInventoryReservations(request, read.session);
+  const releasedReservations = await releaseCheckoutInventoryReservations(request, read.session).catch((error) => {
+    throw inWords(error);
+  });
   const result = await sessions.cancelSession(params, context);
   return { ...result, status: "cancelled", releasedReservations };
 }

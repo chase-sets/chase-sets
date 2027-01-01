@@ -15,7 +15,7 @@ import { module as channelsModule } from "../../../index";
 import { migrateUrl, type EbayPost } from "../../ebay-connection/api/legacy-discovery";
 import { createEbayListingMatches } from "../../ebay-connection/api/listing-matches";
 import { createEbaySellerSetupRuntime } from "../../ebay-connection/api/setup-runtime";
-import { context, fixture, owner } from "../../ebay-connection/tests/db-support";
+import { context, finishListingCheck, fixture, owner } from "../../ebay-connection/tests/db-support";
 import { choice, grant, setupRead } from "../../ebay-connection/tests/setup-fixtures";
 import { createEbayListingLabels } from "../../ebay-listing-labels/api/runtime";
 import { CHANNEL_STOCK_ALLOCATION_BUFFER_POLICY_FALLBACK } from "../../listing-composition/domain/allocation";
@@ -239,7 +239,7 @@ describe("a graded card added from an eBay listing", () => {
     });
     const run = async (value: unknown) => {
       await matches.listingMatches(target, { context: context(), value });
-      expect(await matches.processListingCheck()).toBe(1);
+      expect(await finishListingCheck(db, matches)).toBeGreaterThan(0);
       const screen = await matches.listingMatches(target);
       if (!("legacy" in screen)) throw new Error("expected a screen, not " + JSON.stringify(screen));
       return screen;
