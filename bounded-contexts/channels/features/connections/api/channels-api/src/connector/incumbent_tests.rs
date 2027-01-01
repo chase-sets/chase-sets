@@ -60,6 +60,14 @@ const OBSERVATIONS: &str =
     include_str!("../../../../../../../../contracts/tcgplayer-market-observations/index.ts");
 const CANARIES: &str = include_str!("../../../../../outbound-sync/domain/ready-to-ship-canary.ts");
 const CANONICAL: &str = include_str!("../../../../../outbound-sync/domain/validation.ts");
+const SUBJECTS: &str =
+    include_str!("../../../../../outbound-sync/domain/subject-outcome-validation.ts");
+const EXPORTED: &str = include_str!("../../../../../outbound-sync/domain/live-export-codec.ts");
+const SHIPPED: &str =
+    include_str!("../../../../../outbound-sync/domain/tracking-writeback-codec.ts");
+const OUTBOUND: &str = include_str!("../../../../../outbound-sync/domain/contracts.ts");
+const PORT: &str = include_str!("../../../../../publication-port/domain/contracts.ts");
+const RESULTS: &str = include_str!("../../../../../publication-port/domain/validation.ts");
 const INDEX: &str = include_str!("../../../../../../index.ts");
 const GRANTS: &str =
     include_str!("../../../../../../../auth/support/ucp-support/connector-oauth.ts");
@@ -739,6 +747,90 @@ fn the_typescript_is_the_one_this_follows() {
             "function integer(",
             "\nfunction writeEndpoint(",
             0xfc7f_7183_fd5b_c880,
+        ),
+        (
+            CLAIMS,
+            "    async report(",
+            "\n    },\n",
+            0xa860_65a1_aeb7_7400,
+        ),
+        (
+            CLAIMED,
+            "export function assertConnectorReport(",
+            whole,
+            0xe012_7221_2599_1f54,
+        ),
+        (
+            CLAIMED,
+            "function text(",
+            "\nfunction invalid(",
+            0x8691_6e92_d86c_e08b,
+        ),
+        (
+            SERVING,
+            "export function connectorReportMaxBytes(",
+            whole,
+            0xe4b1_4933_6301_b83d,
+        ),
+        (
+            SUBJECTS,
+            "export function assertClaimedSubjectOutcome(",
+            whole,
+            0x1672_2f2d_439c_3771,
+        ),
+        (
+            CANONICAL,
+            "export function assertClaimedOperationOutcome(",
+            whole,
+            0xdb43_67a8_3a9a_e93a,
+        ),
+        (
+            CANONICAL,
+            "function closed(",
+            "\nfunction digest(",
+            0xb86d_1e70_312a_e8eb,
+        ),
+        (
+            RESULTS,
+            "export function assertChannelPublicationResult(",
+            whole,
+            0x0fb4_b885_d4b6_3a45,
+        ),
+        (
+            RESULTS,
+            "function assertScalarString(",
+            "\nexport function assertCanonicalInstant(",
+            0x4c44_e1cb_47dc_b81a,
+        ),
+        (
+            EXPORTED,
+            "export function isClaimedLiveExportOutcome(",
+            "\nfunction invalid(",
+            0xc879_694f_dac6_94e3,
+        ),
+        (
+            SHIPPED,
+            "export function assertClaimedWriteBackOutcome(",
+            "\nfunction publicTrackingUrl(",
+            0xf2e2_3cce_0cef_d1a2,
+        ),
+        (
+            EXPORTED,
+            "export const liveExportUnknownReasons = [",
+            "\n\nexport type LiveExportPayload",
+            0x7d06_f9b3_b9c3_d8d2,
+        ),
+        (
+            PORT,
+            "export const channelPublicationRejectionCodes = [",
+            "\n] as const;\n",
+            0x1bc6_c8a9_f33d_7861,
+        ),
+        (
+            OUTBOUND,
+            "export const stagedHoldReasons = [",
+            "\n] as const;\n",
+            0x9370_2966_8657_6498,
         ),
     ];
     for (source, from, to, pin) in pins {

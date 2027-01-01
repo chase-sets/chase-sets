@@ -1,0 +1,121 @@
+//! What a report is settled by: the incumbent's words and statements.
+use crate::sql;
+
+const RUNTIME: &str = include_str!("../../runtime.ts");
+const EXPORTS: &str = include_str!("../../live-export.ts");
+const WRITE_BACKS: &str = include_str!("../../tracking-writeback.ts");
+const HOLDS: &str = include_str!("../../staged-holds.ts");
+const ASKED: &str = include_str!("../../../domain/live-export-codec.ts");
+const INDEX: &str = include_str!("../../../../../index.ts");
+
+/// The source from `from`, which it has once, to before the next `to`.
+fn part(source: &str, from: &str, to: &str) -> String {
+    let source = source.replace('\r', "");
+    assert_eq!(source.matches(from).count(), 1, "{from}");
+    let (_, rest) = source.split_once(from).unwrap();
+    let (part, _) = rest.split_once(to).unwrap();
+    format!("{from}{part}")
+}
+
+/// FNV-1a.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// When one of these parts changes, carry the change over, or see that nothing here depends on it, and then take the
+/// hash the failure names.
+#[test]
+fn a_report_is_settled_as_the_incumbent_text_says() {
+    let whole = "\n}\n";
+    let pins = [
+        (
+            RUNTIME,
+            "    reportClaimedOperationOutcomes: async (",
+            "\n    },\n",
+            0x7059_5a7c_2e2f_fc6d,
+        ),
+        (
+            RUNTIME,
+            "async function settleClaimedMember(",
+            whole,
+            0x2a6f_aa4d_3035_8ee2,
+        ),
+        (
+            RUNTIME,
+            "function isListingOutcome(",
+            "\nasync function writeSettlementReceipt(",
+            0x36ac_a625_1f60_8080,
+        ),
+        (
+            EXPORTS,
+            "export function assertLiveExportReportFence(",
+            whole,
+            0x4e28_29c0_8b91_bae7,
+        ),
+        (
+            EXPORTS,
+            "export async function settleLiveExportMember(",
+            whole,
+            0xcaa0_1970_b5b2_7b21,
+        ),
+        (EXPORTS, "function mapRow(", whole, 0xfc5e_3997_ef18_daca),
+        (
+            ASKED,
+            "export function assertLiveExportPayloadStructure(",
+            whole,
+            0xe5f6_867d_4f45_58d9,
+        ),
+        (
+            WRITE_BACKS,
+            "export function assertTrackingWriteBackReportFence(",
+            whole,
+            0x53aa_9cea_5b1a_5e96,
+        ),
+        (
+            WRITE_BACKS,
+            "export async function settleTrackingWriteBack(",
+            whole,
+            0x56bc_24c2_bb13_493e,
+        ),
+        (
+            INDEX,
+            "        recordTrackingWriteBackOutcome: async (",
+            "\n        },\n",
+            0x9ed0_f95b_467d_9965,
+        ),
+    ];
+    for (source, from, to, pin) in pins {
+        let found = hash(&part(source, from, to));
+        assert_eq!(found, pin, "{from} is {found:#x}");
+    }
+}
+
+#[test]
+fn the_statements_of_a_report_are_the_incumbent_text() {
+    let columns = |source: &str| part(source, "const columns = `", "`;");
+    for (source, statement) in [
+        (EXPORTS, sql::RESERVED_EXPORTS),
+        (EXPORTS, sql::EXPORT_ENDED),
+        (WRITE_BACKS, sql::RESERVED_WRITE_BACKS),
+        (WRITE_BACKS, sql::WRITE_BACK_RELEASED),
+        (WRITE_BACKS, sql::WRITE_BACK_ENDED),
+        (HOLDS, sql::SESSION_RECOVERED),
+        (RUNTIME, sql::HOLD_STAMPED),
+    ] {
+        let told = match statement.starts_with("SELECT operation_id") {
+            true => {
+                let all = columns(source);
+                let (_, all) = all.split_once('`').unwrap();
+                statement.replace(all, "${columns}")
+            }
+            false => statement.to_owned(),
+        };
+        let source = source.replace('\r', "");
+        let is_there = ['`', '"'].map(|quote| source.contains(&format!("{quote}{told}{quote}")));
+        assert!(is_there.contains(&true), "{told}");
+    }
+    let (_, lane) = sql::LANE_TAKES.split_once("WHERE ").unwrap();
+    assert!(sql::BLOCK_LANE.ends_with(lane));
+}

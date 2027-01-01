@@ -33,6 +33,8 @@ mod pass_tests;
 #[cfg(feature = "runs")]
 pub mod postgres;
 pub mod report;
+#[cfg(test)]
+mod report_tests;
 pub mod settle;
 pub mod sql;
 pub mod stock;
