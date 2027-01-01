@@ -561,8 +561,10 @@ fn a_card_of_an_asian_set_is_not_ordinary_only_because_tcgdex_marks_it_so() {
             .collect();
         assert_eq!(names, printed, "{set}-{number}");
         assert_eq!(read["set"], card["set"]);
-        // Only a card's own count tells whether it was printed without a mark for its rarity.
-        assert_eq!(read.get("rarity"), None);
+        // Only a card's own count tells whether it was printed without a mark for its rarity. That of a secret
+        // card is listed.
+        let listed = (number == "188").then(|| "Ultra Rare".into());
+        assert_eq!(read.get("rarity"), listed.as_ref());
     }
 
     // One foil, whether TCGdex adds a reverse foil to it or filled its version in.

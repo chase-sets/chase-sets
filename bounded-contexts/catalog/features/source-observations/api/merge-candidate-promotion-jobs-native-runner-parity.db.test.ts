@@ -1899,14 +1899,14 @@ it.skipIf(!config)(
         await scene("art_rated");
         const rated = { rated: "standard", "rated and foil": "foil", "foil and then rated": "foil" } as const;
         // What TCGdex says later: of the last card the finish first, and its rarity after that.
-        const later = { learned: "foil and then rated", stated: null } as const;
+        const withoutOne = { learned: "foil and then rated", stated: null } as const;
         for (const [at, label] of Object.keys(rated).entries())
           await matched(label, [
             await inFinish("obs_rated_" + at, `42${at}`, "standard", "first", null, "Empoleon", "ja"),
           ]);
         await submit();
         await drained(picturing, otherControl);
-        for (const [revision, unrated] of Object.entries(later)) {
+        for (const [revision, unrated] of Object.entries(withoutOne)) {
           for (const [at, [label, finish]] of Object.entries(rated).entries()) {
             const rarity = label === unrated ? null : "ACE SPEC Rare";
             await inFinish("obs_rated_" + at, `42${at}`, finish, revision, rarity, "Empoleon", "ja");
