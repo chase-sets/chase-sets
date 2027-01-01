@@ -2,7 +2,11 @@
 //! `wallet-funding/api/runtime.ts`, and the account's wallet at Settlement, with `prepaid-refund-authority.ts`
 //! there. Whatever another writer got in the way of is decided again on what that one left.
 
-use crate::{NAME, payments::MOST_EVENTS};
+use crate::{
+    NAME,
+    availability::{AGREES_AT, NOT_AGREED},
+    payments::MOST_EVENTS,
+};
 use chase_sets_api_mounts::{Answer, Commits, Failed};
 use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Pool, Session, StoreError, Stored, Type, append,
@@ -44,7 +48,10 @@ impl Halt {
     /// `failure` of `route.ts`: only a 4xx may be read as a refusal.
     pub fn answer(self, code: &str) -> Answer {
         match self {
-            Self::Rule(rule) => Answer::refused(StatusCode::BAD_REQUEST, rule, None),
+            Self::Rule(rule) => {
+                let message = (rule == NOT_AGREED).then_some(AGREES_AT);
+                Answer::refused(StatusCode::BAD_REQUEST, rule, message)
+            }
             other => {
                 let Failed(why) = other.into();
                 tracing::warn!(%why, "A wallet funding request failed.");

@@ -1889,6 +1889,9 @@ importers:
       '@chase-sets/primitives':
         specifier: workspace:*
         version: link:../../contracts/primitives
+      '@chase-sets/public-docs':
+        specifier: workspace:*
+        version: link:../../contracts/public-docs
       '@chase-sets/public-presence':
         specifier: workspace:*
         version: link:../../bounded-contexts/public-presence

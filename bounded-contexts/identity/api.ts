@@ -16,7 +16,6 @@ import type {
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { AccountId, ConsentId, MembershipId, UserId } from "@chase-sets/primitives/typed-ids";
 import { createId } from "@chase-sets/primitives/typed-ids";
-import { getApiKeySecretByPrefix } from "./features/api-keys/api/secret-store";
 import { assertMutationPermission } from "./features/account-management/api/runtime";
 import { parseAttemptKey } from "./features/account-management/domain/contract";
 import { parseActionTarget } from "./features/account-management/domain/attempt";
@@ -100,6 +99,7 @@ import { endAgentGrantsOfUser } from "./features/agent-grants/api/end-user-grant
 import { apiKeyRoutes } from "./features/api-keys/api/route";
 import { consentRoutes } from "./features/consents/api/route";
 import { termsOfServiceConsentRoutes } from "./features/consents/api/terms-route";
+import { agreementRoutes } from "./features/consents/api/agreements-route";
 import {
   consentActivationRoutes,
   type ConsentActivationRouteOptions,
@@ -2043,6 +2043,7 @@ export function buildIdentityApi(
     ),
   );
   app.route("/consents", consentRoutes(services.consents, services.accountManagement));
+  app.route("/consents/agreements", agreementRoutes(services));
   app.route("/admin/consents", consentActivationRoutes(services.policies, consentActivationOptions));
   app.route("/account-capabilities", accountCapabilityRoutes(services.accountCapabilities));
   app.route(
@@ -2080,57 +2081,6 @@ export function buildIdentityApi(
     }
     if (!services.accountManagement) return c.json({ outcome: "indeterminate", code: "INDETERMINATE" });
     return c.json(await services.accountManagement.lookup({ actor, context: c.var.context, key, action, target }));
-  });
-
-  app.post("/api-keys/resolve", async (c) => {
-    const body = await c.req.json();
-    const secret = String(body.secret ?? "");
-    const keyPrefix = secret.slice(0, 12);
-    const apiKeySecret = await getApiKeySecretByPrefix(services.db, keyPrefix);
-    if (!apiKeySecret || !services.auth.verifySecret(secret, apiKeySecret.secret_hash)) {
-      return c.json(
-        {
-          error: {
-            code: "authentication_required",
-            message: "Invalid API key.",
-          },
-        },
-        401,
-      );
-    }
-    let result: Awaited<ReturnType<IdentityServices["apiKeys"]["commandHandler"]>>;
-    try {
-      result = await services.apiKeys.commandHandler({
-        streamId: `identity.api-key-${apiKeySecret.api_key_id}`,
-        command: {
-          type: "RecordApiKeyUse",
-          usedAt: new Date().toISOString(),
-          keyPrefix: apiKeySecret.key_prefix,
-          secretHash: apiKeySecret.secret_hash,
-        },
-        context: getBootstrapContext(c),
-      });
-    } catch (error) {
-      if (error instanceof IdentityDomainError) {
-        return c.json(
-          {
-            error: {
-              code: "authentication_required",
-              message: "Invalid API key.",
-            },
-          },
-          401,
-        );
-      }
-      throw error;
-    }
-    return c.json({
-      apiKeyId: apiKeySecret.api_key_id,
-      userId: apiKeySecret.user_id as UserId,
-      keyPrefix,
-      version: result.version,
-      status: result.state.status,
-    });
   });
 
   return app;

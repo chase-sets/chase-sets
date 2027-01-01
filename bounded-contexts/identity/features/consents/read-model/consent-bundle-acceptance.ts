@@ -16,6 +16,7 @@ import {
 import type { IdentityConsentPolicyKey } from "../domain/terms-of-service-policy";
 import {
   findCurrentConsent,
+  type PolicySubject,
   listSubjectExactCurrentConsents,
   type CurrentConsentRow,
   type SubjectExactConsentRow,
@@ -155,13 +156,14 @@ export function evaluateConsentBundleAcceptance(
 export async function resolveConsentBundleAcceptance(
   db: PgQueryable,
   authority: ConsentActivationAuthorityReader,
-  params: Readonly<{ bundleKey: ConsentBundleKey; subjectId: string }>,
+  params: Readonly<{ bundleKey: ConsentBundleKey; subjectId: string; accountId: string }>,
 ): Promise<ConsentBundleAcceptance> {
   const declaration = consentBundleDeclarationFor(params.bundleKey);
   const resolution = await resolveConsentBundle(authority, params.bundleKey);
   const rows = await listSubjectExactCurrentConsents(db, {
     subjectType: declaration.subjectScope,
     subjectId: params.subjectId,
+    accountId: params.accountId,
     policyKeys: declaration.members,
   });
 
@@ -198,38 +200,16 @@ export function evaluateConsentPolicyAcceptance(
 }
 
 /**
- * The consent read is the shipped host query with its user-OR-account
- * disjunction, unchanged: this is the Terms host contract and narrowing it here
- * would change a shipped cross-context answer. Only the bundle read above is
- * subject-exact.
- */
-async function findHostConsentState(
-  db: PgQueryable,
-  policyKey: IdentityConsentPolicyKey,
-  subject: Readonly<{ userId?: string | null; accountId?: string | null }>,
-): Promise<CurrentConsentRow | null> {
-  return findCurrentConsent(db, {
-    userId: subject.userId ?? null,
-    accountId: subject.accountId ?? null,
-    policyKey,
-  });
-}
-
-/**
  * Resolves per-policy acceptance against an explicitly supplied publication
  * record, so the publication x activation matrix is reachable at this layer.
  */
 export async function resolveConsentPolicyAcceptanceStatusAgainstPublication(
   db: PgQueryable,
   authority: ConsentActivationAuthorityReader,
-  params: Readonly<{
-    policyKey: IdentityConsentPolicyKey;
-    publication: PublicPolicyPublicationRecord;
-    subject: Readonly<{ userId?: string | null; accountId?: string | null }>;
-  }>,
+  params: PolicySubject & Readonly<{ publication: PublicPolicyPublicationRecord }>,
 ): Promise<ConsentPolicyAcceptanceStatus> {
   const outcome = await resolveConsentPolicyMemberAgainstPublication(authority, params.policyKey, params.publication);
-  const current = await findHostConsentState(db, params.policyKey, params.subject);
+  const current = await findCurrentConsent(db, params);
   return evaluateConsentPolicyAcceptance(params.policyKey, outcome, current);
 }
 
@@ -241,12 +221,9 @@ export async function resolveConsentPolicyAcceptanceStatusAgainstPublication(
 export async function resolveConsentPolicyAcceptanceStatus(
   db: PgQueryable,
   authority: ConsentActivationAuthorityReader,
-  params: Readonly<{
-    policyKey: IdentityConsentPolicyKey;
-    subject: Readonly<{ userId?: string | null; accountId?: string | null }>;
-  }>,
+  params: PolicySubject,
 ): Promise<ConsentPolicyAcceptanceStatus> {
   const outcome = await resolveConsentPolicyMember(authority, params.policyKey);
-  const current = await findHostConsentState(db, params.policyKey, params.subject);
+  const current = await findCurrentConsent(db, params);
   return evaluateConsentPolicyAcceptance(params.policyKey, outcome, current);
 }

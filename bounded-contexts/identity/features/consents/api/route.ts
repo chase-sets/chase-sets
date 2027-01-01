@@ -68,7 +68,8 @@ export function consentRoutes(services: ConsentServices, accountManagement?: Acc
       );
     }
 
-    const canWithdrawOwnUserConsent = consent.subject_type === "user" && consent.user_id === actor.userId;
+    const canWithdrawOwnUserConsent =
+      consent.subject_type === "user" && consent.user_id === actor.userId && consent.account_id === actor.accountId;
     const canWithdrawAccountConsent =
       consent.subject_type === "account" &&
       consent.account_id === actor.accountId &&
@@ -76,7 +77,7 @@ export function consentRoutes(services: ConsentServices, accountManagement?: Acc
     const canManageConsent =
       actsAsPlatformAdmin(actor) || (consent.account_id === actor.accountId && hasPermission(actor, "security.manage"));
     const subjectMatchesActor =
-      (consent.subject_type === "user" && consent.user_id === actor.userId) ||
+      (consent.subject_type === "user" && consent.user_id === actor.userId && consent.account_id === actor.accountId) ||
       (consent.subject_type === "account" &&
         consent.user_id === actor.userId &&
         consent.account_id === actor.accountId);

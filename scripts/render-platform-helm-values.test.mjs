@@ -1312,6 +1312,7 @@ describe("render platform Helm values", () => {
           name: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
           secret: true,
           secretKey: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
+          optional: true,
         },
       ],
     });
@@ -1918,7 +1919,7 @@ spec:
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
       "platform-api": 136,
-      "platform-bootstrap": 61,
+      "platform-bootstrap": 63,
       "platform-worker": 134,
     });
     const retiredNames = Object.values(values.components).flatMap((component) =>
@@ -2142,6 +2143,11 @@ spec:
       envOverrides: { CHASE_SETS_NATIVE_SCHEMA_LOOK: "true" },
       job: { ttlSecondsAfterFinished: 3_600, hook: { deletePolicy: ["before-hook-creation"] } },
     });
+    // Staging's applies the schemas first and looks at the seeds after, which production's does once staging has shown it.
+    const { envOverrides, job } = buildPlatformHelmStagingValues().components["platform-bootstrap"];
+    expect(job).toEqual(production.components["platform-bootstrap"].job);
+    const settings = ["CHASE_SETS_NATIVE_SCHEMA_APPLY", "CHASE_SETS_NATIVE_SCHEMA_LOOK", "CHASE_SETS_NATIVE_SEED"];
+    expect(envOverrides).toEqual(Object.fromEntries(settings.map((name) => [name, "true"])));
     expect(production.components).not.toHaveProperty("admin-web");
     expect(production.components).not.toHaveProperty("public-web");
     for (const pilot of ["admin-corten", "marketplace-corten", "public-corten"]) {

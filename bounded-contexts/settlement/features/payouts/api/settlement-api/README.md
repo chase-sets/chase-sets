@@ -87,6 +87,32 @@ which answers with the payout as its own events have it (`snapshot.rs`) and clos
 What operators do about refunds of added money is Payments' to decide: `fundings.rs` hands it to
 [`payments-api`](../../../../../payments/features/payments/api/payments-api).
 
+An agent also reads the wallet, its entries and the payouts of the account it acts for at `/mcp`, asks for a payout,
+has the payout account looked at again and has Stripe open the page on which it is set up. An operator's agent reads
+what waits in added funds and what holds an account's sales, sets a kept fact aside, gives it back and releases a hold.
+The twelve tools and two addresses are in `agents.rs`, after the three `mcp.ts` and
+`support-hold-operator-release-mcp.ts`, and the host has seen who asks and keeps the keys
+([What agents find](../../../../../../deployables/platform-api/native/README.md#what-agents-find)). They need what the
+routes that say or do the same need. No route opens Stripe's page, which needs what a look at the setup needs.
+
+1. A wallet is told without `spendable_balance_amount`, and what waits without the refunds of Payments.
+2. A `limit` or an offset that is too small is refused in words, where a route takes the nearest one it can.
+3. A tool takes a payout only by an id that starts with `pyo_`. The address takes any. An address that
+   leaves a place empty is refused in words, but after one that names another account.
+4. What an operator is refused is an answer with `outcome` `refused` and a `reason`, as the routes for kept facts have
+   it. An event that one of these changes stores has no trace.
+5. The payout account is told as it is recorded, without what a seller has to do next, which the routes add.
+6. Stripe is never given an agent's key for the page. Its own is made of the account and a digest of that one, so that
+   two sellers never share one. Where the page goes on to has to be an `https` address.
+   The page opens once and closes within minutes, so the same call again has Stripe open another one, under a key of
+   its own and without saying again where the seller is reached. The setup is looked at and recorded as at first.
+7. An agent whose look at the setup or whose page fails at Stripe hears the sentence of the routes, and the same call
+   again is told it again. Where Stripe did not clearly refuse, it may have done what it was asked. Then the agent is
+   told that the outcome is unknown, and the key stays used: after a status 408, 409 or from 500 on, when no whole
+   answer came, and when the answer does not say what it has to. Codes that Stripe gives with a status are not looked
+   at.
+8. A host without an account at Stripe leaves the three tools that ask it to the TypeScript API.
+
 The host relays every other request under `/api/settlement`: the other changes, and these reads.
 
 1. The routes of [What asks Stripe](#what-asks-stripe), unless the host has a key for it, and

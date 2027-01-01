@@ -111,14 +111,14 @@ impl Native {
         });
         let hosted = pool(PLATFORM_OPERATIONS).map(|policies| {
             let limits = Arc::new(Limits::new(policies));
-            let hosted = Hosted::new(pools.clone(), config.settings.clone(), limits);
+            let hosted = Hosted::new(pools.clone(), config.settings.clone(), limits)
+                .with_patience(config.patience);
             // Before any handler asks for it.
             hosted.shared(|| Here::new(&config.ownership, streams.as_ref()));
             hosted
         });
         let answers = |hosted: &Hosted| {
-            let ready =
-                |context: &&'static Context| (context.mount.name, (context.answers)(hosted));
+            let ready = |context: &&'static Context| (context.mount.name, hosted.answers(context));
             config.ownership.contexts().iter().map(ready).collect()
         };
         Self(Arc::new(Shared {

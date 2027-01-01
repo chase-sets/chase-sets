@@ -4,7 +4,7 @@
 
 use crate::{NAME, Stop, conflict, memberships, objects, one, operator::Operator};
 use chase_sets_api_mounts::{Answer, Failed};
-use chase_sets_event_store::{NewEvent, Session, Type, now};
+use chase_sets_event_store::{DbError, NewEvent, Session, Type, now};
 use chase_sets_policy_documents::{self as documents, Stop as Refusal};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
@@ -14,9 +14,9 @@ const RELEASED: &str = "settlement.support-hold-operator-release.recorded";
 /// `MAX_COMMIT_ATTEMPTS`
 const ATTEMPTS: usize = 4;
 /// `SUPPORT_HOLD_RELEASE_REASON_MAX_LENGTH`
-const LONGEST_REASON: usize = 500;
+pub const LONGEST_REASON: usize = 500;
 /// `Number.MAX_SAFE_INTEGER`
-const LARGEST: f64 = 9_007_199_254_740_991.0;
+pub const LARGEST: f64 = 9_007_199_254_740_991.0;
 
 macro_rules! hold {
     ($($more:expr),* $(,)?) => {
@@ -56,6 +56,7 @@ const HOLD: &str = concat!(
     " FROM settlement_support_holds AS hold WHERE hold.support_request_id = $1"
 );
 
+pub const TOO_LONG: &str = "A release reason must be at most 500 characters.";
 pub const UNREAD: &str = "We could not check which accounts you belong to, so the hold stays. Try again in a few minutes.";
 
 /// Why nothing is released.
@@ -70,6 +71,18 @@ pub enum Kept {
 }
 
 impl Kept {
+    /// The word `ReleaseSupportHoldResult` has for it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::NotFound => "not-found",
+            Self::OwnSale => "own-sale",
+            Self::Unread => "accounts-unread",
+            Self::Stale => "stale",
+            Self::NotHeld => "not-held",
+            Self::InProgress => "in-progress",
+        }
+    }
+
     pub fn answer(self) -> Answer {
         let (status, code, message) = match self {
             Self::NotFound => (
@@ -142,7 +155,7 @@ fn kept(hold: &Value, operators: Option<&[String]>, seen: f64) -> Option<Kept> {
 }
 
 /// `GET /accounts/:accountId/support-holds`
-pub async fn all(db: &mut Session, account: &str) -> Result<Value, Stop> {
+pub async fn all(db: &mut Session, account: &str) -> Result<Value, DbError> {
     let rows = db.query(HOLDING, &[(&account, Type::TEXT)]).await?;
     let mut total = json!(0);
     let items = objects(&rows)?.into_iter().map(|mut hold| {
@@ -173,7 +186,7 @@ fn read(body: &Value) -> Result<(f64, &str), Stop> {
         return Err(invalid("A reason is required to release a hold."));
     }
     if js::length(reason) > LONGEST_REASON {
-        return Err(invalid("A release reason must be at most 500 characters."));
+        return Err(invalid(TOO_LONG));
     }
     Ok((version, reason))
 }
@@ -196,19 +209,31 @@ impl Operator {
         body: &Value,
     ) -> Result<Answer, Stop> {
         let (seen, reason) = read(body)?;
+        let done = self.release(account, request, seen, reason).await?;
+        Ok(done.map_or_else(Kept::answer, Answer::ok))
+    }
+
+    /// What was released, or why nothing was. `reason` is trimmed and no longer than it may be.
+    pub async fn release(
+        &self,
+        account: &str,
+        request: &str,
+        seen: f64,
+        reason: &str,
+    ) -> Result<Result<Value, Kept>, Stop> {
         let hold = {
             let mut session = self.db.session().await?;
             one(&mut session, HOLD, &[(&request, Type::TEXT)]).await?
         };
         let Some(hold) = hold.filter(|hold| hold["seller_account_id"] == account) else {
-            return Ok(Kept::NotFound.answer());
+            return Ok(Err(Kept::NotFound));
         };
         if is_party(&hold, &self.account) {
-            return Ok(Kept::OwnSale.answer());
+            return Ok(Err(Kept::OwnSale));
         }
         let operators = self.accounts().await;
         if let Some(kept) = kept(&hold, operators.as_deref(), seen) {
-            return Ok(kept.answer());
+            return Ok(Err(kept));
         }
         let mut attempt = 1;
         let outcome = loop {
@@ -224,7 +249,7 @@ impl Operator {
                 Err(refused) => return Err(unstored(refused).into()),
             }
         };
-        Ok(Answer::ok(json!({
+        Ok(Ok(json!({
             "outcome": outcome,
             "support_request_id": hold["support_request_id"],
             "hold_version": hold["hold_version"],

@@ -29,6 +29,34 @@ function harness(permissions = ["channels.view", "channels.manage"]) {
   return { services, app, path, post, load, select, listingMatches };
 }
 
+describe("cards whose eBay listing is gone", () => {
+  const answer = { itemId: "item-1", seen: null, confirm: true };
+  const post = { method: "POST", body: JSON.stringify(answer), headers: { "content-type": "application/json" } };
+  function cardHarness(permissions: string[]) {
+    const test = harness(permissions);
+    const missingCards = vi
+      .spyOn(test.services.ebayCardOrigins, "missingCards")
+      .mockResolvedValue({ total: 0, cards: [] });
+    const confirmStillHere = vi
+      .spyOn(test.services.ebayCardOrigins, "confirmStillHere")
+      .mockResolvedValue({ total: 0, cards: [] });
+    return { ...test, missingCards, confirmStillHere };
+  }
+
+  it.each([
+    ["channels.view", 403, 403],
+    ["listings.manage", 403, 403],
+    ["channels.view,channels.manage", 200, 403],
+    ["channels.view,channels.manage,listings.manage", 200, 200],
+  ])("with %s answers %i to reading and %i to the seller's word", async (held, read, write) => {
+    const { app, missingCards, confirmStillHere } = cardHarness(held.split(","));
+    expect((await app.request("/ebay/missing-cards")).status).toBe(read);
+    expect((await app.request("/ebay/missing-cards", post)).status).toBe(write);
+    expect(missingCards.mock.calls).toEqual(read === 200 ? [["acc_owner"]] : []);
+    expect(confirmStillHere.mock.calls).toEqual(write === 200 ? [["acc_owner", answer]] : []);
+  });
+});
+
 describe("eBay sales routes", () => {
   const path = "/ebay/connections/synthetic-connection";
   const target = { accountId: "acc_owner", connectionId: "synthetic-connection" };

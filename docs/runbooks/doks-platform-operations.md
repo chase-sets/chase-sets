@@ -226,7 +226,9 @@ Use the immutable release reference and rollback target recorded by the workflow
 
 If bootstrap failed, distinguish an advisory-lock wait from a migration error. Never run a second bootstrap writer manually against the same environment.
 
-A release with the warning **Native schema look** has succeeded. The native schema bootstrap disagreed with the TypeScript one, or could not look. Where `CHASE_SETS_NATIVE_SCHEMA_APPLY` lets it go first, which no environment does yet, a line with `[native-schema-apply] problem:` says that it did not finish and the TypeScript one did the rest. The deploy step repeats its lines. Until the next release, for up to an hour, `kubectl logs job/chase-sets-platform-chase-sets-platform-platform-bootstrap` has the whole log. The [crate's README](../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only) says what counts as a problem. To turn it off, set `CHASE_SETS_NATIVE_SCHEMA_LOOK` to `"false"` in `nativeSchemaLookBootstrap` of `scripts/render-platform-helm-values.mjs` and render the values again.
+A release with the warning **Native seed** has succeeded too: where `CHASE_SETS_NATIVE_SEED` is `true`, the native seed runs after the TypeScript seeds, and it made something that they had left out, or did not finish. Its lines begin with `[native-seed]`. To turn it off, take the setting out of `nativeStagingBootstrap` in `scripts/render-platform-helm-values.mjs` and render the values again.
+
+A release with the warning **Native schema look** has succeeded. The native schema bootstrap disagreed with the TypeScript one, or could not look. Where `CHASE_SETS_NATIVE_SCHEMA_APPLY` lets it go first, as in staging, a line with `[native-schema-apply] problem:` says that it did not finish and the TypeScript one did the rest. The deploy step repeats its lines. Until the next release, for up to an hour, `kubectl logs job/chase-sets-platform-chase-sets-platform-platform-bootstrap` has the whole log. The [crate's README](../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only) says what counts as a problem. To turn it off, set `CHASE_SETS_NATIVE_SCHEMA_LOOK` to `"false"` in `nativeSchemaLookBootstrap` of `scripts/render-platform-helm-values.mjs` and render the values again. To let the TypeScript one work alone again, give staging `nativeSchemaLookBootstrap` there in place of `nativeStagingBootstrap`.
 
 ## Production Marker Recovery
 
@@ -709,7 +711,15 @@ Delete local Secret snapshots and kubeconfig files when evidence capture is comp
 
 #### Item Shipping Measures
 
-**An old image was deployed again.** `catalog_resolved_product_measures` is no longer written. The bootstrap of a release that still had `catalog.item-product-measures-fill` deletes the measures of every item without rows in that table, which is every item first measured since. Do not redeploy such an image, by a revert or by hand, without following steps 2 to 4 afterwards. A plain Helm rollback is safe if its target reads `catalog_item_product_measures`, because bootstrap hooks run only on install and upgrade.
+**An old image is needed again.** The table `catalog_resolved_product_measures` was dropped after [#15316 Stop writing the product rows of shipping measures](https://github.com/chase-sets/chase-sets/pull/15316) was in production. Images with commit `ccd9662f73` in their history work without it.
+
+Do not go back to an image from before [#15237 Read an item's shipping measures from its one row](https://github.com/chase-sets/chase-sets/pull/15237) (commit `794c7bb787`). It reads postage measures from the dropped table. Use a forward recovery release.
+
+For an image from `794c7bb787` or later and before `ccd9662f73`:
+
+- Do not use a plain Helm rollback. It runs no bootstrap, so the table stays away and every write of measures fails.
+- Deploy the image instead. Its bootstrap creates the table empty. If the image still has `catalog.item-product-measures-fill`, that bootstrap also deletes the measures of every item, so follow steps 2 to 4 below before you reopen.
+- A later release does not drop the table again, because that migration is already recorded. Have its removal reviewed once no such image is needed.
 
 **The database was restored to a time before 2027-01-01 08:30 UTC.** Production finished writing `catalog_item_product_measures`, one row per Catalog Item, at 2027-01-01 08:29:53 UTC, and postage reads only this table. After any restore to a time before 08:30 UTC that day, rebuild its projection group before you reopen, even if the rows are there: some can be old or incomplete. The workers also start to rebuild the groups of a restored fork by themselves, because a fork has no recovery markers. Request this rebuild anyway and wait for it.
 

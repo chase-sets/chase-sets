@@ -587,22 +587,45 @@ export async function large(bench: Bench) {
   const { compare } = bench;
   await clear(bench);
   const rows = (length: number) =>
-    exported(...Array.from({ length }, (_, n) => ({ "TCGplayer Id": n + 10_000, "Product Name": `Card ${n}` })));
+    exported(
+      ...Array.from({ length }, (_, n) => ({
+        ...{ "TCGplayer Id": n + 10_000, "Product Name": `Card ${n}` },
+        ...{ "Total Quantity": Number(n % 10 === 0) },
+      })),
+    );
   await refuses(bench, "a row too many", 400, take(bench, rows(50_001)), why("file-limit"));
   const started = Date.now();
   await compare.same("a full file", 200, take(bench, rows(50_000)));
   const took = Date.now() - started;
   compare.note("a full file", took < 25_000 ? null : `took ${took} ms`);
   // Read at once, before the database has any figures of so many new rows.
-  const read = Date.now();
-  // The native host has no room for so many rows, and leaves all that is asked of them to the TypeScript API.
-  const relayed = true;
-  await compare.same("a full file, read at once", 200, bench.at(records, "stranger"), { relayed });
-  const waited = Date.now() - read;
+  const asked = Date.now();
+  await compare.same("a full file, read at once", 200, bench.at(records, "stranger"));
+  const waited = Date.now() - asked;
   compare.note("a full file, read at once", waited < 25_000 ? null : `took ${waited} ms`);
   await everywhere(bench, "ANALYZE inventory_switch_members, inventory_switch_revisions", []);
-  await compare.same("a full file, compared", 200, bench.at(records, "stranger"), { relayed });
-  await compare.same("a start from a full file", 409, await starting(bench, "tcgplayer/%"), { relayed });
+  const compared = await compare.same("a full file, compared", 200, bench.at(records, "stranger"));
+  says(bench, "a full file, compared", compared, '"differenceCount":');
+  for (const offset of [2_500, 4_990, 50_000]) {
+    const page = `${records}?offset=${offset}&groupOffset=1`;
+    await compare.same(`a full file, from difference ${offset}`, 200, bench.at(page, "stranger"));
+  }
+  await compare.same("a start from a full file", 409, await starting(bench, "tcgplayer/%"));
+
+  // The digest of a start is taken of every row. The stock is in the last part.
+  await clear(bench);
+  const [parts, each] = [12, 1_000];
+  for (let part = 1; part <= parts; part += 1) {
+    const orders = Array.from({ length: each }, (_, n) => ({ ...order, recordId: `O-${part}-${n}` }));
+    const rows = part === parts ? [stock, ...orders.slice(1)] : orders;
+    const text = ledger({ source: "long", part, parts, records: parts * each }, ...rows);
+    await compare.same(`part ${part} of a long record`, 200, take(bench, text));
+  }
+  const read = await compare.same("a long record", 200, bench.at(records, "stranger"));
+  says(bench, "a long record", read, '"status":"matched"');
+  const begun = await compare.same("a start from a long record", 200, await starting(bench, "long"));
+  says(bench, "a start from a long record", begun, '"status":"awaiting-shadow"');
+  await stands(bench, "a start from a long record", { runs: 1, members: parts * each, start: 1 });
   await clear(bench);
 }
 

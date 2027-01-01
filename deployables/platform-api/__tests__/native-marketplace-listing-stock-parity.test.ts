@@ -17,6 +17,7 @@ describeParity(
     "names a form prepared": async () => (await writes()).stockPrepared,
     "requests that rest on a listing": async () => (await writes()).stockDecidedOn,
     "changes that broke off": async () => (await writes()).stockBroken,
+    "changes without an answer": async () => (await writes()).stockUnanswered,
     "what became of them": async () => (await attempts()).became(["listing.publish", "listing.update-quantity"]),
     "everything stored": async () => (await writes()).stockStored,
     "changes behind another": async () => (await writes()).stockHeldUp,

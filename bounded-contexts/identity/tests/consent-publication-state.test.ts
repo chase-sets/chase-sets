@@ -6,23 +6,21 @@ import { describe, expect, it } from "vitest";
 /**
  * The compiled publication state Consent activation reads.
  *
- * No policy is consent-activatable yet, so no Consent Bundle member can become a
- * requirement. The state is read from every generated `*-publication.ts` record
- * by policy key and literal boolean, never from text matches, so a missing,
- * extra, or activatable record each fails by name.
+ * Exactly the four Consent Bundle members are eligible. Activation is separate.
+ * Read every generated record by policy key and literal boolean, never text matches.
  */
 
 const generatedDirectory = path.resolve(import.meta.dirname, "../../../contracts/public-docs/generated");
 
-const nonActivatablePolicies = [
-  "agent-connector-terms",
-  "authenticity-service-terms",
-  "founders-offer-terms",
-  "payments-terms",
-  "privacy-policy",
-  "seller-agreement",
-  "terms-of-service",
-];
+const expected = new Map([
+  ["agent-connector-terms", false],
+  ["authenticity-service-terms", false],
+  ["founders-offer-terms", false],
+  ["payments-terms", true],
+  ["privacy-policy", true],
+  ["seller-agreement", true],
+  ["terms-of-service", true],
+]);
 
 type PublicationRecordFact = Readonly<{
   file: string;
@@ -89,13 +87,12 @@ function collectPublicationStateViolations(records: readonly PublicationRecordFa
   const violations: string[] = [];
   for (const { file, policyKey, consentActivatable } of records) {
     if (!policyKey) violations.push(`${file}: publication record has no literal policyKey`);
-    else if (!nonActivatablePolicies.includes(policyKey))
-      violations.push(`${policyKey}: unexpected publication record`);
-    if (consentActivatable !== false) {
-      violations.push(`${policyKey ?? file}: consentActivatable must be the literal false`);
+    else if (!expected.has(policyKey)) violations.push(`${policyKey}: unexpected publication record`);
+    else if (consentActivatable !== expected.get(policyKey)) {
+      violations.push(`${policyKey}: consentActivatable must be the literal ${expected.get(policyKey)}`);
     }
   }
-  for (const policyKey of nonActivatablePolicies) {
+  for (const policyKey of expected.keys()) {
     const found = records.filter((record) => record.policyKey === policyKey).length;
     if (found !== 1) violations.push(`${policyKey}: expected one publication record, found ${found}`);
   }
@@ -105,17 +102,15 @@ function collectPublicationStateViolations(records: readonly PublicationRecordFa
 describe("Consent publication state", () => {
   const sources = readGeneratedPublicationSources(generatedDirectory);
 
-  it("compiles exactly the seven named policies, each non-activatable", () => {
+  it("compiles exactly seven policies and makes only the four consent policies eligible", () => {
     const records = readPublicationRecords(sources);
 
-    expect(records.map(({ policyKey, consentActivatable }) => [policyKey, consentActivatable])).toEqual(
-      nonActivatablePolicies.map((policyKey) => [policyKey, false]),
-    );
+    expect(records.map(({ policyKey, consentActivatable }) => [policyKey, consentActivatable])).toEqual([...expected]);
     expect(collectPublicationStateViolations(records)).toEqual([]);
   });
 
   // Synthetic in-memory controls; the generated files are never edited.
-  it("fails a missing, extra, activatable, or non-literal record by name", () => {
+  it("fails a missing, extra, wrongly eligible, wrongly ineligible or non-literal record by name", () => {
     const violationsWith = (edit: (draft: Map<string, string>) => void) => {
       const draft = new Map(sources);
       edit(draft);
@@ -140,14 +135,24 @@ describe("Consent publication state", () => {
     ).toEqual(["synthetic-eighth-policy: unexpected publication record"]);
     expect(
       violationsWith((draft) =>
-        replaceIn(draft, "terms-of-service-publication.ts", "consentActivatable: false", "consentActivatable: true"),
+        replaceIn(
+          draft,
+          "agent-connector-terms-publication.ts",
+          "consentActivatable: false",
+          "consentActivatable: true",
+        ),
       ),
-    ).toEqual(["terms-of-service: consentActivatable must be the literal false"]);
+    ).toEqual(["agent-connector-terms: consentActivatable must be the literal false"]);
     expect(
       violationsWith((draft) =>
-        replaceIn(draft, "seller-agreement-publication.ts", "consentActivatable: false", "consentActivatable: !true"),
+        replaceIn(draft, "terms-of-service-publication.ts", "consentActivatable: true", "consentActivatable: false"),
       ),
-    ).toEqual(["seller-agreement: consentActivatable must be the literal false"]);
+    ).toEqual(["terms-of-service: consentActivatable must be the literal true"]);
+    expect(
+      violationsWith((draft) =>
+        replaceIn(draft, "seller-agreement-publication.ts", "consentActivatable: true", "consentActivatable: !false"),
+      ),
+    ).toEqual(["seller-agreement: consentActivatable must be the literal true"]);
   });
 
   it("fails closed when the generated publication directory cannot be read", () => {
