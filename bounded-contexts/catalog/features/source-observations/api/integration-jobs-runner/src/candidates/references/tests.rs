@@ -43,6 +43,7 @@ fn entry(kind: &str, payload: Value, by: Option<&str>) -> Entry {
         kind: kind.into(),
         payload,
         corrects: by.map(Correction::of),
+        at: None,
     }
 }
 
