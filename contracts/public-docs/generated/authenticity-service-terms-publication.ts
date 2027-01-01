@@ -12,6 +12,6 @@ export const publicAuthenticityServiceTermsPublicationRecord = {
   counselApprovalReference: null,
   rolloutJurisdictionsOrProductLimits: [],
   launchRequired: false,
-  contentFingerprint: "sha256:195f66122322b59acd604383363bc6cfa7fd5846186f837ca864fd9570a72c6e",
+  contentFingerprint: "sha256:8d1ad4b49d99b1e2870881929bf8f998d4ff24feb2d0838ef1e4b2332de0747d",
   consentActivatable: false,
 } as const satisfies PublicPolicyPublicationRecord<"authenticity-service-terms">;

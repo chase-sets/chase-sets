@@ -65,7 +65,7 @@ import {
   requireSourceObservationMappingContract,
 } from "./source-observation-promotion-execution";
 import { sourceObservationStreamId } from "./source-observation-stream-identity";
-import { stepwisePromotionSession } from "../tests/stepwise-promotion-session";
+import { reserveKeys, stepwisePromotionSession } from "../tests/stepwise-promotion-session";
 import { tcgdexPokemonCardSourceObservationMappingContract } from "./tcgdex-executable-mapping-contract";
 
 export const AT = "2026-10-11T00:00:00.000Z";
@@ -288,7 +288,7 @@ export async function made(
       promotionTargetExclusion: {
         ...exclusion,
         async acquire(request: Parameters<typeof exclusion.acquire>[0]) {
-          const session = await exclusion.acquire(request);
+          const session = await reserveKeys(await exclusion.acquire(request), request.context);
           if (held) throw lost();
           const stopping = {
             ...session,
@@ -474,6 +474,11 @@ export async function made(
     answer("assets.tcgdex.net", name + "/high.webp", given);
     return { imageBaseUrl: "https://assets.tcgdex.net/" + name };
   };
+  /** A promo card whose record names no picture, so that its address was worked out, unless it says one. */
+  const promo = (name: string, number: string, given: Answer, image?: string) => ({
+    ...tcgdex("en/me/mep/" + name, given),
+    sourcePayload: { id: "mep-" + number, localId: number, ...(image && { image }) },
+  });
   const joined = "catalog.catalog-item.category-assigned";
   /**
    * An open repricing request of another context holds the category an Item was priced by. An Item that joins it
@@ -588,6 +593,7 @@ export async function made(
     pictured,
     answer,
     tcgdex,
+    promo,
     withdraw,
     replace,
     restore,

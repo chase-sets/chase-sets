@@ -33,6 +33,8 @@ pub enum Stop {
     /// Something failed, and the change may have been made or not. Whoever asks again with the same id learns which:
     /// `closeSavedCheckoutInstrumentAttemptFailure`. The reason is logged and not told.
     Unconfirmed(String),
+    /// The same, where it is the provider that failed.
+    Provider(chase_sets_stripe::Error),
 }
 
 impl From<DbError> for Stop {
@@ -55,7 +57,7 @@ impl From<Failed> for Stop {
 
 impl From<chase_sets_stripe::Error> for Stop {
     fn from(error: chase_sets_stripe::Error) -> Self {
-        Self::Unconfirmed(format!("the provider: {error:?}"))
+        Self::Provider(error)
     }
 }
 
@@ -75,12 +77,23 @@ pub fn unconfirmed(why: &str) -> Stop {
 }
 
 impl Stop {
+    /// What the log says. Of a provider's failure it is its kind and status, and nothing the provider wrote.
+    pub fn why(&self) -> String {
+        match self {
+            Self::Refused(why) => (*why).to_owned(),
+            Self::Another => "the id was given to another change".to_owned(),
+            Self::Unconfirmed(why) => why.clone(),
+            Self::Provider(error) => format!("the provider: {error:?}"),
+        }
+    }
+
     /// `savedCheckoutInstrumentCommandFailure`
     pub fn answer(self) -> Answer {
         let (status, code, message) = match self {
             Self::Refused(message) => (StatusCode::BAD_REQUEST, "validation_failed", message),
             Self::Another => (StatusCode::CONFLICT, "attempt_conflict", CONFLICT),
-            Self::Unconfirmed(why) => {
+            Self::Unconfirmed(_) | Self::Provider(_) => {
+                let why = self.why();
                 tracing::error!(%why, "Payment method change not confirmed.");
                 let status = StatusCode::SERVICE_UNAVAILABLE;
                 (status, "attempt_unconfirmed", UNCONFIRMED)

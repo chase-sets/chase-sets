@@ -199,7 +199,7 @@ const shippedEvidenceChecks: readonly {
   },
   {
     subjectId: "opt-in-and-fee",
-    ref: "bounded-contexts/checkout/features/sessions/domain/domain.ts:833-855",
+    ref: "bounded-contexts/checkout/features/sessions/domain/domain.ts:876-898",
     keyword: "SelectAuthenticityCheckOptIn",
   },
   {

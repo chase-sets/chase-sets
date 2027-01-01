@@ -109,13 +109,18 @@ these steps:
    has, under the lease that every creation of one takes
    ([set keys](../../../reference-data/api/set-keys-native/README.md)).
 2. If the Item needs a picture, it is fetched, cut and stored while nothing is locked. A new or
-   refreshed Pokemon card goes without one that TCGdex answers 404 for. If TCGdex cannot answer just
+   refreshed Pokemon card goes without one that TCGdex answers 404 for. Where its record names no
+   picture and the import worked the address out, any other answer without a picture counts as that
+   too, such as a 403 or a page. If TCGdex cannot answer just
    now (408, 429, 5xx, no whole picture in 15 seconds, or a connection that fails or ends early), the
    attempt ends, and the next one comes after a growing pause. The fifth one fails the unit. Anything
    else that is wrong with its picture fails it at once, but for an address that is refused, which
    it goes without.
-3. The approval, the plan, the Item's events, the candidate's application and the end of the unit
-   are one transaction.
+3. The Item's events, the approval, the plan, the candidate's application and the end of the unit
+   are one transaction. It checks the version of every stream that the plan rests on, and that the
+   profiles of its records are still allowed. If a stream moved, or the set of a record would be
+   another one now, nothing of the plan is stored and the next attempt plans anew. A profile that was withdrawn
+   fails the unit, which keeps no plan either.
 
 A step locks the streams it decided on with one statement, in the order of their names, and gives
 them up again if one has moved. So the waits for all of them share one time limit. The functions and
@@ -123,10 +128,10 @@ indexes that find what a card is known by are checked before a search, at most o
 process. A check that failed is not kept. So for up to a minute after someone replaced one of these
 functions under its name, searches still go by it. An index that is gone only makes them slower.
 
-A candidate that already has a plan, as from the incumbent, goes on with that one: the Item's
-events that are still missing are stored together, or none. A unit that ended early, as when its
-worker died, is taken up by the next claim, which finds what is stored and does the rest. A unit
-that has gone on for 30 seconds is given back once a step has stored all it did. A step that leaves
+A candidate that has a plan but was not applied, as from an earlier release, goes on with that one:
+the Item's events that are still missing are stored together, or none. A unit that ended early, as
+when its worker died, is taken up by the next claim, which finds what is stored and does the rest. A
+unit that has gone on for 30 seconds is given back once a step has stored all it did. A step that leaves
 something to the next one, as before a picture, is followed by it in the same pass, unless the
 worker is stopping. A picture may take 45 seconds, and a pass 70. So a unit that waited for others
 to create their sets is given back before a picture, or another such wait, that might outlast the
@@ -146,7 +151,8 @@ A candidate that is applied already gets what its Item still lacks, as a picture
 variant, and the facts that its records state differently now, unless somebody set or reviewed them.
 A picture is only looked for while the Item has none, not even one by its address alone, and never
 had one that a promotion or an operator took away. One that cannot be had then is told in the
-outcome and not waited for, and the rest is added.
+outcome and not waited for, and the rest is added. An address that was worked out is asked only when
+the records have no later one.
 A Magic card whose title and name are both still a printed name that Scryfall's record has since
 set aside as unreadable gets the name the record has now. The other corrections come first, then the
 title, the name and what readers are shown, all in one append. An Item that never had a display
@@ -168,8 +174,10 @@ or the same unit comes to it again. Each is a transaction of its own, so a unit 
 does it when it is claimed again. An Item that was only linked is left alone. A unit that changed the
 Item in either says that it promoted.
 
-1. `src/promotion/apply/backfill/rarity.rs`: a card of the sets in `src/promotion/artwork.rs` whose
-   record has no rarity gets the one of the English print of the same artwork. Every card of the
+1. `src/promotion/apply/backfill/rarity.rs`: a Japanese TCGdex card that was approved without a rarity
+   gets the one its record states since, also when the record states another finish of the same card. If
+   it still states none and the card is of the sets in `src/promotion/artwork.rs`, it gets the one of
+   the English print of the same artwork. Every card of the
    English set has to be stored, the prints that match have to agree, and nobody may have set, cleared
    or reviewed the rarity. The event names the English record. The card's own rarity replaces it once
    its record has one, and is not replaced by an English one after that. A card count written as text
@@ -231,6 +239,11 @@ asked, also those that a host sends the worker on to, which are three at most. A
 is refused is promoted without one, and an Item that has one keeps it. The log then has the code
 `picture-host-refused`.
 
+One observation by itself that names no picture is promoted without one if there is none at the address
+that was worked out for it. A new Item then shows no address, and one that has a picture keeps it. A
+plan that was bound like this is finished like this, even if TCGdex has the picture by then. The next
+refresh adds it. At an address that the record names, a 404 fails it.
+
 An Item keeps the address that an operator gave it, and stays without one that an operator took away:
 neither a refresh of one observation nor the plan of a candidate asks for a picture then. The events
 of an Item do not say who wrote them, so `src/promotion/operator.rs` goes by what they hold. An
@@ -244,9 +257,10 @@ begun is finished with the picture it has.
   transaction too.
 - A job whose unit waits for its next attempt stays `running`. The incumbent's is `queued` meanwhile.
 - Errors of Zod, the database, the network and the storage SDK are told in fixed words.
-- The incumbent stores an approval, a plan, the creation and the publication of a type or a record,
-  the Item's events and the application each on their own. Here a type or a record is created and
-  published in one append, and the rest is one transaction. The events and their order are the same.
+- The incumbent stores the creation and the publication of a type or a record, and what the Item is
+  known by, each on their own before the append that holds the plan and all it does. Here a type or a
+  record is created and published in one append, and the rest is one transaction. The events and
+  their order are the same.
 - A correction of an Item's value is an append of its own in that transaction.
 - A category that a repricing request still has reserved, and a set lease that a TypeScript worker
   holds for over 30 seconds, end the attempt, and the next one comes after a growing pause. The

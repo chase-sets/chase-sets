@@ -38,7 +38,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0xd273_df37_1ba1_9941
+            0x0175_bf6c_0a6a_50e0
         ),
         whole!("promotion/", "operator-picture.ts", 0xb408_1734_a3fb_dd5f),
         whole!(
@@ -84,7 +84,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-material-guards.ts",
-            0x3837_6082_ccd2_0675
+            0x3c36_38e6_6f2b_d456
         ),
         whole!(
             "promotion/",
@@ -109,7 +109,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-target-exclusion.ts",
-            0xf22f_3fb8_7363_5149
+            0x6233_1319_40d3_7bea
         ),
         whole!(
             "promotion/",
@@ -134,7 +134,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "source-observation-target-exclusion.ts",
-            0xf1ec_947f_49d2_14c7
+            0x93e9_516a_5beb_8b33
         ),
         whole!(
             "",
@@ -205,7 +205,7 @@ fn the_rules_are_the_incumbent_text() {
             REVIEWS,
             "async function promoteAliasesForObservation(",
             "  // What a review will say of an observation",
-            0x86f7_025f_644e_f5bb,
+            0x46d7_6b6f_c4ef_b684,
         ),
         (
             READINESS,
@@ -223,7 +223,7 @@ fn the_rules_are_the_incumbent_text() {
             EXECUTION,
             "function createCatalogDraftFromObservation(",
             "export function requireSourceObservationMappingContract(",
-            0xb8f7_80e9_e84e_fe6b,
+            0x176f_4d6e_3dab_d611,
         ),
         (
             DOMAIN,
@@ -235,7 +235,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "function requirePromotable(",
             "function requireReviewable(",
-            0xc7b4_ef3b_ea4f_fccd,
+            0x437a_a993_fe18_c167,
         ),
         (
             REVIEWS,
@@ -463,13 +463,13 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX,
             "function normalizeTcgdexImageAsset(",
             "\n}\n",
-            0x8401_b8b1_0817_853a,
+            0x0641_500c_5d59_e8ba,
         ),
         (
             TCGDEX,
             "const PICTURE_TIMEOUT_MS = ",
             "\n}\n",
-            0x7cd0_a84b_02d4_fe44,
+            0xfd09_745d_c5f6_5845,
         ),
         (
             REGISTRY,
