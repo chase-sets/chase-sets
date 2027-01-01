@@ -96,6 +96,8 @@ it("gives the native API what the adapters tell of their units", async () => {
     }),
   );
   const [withoutAKey] = (await scrydex(null)).transportDiagnostics;
-  const lines = [...units, { refused, withoutAKey }].map((line) => JSON.stringify(line).replace(host, "https://provider.example"));
+  const lines = [...units, { refused, withoutAKey }].map((line) =>
+    JSON.stringify(line).replace(host, "https://provider.example"),
+  );
   await expect(`${lines.join("\n")}\n`).toMatchFileSnapshot(path.normalize(file));
 });
