@@ -388,6 +388,8 @@ export type NativeHosts = Readonly<{
   logs: () => string;
   /** The traces, logs and metrics they have sent. Texts are readable in them. */
   exported: () => string;
+  /** Ends every connection to PostgreSQL, which finishes what it was told by then. */
+  cut: () => void;
   close: () => Promise<void>;
 }>;
 
@@ -534,6 +536,7 @@ export async function nativeHosts(
     start,
     logs: () => logs.join("\n"),
     exported: collector.received,
+    cut: proxy.cut,
     close: async () => {
       for (const host of [...running]) await host.stop("SIGKILL");
       await collector.close();
