@@ -52,6 +52,8 @@ const FUNDING_AUTHORITY: &str =
     include_str!("../../../../../../settlement/features/wallets/api/prepaid-refund-authority.ts");
 const WALLET_RUNTIME: &str =
     include_str!("../../../../../../settlement/features/wallets/api/runtime.ts");
+const SPEND_WAIT: &str =
+    include_str!("../../../../../../settlement/features/wallets/api/prepaid-spend-wait.ts");
 const ADJUSTMENT_QUERIES: &str = include_str!(
     "../../../../../../settlement/features/wallets/read-model/wallet-adjustment-queries.ts"
 );
@@ -1015,7 +1017,7 @@ fn the_typescript_is_the_one_this_follows() {
             CREDIT,
             "async resolveBalanceCredit(input) {",
             "\n    },\n",
-            0xf844_022c_4453_36c3,
+            0x2ff9_68d5_5988_ad74,
         ),
         (
             WALLETS,
@@ -1291,19 +1293,43 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_RUNTIME,
             "  const currentLimits = async () =>",
             "\n  async function eligible(",
-            0x4cba_76a7_7a53_992a,
+            0x7029_d229_5523_250d,
         ),
         (
             FUNDING_RUNTIME,
             "    async availability(accountId: AccountId)",
             "\n    },\n",
-            0x0326_051e_d7dc_93b0,
+            0xc500_6f57_4b3e_79e7,
         ),
         (
             FUNDING_QUERIES,
             "export async function walletFundingRemainingAmount(",
             "\n}\n",
             0xa7b1_e1dc_e0b2_905d,
+        ),
+        (
+            FUNDING_QUERIES,
+            "const RESERVATION_TIMEOUT ",
+            "export async function walletFundingRemainingAmount(",
+            0x75ab_65ff_5a1b_d3a9,
+        ),
+        (
+            FUNDING_QUERIES,
+            "export async function walletFundingBalanceRoom(",
+            "export async function walletFundingStartTimes(",
+            0xf29b_fb30_a9ed_3983,
+        ),
+        (
+            FUNDING_QUERIES,
+            "export async function reserveWalletFundingCreation(",
+            "const RETURNED_MONEY_CHECK_DAYS ",
+            0x7c47_eefd_8258_e0b8,
+        ),
+        (
+            SPEND_WAIT,
+            "export function createPrepaidHoldingsReader(",
+            "\n}\n",
+            0x0e36_fa8f_e81e_898c,
         ),
         (
             FUNDING_LIMITS,
@@ -1315,7 +1341,7 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_ACCOUNTS,
             "export function createIdentityWalletFundingEligibilityResolver(",
             "\n}\n",
-            0x928c_4514_4590_d970,
+            0x3b16_8fb6_8703_ddd1,
         ),
         (
             PREPAID_SETTING,
@@ -1351,13 +1377,13 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_RUNTIME,
             "  async function requireFundingOpen(",
             "\n  }\n",
-            0x3016_bce8_62b6_e0d5,
+            0x12ab_4de5_437e_cbaf,
         ),
         (
             FUNDING_RUNTIME,
             "  async function eligible(",
             "\n  }\n",
-            0x0ba0_87b0_d69e_8d80,
+            0xc782_a52a_289f_3051,
         ),
         (
             FUNDING_RUNTIME,
@@ -1447,7 +1473,7 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_RUNTIME,
             "    async create(",
             "\n    },\n",
-            0x934b_6cac_54ad_941e,
+            0xc530_0234_d114_952c,
         ),
         (
             FUNDING_RUNTIME,

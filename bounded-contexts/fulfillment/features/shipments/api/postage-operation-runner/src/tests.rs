@@ -1345,7 +1345,7 @@ mod sql {
         let funding = include_str!(
             "../../../../../../settlement/features/wallets/api/channel-label-funding.ts"
         );
-        assert_eq!(fnv(&read(funding)), 0xce2c_1777_6c54_71a9);
+        assert_eq!(fnv(&read(funding)), 0x5d59_a35e_7753_c444);
         let worker = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
         let schedule = LabelPurchases::SCHEDULE;
         assert!(schedule.valid());

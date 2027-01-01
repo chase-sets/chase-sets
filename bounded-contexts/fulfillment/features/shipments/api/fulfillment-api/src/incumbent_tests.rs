@@ -2305,7 +2305,7 @@ fn labels_are_reviewed_as_the_incumbent_does() {
             FUNDING,
             "    async source(",
             "\n    },\n",
-            0x74a5_c668_e2b3_4b6e,
+            0x01ea_4b3c_fa34_2f17,
         ),
     ];
     let changed: Vec<String> = pins
