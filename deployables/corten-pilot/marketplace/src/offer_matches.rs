@@ -177,6 +177,10 @@ async fn render(
     MATCH.read_found(&read, false);
     let mut offer = match read {
         Ok(Some(offer)) => offer,
+        // Only an unconfirmed decline has this status. A declined offer leaves the matches, so the list is left to show.
+        Ok(None) if status == StatusCode::BAD_GATEWAY => {
+            return req.redirect(&url::OfferMatches { place: Place { after_write: None } });
+        }
         Ok(None) => return Err(corten::Error::status(StatusCode::NOT_FOUND)),
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
@@ -272,10 +276,6 @@ pub(crate) async fn write(
                 declined = caller.decline_offer_match(&id, &attempt).await;
                 if let Err(error) = &declined {
                     tracing::warn!("a decline sent again could not be confirmed either: {error:?}");
-                    // A declined offer leaves the matches, and then this page has nothing left to show.
-                    if matches!(caller.offer_match(&id).await, Ok(None)) {
-                        return req.redirect(&url::OfferMatches { place: Place { after_write: None } });
-                    }
                     let said = Some(p.offer_matches_decline_unconfirmed().to_owned());
                     return render(&req, &viewer, &config, &headers, &id, said, StatusCode::BAD_GATEWAY).await;
                 }
