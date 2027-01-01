@@ -553,7 +553,7 @@ describe("Prepaid Balance in the wallet runtime", () => {
         available_balance_amount: "-4.00",
         prepaid_balance_amount: "0.00",
       } as never),
-    ).toEqual({ spendableAmount: "-4.00", waiting: [] });
+    ).toEqual({ spendableAmount: "-4.00", waiting: null });
 
     await fund(wallets, "wfp_1", "10.00");
     await earn(wallets, "5.00");

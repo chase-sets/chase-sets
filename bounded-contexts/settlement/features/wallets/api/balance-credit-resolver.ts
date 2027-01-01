@@ -148,10 +148,6 @@ export function createSettlementBalanceCreditResolver(
   return {
     async resolveBalanceCredit(input) {
       normalizeCurrencyCode(String(input.currencyCode));
-      const [wallet, activeHoldAmount] = await Promise.all([
-        getWallet(db, input.buyerAccountId),
-        getAccountActiveSpendHoldAmount(db, input.buyerAccountId),
-      ]);
       const requestedAmount = normalizeMoneyAmount(input.requestedAmount, {
         fieldName: "Balance credit amount",
         allowZero: true,
@@ -160,6 +156,19 @@ export function createSettlementBalanceCreditResolver(
         fieldName: "Order total",
         allowZero: true,
       });
+      // A purchase that asks for no wallet balance depends on nothing the wallet says.
+      if (compareMoney(requestedAmount, "0.00") === 0) {
+        return {
+          requestedAmount,
+          appliedAmount: "0.00",
+          remainingExternalAmount: orderTotalAmount,
+          blockedReason: null,
+        };
+      }
+      const [wallet, activeHoldAmount] = await Promise.all([
+        getWallet(db, input.buyerAccountId),
+        getAccountActiveSpendHoldAmount(db, input.buyerAccountId),
+      ]);
       // Spendable availability nets out balance already reserved by other
       // in-flight checkouts, so a preview/quote never offers held funds a second
       // time. The authoritative cap still lives in the wallet aggregate at

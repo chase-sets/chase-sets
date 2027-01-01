@@ -6,7 +6,7 @@ import type { SettlementServices } from "../support/runtime-support/services";
 /** A wallet without added funds: a purchase can use its available balance, as before. */
 const getWalletSpendable = async (wallet: { available_balance_amount: string }) => ({
   spendableAmount: wallet.available_balance_amount,
-  waiting: [],
+  waiting: null,
 });
 
 describe("account status route", () => {

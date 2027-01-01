@@ -258,7 +258,8 @@ export function subtractPrepaidPortions(
  * aside for this spend and is used before anything else, even from a lot a lost dispute has since
  * closed: a dispute never takes money a purchase already reserved. `reservedStillHeld` says whether
  * that hold is still active in `state`. `fresh` then adds unreserved money from open lots, up to
- * `freshLimit` when one is given and never from a lot that still waits under `rule`.
+ * `freshLimit` when one is given and never from a lot that still waits under `rule`. Only a spend
+ * that has already happened may go on to waiting money: see `waitingAfter`.
  */
 export function drawPrepaidPortions(
   state: WalletState,
@@ -270,6 +271,12 @@ export function drawPrepaidPortions(
     /** The most `fresh` may add. Absent means as much as the spend still needs. */
     freshLimit?: string;
     rule?: PrepaidSpendRule;
+    /**
+     * What this spend can use of available balance. Once `fresh` would need more than that, it takes
+     * the rest from lots that still wait, so the account does not owe while it has the money. Absent
+     * means a waiting lot is never used.
+     */
+    waitingAfter?: string;
   }>,
 ): WalletPrepaidPortion[] {
   if (state.prepaidLots.length === 0) return [];
@@ -293,11 +300,21 @@ export function drawPrepaidPortions(
   }
   if (source.fresh) {
     let freshLeft = source.freshLimit ?? need;
-    for (const lot of state.prepaidLots) {
-      if (hasPendingPrepaidDispute(state, lot.fundingId) || isWaiting(lot.fundingId, source.rule)) continue;
-      const before = need;
-      take(lot.fundingId, minMoney(unreserved(lot), nonNegative(freshLeft)), true);
-      freshLeft = subtractMoney(freshLeft, subtractMoney(before, need));
+    // What the spend's own hold set aside in available balance is paid from there whatever follows.
+    const fromAvailable = subtractMoney(need, freshLeft);
+    const takeFresh = (waiting: boolean) => {
+      for (const lot of state.prepaidLots) {
+        if (hasPendingPrepaidDispute(state, lot.fundingId) || isWaiting(lot.fundingId, source.rule) !== waiting)
+          continue;
+        const before = need;
+        take(lot.fundingId, minMoney(unreserved(lot), nonNegative(freshLeft)), true);
+        freshLeft = subtractMoney(freshLeft, subtractMoney(before, need));
+      }
+    };
+    takeFresh(false);
+    if (source.waitingAfter !== undefined) {
+      freshLeft = subtractMoney(freshLeft, nonNegative(subtractMoney(source.waitingAfter, fromAvailable)));
+      takeFresh(true);
     }
   }
   return state.prepaidLots.flatMap((lot) => {

@@ -23,11 +23,12 @@ export type PrepaidSpendWaitPort = Readonly<{
 }>;
 
 /**
- * The waiting part of a wallet answer. The members are left out while nothing waits, so the answer for
- * every other wallet stays as it was.
+ * The waiting part of a wallet answer. A wallet that holds added money always has it, empty while
+ * nothing waits, so a reader can tell that from an answer that does not say. Null, for a wallet
+ * without added money, leaves it out.
  */
-export function waitingBalanceFields(waiting: WalletSpendableBalance["waiting"]) {
-  if (waiting.length === 0) return {};
+export function waitingBalanceFields(waiting: WalletSpendableBalance["waiting"] | null) {
+  if (waiting === null) return {};
   return {
     prepaid_waiting_amount: waiting.reduce((total, { amount }) => addMoney(total, amount), "0.00"),
     prepaid_waiting: waiting.map(({ fundingId, amount, spendableAt }) => ({

@@ -190,6 +190,117 @@ describe("added money that is still waiting", () => {
     expect(state.prepaidBalanceAmount).toBe("46.00");
   });
 
+  describe("when a label is charged", () => {
+    const charge = (w: ReturnType<typeof setup>, holdId: string, amount: string) =>
+      w.wallets.chargeSpendHold(
+        {
+          accountId: account,
+          holdId,
+          ledgerEntryId: "led_charge" as LedgerEntryId,
+          amount,
+          currencyCode: "usd",
+          reason: "channel-label-purchased",
+          description: "Shipping label",
+          chargedAt: after(2 * HOUR),
+        },
+        context,
+      );
+    const reserve = (w: ReturnType<typeof setup>, holdId: string, amount: string) =>
+      w.wallets.reserveSpendHold(
+        { accountId: account, holdId, amount, currencyCode: "usd", placedAt: after(HOUR) },
+        context,
+      );
+    const left = async (w: ReturnType<typeof setup>) => {
+      const { availableBalanceAmount, heldBalanceAmount, prepaidBalanceAmount } =
+        await w.wallets.loadWalletState(account);
+      return { earnings: availableBalanceAmount, held: heldBalanceAmount, added: prepaidBalanceAmount };
+    };
+
+    it("stays untouched, because the charge takes the earnings its hold set aside", async () => {
+      const w = setup();
+      await w.earn("10.00");
+      await w.fund("wfp_new", "50.00");
+      expect(await reserve(w, "hold_label", "10.00")).toBe("held");
+      await charge(w, "hold_label", "10.00");
+      expect(await left(w)).toEqual({ earnings: "0.00", held: "0.00", added: "50.00" });
+    });
+
+    it("leaves a charge to the two sources its hold set aside, also when it costs less", async () => {
+      const w = setup();
+      await w.earn("10.00");
+      await w.fund("wfp_old", "5.00", after(-100 * HOUR));
+      await w.fund("wfp_new", "50.00");
+      expect(await reserve(w, "hold_label", "12.00")).toBe("held");
+      await charge(w, "hold_label", "11.00");
+      expect(await left(w)).toEqual({ earnings: "4.00", held: "0.00", added: "50.00" });
+    });
+
+    it.each([
+      // The hold took the 5.00 that can be spent and 7.00 of the earnings; 3.00 of them are free.
+      ["14.00", { earnings: "1.00", held: "0.00", added: "50.00" }],
+      ["17.00", { earnings: "0.00", held: "0.00", added: "48.00" }],
+    ])("covers what %s costs above its hold only after the free earnings", async (amount, expected) => {
+      const w = setup();
+      await w.earn("10.00");
+      await w.fund("wfp_old", "5.00", after(-100 * HOUR));
+      await w.fund("wfp_new", "50.00");
+      expect(await reserve(w, "hold_label", "12.00")).toBe("held");
+      await charge(w, "hold_label", amount);
+      expect(await left(w)).toEqual(expected);
+    });
+
+    it("is the last to pay when the hold is gone, and never takes what another hold set aside", async () => {
+      const w = setup();
+      await w.earn("3.00");
+      await w.fund("wfp_new", "50.00");
+      expect(await reserve(w, "hold_other", "2.00")).toBe("held");
+      await charge(w, "hold_expired", "5.00");
+      expect(await left(w)).toEqual({ earnings: "2.00", held: "2.00", added: "46.00" });
+    });
+  });
+
+  it("is spent after the earnings when a purchase without a hold has already happened", async () => {
+    const w = setup();
+    await w.earn("3.00");
+    await w.fund("wfp_old", "1.00", after(-100 * HOUR));
+    await w.fund("wfp_new", "50.00");
+    await w.wallets.postEntry(
+      {
+        accountId: account,
+        ledgerEntryId: "led_postage" as LedgerEntryId,
+        kind: "platform-purchase",
+        direction: "debit",
+        amount: "6.00",
+        allowNegativeBalance: true,
+        spendFromPrepaid: true,
+        postedAt: after(HOUR),
+      },
+      context,
+    );
+    const state = await w.wallets.loadWalletState(account);
+    expect(state.availableBalanceAmount).toBe("0.00");
+    expect(state.prepaidLots.map(({ spentAmount }) => spentAmount)).toEqual(["1.00", "2.00"]);
+  });
+
+  it("is left out, and nothing else is, while the wait cannot be read", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const w = setup({ spendableAt: async () => Promise.reject(new TypeError("secret policy detail")) });
+    await w.fund("wfp_one", "50.00");
+    await w.earn("5.00");
+    expect(await w.wallets.getSpendableBalance(account, after(1000 * HOUR))).toEqual({
+      currencyCode: "usd",
+      spendableAmount: "5.00",
+      waiting: [{ fundingId: "wfp_one", amount: "50.00", spendableAt: null }],
+    });
+    expect(await w.hold("hold_one", "20.00", after(1000 * HOUR))).toBe("5.00");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("[settlement]"), {
+      accountId: account,
+      error: "TypeError",
+    });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("secret");
+    warn.mockRestore();
+  });
+
   it("waits when it is credited while a purchase is being decided", async () => {
     const w = setup();
     await w.fund("wfp_old", "10.00", after(-100 * HOUR));

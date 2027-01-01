@@ -165,13 +165,26 @@ describe("settlement wallet reads for Prepaid Balance", () => {
 
   it("adds the one amount a purchase can use to the account's own wallet", async () => {
     const getWallet = vi.fn(async () => wallet);
-    const getWalletSpendable = vi.fn(async () => ({ spendableAmount: "15.00", waiting: [] }));
+    const getWalletSpendable = vi.fn(async () => ({ spendableAmount: "15.00", waiting: null }));
     const response = await createApp({ getWallet, getWalletSpendable }, ["payouts.view"]).request("/wallet");
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ ...wallet, spendable_balance_amount: "15.00" });
     expect(getWallet).toHaveBeenCalledWith("acc_operator");
     expect(getWalletSpendable).toHaveBeenCalledWith(wallet);
+  });
+
+  it("says that nothing waits, which an answer without the list does not say", async () => {
+    const getWalletSpendable = vi.fn(async () => ({ spendableAmount: "15.00", waiting: [] }));
+    const response = await createApp({ getWallet: async () => wallet, getWalletSpendable }, ["payouts.view"]).request(
+      "/wallet",
+    );
+    await expect(response.json()).resolves.toEqual({
+      ...wallet,
+      spendable_balance_amount: "15.00",
+      prepaid_waiting_amount: "0.00",
+      prepaid_waiting: [],
+    });
   });
 
   it("says what of the added money still waits, and until when", async () => {

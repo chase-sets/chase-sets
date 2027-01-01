@@ -342,6 +342,22 @@ describe("createSettlementBalanceCreditResolver with Prepaid Balance", () => {
     expect(result.remainingExternalAmount).toBe("45.00");
   });
 
+  it("asks the wallet nothing for a purchase that uses none of it", async () => {
+    const db = { query: vi.fn(async () => Promise.reject(new Error("wallet unavailable"))) } as unknown as PgQueryable;
+    const getSpendableBalance = vi.fn(async () => Promise.reject(new Error("policy unavailable")));
+    const resolver = createSettlementBalanceCreditResolver(db, {
+      termsAcceptanceResolver: acceptedTerms,
+      getSpendableBalance,
+    });
+    expect(await resolver.resolveBalanceCredit({ ...input, requestedAmount: "0.00" })).toEqual({
+      requestedAmount: "0.00",
+      appliedAmount: "0.00",
+      remainingExternalAmount: "50.00",
+      blockedReason: null,
+    });
+    expect(getSpendableBalance).not.toHaveBeenCalled();
+  });
+
   it("keeps quoting a wallet without added funds from the read model", async () => {
     const getSpendableBalance = vi.fn();
     const resolver = createSettlementBalanceCreditResolver(prepaidDb({ prepaid: "0.00", available: "30.00" }), {
