@@ -243,7 +243,14 @@ async fn every_group_rebuilds_in_turn_beside_jobs_that_are_always_due() {
     let groups: Vec<Scheduled> = storm.groups.iter().map(scheduled).collect();
     let gates: Vec<Gate> = groups.iter().map(|_| Gate::default()).collect();
     let gates: Vec<&Gate> = gates.iter().collect();
-    let schedule = Schedule::new(&groups, &gates, &storm, &storm, Duration::from_secs(1));
+    let schedule = Schedule::new(
+        &groups,
+        &gates,
+        &storm,
+        &storm,
+        Duration::from_secs(1),
+        Beside::None,
+    );
     let served: [Cell<u32>; 3] = Default::default();
     let job = async |i: usize| -> () {
         loop {
@@ -298,7 +305,14 @@ async fn a_step_that_never_has_the_time_starves_nobody_though_the_host_is_starte
         let storm = storm(&rebuilds, &stop);
         let gates: Vec<Gate> = groups.iter().map(|_| Gate::default()).collect();
         let gates: Vec<&Gate> = gates.iter().collect();
-        let schedule = Schedule::new(&groups, &gates, &storm, &storm, Duration::from_secs(1));
+        let schedule = Schedule::new(
+            &groups,
+            &gates,
+            &storm,
+            &storm,
+            Duration::from_secs(1),
+            Beside::None,
+        );
         tokio::select! {
             biased;
             () = sleep(Duration::from_secs(life)) => {}
