@@ -20,6 +20,7 @@ import type { LocalizedTextMap } from "../../../support/runtime-support/common";
 import tcgdexCard from "./__fixtures__/tcgdex/normal.json";
 import {
   all,
+  counts,
   disturbances,
   drained,
   JOB_EVENTS,
@@ -412,6 +413,7 @@ export async function made(
     const stored = "SELECT COALESCE(max(global_position),0)::int AS at FROM event_store_events";
     const from = Number((await all(inc, stored))[0]!.at);
     const since = Date.now();
+    counts.taken();
     const receipt = await (meanwhile?.() ?? worked(() => probe({ settings, ...(pictures && { pictures: studio }) })));
     const processed = await (incumbents?.() ?? incumbent(pictures ? picturing : servicesUnder(settings)));
     const [ours, theirs] = [canonical(since, hashes), canonical(since, hashes)];
@@ -439,6 +441,9 @@ export async function made(
     const compared = [...Object.values(tables), ...COMPARED];
     expect(await elsewhere(native, compared)).toEqual(await elsewhere(inc, compared));
     expect(await all(control, "SELECT lease_name FROM platform_control_leases")).toEqual([]);
+    // What was interrupted is counted each time it was given back, and the imports' lane counts nothing yet.
+    const metrics = counts.taken();
+    if (!meanwhile && !incumbents && laneName === lane) expect(metrics.ours, tag).toEqual(metrics.theirs);
     return appended;
   };
 

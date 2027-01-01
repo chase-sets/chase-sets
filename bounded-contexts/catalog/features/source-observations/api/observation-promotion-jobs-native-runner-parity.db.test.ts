@@ -1503,6 +1503,54 @@ it.skipIf(!config)(
             await pictured("z-begun", await submit([begun, ...shown], false, picturing));
             await pictured("z-begun-again", await reapply([begun, ...shown], NOW, picturing));
           },
+
+          async "z: a row that says less than an import has recorded"() {
+            /** An import that only its marks tell from the one before, and a row that still has the earlier ones. */
+            const behind = async (id: string, since: Partial<CatalogProviderSourceObservationInput>) => {
+              await project();
+              const marks = "source_record_hash, source_mapping_fingerprint";
+              const [row] = await all(inc, `SELECT ${marks} FROM catalog_source_observations WHERE observation_id=$1`, [
+                id,
+              ]);
+              await onObservation(id, { type: "RecordSourceObservation", ...(await recordOf(id)), ...since });
+              await project();
+              const { rowCount } = await inc.query(
+                `UPDATE catalog_source_observations SET (${marks})=($2,$3) WHERE observation_id=$1`,
+                [id, row!.source_record_hash, row!.source_mapping_fingerprint],
+              );
+              expect(rowCount).toBe(1);
+              return id;
+            };
+            const hashed = await behind(await pokemon("obs_behind_hash", "620"), { sourceRecordHash: "since" });
+            const mapped = await behind(await pokemon("obs_behind_mapping", "621"), {
+              sourceMappingFingerprint: "since",
+            });
+            await promoted(await pokemon("obs_behind_changed", "622"));
+            const changed = await behind(await revised("obs_behind_changed", "622", "Another"), {
+              sourceRecordHash: "since",
+            });
+            await promoted(await pokemon("obs_behind_promoted", "623"));
+            const reapplied = await behind("obs_behind_promoted", { sourceRecordHash: "since" });
+            const stored = async () =>
+              (
+                await all(
+                  native,
+                  "SELECT stream_id, count(*)::int AS length FROM event_store_events WHERE stream_id=ANY($1) GROUP BY 1 ORDER BY 1",
+                  [[hashed, mapped, changed, reapplied].map((id) => item(itemOf(id)))],
+                )
+              ).map((row) => row.stream_id as string);
+            await both("z-behind", await submit([hashed, mapped, changed]));
+            // Nothing of a refused one is an Item.
+            expect(await stored()).toEqual([changed, reapplied].map((id) => item(itemOf(id))).sort());
+            // Its row says that it changed, if not in what.
+            await both("z-behind-reapplied", await reapply([reapplied]));
+            // With the row as the import left it, the same card is promoted.
+            await inc.query(
+              "UPDATE catalog_source_observations SET source_record_hash='since' WHERE observation_id=ANY($1)",
+              [[hashed, changed]],
+            );
+            await both("z-behind-after", await submit([hashed, changed]));
+          },
         };
         for (const [name, run] of Object.entries(cases)) {
           await run();
@@ -1829,4 +1877,10 @@ const RECEIPTS: readonly string[] = [
   "z-begun-again=ran 3 3 3 0 | processed 3",
   "z-begun-again-says=obs_promo_begun: reapplied; obs_promo_gone: reapplied; obs_promo_resumed: reapplied",
   "z-begun-again-kept=3 asked, 0 kept",
+  "z-behind=ran 3 3 3 0 | processed 3",
+  "z-behind-says=obs_behind_changed: failed An import changed this source observation while it was being applied. Apply it again.; obs_behind_hash: failed An import changed this source observation while it was being applied. Apply it again.; obs_behind_mapping: failed An import changed this source observation while it was being applied. Apply it again.",
+  "z-behind-reapplied=ran 1 1 0 0 | processed 1",
+  "z-behind-reapplied-says=obs_behind_promoted: skipped Source observation is changed.",
+  "z-behind-after=ran 2 2 2 0 | processed 2",
+  "z-behind-after-says=obs_behind_changed: promoted; obs_behind_hash: promoted",
 ];
