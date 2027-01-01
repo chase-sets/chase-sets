@@ -184,11 +184,8 @@ export async function asked(bench: Bench) {
     await compare.same(`a file with ${JSON.stringify(body)}`, 202, commit(bench, batch, { body }));
   }
 
-  // The native host has no room for the last, and leaves it to the TypeScript API.
-  for (const [many, relayed] of [
-    [1_100, false],
-    [8_000, true],
-  ] as const) {
+  // The rows of the last are more than the native host may hold.
+  for (const many of [1_100, 8_000]) {
     const name = `a file of ${many} rows`;
     const { batch, row } = await ready(bench, [full], { batch: { accepted_count: many, total_count: many } });
     await everywhere(
@@ -199,7 +196,7 @@ export async function asked(bench: Bench) {
         FROM inventory_import_batch_rows row, generate_series(2, ${many}) n WHERE row.row_id = $1`,
       [row],
     );
-    const { native } = await compare.same(name, 202, commit(bench, batch), { relayed });
+    const { native } = await compare.same(name, 202, commit(bench, batch));
     const { jobId, progress } = native.json<Readonly<{ jobId: string; progress: Readonly<{ total: number }> }>>();
     compare.note(name, progress.total === many ? null : `counts ${progress.total}`);
     const { rows } = await databases.on("native", "inventory").query<{

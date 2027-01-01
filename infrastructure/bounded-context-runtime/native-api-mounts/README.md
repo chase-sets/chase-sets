@@ -87,6 +87,16 @@ or goes on with a purchase, whichever context it is of. Here each of those route
 reads the body, and its context needs `CHASE_SETS_CHECKOUT_CLOSED`. A test of the host reads the TypeScript's
 list and fails for a context that has such a route without the setting.
 
+A handler asks a route of another context through an `AskedRoute`, where the TypeScript calls it over HTTP. The
+route runs in this process with its own refusal, wait and body, and `Told` has its status, its body and what it
+committed. `Asker` is the caller the host has resolved, with the headers that `createForwardedAuthHeaders` sends
+on; the key of an attempt is named anew for each question. The context that asks names the databases and settings
+of the one it asks as its own, and the host makes the handlers of a context once, so its limits count both. The
+route is a task of its own, because one thread's stack is not enough for the handlers of both in a debug build. It
+ends with the request that asked. A route that fails, or that only the TypeScript API can answer, is
+`Failed` for whoever asks. After a change it is then unknown whether anything was stored, and the one who asked has
+to look it up under the key of the attempt.
+
 Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
 does, and `Query::raw` is the text for a route that reads it otherwise; `coerce` holds JavaScript's
 conversions, `money` counts in whole cents, `instant` tells a time that can be recorded, `origin` says at which

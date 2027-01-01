@@ -81,6 +81,7 @@ const STRIPE_ACCOUNTS: &str = "STRIPE_CONNECT_ACCOUNTS_API";
 const ASKING_STRIPE: &[&[(Method, &str)]] = &[
     chase_sets_settlement_api::ASKING_STRIPE,
     chase_sets_payments_api::ASKING_STRIPE,
+    chase_sets_checkout_api::ASKING_STRIPE,
 ];
 /// The databases that only the changes of a context read, by its name. Its `reads` name them too. Where the TypeScript
 /// API makes all of its changes, this host starts without them.
@@ -1170,8 +1171,17 @@ mod tests {
     #[test]
     fn a_database_that_only_changes_read_is_needed_once_one_of_them_is_made_here() {
         let config = without_pricing("checkout:writes").unwrap();
-        assert!(!config.databases.urls.contains_key("pricing"));
-        assert_eq!(config.databases.left_out, BTreeSet::from(["pricing"]));
+        let unread = chase_sets_checkout_api::READ_BY_CHANGES;
+        assert!(unread.contains(&"pricing"));
+        assert_eq!(
+            config.databases.left_out,
+            BTreeSet::from_iter(unread.iter().copied())
+        );
+        assert!(
+            unread
+                .iter()
+                .all(|name| !config.databases.urls.contains_key(name))
+        );
 
         // All of them, and all but one.
         for except in ["", "POST /api/marketplace/account/checkout-sessions"] {
@@ -1197,7 +1207,7 @@ mod tests {
         };
         let databases = Config::from(asked, crate::CONTEXTS).unwrap().databases;
         assert!(databases.urls.contains_key("pricing"));
-        assert!(databases.left_out.is_empty());
+        assert!(!databases.left_out.contains("pricing"));
     }
 
     #[test]

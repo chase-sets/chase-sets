@@ -121,7 +121,7 @@ impl Sessions {
         // The host offers this to nobody where it has no account.
         let easypost = self.easypost.as_ref().ok_or(Stopped::Relayed)?;
         let placed = placed(who, easypost, &named(saved), None).await;
-        let stored = placed.map_err(refused)?.map_err(|_| told(NOT_CHOSEN))?;
+        let (_, stored) = placed.map_err(refused)?.map_err(|_| told(NOT_CHOSEN))?;
         let chosen = json!({
             "accountId": who.buyer,
             "id": who.session,
