@@ -8302,7 +8302,7 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
       for (const { spec } of waiting) {
         const { containers, terminationGracePeriodSeconds } = spec.template.spec;
         expect(containers.map(({ lifecycle }) => lifecycle)).toEqual([{ preStop: { sleep: { seconds: 5 } } }]);
-        // After the wait, a request that has begun may still take the 30 seconds that it is given.
+        // After the wait, a request that has begun may still take the 30 seconds that most of them are given.
         expect(terminationGracePeriodSeconds).toBeGreaterThan(5 + 30);
       }
     }
