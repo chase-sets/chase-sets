@@ -74,6 +74,7 @@ describe("ebay-account-deletion-key-bootstrap", () => {
       if (i % 5 === 0) now += 60_000;
       expect((await send(`synthetic-${i}`)).status).toBe(200);
     }
+    now += 60_000;
     const before = fetcher.mock.calls.length;
     await send("synthetic-1");
     expect(fetcher).toHaveBeenCalledTimes(before + 1);
