@@ -595,12 +595,10 @@ export const failures = withTcgdex(async (bench, tcgdex) => {
   const versions = "catalog_provider_integration_profile_versions";
   const nothing = Array(2).fill(code("provider_unavailable"));
   await without(versions, () => make(bench, tcgdex, "without the profiles", ids, nothing, { asked: 0 }));
-  const { rows } = await bench.databases
-    .on("typescript", "catalog")
-    .query<{
-      key: string;
-      version: string;
-    }>(`SELECT profile_key AS key, profile_version AS version FROM ${versions} WHERE provider_key = 'tcgdex' AND active`);
+  const { rows } = await bench.databases.on("typescript", "catalog").query<{
+    key: string;
+    version: string;
+  }>(`SELECT profile_key AS key, profile_version AS version FROM ${versions} WHERE provider_key = 'tcgdex' AND active`);
   found(bench, "the versions in force", rows.length, 1);
   const force = (active: boolean) =>
     onBoth(
@@ -724,11 +722,9 @@ export const crowds = withTcgdex(async (bench, tcgdex) => {
     true,
   );
   for (const proposalId of ids) {
-    const { rows } = await bench.databases
-      .on("native", "catalog")
-      .query<{
-        events: number;
-      }>("SELECT count(*)::int AS events FROM event_store_events WHERE stream_id = $1", [historyOf(recordOf(proposalId))]);
+    const { rows } = await bench.databases.on("native", "catalog").query<{
+      events: number;
+    }>("SELECT count(*)::int AS events FROM event_store_events WHERE stream_id = $1", [historyOf(recordOf(proposalId))]);
     found(bench, `the events of ${proposalId}`, rows[0]!.events, 2);
   }
   await forget(bench);
