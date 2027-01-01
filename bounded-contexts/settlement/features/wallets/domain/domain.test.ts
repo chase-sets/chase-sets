@@ -463,9 +463,9 @@ describe("a refund debit for a sale that is still pending", () => {
         entry("led_shipping", "rebate", "1.04"),
         entry("led_payout", "payout", "9.00", { ...other, direction: "debit", payoutId: "pyo_1" as never }),
       ]);
-      expect(() =>
-        decideWallet(spent, entry("led_refund", "refund", "3.00", { allowNegativeBalance: false })),
-      ).toThrow("Available balance is too low for this ledger entry.");
+      expect(() => decideWallet(spent, entry("led_refund", "refund", "3.00", { allowNegativeBalance: false }))).toThrow(
+        "Available balance is too low for this ledger entry.",
+      );
       expect(posted(decideWallet(spent, entry("led_refund", "refund", "3.00")))).toEqual([
         "led_refund_pending debit 1.04 pending",
         "led_refund debit 1.96 available",

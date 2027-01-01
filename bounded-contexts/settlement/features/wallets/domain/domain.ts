@@ -1138,10 +1138,7 @@ function decidePartialRefundPosting(
   command: PostLedgerEntryCommand,
   fromPending: string,
 ): WalletEvent[] {
-  const rest = subtractMoney(
-    normalizeMoneyAmount(command.amount, { fieldName: "Ledger entry amount" }),
-    fromPending,
-  );
+  const rest = subtractMoney(normalizeMoneyAmount(command.amount, { fieldName: "Ledger entry amount" }), fromPending);
   const pendingPart = { ...command, amount: fromPending, fundsStatus: "pending" } as const;
   if (compareMoney(rest, "0.00") === 0) return decideLedgerEntryPosting(state, pendingPart, null);
   const ledgerEntryId = `${command.ledgerEntryId}_pending` as LedgerEntryId;

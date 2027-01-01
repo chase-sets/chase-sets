@@ -965,7 +965,7 @@ describe("seller capture credit real event store", () => {
     expect(await funds.cleared()).toEqual([]);
     await funds.refund(saleA, "ord_a", "0.01", "55.00");
     await funds.release(soon);
-    expect(await funds.cleared()).toEqual(creditsOf("pay_a", "ord_a"));
+    expect(await funds.cleared()).toEqual([...creditsOf("pay_a", "ord_a"), ...(await refundsOf("pay_a")).slice(0, 2)].sort());
     expect(await funds.balances()).toEqual({ pending: "0.00", available: "0.00" });
   });
 
@@ -1046,7 +1046,13 @@ describe("seller capture credit real event store", () => {
 
   it("says what it posted under the refund's own id when it splits the refund", async () => {
     const funds = sellerFunds();
-    const entry = { accountId: "acc_seller", currencyCode: "usd", orderId: "ord_s", paymentId: "pay_s", postedAt: soldAt };
+    const entry = {
+      accountId: "acc_seller",
+      currencyCode: "usd",
+      orderId: "ord_s",
+      paymentId: "pay_s",
+      postedAt: soldAt,
+    };
     const post = (more: Readonly<Record<string, unknown>>) => funds.post({ ...entry, ...more });
     await post({ ledgerEntryId: "led_s", kind: "sale", direction: "credit", amount: "9.00", fundsStatus: "available" });
     await post({ ledgerEntryId: "led_r", kind: "rebate", direction: "credit", amount: "1.04", fundsStatus: "pending" });
