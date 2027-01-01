@@ -199,10 +199,11 @@ export async function amounts(bench: Bench) {
     await no(`an amount of "${amount}"`, { amount });
   for (const amount of [true, {}, ["5", "6"], null, 0, 1e21, "99999999999999999999.00"])
     await no(`an amount of ${JSON.stringify(amount)}`, { amount });
-  for (const body of ["null", "5", "[]", '"10.00"', "{}", "true"]) await no(`a body of ${body}`, body);
+  for (const body of ["5", "[]", '"10.00"', "{}", "true"]) await no(`a body of ${body}`, body);
+  await no("a body of null", "null", 503);
   for (const body of ["", "{", "amount=5"]) await no(`a body that is no JSON: ${body}`, body, 500);
   await no("too long a key", ten, 400, "k".repeat(256));
-  await no("null and too long a key", "null", 400, "k".repeat(256));
+  await no("null and too long a key", "null", 503, "k".repeat(256));
   await no("more than there is", { amount: "500.01" });
   for (const [amount, expected] of [
     ["10", "in-transit"],
@@ -419,7 +420,8 @@ export async function repeated(bench: Bench) {
     currency_code: "usd",
     created_at: ago(minute),
   });
-  await does(bench, "a key whose payout is not there", 503, pays(bench, ten, "lost"), []);
+  for (const amount of ["10.00", "10.01", "abc"])
+    await does(bench, `a key whose payout is not there, with ${amount}`, 503, pays(bench, { amount }, "lost"), []);
   await has(bench);
   const no = refusal(400, "payouts_not_allowed");
   await does(bench, "a key of a payout that fails", 201, pays(bench, ten, "fails"), [plenty, no], "failed");
@@ -460,15 +462,7 @@ export async function uncharged(bench: Bench) {
   const unknown: WalletEvent = wallet.event("nobody-knows", { at: ago(day) } as JsonObject);
   await has(bench, { events: [...earned("500.00"), unknown] });
   for (const name of ["nobody can read it", "nobody can read it, again"]) {
-    await align(bench);
-    stripeOf(bench).answers([plenty]);
-    for (const [side, status] of [
-      ["typescript", 400],
-      ["native", 503],
-    ] as const)
-      await compare.alone(name, side, pays(bench, ten, "a key"), "front", status);
-    compare.note(name, stripeOf(bench).difference(1, { twins: compare.twins }));
-    await same(bench, name);
+    await does(bench, name, 503, pays(bench, ten, "a key"), [plenty]);
     await unstored(bench, name);
   }
 

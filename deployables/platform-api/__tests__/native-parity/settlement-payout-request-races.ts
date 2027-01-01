@@ -49,10 +49,10 @@ export async function payouts(bench: Bench, side: Side): Promise<readonly string
 }
 
 /** What somebody does on one side while the payout is made, which has no name before it is stored. */
-type Meanwhile = (side: Side, payout: string) => Promise<unknown>;
+export type Meanwhile = (side: Side, payout: string) => Promise<unknown>;
 
 /** Asks for a payout, and does something on both sides while this write of it waits. */
-async function duringIt(bench: Bench, write: Caught, meanwhile: Meanwhile, ask: () => Promise<unknown>) {
+export async function duringIt(bench: Bench, write: Caught, meanwhile: Meanwhile, ask: () => Promise<unknown>) {
   const [first, second] = sides.map((side) => on(bench, side));
   const undo = [await trap(first!, false, write), await trap(second!, false, write)];
   let asked: Promise<unknown> = Promise.resolve();
@@ -387,7 +387,7 @@ export async function races(bench: Bench) {
   const all = await payouts(bench, "native");
   compare.note(many, done.length === all.length ? null : `${done.length} answers for ${all.length} payouts`);
   const others = answers.filter(
-    ({ status, text }) => status === 400 && !/too low for this payout|Expected stream version/.test(text),
+    ({ status, text }) => status === 400 && !/too low for this payout|Your payout wasn't requested/.test(text),
   );
   for (const { text } of others) compare.note(many, `says ${text}`);
   const sent = done.filter(({ status }) => status === "in-transit").map((payout) => payout.id);

@@ -87,6 +87,7 @@ const WIRE: &str = include_str!("../../../../../../../infrastructure/stripe-conf
 const COUNTS: &str = include_str!("../../../../../../../infrastructure/observability/index.ts");
 const PAYOUT_ROUTES: &str = include_str!("../../route.ts");
 const PAYOUT_LIFECYCLE: &str = include_str!("../../payout-request-lifecycle.ts");
+const PAYOUT_COMMIT: &str = include_str!("../../payout-request-commit.ts");
 const PAYOUT_RUNTIME: &str = include_str!("../../runtime.ts");
 const PAYOUT_PRIMITIVES: &str = include_str!("../../payout-primitives.ts");
 const PAYOUT_RECONCILIATION: &str = include_str!("../../payout-reconciliation.ts");
@@ -615,7 +616,7 @@ fn the_typescript_is_the_one_this_follows() {
             PAYOUT_ROUTES,
             "app.get(\"/payouts/:id\", ",
             "\n  app.post(",
-            0x3a92_e08c_9d70_41ca,
+            0xb925_c83d_1851_adad,
         ),
         (
             PAYOUT_ROUTES,
@@ -633,7 +634,7 @@ fn the_typescript_is_the_one_this_follows() {
             PAYOUT_LIFECYCLE,
             "type ResolvedPayoutFeePolicy ",
             "\nexport function createPayoutRequestLifecycle(",
-            0xd8d1_03b5_d458_e4c9,
+            0xe7e3_9763_2dd0_1279,
         ),
         (
             PAYOUT_LIFECYCLE,
@@ -651,7 +652,7 @@ fn the_typescript_is_the_one_this_follows() {
             PAYOUT_ROUTES,
             "app.post(\"/payouts\", ",
             "\n  });\n",
-            0x4dd8_63db_f243_1a83,
+            0xf7df_82e9_ad44_1144,
         ),
         (
             PAYOUT_LIFECYCLE,
@@ -663,19 +664,37 @@ fn the_typescript_is_the_one_this_follows() {
             PAYOUT_LIFECYCLE,
             "  async function replayReservedPayout(",
             "\n  }\n",
-            0xcff3_e5cc_d319_91bb,
+            0x9dff_2128_24c3_a8f1,
         ),
         (
             PAYOUT_LIFECYCLE,
             "  async function commitPayoutRequest(",
             "\n  }\n",
-            0x5302_fce3_3df8_210a,
+            0xde66_ad2a_a5b0_542e,
         ),
         (
             PAYOUT_LIFECYCLE,
             "    async requestPayout(",
             "\n    async markPayoutInTransit(",
-            0xc770_af39_aee0_1169,
+            0xb3e1_43c3_3439_e8ce,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "  const requestPayout: PayoutServices[",
+            "\n  };\n",
+            0xf49a_1c33_edc6_23a5,
+        ),
+        (
+            PAYOUT_COMMIT,
+            "const LOCK_KEY_SQL =",
+            "",
+            0xf8ed_4486_abb9_e12d,
+        ),
+        (
+            PAYOUT_QUERIES,
+            "export async function releaseUncommittedPayoutRequestIdempotency(",
+            "\n}\n",
+            0xfe51_560a_22a0_0916,
         ),
         (
             PAYOUT_LIFECYCLE,
@@ -687,7 +706,7 @@ fn the_typescript_is_the_one_this_follows() {
             PAYOUT_ROUTES,
             "function unconfirmedPayoutMessage(",
             "\n}\n",
-            0xac5e_e2d4_d4a1_df7d,
+            0x31e6_bb55_ee55_82dd,
         ),
         (
             PAYOUT_PRIMITIVES,

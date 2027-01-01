@@ -29,8 +29,8 @@ const row = (table: string, on: "INSERT" | "UPDATE", when = "true"): Caught => (
 });
 const unstoredWords = "Your payout wasn't requested, and nothing was taken from your balance. Try again.";
 
-/** Neither side has a payout of the seller, or both have one that was paid for once. */
-async function there(bench: Bench, name: string, many: 0 | 1) {
+/** Each side has so many payouts of the seller, each of which was paid for once. */
+async function there(bench: Bench, name: string, many: number) {
   const { compare } = bench;
   for (const side of sides) {
     const { length } = await payouts(bench, side);
@@ -82,13 +82,17 @@ export async function failures(bench: Bench) {
   await gaps(bench);
 }
 
-/** The connection ends while the payout is committed, so nobody can say at first that it was not stored. */
+/**
+ * The connection ends while the payout is committed, so nobody can say at first that it was not stored. Once that is
+ * certain, a request with a key is refused, and one without is tried again.
+ */
 export async function lost(bench: Bench) {
   const { compare } = bench;
-  for (const [name, times, status, replies] of [
-    ["lost once", 1, 201, allWell],
-    ["lost four times", 4, 201, allWell],
-    ["lost each time", 99, 400, [plenty]],
+  for (const [name, key, ends, tries, status, replies] of [
+    ["lost once", undefined, 1, 2, 201, allWell],
+    ["lost four times", undefined, 4, 5, 201, allWell],
+    ["lost each time", undefined, 99, 5, 400, [plenty]],
+    ["lost with a key", "a key", 1, 1, 400, [plenty]],
   ] as const) {
     await has(bench);
     for (const side of sides)
@@ -96,24 +100,26 @@ export async function lost(bench: Bench) {
         CREATE SEQUENCE parity_ends;
         CREATE FUNCTION parity_ends() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
         BEGIN
-          IF nextval('parity_ends') <= ${times} THEN PERFORM pg_terminate_backend(pg_backend_pid()); END IF;
+          IF nextval('parity_ends') <= ${ends} THEN PERFORM pg_terminate_backend(pg_backend_pid()); END IF;
           RETURN NEW;
         END $$;
         CREATE CONSTRAINT TRIGGER parity_ends ${commit.on}
           FOR EACH ROW WHEN (${commit.when}) EXECUTE FUNCTION parity_ends()`);
-    const ask = pays(bench, ten, "a key");
-    await does(bench, name, status, ask, replies, "in-transit");
+    const ask = pays(bench, ten, key);
+    const { native } = await does(bench, name, status, ask, replies, "in-transit");
+    if (status === 400) compare.note(name, native.text.includes(unstoredWords) ? null : `says ${native.text}`);
     for (const side of sides) {
-      const { rows } = await on(bench, side).query<{ tries: number }>(
-        "SELECT last_value::int AS tries FROM parity_ends",
+      const { rows } = await on(bench, side).query<{ tried: number }>(
+        "SELECT last_value::int AS tried FROM parity_ends",
       );
-      const tries = Math.min(times + 1, 5);
-      compare.note(name, rows[0]?.tries === tries ? null : `${side} tried ${rows[0]?.tries} times`);
+      const tried = rows[0]?.tried;
+      compare.note(name, tried === tries ? null : `${side} tried ${tried} times`);
       await on(bench, side).query("DROP FUNCTION parity_ends CASCADE; DROP SEQUENCE parity_ends");
     }
-    await there(bench, name, status === 201 ? 1 : 0);
-    await does(bench, `${name}, again`, 201, ask, status === 201 ? [] : allWell, "in-transit");
-    await there(bench, `${name}, again`, 1);
+    const many = status === 201 ? 1 : 0;
+    await there(bench, name, many);
+    await does(bench, `${name}, again`, 201, ask, allWell, "in-transit");
+    await there(bench, `${name}, again`, many + 1);
   }
   await gaps(bench);
 }
