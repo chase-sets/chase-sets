@@ -11,11 +11,13 @@ mod files;
 mod freshness;
 #[cfg(test)]
 mod incumbent_tests;
+mod local_files;
 mod native;
 mod observe;
 pub mod ownership;
 mod realtime;
 pub mod relay;
+pub mod schema_look;
 pub mod streams;
 pub mod wakes;
 
@@ -48,6 +50,7 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_fulfillment_api::CONTEXT,
     &chase_sets_identity_api::CONTEXT,
     &chase_sets_inventory_api::CONTEXT,
+    &local_files::CONTEXT,
     &chase_sets_marketplace_api::CONTEXT,
     &chase_sets_notifications_api::CONTEXT,
     &chase_sets_notifications_api::webhooks::CONTEXT,

@@ -113,6 +113,13 @@ export type PromotionTargetSession = Readonly<{
   /** Appends what the commands decide in one transaction: every event in order, or none. */
   applyCommands: (commands: readonly CatalogItemCommand[], context: EventStoreContext) => Promise<CatalogItemState>;
   preparePlan: (plan: PromotionTargetPlan) => Promise<number>;
+  /**
+   * Binds a plan that was made from this session's evidence and appends what its commands still have to do in one
+   * transaction, with the events of the stream that keeps the plan, if one does. If a stream the plan rests on has
+   * changed, nothing is stored, so the caller can plan again. A binding stored before its Item would name an Item
+   * history that another writer can still change, and then no later plan for the same identities is admitted.
+   */
+  applyPlan: (plan: PromotionTargetPlan, context: EventStoreContext, keeper?: AppendToStreamInput) => Promise<void>;
   guard: (streamId: string, version: number) => void;
 }>;
 export type PromotionTargetExclusion = Readonly<{
@@ -365,7 +372,7 @@ export function createPromotionTargetExclusion(ports: {
           ],
         });
       }
-      async function append(inputs: readonly AppendToStreamInput[]) {
+      async function append(inputs: readonly AppendToStreamInput[], keeper?: AppendToStreamInput) {
         const combined = new Map<string, AppendToStreamInput>(
           buildPromotionMaterialGuards(versions, input.context).map((entry) => [entry.streamId, entry]),
         );
@@ -378,17 +385,94 @@ export function createPromotionTargetExclusion(ports: {
             throw new Error("promotion-target-unfenced-write");
           combined.set(entry.streamId, entry);
         }
+        if (keeper) combined.set(keeper.streamId, keeper);
         const results = await ports.append(
           [...combined.values()].sort((a, b) => (a.streamId < b.streamId ? -1 : a.streamId > b.streamId ? 1 : 0)),
           input.validateAuthority,
         );
         for (const result of results) {
+          if (result.streamId === keeper?.streamId) continue;
           versions.set(result.streamId, result.storedEvents.at(-1)?.streamVersion ?? versions.get(result.streamId)!);
         }
         return results;
       }
       await append(bindingInputs);
       let planPrepared = false;
+      /** How many of the plan's commands the Item holds already, and the bindings that say what all of them write. */
+      function bindPlan(plan: PromotionTargetPlan, history: readonly StoredEvent[]) {
+        if (planPrepared || plan.catalogItemId !== targetId) throw new Error("promotion-target-plan-conflict");
+        const actual = history.map((event) => ({ eventType: event.eventType, payload: event.payload }));
+        let baselineVersion = plan.mode === "create" ? 0 : history.length;
+        const previousExecutions = [...evidence.bindings.values()].flatMap((binding) =>
+          binding?.execution ? [binding.execution] : [],
+        );
+        for (const previous of previousExecutions) {
+          if (previous.baselineVersion > history.length) throw new Error("promotion-target-invalid-execution-baseline");
+          const expected = previous.batches.flat();
+          const suffix = actual.slice(previous.baselineVersion);
+          const complete =
+            suffix.length >= expected.length && isDeepStrictEqual(suffix.slice(0, expected.length), expected);
+          if (complete && plan.mode === "create" && previous.planFingerprint === plan.planFingerprint) {
+            baselineVersion = previous.baselineVersion;
+            continue;
+          }
+          if (!complete || (previous.planFingerprint === plan.planFingerprint && suffix.length === expected.length)) {
+            if (
+              previous.planFingerprint !== plan.planFingerprint ||
+              !isDeepStrictEqual(suffix, expected.slice(0, suffix.length))
+            )
+              throw new Error("promotion-target-resume-conflict");
+            baselineVersion = previous.baselineVersion;
+          }
+        }
+        const codec = createPassthroughDomainEventCodec<CatalogItemEvent>();
+        let state = history
+          .slice(0, baselineVersion)
+          .map(codec.decode)
+          .reduce(evolveCatalogItem, initialCatalogItemState);
+        const batches = plan.commands.map((command) => {
+          const events = decideCatalogItem(state, command);
+          state = events.reduce(evolveCatalogItem, state);
+          return events.map((event) => ({ eventType: event.type, payload: event.data }));
+        });
+        const suffix = actual.slice(baselineVersion);
+        let completed = suffix.length === 0 ? 0 : -1;
+        const expected = [] as { eventType: string; payload: CatalogItemEvent["data"] }[];
+        for (const [index, batch] of batches.entries()) {
+          expected.push(...batch);
+          if (isDeepStrictEqual(suffix, expected)) completed = index + 1;
+        }
+        if (plan.mode === "create" && isDeepStrictEqual(suffix.slice(0, expected.length), expected))
+          completed = batches.length;
+        if (completed < 0) throw new Error("promotion-target-partial-command-or-unrelated-suffix");
+        const execution = { planFingerprint: plan.planFingerprint, baselineVersion, batches };
+        for (const previous of previousExecutions) {
+          if (
+            previous.planFingerprint === plan.planFingerprint &&
+            previous.baselineVersion === baselineVersion &&
+            !isDeepStrictEqual(previous.batches, batches)
+          )
+            throw new Error("promotion-target-poisoned-plan");
+        }
+        const bindings = [...evidence.keys.values()].map((key) => {
+          const bindingStream = promotionTargetBindingStream(key);
+          const payload = promotionTargetBindingSchema.parse({
+            version: 2,
+            key,
+            targetId,
+            operationId,
+            generation: versions.get(bindingStream)! + 1,
+            execution,
+          });
+          return {
+            streamId: bindingStream,
+            expectedVersion: versions.get(bindingStream)!,
+            context: input.context,
+            events: [{ eventType: "catalog.promotion-target.bound", payload }],
+          };
+        });
+        return { completed, batches, bindings };
+      }
       return {
         targetId,
         evidence,
@@ -420,83 +504,19 @@ export function createPromotionTargetExclusion(ports: {
           return state;
         },
         async preparePlan(plan) {
-          if (planPrepared || plan.catalogItemId !== targetId) throw new Error("promotion-target-plan-conflict");
-          const streamId = `catalog.item-${targetId}`;
-          const history = await readCompleteStream(ports.eventStore, { streamId });
-          const actual = history.map((event) => ({ eventType: event.eventType, payload: event.payload }));
-          let baselineVersion = plan.mode === "create" ? 0 : history.length;
-          const previousExecutions = [...evidence.bindings.values()].flatMap((binding) =>
-            binding?.execution ? [binding.execution] : [],
-          );
-          for (const previous of previousExecutions) {
-            if (previous.baselineVersion > history.length)
-              throw new Error("promotion-target-invalid-execution-baseline");
-            const expected = previous.batches.flat();
-            const suffix = actual.slice(previous.baselineVersion);
-            const complete =
-              suffix.length >= expected.length && isDeepStrictEqual(suffix.slice(0, expected.length), expected);
-            if (complete && plan.mode === "create" && previous.planFingerprint === plan.planFingerprint) {
-              baselineVersion = previous.baselineVersion;
-              continue;
-            }
-            if (!complete || (previous.planFingerprint === plan.planFingerprint && suffix.length === expected.length)) {
-              if (
-                previous.planFingerprint !== plan.planFingerprint ||
-                !isDeepStrictEqual(suffix, expected.slice(0, suffix.length))
-              )
-                throw new Error("promotion-target-resume-conflict");
-              baselineVersion = previous.baselineVersion;
-            }
-          }
-          const codec = createPassthroughDomainEventCodec<CatalogItemEvent>();
-          let state = history
-            .slice(0, baselineVersion)
-            .map(codec.decode)
-            .reduce(evolveCatalogItem, initialCatalogItemState);
-          const batches = plan.commands.map((command) => {
-            const events = decideCatalogItem(state, command);
-            state = events.reduce(evolveCatalogItem, state);
-            return events.map((event) => ({ eventType: event.type, payload: event.data }));
-          });
-          const suffix = actual.slice(baselineVersion);
-          let completed = suffix.length === 0 ? 0 : -1;
-          const expected = [] as { eventType: string; payload: CatalogItemEvent["data"] }[];
-          for (const [index, batch] of batches.entries()) {
-            expected.push(...batch);
-            if (isDeepStrictEqual(suffix, expected)) completed = index + 1;
-          }
-          if (plan.mode === "create" && isDeepStrictEqual(suffix.slice(0, expected.length), expected))
-            completed = batches.length;
-          if (completed < 0) throw new Error("promotion-target-partial-command-or-unrelated-suffix");
-          const execution = { planFingerprint: plan.planFingerprint, baselineVersion, batches };
-          for (const previous of previousExecutions) {
-            if (
-              previous.planFingerprint === plan.planFingerprint &&
-              previous.baselineVersion === baselineVersion &&
-              !isDeepStrictEqual(previous.batches, batches)
-            )
-              throw new Error("promotion-target-poisoned-plan");
-          }
-          const entries = [...evidence.keys.values()].map((key) => {
-            const bindingStream = promotionTargetBindingStream(key);
-            const payload = promotionTargetBindingSchema.parse({
-              version: 2,
-              key,
-              targetId,
-              operationId,
-              generation: versions.get(bindingStream)! + 1,
-              execution,
-            });
-            return {
-              streamId: bindingStream,
-              expectedVersion: versions.get(bindingStream)!,
-              context: input.context,
-              events: [{ eventType: "catalog.promotion-target.bound", payload }],
-            };
-          });
-          await append(entries);
+          const history = await readCompleteStream(ports.eventStore, { streamId: `catalog.item-${targetId}` });
+          const { completed, bindings } = bindPlan(plan, history);
+          await append(bindings);
           planPrepared = true;
           return completed;
+        },
+        async applyPlan(plan, context, keeper) {
+          const streamId = `catalog.item-${targetId}`;
+          const { completed, batches, bindings } = bindPlan(plan, evidence.histories.get(streamId)!);
+          const events = batches.slice(completed).flat();
+          const item = { streamId, expectedVersion: versions.get(streamId)!, context, events };
+          await append([...bindings, item], keeper);
+          planPrepared = true;
         },
       };
     },

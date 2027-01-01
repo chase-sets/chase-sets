@@ -24,8 +24,9 @@ What a caller has to know:
 6. Inside a `room::Room` the rows of `query` count towards what all requests may hold at once. A read
    without room does not return from `query`: the room runs its handler again or gives it up. In a
    write the statement ends as `Lost`, and its connection is closed. The room also knows
-   whether the write had sent anything that may be stored. Outside a room, as in a worker, nothing counts. `sets_aside`
-   takes room before anything is sent, for what a request then reads.
+   whether the write had sent anything that may be stored. A write of many steps, one at a
+   time, may run each as a `room::step`, whose rows count until it ends. Outside a room, as in a
+   worker, nothing counts.
 
 `fold_stream` reads a history of any length for whoever only keeps what it amounts to. Its pages count for the
 room only while they are read.

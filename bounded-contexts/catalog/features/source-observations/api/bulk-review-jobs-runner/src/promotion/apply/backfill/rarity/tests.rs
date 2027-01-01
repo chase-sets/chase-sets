@@ -213,6 +213,7 @@ fn an_item_that_moves_meanwhile_ends_the_try() {
         kind: FIELD_SET.into(),
         payload: json!({ "fieldId": "note", "value": "x" }),
         corrects: None,
+        at: None,
     };
     // Its target is looked for again, and what is written after that is not.
     world.others = vec![Some((stream.clone(), note)), None];

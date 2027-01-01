@@ -82,6 +82,27 @@ pub const SIZES: Sizes = Sizes {
     files: 64 * MIB,
 };
 
+impl Sizes {
+    /// The same parts of more memory: each grows with it, but not how much a small request may hold and
+    /// what is left to others, nor the room of files. None is less than [`SIZES`] share, which the
+    /// fixed ones need, or more than can be counted.
+    pub fn of(answers: usize) -> Option<Self> {
+        let usual = SIZES.small + SIZES.large + SIZES.later;
+        let most = PIECE * (u32::MAX as usize).min(Semaphore::MAX_PERMITS);
+        if !(usual..=most).contains(&answers) {
+            return None;
+        }
+        let large = answers / 2;
+        Some(Self {
+            small: answers / 4,
+            large,
+            most: large / 4 * 3,
+            later: answers / 4,
+            ..SIZES
+        })
+    }
+}
+
 /// What a row costs, by its columns and their bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Weight {
@@ -721,13 +742,19 @@ pub async fn makes(bytes: usize) -> Result<(), DbError> {
     share.needs(bytes).await.then_some(()).ok_or(DbError::Lost)
 }
 
-/// Takes room for `bytes` that a request is about to read, so that it finds it there. What is read then
-/// counts as always, and only what is more than `bytes` needs more room.
-/// It belongs to the whole request, so two parts of one that do this at once share it.
-pub async fn sets_aside(bytes: usize) -> Result<(), DbError> {
-    makes(bytes).await?;
-    gives_back(bytes);
-    Ok(())
+/// Runs one of a request's many steps, whose answer holds little of what it read: the rows are gone
+/// with it, and the request keeps their room for the next. Nothing else of the request may read
+/// meanwhile.
+pub async fn step<F: Future>(work: F) -> F::Output {
+    let Ok(share) = SHARE.try_with(Arc::clone) else {
+        return work.await;
+    };
+    let read = || share.read.lock().unwrap_or_else(PoisonError::into_inner);
+    let before = (share.used.load(Ordering::Relaxed), read().clone());
+    let answer = work.await;
+    share.used.store(before.0, Ordering::Relaxed);
+    *read() = before.1;
+    answer
 }
 
 /// Takes room for a request's body of `bytes`, before it is read. False is a body for which there was
@@ -1182,6 +1209,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_step_that_ended_makes_room_for_the_next() {
+        let room = room();
+        let steps = async {
+            // Read again by a step, it is still held by what came before.
+            let mut all = rows(&[1]).await;
+            for n in 0..40 {
+                let first = async { rows(&[1]).await && passing(&format!("{n}"), PIECE).await };
+                all &= step(async { first.await && rows(&[2, 3]).await }).await;
+            }
+            all
+        };
+        let (all, held) = room.write(steps).await;
+        assert!(all);
+        assert_eq!(held.0.used.load(Ordering::Relaxed), PIECE);
+        drop(held);
+        assert_eq!(free(&room), (8, 16));
+        assert_eq!(step(async { 1 }).await, 1, "outside a room");
+    }
+
+    #[tokio::test]
+    async fn a_step_that_finds_no_room_ends_its_write() {
+        let room = room();
+        let steps = async { (step(rows(&[17])).await, step(rows(&[1])).await) };
+        let (stored, held) = room.write(steps).await;
+        assert_eq!(stored, (false, true));
+        assert!(held.had_no_room());
+    }
+
+    #[tokio::test]
     async fn the_same_rows_read_twice_at_once_are_both_given_back() {
         let room = room();
         let both = async { tokio::join!(passing("same", PIECE), passing("same", PIECE)) };
@@ -1236,24 +1292,6 @@ mod tests {
         assert!(room.read(|| makes(9 * PIECE), || true).await.is_none());
         let (made, held) = room.write(makes(17 * PIECE)).await;
         assert_eq!(made, Err(DbError::Lost));
-        assert!(held.had_no_room());
-    }
-
-    #[tokio::test]
-    async fn room_that_is_set_aside_is_there_for_what_is_read_next() {
-        let room = room();
-        sets_aside(usize::MAX).await.unwrap();
-        let reads = async {
-            sets_aside(12 * PIECE).await.unwrap();
-            let before = free(&room);
-            (rows(&[5, 6]).await, before == free(&room))
-        };
-        let (read, held) = room.write(reads).await;
-        assert_eq!(read, (true, true));
-        assert_eq!(held.0.used.load(Ordering::Relaxed), 11 * PIECE);
-        drop(held);
-        let (aside, held) = room.write(sets_aside(17 * PIECE)).await;
-        assert_eq!(aside, Err(DbError::Lost));
         assert!(held.had_no_room());
     }
 
@@ -1436,5 +1474,25 @@ mod tests {
         assert_eq!(small + large + later, 64 * MIB);
         assert!(first < small_each && 8 * first <= kept && 2 * kept < small);
         assert!(small_each < most && most <= large && 8 * small_each <= small);
+    }
+
+    #[test]
+    fn more_memory_is_shared_as_the_usual_is() {
+        assert_eq!(Sizes::of(64 * MIB), Some(SIZES));
+        let twice = Sizes {
+            small: 32 * MIB,
+            large: 64 * MIB,
+            most: 48 * MIB,
+            later: 32 * MIB,
+            ..SIZES
+        };
+        assert_eq!(Sizes::of(128 * MIB), Some(twice));
+        for wrong in [0, 64 * MIB - 1, usize::MAX] {
+            assert_eq!(Sizes::of(wrong), None, "{wrong}");
+        }
+        // The largest there is can be made.
+        let most = PIECE * (u32::MAX as usize).min(Semaphore::MAX_PERMITS);
+        let sizes = Sizes::of(most).expect("the most that can be counted");
+        Room::new(sizes, Duration::ZERO);
     }
 }
