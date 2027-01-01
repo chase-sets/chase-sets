@@ -79,7 +79,8 @@ export async function checkouts(bench: Bench) {
   await asked("taken back", ordersOf(made.compensating), []);
   await asked("nobody knows", ordersOf("nothing"), []);
   await asked("without a name", `${checkout}?sourceType=buy-now`, []);
-  await asked("asked for twice", `${ordersOf(made.made)}&checkoutSessionId=x&sourceType=y`, [1, 2]);
+  const twice = `${ordersOf(made.made)}&checkoutSessionId=x&sourceType=y`;
+  await asked("asked for twice", twice, [1, 2], "owner", [{ lineKey: "cli_1", quantity: 2 }]);
   for (const one of ["empty", "blank", "numbered"] as const)
     await compare.same(`checkout: ${one}`, 500, at(ordersOf(made[one]), "owner"));
   const wrong = "Ordering checkout source must be cart-checkout or buy-now.";
