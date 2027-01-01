@@ -56,17 +56,21 @@ export async function duringIt(bench: Bench, write: Caught, meanwhile: Meanwhile
   const [first, second] = sides.map((side) => on(bench, side));
   const undo = [await trap(first!, false, write), await trap(second!, false, write)];
   let asked: Promise<unknown> = Promise.resolve();
-  await holding(first!, (one) =>
-    holding(second!, async (other) => {
-      asked = ask();
-      // It is waited for below, and fails there.
-      asked.catch(() => {});
-      await Promise.all([one(), other()]);
-      for (const side of sides) await meanwhile(side, (await payouts(bench, side))[0]!);
-    }),
-  );
+  try {
+    await holding(first!, (one) =>
+      holding(second!, async (other) => {
+        asked = ask();
+        // It is waited for below, and fails there.
+        asked.catch(() => {});
+        await Promise.all([one(), other()]);
+        for (const side of sides) await meanwhile(side, (await payouts(bench, side))[0]!);
+      }),
+    );
+  } finally {
+    await asked.catch(() => {});
+    for (const drop of undo) await drop();
+  }
   await asked;
-  for (const drop of undo) await drop();
 }
 
 /** Stores what somebody else says of a payout that was only asked for. */
