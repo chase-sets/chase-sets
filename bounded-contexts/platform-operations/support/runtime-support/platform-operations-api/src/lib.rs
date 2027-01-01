@@ -36,6 +36,7 @@ macro_rules! rows_incomplete {
 }
 
 mod actions;
+pub mod agents;
 mod alerts;
 mod attention;
 mod cases;

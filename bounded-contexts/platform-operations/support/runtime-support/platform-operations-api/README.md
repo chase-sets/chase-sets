@@ -114,6 +114,21 @@ What differs from the TypeScript API:
 1. A database that fails is a 500 here and is logged. There it is a 400.
 2. This host reads which document is in force each time. The TypeScript API may go by what it read up to a second ago.
 
+## What agents read
+
+At `/mcp`, `agents.rs` answers these tools and one address with what the read of a route finds. The
+[host](../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who may call them, and answers one only
+while each route it tells of is native.
+
+| Tool or address                                                                    | Route under `/api/marketplace/support-requests` |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `platform-operations.list-support-requests`                                        | `/purchases`, or `/sales` for `side` `seller`   |
+| `platform-operations.get-support-request`                                          | `/{id}`                                         |
+| `chase-sets://platform-operations/{accountId}/support-requests/{supportRequestId}` | the same                                        |
+
+A request is told without the kind of case it is and without what may be done about it, which its route adds, and with
+a short `status` beside it.
+
 ## What the host relays
 
 1. Below `/api/marketplace/support-requests`: what was attached, and who looked at it.

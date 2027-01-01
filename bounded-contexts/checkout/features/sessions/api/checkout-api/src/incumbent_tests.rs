@@ -1109,7 +1109,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions\", async (c) => {",
             "\n  });\n",
-            0x7f78_1405_11a8_03e6,
+            0x5e41_a71b_0db0_bd05,
         ),
         (
             SESSION_ROUTES,
@@ -1211,7 +1211,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ENTRY,
             "function assertBuyNowHandoffReady(",
             "",
-            0x1296_3bff_fa81_4f89,
+            0xeded_d00d_7c33_a41d,
         ),
         (
             BUY_NOW,
@@ -1786,6 +1786,20 @@ fn a_cart_and_a_list_are_told_in_the_same_words() {
         (
             CART_ROUTES,
             format!("forAccountId: \"{}\"", routes::GUEST_ACCOUNT),
+        ),
+        (
+            SESSION_ENTRY,
+            format!(
+                "const CHECKOUT_MAX_CART_LINES = {};",
+                session_start::MOST_LINES
+            ),
+        ),
+        (
+            SESSION_ENTRY,
+            format!(
+                "const GUEST_CHECKOUT_MAX_CART_LINES = {};",
+                session_start::MOST_LINES_OF_A_GUEST
+            ),
         ),
         (
             LIST_ROUTES,

@@ -40930,7 +40930,8 @@ async fn checkout_start_for_the_cart_reads_its_readiness_and_a_refusal_shows_its
 }
 
 /// Checkout's words for a cart that does not fit in one checkout.
-const CART_TOO_LARGE: &str = "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.";
+const CART_TOO_LARGE: &str =
+    "One checkout takes up to 250 different items, and this cart has 263. Remove 13 of them, check out, and then buy the rest.";
 
 #[tokio::test]
 async fn a_cart_too_large_for_one_checkout_says_to_split_it() {
@@ -40940,7 +40941,7 @@ async fn a_cart_too_large_for_one_checkout_says_to_split_it() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let page = text(&html);
     assert!(page.contains("This cart is too large for one checkout"), "{page}");
-    assert!(page.contains("Remove some items, check out, and then buy the rest. Nothing was ordered or charged."), "{page}");
+    assert!(page.contains(CART_TOO_LARGE) && page.contains("Nothing was ordered or charged."), "{page}");
     assert!(html.contains(r#"href="/account/cart""#) && !html.contains("entryAttemptKey"), "{html}");
     assert!(!page.contains("Event payload"), "{page}");
     // From the cart: Checkout's own words, on the cart.
