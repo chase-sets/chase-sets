@@ -8,7 +8,7 @@
 #[cfg(feature = "reports")]
 mod ingested;
 #[cfg(feature = "reports")]
-pub use ingested::Ingested;
+pub use ingested::{Counted, Ingested};
 
 use crate::Answer;
 use chase_sets_event_store::now;
