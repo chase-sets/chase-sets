@@ -111,6 +111,23 @@ export const inventoryHoldStockHistorySchemaMigrations: readonly BcSchemaMigrati
 ];
 
 /**
+ * The Hold streams that do not begin with a placement. There should be none, so this index stays empty, and asking for
+ * them with every change of stock costs nothing.
+ */
+export const inventoryHoldWithoutPlacementSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20270101_inventory_hold_without_placement_index",
+    description: "Index Inventory Hold streams that begin without a placement, for stock Hold stream discovery.",
+    statements: [
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS event_store_events_inventory_hold_unplaced_idx
+       ON event_store_events (tenant_id, stream_id)
+       WHERE stream_context_name = 'inventory' AND stream_category = 'inventory.hold'
+         AND stream_version = 1 AND event_type <> 'inventory.hold.placed';`,
+    ],
+  },
+];
+
+/**
  * Finds lapsed checkout Holds across sellers, longest lapsed first. It is not in the boot schema,
  * which would build it first and block Hold writes on a database that already has Holds.
  */

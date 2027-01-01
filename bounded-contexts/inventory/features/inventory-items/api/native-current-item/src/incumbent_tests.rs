@@ -49,7 +49,7 @@ fn the_typescript_is_the_one_this_follows() {
             HISTORY,
             "export async function loadInventoryStockHolds(",
             "\n}\n",
-            0xc1ef_338e_6626_c281,
+            0x9536_3ef9_c86b_416f,
         ),
         (
             HISTORY,
