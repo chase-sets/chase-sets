@@ -100,7 +100,7 @@ export type LegacyProgress = {
 export type CensusLimits = Readonly<{
   // Between two scans the seller asks for (confirmations are not spaced).
   cooldownSeconds: number;
-  // Checks of any kind per seller in a rolling day.
+  // Checks of any kind every seller has in a rolling day. While they cost few calls there are more: dayOf.
   sellerChecksPerDay: number;
   // Census calls reserved across every seller in a rolling day.
   appCallsPerDay: number;
@@ -122,15 +122,31 @@ export type CensusUsage = Readonly<{
   // Seconds since this seller's last scan reservation, or null for none today.
   sinceScanSeconds: number | null;
   sellerChecks: number;
+  // What those checks reserved, settled ones at what they used.
+  sellerCalls: number;
   appCalls: number;
 }>;
+export type CensusIntent = "scan" | "review" | "manage" | "adopt";
+// A store of ordinary size takes a few calls per check. Until a seller's day has cost ten calls for
+// each of its checks, it holds four times as many. The checks a seller keeps count at their worst case,
+// so what comes before them can't use up those calls.
+export function dayOf({ sellerChecksPerDay: checks, callsPerCheck }: CensusLimits, kept: number) {
+  return { checks, longChecks: checks * 4, calls: checks * 10 - kept * callsPerCheck };
+}
+// The seller's last checks of the day finish what was begun: a move leaves room for managing, and
+// everything before it leaves room for both.
+export function checksKept(intent: CensusIntent): number {
+  return intent === "manage" ? 0 : intent === "adopt" ? 1 : 2;
+}
 export function censusDeferral(
   usage: CensusUsage,
-  intent: "scan" | "review" | "manage" | "adopt",
+  intent: CensusIntent,
   limits: CensusLimits = censusLimits,
+  kept = 0,
 ): CensusDeferral | null {
   if (usage.appCalls + limits.callsPerCheck > limits.appCallsPerDay) return "app-daily";
-  if (usage.sellerChecks >= limits.sellerChecksPerDay) return "seller-daily";
+  const day = dayOf(limits, kept);
+  if (usage.sellerChecks + kept >= (usage.sellerCalls < day.calls ? day.longChecks : day.checks)) return "seller-daily";
   if (intent === "scan" && usage.sinceScanSeconds !== null && usage.sinceScanSeconds < limits.cooldownSeconds)
     return "seller-cooldown";
   return null;
