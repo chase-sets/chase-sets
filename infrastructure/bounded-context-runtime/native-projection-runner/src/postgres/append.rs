@@ -15,13 +15,15 @@
 use super::{
     Error, Handler,
     handler::{Asked, Read, STREAM_PAGE, next_version},
-    source::{Audit, STREAM, fact},
+    source::{Audit, READ_STREAM, STREAM, fact},
     statements::Question,
 };
 use crate::{
     Fact, Stamped,
     event_store::{self, APPEND_LOCK, SHARE_APPEND, category, context_name, payload_limit},
-    js, time,
+    js,
+    signals::Operation,
+    time,
 };
 use serde_json::Value;
 use std::collections::HashSet;
@@ -172,6 +174,7 @@ impl Handler<'_> {
         let mut history = Vec::new();
         loop {
             let from = next_version(&history)?;
+            let read = Operation::begin(READ_STREAM);
             let rows = self
                 .query(&statement, &[&stream, &from, &STREAM_PAGE])
                 .await?;
@@ -179,6 +182,7 @@ impl Handler<'_> {
             for row in &rows {
                 history.push(fact(row).ok_or(Error::Handler)?);
             }
+            read.done();
             if !full {
                 next_version(&history)?;
                 return Ok(history);
@@ -195,9 +199,11 @@ impl Handler<'_> {
         reads: &[Read<'_>],
     ) -> Result<(Vec<Fact>, Vec<Vec<tokio_postgres::Row>>), Error> {
         let first: [&(dyn ToSql + Sync); 3] = [&stream, &1_i64, &STREAM_PAGE];
+        let read = Operation::begin(READ_STREAM);
         let mut answers = self.read_all((STREAM, &first), reads).await?;
         let page = answers.remove(0);
         if page.len() as i64 == STREAM_PAGE {
+            read.done();
             let history = self.target_stream(stream).await?;
             let mut answers = Vec::with_capacity(reads.len());
             for (sql, params) in reads {
@@ -207,6 +213,7 @@ impl Handler<'_> {
         }
         let history = page.iter().map(|row| fact(row).ok_or(Error::Handler));
         let history = history.collect::<Result<Vec<_>, _>>()?;
+        read.done();
         next_version(&history)?;
         Ok((history, answers))
     }
@@ -475,11 +482,16 @@ impl Handler<'_> {
         if rendered.is_empty() {
             return Ok(());
         }
+        let append = Operation::begin(match appends {
+            [_] => "append_to_stream_in_transaction",
+            _ => "append_to_streams_in_transaction",
+        });
         // What is written here is the append's.
         let only_reads = std::mem::take(&mut self.only_reads);
         let keys = self.owner_keys(&writes).await?;
         self.enrol(&keys).await?;
         self.insert_batch(context, &rendered).await?;
+        append.done();
         self.only_reads = only_reads;
         Ok(())
     }

@@ -118,6 +118,7 @@ contexts, and the schedule rows, and the receipts at its end name what each turn
 covers:
 
 - connections that may and may not read SKUs, first, later, repeated and older exports,
+  SKUs in stock that go ahead of sold-out ones, and those that stay where they are,
   expired and unreadable ones, foils that wait for their Item, checks that ended, and the
   operator's limits
 - linking, following a row to another condition, letting go of one, handing one over, and

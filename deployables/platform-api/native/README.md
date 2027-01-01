@@ -577,13 +577,18 @@ changes nothing and ends, with 1 when there is a problem. The bootstrap Job runs
 [the native schema bootstrap](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only).
 
 `chase-sets-platform-api schema-apply <file>` brings every database to that schema and ends, with 1 when one is not. The
-bootstrap Job runs it only where a setting asks for it, and no environment does. See
+bootstrap Job runs it where a setting asks for it, as in staging. See
 [going first](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first).
 
 ## What every bootstrap makes sure of
 
 `chase-sets-platform-api seed` is no host either. It does these parts of the TypeScript bootstrap, in this order, and
-ends, with 1 when a step fails. Nothing runs it yet.
+ends, with 1 when a step fails.
+
+Where `CHASE_SETS_NATIVE_SEED` is `true`, the TypeScript bootstrap runs it after its own seeds, under the same lock.
+Staging sets it. Then nothing should be missing, and its last line says so; anything else means that the two
+disagree, and the deploy step warns. What every run stores again (the provider profile versions, the content types, the
+inclusion policies and the password) does not count as missing. Whatever becomes of it, the bootstrap goes on.
 
 1. It makes the policies that Commercial Terms (2), Settlement (3) and Public Presence (1) begin with, each where no
    event of that policy is stored. What its pages show does not count: they can be behind. One that was taken out of

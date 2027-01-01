@@ -4,6 +4,8 @@ Given a scope, the accepted mappings of its record and the provider profile vers
 
 The result is the participation preview as a Catalog sync run keeps it: units with their import scope, profile digest, estimate and blockers, the estimate of all of them together, and the status.
 
+A scope that names units has only those. The plan for a set's own page (`plan_for_page`) has one more, as optional: the unit that asks the operator's extension for the set's cards, where the accepted mapping for the page's language names a set the extension listed. A mapping without a product line is of the game of its unit.
+
 A plan ends in one of two ways:
 
 1. With a plan, which may say that the scope is blocked.
