@@ -141,10 +141,11 @@ asks, at what they agreed to and at the key, which it keeps, and answers a tool 
 2. Nothing at a facility can be tried without doing it: `dryRun` is refused.
 3. The pictures of a parcel were uploaded before. Each is looked up in the private bucket and compared with what the
    call says of it, before anything is stored. Without a bucket here, a parcel cannot be taken in or recorded.
-4. The times of pictures must name their zone. At a route the TypeScript API answers one that does not; a tool refuses
-   it.
+4. The times of pictures must be full times with their zone. At a route the TypeScript API answers any other; a tool
+   refuses it.
 5. A parcel that was taken in already is seen again, which changes nothing of how it was. One without a name that was
-   recorded already is left as it is. When two calls record it at once, the later is refused and can be sent again.
+   recorded already is left as it is. When two calls record it at once, the later is refused, and can be
+   sent again with a new key.
 
 ## Who may read what
 

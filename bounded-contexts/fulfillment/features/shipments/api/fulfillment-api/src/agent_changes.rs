@@ -32,7 +32,7 @@ const MATCH: &str = "fulfillment.reconcile-unidentified-return-package";
 pub(crate) const NO_DRY_INTAKE: &str = "dryRun is not supported for return-intake MCP writes.";
 pub(crate) const NO_STORAGE: &str = "Intake evidence storage is unavailable.";
 /// Its words are only this host's.
-const NO_ZONE: &str = "The times of evidence must name their time zone.";
+const NO_ZONE: &str = "The times of evidence must be full times with their time zone.";
 
 const fn tool(name: &'static str, method: Method, path: &'static str) -> Tool {
     Tool {

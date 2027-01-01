@@ -516,10 +516,16 @@ export async function heldUp(bench: Bench) {
       context,
     );
     await held.align(bench, context);
-    expected(bench, `${name}, again`, await same(bench.compare, `${name}, again`, 200, ask), null);
-    await held.align(bench, context);
+    // A refusal is kept under its key as well. Only another key asks anew.
+    for (const [how, again, told] of [
+      ["again", ask, words],
+      ["under another key", asks(bench, tool, given), null],
+    ] as const) {
+      expected(bench, `${name}, ${how}`, await same(bench.compare, `${name}, ${how}`, 200, again), told);
+      await held.align(bench, context);
+    }
   }
-  await sameKept(bench, "what was kept of who was not first", 8);
+  await sameKept(bench, "what was kept of who was not first", 12);
 }
 
 /** Where something cannot be read or stored, the caller is told no more than that. */
