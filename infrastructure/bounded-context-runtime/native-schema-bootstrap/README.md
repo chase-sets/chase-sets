@@ -1,8 +1,11 @@
 # Native schema bootstrap
 
-Applies every database's schema without TypeScript. `deployables/platform-api/src/bootstrap.ts` does this everywhere. In staging and production that bootstrap lets this one look, as [below](#looking-only), and in
-staging it goes [first](#going-first). It is a library, and it follows [schema.ts](../schema.ts) and the control plane's
-[control-plane.ts](../../platform-runtime/control-plane.ts) rule by rule. `src/incumbent_tests.rs` notices when they change.
+Applies every database's schema without TypeScript. It is a library, and it follows [schema.ts](../schema.ts) and the
+control plane's [control-plane.ts](../../platform-runtime/control-plane.ts) rule by rule. `src/incumbent_tests.rs`
+notices when they change.
+
+The TypeScript bootstrap, `deployables/platform-api/src/bootstrap.ts`, still runs in every environment. In staging and
+production it lets this one [look](#looking-only), and in staging it lets this one go [first](#going-first).
 
 ## The file
 
