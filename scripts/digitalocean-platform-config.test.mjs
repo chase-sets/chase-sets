@@ -6786,10 +6786,9 @@ cat "$GITHUB_OUTPUT"`,
   it("leaves the representative commerce refresh to its operator workflow, which the Buy Now probes name", () => {
     expect(platformProductionWorkflow).not.toMatch(/run representative-commerce-state|REPRESENTATIVE_COMMERCE_STATE/);
     const probes = readFileSync(resolve("scripts/staging-buy-now-probes.mjs"), "utf8");
-    const [, workflow] = /Run (platform-[\w-]+\.yml) with the confirmation/.exec(probes);
-    const confirmation = /"(seed [\w ]+)"/.exec(probes)[1];
+    const [, workflow] = /"(platform-[\w-]+\.yml) makes listings/.exec(probes);
     const { jobs } = parse(readFileSync(resolve(".github/workflows", workflow), "utf8"));
-    expect(jobs["refresh-representative-commerce-state"].if).toContain(`inputs.confirm == '${confirmation}'`);
+    expect(jobs["refresh-representative-commerce-state"].steps).not.toHaveLength(0);
   });
 
   it("checks rollback image availability without starting a builder", () => {

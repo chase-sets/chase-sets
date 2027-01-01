@@ -4,7 +4,7 @@ Representative commerce state makes staging useful for product and operational r
 
 ## When To Run
 
-Run representative state after staging has been reset or after Catalog integrations import/promote new items that need marketplace activity for product and workflow review. Also run it when a release stops with the Buy Now probe reason `no-buyable-item`: the probe's test item is then usually sold out.
+Run representative state after staging has been reset or after Catalog integrations import/promote new items that need marketplace activity for product and workflow review. It makes Listings for the selected items that have none. It does not put a sold-out Listing back on sale: its seller sets a new quantity. For a release that stops with the Buy Now probe reason `no-buyable-item`, see the [probe runbook](./guest-buy-now-freshness-probe.md).
 
 No release runs it, neither Platform Deploy nor the ephemeral verification.
 

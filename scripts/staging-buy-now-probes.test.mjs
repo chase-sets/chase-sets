@@ -146,30 +146,31 @@ describe("staging Buy Now probes", () => {
     expect(summary()).not.toContain("WARNING");
   });
 
-  it.each(["guest", "account"])("says how to refresh the test item when the %s flow finds nothing to buy", (flow) => {
+  it.each(["guest", "account"])("names the search and the ways on when the %s flow finds nothing to buy", (flow) => {
     const soldOut = JSON.stringify({
       finalState: "fail",
       promotionDecision: "abort",
       failureReason: NO_BUYABLE_ITEM_FAILURE_REASON,
       readyLatencyMs: null,
     });
-    const environment = { ...env, GUEST_BUY_NOW_PROBE_SEARCH_QUERY: "air balloon" };
+    const environment = { ...env, GUEST_BUY_NOW_PROBE_SEARCH_QUERY: "test card" };
     const result = run({ [flow]: [1, soldOut], environment });
 
     expect(result.status).toBe(1);
     expect(outputs()).toContain(`${flow}_failure_reason=no-buyable-item\n`);
     for (const text of [result.stderr, summary()]) {
-      expect(text).toContain('Staging has no item for "air balloon" that can be bought.');
-      expect(text).toContain("the test item is sold out, not that the release is broken");
-      expect(text).toContain("Run platform-staging-representative-commerce-state.yml");
-      expect(text).toContain('"seed staging commerce"');
+      expect(text).toContain('Nothing is for sale on staging for the search "test card".');
+      expect(text).toContain("points to the test data and is not by itself a sign of a broken release");
+      expect(text).toContain("its seller has to set a new quantity");
+      expect(text).toContain("platform-staging-representative-commerce-state.yml makes listings for recently changed");
+      expect(text).toContain("it does not put a sold-out listing back on sale");
     }
   });
 
   it("does not speak of the test item when a flow fails for another reason", () => {
     const result = run({ guest: [1, broken] });
 
-    expect(result.stderr + summary()).not.toContain("sold out");
+    expect(result.stderr + summary()).not.toContain("Nothing is for sale");
   });
 
   it("does not count evidence left from an earlier run", () => {
