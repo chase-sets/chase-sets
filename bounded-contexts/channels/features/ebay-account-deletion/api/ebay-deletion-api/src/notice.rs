@@ -1,9 +1,6 @@
 //! A notice as eBay writes it, and the text eBay signed of it (`ebay-account-deletion/domain/notice.ts`).
 
-use chase_sets_projection_runner::{
-    js,
-    time::{self, Parsed},
-};
+use chase_sets_projection_runner::{js, time};
 use serde_json::{Map, Value};
 
 /// What the bytes of a body are to JavaScript.
@@ -150,8 +147,8 @@ pub fn instant(text: &str) -> Option<String> {
         1..=12 => 31,
         _ => return None,
     };
-    let is_time = number(11, 2)? <= 23 && number(14, 2)? <= 59 && number(17, 2)? <= 59;
-    if !(1..=days).contains(&day) || !is_time {
+    let (hour, minute, second) = (number(11, 2)?, number(14, 2)?, number(17, 2)?);
+    if !(1..=days).contains(&day) || hour > 23 || minute > 59 || second > 59 {
         return None;
     }
     let (fraction, zone) = match rest.strip_prefix('.') {
@@ -161,16 +158,13 @@ pub fn instant(text: &str) -> Option<String> {
             (rest.get(..end).filter(|it| !it.is_empty())?, &rest[end..])
         }
     };
-    let whole = whole.to_ascii_uppercase();
-    let at = match zone {
-        "Z" | "z" => format!("{whole}Z"),
-        zone if is_offset(zone) => format!("{whole}{zone}"),
-        _ => return None,
+    let ahead = match zone {
+        "Z" | "z" => 0,
+        zone => offset(zone)?,
     };
-    let Parsed::Ms(at) = time::parse(&at) else {
-        return None;
-    };
-    let utc = time::iso(at)?;
+    let days = time::days_from_civil(year.into(), month.into(), day.into());
+    let minutes = i64::from(hour * 60 + minute) - ahead;
+    let utc = time::iso(((days * 1440 + minutes) * 60 + i64::from(second)) * 1000)?;
     // A year has four digits and is not 0.
     if utc.as_bytes().get(4) != Some(&b'-') || utc.starts_with("0000") {
         return None;
@@ -179,20 +173,20 @@ pub fn instant(text: &str) -> Option<String> {
     Some(format!("{}.{fraction:0<3}Z", utc.get(..19)?))
 }
 
-fn is_offset(zone: &str) -> bool {
-    let bytes = zone.as_bytes();
-    let number = |at: usize| {
-        let digits = zone.get(at..at + 2)?;
-        digits
-            .bytes()
-            .all(|it| it.is_ascii_digit())
-            .then(|| digits.parse::<u32>().ok())?
+/// How many minutes a zone is ahead of UTC: `+01:30`.
+fn offset(zone: &str) -> Option<i64> {
+    let (ahead, rest) = match zone.split_at_checked(1)? {
+        ("+", rest) => (1, rest),
+        ("-", rest) => (-1, rest),
+        _ => return None,
     };
-    bytes.len() == 6
-        && matches!(bytes[0], b'+' | b'-')
-        && bytes[3] == b':'
-        && number(1).is_some_and(|hours| hours <= 23)
-        && number(4).is_some_and(|minutes| minutes <= 59)
+    let (hours, minutes) = rest.split_once(':')?;
+    let number = |text: &str, most: i64| {
+        let is_two = text.len() == 2 && text.bytes().all(|it| it.is_ascii_digit());
+        let number = text.parse().ok().filter(|_| is_two);
+        number.filter(|it| *it <= most)
+    };
+    Some(ahead * (number(hours, 23)? * 60 + number(minutes, 59)?))
 }
 
 #[cfg(test)]
