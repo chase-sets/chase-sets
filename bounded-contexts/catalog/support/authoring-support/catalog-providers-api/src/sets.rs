@@ -26,8 +26,8 @@ const AT_ONCE: usize = 5;
 const LONGEST: Duration = Duration::from_secs(8);
 /// No set is asked about later than this after the request, so that there is time to make those that were.
 const READING: Duration = Duration::from_secs(10);
-/// Far above a set with all of its cards.
-const LARGEST: usize = 1 << 24;
+/// Far above a set with all of its cards, of which five are read at once.
+const LARGEST: usize = 1 << 20;
 
 pub async fn create(
     asking: &Asking,

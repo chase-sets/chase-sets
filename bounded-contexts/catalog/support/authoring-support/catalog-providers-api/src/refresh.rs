@@ -8,7 +8,10 @@ use chase_sets_catalog_provider_scope_refresh_runner::{
     cadence::CADENCES,
     postgres::{Order, Place, Ran, run_now},
 };
-use chase_sets_event_store::{Pool, Trace};
+use chase_sets_event_store::{
+    Pool, Trace,
+    room::{changes_only_databases, makes},
+};
 use chase_sets_projection_runner::{
     js,
     postgres::{
@@ -29,13 +32,21 @@ use tokio_postgres::Client;
 const BRIEFLY: &str =
     "SET LOCAL statement_timeout = '5s'; SET LOCAL idle_in_transaction_session_timeout = '8s'";
 
-/// The provider, if it is one of those that cost nothing and are asked on a schedule. The TypeScript API answers
-/// for every other.
+/// Their sets are a part of one file with all they have, for which a host that answers requests has no room.
+const LARGE: [&str; 3] = ["lorcanajson", "mtgjson", "ygojson"];
+/// The most bytes read of a list.
+pub const LONGEST_LIST: usize = 2 << 20;
+/// What a refresh may hold of lists, pages and what is read from them.
+const HELD: usize = 16 << 20;
+
+/// The provider, if it is one that costs nothing, is asked on a schedule and lists its sets by themselves. The
+/// TypeScript API answers for every other.
 pub fn free(named: &str) -> Option<&'static str> {
     let named = js::trim(named).to_lowercase();
     let mut all = CADENCES.iter();
     all.find(|(provider, scheduled, ..)| *scheduled && *provider == named)
         .map(|(provider, ..)| *provider)
+        .filter(|provider| !LARGE.contains(provider))
 }
 
 pub async fn run(
@@ -58,6 +69,11 @@ pub async fn run(
     };
     let by = format!("user:{}", caller.user_id);
     let (settings, db) = (asking.discovery.clone(), asking.catalog.clone());
+    // The room is taken here, because nothing is counted on the thread below. So is a connection for a moment: where
+    // none is free, the request can still be answered elsewhere.
+    changes_only_databases();
+    makes(HELD).await?;
+    drop(db.session().await?);
     let (tell, told) = oneshot::channel();
     let runtime = Handle::current();
     // It goes on when whoever asked has left, since it took the provider's turn. The work of a transaction stays
@@ -164,6 +180,11 @@ mod tests {
         for (named, provider) in [
             ("tcgdex", Some("tcgdex")),
             (" ScryFall\n", Some("scryfall")),
+            ("lorcast", Some("lorcast")),
+            ("ygoprodeck", Some("ygoprodeck")),
+            ("lorcanajson", None),
+            ("mtgjson", None),
+            ("YGOJSON", None),
             ("scrydex", None),
             ("tcgplayer", None),
             ("nobody", None),
@@ -173,6 +194,9 @@ mod tests {
         }
         for (provider, scheduled, costs, _) in CADENCES {
             assert!(!(scheduled && costs), "{provider}");
+        }
+        for large in LARGE {
+            assert!(CADENCES.iter().any(|(provider, ..)| *provider == large));
         }
     }
 

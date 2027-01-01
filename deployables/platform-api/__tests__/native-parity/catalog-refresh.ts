@@ -26,7 +26,9 @@ const lists = {
   ygoprodeck: "https://db.ygoprodeck.com/api/v7/cardsets.php",
 } as const;
 type Provider = keyof typeof lists;
-const everyone = Object.keys(lists) as Provider[];
+/** Their sets are a part of one large file, for which the native host has no room. */
+const large: readonly Provider[] = ["lorcanajson", "mtgjson", "ygojson"];
+const everyone = (Object.keys(lists) as Provider[]).filter((provider) => !large.includes(provider));
 
 /** What is left of a run. Of a time that lies ahead, how far it does. */
 const tables = {
@@ -108,10 +110,10 @@ const withProviders = (run: (bench: Bench, it: Refreshing, free: StandIn, world:
   });
 
 /** Every provider that costs nothing, and who may have one asked. */
-export const refreshed = withProviders(async (bench, { asked, kept, refresh, says }, _, world) => {
+export const refreshed = withProviders(async (bench, { asked, kept, refresh, run, says }, free, world) => {
   const { compare } = bench;
-  says({ ...world, [lists.mtgjson]: { body: '{"data":[]}' } });
-  await everyCaller(bench, "catalog.manage", [["POST", `${all}/mtgjson/run`, 200]]);
+  says({ ...world, [lists.scryfall]: { body: '{"data":[]}' } });
+  await everyCaller(bench, "catalog.manage", [["POST", `${all}/scryfall/run`, 200]]);
   asked("every caller");
   await kept("after every caller");
 
@@ -120,12 +122,15 @@ export const refreshed = withProviders(async (bench, { asked, kept, refresh, say
     const told = await refresh(`what ${provider} lists`, "succeeded", provider);
     compare.note(`what ${provider} lists`, told.newObservationCount > 0 ? null : "is nothing new");
   }
+  for (const provider of large) await compare.same(`what ${provider} lists`, 200, run(provider), { relayed: true });
+  await kept("after the large lists");
+  for (const side of sides) free.asked(side);
   // The projections of the mappings are read before anything is proposed again.
   await bench.sync();
   const bodies: Readonly<Record<string, unknown>> = {
     "%20TCGdex%20": "{",
-    LORCAST: { providerKey: "mtgjson" },
-    mtgjson: "",
+    LORCAST: { providerKey: "scryfall" },
+    scryfall: "",
   };
   for (const [named, body] of Object.entries(bodies)) {
     const told = await refresh(`${named} again`, "succeeded", named, { body });
@@ -142,22 +147,26 @@ export const refreshed = withProviders(async (bench, { asked, kept, refresh, say
 export const unrefreshed = withProviders(async (bench, { both, kept, refresh, run, says, start }, free, world) => {
   const { compare, at } = bench;
   for (const status of [404, 429, 503]) {
-    says({ [lists.ygojson]: { status, body: "secret of a provider" } });
-    await refresh(`a provider that answers ${status}`, "failed", "ygojson");
+    says({ [lists.ygoprodeck]: { status, body: "secret of a provider" } });
+    await refresh(`a provider that answers ${status}`, "failed", "ygoprodeck");
   }
   free.answer({ text: "" });
-  await refresh("a provider that hangs up", "failed", "ygoprodeck");
+  await refresh("a provider that hangs up", "failed", "scryfall");
   says(world);
 
-  await compare.same("a provider that is paused", 200, at(`${all}/ygojson/pause`, admin, { method: "POST", body: {} }));
-  await refresh("a provider that is paused", "succeeded", "ygojson");
-  await compare.same("a provider that goes on", 200, at(`${all}/ygojson/resume`, admin, { method: "POST" }));
+  await compare.same(
+    "a provider that is paused",
+    200,
+    at(`${all}/ygoprodeck/pause`, admin, { method: "POST", body: {} }),
+  );
+  await refresh("a provider that is paused", "succeeded", "ygoprodeck");
+  await compare.same("a provider that goes on", 200, at(`${all}/ygoprodeck/resume`, admin, { method: "POST" }));
 
   await start({ CATALOG_INTEGRATION_PROVIDER_OPTION_QUERY_PROVIDERS_DISABLED: "lorcast" });
   await refresh("a provider that is stopped", "failed", "lorcast", { isAsked: false });
-  await refresh("a provider beside one that is stopped", "succeeded", "ygojson");
+  await refresh("a provider beside one that is stopped", "succeeded", "ygoprodeck");
   await start({ CATALOG_INTEGRATION_PROVIDER_OPTION_QUERIES: "cache-only" });
-  await refresh("a provider whose stored list is used", "succeeded", "ygojson", { isAsked: false });
+  await refresh("a provider whose stored list is used", "succeeded", "ygoprodeck", { isAsked: false });
   await refresh("a provider without a stored list", "failed", "scryfall", { isAsked: false });
   await start();
 
@@ -173,15 +182,15 @@ export const unrefreshed = withProviders(async (bench, { both, kept, refresh, ru
     FOR EACH ROW EXECUTE FUNCTION parity_refuses()`);
   try {
     const name = "a list that cannot be stored";
-    await compare.alone(name, "typescript", run("mtgjson"), "front", 502);
-    const { text } = await compare.alone(name, "native", run("mtgjson"), "front", 502);
+    await compare.alone(name, "typescript", run("scryfall"), "front", 502);
+    const { text } = await compare.alone(name, "native", run("scryfall"), "front", 502);
     compare.note(name, text.includes("Catalog's database refused what the provider listed.") ? null : `is ${text}`);
   } finally {
     await both("DROP TRIGGER parity_refuses ON catalog_provider_scope_observations");
     await both("DROP FUNCTION parity_refuses()");
   }
   for (const side of sides) free.asked(side);
-  await refresh("the same list once it can", "succeeded", "mtgjson");
+  await refresh("the same list once it can", "succeeded", "scryfall");
 
   // Nobody has a name or a stand-in for these, so nobody is asked.
   for (const named of ["nobody", "%20", "tcg%2Fdex"])
@@ -209,9 +218,9 @@ export const refreshedAtOnce = withProviders(async (bench, { own, refresh, run, 
   for (const side of sides) free.asked(side);
 
   // It took the provider's turn, so it goes on when whoever asked has left.
-  free.answer({ status: 200, text: world[lists.ygojson]!.body!, after: 1_500 });
+  free.answer({ status: 200, text: world[lists.ygoprodeck]!.body!, after: 1_500 });
   const { rows: began } = await native.query<{ at: string }>("SELECT clock_timestamp()::text AS at");
-  const { path, headers } = run("ygojson");
+  const { path, headers } = run("ygoprodeck");
   const left = httpRequest({
     host: "127.0.0.1",
     port: bench.native().port,
@@ -228,14 +237,14 @@ export const refreshedAtOnce = withProviders(async (bench, { own, refresh, run, 
   for (let n = 0; n < 50 && status === null; n += 1) {
     await new Promise((resolve) => setTimeout(resolve, 200));
     const { rows } = await native.query<{ status: string | null }>(
-      `SELECT last_run_status AS status FROM ${schedules} WHERE provider_key = 'ygojson'
+      `SELECT last_run_status AS status FROM ${schedules} WHERE provider_key = 'ygoprodeck'
         AND last_run_started_at > $1::timestamptz AND last_run_completed_at >= last_run_started_at`,
       [began[0]!.at],
     );
     status = rows[0]?.status ?? null;
   }
   compare.note("one who left", status === "succeeded" ? null : `left ${status}`);
-  await compare.alone("one who stays", "typescript", run("ygojson"), "front", 200);
+  await compare.alone("one who stays", "typescript", run("ygoprodeck"), "front", 200);
   for (const side of sides) free.asked(side);
 
   // Nobody holds a connection while a provider is asked, nor a second one.
@@ -247,7 +256,7 @@ export const refreshedAtOnce = withProviders(async (bench, { own, refresh, run, 
     DATABASE_POOL_CONNECTION_TIMEOUT_MS: "5000",
   });
   // The sides were not asked as often as each other, so what they keep is not compared any more.
-  for (const provider of ["mtgjson", "ygojson"])
+  for (const provider of ["scryfall", "ygoprodeck"])
     await refresh(`a host with one connection, ${provider}`, "succeeded", provider, { isKept: false });
   await bench.sync();
 });

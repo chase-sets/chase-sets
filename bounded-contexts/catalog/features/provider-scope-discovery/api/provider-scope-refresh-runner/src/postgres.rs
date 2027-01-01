@@ -128,6 +128,12 @@ impl Settings {
             providers: Providers::new(stand_in).ok_or("stand-in")?,
         })
     }
+
+    /// Reads at most `bytes` of a list, for a process with less room than a worker.
+    pub fn with_lists_of(mut self, bytes: usize) -> Self {
+        self.providers = self.providers.with_lists_of(bytes);
+        self
+    }
 }
 
 static SETTINGS: OnceLock<Settings> = OnceLock::new();

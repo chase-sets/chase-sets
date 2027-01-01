@@ -159,6 +159,7 @@ impl Asking {
         let tcgdex = Providers::below(sets::HOST, stand_in.as_deref())?;
         let variable = |name: &str| hosted.setting(name).map(str::to_owned);
         let discovery = Settings::read(variable, stand_in.as_deref()).ok()?;
+        let discovery = discovery.with_lists_of(refresh::LONGEST_LIST);
         let catalog = hosted.database(CATALOG);
         Some(Self {
             controls: Controls::read(|name| hosted.setting(name).map(str::to_owned)).ok()?,

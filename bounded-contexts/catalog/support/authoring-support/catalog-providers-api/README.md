@@ -211,7 +211,7 @@ it. Each becomes a Scope Record as
 
 1. TCGdex's list of sets says neither when a set came out nor what its code is. So `GET https://api.tcgdex.net/v2/...` is
    asked about each proposed Pokemon set that it was seen as, before any is made. It needs no key and costs nothing. Five are
-   asked about at once, each for at most 8 seconds and 16 MiB, and none later than 10 seconds after the request.
+   asked about at once, each for at most 8 seconds and 1 MiB, and none later than 10 seconds after the request.
 2. What the operator sent goes first, then what the proposal has, then what TCGdex says.
 3. A set of the Pokemon TCG Pocket app was never printed and is refused. So is one about which TCGdex gives no usable
    answer, or may not be asked by the rollout controls or for want of one version in force.
@@ -227,13 +227,16 @@ it. Each becomes a Scope Record as
 does the same on a schedule, and [its lane](../../../features/provider-scope-discovery/api/provider-scope-refresh-runner/README.md)
 has the rules: what is asked, what of it is kept and what is proposed.
 
-1. Only providers that cost nothing and have a schedule are asked here: LorcanaJSON, Lorcast, MTGJSON, Scryfall, TCGdex,
-   YGOJSON and YGOPRODeck. Every other name is handed to the TypeScript API before anything is stored.
+1. Lorcast, Scryfall, TCGdex and YGOPRODeck are asked here. They cost nothing and list their sets by themselves.
+   LorcanaJSON, MTGJSON and YGOJSON have one file with all they know, for which this host has no room. They and every
+   other name are handed to the TypeScript API before anything is stored.
 2. It takes the provider's turn, also where the schedule is paused or the turn has not come. So the worker does not ask
    the same provider meanwhile, and not before the next turn.
-3. The lists have 40 seconds, and nothing more is stored after 60. What was kept until then stays, and the turn is given
-   back, so that the worker goes on.
-4. It goes on when whoever asked has left. No connection is held while a provider is asked.
+3. The lists have 40 seconds, and 2 MiB each. A refresh that needs more of either has failed, and the next turn comes
+   after the usual time. Nothing more is stored after 60 seconds. What was kept until then stays, and the turn is given
+   back, so that the worker goes on at its next pass, unless the schedule is paused.
+4. It goes on when whoever asked has left. No connection is held while a provider is asked. It takes 16 MiB of the
+   host's room, so two do not run at once. The one that finds no room in time is handed over.
 5. The body is not read. `failed` is 502, and its `errorMessage` says why, as the schedule's row does. What a provider
    wrote is in neither.
 
