@@ -588,10 +588,8 @@ describeDb("ordering seller order capacity db", () => {
         return store.appendToStreamInTransaction(client, input);
       },
     };
-    await expect(runtime(failing).createOrdersFromCheckout(checkout(), context)).rejects.toBe(originalError);
-    expect(originalError.cause).toBeInstanceOf(AggregateError);
-    expect(originalError.cause).toMatchObject({
-      errors: [expect.objectContaining({ message: "append cause" }), signalError],
+    await expect(runtime(failing).createOrdersFromCheckout(checkout(), context)).rejects.toMatchObject({
+      cause: { errors: [originalError, signalError] },
     });
     const claim = (await getOrderSourceClaim(pools.ordering, "cart-checkout", "chk_failed"))!;
     expect(claim.status).toBe("compensating");
@@ -831,8 +829,7 @@ describeDb("ordering seller order capacity db", () => {
       },
     };
     await expect(runtime(failing, db).createOrdersFromCheckout(checkout(), context)).rejects.toMatchObject({
-      message: "first append failed",
-      cause: { errors: [expect.objectContaining({ message: "compensation failed" })] },
+      message: 'Order source compensation failed after "first append failed": compensation failed',
     });
     const after = await snapshot();
     expect(after.orders).toEqual([]);
@@ -844,6 +841,43 @@ describeDb("ordering seller order capacity db", () => {
     await compensatePendingOrderSourceClaim(pools.ordering, claim, async () => false, reconcileCompensatedSeller);
     expect(await openClaimCount(pools.ordering, "acc_lst_a")).toBe(0);
     expect((await snapshot()).sources).toEqual([]);
+  });
+
+  it("does not call a checkout refused when what it had claimed could not be given back", async () => {
+    await supply();
+    // Another order takes the seller's last place after this checkout was looked at and before it claims one.
+    let others = 0;
+    const wrap =
+      (db: PgQueryable): PgQueryable["query"] =>
+      async <Row = Record<string, unknown>>(sql: string, values?: readonly unknown[]) => {
+        if (sql.includes("INSERT INTO ordering_order_source_claims") && others++ === 0) {
+          await runtime().createOrdersFromCheckout(checkout("chk_first"), context);
+        }
+        if (sql.includes("SET status = 'compensating'")) throw new Error("compensation failed");
+        return db.query<Row>(sql, values);
+      };
+    const failing: PgTransactionalPool = {
+      query: wrap(pools.ordering),
+      connect: async () => {
+        const client = await pools.ordering.connect();
+        return { query: wrap(client), release: client.release.bind(client) };
+      },
+    };
+    const refusal = "No checkout lines are currently fulfillable.";
+    const refused = runtime(undefined, failing).createOrdersFromCheckout(checkout("chk_second"), context);
+    await expect(refused).rejects.toMatchObject({
+      name: "Error",
+      cause: {
+        errors: [
+          expect.objectContaining({ name: "OrderingDomainError", message: refusal }),
+          expect.objectContaining({ message: "compensation failed" }),
+        ],
+      },
+    });
+    await expect(runtime().createOrdersFromCheckout(checkout("chk_third"), context)).rejects.toMatchObject({
+      name: "OrderingDomainError",
+      message: refusal,
+    });
   });
 
   it("migrates pending and created sources and reapplies the compensating status constraint", async () => {
