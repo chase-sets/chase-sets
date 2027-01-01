@@ -58,6 +58,21 @@ async function linkedStreams(db: PgQueryable, externalKeys: readonly string[]) {
   );
 }
 
+/** What the read model shows and what it has not reached yet, each link once. */
+function withStreamHolders(
+  references: readonly Readonly<{ external_key: string; catalog_item_id: string }>[],
+  holders: Awaited<ReturnType<typeof linkedStreams>>,
+) {
+  const all = [
+    ...references.map((row) => ({ externalKey: row.external_key, catalogItemId: row.catalog_item_id })),
+    ...[...holders.values()].flat().map((row) => ({
+      externalKey: row.external_key,
+      catalogItemId: row.stream_id.slice("catalog.item-".length),
+    })),
+  ];
+  return [...new Map(all.map((link) => [`${link.externalKey}|${link.catalogItemId}`, link])).values()];
+}
+
 /**
  * Gives the Items of one scope the TCGplayer product id of their exact printing. Their own card source has
  * no such id, and the marketplace card adds nothing else, so it becomes a reference on the Item that exists
@@ -92,17 +107,18 @@ export async function linkTcgplayerCardProducts(
       [input.scopeRecordId, game === "pokemon" ? "single" : `${game}-card-print`],
     )
   ).rows;
+  const productKeys = input.post.products.flatMap(({ productId }) => [
+    externalKeyOf(productId),
+    ...sharedKeysOf(productId),
+  ]);
   const references = (
     await input.db.query<{ external_key: string; catalog_item_id: string }>(
       `SELECT external_key, catalog_item_id FROM catalog_external_catalog_item_references
         WHERE provider_key = $1 AND (catalog_item_id = ANY($2::text[]) OR external_key = ANY($3::text[]))`,
-      [
-        providerKey,
-        printings.map(({ catalogItemId }) => catalogItemId),
-        input.post.products.flatMap(({ productId }) => [externalKeyOf(productId), ...sharedKeysOf(productId)]),
-      ],
+      [providerKey, printings.map(({ catalogItemId }) => catalogItemId), productKeys],
     )
   ).rows;
+  const holders = await linkedStreams(input.db, productKeys);
   // Every finish, promoted or not: one promoted after the read above must still keep its place.
   const knownFinishes =
     game === "pokemon"
@@ -125,7 +141,7 @@ export async function linkTcgplayerCardProducts(
           products: input.post.products,
           printings,
           knownFinishes,
-          references: references.map((row) => ({ externalKey: row.external_key, catalogItemId: row.catalog_item_id })),
+          references: withStreamHolders(references, holders),
         })
       : matchByVersion(game, input.post.products, printings, references);
   const { commandHandler } = createAggregateCommandHandler({
@@ -140,10 +156,6 @@ export async function linkTcgplayerCardProducts(
       return decideCatalogItem(state, command);
     },
   });
-  const holders = await linkedStreams(
-    input.db,
-    matches.map(({ externalKey }) => externalKey),
-  );
   let recorded = 0;
   const refused: CardProductMatches["exclusions"][number][] = [];
   for (const { product, catalogItemId, externalKey } of matches) {

@@ -239,6 +239,7 @@ describeDb("a set's TCGplayer card request", () => {
       ["itm_ralts", "Ralts", "60", "standard"],
       ["itm_gulpin", "Gulpin", "46", "reverse-holo"],
       ["itm_natu", "Natu", "22", "standard"],
+      ["itm_natu_reverse", "Natu", "22", "reverse-holo"],
       ["itm_xatu", "Xatu", "23", "standard"],
     ] as const) {
       await services.items.commandHandler({
@@ -327,8 +328,8 @@ describeDb("a set's TCGplayer card request", () => {
       unchanged: 0,
       exclusions: [
         { productId: 2, code: "marketplace-product-on-another-item" },
-        { productId: 3, code: "catalog-item-refused" },
         { productId: 5, code: "marketplace-product-on-another-item" },
+        { productId: 3, code: "catalog-item-refused" },
       ],
     });
     const { rows } = await pool.query(
