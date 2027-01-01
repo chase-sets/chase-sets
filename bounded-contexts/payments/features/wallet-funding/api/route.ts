@@ -3,9 +3,13 @@ import { createMiddleware } from "hono/factory";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import { createId, parseStrictTypedUlid, parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { PaymentsDomainError } from "../../../support/runtime-support/common";
+
 import { accountFundingListView, accountFundingView, accountRefundRequestView } from "./account-view";
 import { logWalletFundingFailure } from "./failure-log";
 import type { WalletFundingServices } from "./runtime";
+
+const paymentsTermsRequired =
+  "An account owner must agree to the Payments Terms at /account/consents before adding money.";
 
 function strictId<Prefix extends string>(value: unknown, prefix: Prefix) {
   if (typeof value !== "string") return null;
@@ -30,6 +34,8 @@ async function jsonObject(c: Context<AuthenticatedApiEnv>): Promise<Record<strin
  * be read as a refusal. It is answered here because the shared handler turns some failures into a 409.
  */
 function failure(c: Context<AuthenticatedApiEnv>, error: unknown, code: string) {
+  if (error instanceof PaymentsDomainError && error.code === "funding_payments_terms_required")
+    return c.json({ error: { code: error.code, message: paymentsTermsRequired } }, 400);
   if (error instanceof PaymentsDomainError) return c.json({ error: { code: error.code } }, 400);
   logWalletFundingFailure("a wallet funding request failed", error);
   return c.json({ error: { code } }, 500);
@@ -52,9 +58,14 @@ export function createWalletFundingRoutes(services: WalletFundingServices) {
     const items = await services.list(parseTypedId(c.get("actor")!.accountId, "acc"));
     return c.json({ items: items.map(({ funding_id, state }) => accountFundingListView(funding_id, state)) });
   });
-  app.get("/wallet-fundings/availability", async (c) =>
-    c.json(await services.availability(parseTypedId(c.get("actor")!.accountId, "acc"))),
-  );
+  app.get("/wallet-fundings/availability", async (c) => {
+    const availability = await services.availability(parseTypedId(c.get("actor")!.accountId, "acc"));
+    return c.json(
+      !availability.available && availability.reason === "funding_payments_terms_required"
+        ? { ...availability, message: paymentsTermsRequired }
+        : availability,
+    );
+  });
   app.get("/wallet-fundings/:fundingId", async (c) => {
     const fundingId = strictId(c.req.param("fundingId"), "wfp");
     const state = fundingId && (await services.get(parseTypedId(c.get("actor")!.accountId, "acc"), fundingId));

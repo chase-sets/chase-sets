@@ -39,9 +39,9 @@ const consentRuntimePath = "bounded-contexts/identity/features/consents/api/runt
 
 const expectedConstructions = [
   "bounded-contexts/identity/api.ts :: planPersonalIdentityRegistration",
-  `${consentRuntimePath} :: createConsentRuntime > recordTermsConsent`,
+  `${consentRuntimePath} :: createConsentRuntime > record`,
 ];
-const authorizationOnlyConstructions = [`${consentRuntimePath} :: assertTermsConsentAuthorization`];
+const authorizationOnlyConstructions = [`${consentRuntimePath} :: assertAgreementAuthorization`];
 const expectedHandlerCalls = [`${withdrawRoutePath} :: consentRoutes`];
 const removedConstructions = [
   `${adminQaPath} :: provisionAdminQaActorFixture`,
