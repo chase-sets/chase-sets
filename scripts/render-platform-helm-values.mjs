@@ -113,22 +113,29 @@ const databasePoolMaxByComponent = {
   "platform-api": "6",
   // Must cover every worker runner group summed by the worker's startup
   // capacity assertion: 1 projection + 1 operations + 1 job + 1 inventory-import
-  // + 1 outbound + 1 dispatch + 1 scheduled + 2 wake = 9. One more is spare, so
-  // that the job group can take a second slot.
+  // + 1 outbound + 1 dispatch + 1 scheduled + 2 wake = 9. Production's second
+  // job slot takes the tenth (workerJobRunnerSlots).
   "platform-worker": "10",
   "platform-bootstrap": "4",
 };
 
+/**
+ * Two job lanes at a time. With one, a promotion waited for a whole pass of an import, of seconds to minutes, after
+ * each card. Each lane keeps its own lease and claims, so no lane runs twice.
+ */
+const workerJobRunnerSlots = { WORKER_JOB_MAX_CONCURRENT_RUNNERS: "2" };
+
 export const doksStagingWorkerEnvOverrides = {
-  // DOKS staging keeps operation/job runners at the compact Helm baseline but
+  ...workerJobRunnerSlots,
+  // DOKS staging keeps operation runners at the compact Helm baseline but
   // widens the projection runner group to 4: a ~1.8M-event backlog
   // across ~28 independent projection groups was draining serially through the
   // single default slot, so the 2 large discovery cascade groups monopolised it
   // pass-after-pass and 26 small groups (auth, identity, checkout, ordering,
   // settlement, ...) made zero progress. Groups are independent (own lease +
   // checkpoint), so concurrent runners are safe by design. Runner budget:
-  // 4 projection + 1 operations + 1 job + 1 inventory-import + 1 outbound +
-  // 1 dispatch + 1 scheduled + 3 wake = 13, and one spare as in the baseline.
+  // 4 projection + 1 operations + 2 job + 1 inventory-import + 1 outbound +
+  // 1 dispatch + 1 scheduled + 3 wake = 14.
   // DOKS staging query traffic uses managed transaction pools, so these
   // client-side connections do not add cluster backends; direct relay, waiter, and bootstrap connections remain separately
   // budgeted (see docs/architecture/push-wake-connection-budget.md).
@@ -1257,6 +1264,9 @@ const productionAppComponentLimits = {
   "platform-worker": { cpu: "1500m", memory: "1536Mi" },
 };
 
+/** 1 projection + 1 operations + 2 job + 1 inventory-import + 1 outbound + 1 dispatch + 1 scheduled + 2 wake = 10. */
+export const doksProductionWorkerEnvOverrides = { ...workerJobRunnerSlots };
+
 // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
 const productionApiEnvOverrides = {
   CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
@@ -1286,6 +1296,7 @@ export function buildPlatformHelmProductionValues(options = {}) {
   const productionWorker = {
     terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
     env: components["platform-worker"].env,
+    envOverrides: doksProductionWorkerEnvOverrides,
   };
 
   return {

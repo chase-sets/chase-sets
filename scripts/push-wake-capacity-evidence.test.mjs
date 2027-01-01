@@ -111,7 +111,7 @@ describe("push wake capacity evidence", () => {
       workerCapacity: {
         previousDatabasePoolMax: 10,
         databasePoolMax: 14,
-        configuredRunnerConcurrency: 12,
+        configuredRunnerConcurrency: 14,
         wakeMaxConcurrentRunners: 3,
         wakeStandardLaneRunnerCount: 2,
         steadyStatePoolDelta: 0,

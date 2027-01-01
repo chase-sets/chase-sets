@@ -1063,6 +1063,7 @@ components:
       - name: "WORKER_NATIVE_TURNS"
         value: "small"
     envOverrides:
+      WORKER_JOB_MAX_CONCURRENT_RUNNERS: "2"
       DATABASE_POOL_MAX: "14"
       WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS: "4"
       WORKER_WAKE_MAX_CONCURRENT_RUNNERS: "3"

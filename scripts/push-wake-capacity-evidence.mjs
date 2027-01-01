@@ -264,6 +264,7 @@ export function loadPushWakeCapacityInputs(repoRoot = process.cwd()) {
       doksStagingProjectionMaxConcurrentRunners: Number(
         doksStagingWorkerEnvOverrides.WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS ?? 1,
       ),
+      doksStagingJobMaxConcurrentRunners: Number(doksStagingWorkerEnvOverrides.WORKER_JOB_MAX_CONCURRENT_RUNNERS),
       doksStagingWakeMaxConcurrentRunners: Number(doksStagingWorkerEnvOverrides.WORKER_WAKE_MAX_CONCURRENT_RUNNERS),
       doksStagingWakeStandardLaneRunnerCount: Number(
         doksStagingWorkerEnvOverrides.WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT,
@@ -429,6 +430,7 @@ export function buildPushWakeCapacityEvidence(input) {
       previousDatabasePoolMax: input.defaults.productionWorkerDatabasePoolMax,
       configuredRunnerConcurrency:
         input.defaults.doksStagingProjectionMaxConcurrentRunners +
+        input.defaults.doksStagingJobMaxConcurrentRunners +
         1 +
         1 +
         1 +
