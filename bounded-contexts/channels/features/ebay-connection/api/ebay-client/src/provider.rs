@@ -191,6 +191,31 @@ impl Ebay {
         request.send().await.ok().map(Reply)
     }
 
+    /// Asks eBay, once, to keep or turn on the location `path` names, as the seller whose access token
+    /// this is (`writeEbayLocation`). The status it answers with, or None for no answer. Neither says that
+    /// the location is there, which only eBay's own list does. The caller bounds the time it may take.
+    pub async fn keep_location(
+        &self,
+        path: &str,
+        access_token: &str,
+        body: Option<String>,
+    ) -> Option<u16> {
+        let request = self
+            .client
+            .post(format!("{}{path}", self.base))
+            .bearer_auth(access_token)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT_LANGUAGE, LANGUAGE)
+            .header(header::CONTENT_LANGUAGE, LANGUAGE);
+        let request = match body {
+            Some(body) => request.body(body),
+            // As fetch sends it. The client leaves it out.
+            None => request.header(header::CONTENT_LENGTH, 0),
+        };
+        let reply = Reply(request.send().await.ok()?);
+        (!reply.elsewhere()).then(|| reply.status())
+    }
+
     /// Asks eBay, once, about listings that its Inventory API does not show, as the seller
     /// whose access token this is (`postEbayJson`). `body` is JSON. The status comes with
     /// the answer, so that a refusal is told from what cannot be relied on. None for no

@@ -28,6 +28,12 @@ mod routes;
 mod sale_changes;
 mod sales;
 
+/// How a connection to eBay is changed by who has its seller's answers: the transaction in which every grant
+/// that rests on it has ended.
+pub mod for_ebay {
+    pub use crate::closing::{Fence, Stop, stream};
+}
+
 pub use attention::of_account as attention_of;
 pub use routes::{CONTEXT, PROJECTIONS};
 

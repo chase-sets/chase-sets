@@ -55,6 +55,10 @@ pub(crate) const ASK: &str = "INSERT INTO channels_ebay_listing_checks AS c(bind
     WHERE c.account_id=$2 AND (c.state<>'checking' OR c.fence<>$4)
       AND ($5::jsonb->'action'->>'intent'='scan' OR c.state='complete')
     RETURNING state,checked,total";
+/// Whether a move goes on that began to ask eBay, or is being looked after.
+pub(crate) const GOES_ON: &str = "SELECT state='checking' AND request->'action'->>'intent'='adopt'
+       AND (request ? 'moving' OR (lease_id IS NOT NULL AND due_at>now())) AS moving
+     FROM channels_ebay_listing_checks WHERE binding_id=$1 AND account_id=$2 AND connection_id=$3 FOR UPDATE";
 pub(crate) const TOLD: &str = "SELECT state,checked,total,result,request->'move' AS move,
      request->'action'=$5::jsonb AS same,fence=$4 AS current
    FROM channels_ebay_listing_checks WHERE binding_id=$1 AND account_id=$2 AND connection_id=$3";
@@ -330,6 +334,21 @@ fn told(mut row: Map<String, Value>) -> Result<Shown, Stop> {
         shown.insert("moving".into(), json!({ "done": done, "of": of }));
     }
     Ok(Shown::Check(shown))
+}
+
+/// `mayCheckAgain`: whether a seller who chose anew had asked for a check before, and nothing of it goes
+/// on that must not be given up. It stays so until the transaction ends.
+pub async fn may_check_again(
+    handler: &Handler<'_>,
+    account: &str,
+    connection: &str,
+    binding: &str,
+) -> Result<bool, Error> {
+    let last = handler
+        .rows(GOES_ON, &[&binding, &account, &connection])
+        .await?;
+    let moving = last.first().map(|row| get::<Option<bool>>(row, "moving"));
+    Ok(moving.transpose()?.flatten() == Some(false))
 }
 
 async fn begin(handler: &Handler<'_>, of: &Of<'_>, wish: &Wish) -> Result<Option<Shown>, Error> {

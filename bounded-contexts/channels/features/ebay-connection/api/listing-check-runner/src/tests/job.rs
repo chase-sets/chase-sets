@@ -124,6 +124,8 @@ fn a_check_is_asked_for_with_the_incumbents_statements() {
             &asking::STANDS.replace("::text FROM", " FROM"),
             &text(asking::ASK),
             asking::TOLD,
+            asking::GOES_ON,
+            "return rows[0]?.moving === false;",
             "(row.account_id === target.accountId && (row.state !== \"checking\" || row.fence !== fence) && (request.action.intent === \"scan\" || row.state === \"complete\"));",
             "if (starts && census) { const { intent } = request.action; const reserved = await reserveListingCensus(db, bindingId, intent, census, mayWait, checksKept(intent)); if (\"deferred\" in reserved) return reserved;",
             "if (starts && row?.census_reservation) await settleListingCensus(db, row.census_reservation);",

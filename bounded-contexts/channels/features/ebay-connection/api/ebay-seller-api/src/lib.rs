@@ -1,5 +1,5 @@
-//! What a seller does with their eBay connection: the routes of `ebay-connection/api/route.ts` that ask eBay nothing,
-//! for the platform API's native host. README.md lists them, and those left to the TypeScript.
+//! What a seller does with their eBay connection: the routes of `ebay-connection/api/route.ts`, for the platform
+//! API's native host. README.md lists them, and those left to the TypeScript.
 
 mod connection;
 #[cfg(test)]
@@ -10,6 +10,8 @@ mod matches;
 mod photos;
 mod sales;
 mod settings;
+mod setup;
+mod setup_lists;
 mod signing_in;
 mod stock;
 
@@ -21,7 +23,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_channels_ebay::{
     Custody,
-    postgres::{Credential, Ungranted, granted},
+    postgres::{Credential, Grant, Ungranted, granted},
 };
 use chase_sets_channels_ebay_listing_check_runner::{
     Refusal,
@@ -30,8 +32,8 @@ use chase_sets_channels_ebay_listing_check_runner::{
         state::{Standing, standing},
     },
 };
-use chase_sets_event_store::{Client, Pool, Trace, room::changes_only_databases};
-use chase_sets_inventory_api::for_ebay::Slabs;
+use chase_sets_event_store::{Client, Pool, Session, Trace, room::changes_only_databases};
+use chase_sets_inventory_api::for_ebay::{Places, Slabs};
 use chase_sets_marketplace_public_gallery::{self as gallery, Base};
 use chase_sets_projection_runner::postgres::{Error, Handler};
 use chrono::{DateTime, Utc};
@@ -56,6 +58,7 @@ const MATCHES: &str = "/api/channels/ebay/connections/{id}/listing-matches";
 const LISTINGS: &str = "/api/channels/ebay/connections/{id}/new-listings";
 const STOCK: &str = "/api/channels/ebay/connections/{id}/listing-stock";
 const PHOTOS: &str = "/api/channels/ebay/connections/{id}/listing-photos";
+const SETUP: &str = "/api/channels/ebay/connections/{id}/setup";
 
 const VIEW: &str = "channels.view";
 const MANAGE: &str = "channels.manage";
@@ -94,6 +97,7 @@ pub static CONTEXT: Context = Context {
             rule(Method::GET, STOCK, VIEW, Waits::All),
             rule(Method::GET, PHOTOS, VIEW, Waits::All),
             rule(Method::GET, LABELS, VIEW, Waits::All),
+            rule(Method::GET, SETUP, VIEW, Waits::All),
             rule(Method::POST, DECLINED, MANAGE, Waits::None),
             rule(Method::POST, CHECKED, MANAGE, Waits::None),
             rule(Method::POST, MATCHES, MANAGE, Waits::None),
@@ -101,6 +105,7 @@ pub static CONTEXT: Context = Context {
             rule(Method::POST, STOCK, MANAGE, Waits::None),
             rule(Method::POST, PHOTOS, MANAGE, Waits::None),
             rule(Method::POST, LABELS, MANAGE, Waits::None),
+            rule(Method::POST, SETUP, MANAGE, Waits::None),
         ],
         relayed: &[],
         projections: chase_sets_channels_api::PROJECTIONS,
@@ -113,6 +118,7 @@ pub static CONTEXT: Context = Context {
         optional(settings::PRODUCTION),
         optional(settings::ENVIRONMENT),
         optional(settings::KEYRING),
+        optional(settings::STAND_IN),
         optional(settings::LABELS),
         optional(settings::STOCK),
         optional(settings::PHOTOS),
@@ -150,6 +156,8 @@ struct Sellers {
     photos: Option<Base>,
     /// The graded cards in stock.
     slabs: Slabs,
+    /// Where a seller keeps them.
+    places: Places,
     custody: Arc<Custody>,
     settings: settings::Rest,
 }
@@ -165,6 +173,7 @@ impl Sellers {
             marketplace: hosted.database(MARKETPLACE),
             photos: Base::configured(|name| hosted.setting(name)),
             slabs: Slabs::new(hosted),
+            places: Places::new(hosted),
             custody: Arc::new(settings.custody),
             settings: settings.rest,
         }
@@ -189,6 +198,7 @@ impl Sellers {
         };
         let told = match (rule.path, &rule.method) {
             (CONNECTION, _) => connection::shown(self, of, caller.may(sales::VIEW)).await?,
+            (SETUP, &Method::GET) => setup::shown(self, of).await?,
             (LABELS, &Method::GET) if caller.may(MANAGE) => labels::shown(self, of).await?,
             (MATCHES, &Method::GET) if caller.may(MANAGE) => matches::shown(self, of).await?,
             (LISTINGS, &Method::GET) if caller.may(MANAGE) => listings::shown(self, of).await?,
@@ -204,14 +214,17 @@ impl Sellers {
                 let sent = sent(call.body).await?;
                 labels::changed(self, of, &caller, &sent).await?
             }
-            (MATCHES, &Method::POST) => {
+            (MATCHES | SETUP, &Method::POST) => {
                 let by = By {
                     caller: &caller,
                     trace: call.trace,
                     commits: &call.commits,
                 };
                 let sent = sent(call.body).await?;
-                matches::changed(self, of, &by, &sent).await?
+                match rule.path {
+                    MATCHES => matches::changed(self, of, &by, &sent).await?,
+                    _ => setup::changed(self, of, &by, &sent).await?,
+                }
             }
             (LISTINGS, &Method::POST) => {
                 let sent = sent(call.body).await?;
@@ -298,7 +311,7 @@ type Done<T> = Result<Result<T, &'static str>, Error>;
 async fn within<T, F>(db: &Pool, work: F) -> Result<T, Stop>
 where
     T: Send + 'static,
-    F: AsyncFnOnce(&Handler<'_>) -> Done<T> + Send + 'static,
+    F: AsyncFnOnce(&mut Handler<'_>) -> Done<T> + Send + 'static,
 {
     inside(db, CHANNELS, work).await
 }
@@ -307,21 +320,46 @@ where
 async fn inside<T, F>(db: &Pool, context: &'static str, work: F) -> Result<T, Stop>
 where
     T: Send + 'static,
-    F: AsyncFnOnce(&Handler<'_>) -> Done<T> + Send + 'static,
+    F: AsyncFnOnce(&mut Handler<'_>) -> Done<T> + Send + 'static,
 {
     let failed = |why| Stop::Failed(Failed::from(why));
-    let wakes = db.wakes().is_some();
     let mut session = db.session().await.map_err(failed)?;
     session.begin().await.map_err(failed)?;
+    finished(session, context, db.wakes().is_some(), work).await
+}
+
+/// Does the rest of a transaction that was begun.
+async fn finished<T, F>(
+    session: Session,
+    context: &'static str,
+    wakes: bool,
+    work: F,
+) -> Result<T, Stop>
+where
+    T: Send + 'static,
+    F: AsyncFnOnce(&mut Handler<'_>) -> Done<T> + Send + 'static,
+{
+    let failed = |why| Stop::Failed(Failed::from(why));
     let lent = async move |client: &Client, awaited: &dyn Fn() -> bool| {
-        let handler = Handler::for_request(client, awaited, context, wakes);
-        work(&handler).await
+        let mut handler = Handler::for_request(client, awaited, context, wakes);
+        work(&mut handler).await
     };
     let (mut session, done) = session.lend(lent).await.map_err(failed)?;
     let done = done.map_err(|error| Failed(format!("a statement failed: {error:?}")))?;
     let done = done.map_err(Stop::Refused)?;
     session.commit().await.map_err(failed)?;
     Ok(done)
+}
+
+/// What eBay can be asked with for this seller (`withSellerSetupCredential`). Their binding stays locked until
+/// the transaction ends.
+async fn granted_to(handler: &Handler<'_>, custody: &Custody, of: &Of) -> Done<Grant> {
+    let granted = granted(handler, custody, &of.account, &of.connection).await?;
+    Ok(granted.map_err(|why| match why {
+        Ungranted::Here => "unavailable",
+        Ungranted::Missing => "stale-authorization",
+        Ungranted::NotCurrent => "credential-not-current",
+    }))
 }
 
 /// The seller's current credential, which opens, and what they chose for eBay, whose rows stay locked
@@ -331,11 +369,9 @@ async fn chosen(handler: &Handler<'_>, custody: &Custody, of: &Of) -> Done<(Cred
         account,
         connection,
     } = of;
-    let credential = match granted(handler, custody, account, connection).await? {
+    let credential = match granted_to(handler, custody, of).await? {
         Ok(granted) => granted.credential,
-        Err(Ungranted::Here) => return Ok(Err("unavailable")),
-        Err(Ungranted::Missing) => return Ok(Err("stale-authorization")),
-        Err(Ungranted::NotCurrent) => return Ok(Err("credential-not-current")),
+        Err(why) => return Ok(Err(why)),
     };
     match standing(handler, &credential, account, connection).await {
         Ok(standing) => Ok(Ok((credential, standing))),

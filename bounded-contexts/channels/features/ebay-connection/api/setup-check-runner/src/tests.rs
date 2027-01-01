@@ -388,6 +388,39 @@ fn a_problem_is_named_once_in_the_order_the_seller_chose() {
     assert!(!stops(&problems[3..4], "a") && !stops(&[], "a"));
 }
 
+/// As `ebay-seller-setup-observation.test.ts` has it.
+#[test]
+fn what_was_recorded_is_overruled_only_by_a_whole_list_that_has_the_item_again() {
+    let whole = || {
+        let policies = KINDS
+            .iter()
+            .map(|kind| (kind.name, usable([format!("{}-1", kind.name)])));
+        let mut lists: HashMap<&str, Listed> = policies.collect();
+        lists.insert(LOCATION, usable(["a".into()]));
+        lists
+    };
+    let choice = chosen(&["a"]);
+    let gone = || problem("payment", "payment-1", Reason::Missing);
+    let is =
+        |recorded: &[Problem], lists: &HashMap<&str, Listed>| current(recorded, &choice, lists);
+    assert_eq!(is(&[gone()], &whole()), (vec![], true));
+    assert_eq!(is(&[], &whole()), (vec![], false));
+    // An empty list neither says nor begins that something is gone, and one that is not whole says nothing.
+    let mut empty = whole();
+    empty.insert("payment", Listed::new());
+    assert_eq!(is(&[gone()], &empty), (vec![gone()], false));
+    assert_eq!(is(&[], &empty), (vec![], false));
+    let mut partial = whole();
+    partial.remove("payment");
+    assert_eq!(is(&[gone()], &partial), (vec![gone()], false));
+    let mut motors = whole();
+    motors.insert("payment", [("payment-1".into(), false)].into());
+    let unusable = problem("payment", "payment-1", Reason::Unusable);
+    assert_eq!(is(&[gone()], &motors), (vec![unusable], false));
+    let off = problem(LOCATION, "a", Reason::Unusable);
+    assert_eq!(is(&[off, gone()], &empty), (vec![gone()], true));
+}
+
 /// What the incumbent makes of each of these was recorded.
 #[test]
 fn what_a_check_recorded_is_read_as_the_incumbent_reads_it() {
@@ -942,6 +975,10 @@ mod job {
             (written, &schedule),
             (SELECTION, &flat(SELECTION_TS)),
             (PROBLEMS, &flat(PROBLEMS_TS)),
+            (
+                &AGAIN.replace("$4::text::timestamptz", "$4::timestamptz"),
+                &flat(PROBLEMS_TS),
+            ),
         ] {
             let sql = flat(sql);
             assert!(incumbent.contains(&sql), "{sql}");

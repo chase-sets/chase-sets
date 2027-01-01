@@ -22,6 +22,7 @@ const CONFIGURATION_TS: &str = include_str!("../../../domain/configuration.ts");
 const CODECS_TS: &str = include_str!("../../../../credentials/domain/codecs.ts");
 const CREDENTIALS_TS: &str = include_str!("../../../../credentials/api/runtime.ts");
 const OAUTH_TS: &str = include_str!("../../../domain/oauth.ts");
+const LOCATION_TS: &str = include_str!("../../setup-location.ts");
 const FETCH_TS: &str = include_str!("../../ebay-fetch.ts");
 const AT: &str = "2026-12-24T00:00:00.000Z";
 
@@ -188,7 +189,7 @@ async fn every_call_as_a_seller_names_its_language() {
         document: "<a/>",
     };
     let body = || Some("{}".to_owned());
-    for call in 0..12 {
+    for call in 0..14 {
         let (ebay, listener) = stand_in().await;
         let fed = async |step| ebay.feed(step, "t").await.map(|reply| reply.status());
         let sent = async |call| ebay.send(call, "/a", "t").await.map(|said| said.status);
@@ -213,6 +214,8 @@ async fn every_call_as_a_seller_names_its_language() {
                 8 => fed(Feed::Answers("1")).await,
                 9 => sent(Call::Get).await,
                 10 => sent(Call::Put("{}".to_owned())).await,
+                11 => ebay.keep_location("/a", "t", None).await,
+                12 => ebay.keep_location("/a", "t", body()).await,
                 _ => sent(Call::Post(body())).await,
             }
         };
@@ -221,6 +224,46 @@ async fn every_call_as_a_seller_names_its_language() {
     }
     let rule = "headers: { \"accept-language\": \"en-US\", ...Object.fromEntries(new Headers(init?.headers)) },";
     assert!(flat(FETCH_TS).contains(rule));
+}
+
+/// A location is asked for once, with a length even where nothing is sent, and never where eBay points.
+#[tokio::test]
+async fn a_location_is_asked_for_as_the_incumbent_does() {
+    for (body, status, expected) in [
+        (None, "204 A", Some(204)),
+        (Some("{\"a\":1}"), "400 A", Some(400)),
+        (Some("{}"), "302 A\r\nLocation: /b", None),
+    ] {
+        let (ebay, listener) = stand_in().await;
+        let ask = ebay.keep_location("/a/b", "t", body.map(str::to_owned));
+        let answer = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !whole(&request) {
+                assert_ne!(stream.read_buf(&mut request).await.unwrap(), 0);
+            }
+            let reply = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n");
+            stream.write_all(reply.as_bytes()).await.unwrap();
+            String::from_utf8(request).unwrap()
+        };
+        let (said, request) = tokio::join!(ask, answer);
+        assert_eq!(said, expected, "{status}");
+        let (head, sent) = request.split_once("\r\n\r\n").unwrap();
+        let head = head.to_ascii_lowercase();
+        assert!(head.starts_with("post /a/b http/1.1\r\n"), "{head}");
+        for line in [
+            "authorization: bearer t",
+            "content-type: application/json",
+            "accept-language: en-us",
+            "content-language: en-us",
+            &format!("content-length: {}", body.unwrap_or_default().len()),
+        ] {
+            assert_eq!(head.lines().filter(|it| *it == line).count(), 1, "{line}");
+        }
+        assert_eq!(sent, body.unwrap_or_default());
+    }
+    let rule = "headers: { authorization: `Bearer ${accessToken}`, \"content-type\": \"application/json\", \"Accept-Language\": \"en-US\", \"Content-Language\": \"en-US\", }, body, }); await response.body?.cancel();";
+    assert!(flat(LOCATION_TS).contains(rule));
 }
 
 /// eBay's limit counts for a move whatever comes with it. Any other answer has to be JSON.
@@ -762,8 +805,12 @@ fn a_connection_is_what_its_history_says() {
         let version = i64::try_from(length).unwrap();
         assert_eq!((read.status, read.version), (status, version));
         assert_eq!(
-            (read.account.as_str(), read.provider.as_str()),
-            ("acc_1", "ebay")
+            (
+                read.account.as_str(),
+                read.provider.as_str(),
+                read.environment.as_str()
+            ),
+            ("acc_1", "ebay", "sandbox")
         );
     }
     assert_eq!(read_connection(&history(&whole), "chn_2"), None);

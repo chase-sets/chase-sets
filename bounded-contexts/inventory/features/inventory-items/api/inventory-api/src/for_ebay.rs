@@ -7,12 +7,13 @@ use crate::{
     acquired::{self, Acquired},
     certificates::{self, key},
     digest,
+    location_changes::{ARCHIVED, CREATED, UPDATED, stream as place_stream},
     mutations::{Making, Stop, Work, text},
     new_items::{self, Item},
     routes, stock,
 };
 use chase_sets_api_mounts::{Caller, Commits, Failed, Hosted, rows};
-use chase_sets_event_store::{Pool, Trace, Type, column, read_stream};
+use chase_sets_event_store::{Pool, Stored, Trace, Type, column, read_stream};
 use chase_sets_inventory_draft_listing_message::{Authority, Message, VERSION, has_place};
 use chase_sets_projection_runner::{js, postgres::row::node_row, time};
 use serde_json::{Value, json};
@@ -152,6 +153,76 @@ impl Slabs {
             }
         }
     }
+}
+
+/// The places sellers keep stock in, as their own events tell of them (`createStorageLocationAuthority`).
+pub struct Places(Pool);
+
+/// A place that is in use.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Place {
+    /// How many events it has. Another number means that it has changed.
+    pub revision: i64,
+    /// Where it ships from, without the street or whom to call.
+    pub from: Option<ShipsFrom>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ShipsFrom {
+    pub name: String,
+    pub postal_code: String,
+    pub country: String,
+}
+
+impl Places {
+    /// # Panics
+    /// When the host has no database of Inventory, as [`Hosted::database`] says.
+    pub fn new(hosted: &Hosted) -> Self {
+        Self(hosted.database(NAME))
+    }
+
+    /// The account's own place of that id, or none for one that is somebody else's or was put away.
+    pub async fn of(&self, account: &str, id: &str) -> Result<Option<Place>, Failed> {
+        let mut session = self.0.session().await?;
+        let history = read_stream(&mut session, &place_stream(id), usize::MAX).await;
+        let history = history.map_err(|why| Failed(format!("a place cannot be read: {why:?}")))?;
+        standing(&history, account, id)
+    }
+}
+
+/// `evolveStorageLocation`
+fn standing(history: &[Stored], account: &str, id: &str) -> Result<Option<Place>, Failed> {
+    let (mut is_theirs, mut is_away, mut told) = (false, false, None);
+    for event in history {
+        let says = |name: &str| event.payload[name].as_str();
+        match event.kind.as_str() {
+            CREATED => {
+                is_theirs =
+                    says("storageLocationId") == Some(id) && says("accountId") == Some(account);
+                (is_away, told) = (false, Some(&event.payload));
+            }
+            UPDATED => told = Some(&event.payload),
+            ARCHIVED => is_away = true,
+            _ => return Err(Failed("a stored event is not one of a place".into())),
+        }
+    }
+    let (Some(told), Some(last)) = (told.filter(|_| is_theirs && !is_away), history.last()) else {
+        return Ok(None);
+    };
+    let address = &told["shipFromAddress"];
+    let text = |value: &Value| value.as_str().map(str::to_owned).ok_or_else(rows::unread);
+    let from = match address {
+        Value::Null => None,
+        _ => Some(ShipsFrom {
+            name: text(&told["name"])?,
+            postal_code: text(&address["postalCode"])?,
+            country: text(&address["country"])?,
+        }),
+    };
+    Ok(Some(Place {
+        revision: last.version,
+        from,
+    }))
 }
 
 /// What is not refused, or None where the caller is told that it cannot be.
@@ -297,6 +368,59 @@ mod tests {
         let one = id("acc_1", "ebay:sandbox:110");
         assert_eq!(one, "f0b5a0badde4e0f45120366239b6c190");
         assert_ne!(one, id("acc_2", "ebay:sandbox:110"));
+    }
+
+    #[test]
+    fn a_place_is_what_its_events_left_of_it() {
+        let address = |code: &str| json!({ "line1": "1 A", "postalCode": code, "country": "US" });
+        let event = |kind: &str, payload: Value| Stored {
+            id: String::new(),
+            version: 0,
+            position: 0,
+            kind: kind.into(),
+            payload,
+            metadata: Value::Null,
+            performed_by_user_id: String::new(),
+            for_account_id: String::new(),
+        };
+        let made = json!({ "storageLocationId": "loc_1", "accountId": "acc_1", "name": "Shelf", "shipFromAddress": null });
+        let moved = json!({ "name": "Shop", "shipFromAddress": address("62701") });
+        let all = [
+            event(CREATED, made.clone()),
+            event(UPDATED, moved),
+            event(ARCHIVED, json!({})),
+        ];
+        let of = |many: usize, account: &str, id: &str| {
+            let mut history = all[..many].to_vec();
+            for (event, version) in history.iter_mut().zip(1..) {
+                event.version = version;
+            }
+            standing(&history, account, id).unwrap()
+        };
+        let bare = Place {
+            revision: 1,
+            from: None,
+        };
+        assert_eq!(of(1, "acc_1", "loc_1"), Some(bare));
+        let from = ShipsFrom {
+            name: "Shop".into(),
+            postal_code: "62701".into(),
+            country: "US".into(),
+        };
+        let moved = Place {
+            revision: 2,
+            from: Some(from),
+        };
+        assert_eq!(of(2, "acc_1", "loc_1"), Some(moved));
+        for (many, account, id) in [
+            (0, "acc_1", "loc_1"),
+            (3, "acc_1", "loc_1"),
+            (2, "acc_2", "loc_1"),
+            (2, "acc_1", "loc_2"),
+        ] {
+            assert_eq!(of(many, account, id), None);
+        }
+        assert!(standing(&[event("inventory.other", made)], "acc_1", "loc_1").is_err());
     }
 
     #[test]

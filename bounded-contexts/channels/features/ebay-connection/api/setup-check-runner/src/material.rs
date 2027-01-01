@@ -108,7 +108,8 @@ pub struct Kind {
     /// What a seller's choice names it.
     pub name: &'static str,
     list: &'static str,
-    id: &'static str,
+    /// The member an item has its id in.
+    pub id: &'static str,
     pub(crate) item: Shape,
 }
 
@@ -288,6 +289,19 @@ impl Kind {
         }
         Some(listed)
     }
+
+    /// What `listed` took an answer for, as eBay says it.
+    pub fn items(&self, answer: Value) -> Vec<Value> {
+        taken(answer, self.list)
+    }
+}
+
+/// What an answer has under this name. eBay leaves an empty list out.
+fn taken(mut answer: Value, name: &str) -> Vec<Value> {
+    match answer.get_mut(name).map(Value::take) {
+        Some(Value::Array(items)) => items,
+        _ => Vec::new(),
+    }
 }
 
 /// A seller's eBay locations, which are listed in pages.
@@ -298,6 +312,14 @@ pub struct Locations {
 }
 
 impl Locations {
+    /// The member a location has its key in.
+    pub const ID: &'static str = "merchantLocationKey";
+
+    /// What `take` took a page for, as eBay says it.
+    pub fn items(page: Value) -> Vec<Value> {
+        taken(page, "locations")
+    }
+
     /// Where the next page is. It never comes from a link of eBay's.
     pub fn path(&self) -> String {
         format!("{LOCATIONS}?offset={}&limit={PAGE}", self.listed.len())
@@ -328,7 +350,7 @@ impl Locations {
         self.total = Some(total);
         for item in items {
             let on = item["merchantLocationStatus"] != "DISABLED";
-            add(&mut self.listed, &LOCATION, "merchantLocationKey", item, on)?;
+            add(&mut self.listed, &LOCATION, Self::ID, item, on)?;
         }
         let whole = self.listed.len() == total;
         // The count and eBay's own link must agree on whether another page follows.
