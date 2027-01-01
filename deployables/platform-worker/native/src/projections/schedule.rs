@@ -562,7 +562,7 @@ impl Turns<'_> {
     /// Asks the group's socket, and tells that its turn began and ended.
     async fn ask(&self, group: usize, verb: &str) -> Result<String, Cause> {
         let hosted = self.hosted[group];
-        self.places.share(hosted.name, self.shares[group].as_ref());
+        self.places.asks(hosted.name, self.shares[group].as_ref());
         self.told.line(wire::turn(hosted.name, false));
         let reply = ask(hosted.path, verb, &hosted.attested).await;
         self.told.line(wire::turn(hosted.name, true));

@@ -1,5 +1,5 @@
 //! How each projection group fares, as the alerts and the dashboard read it: the gauges that the
-//! TypeScript worker exports for its groups (`recordProjectionStatus` and `trackProjectionPasses` in
+//! TypeScript worker exports for its groups (`recordProjectionStatus`, `trackProjectionPasses` and `trackScheduleWait` in
 //! `infrastructure/observability/index.ts`), by the same names and labels, from what the groups'
 //! schedule tells.
 use crate::{heard::object, known};
@@ -168,6 +168,9 @@ struct Groups {
     passes: BTreeMap<&'static str, Pass>,
     /// The contexts that the schedule cannot read.
     unread: BTreeSet<String>,
+    /// Since when a group with something to do has had no turn.
+    waits: Duration,
+    environment: &'static str,
 }
 
 #[derive(Clone)]
@@ -180,6 +183,8 @@ impl Passes {
         Self(Arc::new(Mutex::new(Groups {
             passes: passes.collect(),
             unread: BTreeSet::new(),
+            waits: Duration::ZERO,
+            environment,
         })))
     }
 
@@ -194,10 +199,17 @@ impl Passes {
         };
         let is = |name: &str, value: &str| event.get(name).is_some_and(|of| of == value);
         let mut groups = self.groups();
-        let Groups { passes, unread } = &mut *groups;
+        let Groups {
+            passes,
+            unread,
+            waits,
+            ..
+        } = &mut *groups;
         if is("event", "unread") {
             *unread = names(&event).collect();
         } else if is("event", "looked") {
+            let waited = event.get("waitedMs").and_then(Value::as_u64);
+            *waits = now.saturating_sub(Duration::from_millis(waited.unwrap_or(0)));
             // Every group is looked at each time, so what was told of them still holds.
             for pass in passes.values_mut() {
                 let is_read = !pass.contexts.iter().any(|name| unread.contains(name));
@@ -239,8 +251,26 @@ impl Passes {
         values.collect()
     }
 
+    /// For how long a group with something to do has had no turn. It goes on rising while the schedule
+    /// tells nothing.
+    fn waited(&self, now: Duration) -> f64 {
+        now.saturating_sub(self.groups().waits).as_secs_f64()
+    }
+
     /// Call it once, after the exporter has started.
     pub fn export(&self, now: fn() -> Duration) {
+        let environment = {
+            let mut groups = self.groups();
+            groups.waits = now();
+            groups.environment
+        };
+        let passes = self.clone();
+        gauge(WAITED, move || {
+            [(
+                passes.waited(now()),
+                vec![KeyValue::new("environment", environment)],
+            )]
+        });
         for (of, name) in GAUGES {
             let passes = self.clone();
             gauge(name, move || passes.values(of, now()));
@@ -257,6 +287,7 @@ enum Gauge {
     Progressed,
 }
 
+const WAITED: &str = "chase_sets_projection_schedule_waited_seconds";
 const GAUGES: [(Gauge, &str); 5] = [
     (Gauge::Blocked, "chase_sets_projection_blocked_streams"),
     (Gauge::Poison, "chase_sets_projection_poison_events"),

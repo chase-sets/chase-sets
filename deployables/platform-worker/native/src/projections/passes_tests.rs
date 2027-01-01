@@ -17,8 +17,14 @@ fn the_typescript_is_the_one_this_follows() {
         (
             OBSERVABILITY,
             "const PROJECTION_PASS_RETRY_GAP_MS",
-            "/**\n * Publishes how long the longest",
+            "/**\n * Publishes since when",
             0x121b_4ac1_69aa_16fd_u64,
+        ),
+        (
+            OBSERVABILITY,
+            "export function trackScheduleWait(",
+            "/**\n * Publishes how long the longest",
+            0x4065_3155_2a1c_0827_u64,
         ),
         (
             SCHEDULE,
@@ -280,6 +286,16 @@ fn what_is_told_of_a_group_holds_while_its_contexts_are_read() {
     passes.hear(r#"{"event":"unread","contexts":[]}"#, seconds(240));
     passes.hear(r#"{"event":"looked"}"#, seconds(260));
     assert_eq!(observed(900), Some(560.0));
+}
+
+#[test]
+fn a_wait_goes_on_rising_while_the_schedule_tells_nothing() {
+    let passes = passes("category");
+    passes.hear(r#"{"event":"looked","waitedMs":0}"#, seconds(1_000));
+    assert_eq!(passes.waited(seconds(1_030)), 30.0);
+    passes.hear(r#"{"event":"looked","waitedMs":90000}"#, seconds(1_030));
+    assert_eq!(passes.waited(seconds(1_030)), 90.0);
+    assert_eq!(passes.waited(seconds(1_700)), 760.0);
 }
 
 /// The TypeScript worker cuts a label to 80 characters and replaces any but these.
