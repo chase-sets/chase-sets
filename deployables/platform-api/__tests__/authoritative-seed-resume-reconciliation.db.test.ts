@@ -71,7 +71,7 @@ describe("authoritative seed resume", () => {
     expect(frozenSeedIdentityCorpus, "the pinned corpus literal must be in canonical sorted order").toEqual(
       [...frozenSeedIdentityCorpus].sort(),
     );
-    expect(frozenSeedIdentityCorpus, "the frozen corpus cardinality must remain exact").toHaveLength(298);
+    expect(frozenSeedIdentityCorpus, "the frozen corpus cardinality must remain exact").toHaveLength(301);
 
     const runtime = createHost();
     await exerciseRetainedBasePayoutFeeCompatibility(runtime);

@@ -252,9 +252,9 @@ export async function seedMagicComponents(
     const componentId = catalogSeedIds.components.magicCardProductResolution as ComponentId;
     const streamId = `catalog.component-${componentId}`;
 
-    if (!(
-      options.reconcileExisting && (await componentExists(services, componentId, "magic-card-product-resolution"))
-    )) {
+    if (
+      !(options.reconcileExisting && (await componentExists(services, componentId, "magic-card-product-resolution")))
+    ) {
       await sendSeedCommand(services.components.commandHandler, streamId, {
         type: "CreateComponent",
         componentId,
@@ -277,9 +277,9 @@ export async function seedMagicComponents(
     const componentId = catalogSeedIds.components.magicSealedProductIdentity as ComponentId;
     const streamId = `catalog.component-${componentId}`;
 
-    if (!(
-      options.reconcileExisting && (await componentExists(services, componentId, "magic-sealed-product-identity"))
-    )) {
+    if (
+      !(options.reconcileExisting && (await componentExists(services, componentId, "magic-sealed-product-identity")))
+    ) {
       await sendSeedCommand(services.components.commandHandler, streamId, {
         type: "CreateComponent",
         componentId,
@@ -324,9 +324,9 @@ export async function seedOnePieceComponents(
     const componentId = catalogSeedIds.components.onePieceCardPrintIdentity as ComponentId;
     const streamId = `catalog.component-${componentId}`;
 
-    if (!(
-      options.reconcileExisting && (await componentExists(services, componentId, "one-piece-card-print-identity"))
-    )) {
+    if (
+      !(options.reconcileExisting && (await componentExists(services, componentId, "one-piece-card-print-identity")))
+    ) {
       await sendSeedCommand(services.components.commandHandler, streamId, {
         type: "CreateComponent",
         componentId,
@@ -363,9 +363,11 @@ export async function seedOnePieceComponents(
     const componentId = catalogSeedIds.components.onePieceCardProductResolution as ComponentId;
     const streamId = `catalog.component-${componentId}`;
 
-    if (!(
-      options.reconcileExisting && (await componentExists(services, componentId, "one-piece-card-product-resolution"))
-    )) {
+    if (
+      !(
+        options.reconcileExisting && (await componentExists(services, componentId, "one-piece-card-product-resolution"))
+      )
+    ) {
       await sendSeedCommand(services.components.commandHandler, streamId, {
         type: "CreateComponent",
         componentId,
@@ -388,9 +390,11 @@ export async function seedOnePieceComponents(
     const componentId = catalogSeedIds.components.onePieceSealedProductIdentity as ComponentId;
     const streamId = `catalog.component-${componentId}`;
 
-    if (!(
-      options.reconcileExisting && (await componentExists(services, componentId, "one-piece-sealed-product-identity"))
-    )) {
+    if (
+      !(
+        options.reconcileExisting && (await componentExists(services, componentId, "one-piece-sealed-product-identity"))
+      )
+    ) {
       await sendSeedCommand(services.components.commandHandler, streamId, {
         type: "CreateComponent",
         componentId,
@@ -476,9 +480,9 @@ export async function seedLorcanaComponents(
     const componentId = catalogSeedIds.components.lorcanaCardProductResolution as ComponentId;
     const streamId = `catalog.component-${componentId}`;
 
-    if (!(
-      options.reconcileExisting && (await componentExists(services, componentId, "lorcana-card-product-resolution"))
-    )) {
+    if (
+      !(options.reconcileExisting && (await componentExists(services, componentId, "lorcana-card-product-resolution")))
+    ) {
       await sendSeedCommand(services.components.commandHandler, streamId, {
         type: "CreateComponent",
         componentId,
@@ -501,9 +505,9 @@ export async function seedLorcanaComponents(
     const componentId = catalogSeedIds.components.lorcanaSealedProductIdentity as ComponentId;
     const streamId = `catalog.component-${componentId}`;
 
-    if (!(
-      options.reconcileExisting && (await componentExists(services, componentId, "lorcana-sealed-product-identity"))
-    )) {
+    if (
+      !(options.reconcileExisting && (await componentExists(services, componentId, "lorcana-sealed-product-identity")))
+    ) {
       await sendSeedCommand(services.components.commandHandler, streamId, {
         type: "CreateComponent",
         componentId,
@@ -585,9 +589,9 @@ export async function seedYugiohComponents(
     const componentId = catalogSeedIds.components.yugiohCardProductResolution as ComponentId;
     const streamId = `catalog.component-${componentId}`;
 
-    if (!(
-      options.reconcileExisting && (await componentExists(services, componentId, "yugioh-card-product-resolution"))
-    )) {
+    if (
+      !(options.reconcileExisting && (await componentExists(services, componentId, "yugioh-card-product-resolution")))
+    ) {
       await sendSeedCommand(services.components.commandHandler, streamId, {
         type: "CreateComponent",
         componentId,
@@ -610,9 +614,9 @@ export async function seedYugiohComponents(
     const componentId = catalogSeedIds.components.yugiohSealedProductIdentity as ComponentId;
     const streamId = `catalog.component-${componentId}`;
 
-    if (!(
-      options.reconcileExisting && (await componentExists(services, componentId, "yugioh-sealed-product-identity"))
-    )) {
+    if (
+      !(options.reconcileExisting && (await componentExists(services, componentId, "yugioh-sealed-product-identity")))
+    ) {
       await sendSeedCommand(services.components.commandHandler, streamId, {
         type: "CreateComponent",
         componentId,

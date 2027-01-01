@@ -5,6 +5,7 @@ import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { CatalogServices } from "../../../support/authoring-support/services";
+import { itemProductsSql } from "../../product-measures/read-model/item-products.test-support";
 import { useSeededCatalogDatabase } from "../../source-observations/tests/seeded-catalog-database";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -12,7 +13,7 @@ if (!databaseBaseUrl && process.env.CI) {
   throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
 }
 
-const { blueprints, categories, fields } = catalogSeedIds;
+const { blueprints, categories, dimensions, fields } = catalogSeedIds;
 const context = {
   tenantId: "tnt_identity",
   audit: { performedByUserId: "usr_catalog_operator", forAccountId: "acc_identity_system" },
@@ -99,19 +100,21 @@ const text = (en: string) => ({ defaultLocale: "en", values: { en } });
         { status: "active", language_code: language, category_ids: [categories.collectibleCards], title, subtitle },
       ]);
 
-      const measured = await pool.query<{ version: string; products: number }>(
-        `SELECT measure_snapshot->>'measureVersion' AS version, count(*)::int AS products
-       FROM catalog_resolved_product_measures WHERE catalog_item_id = $1 GROUP BY 1 ORDER BY 1`,
-        [itemId],
-      );
-      expect(measured.rows.map(({ version }) => version)).toEqual([
-        "collectible-card-graded-slab:v1",
-        "collectible-card-raw-single:v1",
-      ]);
-      // Every condition is measured, and the grades that each company gives.
-      const [slabs, raw] = measured.rows.map(({ products }) => products);
-      expect(raw).toBe(Object.keys(catalogSeedIds.dimensions.condition.optionIds).length);
-      expect(slabs).toBeGreaterThanOrEqual(Object.keys(catalogSeedIds.dimensions.gradingCompany.optionIds).length);
+      const { rows: measured } = await pool.query<{
+        selected_options: readonly { dimensionId: string; optionId: string }[];
+        measure_snapshot: { measureVersion: string };
+      }>(itemProductsSql, [itemId]);
+      const chosen = (measureVersion: string, dimensionId: string) =>
+        measured
+          .filter(({ measure_snapshot: measure }) => measure.measureVersion === measureVersion)
+          .flatMap(({ selected_options: options }) => options.filter((option) => option.dimensionId === dimensionId))
+          .map(({ optionId }) => optionId);
+      // Every condition and every company is measured, each by its own profile and nothing by another.
+      const raw = chosen("collectible-card-raw-single:v1", dimensions.condition.dimensionId);
+      const slabs = chosen("collectible-card-graded-slab:v1", dimensions.gradingCompany.dimensionId);
+      expect(raw.sort()).toEqual(Object.values(dimensions.condition.optionIds).sort());
+      expect([...new Set(slabs)].sort()).toEqual(Object.values(dimensions.gradingCompany.optionIds).sort());
+      expect(raw.length + slabs.length).toBe(measured.length);
     },
   );
 
