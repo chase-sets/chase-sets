@@ -1354,7 +1354,7 @@ async function fillMissingRarity(
   const field = missingRarityField(snapshot, plan, resolvedConflicts);
   if (!field) return false;
   try {
-    return await writeMissingRarity(ports, unit, snapshot, plan, field);
+    return await writeMissingRarity(ports, unit, resolvedConflicts, snapshot, plan, field);
   } catch (error) {
     // The promotion itself is complete; a target this may not write now keeps its missing field.
     if (isCandidateAssetReplayRefusal(error)) return false;
@@ -1392,6 +1392,7 @@ const englishPrintMetadataKey = "rarityFromEnglishObservationId";
 async function writeMissingRarity(
   ports: CatalogMergeCandidateApplicationPorts,
   unit: ApplicationUnit,
+  resolvedConflicts: readonly CatalogMergeCandidateConflictResolution[],
   snapshot: CatalogMergeCandidateReviewSnapshot,
   plan: CatalogMergeCandidatePromotionPlan,
   field: CorrectableField,
@@ -1403,9 +1404,17 @@ async function writeMissingRarity(
   if (!acceptsRarity(item, history, field.fieldId, unit.candidateId, "own")) return false;
 
   const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot);
+  // A record that states the card's rarity since can also state another finish of the same card.
+  const finishFieldId = correctableFinishFieldId(snapshot, plan, resolvedConflicts);
+  const refinished = finishFieldId
+    ? await refinishedMembers(ports, unit, snapshot, members, isCorrectedBy(history, finishFieldId, unit.candidateId))
+    : [];
   const authors = await resolveCurrentAuthors(
     ports,
-    members.filter(({ approved, current }) => identifiesSameProduct(approved.normalized, current.normalized)),
+    members.filter(
+      (member) =>
+        refinished.includes(member) || identifiesSameProduct(member.approved.normalized, member.current.normalized),
+    ),
   );
   if (authors.length === 0) return false;
   const statesRarity = authors.some((author) => statedFact("rarity", author, snapshot) !== null);

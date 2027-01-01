@@ -2619,6 +2619,46 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(fixture.itemEvents()).toHaveLength(before + 2);
     });
 
+    describe("and that had no rarity when it was approved", () => {
+      const japanese = (normalized: JsonObject, revision: string) => {
+        const { observation, version } = card({ languageCode: "ja", expansionId: "SV7", ...normalized }, revision);
+        return { version, observation: { ...observation, externalKey: "SV7-094", languageCode: "ja" } };
+      };
+      const rated = { ...foil, rarity: "ACE SPEC Rare" };
+      async function arrangeUnrated() {
+        const fixture = await arrange([japanese({ rarity: null }, "1")], null, undefined, {
+          identity: { ...reviewSnapshot().identity, languageCode: "ja" },
+          proposedCatalogItemFacts: { name: "Fury Sliver" },
+        });
+        await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+        expect(rarityOf(fixture.item())).toBeUndefined();
+        return fixture;
+      }
+
+      it("gets both from one import, and nothing the second time", async () => {
+        const fixture = await arrangeUnrated();
+        fixture.recordObservation(japanese(rated, "2").observation);
+        await expect(fixture.apply("job_synthetic_rated")).resolves.toMatchObject({ status: "promoted" });
+        expect(variantValues(fixture.item())).toEqual(["Standard Set Foil"]);
+        expect(rarityOf(fixture.item())).toBe("ACE SPEC Rare");
+        const before = fixture.itemEvents().length;
+        await expect(fixture.apply("job_synthetic_rated_again")).resolves.toMatchObject({
+          status: "skipped-not-eligible",
+        });
+        expect(fixture.itemEvents()).toHaveLength(before);
+      });
+
+      it("gets the rarity when an earlier promotion already corrected the finish", async () => {
+        const fixture = await arrangeUnrated();
+        fixture.recordObservation(japanese({ ...foil, rarity: null }, "2").observation);
+        await expect(fixture.apply("job_synthetic_foil")).resolves.toMatchObject({ status: "promoted" });
+        expect(rarityOf(fixture.item())).toBeUndefined();
+        fixture.recordObservation(japanese(rated, "3").observation);
+        await expect(fixture.apply("job_synthetic_rated")).resolves.toMatchObject({ status: "promoted" });
+        expect(rarityOf(fixture.item())).toBe("ACE SPEC Rare");
+      });
+    });
+
     it("gets a corrected name together with its printed finish", async () => {
       const fixture = await arrangeApplied();
       fixture.recordObservation(card({ ...foil, name: "Fury Sliver LV.X" }, "2").observation);
