@@ -3,7 +3,7 @@
 #[cfg(unix)]
 use chase_sets_platform_api::caller::bound;
 use chase_sets_platform_api::{
-    CONTEXTS, agent_grant_revocation, config::Config, schema_look, seed, started,
+    CONTEXTS, agent_grant_revocation, config::Config, schema_apply, schema_look, seed, started,
 };
 use std::{env, io, process::ExitCode};
 
@@ -53,6 +53,9 @@ async fn main() -> ExitCode {
         Some((agent_grant_revocation::COMMAND, arguments)) => {
             let complain = |line: String| eprintln!("{line}");
             Some(agent_grant_revocation::run(arguments, setting, say, complain).await)
+        }
+        Some((schema_apply::COMMAND, arguments)) => {
+            Some(schema_apply::run(arguments, setting, say).await)
         }
         Some((seed::COMMAND, [])) => Some(seed::run(setting, say).await),
         // A command that was meant must not become a host.
