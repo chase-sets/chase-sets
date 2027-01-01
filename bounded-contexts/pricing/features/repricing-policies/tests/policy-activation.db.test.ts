@@ -44,7 +44,10 @@ describeDb("policy first activation", () => {
   });
   afterAll(async () => snapshots?.close());
 
-  function services(eventStore = createPostgresEventStore({ pool: pools.pricing }), pool = pools.pricing) {
+  function services(
+    eventStore: PostgresEventStore = createPostgresEventStore({ pool: pools.pricing }),
+    pool = pools.pricing,
+  ) {
     const configuration = createRepricingConfigurationWriter({ pool, eventStore });
     return {
       ...createRepricingPolicyRuntime({ eventStore, db: pool, configuration, goalAdoptions: async () => [] }),

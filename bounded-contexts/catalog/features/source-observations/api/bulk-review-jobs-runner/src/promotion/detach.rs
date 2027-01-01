@@ -285,6 +285,7 @@ mod tests {
                 },
             }),
             corrects: None,
+            at: None,
         };
         let stream = "catalog.source-observation-obs_1".to_owned();
         store.streams.insert(stream.clone(), vec![record]);
@@ -318,6 +319,7 @@ mod tests {
             kind: "catalog.catalog-item.archived".into(),
             payload: json!({}),
             corrects: None,
+            at: None,
         };
         let history = ended.streams.get_mut("catalog.item-cat_1").unwrap();
         history.push(end);

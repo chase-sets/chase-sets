@@ -144,6 +144,34 @@ pub async fn submitted_one(db: &Pool, buyer: &str, id: &str) -> Result<Answer, F
     one(db, &sql, id, Some(buyer), submitted_offer, OWN_MISSING).await
 }
 
+/// An offer of the account's own, or one it could fill where it may see its listings. Neither says whether its
+/// buyer is away.
+pub async fn of_party(
+    db: &Pool,
+    account: &str,
+    id: &str,
+    sees_listings: bool,
+) -> Result<Option<Value>, Failed> {
+    let sql = own("offer.offer_id = $1 AND offer.buyer_account_id = $2");
+    let found = rows::all(db, &sql, &[Bind::Text(id), Bind::Text(account)]).await?;
+    if let Some(mut offer) = all(found, submitted_offer)?.pop() {
+        without_standing(&mut offer);
+        return Ok(Some(offer));
+    }
+    if !sees_listings {
+        return Ok(None);
+    }
+    let found = match_of(db, account, id).await?;
+    Ok(found.map(told).transpose()?.map(Value::Object))
+}
+
+/// Whether its buyer is away is for the buyer's own pages.
+pub fn without_standing(offer: &mut Value) {
+    if let Some(offer) = offer.as_object_mut() {
+        offer.shift_remove("offers_away");
+    }
+}
+
 /// `GET /account/offers/public/{id}`: the offer of any buyer who takes offers up now, without whether the
 /// buyer is away.
 pub async fn public_one(db: &Pool, id: &str) -> Result<Answer, Failed> {
