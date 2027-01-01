@@ -20,7 +20,7 @@ import {
 } from "./marketplace-listing-create";
 import { begun, files, filesKept, keeping, madeBy, mebibyte, text } from "./marketplace-listing-photo-files";
 import { all } from "./marketplace-reads";
-import { align, attempt, doors, refused, storing } from "./marketplace-review-told";
+import { align, attempt, doors, refused, says, storing } from "./marketplace-review-told";
 import * as strikes from "./marketplace-strikes";
 import { ownWords, words, type Row } from "./marketplace-words";
 import { draw, form, multipart, type File, type Part } from "./picture-forms";
@@ -37,10 +37,10 @@ const [no, evidence, noField, noCurrency, noItem, noId, unnamed, taken] = [
 ] as const;
 const relayed = { relayed: true } as const;
 
-/** What a page sends: each field of a body as a part of its own, and then these. */
+/** What a page sends: each field of a body as a part of its own, empty for one that is null, and then these. */
 const send = (bench: Bench, body: Row, parts: readonly Part[] = [], headers: Readonly<Record<string, string>> = {}) => {
   const said = Object.entries(body).filter(([, value]) => value !== undefined);
-  const fields = said.map(([name, value]): Part => [name, String(value)]);
+  const fields = said.map(([name, value]): Part => [name, String(value ?? "")]);
   return post(bench, form(...fields, ...parts), { ...multipart, ...headers });
 };
 /** A field nobody reads, as it is a file, of this many bytes. */
@@ -207,8 +207,9 @@ export async function picturesListed(bench: Bench) {
     const more = send(bench, of(one, { listingIdOverride }), [photo, photo]);
     for (const [n, door] of [here, there].entries()) {
       const name = by(`more for the one at its own id ${n}`);
-      const right = draft({ id: listingIdOverride, version: n + 2 });
-      await keeping(bench, name, door === "front" ? 2 * files : 0, () => makes(bench, name, more, door, 1, right));
+      const run = () => storing(bench, name, 1, () => compare.same(name, 201, more, { door }));
+      const answers = await keeping(bench, name, door === "front" ? 2 * files : 0, run);
+      says(bench, name, answers, draft({ id: listingIdOverride, version: n + 2 }));
       await align(bench);
     }
   }
