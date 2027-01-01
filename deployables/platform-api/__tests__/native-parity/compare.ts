@@ -450,9 +450,14 @@ export class Comparison {
   }
 
   /** The same rows, in the order the query gives them. The query's one column is the row's text. */
-  async rows(name: string, database: (side: Side) => PgQueryable, sql: string): Promise<number> {
+  async rows(
+    name: string,
+    database: (side: Side) => PgQueryable,
+    sql: string,
+    as: (row: string) => string = (row) => row,
+  ): Promise<number> {
     const [typescript, native] = await Promise.all(
-      sides.map(async (side) => (await database(side).query<{ row: string }>(sql)).rows.map(({ row }) => row)),
+      sides.map(async (side) => (await database(side).query<{ row: string }>(sql)).rows.map(({ row }) => as(row))),
     );
     if (typescript!.length !== native!.length) this.note(name, `${typescript!.length} rows are ${native!.length}`);
     for (const [index, row] of typescript!.entries())

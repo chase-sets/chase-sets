@@ -305,7 +305,8 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
 5. Everything it refuses is 400 `validation_failed` with a text of its own. Its body is not looked at.
 6. The database copies the accepted rows itself, and their hash is then taken 250 rows at a time. So a file
    of any size is put into stock here, and none of it is left to the TypeScript API. What is stored and its
-   hash are the same.
+   hash are the same, except that a number in a column of the file itself stays written as it was, `0.10` for
+   example, where the TypeScript API stores `0.1`. Both read and hash it alike.
 
 ## How stock is set aside and shared
 
