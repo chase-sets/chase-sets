@@ -785,12 +785,12 @@ describeDb("ordering seller order capacity db", () => {
     expect([...claimed]).toEqual([0, 1, 2]);
   });
 
-  it("leaves a creation alone, however long it has run, while its sellers take their turns", async () => {
+  it("leaves a creation alone, however long it has run, from its purchase limits on", async () => {
     const claimed = new Set<number>();
     const { orderIds } = await createSlowly(async (params) => {
       const before = await snapshot();
       claimed.add(before.capacity.length);
-      if (before.capacity.length === 0) return ageSourceClaims();
+      if (before.purchase.length === 0) return ageSourceClaims();
       await expect(runtime().releaseInterruptedOrderCreations({}, context)).resolves.toEqual(none);
       await expect(runtime().createOrdersFromCheckout(params, context)).rejects.toThrow("already in progress");
       expect(await snapshot()).toEqual(before);

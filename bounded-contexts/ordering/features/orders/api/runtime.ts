@@ -2669,6 +2669,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           taxAdjustedPlan,
           (client) => lockPendingOrderSourceClaim(client, sourceClaim),
           ownHoldIds,
+          (client) => renewOrderSourceClaim(client, sourceClaim),
         );
         result = await createOrdersFromPlan(
           params.buyerAccountId,
