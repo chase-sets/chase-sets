@@ -3,6 +3,7 @@
 //! the TypeScript does.
 
 use crate::{
+    Row,
     cart_state::event,
     delivered_quote::unserved,
     session_change::{CANCELLED, Chooser, INVALID, TOO_LARGE, unreadable},
@@ -34,10 +35,10 @@ pub async fn send(
 ) -> Result<Answer, Failed> {
     let body = body.unwrap_or_else(|| json!({}));
     match sent(who, easypost, &body).await {
-        Ok(None) => Ok(Answer::ok(
+        Ok(Sent::Kept(..)) => Ok(Answer::ok(
             json!({ "session_id": who.session, "status": "shipping-address-selected" }),
         )),
-        Ok(Some(choice)) => Ok(Answer::new(StatusCode::CONFLICT, choice)),
+        Ok(Sent::Asked(choice)) => Ok(Answer::new(StatusCode::CONFLICT, choice)),
         Err(Stop::Refused { code, message }) => {
             Ok(Answer::error(StatusCode::BAD_REQUEST, code, &message))
         }
@@ -45,8 +46,19 @@ pub async fn send(
     }
 }
 
-/// What the buyer has to choose from, or None once the address is the session's.
-async fn sent(who: &Chooser<'_>, easypost: &EasyPost, body: &Value) -> Result<Option<Value>, Stop> {
+/// What became of an address.
+pub(crate) enum Sent {
+    /// It is the session's, which is this now, with what was stored of it.
+    Kept(Row, Vec<Stored>),
+    /// The buyer has to choose first, and from what.
+    Asked(Value),
+}
+
+pub(crate) async fn sent(
+    who: &Chooser<'_>,
+    easypost: &EasyPost,
+    body: &Value,
+) -> Result<Sent, Stop> {
     if body.is_null() {
         return Err(unreadable());
     }
@@ -55,8 +67,11 @@ async fn sent(who: &Chooser<'_>, easypost: &EasyPost, body: &Value) -> Result<Op
     let decision = body.get("addressVerificationDecision");
     let decision = decision.and_then(Value::as_str).and_then(Decision::named);
     match placed(who, easypost, &said, decision).await {
-        Ok(Ok(_)) => Ok(None),
-        Ok(Err(suggested)) => Ok(Some(asked_back(&said["shippingAddressId"], &suggested))),
+        Ok(Ok((session, stored))) => Ok(Sent::Kept(session, stored)),
+        Ok(Err(suggested)) => {
+            let choice = asked_back(&said["shippingAddressId"], &suggested);
+            Ok(Sent::Asked(choice))
+        }
         // It is not the cart that is too large here.
         Err(Stop::Refused { code, .. }) if code == TOO_LARGE => {
             Err(Stop::refused(TOO_LONG, NOT_KEPT))
@@ -65,14 +80,14 @@ async fn sent(who: &Chooser<'_>, easypost: &EasyPost, body: &Value) -> Result<Op
     }
 }
 
-/// `setShippingAddress`: what was stored once the address is the session's, or the address that EasyPost suggests
-/// instead, which its buyer has to choose first.
+/// `setShippingAddress`: the session with the address and what was stored of it, or the address that EasyPost
+/// suggests instead, which its buyer has to choose first.
 pub(crate) async fn placed(
     who: &Chooser<'_>,
     easypost: &EasyPost,
     said: &Value,
     decision: Option<Decision>,
-) -> Result<Result<Vec<Stored>, Box<Judged>>, Stop> {
+) -> Result<Result<(Row, Vec<Stored>), Box<Judged>>, Stop> {
     let address = address(said);
     // Whatever EasyPost fails with, the address is taken as it is.
     let checked = easypost.check(&address).await.ok();
@@ -87,7 +102,7 @@ pub(crate) async fn placed(
     let kept = judged.kept().map_err(|part| Failed(part.into()))?;
     let kept = with_id(&said["shippingAddressId"], kept);
     let changed = who.change(|state| decided(state, &kept, &now()).map(Some));
-    changed.await.map(|(_, stored)| Ok(stored))
+    changed.await.map(Ok)
 }
 
 /// The parts of an address that was read already.

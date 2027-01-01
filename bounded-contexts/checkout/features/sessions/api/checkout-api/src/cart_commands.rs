@@ -73,6 +73,12 @@ pub enum Command {
     Remove {
         line: String,
     },
+    /// These copies of a line were ordered, and leave these carts too. No request can ask for it.
+    TakeOut {
+        line: String,
+        copies: f64,
+        carts: Vec<String>,
+    },
 }
 
 /// `CheckoutCartAddCommandInput`. The words and the picture somebody sends are not read.
@@ -93,16 +99,17 @@ impl Command {
             Self::Add(_) => "add",
             Self::Count { .. } => "quantity",
             Self::Choose { .. } => "fulfillment",
-            Self::Remove { .. } => "remove",
+            Self::Remove { .. } | Self::TakeOut { .. } => "remove",
         }
     }
 
     pub fn line(&self) -> Option<&str> {
         match self {
             Self::Add(_) => None,
-            Self::Count { line, .. } | Self::Choose { line, .. } | Self::Remove { line } => {
-                Some(line)
-            }
+            Self::Count { line, .. }
+            | Self::Choose { line, .. }
+            | Self::Remove { line }
+            | Self::TakeOut { line, .. } => Some(line),
         }
     }
 }
