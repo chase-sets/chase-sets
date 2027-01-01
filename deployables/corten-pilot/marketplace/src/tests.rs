@@ -30176,7 +30176,7 @@ async fn withdrawing_asks_for_every_unspent_payment_once_past_the_first_page() {
         ),
         "{shown}"
     );
-    assert!(html.contains("/payments-terms#prepaid-balance") && html.contains("noindex"), "{html}");
+    assert!(html.contains("/payments-terms#wallet-balance") && html.contains("noindex"), "{html}");
     assert!(shown.contains("Showing 100 of 130, refunds in progress first."), "{shown}");
     assert_eq!(prefix_read_count(&pilot, LOTS), 2);
 
