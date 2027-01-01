@@ -194,6 +194,7 @@ discovery-projections = [
     "dep:chase-sets-object-storage",
     "dep:chase-sets-observability",
     "dep:chase-sets-ordering-account-runner",
+    "dep:chase-sets-ordering-api",
     "dep:chase-sets-ordering-card-variant-runner",
     "dep:chase-sets-ordering-inventory-supply-runner",
     "dep:chase-sets-ordering-listing-quantity-runner",
@@ -502,6 +503,7 @@ chase-sets-marketplace-unlisted-stock-runner = { path = "../../../bounded-contex
 chase-sets-marketplace-seller-metrics-runner = { path = "../../../bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner", features = ["native-postgres"], optional = true }
 chase-sets-notification-dispatch-runner = { path = "../../../bounded-contexts/notifications/features/notification-center/integrations/dispatch-runner", features = ["native-postgres"], optional = true }
 chase-sets-notification-source-facts-runner = { path = "../../../bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner", features = ["native-postgres"], optional = true }
+chase-sets-ordering-api = { path = "../../../bounded-contexts/ordering/features/orders/api/ordering-api", features = ["native-postgres"], optional = true }
 chase-sets-ordering-account-runner = { path = "../../../bounded-contexts/ordering/support/account-support/account-runner", features = ["native-postgres"], optional = true }
 chase-sets-ordering-inventory-supply-runner = { path = "../../../bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner", features = ["native-postgres"], optional = true }
 chase-sets-ordering-listing-quantity-runner = { path = "../../../bounded-contexts/ordering/features/orders/integrations/supply/listing-quantity-runner", features = ["native-postgres"], optional = true }

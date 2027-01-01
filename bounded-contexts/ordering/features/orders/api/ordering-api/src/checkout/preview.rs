@@ -353,7 +353,9 @@ fn requirements(policy: &Value) -> Value {
         .collect()
 }
 
-/// `previewRevision`: what a buyer agreed to, which a confirm compares with what it would order.
+/// `previewRevision`: what a buyer agreed to, which a confirm compares with what it would order. The estimate's dates
+/// and packages count, not the sentence on how they came about: that changes at the seller's midnight though the dates
+/// stay.
 fn revision(preview: &Value) -> String {
     let text = |value: &Value| match value {
         Value::Null => String::new(),
@@ -400,7 +402,7 @@ fn revision(preview: &Value) -> String {
             text(&postage["shippingEvidenceTier"]),
             text(&estimate["earliestDate"]),
             text(&estimate["latestDate"]),
-            text(&estimate["basis"]),
+            text(&estimate["packageCount"]),
             lines.collect::<Vec<_>>().join("|"),
         ];
         group.join("=")
@@ -470,8 +472,25 @@ pub mod tests {
         assert_eq!(preview["authenticityCheckOffer"]["eligible"], false);
         assert_eq!(
             preview["revision"],
-            "lowest-total#p:0#lst_9#acc_0=Shop=20.69=default-postage-policy-v3=letter-eligible==no-signature==no-insurance===letter-untracked=2026-01-09=2026-01-14=1 package from Troy, NY to destination; fulfillment cutoff 16:00 America/New_York; 1 seller handling day before cutoff plus 4-7 business transit days (domestic).=p:0:lst_0:2:10.00:available:#20.69#authenticity-check-fee-v1|ineligible|20.00|100.00|any|0.00"
+            "lowest-total#p:0#lst_9#acc_0=Shop=20.69=default-postage-policy-v3=letter-eligible==no-signature==no-insurance===letter-untracked=2026-01-09=2026-01-14=1=p:0:lst_0:2:10.00:available:#20.69#authenticity-check-fee-v1|ineligible|20.00|100.00|any|0.00"
         );
+    }
+
+    #[test]
+    fn what_a_buyer_agreed_to_outlasts_the_seller_s_midnight_while_the_dates_stay() {
+        let line = json!([{ "productId": "p", "quantity": 1 }]);
+        let mut basis = basis(&json!({ "lines": line }), &[json!({})], Vec::new());
+        let mut at = |day, minute| {
+            basis.clocks = promise::tests::clocks(2026, 1, day, minute);
+            let preview = basis.preview().unwrap();
+            let estimate = preview["sellerGroups"][0]["deliveryEstimate"].clone();
+            (preview["revision"].clone(), estimate)
+        };
+        let (sunday, monday) = (at(4, 1_439), at(5, 0));
+        assert_ne!(sunday.1["basis"], monday.1["basis"]);
+        assert_eq!(sunday.1["latestDate"], monday.1["latestDate"]);
+        assert_eq!(sunday.0, monday.0);
+        assert_ne!(at(5, 960).0, monday.0, "a day later");
     }
 
     #[test]
