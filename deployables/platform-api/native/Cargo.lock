@@ -1844,6 +1844,7 @@ dependencies = [
  "chase-sets-fulfillment-api",
  "chase-sets-identity-api",
  "chase-sets-inventory-api",
+ "chase-sets-managed-postgres",
  "chase-sets-marketplace-api",
  "chase-sets-notifications-api",
  "chase-sets-observability",

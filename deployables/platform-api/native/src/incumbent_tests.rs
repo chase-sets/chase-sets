@@ -4,6 +4,10 @@
 use crate::wakes::ACTIVE;
 
 const APP: &str = include_str!("../../src/app.ts");
+const REVOCATION: &str = include_str!("../../scripts/activate-agent-grant-revocation.mts");
+const REVOCATION_FLOOR: &str = include_str!(
+    "../../../../bounded-contexts/identity/features/agent-grants/api/revocation-floor.ts"
+);
 const CONFIG: &str = include_str!("../../src/config.ts");
 const MAIN: &str = include_str!("../../src/main.ts");
 const AGENT_ANSWERS: &str =
@@ -70,6 +74,27 @@ fn the_typescript_is_the_one_this_follows() {
         (
             part(QUIESCE, "export function spawnShellCommand(", "\n}\n"),
             0xdac5_df3c_aacb_28f7,
+        ),
+        // `agent_grant_revocation.rs`
+        (
+            part(REVOCATION, "function statusFailure(", "\n}\n"),
+            0x3337_9652_27ed_fdfd,
+        ),
+        (
+            part(REVOCATION, "export function activationDiagnostic(", "\n}\n"),
+            0x10bb_60a2_7f8c_e94e,
+        ),
+        (
+            part(REVOCATION, "async function main() {", "\n}\n"),
+            0x2dba_065f_0627_9733,
+        ),
+        (
+            part(
+                REVOCATION_FLOOR,
+                "export const AGENT_GRANT_REVOCATION_SUPPORT_VERSION",
+                "\n",
+            ),
+            0x03f3_9269_513f_c7a3,
         ),
         (
             part(CONFIG, "function loadPlatformAdminConfig(): ", "\n}\n"),
