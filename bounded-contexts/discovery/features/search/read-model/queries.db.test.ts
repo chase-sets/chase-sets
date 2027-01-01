@@ -21,6 +21,7 @@ import { discoveryItemSearchRoutes } from "../api/route";
 import { buildSimpleSearchQuery, foldSearchDiacritics } from "../domain/normalization";
 import { decodeQueryVocabulary, queryVocabularyPolicy } from "../domain/query-vocabulary-policy";
 import { listCardVariants } from "./card-variant";
+import { createDiscoverySearchEmbeddingEnrichment } from "./embedding-enrichment";
 import { refreshAllSearchIndexMarketSignals } from "./market-signals";
 import { proveNativeSuggestions, type SuggestionViewPublication } from "./native-suggestion-parity.test-support";
 import { rebuildDiscoverySearchIndex } from "./projection";
@@ -38,6 +39,7 @@ import suggestionParity from "./suggestion-parity.fixture.json";
 import { readRustSuggestions } from "./suggestion-parity.test-support";
 import { installDiscoverySuggestionReaderView } from "./suggestion-reader-view";
 import { suggestDiscoveryItems } from "./suggestions";
+import { searchEmbeddingWaitingSql } from "./waiting-embeddings";
 
 const queryVocabulary = queryVocabularyPolicy.defaultValue;
 
@@ -2116,9 +2118,15 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
       );
     };
     const isWaiting = async () => (await filterPool.query(searchEmbeddingWaitingSql, [MODEL])).rows.length > 0;
-    const isSelected = async () =>
-      (await createDiscoverySearchEmbeddingEnrichment({ db: filterPool, provider: { ...unasked, model: MODEL } })
-        .estimateBackfillPage()).itemCount > 0;
+    const enrichment = createDiscoverySearchEmbeddingEnrichment({
+      db: filterPool,
+      provider: {
+        model: MODEL,
+        dimensions: 1_024,
+        embed: () => Promise.reject(new Error("An estimate asks no provider.")),
+      },
+    });
+    const isSelected = async () => (await enrichment.estimateBackfillPage()).itemCount > 0;
     const indexes = async () =>
       (
         await filterPool.query<{ name: string; definition: string }>(

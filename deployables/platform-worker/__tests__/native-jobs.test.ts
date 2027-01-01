@@ -22,7 +22,7 @@ import {
   parseChannelCredentialKeyring,
 } from "@chase-sets/channels/server";
 import { module as discoveryModule } from "@chase-sets/discovery";
-import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
+import { createDiscoverySearchHostPorts, searchEmbeddingWaitingSql } from "@chase-sets/discovery/server";
 import {
   parseSupportEvidenceCleanupBinding,
   SUPPORT_EVIDENCE_CLEANUP_RUNNER,
