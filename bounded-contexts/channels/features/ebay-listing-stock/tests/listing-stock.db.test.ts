@@ -429,11 +429,13 @@ describe("inventory from the graded cards in a seller's eBay listings", () => {
 
   it("reads a seller's listings only so often in a day", async () => {
     const s = await shop(1);
-    for (let read = 0; read < stockReadsPerDay; read++) await s.list();
+    // Short reads go on past the day's number; once they have cost many calls, they stop at it.
+    for (let read = 0; read <= stockReadsPerDay; read++) await s.list();
+    await s.db.query("UPDATE channels_ebay_listing_census_reservations SET calls=10,used=10");
     await s.ask({ intent: "read" });
     expect(await s.service.processStockLists()).toBe(1);
     expect(await s.view()).toMatchObject({ stage: "failed", reason: "seller-daily" });
-    expect(s.reads()).toBe(stockReadsPerDay);
+    expect(s.reads()).toBe(stockReadsPerDay + 1);
   });
 
   it("does nothing where the setting is off, for another account or without access to the listings", async () => {

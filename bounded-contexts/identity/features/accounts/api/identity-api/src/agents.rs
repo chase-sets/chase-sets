@@ -40,6 +40,7 @@ const fn tool(name: &'static str, path: &'static str) -> Tool {
     Tool {
         name,
         same_as: (Method::GET, path),
+        reads_too: &[],
     }
 }
 

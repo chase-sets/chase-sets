@@ -565,7 +565,7 @@ export const doksProductionNativeJobs = [
 // Staging also hands the host the lane that previews repricing policies, the dispatchers that send each context's
 // email, the work that sellers and operators start, the check of what sellers' channels show, sellers' import files,
 // their Live exports, the hourly sweep of rows that no context keeps, and
-// four that finish what a request or a provider's message left open.
+// five that finish what a request, a reader or a provider's message left open.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs.flatMap((job) =>
     job === "pricing.market-rollups-closer" ? [job, "job:pricing.repricing-dry-run-jobs.lane-1"] : job,
@@ -588,6 +588,7 @@ export const doksStagingNativeJobs = [
   "job:inventory.import-batch-jobs.lane-1",
   "channels-live-export-snapshots",
   "retention-sweeps",
+  "channels-tcgplayer-orders",
   "inventory.checkout-hold-expiry",
   "catalog.product-measure-sweep",
   "auth.session-closure-recovery",
@@ -1232,6 +1233,13 @@ export function renderPlatformHelmValues(options = {}) {
     );
 }
 
+// The Job outlives its success, so that the deployment can read what the native schema bootstrap found
+// (tellNativeSchemaLook). The next release deletes it.
+const nativeSchemaLookBootstrap = {
+  envOverrides: { CHASE_SETS_NATIVE_SCHEMA_LOOK: "true" },
+  job: { ttlSecondsAfterFinished: 3_600, hook: { deletePolicy: ["before-hook-creation"] } },
+};
+
 export function buildPlatformHelmStagingValues(options = {}) {
   const stagingApiValues = buildPlatformHelmValues({
     repoRoot: options.repoRoot,
@@ -1256,6 +1264,7 @@ export function buildPlatformHelmStagingValues(options = {}) {
         env: stagingApiValues.components["platform-worker"].env,
         envOverrides: doksStagingWorkerEnvOverrides,
       },
+      "platform-bootstrap": nativeSchemaLookBootstrap,
     },
   };
 }
@@ -1272,7 +1281,7 @@ export function buildPlatformHelmStagingValues(options = {}) {
 // them (Burstable) so a traffic burst can still take a whole vCPU. Requests
 // are the only number the scheduler reads; the API's limits keep the same
 // 1 vCPU / 1 GiB envelope the staging API started on.
-// platform-bootstrap is a short pre-rollout hook and is deliberately absent.
+// platform-bootstrap is a short pre-rollout hook and deliberately has none.
 const productionAppComponentRequests = {
   "platform-api": { cpu: "250m", memory: "512Mi" },
   "platform-worker": { cpu: "200m", memory: "512Mi" },
@@ -1336,6 +1345,7 @@ export function buildPlatformHelmProductionValues(options = {}) {
       // The Corten admin, marketplace and public apps, which serve admin.chasesets.com, marketplace.chasesets.com,
       // and chasesets.com with www.chasesets.com.
       ...productionComponents,
+      "platform-bootstrap": nativeSchemaLookBootstrap,
       ...Object.fromEntries(
         Object.entries(productionAppComponentRequests).map(([name, requests]) => [
           name,

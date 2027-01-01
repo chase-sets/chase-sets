@@ -2,7 +2,7 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, cancel, checkout, cleanup, orders, postage};
+use crate::{CONTEXT, agent_reads, cancel, checkout, cleanup, orders, postage};
 use chase_sets_api_mounts::Waits;
 use http::Method;
 use serde_json::Value;
@@ -10,6 +10,9 @@ use std::collections::BTreeSet;
 
 const API: &str = include_str!("../../../../../api.ts");
 const ROUTES: &str = include_str!("../../route.ts");
+const ORDER_AGENTS: &str = include_str!("../../mcp.ts");
+const POSTAGE_AGENTS: &str = include_str!("../../../../postage-policies/api/mcp.ts");
+const CALLED: &str = include_str!("../../../../../../../infrastructure/platform-runtime/mcp.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const CLEANUP: &str = include_str!("../../cleanup-authority.ts");
 const GIVEN_BACK: &str =
@@ -86,6 +89,36 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CALLED,
+            "export function readMcpStringArgument(",
+            "\nfunction toMcpActor(",
+            0x28e0_ca53_d460_b9bd,
+        ),
+        (
+            ORDER_AGENTS,
+            "function readRequiredString(",
+            "\nfunction orderUriParts(",
+            0x6276_50b4_df23_cb2b,
+        ),
+        (
+            ORDER_AGENTS,
+            "async function readOrder(",
+            "",
+            0xbae5_2713_a6e6_30b3,
+        ),
+        (
+            POSTAGE_AGENTS,
+            "function requiredNumber(",
+            "\nfunction policyCommand(",
+            0xf04e_dd86_4170_7a80,
+        ),
+        (
+            POSTAGE_AGENTS,
+            "  const listPolicies: McpToolHandler",
+            "\n  const createPolicy: McpToolHandler",
+            0xee9f_1faf_1009_dd1f,
+        ),
         (
             ROUTES,
             "function requireOrderAccess(",
@@ -955,6 +988,25 @@ fn a_read_waits_for_what_the_context_names() {
         let waits: BTreeSet<String> = on.iter().map(|name| (*name).to_owned()).collect();
         assert_eq!(waits, expected, "{path}");
     }
+}
+
+/// What an agent is told of an address and a side that there is not, and which names of a policy it may send.
+#[test]
+fn an_agent_is_refused_in_the_same_words() {
+    for words in [
+        agent_reads::UNSUPPORTED,
+        agent_reads::NOT_FOUND,
+        agent_reads::NEITHER_SIDE,
+    ] {
+        let thrown = format!("throw new Error(\"{words}\");");
+        assert!(ORDER_AGENTS.contains(&thrown), "{words}");
+    }
+    let policy = part(POSTAGE_AGENTS, "function policyPayload(", "\n}\n");
+    let named = policy
+        .lines()
+        .filter_map(|line| line.trim().split_once(": requiredArray"));
+    let named = named.map(|(name, _)| name).collect::<Vec<_>>();
+    assert_eq!(named, agent_reads::NAMED);
 }
 
 #[test]

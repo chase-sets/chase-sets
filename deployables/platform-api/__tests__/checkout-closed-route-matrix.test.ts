@@ -72,6 +72,7 @@ vi.mock("@chase-sets/event-core-postgres", async (importOriginal) => {
       if (!memory) return actual.createPostgresEventStore(options);
       return {
         ...memory,
+        readAllPage: async (input) => ({ events: await memory.readAll(input), cut: false }),
         readStreamInTransaction: (_client, input) => memory.readStream(input),
         appendToStreamInTransaction: (_client, input) => memory.appendToStream(input),
         appendToStreamsInTransaction: async () => {
