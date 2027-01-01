@@ -1430,7 +1430,8 @@ it.skipIf(!config)(
 );
 
 // What the native job read as due, was done with and closed, and why it could not settle each other void; what the
-// incumbent read and could not settle; what each asked EasyPost; and what the native one changed.
+// incumbent read and could not settle and, after a plus, how many refunds of shipments' labels it looked at, settled,
+// left waiting and failed with; what each asked EasyPost; and what the native one changed.
 const RECEIPTS = [
   "a-contended=contended",
   "a-empty=ran 0 0 0 | 0 0 |  | ",
@@ -1457,6 +1458,13 @@ const RECEIPTS = [
   "h-incumbent-waits=not due",
   "h-incumbent=2 0",
   "h-native-waits=not due",
+  "u-looked=ran 11 8 5 old:undecided nothing2:no-refund-at-carrier else:other-postage-account | 1 0 + 10 5 5 0 vop_else:other-postage-account vop_nothing2:no-refund-at-carrier vop_old:undecided | GET shp_gone, GET shp_gone2, GET shp_nobody, GET shp_denied2, GET shp_old, GET shp_nothing2, GET shp_slow3, GET shp_early | vop_denied2+failed-safe/provider-refund-rejected",
+  "u-once-a-day=ran 1 1 0 | 1 0 |  | ",
+  "u-decided=ran 1 1 0 | 1 0 |  | ",
+  "u-failed=ran 4 1 0 unbound:unmatched down1:carrier-refused-500 down2:carrier-unreadable | 1 0 + 3 0 0 3 vop_down1:failed:postage_provider_error vop_down2:failed:postage_provider_error vop_unbound:not-applied:unmatched | GET shp_unbound, GET shp_down1, GET shp_down2 | ",
+  "u-after=ran 2 2 1 | 1 0 + 1 1 0 0 | GET shp_after | ",
+  "u-twenty=ran 21 21 0 | 1 0 + 20 0 20 0 | GET shp_many10, GET shp_many11, GET shp_many12, GET shp_many13, GET shp_many14, GET shp_many15, GET shp_many16, GET shp_many17, GET shp_many18, GET shp_many19, GET shp_many20, GET shp_many21, GET shp_many22, GET shp_many23, GET shp_many24, GET shp_many25, GET shp_many26, GET shp_many27, GET shp_many28, GET shp_many29 | ",
+  "u-last=ran 2 2 0 | 1 0 + 1 0 1 0 | GET shp_many30 | ",
   "p-empty=ran 0 0 0 | 0 0 0 0 |  | ",
   "p-bought=ran 16 10 9 unheld:charged-after-hold-ended blank2:label-not-recorded never:confirmation-unreadable else:confirmation-unreadable half:confirmation-incomplete misnamed:confirmation-unreadable foreign:wallet-refused | 16 9 1 6 blank2:label-not-recorded else:confirmation-unreadable foreign:error:SettlementDomainError half:error:IncompletePostageConfirmationError misnamed:confirmation-unreadable never:confirmation-unreadable unheld:charged-after-hold-ended |  | pop_added+effect-applied pop_charged+effect-applied pop_mixed+effect-applied pop_packed+effect-applied pop_paid+effect-applied pop_parts+effect-applied pop_priced+effect-applied pop_returned2+effect-applied pop_unheld+effect-applied acc_paid+spend-hold-released acc_paid+ledger-entry-posted acc_returned2+spend-hold-released acc_returned2+ledger-entry-posted acc_unheld+ledger-entry-posted acc_priced+spend-hold-released acc_priced+ledger-entry-posted acc_parts+spend-hold-released acc_parts+ledger-entry-posted acc_added+spend-hold-released acc_added+ledger-entry-posted acc_packed+spend-hold-released acc_packed+ledger-entry-posted acc_mixed+spend-hold-released",
   "p-none=ran 1 1 0 | 1 0 1 0 |  | ",
