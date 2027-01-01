@@ -47,7 +47,7 @@ describe("Source Observation service facets", () => {
     expect(typeof integrationJobs.processNextIntegrationJob).toBe("function");
     expect(typeof reads.listSourceObservations).toBe("function");
     expect(typeof reads.listCatalogMergeCandidates).toBe("function");
-    expect(typeof mergeCandidates.generateCatalogMergeCandidates).toBe("function");
+    expect(typeof mergeCandidates.promoteCatalogMergeCandidate).toBe("function");
     expect(typeof mergeCandidates.previewCatalogMergeCandidatePromotionPlan).toBe("function");
   });
 

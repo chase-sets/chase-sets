@@ -54,37 +54,6 @@ export function catalogMergeCandidateRoutes(services: CatalogMergeCandidateRoute
     return c.json(result);
   });
 
-  app.post("/merge-candidates/generate", async (c) => {
-    const permissionError = requireCatalogIntegrationControlPlanePermission(c, "integration-job-write");
-    if (permissionError) {
-      return permissionError;
-    }
-
-    const body = (await c.req.json().catch(() => ({}))) as {
-      syncRunId?: unknown;
-      scope?: unknown;
-    };
-    const result = await services.generateCatalogMergeCandidates({
-      syncRunId: typeof body.syncRunId === "string" ? body.syncRunId : null,
-      scope: isRecord(body.scope)
-        ? {
-            search: textValue(body.scope.search),
-            status: textValue(body.scope.status),
-            syncRunId: textValue(body.scope.syncRunId),
-            provider: textValue(body.scope.provider),
-            language: textValue(body.scope.language),
-            productLineId: textValue(body.scope.productLineId),
-            seriesId: textValue(body.scope.seriesId),
-            expansionId: textValue(body.scope.expansionId),
-            setId: textValue(body.scope.setId),
-          }
-        : undefined,
-      context: c.get("context"),
-    });
-
-    return c.json(result, 202);
-  });
-
   app.post("/admin/merge-candidates/:candidateId/promote", async (c) => {
     const permissionError = requireCatalogIntegrationControlPlanePermission(c, "bulk-review-write");
     if (permissionError) {
@@ -266,10 +235,6 @@ function nonNegativeIntegerQuery(value: string | undefined): number | undefined 
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function textValue(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined;
 }
 
 async function requestBody(req: { json: () => Promise<unknown> }): Promise<Record<string, unknown>> {

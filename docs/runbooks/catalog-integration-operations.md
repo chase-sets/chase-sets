@@ -215,15 +215,4 @@ For each Catalog integration incident or release hardening pass, record:
 
 Production apply was **NOT RUN** and will not be applied. See the [archived disposition and retained-data checks](../../bounded-contexts/catalog/docs/catalog-integration-verification-and-cleanup.md#production-disposition). The historical dry-run and staging rehearsal are not deployed-release signoff. After deploy, the release verifier records read-only retained-data and job status checks, staging and private production smoke, and the removal audit. A reset or backup/restore operation is not part of closeout.
 
-### Separate Merge Candidate Reset
-
-For the Catalog Scope Registry / Merge Candidate v2 destructive reset (`catalog-scope-merge-candidate-reset.ts`, #3807, required before #3794/#3799 deploy), record:
-
-- dry-run and before/after counts from `collectCatalogScopeMergeCandidateVerificationReport`, covering Merge Candidates, Merge Candidate observations, `catalog.merge-candidate-*` event streams/events, and unreviewed Provider Scope Mapping proposals;
-- after migration `20260713_catalog_merge_candidate_scope_identity_v2`, the unfiltered `POST /merge-candidates/generate` response's `observationCount`, `matchedObservationCount`, `excludedObservationCount`, and `candidateCount`; every exclusion must carry `unmapped-provider-scope` or `ambiguous-provider-scope` evidence and be routed to Provider Scope Mapping review before it can enter a candidate;
-- non-empty exact targets from `catalogScopeMergeCandidateResetTargetTables`;
-- confirmation that preserved surfaces (`catalog_scope_records`, reviewed Provider Scope Mappings, `catalog_source_observations`, promoted Catalog Items) are row-count identical before and after — `resetCatalogMergeCandidateDerivedState` throws instead of committing if not;
-- `evaluateCatalogScopeMergeCandidateResetEvidence` result;
-- rebuild evidence (`observationsConsidered`, `candidatesCreated`) from `generateCatalogMergeCandidates` for staging/production resets, per `catalogScopeMergeCandidateRebuildChecklist`.
-
 When a legacy or compatibility path is retired, remove the code, patterns, and documentation completely. Do not leave fallback branches, compatibility shims, dual-path docs, or operator instructions for the retired path.

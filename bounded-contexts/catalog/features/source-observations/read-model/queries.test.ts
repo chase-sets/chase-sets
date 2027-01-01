@@ -6,7 +6,6 @@ import {
   listSourceObservationIdsForPromotion,
   listSourceObservationIntegrationScopes,
   listCatalogMergeCandidates,
-  listSourceObservationsForCandidateMatching,
   previewSourceObservationPromotionIds,
   previewSourceObservationReapplyScope,
   previewSourceObservationPromotionScope,
@@ -138,22 +137,6 @@ describe("source observation read-model queries", () => {
       "Charizard",
       500,
       0,
-    ]);
-  });
-
-  it("lists candidate matching observations by sync run without relying on job payload parsing", async () => {
-    const db = queryable([{ observation_id: "obs_sync_1", sync_run_id: "job_sync_1" }]);
-
-    const rows = await listSourceObservationsForCandidateMatching(db, {
-      syncRunId: "job_sync_1",
-      language: "en",
-    });
-
-    expect(rows).toEqual([{ observation_id: "obs_sync_1", sync_run_id: "job_sync_1" }]);
-    expect(db.query).toHaveBeenCalledWith(expect.stringContaining("sync_run_id = $1"), [
-      "job_sync_1",
-      "en",
-      ["observed", "changed", "promoted"],
     ]);
   });
 

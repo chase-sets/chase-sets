@@ -3160,7 +3160,7 @@ function createHarness(canonicalMembers = false) {
     streams,
     runtime,
     services: runtime.services,
-    generate: () => runtime.services.generateCatalogMergeCandidates({ context }),
+    generate: () => runtime.persistCatalogMergeCandidatesFromObservations(observations, context),
     // A later sync run of the same provider records, so the next generation really refreshes.
     resync: (syncRunId: string) =>
       observations.splice(0, observations.length, ...observations.map((row) => ({ ...row, sync_run_id: syncRunId }))),
