@@ -227,8 +227,9 @@ pub async fn bring_forward(
     let apart = i32::try_from(apart.as_millis()).map_err(|_| Error::State)?;
     let work = async {
         let control = Session::open(control).await?;
-        let moved = control.db.client().execute(BRING_FORWARD, &[&name, &apart]);
-        moved.await.map_err(|_| Error::Lease)
+        let client = control.db.client();
+        let moved = client.execute(BRING_FORWARD, &[&name, &apart]).await;
+        moved.map_err(|_| Error::Lease)
     };
     let moved = tokio::time::timeout(BRINGING, work).await;
     Ok(moved.map_err(|_| Error::Lease)?? != 0)
