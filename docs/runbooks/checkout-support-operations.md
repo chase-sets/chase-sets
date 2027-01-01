@@ -289,11 +289,19 @@ open. Resume the recorded refund instead (step 4).
      `payments` in `payments_reconciliation_runs`. When it is older than 15
      minutes the job is not running, so look at the worker. When it is newer,
      read its attention items, and escalate if none of them names the refund.
+     The alert `payments-refund-not-sent` fires for such a refund 20 minutes
+     after it was reserved. It reads `chase_sets_payments_refund_waiting_seconds`,
+     where stage `reserved` is the age of the oldest one. The worker takes that
+     reading every minute, outside its jobs. When the alert names the stage
+     `unread` instead, the worker has not been able to take it: look for
+     `platform-worker.waiting-refunds.unread` in its log and at its connection
+     to Payments' database, and read the effect rows by hand meanwhile.
    - `processing` with `attempts` above zero means the processor has not
      confirmed the refund yet. Payment reconciliation submits it again, a
      little later each time (5 minutes at first, an hour at most).
      `payments_work_claims.last_error` for the operation holds the last
-     failure. Nothing needs doing, and the buyer has been told nothing.
+     failure. Nothing needs doing, and the buyer has been told nothing. The
+     oldest of these is the same metric's stage `asked`, which has no alert.
    - `awaiting-source` means the refund has not been decided yet, because
      Payments had not read the order or its payment when it was asked for.
      Nothing is reserved and nothing has been sent. See step 11. It also means

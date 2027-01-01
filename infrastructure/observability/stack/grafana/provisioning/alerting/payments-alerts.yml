@@ -1,0 +1,51 @@
+apiVersion: 1
+
+# The worker reads how long refunds wait once a minute, outside the job that asks Stripe for them, so the age also
+# rises while that job stands still. `unread` is how long the worker has not been able to read it. A worker that is
+# gone altogether has its own alert, so missing data is no reason to fire here.
+groups:
+  - orgId: 1
+    name: payments-alerts
+    folder: Chase Sets
+    interval: 1m
+    rules:
+      - uid: payments-refund-not-sent
+        title: A refund has waited over 15 minutes and Stripe was never asked for it
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: Prometheus
+            relativeTimeRange:
+              from: 600
+              to: 0
+            model:
+              expr: max by (environment, stage) (chase_sets_payments_refund_waiting_seconds{environment=~"production|staging",stage=~"reserved|unread"})
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              type: reduce
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              expression: B
+              conditions:
+                - evaluator:
+                    params: [900]
+                    type: gt
+              type: threshold
+              refId: C
+        for: 5m
+        noDataState: OK
+        execErrState: Alerting
+        annotations:
+          summary: A refund in {{ $labels.environment }} is still to be sent to Stripe ({{ $labels.stage }})
+          description: With stage reserved, the longest-waiting refund was reserved over 15 minutes ago and Stripe was never asked for it, so the buyer is waiting for money. With stage unread, the worker has not been able to read that for over 15 minutes. See Checkout Support Operations, Refund Waiting On The Payment Processor.
+        labels:
+          severity: critical
+          context: payments-settlement
+          runbook: checkout-support-operations

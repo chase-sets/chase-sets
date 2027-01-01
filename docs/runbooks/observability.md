@@ -74,6 +74,7 @@ Starter alerts intentionally stay low-noise:
 - pending projection freshness rows with sanitized last-error presence;
 - UCP signature verification failures;
 - UCP idempotency conflicts;
+- a refund that was reserved over 15 minutes ago and that Stripe was never asked for ([Refund Waiting On The Payment Processor](./checkout-support-operations.md#refund-waiting-on-the-payment-processor));
 - no worker running projections in staging or in production ([Missing Worker Alert](./projection-operations.md#missing-worker-alert)).
 
 Add SLO burn-rate alerts only after production traffic establishes realistic latency and availability baselines.
