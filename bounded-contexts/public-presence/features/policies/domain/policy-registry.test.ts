@@ -19,7 +19,9 @@ function noticeEmailErrors(registry: readonly PublicPolicyRegistryEntry[]): read
       const sentences = section.draftText.split(/(?<=[.!?])\s+|\n+/);
       if (
         sentences.some(
-          (sentence) => /notice|privacy request|opt-out/i.test(sentence) && sentence.includes("support@chasesets.com"),
+          (sentence) =>
+            /notice|privacy (?:questions|request)|opt(?:-| )out/i.test(sentence) &&
+            sentence.includes("support@chasesets.com"),
         )
       ) {
         errors.push(key + ": support address in notice sentence");
@@ -44,6 +46,15 @@ function noticeEmailErrors(registry: readonly PublicPolicyRegistryEntry[]): read
   return errors;
 }
 
+/** The documents Todd approved, and the version of each. None is in effect. */
+const ownerApprovedVersions: Readonly<Record<string, string>> = {
+  "terms-of-service": "v3",
+  "privacy-policy": "v2",
+  "seller-agreement": "v2",
+  "payments-terms": "v3",
+  "agent-connector-terms": "v2",
+};
+
 async function assertCorpusPublicationPin(
   registry: readonly PublicPolicyRegistryEntry[],
   compiled: Awaited<ReturnType<typeof renderPublicPolicyPublicationContracts>>,
@@ -54,7 +65,8 @@ async function assertCorpusPublicationPin(
       expect(evaluatePublicPolicyPublicationReadiness(artifact, requiredSubjectIds).errors).toEqual([]);
       expect(isConsentActivatable(artifact, requiredSubjectIds)).toBe(true);
     } else if (artifact.metadata.publicationStatus === "approved-not-in-effect") {
-      expect(artifact.metadata.policyKey).toBe("terms-of-service");
+      expect(ownerApprovedVersions[artifact.metadata.policyKey]).toBe(artifact.metadata.version);
+      expect(artifact.metadata.ownerApprovalReference).toBe("todd-ruling-4388-6115402920");
       expect(artifact.metadata.effectiveAt).toBeNull();
       expect(artifact.metadata.counselApprovalReference).toBeNull();
       expect(isConsentActivatable(artifact, requiredSubjectIds)).toBe(false);
@@ -112,10 +124,38 @@ function syntheticPublishedEntry(): PublicPolicyRegistryEntry {
 describe("public policy registry", () => {
   it("uses the dedicated legal-notice email across every registered artifact", () => {
     expect(noticeEmailErrors(publicPolicyRegistry)).toEqual([]);
-    for (const key of ["terms-of-service", "seller-agreement", "privacy-policy"]) {
-      const artifact = publicPolicyRegistry.find(({ artifact }) => artifact.metadata.policyKey === key)!.artifact;
-      expect(artifact.sections.some(({ draftText }) => draftText.includes("US, or to legal@chasesets.com."))).toBe(
-        true,
+    const naming = publicPolicyRegistry.flatMap(({ artifact }) =>
+      artifact.sections
+        .filter(({ draftText }) => draftText.includes("legal@chasesets.com"))
+        .map(({ id }) => `${artifact.metadata.policyKey}#${id}`),
+    );
+    expect(naming).toEqual(
+      expect.arrayContaining([
+        "terms-of-service#dispute-resolution-with-platform",
+        "terms-of-service#notices-and-electronic-communications",
+        "privacy-policy#privacy-rights-and-requests",
+        "privacy-policy#contact",
+      ]),
+    );
+  });
+
+  it("records the owner's approval of exactly five documents and no lawyer's approval of any", () => {
+    const approved = publicPolicyRegistry.filter(({ artifact }) => artifact.metadata.ownerApprovalReference);
+    expect(
+      Object.fromEntries(approved.map(({ artifact }) => [artifact.metadata.policyKey, artifact.metadata.version])),
+    ).toEqual(ownerApprovedVersions);
+    for (const { artifact, requiredSubjectIds } of publicPolicyRegistry) {
+      expect(artifact.metadata.counselApprovalReference, artifact.metadata.policyKey).toBeNull();
+      expect(artifact.metadata.effectiveAt, artifact.metadata.policyKey).toBeNull();
+      expect(isConsentActivatable(artifact, requiredSubjectIds), artifact.metadata.policyKey).toBe(false);
+      if (ownerApprovedVersions[artifact.metadata.policyKey] === undefined) continue;
+      const visible = [
+        artifact.title,
+        artifact.description,
+        ...artifact.sections.map(({ draftText }) => draftText),
+      ].join("\n");
+      expect(visible, artifact.metadata.policyKey).not.toMatch(
+        /\b(?:counsel|lawyer|attorney|legal(?:ly)?)[ -](?:has |have )?(?:reviewed|approved|cleared)\b|\b(?:reviewed|approved) by (?:our |a )?(?:counsel|lawyer|attorney)/i,
       );
     }
   });
@@ -147,7 +187,7 @@ describe("public policy registry", () => {
     },
   );
 
-  it.each(["terms-of-service", "seller-agreement", "privacy-policy"])(
+  it.each(["terms-of-service", "privacy-policy"])(
     "negative controls: %s rejects support routing and a pending email manifest",
     (key) => {
       const mutate = (pending: boolean) =>
@@ -158,12 +198,12 @@ describe("public policy registry", () => {
                 artifact: {
                   ...entry.artifact,
                   sections: entry.artifact.sections.map((section) =>
-                    section.draftText.includes("US, or to legal@chasesets.com.")
+                    section.draftText.includes("legal@chasesets.com")
                       ? {
                           ...section,
                           draftText: pending
                             ? section.draftText
-                            : section.draftText.replace("legal@chasesets.com", "support@chasesets.com"),
+                            : section.draftText.replaceAll("legal@chasesets.com", "support@chasesets.com"),
                           reviewManifest: pending
                             ? {
                                 ...section.reviewManifest,
@@ -249,21 +289,23 @@ describe("public policy registry", () => {
   it("corpus-publication-pin accepts one synthetic publication without exempting pending siblings", async () => {
     const registry = [syntheticPublishedEntry(), ...publicPolicyRegistry.slice(1)];
     await assertCorpusPublicationPin(registry, await renderPublicPolicyPublicationContracts(registry));
-    const pending = registry[1]!;
-    const mutated = [
-      registry[0]!,
-      {
-        ...pending,
-        artifact: {
-          ...pending.artifact,
-          metadata: {
-            ...pending.artifact.metadata,
-            effectiveAt: "2026-09-01T00:00:00.000Z",
-          },
-        },
-      },
-      ...registry.slice(2),
-    ];
+    const withEffectiveDate = (policyKey: string) =>
+      registry.map((entry) =>
+        entry.artifact.metadata.policyKey === policyKey
+          ? {
+              ...entry,
+              artifact: {
+                ...entry.artifact,
+                metadata: { ...entry.artifact.metadata, effectiveAt: "2026-09-01T00:00:00.000Z" },
+              },
+            }
+          : entry,
+      );
+    // An owner-approved document that is not in effect cannot even be compiled with a date.
+    await expect(renderPublicPolicyPublicationContracts(withEffectiveDate("privacy-policy"))).rejects.toThrow(
+      "failed closed-schema validation",
+    );
+    const mutated = withEffectiveDate("authenticity-service-terms");
     const compiled = await renderPublicPolicyPublicationContracts(mutated);
     await expect(assertCorpusPublicationPin(mutated, compiled)).rejects.toThrow("to be null");
     // Global-exemption mutant: presence of one publication skips all pending pins.
