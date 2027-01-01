@@ -81,8 +81,9 @@ completed. The others still have their turn.
 - Of the settlement of a sync run's members, it has only what an expired claim, a seller's word on
   a run of their own and an extension's word on what it uploaded can end as.
 - Scheduling order pulls is left out, because no deployment has the authority it needs.
-- eBay's own words for a refusal are not logged. The incumbent logs them
-  (`../../../ebay-publication/api/refusal-log.ts`), so this has to be added before the cutover.
+- What eBay refused is logged in the incumbent's words (`src/refusal.rs`), and so is a change
+  for which no answer came at all, which the incumbent does not log. The lines are in the
+  worker's log as `native-host.noted`, cut at 2,000 characters.
 - Requests to eBay have the incumbent's method, address, credentials and body, without the
   headers Node adds. They use no proxy.
 
