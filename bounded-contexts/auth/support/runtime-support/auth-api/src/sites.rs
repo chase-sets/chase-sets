@@ -36,10 +36,15 @@ impl Sites {
     /// `marketplacePageOrigin`: for a link in an email. Without a marketplace that can be named it leads to the site
     /// that was asked.
     pub fn pages(&self, call: &Call) -> Option<String> {
+        self.pages_of(&self.public(call))
+    }
+
+    /// The same for a request whose public origin is known.
+    pub fn pages_of(&self, public: &str) -> Option<String> {
         if let Some(marketplace) = &self.marketplace {
             return Some(marketplace.clone());
         }
-        let public = Url::parse(&self.public(call)).ok()?;
+        let public = Url::parse(public).ok()?;
         Some(public.origin().ascii_serialization())
     }
 
