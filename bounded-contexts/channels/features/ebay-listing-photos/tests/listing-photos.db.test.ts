@@ -446,10 +446,10 @@ describe("the photos of a seller's eBay listings in the drafts of the same cards
       expect(await s.card(9)).toMatchObject({ draftId: "lst_second", status: "none" });
       // The same slab was listed on eBay a second time, and its first listing was added with the list.
       await s.stock(9);
-      await s.db.query("UPDATE channels_ebay_listing_stock SET listing=listing||$1,draft_id='lst_goodra' WHERE listing_id=$2", [
-        JSON.stringify({ company: "CGC", certificate: slab }),
-        number(9),
-      ]);
+      await s.db.query(
+        "UPDATE channels_ebay_listing_stock SET listing=listing||$1,draft_id='lst_goodra' WHERE listing_id=$2",
+        [JSON.stringify({ company: "CGC", certificate: slab }), number(9)],
+      );
       await s.list(8);
       const { cards } = await s.shown();
       expect(cards.filter(({ draftId }) => draftId === "lst_second")).toMatchObject([{ listingId: number(8) }]);
