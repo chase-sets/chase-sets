@@ -217,7 +217,8 @@ merge candidates. A mapping is refused by its code, as its route names it.
 
 Seven tools stay with the TypeScript API: what begins or publishes a Reference Record, what takes a promotion's keys
 from an item, and what asks a provider or plans its work, which are a refresh that is run now, sets made from proposals,
-and a batch of sets that is previewed or confirmed.
+and a batch of sets that is previewed or confirmed. The two of a Reference Record are only not written yet: this host
+answers their routes.
 
 ## Database access
 
