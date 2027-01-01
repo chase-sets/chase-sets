@@ -1,5 +1,6 @@
-//! A new listing of an item in stock, without photos: `POST /account/listings` of `route.ts`, and
-//! `createListing` and `createListingFromInventorySnapshot` of `runtime.ts` behind it.
+//! A new listing of an item in stock: `POST /account/listings` of `route.ts`, and `createListing` and
+//! `createListingFromInventorySnapshot` of `runtime.ts` behind it. A page sends it as a form, with its photos
+//! if it has any.
 //!
 //! A listing is made once for its name. Its creation is stored together with what the item's own stream says of
 //! its listings, so none is missed when the item's stock is given out.
@@ -11,6 +12,7 @@ use crate::{
     commands::{self, Misnamed, Name},
     counted, evidence, listing,
     listing_changes::{Limits, Refused, Stop, answered, closing, kept, limits, misfit, number},
+    listing_photo_files::{Adding, LARGEST_FORM, LARGEST_WORDS, Photos, Sent, busy, read},
     listing_snapshot::{self as snapshot, Snapshot},
     listing_state,
     listing_stock::{Shelf, anonymous, cap, lock, quoted},
@@ -18,10 +20,12 @@ use crate::{
     streams, supply, text,
 };
 use chase_sets_api_mounts::{
-    Answer, Body, Failed, coerce, money,
+    Answer, Body, Failed, body_length, coerce,
+    form::Form,
+    money,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{AppendIdentified, Expected, Pool, Stored, now};
+use chase_sets_event_store::{AppendIdentified, Expected, Pool, Stored, now, room};
 use chase_sets_inventory_current_item as inventory;
 use chase_sets_marketplace_inventory_supply_runner::{listing::STREAM, policy};
 use chase_sets_marketplace_listing_command_runner::{
@@ -54,6 +58,26 @@ const FIELDS: [&str; 13] = [
     "idempotencyKey",
     "requestHash",
 ];
+
+/// Those a form has. It names its limits by themselves and has the photos beside them.
+const IN_FORM: [&str; 14] = [
+    "inventoryItemId",
+    "priceAmount",
+    "priceCurrencyCode",
+    "quantityCap",
+    "maxUnitsPerOrder",
+    "maxUnitsPerDay",
+    "maxUnitsPerCustomerAccount",
+    "inventorySnapshot",
+    "listingIdOverride",
+    "evidence",
+    "listingPhotoAltText",
+    "publicationScope",
+    "idempotencyKey",
+    "requestHash",
+];
+/// Those of them that a form may leave empty to say nothing.
+const LEFT_OUT: [&str; 3] = ["publicationScope", "idempotencyKey", "requestHash"];
 
 /// `upsertBatchInventorySnapshot`: where an item is kept, and then the item. Neither changes what another account
 /// has under the same id. A place keeps what Inventory's own events said of it, because what was read can be older.
@@ -132,6 +156,64 @@ pub async fn create(
     answered(made(db, of, maker, headers, &body).await)
 }
 
+/// The same for a form, whose content type is `kind`. Where this host has no room for it, or nothing that makes
+/// photos, the TypeScript API answers instead, and nothing was stored then.
+pub async fn sent(
+    db: &Pool,
+    of: Sources<'_>,
+    maker: &Maker,
+    photos: &Photos,
+    headers: &HeaderMap,
+    kind: &str,
+    body: Body,
+) -> Result<Answer, Failed> {
+    room::changes_only_databases();
+    // Without a program for its photos only a form that can be one without any is worth its room.
+    let most = match photos.is_open() {
+        true => LARGEST_FORM,
+        false => LARGEST_WORDS,
+    };
+    if body_length(headers).is_none_or(|length| length > most) {
+        return Ok(Answer::relayed());
+    }
+    let form = match body.read_files(most).await {
+        Ok(Some(form)) => form,
+        Ok(None) => return Ok(Answer::relayed()),
+        Err(refused) => return Ok(refused),
+    };
+    let Some(form) = read(kind, &form)? else {
+        return Ok(Answer::relayed());
+    };
+    let Some(body) = said(&form) else {
+        return answered(Err(Refused::Field.into()));
+    };
+    let sent = Sent::all(&form);
+    if !sent.is_empty() && !photos.is_open() {
+        return Ok(Answer::relayed());
+    }
+    let made = with_photos(db, of, maker, headers, &body, Some((photos, &sent))).await;
+    answered(made.map_err(|stop| match stop {
+        // It is asked of nobody else once the item as the page showed it is stored.
+        Stop::Told(answer) if answer.is_relayed() && !room::left_nothing() => Stop::Told(busy()),
+        stop => stop,
+    }))
+}
+
+/// What a form says beside its photos, as a body has it. None for one with a field it does not know.
+fn said(form: &Form<'_>) -> Option<Value> {
+    if !form.names().all(|name| IN_FORM.contains(&name)) {
+        return None;
+    }
+    let names = IN_FORM.into_iter();
+    let names = names.filter(|name| !matches!(*name, "evidence" | "listingPhotoAltText"));
+    let said = names.map(|name| (name, form.text(name)));
+    let said = said.filter(|(name, text)| !text.is_empty() || !LEFT_OUT.contains(name));
+    Some(
+        said.map(|(name, text)| (name.to_owned(), Value::from(text)))
+            .collect(),
+    )
+}
+
 /// The same for a body that was read. The events of the change are recorded for its answer.
 pub async fn made(
     db: &Pool,
@@ -139,6 +221,17 @@ pub async fn made(
     maker: &Maker,
     headers: &HeaderMap,
     body: &Value,
+) -> Result<Answer, Stop> {
+    with_photos(db, of, maker, headers, body, None).await
+}
+
+async fn with_photos(
+    db: &Pool,
+    of: Sources<'_>,
+    maker: &Maker,
+    headers: &HeaderMap,
+    body: &Value,
+    photos: Option<(&Photos, &[Sent<'_>])>,
 ) -> Result<Answer, Stop> {
     let (asked, name) = Asked::read(headers, body)?;
     let account = maker.account();
@@ -164,7 +257,13 @@ pub async fn made(
     if let Some(last) = earlier {
         return new.repeated(&history.facts, last);
     }
-    match new.first(&attempt).await {
+    let photos = photos.filter(|(_, sent)| !sent.is_empty());
+    let mut adding = photos.and_then(|(photos, sent)| Adding::new(db, maker, photos, &id, sent));
+    let first = new.first(&attempt, adding.as_mut()).await;
+    if let Some(adding) = adding {
+        adding.end().await;
+    }
+    match first {
         Ok(answer) => Ok(answer),
         // Another send of it may have been first, or this one after all.
         Err(stop) => match commands::stored_after_all(db, &stream, &attempt).await {
@@ -282,6 +381,7 @@ impl Asked {
             return Err(Refused::Rejected.because(why));
         }
         payload["purchaseLimits"] = kept(&self.limits);
+        payload["evidence"] = of.photos.clone().into();
         if self.cap.is_none() {
             payload["followsStock"] = true.into();
         }
@@ -316,6 +416,8 @@ struct Known {
     left: i64,
     /// The terms of a unit, for a listing on sale here.
     quote: Option<Value>,
+    /// Those it comes with.
+    photos: Vec<Value>,
     evidence: Option<policy::Snapshot>,
 }
 
@@ -353,7 +455,11 @@ impl New<'_> {
     }
 
     /// What no earlier send of it did.
-    async fn first(&self, attempt: &Attempt) -> Result<Answer, Stop> {
+    async fn first(
+        &self,
+        attempt: &Attempt,
+        mut adding: Option<&mut Adding<'_>>,
+    ) -> Result<Answer, Stop> {
         let (asked, account) = (self.asked, self.maker.account());
         if let Some(shown) = &asked.shown {
             self.bridge(shown).await?;
@@ -376,13 +482,21 @@ impl New<'_> {
             if listing.native && !is_quoted {
                 return Err(Refused::Rejected.because(UNQUOTED));
             }
-            return Ok(answer);
+            return match adding {
+                None => Ok(answer),
+                Some(adding) => {
+                    let version = adding.add().await?;
+                    let mut facts = self.facts().await?;
+                    facts.truncate(usize::try_from(version).unwrap_or(usize::MAX));
+                    self.told(&facts, version)
+                }
+            };
         }
-        let known = self.known().await?;
+        let known = self.known(adding.as_deref_mut()).await?;
         let mut tries = TRIES;
         loop {
             tries -= 1;
-            match self.stored(attempt, &known).await {
+            match self.stored(attempt, &known, adding.as_deref_mut()).await {
                 Err(stop) if tries > 0 && stop.is_passing() => {}
                 done => return done,
             }
@@ -456,7 +570,7 @@ impl New<'_> {
             .ok_or_else(|| Refused::NoItem.into())
     }
 
-    async fn known(&self) -> Result<Known, Stop> {
+    async fn known(&self, adding: Option<&mut Adding<'_>>) -> Result<Known, Stop> {
         let (asked, account) = (self.asked, self.maker.account());
         let row = supply::single(self.db, account, &asked.item).await?;
         let row = row.ok_or(Refused::NoItem)?;
@@ -468,6 +582,10 @@ impl New<'_> {
             }
             quote = Some(quoted(self.of.terms, account, &asked.price).await?);
         }
+        let photos = match adding {
+            Some(adding) => adding.draw().await?,
+            None => Vec::new(),
+        };
         let mut evidence = None;
         // What the number of a card's certificate must be is asked wherever it is on sale.
         if asked.is_native || supply.graded() {
@@ -479,12 +597,18 @@ impl New<'_> {
             described,
             left: counted(Some(&row), "available_quantity")?,
             quote,
+            photos,
             evidence,
         })
     }
 
     /// `commitListingCreation`, once.
-    async fn stored(&self, attempt: &Attempt, known: &Known) -> Result<Answer, Stop> {
+    async fn stored(
+        &self,
+        attempt: &Attempt,
+        known: &Known,
+        adding: Option<&mut Adding<'_>>,
+    ) -> Result<Answer, Stop> {
         let (asked, account) = (self.asked, self.maker.account());
         let mut facts = self.facts().await?;
         let version = facts.len() as i64;
@@ -515,7 +639,17 @@ impl New<'_> {
                 events: &events,
             },
         ];
-        let stored = closing(self.db, self.id, &appends).await?;
+        let stored = closing(self.db, self.id, &appends).await;
+        // Of a database that failed nobody knows whether the listing names them now.
+        let may_name = match &stored {
+            Ok(_) => true,
+            Err(Stop::Failed(_)) => !room::left_nothing(),
+            Err(_) => false,
+        };
+        if let Some(adding) = adding.filter(|_| may_name) {
+            adding.named();
+        }
+        let stored = stored?;
         self.maker.commits.record(NAME, &stored);
         facts.extend(stored.last().map(|last| Fact {
             id: last.id.clone(),
@@ -660,6 +794,43 @@ mod tests {
     }
 
     #[test]
+    fn a_form_says_what_a_body_does() {
+        let form = |fields: &[(&str, &str)]| {
+            let part = |(name, text): &(&str, &str)| {
+                format!("--x\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{text}\r\n")
+            };
+            let parts: String = fields.iter().map(part).collect();
+            let form = format!("{parts}--x--\r\n").into_bytes();
+            said(&Form::read("multipart/form-data; boundary=x", &form).unwrap())
+        };
+        let (headers, named) = (HeaderMap::new(), ("idempotencyKey", KEY));
+        let fields = [
+            ("inventoryItemId", " inv_1 "),
+            ("priceAmount", "12.50"),
+            ("priceCurrencyCode", "usd"),
+            named,
+            // None of these says anything.
+            ("publicationScope", ""),
+            ("requestHash", ""),
+            ("evidence", "no file"),
+            ("listingPhotoAltText", "of none"),
+            // The first of two counts.
+            ("priceAmount", "1.00"),
+        ];
+        let said = form(&fields).unwrap();
+        let (asked, _) = Asked::read(&headers, &said).unwrap();
+        assert_eq!(asked, read(&[]).unwrap());
+        assert_eq!(said["quantityCap"], "");
+        assert_eq!(form(&[named, ("purchaseLimits", "{}")]), None);
+        // What it leaves out is empty and not missing, but for what has a meaning when it is.
+        let bare = form(&[]).unwrap();
+        assert_eq!(
+            (&bare["priceCurrencyCode"], bare.get("idempotencyKey")),
+            (&json!(""), None)
+        );
+    }
+
+    #[test]
     fn a_listing_is_asked_for_in_one_form() {
         let key = Key::given(KEY).unwrap();
         let hash = |changed: &[(&str, Value)]| {
@@ -740,6 +911,7 @@ mod tests {
             described,
             left: 5,
             quote: is_native.then_some(quote),
+            photos: Vec::new(),
             evidence: Some(snapshot),
         }
     }

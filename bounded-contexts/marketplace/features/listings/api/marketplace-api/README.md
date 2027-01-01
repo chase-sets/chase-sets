@@ -14,7 +14,7 @@ offer becomes takes its place in that of Ordering.
 | Route | Handler |
 | --- | --- |
 | `GET /account/listings` | `listings.rs` |
-| `POST /account/listings` | `listing_create.rs`, `listing_snapshot.rs`, `evidence.rs` |
+| `POST /account/listings` | `listing_create.rs`, `listing_snapshot.rs`, `listing_photo_files.rs`, `evidence.rs` |
 | `GET /account/listings/fee-lock-report` | `listings.rs` |
 | `GET /account/listings/target-prices` | `targets.rs` |
 | `GET /account/listings/{id}` | `listings.rs`, `evidence.rs` |
@@ -113,9 +113,8 @@ name the context's changes and reads among them:
 
 1. What waits at the seller's desk, which asks other contexts and has
    [a crate and a mount of its own](../../../seller-desk/api/seller-desk-api/README.md).
-2. A new listing that comes as a form, as one with photos does.
-3. Photos in a form of more than 64 MiB, or of a length it does not say.
-4. A listing's target price, and that it goes on sale on a channel.
+2. Photos, and a new listing, in a form of more than 64 MiB or of a length it does not say.
+3. A listing's target price, and that it goes on sale on a channel.
 
 A route the TypeScript gains fails that test until it is added here or there.
 
@@ -684,10 +683,16 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     and pictures that come to more than the policy allows, are 400 `listing_evidence_invalid`.
 43. A photo as a JPEG is made from the kept copy for each request, and counted before that: 30 in ten minutes for an
     account, unless a policy says otherwise. One that is not shown, or whose file is gone, is 404.
-44. The TypeScript API answers the three of them where a setting for photos is missing, where the form does not fit into
+44. A new listing that comes as a form is the one a body with the same fields makes, under the same name. Its photos are
+    made after its price was found good and before its evidence is asked for, and the event that makes the listing
+    names them. Sent again it makes none. At an id that is a listing already they are added to that one, each time
+    they are sent.
+45. The TypeScript API answers these four where a setting for photos is missing, where the form does not fit into
     what is free of the 64 MiB for files or says more than 1 MiB beside them, and where the program that makes the
     pictures does not start or does not answer. Nothing was stored then. A download that took 20 seconds here goes there
-    too, and then takes both times.
+    too, and then takes both times. Without the settings for photos a new listing is still made here from a form of up to
+    1 MiB that has none. One of an item that only its page has shown so far is 503 `listing_photos_busy` instead, as
+    the item is stored by then.
 
 ## Proof
 
@@ -706,6 +711,7 @@ compares what is kept of each call, and `native-agent-marketplace-changes-parity
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.
 
-`native-marketplace-listing-photo-files-parity.test.ts` does so for the photos that come as files, and compares the files
-both kept besides. It is told two paths more: `PLATFORM_API_NATIVE_PARITY_PICTURE_MAKER`, the picture maker built from
+`native-marketplace-listing-photo-files-parity.test.ts` does so for the photos that come as files, and
+`native-marketplace-listing-forms-parity.test.ts` for the new listings that bring theirs. Both compare the files that
+were kept besides. They are told two paths more: `PLATFORM_API_NATIVE_PARITY_PICTURE_MAKER`, the picture maker built from
 this tree, and `PLATFORM_API_NATIVE_PARITY_PICTURE_LIBRARY`, the libvips that sharp ships with.

@@ -1,6 +1,7 @@
 import { describeParity } from "./native-parity/spec";
 
 const creations = () => import("./native-parity/marketplace-listing-create");
+const forms = () => import("./native-parity/marketplace-listing-forms");
 const attempts = () => import("./native-parity/marketplace-attempts");
 
 /** New listings of what a seller has in stock, on databases of their own. */
@@ -16,7 +17,7 @@ describeParity(
     "what a page showed": async () => (await creations()).shownItems,
     "what no page can show": async () => (await creations()).shownRefusals,
     "names a form prepared": async () => (await creations()).createPrepared,
-    "listings sent as a form": async () => (await creations()).formsSent,
+    "listings sent as a form": async () => (await forms()).formsSent,
     "requests that rest on a listing": async () => (await creations()).createDecidedOn,
     "listings that broke off": async () => (await creations()).createBroken,
     "listings behind another": async () => (await creations()).createHeldUp,
