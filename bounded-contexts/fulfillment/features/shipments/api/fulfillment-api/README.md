@@ -248,7 +248,8 @@ stored it.
    every other key out. Its row says so in the database, whichever host or worker made it.
 4. EasyPost is asked once. An answer that is not known for certain, such as one that never came, leaves the
    operation `ambiguous`. No request asks again: the [reconciliation](../postage-operation-runner/README.md) looks
-   up what became of it.
+   up what became of it. When EasyPost turns a void down, its shipment is read once, which settles whether a refund
+   stands. That page also says what is stored when it stays unknown.
 5. Only a clear refusal before anything was sold ends the operation, and the seller may then buy with a new
    key. The shipment records why.
 6. What was bought is stored first, and then recorded on the shipment in one transaction with the end of the

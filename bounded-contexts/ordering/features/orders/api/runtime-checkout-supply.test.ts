@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { defaultPostagePolicy, type PackagePlan, type PostagePolicy } from "@chase-sets/product-measures";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { maxAllocationsPriced } from "../domain/demand-plans";
@@ -354,6 +354,78 @@ describe("ordering order runtime: checkout supply and grouping", () => {
     },
   );
 
+  it.each([
+    ["confirms after midnight where the seller is", "2027-01-01T05:59:55Z", "2027-01-01T06:00:08Z", true],
+    ["asks again once the seller's cutoff moved the dates", "2027-01-01T21:59:55Z", "2027-01-01T22:00:08Z", false],
+  ] as const)("%s", async (_, quotedAt, confirmedAt, isSameOffer) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(quotedAt) });
+    onTestFinished(() => void vi.useRealTimers());
+    const { eventStore, readAllEvents } = createInMemoryEventStore();
+    const services = createOrderingOrderRuntimeForTest({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      shippingQuotePolicy: defaultShippingQuotePolicy,
+      db: createSupplyDb(() => [
+        {
+          listingId: "lst_1",
+          sellerAccountId: "acc_seller",
+          inventoryItemId: "inv_1",
+          catalogItemId: "cat_1",
+          productId: "cat_1::",
+          itemTitle: "Charizard",
+          itemSubtitle: null,
+          selectedOptions: [],
+          productSummary: null,
+          storageLocationName: null,
+          shipFromCode: "AUS",
+          priceAmount: "20.00",
+          availableQuantity: 1,
+          updatedAt: "2026-12-31T00:00:00.000Z",
+        },
+      ]) as never,
+    });
+    const params = {
+      buyerAccountId: "acc_buyer" as never,
+      checkoutSessionId: "chk_over_midnight",
+      sourceType: "cart-checkout" as const,
+      shippingOption: "standard" as const,
+      shippingAddress,
+      lines: [
+        {
+          listingId: "lst_1",
+          cartLineId: "cli_1",
+          catalogItemId: "cat_1",
+          productId: "cat_1::",
+          itemTitle: "Charizard",
+          itemSubtitle: null,
+          selectedOptions: [],
+          productSummary: null,
+          quantity: 1,
+        },
+      ],
+    };
+    const dates = ({ sellerGroups }: Awaited<ReturnType<typeof services.previewCheckoutFulfillment>>) =>
+      sellerGroups.map(({ deliveryEstimate }) => [deliveryEstimate.earliestDate, deliveryEstimate.latestDate]);
+
+    const shown = await services.previewCheckoutFulfillment(params);
+    vi.setSystemTime(new Date(confirmedAt));
+    const later = await services.previewCheckoutFulfillment(params);
+    const confirmed = services.createOrdersFromCheckout(
+      { ...params, fulfillmentPreviewRevision: shown.revision },
+      context,
+    );
+
+    if (isSameOffer) {
+      expect(dates(later)).toEqual(dates(shown));
+      expect(later.revision).toBe(shown.revision);
+      expect((await confirmed).orderIds).toHaveLength(1);
+    } else {
+      expect(dates(later)).not.toEqual(dates(shown));
+      await expect(confirmed).rejects.toThrow("Fulfillment changed. Review the latest checkout preview");
+      expect(readAllEvents()).toEqual([]);
+    }
+  });
+
   it("plans 250 products together and refuses more before it reads anything", async () => {
     const most = wideMarket(250, 3, 1);
     expect((await most.services.previewCheckoutFulfillment(most.params)).readyLineKeys).toHaveLength(250);
@@ -455,6 +527,74 @@ describe("ordering order runtime: checkout supply and grouping", () => {
         context,
       ),
     ).rejects.toThrow("Fulfillment changed. Review the latest checkout preview before continuing.");
+  });
+
+  it("changes the preview revision when only the number of packages changes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-01T18:00:00Z") });
+    onTestFinished(() => void vi.useRealTimers());
+    let packageCount = 2;
+    const services = createOrderingOrderRuntimeForTest({
+      eventStore: createInMemoryEventStore().eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createSupplyDb(() => [
+        {
+          listingId: "lst_1",
+          sellerAccountId: "acc_seller",
+          inventoryItemId: "inv_1",
+          catalogItemId: "cat_1",
+          productId: "cat_1::",
+          itemTitle: "Charizard",
+          itemSubtitle: null,
+          selectedOptions: [],
+          productSummary: null,
+          storageLocationName: null,
+          shipFromCode: "AUS",
+          priceAmount: "10.00",
+          availableQuantity: 1,
+          updatedAt: "2026-12-31T00:00:00.000Z",
+        },
+      ]) as never,
+      shippingQuotePolicy: {
+        quote: ({ packagePlan }) => ({
+          shippingOption: "standard",
+          baseAmount: "4.99",
+          discountAmount: "0.00",
+          chargeAmount: "4.99",
+          packagePlan: packagePlan ? { ...packagePlan, packageCount } : undefined,
+        }),
+      },
+    });
+    const quote = async () => {
+      const preview = await services.previewCheckoutFulfillment({
+        buyerAccountId: "acc_buyer" as never,
+        checkoutSessionId: "chk_packages",
+        sourceType: "cart-checkout",
+        shippingOption: "standard",
+        shippingAddress,
+        lines: [
+          {
+            listingId: "lst_1",
+            cartLineId: "cli_1",
+            catalogItemId: "cat_1",
+            productId: "cat_1::",
+            itemTitle: "Charizard",
+            itemSubtitle: null,
+            selectedOptions: [],
+            productSummary: null,
+            quantity: 1,
+          },
+        ],
+      });
+      const { earliestDate, latestDate } = preview.sellerGroups[0]!.deliveryEstimate;
+      return { revision: preview.revision, same: [earliestDate, latestDate, preview.totals.totalAmount] };
+    };
+
+    const two = await quote();
+    packageCount = 3;
+    const three = await quote();
+
+    expect(three.same).toEqual(two.same);
+    expect(three.revision).not.toBe(two.revision);
   });
 
   it("rejects current checkout drafts when the package plan lacks a postage policy snapshot", async () => {

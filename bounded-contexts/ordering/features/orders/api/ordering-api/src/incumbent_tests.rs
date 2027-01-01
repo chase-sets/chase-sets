@@ -484,7 +484,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "function maxCommitPosition(",
             "\nasync function getPurchaseWithDeliverySummary(",
-            0xaf17_03de_b6ef_c11b,
+            0xfc9a_cac4_149d_76d4,
         ),
         (
             RUNTIME,
