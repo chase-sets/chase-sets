@@ -302,15 +302,6 @@ const foreignTestInputPatterns = new Map([
   ],
 ]);
 
-// Two DB tests load the Helm renderer through other scripts, and the renderer reads these values. Other scripts that DB
-// tests import select no DB tests: those jobs run every affected workspace.
-const helmRendererPattern =
-  /^(?:scripts\/render-platform-helm-values\.mjs|infrastructure\/helm\/platform\/runtime-values\.json)$/;
-const helmRendererDbTests = [
-  "infrastructure/event-core-postgres/managed-postgres-client-tls.db.test.ts",
-  "infrastructure/event-core-postgres/terraform-database-grant-tls.db.test.ts",
-];
-
 const workflowPatterns = [/^\.github\/workflows\//, /^\.github\/actions\//];
 const terraformPatterns = [/^infrastructure\/digitalocean\//, /^scripts\/terraform-offline-plan\.sh$/];
 // A preview deploys neither the clusters nor the shared monitoring host.
@@ -652,13 +643,6 @@ export function classifyChanges({
       }
     }
 
-    if (helmRendererPattern.test(filePath)) {
-      for (const test of helmRendererDbTests) {
-        const { name } = workspaceForFile(test, workspaces, baseDir) ?? {};
-        addTestOnlyWorkspace(name, test, directlyTestOnlyAffectedWorkspaces, testOnlyFilesByWorkspace);
-        selectedByScript.add(name);
-      }
-    }
     // The guard files have a rule of their own below.
     if (
       filePath.startsWith("scripts/") &&

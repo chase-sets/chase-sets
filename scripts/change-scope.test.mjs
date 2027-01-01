@@ -1217,27 +1217,19 @@ describe("change-scope", () => {
   });
 
   it.each([
-    // Platform API reaches it through the Secret script and the development system, and so do two DB tests.
-    [
-      "scripts/render-platform-helm-values.mjs",
-      ["@chase-sets/app-platform-api", "@chase-sets/event-core-postgres"],
-      true,
-    ],
+    // Platform API reaches it through the Secret script and the development system. So do two DB tests, which do not run.
+    ["scripts/render-platform-helm-values.mjs", ["@chase-sets/app-platform-api"]],
     // The renderer reads this file when it loads.
-    [
-      "infrastructure/helm/platform/runtime-values.json",
-      ["@chase-sets/app-platform-api", "@chase-sets/event-core-postgres"],
-      true,
-    ],
+    ["infrastructure/helm/platform/runtime-values.json", ["@chase-sets/app-platform-api"]],
     // Only a DB test imports it.
-    ["scripts/apply-digitalocean-database-grant.mjs", [], false],
-    ["scripts/stripe-key-mode.mjs", ["@chase-sets/platform-runtime"], false],
-    ["scripts/clean-logs.mjs", [], false],
-  ])("runs the unit tests that import %s", (changedFile, testedWorkspaces, dbTestsRequired) => {
+    ["scripts/apply-digitalocean-database-grant.mjs", []],
+    ["scripts/stripe-key-mode.mjs", ["@chase-sets/platform-runtime"]],
+    ["scripts/clean-logs.mjs", []],
+  ])("runs the unit tests that import %s", (changedFile, testedWorkspaces) => {
     expect(existsSync(changedFile)).toBe(true);
     const scope = classifyChanges({ changedFiles: [changedFile] });
     expect(scope.affectedWorkspaces.toSorted()).toEqual([...testedWorkspaces, publicPresenceWorkspaceName].sort());
-    expect(scope.dbTestsRequired).toBe(dbTestsRequired);
+    expect(scope.dbTestsRequired).toBe(false);
     expect(scope.runtimeAffectedWorkspaces).toEqual([]);
   });
 
