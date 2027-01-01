@@ -8,11 +8,11 @@ use crate::{
     sell_list::addresses,
     session_address::placed,
     session_cancel::cancelled,
-    session_change::{Chooser, OVERTAKEN, with_commits},
+    session_change::{Chooser, OVERTAKEN, TOO_LARGE, with_commits},
     session_state::Stop,
 };
 use chase_sets_api_mounts::{
-    Caller, Commits, Hosted,
+    Caller, Commits, Failed, Hosted,
     agent_tools::{Running, Runs, Stopped, Tool, ToolCall, Tools, id_of},
     coerce,
     launch::{CLOSED, Checkout},
@@ -160,6 +160,10 @@ fn refused(stop: Stop) -> Stopped {
         Stop::Refused {
             code: OVERTAKEN, ..
         } => told(MOVED_ON),
+        // The words of this one are about a cart, and it is none of these.
+        Stop::Refused {
+            code: TOO_LARGE, ..
+        } => Failed("more than an event holds".into()).into(),
         Stop::Refused { message, .. } => Stopped::Told(message.into_owned()),
         Stop::Failed(failed) => failed.into(),
     }
@@ -192,7 +196,6 @@ fn named(row: &Row) -> Value {
 mod tests {
     use super::*;
     use crate::session_change::INVALID;
-    use chase_sets_api_mounts::Failed;
 
     #[test]
     fn a_saved_address_is_a_sessions_by_other_names() {
@@ -221,6 +224,8 @@ mod tests {
         assert_eq!(same, Stopped::Told(words.into()));
         let moved = refused(Stop::refused(OVERTAKEN, "Your checkout changed."));
         assert_eq!(moved, Stopped::Told(MOVED_ON.into()));
+        let long = refused(Stop::refused(TOO_LARGE, "This cart is too large."));
+        assert!(matches!(long, Stopped::Failed(_)));
         let failed = refused(Stop::Failed(Failed("a detail".into())));
         assert_eq!(failed, Stopped::Failed(Failed("a detail".into())));
     }
