@@ -20,7 +20,7 @@ const RULES: [(&str, &str, &str); 4] = [
     (
         "api/runtime.ts",
         RUNTIME_TS,
-        "58a33d3435d3e817a5d8f39eb9fac11f3eacf4fa41bfb5a38662695a93db9f3e",
+        "b5280346c2be25a309e0857afcb1f3fc93789e778761ccf81f2df47ae0f1f0f5",
     ),
     (
         "read-model/slab-drafts.ts",

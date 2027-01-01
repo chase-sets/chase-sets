@@ -2,7 +2,7 @@
 
 #[cfg(unix)]
 use chase_sets_platform_api::caller::bound;
-use chase_sets_platform_api::{CONTEXTS, config::Config, schema_look, started};
+use chase_sets_platform_api::{CONTEXTS, config::Config, schema_look, seed, started};
 use std::{env, io, process::ExitCode};
 
 /// The TypeScript API's own default. `PORT` overrides it.
@@ -37,16 +37,26 @@ fn raise_open_files() {
 #[tokio::main]
 async fn main() -> ExitCode {
     let arguments: Vec<_> = env::args().skip(1).collect();
-    if let Some((schema_look::COMMAND, arguments)) = arguments
+    let command = arguments
         .split_first()
-        .map(|(command, arguments)| (command.as_str(), arguments))
-    {
-        let is_fine = schema_look::run(
-            arguments,
-            |name| env::var(name).ok(),
-            |line| println!("{line}"),
-        )
-        .await;
+        .map(|(command, arguments)| (command.as_str(), arguments));
+    let (setting, say) = (
+        |name: &str| env::var(name).ok(),
+        |line: String| println!("{line}"),
+    );
+    let done = match command {
+        Some((schema_look::COMMAND, arguments)) => {
+            Some(schema_look::run(arguments, setting, say).await)
+        }
+        Some((seed::COMMAND, [])) => Some(seed::run(setting, say).await),
+        // A command that was meant must not become a host.
+        Some(_) => {
+            eprintln!("The arguments name no command.");
+            Some(false)
+        }
+        None => None,
+    };
+    if let Some(is_fine) = done {
         return if is_fine {
             ExitCode::SUCCESS
         } else {

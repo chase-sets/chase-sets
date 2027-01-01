@@ -152,6 +152,86 @@ const JAPANESE_HOLOS: [(&str, &[u32]); 7] = [
     ),
 ];
 
+/// The rarities of the secret cards of a Scarlet & Violet set, printed AR, SR, SAR and UR.
+const SECRETS: [&str; 4] = [
+    "Illustration rare",
+    "Ultra Rare",
+    "Special illustration rare",
+    "Hyper rare",
+];
+/// `japaneseRarities`: the printed rarity of Japanese cards TCGdex has none for, by set and number. Each
+/// set has the numbers of its `SECRETS` and then those of other rarities.
+type Rarities = (
+    &'static str,
+    [&'static str; 4],
+    &'static [(&'static str, &'static str)],
+);
+const JAPANESE_RARITIES: [Rarities; 16] = [
+    (
+        "S9",
+        [""; 4],
+        &[
+            ("Triple Rare", "13 15 50 84"),
+            ("Ultra Rare", "101-116"),
+            ("Hyper rare", "117-124"),
+            ("Secret Rare", "125-127"),
+        ],
+    ),
+    (
+        "S9a",
+        [""; 4],
+        &[
+            ("Radiant Rare", "11 26 43"),
+            ("Triple Rare", "29 45 53"),
+            ("Character Rare", "68-73"),
+            ("Ultra Rare", "74-82"),
+            ("Character Super Rare", "83-84"),
+            ("Hyper rare", "85-90"),
+            ("Secret Rare", "91-93"),
+        ],
+    ),
+    (
+        "S12",
+        [""; 4],
+        &[
+            ("Triple Rare", "34 36 77 80"),
+            ("Ultra Rare", "99-114"),
+            ("Hyper rare", "115-122"),
+            ("Secret Rare", "123-125"),
+        ],
+    ),
+    ("SV1S", ["79-90", "91-100", "101-105", "106-108"], &[]),
+    ("SV1a", ["74-85", "86-95", "96-100", "101-103"], &[]),
+    ("SV2D", ["72-83", "84-91", "92-96", "97-99"], &[]),
+    ("SV2P", ["72-83", "84-91", "92-96", "97-99"], &[]),
+    ("SV3", ["109-120", "121-132", "133-138", "139-141"], &[]),
+    ("SV3a", ["63-74", "75-84", "85-89", "90-92"], &[]),
+    ("SV4K", ["67-78", "79-87", "88-92", "93-95"], &[]),
+    ("SV4M", ["67-78", "79-87", "88-92", "93-95"], &[]),
+    (
+        "SV5a",
+        ["67-78", "79-88", "89-93", "94-96"],
+        &[(ACE_SPEC, "53 55 59")],
+    ),
+    (
+        "SV7",
+        ["103-114", "115-126", "127-132", "133-135"],
+        &[(ACE_SPEC, "94 96 101")],
+    ),
+    (
+        "SV7a",
+        ["65-76", "77-86", "87-91", "92-94"],
+        &[(ACE_SPEC, "52 56 64")],
+    ),
+    ("SV8", [""; 4], &[(ACE_SPEC, "95")]),
+    (
+        "SV8a",
+        ["", "188-199", "200-232", "233-237"],
+        &[(ACE_SPEC, "142 146 148 149 152 159 184 187")],
+    ),
+];
+const ACE_SPEC: &str = "ACE SPEC Rare";
+
 /// Versions TCGdex names only in the detailed list, by the words it uses there.
 const DETAILED: [&str; 4] = [
     "shadowless",
@@ -231,8 +311,11 @@ pub fn corrected(card: &Value, place: Place<'_>) -> Option<Value> {
         }
     }
     correct_printings(&mut card, place);
+    let is_stated = is_truthy(&card["rarity"]) && card["rarity"] != "None";
     if PROMOS.contains(&set) {
         card["rarity"] = "Promo".into();
+    } else if let Some(rarity) = japanese_rarity(&card, place).filter(|_| !is_stated) {
+        card["rarity"] = rarity.into();
     } else if card["rarity"] == "None" {
         if is_without_mark(&card, set) {
             card["rarity"] = NO_MARK.into();
@@ -276,6 +359,25 @@ fn is_japanese_holo(card: &Value, place: Place<'_>) -> bool {
     let own = sets.find(|(of, _)| *of == place.set);
     let is_listed = own.is_some_and(|(_, holos)| holos.iter().any(|of| f64::from(*of) == number));
     is_listed && place.language.to_lowercase() == "ja"
+}
+
+fn japanese_rarity(card: &Value, place: Place<'_>) -> Option<&'static str> {
+    let number = number_of(card);
+    let mut sets = JAPANESE_RARITIES.iter();
+    let (_, secrets, others) = sets.find(|(of, ..)| *of == place.set)?;
+    let secrets = SECRETS.into_iter().zip(*secrets);
+    let mut listed = secrets.chain(others.iter().copied());
+    let (rarity, _) = listed.find(|(_, numbers)| is_in(numbers, number))?;
+    Some(rarity).filter(|_| place.language.to_lowercase() == "ja")
+}
+
+/// `numbersIn`: whether a list such as "13 15 101-116" has the number.
+fn is_in(numbers: &str, number: f64) -> bool {
+    numbers.split(' ').any(|part| {
+        let (first, last) = part.split_once('-').unwrap_or((part, part));
+        let bounds = first.parse::<f64>().ok().zip(last.parse::<f64>().ok());
+        bounds.is_some_and(|(first, last)| (first..=last).contains(&number))
+    })
 }
 
 /// `asianPrintMarkedOrdinary`: the finish of an unpriced card of an Asian set, where TCGdex's mark for

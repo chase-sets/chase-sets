@@ -35,6 +35,7 @@ function grantPool(store: ReturnType<typeof createInMemoryObservationStore>) {
         observationWrite = values[0] === "84518451";
         return { rows: [{ locked: true } as Row] };
       }
+      if (sql.startsWith("SELECT id FROM catalog_operator_session_grants")) return { rows: [{ id: "grant_1" } as Row] };
       if (sql.includes("SELECT id, creator_user_id, creator_membership_id"))
         return {
           rows: [{ id: "grant_privacy", creator_user_id: "usr_creator", creator_membership_id: "mbr_creator" } as Row],

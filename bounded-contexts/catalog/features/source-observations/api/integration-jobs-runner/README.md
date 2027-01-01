@@ -181,10 +181,13 @@ A card marked in reverse foil has no plain reverse foil if all the reverse foils
 jumbo ones aside, are Poke Ball or Master Ball patterns without a stamp and TCGplayer's prices, as
 TCGdex tells them, name none. If that mark was the card's own, no other variant takes its key.
 
-The word `None` is no rarity. A card gets `No rarity mark` if its `localId` is a plain number from 1 to
-the `cardCount.official` in its own record, and no rarity otherwise. A count written as text is none. The
-ACE SPEC cards of `SV7`, `SV7a`, `SV8` and `SV8a` get no rarity either, and a promo is `Promo` whatever
-TCGdex says.
+Japanese cards of sixteen sets that TCGdex has no rarity for, or says `None` of, get the printed one
+that is listed by number in `src/tcgdex/variants.rs`. A rarity TCGdex states stands.
+
+The word `None` is no rarity. Any other card gets `No rarity mark` if its `localId` is a plain number
+from 1 to the `cardCount.official` in its own record, and no rarity otherwise. A count written as text
+is none. The ACE SPEC cards of `SV7`, `SV7a`, `SV8` and `SV8a` get no rarity either where that list is
+not for their language, and a promo is `Promo` whatever TCGdex says.
 
 ## Reapply
 

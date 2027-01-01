@@ -1228,7 +1228,7 @@ fn the_typescript_is_the_one_this_follows() {
             CANCELLATION,
             "export async function cancelCheckout(",
             "",
-            0xccf8_faed_e977_b974,
+            0x64fb_52c3_8fdc_c5ae,
         ),
         (
             CONFIRMING,

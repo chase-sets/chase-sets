@@ -146,17 +146,19 @@ impl OperatorSession {
         call: Call,
         acting: Option<&Acting>,
     ) -> Result<Answer, Refused> {
-        if rule.path != OWN_GRANT {
+        let grant = if rule.path == OWN_GRANT {
+            let grant = grants::sent(&call).ok_or_else(Refused::no_grant)?;
+            // Before the limits, so that what is refused here neither counts nor takes a place.
+            grants::unended(&self.catalog, &grant).await?;
+            Some(grant)
+        } else {
             self.may(rule, &call, acting)?;
-        }
+            None
+        };
         if let Some(seconds) = self.in_all.limited_as_made(NAME) {
             return Err(Refused::limited(seconds));
         }
         let _place = self.places.try_acquire().map_err(|_| Refused::limited(1))?;
-        let grant = match rule.path {
-            OWN_GRANT => Some(grants::sent(&call).ok_or_else(Refused::no_grant)?),
-            _ => None,
-        };
         let who = call.caller.zip(acting);
         if rule.method != Method::GET {
             nothing_in(call.body).await?;
