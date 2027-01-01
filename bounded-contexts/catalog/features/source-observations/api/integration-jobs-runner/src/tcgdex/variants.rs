@@ -368,7 +368,7 @@ fn japanese_rarity(card: &Value, place: Place<'_>) -> Option<&'static str> {
     let secrets = SECRETS.into_iter().zip(*secrets);
     let mut listed = secrets.chain(others.iter().copied());
     let (rarity, _) = listed.find(|(_, numbers)| is_in(numbers, number))?;
-    Some(rarity).filter(|_| place.language.to_lowercase() == "ja")
+    (place.language.to_lowercase() == "ja").then_some(rarity)
 }
 
 /// `numbersIn`: whether a list such as "13 15 101-116" has the number.

@@ -157,11 +157,9 @@ export const answered = withScrydex(async (bench, scrydex) => {
 export const stopped = withScrydex(async (bench, scrydex) => {
   const { start, asks, both, same } = providers(bench, scrydex);
   scrydex.answer(well);
-  const { rows: before } = await bench.databases
-    .on("typescript", "catalog")
-    .query<{
-      row: unknown;
-    }>(`SELECT to_jsonb(one) AS row FROM ${versions} one WHERE provider_key IN ('tcgdex', 'tcgplayer')`);
+  const { rows: before } = await bench.databases.on("typescript", "catalog").query<{
+    row: unknown;
+  }>(`SELECT to_jsonb(one) AS row FROM ${versions} one WHERE provider_key IN ('tcgdex', 'tcgplayer')`);
   const card = "tcgdex:pokemon:single-card:source-observation-import";
   for (const settings of [
     { CATALOG_INTEGRATION_CONTROL_PLANE_MODE: "read-only", CATALOG_INTEGRATION_DISABLED_PROVIDER_ADAPTERS: "scryfall" },

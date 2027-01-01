@@ -48,7 +48,7 @@ export const fulfillment: Subject = {
     ],
     // For the cards a seller picks, and where they are.
     catalog: [
-      `SELECT ON catalog_items, catalog_resolved_product_measures, catalog_dimensions, catalog_dimension_options,
+      `SELECT ON catalog_items, catalog_item_product_measures, catalog_dimensions, catalog_dimension_options,
         catalog_external_product_references, catalog_external_catalog_item_references, catalog_source_observations,
         catalog_reference_records, catalog_reference_record_aliases`,
     ],

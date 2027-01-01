@@ -41,6 +41,7 @@ Use this procedure when a package physically arrives at a platform return facili
 
 - Use the unidentified-package flow only when the scan resolves no package or more than one package.
 - Record the same receipt, station, condition, weight, evidence, and custody identifier required for expected packages.
+- Give each package its own custody identifier. The system refuses one that another unidentified package has, also after that package was reconciled, and names that package.
 - Store the package in the unidentified holding area.
 - When a unique Return Shipment is confirmed, reconcile it with a reason. Reconciliation links the histories and never replaces the original evidence.
 
