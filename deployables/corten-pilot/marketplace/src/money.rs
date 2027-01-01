@@ -41,7 +41,7 @@ use serde::Serialize;
 
 use crate::{
     api::{
-        ApiError, MoneyCalls as _, Payout, PayoutAmount, PayoutPreview, PayoutSummary, QuickAmounts, Wallet, WalletAdjustment,
+        ApiError, FundingCalls as _, MoneyCalls as _, Payout, PayoutAmount, PayoutPreview, PayoutSummary, QuickAmounts, Wallet, WalletAdjustment,
         WalletEntry,
     },
     app::{LISTINGS_VIEW, ORDERS_VIEW, PAYOUTS_RECONCILE, PAYOUTS_REQUEST, PAYOUTS_SETUP, Shared, read_failed, sign_in, url},
@@ -162,6 +162,7 @@ pub struct MoneyScreen {
     pub adjustment: Option<WalletAdjustment>,
     /// Payments' answer to whether the account can add money, with its limits.
     pub funding: Option<crate::api::FundingAvailability>,
+    pub bank_payments: Vec<crate::api::Funding>,
     pub may: May,
     pub said: Said,
 }
@@ -219,13 +220,27 @@ async fn render(
             None => Ok(None),
         }
     };
-    let (wallet, entries, summary, quick_amounts, adjustment, funding) = tokio::join!(
+    let bank_payments = async {
+        if !crate::add_funds::may(&viewer.actor) {
+            return Vec::new();
+        }
+        // Keep a route back to a debit even if it took the last of the account's room.
+        let mut payments = caller.fundings().await.unwrap_or_else(|error| {
+            tracing::warn!("could not read bank payments in progress: {error}");
+            Vec::new()
+        });
+        payments.retain(|f| f.payment_method_category.as_deref() == Some("bank-account")
+            && f.captured_at.is_none() && f.status.as_deref() == Some("authorized"));
+        payments
+    };
+    let (wallet, entries, summary, quick_amounts, adjustment, funding, bank_payments) = tokio::join!(
         caller.balances(),
         caller.wallet_entries(),
         caller.payouts(),
         caller.payout_quick_amounts(),
         adjustment,
         crate::add_funds::standing(config, headers, &viewer.actor),
+        bank_payments,
     );
     let read = (|| Ok::<_, ApiError>((wallet?, entries?, summary?, quick_amounts?, adjustment?)))();
     let (wallet, entries, summary, quick_amounts, adjustment) = match read {
@@ -241,7 +256,7 @@ async fn render(
         add_funds: funding.as_ref().is_some_and(|funding| funding.available),
         withdraw: crate::add_funds::may(actor),
     };
-    let screen = MoneyScreen { wallet, entries, summary, quick_amounts, adjustment, funding, may, said };
+    let screen = MoneyScreen { wallet, entries, summary, quick_amounts, adjustment, funding, bank_payments, may, said };
     let t: MoneyMsg = req.t();
     let view = html! { <views::MoneyPage t={t} p={req.t()} clock={clock} screen={&screen} /> };
     let page = html! {

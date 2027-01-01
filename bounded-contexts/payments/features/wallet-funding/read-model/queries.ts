@@ -2,6 +2,7 @@ import { withPgTransaction, type PgTransactionalPool, type PgQueryable } from "@
 import { fundingRule, type WalletFundingId, type WalletFundingQuote, type WalletFundingState } from "../domain/domain";
 import { addMoney, compareMoney, subtractMoney } from "../../../support/runtime-support/common";
 import type { WalletFundingLimits } from "../api/limits-policy";
+import type { WalletFundingMethod } from "../domain/account-limits";
 import { balanceUnavailable, lookAtBalance, type PrepaidHolding } from "../api/prepaid-holdings";
 
 /** What one more funding must fit under, with the holdings as they were when the request looked. */
@@ -71,16 +72,26 @@ export async function requireWalletFundingRoom(
     "funding_balance_limit_exceeded",
   );
 }
-/** When each funding's payment was started. A funding whose payment never was is left out. */
+export type FundingStart = Readonly<{ startedAt: string; method: WalletFundingMethod }>;
+/** Read the start itself, not a projection that may still be behind the Wallet. */
 export async function walletFundingStartTimes(
   db: PgQueryable,
   fundingIds: readonly string[],
-): Promise<ReadonlyMap<string, string>> {
-  const started = await db.query<{ funding_id: string; created_at: string | Date }>(
-    "SELECT funding_id, created_at FROM payments_wallet_funding_creation_reservations WHERE funding_id = ANY($1::text[])",
+): Promise<ReadonlyMap<string, FundingStart>> {
+  const started = await db.query<{
+    funding_id: string;
+    created_at: string | Date;
+    payment_method_category: WalletFundingMethod;
+  }>(
+    "SELECT funding_id, created_at, payment_method_category FROM payments_wallet_funding_creation_reservations WHERE funding_id = ANY($1::text[])",
     [fundingIds],
   );
-  return new Map(started.rows.map((row) => [row.funding_id, new Date(row.created_at).toISOString()]));
+  return new Map(
+    started.rows.map((row) => [
+      row.funding_id,
+      { startedAt: new Date(row.created_at).toISOString(), method: row.payment_method_category },
+    ]),
+  );
 }
 /**
  * Counts a funding against its account's limits. The account's lock lets one request at a time through,
@@ -124,9 +135,9 @@ async function reserveUnderLock(db: PgQueryable, quote: WalletFundingQuote, allo
   }
   await requireWalletFundingRoom(db, quote.accountId, quote.requestedAmount, allowance);
   await db.query(
-    `INSERT INTO payments_wallet_funding_creation_reservations (funding_id, account_id, requested_amount, created_at)
-      VALUES ($1,$2,$3,now())`,
-    [quote.fundingId, quote.accountId, quote.requestedAmount],
+    `INSERT INTO payments_wallet_funding_creation_reservations (funding_id, account_id, requested_amount, created_at, payment_method_category)
+      VALUES ($1,$2,$3,now(),$4)`,
+    [quote.fundingId, quote.accountId, quote.requestedAmount, quote.paymentMethodCategory ?? "card"],
   );
 }
 /**

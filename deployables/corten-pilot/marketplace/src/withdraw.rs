@@ -278,6 +278,7 @@ async fn render(
 fn why(p: Pilot, error: &ApiError) -> &'static str {
     match error.code() {
         Some("funding_not_refundable") => p.withdraw_not_refundable(),
+        Some("funding_bank_refund_expired") => p.withdraw_bank_expired(),
         _ => p.withdraw_not_available(),
     }
 }

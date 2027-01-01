@@ -60,6 +60,8 @@ export type WalletFundingAmounts = Readonly<{
 }>;
 export type WalletFundingQuote = WalletFundingAmounts &
   Readonly<{
+    /** Absent on the original card-only history. */
+    paymentMethodCategory?: "card" | "bank-account";
     quoteFingerprint: string;
     quotedAt: string;
     savedInstrumentId: string | null;
@@ -94,6 +96,7 @@ export type WalletFundingDisputeFact = WalletFundingFact &
     disputeFeeAmount: string;
   }>;
 export type WalletFundingState = Readonly<{
+  bankFailure?: "insufficient-funds" | "account-unavailable" | "debit-refused";
   quote: WalletFundingQuote | null;
   status: WalletFundingStatus | null;
   processorPaymentReference: string | null;
@@ -149,7 +152,7 @@ export type WalletFundingCommand =
       outcome: "authorized" | "captured" | "failed" | "cancelled";
       processorPaymentReference: string;
       at: string;
-      reason?: "stale_pending";
+      reason?: "stale_pending" | WalletFundingState["bankFailure"];
     }>
   | Readonly<{
       type: "RecordDispute";
@@ -273,6 +276,13 @@ export function evolveWalletFunding(state: WalletFundingState, event: WalletFund
         status: Object.values(state.disputes).some((s) => s !== "won") ? "disputed" : capturedStatus(state),
       };
     case "payments.wallet-funding-failed":
+      if (
+        state.quote?.paymentMethodCategory === "bank-account" &&
+        (event.data.reason === "insufficient-funds" ||
+          event.data.reason === "account-unavailable" ||
+          event.data.reason === "debit-refused")
+      )
+        return { ...state, status: "failed", bankFailure: event.data.reason };
       return { ...state, status: "failed" };
     case "payments.wallet-funding-cancelled":
       return { ...state, status: "cancelled" };
@@ -363,6 +373,10 @@ export function decideWalletFunding(
       "funding_gross_invalid",
     );
     if (state.quote) {
+      fundingRule(
+        (state.quote.paymentMethodCategory ?? "card") === (quote.paymentMethodCategory ?? "card"),
+        "funding_identity_conflict",
+      );
       for (const key of [
         "fundingId",
         "accountId",
@@ -423,7 +437,8 @@ export function decideWalletFunding(
     if (
       state.capturedAt ||
       state.status === command.outcome ||
-      state.status === "failed" ||
+      (state.status === "failed" &&
+        !(state.quote.paymentMethodCategory === "bank-account" && command.outcome === "cancelled")) ||
       state.status === "cancelled"
     )
       return [];
@@ -480,6 +495,13 @@ export function decideWalletFunding(
       "refund_identity_conflict",
     );
     fundingRule(state.status === "captured" || state.status === "partially-refunded", "funding_not_refundable");
+    // A late reconciliation can record capture days after the debit. Start at the confirmed quote,
+    // never at that later observation. Prior refund ids above still follow their original outcome.
+    if (state.quote.paymentMethodCategory === "bank-account")
+      fundingRule(
+        Date.parse(command.at) < Date.parse(state.quote.quotedAt) + 180 * 86_400_000,
+        "funding_bank_refund_expired",
+      );
     const amount = normalizeMoneyAmount(command.identity.amount, { fieldName: "Refund amount" });
     fundingRule(amount === command.identity.amount, "refund_amount_invalid");
     // This is only a processor/principal cap. Settlement must separately reserve unspent money.

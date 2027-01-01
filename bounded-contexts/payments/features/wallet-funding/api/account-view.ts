@@ -51,6 +51,7 @@ function accountQuoteView(quote: NonNullable<WalletFundingState["quote"]>) {
     quoteFingerprint: quote.quoteFingerprint,
     quotedAt: quote.quotedAt,
     savedInstrumentId: quote.savedInstrumentId,
+    ...(quote.paymentMethodCategory ? { paymentMethodCategory: quote.paymentMethodCategory } : {}),
   };
 }
 
@@ -64,6 +65,7 @@ export function accountFundingListView(fundingId: string, state: WalletFundingSt
     fundingId,
     status: state.status,
     paymentStarted: walletFundingPaymentStarted(state),
+    ...(state.bankFailure && !state.capturedAt ? { bankFailure: state.bankFailure } : {}),
     refundedAmount: state.refundedAmount,
     capturedAt: state.capturedAt,
     refundAttention: (state.refundAttention ?? []).map(accountRefundAttentionView),

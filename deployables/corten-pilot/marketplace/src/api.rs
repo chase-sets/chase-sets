@@ -9618,6 +9618,8 @@ const FUNDING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 #[serde(rename_all = "camelCase", default)]
 pub struct FundingAvailability {
     pub available: bool,
+    /// Earlier versions of Payments only offered cards.
+    pub allowed_methods: Option<Vec<String>>,
     /// Why not, as Payments' code.
     pub reason: Option<String>,
     pub minimum_amount: String,
@@ -9646,6 +9648,14 @@ pub struct NewAccountLimits {
 #[serde(rename_all = "camelCase", default)]
 pub struct SpendWaitHours {
     pub card: u32,
+    #[serde(rename = "bank-account")]
+    pub bank: u32,
+}
+
+impl FundingAvailability {
+    pub fn allows(&self, method: &str) -> bool {
+        self.allowed_methods.as_ref().map_or(method == "card", |methods| methods.iter().any(|m| m == method))
+    }
 }
 
 /// Payments' quote for adding an amount by card, and the id its payment is started under.
@@ -9661,6 +9671,8 @@ pub struct FundingQuote {
 #[serde(rename_all = "camelCase", default)]
 pub struct Funding {
     pub funding_id: String,
+    pub payment_method_category: Option<String>,
+    pub bank_failure: Option<String>,
     pub requested_amount: String,
     pub fee_amount: String,
     pub gross_amount: String,
@@ -9816,11 +9828,11 @@ pub trait FundingCalls {
     /// Whether the account can add funds now, asked for no longer than `wait`.
     async fn funding_availability(&self, wait: std::time::Duration) -> Result<FundingAvailability, ApiError>;
     /// The fee for adding `amount` by card, under `id` when the seller was already quoted. It starts nothing.
-    async fn quote_funding(&self, id: Option<&str>, amount: &str) -> Result<FundingQuote, ApiError>;
+    async fn quote_funding(&self, id: Option<&str>, amount: &str, method: &str) -> Result<FundingQuote, ApiError>;
     /// Start the payment `id` at the quote `fingerprint`. Sent again it is the same payment, and
     /// nothing is charged until the seller confirms with Stripe. A `409` is a fee that changed. A
     /// refusal does not say that `id` was never started: `funding` does.
-    async fn start_funding(&self, id: &str, amount: &str, fingerprint: &str) -> Result<(), ApiError>;
+    async fn start_funding(&self, id: &str, amount: &str, method: &str, fingerprint: &str) -> Result<(), ApiError>;
     /// Ask the provider where the payment stands; `None` when the account has none by `id`.
     async fn check_funding(&self, id: &str) -> Result<Option<Funding>, ApiError>;
     /// The payment as Payments last recorded it, the provider not asked.
@@ -9852,8 +9864,8 @@ impl FundingCalls for Caller<'_> {
         Ok(self.write(req).await?.0)
     }
 
-    async fn quote_funding(&self, id: Option<&str>, amount: &str) -> Result<FundingQuote, ApiError> {
-        let mut body = serde_json::json!({ "requestedAmount": amount, "currencyCode": "usd", "paymentMethodCategory": "card" });
+    async fn quote_funding(&self, id: Option<&str>, amount: &str, method: &str) -> Result<FundingQuote, ApiError> {
+        let mut body = serde_json::json!({ "requestedAmount": amount, "currencyCode": "usd", "paymentMethodCategory": method });
         if let Some(id) = id {
             body["fundingId"] = serde_json::json!(id);
         }
@@ -9861,12 +9873,12 @@ impl FundingCalls for Caller<'_> {
         Ok(quote)
     }
 
-    async fn start_funding(&self, id: &str, amount: &str, fingerprint: &str) -> Result<(), ApiError> {
+    async fn start_funding(&self, id: &str, amount: &str, method: &str, fingerprint: &str) -> Result<(), ApiError> {
         let body = serde_json::json!({
             "fundingId": id,
             "requestedAmount": amount,
             "currencyCode": "usd",
-            "paymentMethodCategory": "card",
+            "paymentMethodCategory": method,
             "quoteFingerprint": fingerprint,
         });
         let req = self.request(Method::POST, WALLET_FUNDINGS, PAYMENTS).timeout(FUNDING_TIMEOUT).json(&body);

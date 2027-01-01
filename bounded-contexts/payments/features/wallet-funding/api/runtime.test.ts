@@ -249,6 +249,127 @@ const createInput = {
   paymentMethodCategory: "card",
 };
 
+describe("adding money by US bank account", () => {
+  const bank = { ...createInput, paymentMethodCategory: "bank-account" };
+  const day = 86_400_000;
+  async function start() {
+    let clock = Date.parse(at);
+    const h = harness({
+      now: () => new Date(clock),
+      resolveLimits: async () => ({ ...defaultWalletFundingLimits, allowedMethods: ["card", "bank-account"] }),
+    });
+    const quote = await h.runtime.create(bank, context);
+    if (quote.outcome !== "quoted") throw new Error("Expected a bank quote");
+    expect(quote.quote).toMatchObject({ marketplace_checkout_fee_amount: "0.06", processor_amount: "10.06" });
+    const confirmed = { ...bank, quoteFingerprint: quote.quote.quote_fingerprint };
+    await h.runtime.create(confirmed, context);
+    const send = (kind: PaymentProcessorWebhookEvent["kind"], patch: Partial<PaymentProcessorWebhookEvent> = {}) =>
+      h.runtime.processWebhook(
+        refundWebhook({ kind, amount: "10.06", occurredAt: new Date(clock).toISOString(), ...patch }),
+        context,
+      );
+    const events = async (type: string) =>
+      (await h.store.readStream({ streamId: `payments.wallet-funding-${fundingId}` })).filter(
+        (e) => e.eventType === `payments.wallet-funding-${type}`,
+      );
+    return {
+      ...h,
+      confirmed,
+      send,
+      events,
+      days: (n: number) => {
+        clock = Date.parse(at) + n * day;
+      },
+    };
+  }
+  it("quotes both methods only when open and binds the method to the payment", async () => {
+    const h = await start();
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({
+      allowedMethods: ["card", "bank-account"],
+      spendWaitHours: { "bank-account": 0 },
+      balanceRemainingAmount: "1990.00",
+    });
+    expect(h.gateway.createPaymentSession).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentMethodCategory: "bank-account", amount: "10.06" }),
+    );
+    await expect(h.runtime.create(createInput, context)).rejects.toMatchObject({ code: "funding_identity_conflict" });
+    expect(h.gateway.createPaymentSession).toHaveBeenCalledOnce();
+  });
+  it("counts a processing debit for days, never cancels it, credits one success and takes one lost dispute", async () => {
+    const h = await start();
+    h.days(4);
+    h.gateway.cancelPayment = vi.fn();
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("pending", "processing", { amount: "10.06" }));
+    await h.send("payment-authorized", { processorStatus: "processing" });
+    expect((await h.runtime.reconcile(context)).attention).toEqual([]);
+    expect(h.gateway.cancelPayment).not.toHaveBeenCalled();
+    expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({
+      paymentState: "processing",
+      confirmation: null,
+    });
+    expect(await h.events("captured")).toHaveLength(0);
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+    for (let i = 0; i < 2; i++) await h.send("payment-captured", { processorStatus: "succeeded" });
+    expect(await h.events("captured")).toHaveLength(1);
+    for (let i = 0; i < 2; i++)
+      await h.send("payment-disputed", {
+        providerObjectReference: "dp_return",
+        disputeFeeAmount: "0.00",
+        disputeLifecycleState: "lost",
+      });
+    expect(await h.events("dispute-recorded")).toHaveLength(1);
+    expect((await h.runtime.stateFor(fundingId)).disputes).toEqual({ dp_return: "lost" });
+  });
+  it("ends a failed debit only when its reusable intent is cancelled, then releases room for a retry", async () => {
+    const h = await start();
+    h.days(3);
+    await h.send("payment-authorized", { processorStatus: "processing" });
+    h.gateway.retrievePaymentResult = vi.fn(async () =>
+      providerResult("failed", "requires_payment_method", { amount: "10.06" }),
+    );
+    h.gateway.cancelPayment = vi.fn(async () => providerResult("cancelled", "canceled", { amount: "10.06" }));
+    await h.send("payment-failed", { processorStatus: "requires_payment_method", failureCode: "insufficient_funds" });
+    expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({
+      paymentState: "closed",
+      confirmation: null,
+    });
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "2000.00" });
+    expect(await h.events("captured")).toHaveLength(0);
+    expect(await h.runtime.create(h.confirmed, context)).toMatchObject({ processorClientSecret: null });
+    expect((await h.runtime.create({ ...h.confirmed, fundingId: "wfp_next" }, context)).outcome).toBe("created");
+  });
+  it("does not release limits on an unknown outcome even after four days", async () => {
+    const h = await start();
+    h.days(5);
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("unknown", "unknown"));
+    expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({
+      paymentState: "unknown",
+      confirmation: null,
+    });
+    await h.runtime.reconcile(context);
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+    expect(await h.events("captured")).toHaveLength(0);
+  });
+  it("refunds to the same payment, credits a later failure once, refuses a new refund after 180 days", async () => {
+    const h = await start();
+    await h.send("payment-captured", { processorStatus: "succeeded" });
+    h.days(179);
+    expect((await h.runtime.refund(identity, context)).status).toBe("committed");
+    expect(h.gateway.createRefund).toHaveBeenCalledWith(
+      expect.objectContaining({ processorPaymentReference: "pi_synthetic", amount: "2.00" }),
+    );
+    for (let i = 0; i < 2; i++) await h.runtime.processWebhook(refundWebhook(), context);
+    expect(await h.events("refund-failed")).toHaveLength(1);
+    expect(h.authority.credit).toHaveBeenCalledOnce();
+    h.days(181);
+    await expect(h.runtime.refund({ ...identity, refundId: "wfr_late" }, context)).rejects.toMatchObject({
+      code: "funding_bank_refund_expired",
+    });
+    expect((await h.runtime.refund(identity, context)).status).toBe("credited");
+    expect(h.gateway.createRefund).toHaveBeenCalledOnce();
+  });
+});
+
 describe("wallet-funding-fee-gross-up", () => {
   it("uses the unchanged checkout fingerprint and charges requested plus fee", async () => {
     const h = harness();
@@ -382,7 +503,8 @@ describe("wallet-funding-eligibility", () => {
     expect(decodeWalletFundingLimits(defaultWalletFundingLimits)).toEqual(defaultWalletFundingLimits);
     for (const value of [
       { ...defaultWalletFundingLimits, bypass: true },
-      { ...defaultWalletFundingLimits, allowedMethods: ["card", "bank-account"] },
+      { ...defaultWalletFundingLimits, allowedMethods: ["card", "card"] },
+      { ...defaultWalletFundingLimits, allowedMethods: ["bank-account", "link"] },
       { ...defaultWalletFundingLimits, allowedCurrencies: [{ code: "usd", bypass: true }] },
       { ...defaultWalletFundingLimits, minimumAmount: "0.00" },
       { ...defaultWalletFundingLimits, maximumAmount: "4.00" },
@@ -603,7 +725,8 @@ describe("wallet-funding-availability", () => {
       maximumBalanceAmount: "2000.00",
       balanceRemainingAmount: "2000.00",
       newAccount: null,
-      spendWaitHours: { card: 0 },
+      allowedMethods: ["card"],
+      spendWaitHours: { card: 0, "bank-account": 0 },
     });
     expect(await harness({ pool: spent("1900.00") }).runtime.availability(identity.accountId)).toMatchObject({
       available: true,
@@ -616,7 +739,8 @@ describe("wallet-funding-availability", () => {
       maximumBalanceAmount: "2000.00",
       balanceRemainingAmount: "2000.00",
       newAccount: null,
-      spendWaitHours: { card: 0 },
+      allowedMethods: ["card"],
+      spendWaitHours: { card: 0, "bank-account": 0 },
     });
   });
   it("refuses a quote the thirty-day limit would refuse later", async () => {

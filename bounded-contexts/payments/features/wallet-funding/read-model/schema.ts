@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS payments_wallet_funding_creation_reservations (
   funding_id text PRIMARY KEY,
   account_id text NOT NULL,
   requested_amount numeric(12,2) NOT NULL,
+  payment_method_category text NOT NULL DEFAULT 'card' CHECK (payment_method_category IN ('card', 'bank-account')),
   created_at timestamptz NOT NULL,
   reconciled_at timestamptz,
   released boolean NOT NULL DEFAULT false
@@ -54,6 +55,16 @@ export const walletFundingSchemaMigrations: readonly BcSchemaMigration[] = [
       `ALTER TABLE payments_wallet_funding_creation_reservations
          ADD COLUMN IF NOT EXISTS returned_money_check_at timestamptz NULL,
          ADD COLUMN IF NOT EXISTS returned_money_unanswered_since timestamptz NULL`,
+    ],
+  },
+  {
+    migrationId: "20270101_payments_wallet_funding_method",
+    description:
+      "Keep the method with the start, before the payment can reach the Wallet. Earlier starts were all cards.",
+    statements: [
+      `ALTER TABLE payments_wallet_funding_creation_reservations
+         ADD COLUMN IF NOT EXISTS payment_method_category text NOT NULL DEFAULT 'card'
+           CHECK (payment_method_category IN ('card', 'bank-account'))`,
     ],
   },
 ];

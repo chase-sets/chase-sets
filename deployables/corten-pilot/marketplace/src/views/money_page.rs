@@ -343,6 +343,16 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
             if let Some(funding) = &screen.funding {
                 <super::add_funds_page::FundingLimits p={p} clock={clock} standing={funding} />
             }
+            if !screen.bank_payments.is_empty() {
+                <p>{p.add_funds_bank_processing()}</p>
+                for payment in &screen.bank_payments {
+                    <p>
+                        <a class={More} href={url::AddedFunds { id: &payment.funding_id, place: Default::default() }}>
+                            {p.add_funds_bank_check(&crate::add_funds::dollars(p, &payment.gross_amount))}
+                        </a>
+                    </p>
+                }
+            }
             <p class={(Muted, Under)}>
                 <a class={More} href={&on_public("/help/selling/getting-paid")}>{p.money_how_paid()}</a>
             </p>

@@ -109,6 +109,7 @@ export interface PrepaidBalanceSwitch {
 }
 /** What limits the account's added money as a whole, for a page to state. */
 export type WalletFundingAccountLimitsView = Readonly<{
+  allowedMethods: readonly WalletFundingMethod[];
   /** The most unspent added money the account may hold, and how much more it can add before that. */
   maximumBalanceAmount: string;
   balanceRemainingAmount: string;
@@ -272,11 +273,25 @@ function requireSameFunding(quote: WalletFundingQuote, input: CreateWalletFundin
     quote.accountId === input.accountId &&
       quote.requestedAmount === input.requestedAmount &&
       quote.currencyCode === input.currencyCode &&
-      input.paymentMethodCategory === "card" &&
+      input.paymentMethodCategory === (quote.paymentMethodCategory ?? "card") &&
       quote.savedInstrumentId === (input.savedInstrumentId ?? null) &&
       (!input.quoteFingerprint || quote.quoteFingerprint === input.quoteFingerprint),
     "funding_identity_conflict",
   );
+}
+
+/** Only these reasons, never provider text or account details, go to an account's page. */
+function bankFailure(code?: string | null): NonNullable<WalletFundingState["bankFailure"]> {
+  switch (code) {
+    case "insufficient_funds":
+      return "insufficient-funds";
+    case "account_closed":
+    case "bank_account_unusable":
+    case "no_account":
+      return "account-unavailable";
+    default:
+      return "debit-refused";
+  }
 }
 
 export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
@@ -375,12 +390,33 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
     let outcome = result.outcome;
     let held = result;
     let cancelled = outcome === "cancelled";
-    if ((outcome === "pending" || outcome === "failed") && close) {
+    const bank = state.quote.paymentMethodCategory === "bank-account";
+    // Mirror payment_intent.processing even when Stripe's webhook hasn't arrived.
+    if (bank && outcome === "pending" && result.processorStatus === "processing") outcome = "authorized";
+    // A returned debit leaves an intent Stripe can still confirm. First record the refusal,
+    // then close the intent before releasing its reservation. Processing is not an idle form.
+    if (bank && outcome === "failed")
+      await command(
+        fundingId,
+        {
+          type: "ObserveFunding",
+          outcome: "failed",
+          processorPaymentReference: result.processorPaymentReference,
+          reason: bankFailure(result.failureCode),
+          at: now(),
+        },
+        context,
+      );
+    if (
+      (outcome === "pending" || outcome === "failed") &&
+      (close || (bank && outcome === "failed")) &&
+      !(bank && result.processorStatus === "processing")
+    ) {
       const cancellation = await deps.processorGateway.cancelPayment(result.processorPaymentReference, {
         kind: "ungoverned",
       });
       cancelled = cancellation.outcome === "cancelled";
-      outcome = cancelled ? "failed" : cancellation.outcome;
+      outcome = cancelled && !bank ? "failed" : cancellation.outcome;
       held = cancellation;
     }
     if (outcome === "captured" && held.returnedMoney) return { result, capture: "funding-provider-money-returned" };
@@ -400,7 +436,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       );
       if (!observed.state.capturedAt && cancelled) await releaseWalletFundingCreation(deps.pool, fundingId);
     }
-    return { result };
+    return { result: held };
   }
   /**
    * Ends a funding for which the processor has just said that it holds no payment. It says the same of
@@ -436,6 +472,11 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
     if (result.outcome === "captured") return { state: "captured" };
     if (result.outcome === "cancelled") return { state: "closed" };
     if (result.outcome === "authorized" || result.processorStatus === "processing") return { state: "processing" };
+    if (
+      state.quote?.paymentMethodCategory === "bank-account" &&
+      (result.outcome === "failed" || state.status === "failed")
+    )
+      return { state: "unknown" };
     try {
       await requireFundingOpen(accountId);
     } catch (error) {
@@ -460,7 +501,16 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
    */
   async function startedPayment(fundingId: WalletFundingId, state: WalletFundingState) {
     let processorClientSecret: string | null = null;
-    if (state.quote && state.processorPaymentReference && !state.capturedAt && state.status !== "cancelled") {
+    if (
+      state.quote &&
+      state.processorPaymentReference &&
+      !state.capturedAt &&
+      state.status !== "cancelled" &&
+      !(
+        state.quote.paymentMethodCategory === "bank-account" &&
+        (state.status === "failed" || state.status === "authorized")
+      )
+    ) {
       try {
         await requireFundingOpen(state.quote.accountId);
         const confirmation = await deps.processorGateway.retrieveWalletFundingConfirmation?.(
@@ -981,6 +1031,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
         const rolling = await walletFundingRemainingAmount(deps.pool, accountId, limits);
         const room = await walletFundingBalanceRoom(deps.pool, accountId, allowance);
         const stated: WalletFundingAccountLimitsView = {
+          allowedMethods: limits.allowedMethods,
           maximumBalanceAmount: allowance.maximumBalanceAmount,
           balanceRemainingAmount: room,
           newAccount: isNew
@@ -992,6 +1043,9 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
             : null,
           spendWaitHours: {
             card: isNew ? accountLimits.spendWaitHours.card.newAccount : accountLimits.spendWaitHours.card.established,
+            "bank-account": isNew
+              ? accountLimits.spendWaitHours["bank-account"].newAccount
+              : accountLimits.spendWaitHours["bank-account"].established,
           },
         };
         const allowed = [
@@ -1058,6 +1112,11 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
         return startedPayment(input.fundingId, known);
       }
       const allowance = await eligible({ ...input, requestedAmount });
+      const method = input.paymentMethodCategory;
+      fundingRule(
+        (method === "card" || method === "bank-account") && allowance.limits.allowedMethods.includes(method),
+        "funding_method_not_allowed",
+      );
       if (!deps.checkoutProcessingFeePolicyResolver) throw new MarketplaceCheckoutFeePolicyUnavailableError();
       const policy = await deps.checkoutProcessingFeePolicyResolver.resolveCheckoutProcessingFeePolicy();
       const quote = quoteMarketplaceCheckoutFee(
@@ -1065,7 +1124,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
           orderAmount: requestedAmount,
           externalBasisAmount: requestedAmount,
           balanceCreditAmount: "0.00",
-          paymentMethodCategory: "card",
+          paymentMethodCategory: method,
           quotedAt: now(),
         },
         policy.value,
@@ -1083,7 +1142,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
         : null;
       fundingRule(
         !input.savedInstrumentId ||
-          (saved && saved.payment_method_category === "card" && saved.readiness === "ready" && !saved.removed_at),
+          (saved && saved.payment_method_category === method && saved.readiness === "ready" && !saved.removed_at),
         "funding_instrument_unavailable",
       );
       const quoted = await command(
@@ -1096,6 +1155,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
             requestedAmount,
             feeAmount: quote.marketplace_checkout_fee_amount,
             grossAmount: quote.processor_amount,
+            ...(method === "bank-account" ? { paymentMethodCategory: method } : {}),
             currencyCode: "usd",
             quoteFingerprint: quote.quote_fingerprint,
             quotedAt: now(),
@@ -1134,10 +1194,12 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
           purpose: "wallet-funding",
           amount: quote.processor_amount,
           currencyCode: "usd",
-          paymentMethodCategory: "card",
+          paymentMethodCategory: method,
           description: "Wallet Funding Payment",
           idempotencyKey: `payments:wallet-funding:${input.fundingId}:create`,
-          cardAuthentication: { requestThreeDSecure: "any", reasonCodes: ["wallet-funding"] },
+          ...(method === "card"
+            ? { cardAuthentication: { requestThreeDSecure: "any" as const, reasonCodes: ["wallet-funding"] } }
+            : {}),
           marketplaceRiskMetadata: { purpose: "wallet-funding" },
           ...(saved
             ? {
@@ -1201,6 +1263,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       let state = await stateFor(fundingId);
       fundingRule(state.quote, "funding_webhook_target_not_ready");
       const asked = { amount: state.quote.grossAmount, currencyCode: state.quote.currencyCode };
+      const bank = state.quote.paymentMethodCategory === "bank-account";
       if (!state.processorPaymentReference) {
         await command(
           fundingId,
@@ -1321,10 +1384,24 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
             outcome,
             processorPaymentReference: event.processorPaymentReference,
             at: event.occurredAt,
+            ...(bank && outcome === "failed" ? { reason: bankFailure(event.failureCode) } : {}),
           },
           context,
         );
         if (!observed.state.capturedAt && outcome === "cancelled") await releaseWalletFundingCreation(db, fundingId);
+        if (bank && outcome === "failed" && observed.state.status === "failed" && observed.newEvents.length) {
+          // No provider calls inside the webhook transaction. If the close is unanswered the
+          // reservation remains counted and reconciliation asks again.
+          const closeFailed = async () => {
+            try {
+              await observeProvider(fundingId, observed.state, false, context);
+            } catch (error) {
+              logWalletFundingFailure("a failed bank debit could not be closed", error, fundingId);
+            }
+          };
+          if (transaction) transaction.afterCommit(closeFailed);
+          else await closeFailed();
+        }
       }
       return true;
     },

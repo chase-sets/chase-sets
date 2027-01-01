@@ -1,7 +1,7 @@
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createPolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { fundingSpendableAt, longestSpendWaitMs, type WalletFundingAccountLimits } from "../domain/account-limits";
-import { walletFundingStartTimes } from "../read-model/queries";
+import { walletFundingStartTimes, type FundingStart } from "../read-model/queries";
 import { walletFundingAccountLimitsPolicy } from "./account-limits-policy";
 
 /** Identity's record of when an account was created, or null when it has none. */
@@ -22,7 +22,7 @@ export function createFundingSpendWait(
     resolveAccountLimits: () => Promise<WalletFundingAccountLimits>;
     accountCreatedAt: AccountCreatedAtReader;
     /** When each funding's payment was started, by funding ID. One that is left out waits as for a new account. */
-    fundingsStartedAt: (fundingIds: readonly string[]) => Promise<ReadonlyMap<string, string>>;
+    fundingsStartedAt: (fundingIds: readonly string[]) => Promise<ReadonlyMap<string, FundingStart>>;
   }>,
 ) {
   return {
@@ -37,14 +37,19 @@ export function createFundingSpendWait(
               deps.accountCreatedAt(accountId),
               deps.fundingsStartedAt(mayWait.map(({ fundingId }) => fundingId)),
             ])
-          : [null, new Map<string, string>()];
+          : [null, new Map<string, FundingStart>()];
+      // Without a start neither the account age nor the method is known.
+      const longestNew =
+        limits.spendWaitHours["bank-account"].newAccount > limits.spendWaitHours.card.newAccount
+          ? "bank-account"
+          : "card";
       return new Map(
         fundings.map(({ fundingId, capturedAt }) => [
           fundingId,
           fundingSpendableAt(limits, createdAt, {
-            startedAt: startedAt.get(fundingId) ?? null,
+            startedAt: startedAt.get(fundingId)?.startedAt ?? null,
             capturedAt,
-            method: "card",
+            method: startedAt.get(fundingId)?.method ?? longestNew,
           }),
         ]),
       );

@@ -1,4 +1,4 @@
-//! Add funds: a card payment into the account's prepaid balance (Payments' wallet funding), reached
+//! Add funds: a payment into the account's prepaid balance (Payments' wallet funding), reached
 //! from the money page, from checkout and from a label review the balance does not cover.
 //!
 //! The first page takes an amount and shows Payments' exact fee and the total for it. Continue starts
@@ -84,6 +84,7 @@ pub struct Watch {
 #[serde(default)]
 pub struct FundsInput {
     pub funding: String,
+    pub method: String,
     pub amount: String,
     pub quote: String,
 }
@@ -152,7 +153,7 @@ async fn open(config: &Shared, headers: &HeaderMap) -> bool {
 
 /// Whether the account can add funds and spend them at once, so that they help with what it is paying for.
 pub(crate) async fn pays_now(config: &Shared, headers: &HeaderMap) -> bool {
-    availability(config, headers).await.is_some_and(|a| a.available && a.spend_wait_hours.card == 0)
+    availability(config, headers).await.is_some_and(|a| a.available && a.allows("card") && a.spend_wait_hours.card == 0)
 }
 
 async fn availability(config: &Shared, headers: &HeaderMap) -> Option<FundingAvailability> {
@@ -171,12 +172,11 @@ pub struct Limits {
 #[derive(Clone, Debug, Serialize)]
 pub struct Review {
     pub funding: String,
+    pub method: String,
     pub amount: String,
     pub fee: String,
     pub total: String,
     pub quote: String,
-    /// The fee is not the one the seller agreed to a moment ago.
-    pub changed: bool,
 }
 
 /// What the amount page shows.
@@ -189,7 +189,7 @@ pub enum Step {
         typed: String,
         error: Option<String>,
     },
-    Review(Review),
+    Review { choices: Vec<Review>, changed: bool },
     /// The account cannot add funds now, and whether trying again may help or support must.
     Closed {
         why: String,
@@ -298,7 +298,7 @@ async fn render(
         Ok(availability) if !availability.available => closed(p, availability.reason.as_deref(), posted),
         Ok(availability) => match limits(&availability) {
             None => closed(p, None, posted),
-            Some(limits) => match step(p, &caller, &place, limits, refused).await {
+            Some(limits) => match step(p, &caller, &place, limits, &availability, refused).await {
                 Ok(step) => step,
                 Err(error) => return read_failed(req, Some(viewer), error, None),
             },
@@ -306,7 +306,7 @@ async fn render(
     };
     let status = match &step {
         Step::Closed { posted: true, .. } => StatusCode::UNPROCESSABLE_ENTITY,
-        Step::Review(review) if review.changed => StatusCode::CONFLICT,
+        Step::Review { changed: true, .. } => StatusCode::CONFLICT,
         Step::Amount { error: Some(_), .. } if posted => StatusCode::UNPROCESSABLE_ENTITY,
         _ => StatusCode::OK,
     };
@@ -327,6 +327,7 @@ async fn step(
     caller: &crate::api::Caller<'_>,
     place: &Place,
     limits: Limits,
+    availability: &FundingAvailability,
     refused: Option<Refused>,
 ) -> Result<Step, ApiError> {
     let Some(typed) = place.amount.clone() else {
@@ -341,18 +342,27 @@ async fn step(
     if let Some(error) = error {
         return Ok(refusal(p, &error, limits, typed, posted));
     }
-    match caller.quote_funding(funding.as_deref(), &amount).await {
-        Ok(quoted) => Ok(Step::Review(Review {
+    // All choices share one id, so two submits cannot start two payments.
+    let mut funding = funding;
+    let mut choices = Vec::new();
+    for method in ["card", "bank-account"].into_iter().filter(|m| availability.allows(m)) {
+        let quoted = match caller.quote_funding(funding.as_deref(), &amount, method).await {
+            Ok(quoted) if quoted.quote.payment_method_category == method => quoted,
+            Ok(_) => return Ok(closed(p, None, posted)),
+            Err(error) if denied(&error) => return Err(error),
+            Err(error) => return Ok(refusal(p, &error, limits, typed, posted)),
+        };
+        funding = Some(quoted.funding_id.clone());
+        choices.push(Review {
             funding: quoted.funding_id,
-            amount,
+            method: method.to_owned(),
+            amount: amount.clone(),
             fee: quoted.quote.marketplace_checkout_fee_amount,
             total: quoted.quote.processor_amount,
             quote: quoted.quote.quote_fingerprint,
-            changed: posted,
-        })),
-        Err(error) if denied(&error) => Err(error),
-        Err(error) => Ok(refusal(p, &error, limits, typed, posted)),
+        });
     }
+    Ok(if choices.is_empty() { closed(p, None, posted) } else { Step::Review { choices, changed: posted } })
 }
 
 /// A refusal as the amount's own error where the amount is what was refused, else why the account
@@ -391,7 +401,8 @@ pub(crate) async fn start(
         return req.redirect(&url::AddFunds { place });
     };
     let caller = config.platform.caller(&headers, config.proto, None);
-    let error = match caller.start_funding(&input.funding, &amount, input.quote.trim()).await {
+    let method = if input.method.is_empty() { "card" } else { &input.method };
+    let error = match caller.start_funding(&input.funding, &amount, method, input.quote.trim()).await {
         Ok(()) => return req.redirect(&url::AddedFunds { id: &input.funding, place: place.back() }),
         Err(error) if denied(&error) => return read_failed(&req, Some(&viewer), error, None),
         Err(error) => error,
