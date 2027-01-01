@@ -215,6 +215,11 @@ it.skipIf(!config)(
         for (const write of ["keep", "end"] as const)
           expect(await both({ do: write, ...unclaimed!, value })).toBe(false);
         expect(await both({ do: "fail", ...unclaimed!, value, again: true, refund: true })).toBe(false);
+        // It is taken up once the wait of its attempt is over too.
+        expect(await both({ do: "claim" })).toBeNull();
+        await change(
+          "UPDATE platform_projection_operations SET next_eligible_at = now() WHERE operation_id = 'unclaimed'",
+        );
         expect(await both({ do: "claim" })).toMatchObject({ id: "unclaimed", token: 2, attempt: 2 });
 
         // Cancelled meanwhile: whatever the worker says, it is not tried again.
@@ -253,7 +258,8 @@ it.skipIf(!config)(
           });
           return operationId;
         };
-        const runsOut = () => at[role].query("UPDATE platform_projection_operations SET claimed_until = now()");
+        const runsOut = () =>
+          at[role].query("UPDATE platform_projection_operations SET claimed_until = now(), next_eligible_at = now()");
         const numbers = async (id: string) =>
           (await plane.listProjectionOperationEvents(id)).map((event) => [event.sequence, event.operation.state]);
 
