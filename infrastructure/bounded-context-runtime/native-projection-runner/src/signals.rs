@@ -1,7 +1,7 @@
 //! What a runner counts and times for its host's metrics, by the names and the labels that the
 //! incumbent gives them. Nobody hears of it in a process that watches nothing, as in a test or in
 //! another host that runs the same code. A label says what kind of thing happened. It never names a
-//! person, an account, a job or a stored record.
+//! person, an account or a job. A promotion's scope names the provider's set.
 use std::{sync::OnceLock, time::Duration};
 
 pub type Labels<'a> = &'a [(&'static str, &'a str)];
