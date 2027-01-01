@@ -726,7 +726,7 @@ fn numbered(typed: &str, formats: &[Digits]) -> Result<String, Refused> {
 
 /// What each refusal is called in `listingErrorContract`, and how it is told.
 #[cfg(test)]
-pub fn told() -> [(&'static str, Answer); 14] {
+pub fn told() -> [(&'static str, Answer); 16] {
     [
         ("unknown-field", Refused::Field),
         ("price-currency-invalid", Refused::Currency),
