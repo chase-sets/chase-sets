@@ -745,7 +745,7 @@ fn sold(shipment: &Value, insurance: Option<&str>, asked: Mode) -> Result<Option
         tracking_url: tracking_url(shipment),
         amount_cents: whole_price(rate.get("rate"), text(shipment, "insurance")?),
         currency: own(text(rate, "currency")?),
-        refund: refund(shipment)?.map(|refund| refund.status),
+        refund: refund_status(shipment),
         insured: insurance.is_none_or(|asked| order::insured(asked, shipment)),
     }))
 }
@@ -793,6 +793,17 @@ fn cents(amount: &Value) -> Option<i64> {
         .then_some(cents as i64)
 }
 
+/// What a shipment says of its refund (`shipmentRefund`). None when it says none or a word nobody knows.
+fn refund_status(shipment: &Value) -> Option<RefundStatus> {
+    match shipment.get("refund_status")?.as_str()? {
+        "submitted" => Some(RefundStatus::Submitted),
+        "refunded" => Some(RefundStatus::Refunded),
+        // The carrier said no, or this label cannot be refunded at all.
+        "rejected" | "not_applicable" => Some(RefundStatus::Rejected),
+        _ => None,
+    }
+}
+
 /// How the refund stands by a successful reply about the shipment `asked`. None when none was
 /// asked for. A reply that cannot be read, is about something else or has an unknown word is an
 /// error: it does not say that there is none (`answeredRefund`).
@@ -803,18 +814,14 @@ fn refund(status: u16, reply: Option<&Value>, asked: &str) -> Result<Option<Refu
     };
     let is_about = |reply: &&Value| reply.get("id").and_then(Value::as_str) == Some(asked);
     let reply = reply.filter(is_about).ok_or_else(unread)?;
-    let status = match text(reply, "refund_status").map_err(|_| unread())? {
-        None => return Ok(None),
-        Some("submitted") => RefundStatus::Submitted,
-        Some("refunded") => RefundStatus::Refunded,
-        // The carrier said no, or this label cannot be refunded at all.
-        Some("rejected" | "not_applicable") => RefundStatus::Rejected,
-        Some(_) => return Err(unread()),
-    };
-    Ok(Some(Refund {
-        status,
-        reference: Some(asked.to_owned()),
-    }))
+    match refund_status(reply) {
+        Some(status) => Ok(Some(Refund {
+            status,
+            reference: Some(asked.to_owned()),
+        })),
+        None if reply.get("refund_status").is_none_or(Value::is_null) => Ok(None),
+        None => Err(unread()),
+    }
 }
 
 /// Whether a code can be stored (`loggableCode`). Anything but one word could be text, which
