@@ -334,14 +334,13 @@ export async function peopled(bench: Bench) {
   await change(bench, "a phone that is proved again", prove, contact, active(6));
   const theirs = { userId: one, contactMethodId: id("ctm", 601) };
   await change(bench, "another's address that is proved", prove, theirs, null);
-  for (const contactMethodId of [`${other}-primary-email`, `${one}-primary-phone`, one, " "])
-    await change(
-      bench,
-      `the contact ${JSON.stringify(contactMethodId)}, proved`,
-      prove,
-      { userId: one, contactMethodId },
-      null,
-    );
+  for (const [name, contactMethodId] of [
+    ["the address somebody else registered with", `${other}-primary-email`],
+    ["a phone as if it were registered", `${one}-primary-phone`],
+    ["a person as a contact", one],
+    ["a contact of spaces", " "],
+  ] as const)
+    await change(bench, `${name}, proved`, prove, { userId: one, contactMethodId }, null);
   const registered = { userId: first, contactMethodId: ` ${first}-primary-email` };
   await change(bench, "the address somebody registered with, proved", prove, registered, active(2));
   await change(bench, "the address somebody registered with, proved again", prove, registered, active(3));
