@@ -601,7 +601,7 @@ describe("#5695 source-owned legal-review corpus manifest", () => {
     );
   });
 
-  it("declares four summary-only incorporated references that resolve once and never overlap the members", () => {
+  it("declares seven summary-only incorporated references that resolve once and never overlap the members", () => {
     expect([...incorporatedHelpArticleSlugs]).toEqual([
       "condition-and-photo-standards",
       "order-protection",
