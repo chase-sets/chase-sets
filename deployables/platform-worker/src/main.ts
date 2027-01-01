@@ -166,6 +166,7 @@ import {
   recordProjectionWakeRelayCatchUp,
   recordProjectionWakeRelayFanOut,
   trackProjectionPasses,
+  trackScheduleWait,
   trackWaitingRefunds,
   type ProjectionWakeIntentOutcomeSignal,
 } from "@chase-sets/observability";
@@ -663,6 +664,7 @@ const discoveryCategory = await startDiscoveryCategoryNative({
           controlUrl: config.discoveryLocalHost ? config.discoveryCategoryHostUrls.control : config.controlDatabaseUrl,
           pollIntervalMs: config.pollIntervalMs,
           turns: config.nativeTurns,
+          trackWait: trackScheduleWait,
         },
       }
     : {}),
