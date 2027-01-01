@@ -3,6 +3,7 @@
 //! moves here and back.
 
 mod agent_commerce;
+pub mod agent_grant_revocation;
 mod agent_tools;
 pub mod caller;
 pub mod config;

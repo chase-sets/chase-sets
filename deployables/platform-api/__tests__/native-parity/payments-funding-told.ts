@@ -1,3 +1,4 @@
+import { taking } from "./added-money";
 import { atOnce, type Bench, type Subject } from "./bench";
 import { accounts } from "./callers";
 import { sides, type Side } from "./databases";
@@ -25,11 +26,13 @@ import {
   type Fact,
   type Quote,
 } from "./payments-funding";
+import { byBank, debited, debitOf, isCounted, refusedBy, underWay } from "./payments-funding-bank";
 import { arrives, operationOf, refundAt } from "./payments-funding-refunds";
 import { add, delivery, on, paymentsHears, then, type Row } from "./payments-webhook";
 import { stripeOf } from "./settlement-stripe";
 import type { Reply } from "./stripe";
 import { event, outcomeOf, statusOf, type Outcome } from "./stripe-deliveries";
+import { ago, day } from "./times";
 import { deaths, times, writesIn } from "./writes";
 
 const settlement = writesIn("settlement");
@@ -90,12 +93,13 @@ async function hears(
 }
 
 /** It counts against its account's limit from when it was asked for. */
-const reserves = (bench: Bench, n: number) =>
+const reserves = (bench: Bench, n: number, change: Row = {}) =>
   add(bench, "payments_wallet_funding_creation_reservations", {
     funding_id: fundingOf(n),
     account_id: accounts.owner,
     requested_amount: "20.00",
     created_at: then,
+    ...change,
   });
 /** Its page, by which it is found under its name at Stripe. */
 const page = (bench: Bench, n: number) =>
@@ -201,6 +205,115 @@ export async function course(bench: Bench) {
     const report = told(n, quote, "succeeded", change);
     await hears(bench, `money ${what}`, report, outcome, says(n, quote));
   }
+}
+
+/** Every report of a debit. One that failed is closed at Stripe once that is on record. */
+export async function debits(bench: Bench) {
+  await ready(bench);
+  await taking(bench, ["card", "bank-account"]);
+  const quote = await debitOf(bench);
+  let n = 7_600;
+  const byHand = { payment_method_category: "bank-account" };
+  const standings: Readonly<Record<string, (n: number) => readonly Fact[]>> = {
+    "that was asked for": (n) => [quoted(n, quote, byBank), claimed()],
+    "that waits": (n) => debited(n, quote),
+    "that is under way": (n) => [...debited(n, quote), underWay()],
+    "that was paid": (n) => [...debited(n, quote), paid()],
+    "that was refused": (n) => [...debited(n, quote), refusedBy("insufficient-funds")],
+    "that was cancelled": (n) => [...debited(n, quote), refusedBy("debit-refused"), cancelled()],
+    "that was given up": (n) => [quoted(n, quote, byBank), claimed(), refusedBy("never_created")],
+  };
+  /** Stripe has it as the report says, and cancels it when it is asked to. */
+  const has =
+    (n: number, status: Status, change: Row, ends: Reply = { body: atStripe(n, quote, "canceled") }) =>
+    (path: string): Reply =>
+      path.endsWith("/cancel") ? ends : says(n, quote, { intent: { ...atStripe(n, quote, status, change) } })(path);
+  const why = (code: string) => ({
+    last_payment_error: { code, message: "2 Market St", type: "invalid_request_error" },
+  });
+  for (const [standing, events] of Object.entries(standings))
+    for (const status of Object.keys(reports) as Status[]) {
+      n += 1;
+      await records(bench, n, events(n));
+      await reserves(bench, n, { ...byHand, released: standing === "that was given up" });
+      const change = status === "requires_payment_method" ? why("insufficient_funds") : {};
+      const name = `a debit ${standing}, ${status}`;
+      const report = told(n, quote, status, change);
+      await hears(bench, name, report, "taken", has(n, status, change));
+      await hears(bench, `${name}, again`, report, "inbox-conflict", has(n, status, change));
+      await hears(bench, `${name}, told anew`, told(n, quote, status, change), "taken", has(n, status, change));
+    }
+
+  const unpaid = "requires_payment_method";
+  const broke = why("insufficient_funds");
+  for (const [what, code] of [
+    ["a closed account", "account_closed"],
+    ["an account that cannot be used", "bank_account_unusable"],
+    ["no account", "no_account"],
+    ["anything else", "debit_not_authorized"],
+  ] as const) {
+    n += 1;
+    await records(bench, n, debited(n, quote));
+    await reserves(bench, n, byHand);
+    await hears(
+      bench,
+      `a debit that failed for ${what}`,
+      told(n, quote, unpaid, why(code)),
+      "taken",
+      has(n, unpaid, why(code)),
+    );
+  }
+  // Until Stripe has cancelled it, it may still be paid.
+  for (const [what, ends, counted, now = unpaid, then] of [
+    ["a failure of Stripe's", { status: 500 }, true],
+    ["a refusal", { status: 400, body: { error: { type: "invalid_request_error", message: "2 Market St" } } }, true],
+    ["no answer", { ends: "unsaid" }, true],
+    ["one that is tried again", { status: 500 }, true, unpaid, "processing"],
+    ["one that is under way by then", { status: 500 }, true, "processing"],
+    ["one that is paid by then", { status: 500 }, true, "succeeded"],
+    ["one that is canceled by then", { status: 500 }, false, "canceled"],
+  ] as const satisfies readonly (readonly [string, Reply, boolean, Status?, Status?])[]) {
+    n += 1;
+    await records(bench, n, debited(n, quote));
+    await reserves(bench, n, byHand);
+    const name = `a debit that failed, and ${what}`;
+    const answer = then ? { body: atStripe(n, quote, then) } : ends;
+    await hears(bench, name, told(n, quote, unpaid, broke), "taken", has(n, now, now === unpaid ? broke : {}, answer));
+    await isCounted(bench, name, n, counted);
+  }
+
+  // A bank can take one back long after it was paid. However often that is told, it is lost once.
+  for (const [what, paidAt] of [
+    ["soon", ago(day)],
+    ["after weeks", ago(50 * day)],
+  ] as const) {
+    n += 1;
+    await records(bench, n, [...debited(n, quote), underWay(), fact("captured", { occurredAt: paidAt })]);
+    await page(bench, n);
+    const name = `a debit the bank took back ${what}`;
+    const returned = () =>
+      event("charge.dispute.closed", {
+        id: `dp_fund_${n}`,
+        object: "dispute",
+        charge: `ch_fund_${n}`,
+        payment_intent: intentOf(n),
+        amount: Math.round(Number(quote.processor_amount) * 100),
+        currency: "usd",
+        status: "lost",
+        reason: "insufficient_funds",
+        balance_transactions: [{ fee: 400, currency: "usd" }],
+      });
+    const first = returned();
+    await hears(bench, name, first, "taken", says(n, quote));
+    await hears(bench, `${name}, again`, first, "inbox-conflict", says(n, quote));
+    await hears(bench, `${name}, told anew`, returned(), "taken", says(n, quote));
+    const { rows } = await on(bench, "native").query<{ lost: number }>(
+      "SELECT count(*)::int AS lost FROM event_store_events WHERE stream_id = $1 AND event_type = $2",
+      [streamOf(n), "payments.wallet-funding-dispute-recorded"],
+    );
+    bench.compare.note(name, rows[0]!.lost === 1 ? null : `it is lost ${rows[0]!.lost} times`);
+  }
+  await taking(bench, null);
 }
 
 const warned = (n: number, change: Row = {}) =>

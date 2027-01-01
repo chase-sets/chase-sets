@@ -444,7 +444,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         openQuestions: [
           "Regulatory classification (money transmission, stored value, prepaid access) needs qualified counsel (#4995, #5004). ADR 0020 is a product decision, not a legal opinion.",
           "The owner approved this text before general availability (#4388). No lawyer has reviewed it: that the balance is not a deposit, carries no FDIC or other government insurance and earns no interest is the owner's contract term, which no product source proves.",
-          "Adding money is switched off by default and takes cards only (bounded-contexts/payments/features/wallet-funding/api/limits-policy.ts). Bank accounts, returning money when a card is closed, paying general fees from the balance, paying out idle earnings without a request and handing over unclaimed property are not built.",
+          "Adding money is switched off by default and takes cards by default; US bank debits need a policy change (bounded-contexts/payments/features/wallet-funding/api/limits-policy.ts). Returning money when the funding account is closed, paying general fees from the balance, paying out idle earnings without a request and handing over unclaimed property are not built.",
           "ADR 0020's common-control case is not enforced by code; the text promises only that a second authorized person approves each correction made by hand.",
         ],
         assumptions: [

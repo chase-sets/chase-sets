@@ -3017,6 +3017,8 @@ describe("a job on the native host at boot", () => {
 
 describe("platform-worker native job wiring", () => {
   const flat = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8").replace(/\s+/gu, "");
+  /** What the settings give the host. */
+  const parts = readFileSync(new URL("../src/native-host-parts.ts", import.meta.url), "utf8").replace(/\s+/gu, "");
 
   it("checks the schedules before it waits for the host and hands them over only when listed", () => {
     const checked = flat.indexOf("constlistedNativeJobs=nativeJobSchedules(config.nativeJobs,config);");
@@ -3024,32 +3026,32 @@ describe("platform-worker native job wiring", () => {
     expect(checked).toBeLessThan(flat.indexOf("awaitadmitDiscoveryCategoryStartup("));
     expect(flat).toContain("...(nativeJobs.length>0?{jobs:nativeJobs}:{}),");
     expect(flat).toContain("control:pools.control,pools,logger,");
-    expect(flat).toContain(
+    expect(parts).toContain(
       '...(config.moneyMovement.kind==="stripe"&&config.paymentProcessor.kind==="stripe"?{stripe:{secretKey:config.moneyMovement.secretKey,',
     );
-    expect(flat).toContain('...(config.postage.kind==="easypost"?{easyPost:{apiKey:config.postage.apiKey,');
+    expect(parts).toContain('...(config.postage.kind==="easypost"?{easyPost:{apiKey:config.postage.apiKey,');
     // By the setting this worker's own Payments is given.
-    expect(flat).toContain("prepaidBalance:createSettlementPrepaidBalanceSwitch().acceptsFunding(),");
+    expect(parts).toContain("prepaidBalance:createSettlementPrepaidBalanceSwitch().acceptsFunding(),");
     expect(flat).toContain("prepaidBalanceSwitch:createSettlementPrepaidBalanceSwitch(),");
     // By the setting this worker's own Channels is given.
-    expect(flat).toContain(
+    expect(parts).toContain(
       "ebayListings:{labels:config.ebayListingLabelsEnabled,stock:config.ebayListingStockEnabled,photos:config.ebayListingPhotosEnabled,},",
     );
     expect(flat).toContain("ebayListingLabelsEnabled:config.ebayListingLabelsEnabled,");
     // In the bucket this worker's own Marketplace keeps them.
-    expect(flat).toContain("constnativeJobListingPictures=nativePictures(config.supportEvidenceStorage);");
-    expect(flat).toContain("...(nativeJobListingPictures?{listingPictures:nativeJobListingPictures}:{}),");
+    expect(parts).toContain("constlistingPictures=nativePictures(config.supportEvidenceStorage,exists);");
+    expect(parts).toContain("...(listingPictures?{listingPictures}:{}),");
     expect(flat).toContain("listingPhotoStorage:createCatalogAssetStorage(config.supportEvidenceStorage),");
     // What Discovery's jobs need is given only where this worker would schedule them.
-    expect(flat).toContain("constnativeJobVoyage=nativeVoyageAccount(config.discoverySearchEmbeddings);");
-    expect(flat).toContain("...(nativeJobVoyage?{voyage:nativeJobVoyage}:{}),");
-    expect(flat).toContain("constnativeJobGoogleShopping=nativeGoogleShopping(config);");
-    expect(flat).toContain("...(nativeJobGoogleShopping?{googleShopping:nativeJobGoogleShopping}:{}),");
+    expect(parts).toContain("constvoyage=nativeVoyageAccount(config.discoverySearchEmbeddings);");
+    expect(parts).toContain("...(voyage?{voyage}:{}),");
+    expect(parts).toContain("constgoogleShopping=nativeGoogleShopping(config);");
+    expect(parts).toContain("...(googleShopping?{googleShopping}:{}),");
     // The credential is the one this worker's own client signs in with.
     const secret = "(secretName)=>process.env[secretName]";
-    expect(flat).toContain(`constnativeJobGoogleMerchant=nativeGoogleMerchant(config.googleMerchant,${secret});`);
+    expect(parts).toContain(`constgoogleMerchant=nativeGoogleMerchant(config.googleMerchant,${secret});`);
     expect(flat).toContain(`createGoogleShoppingMerchantClient(config.googleMerchant,mode,logger,${secret},)`);
-    expect(flat).toContain("...(nativeJobGoogleMerchant?{googleMerchant:nativeJobGoogleMerchant}:{}),");
+    expect(parts).toContain("...(googleMerchant?{googleMerchant}:{}),");
     // The mode is the one this worker's own Google Shopping schedules queue.
     const own = readFileSync(
       new URL(
@@ -3069,19 +3071,22 @@ describe("platform-worker native job wiring", () => {
   });
 
   it("tells the host how to send email only once it knows how", () => {
-    expect(flat).toContain("constnativeJobEmail=nativeEmail(config.notificationEmail,config.mobileMessaging);");
-    expect(flat).toContain("...(nativeJobEmail?{email:nativeJobEmail}:{}),");
+    expect(parts).toContain("constemail=nativeEmail(config.notificationEmail,config.mobileMessaging);");
+    expect(parts).toContain("...(email?{email}:{}),");
   });
 
   it("tells the host what allows this worker's own evidence cleanup, and only while something does", () => {
-    expect(flat).toContain(
-      "constnativeJobEvidence=nativeEvidence(supportEvidenceCleanupHostPort.supportEvidenceCleanup,config.supportEvidenceStorage,);",
+    expect(flat).toContain("...supportEvidenceCleanupHostPort,");
+    expect(parts).toContain(
+      "constevidence=nativeEvidence(hostPorts.supportEvidenceCleanup,config.supportEvidenceStorage);",
     );
-    expect(flat).toContain("...(nativeJobEvidence?{evidence:nativeJobEvidence}:{}),");
+    expect(parts).toContain("...(evidence?{evidence}:{}),");
   });
 
   it("tells the host of the eBay application and the keyring this worker's own jobs have", () => {
-    expect(flat).toContain("ebay:{application:config.ebayOAuthConfiguration,keyring:config.channelCredentialKeyring},");
+    expect(parts).toContain(
+      "ebay:{application:config.ebayOAuthConfiguration,keyring:config.channelCredentialKeyring},",
+    );
     expect(flat).toContain(
       "channelCredentialKeyring:config.channelCredentialKeyring,ebayOAuthConfiguration:config.ebayOAuthConfiguration,",
     );
