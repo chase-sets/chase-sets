@@ -349,7 +349,7 @@ pub(crate) async fn load<E>(
 }
 
 async fn append<E>(
-    tx: &mut impl CountLedgerWriteTransaction<E>,
+    tx: &mut impl CountLedgerTransaction<E>,
     slot: &CountAccountSlot,
     kind: &'static str,
     quote_id: &str,

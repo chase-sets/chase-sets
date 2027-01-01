@@ -29,7 +29,11 @@ pub const ACCEPT: &str =
     "/api/catalog/provider-scope-discovery/canonical-scope-record-proposals/{proposalId}/accept";
 
 /// Why a proposal is not accepted.
-pub struct Reason(StatusCode, &'static str, &'static str);
+pub struct Reason(
+    pub(crate) StatusCode,
+    pub(crate) &'static str,
+    pub(crate) &'static str,
+);
 
 const MISSING: Reason = Reason(
     StatusCode::NOT_FOUND,
