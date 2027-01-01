@@ -1185,7 +1185,7 @@ fn the_typescript_is_the_one_this_follows() {
             MAPPINGS,
             "export const decideProviderScopeMapping:",
             "\nexport { ",
-            0x8a63_428c_fd62_51f6,
+            0x949f_6912_0cc9_3513,
         ),
         (
             MAPPING,
