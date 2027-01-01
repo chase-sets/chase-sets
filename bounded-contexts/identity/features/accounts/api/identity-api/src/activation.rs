@@ -236,7 +236,7 @@ pub const OTHER_TEXT: (&str, &str) = (
 /// `GET /consents/terms-of-service`: which version the caller has to agree to, and what they agreed to last.
 pub async fn terms(db: &Pool, caller: &Caller) -> Result<Answer, Failed> {
     let (user, account) = (&caller.user_id, &caller.account_id);
-    let acceptance = TERMS.acceptance(db, Some(user), account).await?;
+    let acceptance = TERMS.acceptance(db, user, account).await?;
     let mut told = acceptance.told();
     if acceptance.is_required() {
         told["contentFingerprint"] = TERMS.fingerprint.into();
@@ -271,7 +271,7 @@ pub async fn accept_terms(
     let mut tried = 0;
     loop {
         tried += 1;
-        let before = TERMS.acceptance(db, Some(user), account).await?;
+        let before = TERMS.acceptance(db, user, account).await?;
         if before.is_given() {
             return Ok(Answer::ok(before.told()));
         }
@@ -306,7 +306,7 @@ pub async fn accept_terms(
             Err(Lost::Overtaken) => return Err(StoreError::Conflict.into()),
             Err(Lost::Ended(ended)) => return Err(ended),
         }
-        let after = TERMS.acceptance(db, Some(user), account).await?;
+        let after = TERMS.acceptance(db, user, account).await?;
         return Ok(Answer::new(StatusCode::CREATED, after.told()));
     }
 }
@@ -356,11 +356,11 @@ mod tests {
         assert_eq!(why(&TERMS, &whole(), from + 1), "");
         let closed = Text {
             is_open: false,
-            ..TERMS
+            ..*TERMS
         };
         let timeless = Text {
             from: None,
-            ..TERMS
+            ..*TERMS
         };
         for text in [closed, timeless] {
             assert_eq!(why(&text, &whole(), from), "publication_not_activatable");
@@ -404,7 +404,7 @@ mod tests {
     fn a_text_is_named_whole_before_it_is_refused() {
         let closed = Text {
             is_open: false,
-            ..TERMS
+            ..*TERMS
         };
         let why = |body: &Value| why(&closed, body, 0);
         assert_eq!(why(&whole()), "publication_not_activatable");

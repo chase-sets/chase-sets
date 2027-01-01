@@ -16,6 +16,7 @@ use chase_sets_api_mounts::{
 use chase_sets_event_store::{Append, Context, Expected, Pool, Session, StoreError};
 use chase_sets_projection_runner::time::{self, Parsed};
 use serde_json::{Map, Value, json};
+use std::ops::Deref;
 
 /// `CONSENT_POLICY_SCHEMA_SUMMARY`
 const SCHEMA: &str = "{ version: string matching /^v[1-9][0-9]*$/ }";
@@ -40,7 +41,31 @@ pub struct Text {
     pub is_open: bool,
 }
 
-pub static TERMS: Text = Text {
+/// A text that a person agrees to for themselves, in the account they act for. Both are needed to say whether they did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Personal(Text);
+
+/// A text that somebody agrees to for an account, whoever it was.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Shared(Text);
+
+impl Deref for Personal {
+    type Target = Text;
+
+    fn deref(&self) -> &Text {
+        &self.0
+    }
+}
+
+impl Deref for Shared {
+    type Target = Text;
+
+    fn deref(&self) -> &Text {
+        &self.0
+    }
+}
+
+pub static TERMS: Personal = Personal(Text {
     key: "terms-of-service",
     policy: "identity.terms-of-service-active-version",
     version: "v3",
@@ -48,9 +73,9 @@ pub static TERMS: Text = Text {
     fingerprint: "sha256:5070cdb7ecd63c4db27228804d2ae3d171918bca8df4d3257208aa64f76fd496",
     from: Some("2027-01-03T06:00:00.000Z"),
     is_open: true,
-};
+});
 
-pub static PRIVACY: Text = Text {
+pub static PRIVACY: Personal = Personal(Text {
     key: "privacy-policy",
     policy: "identity.privacy-policy-active-version",
     version: "v3",
@@ -58,9 +83,9 @@ pub static PRIVACY: Text = Text {
     fingerprint: "sha256:8c9f9e468c2642f79fbace0dcd8bc05c59d8147f1bed1691ed1f280ecf788dbb",
     from: Some("2027-01-03T06:00:00.000Z"),
     is_open: true,
-};
+});
 
-pub static SELLING: Text = Text {
+pub static SELLING: Shared = Shared(Text {
     key: "seller-agreement",
     policy: "identity.seller-agreement-active-version",
     version: "v2",
@@ -68,9 +93,9 @@ pub static SELLING: Text = Text {
     fingerprint: "sha256:96769382bc335291d23b36338003568dec291053513f3fecaf748a591575b9b8",
     from: Some("2027-01-03T06:00:00.000Z"),
     is_open: true,
-};
+});
 
-pub static PAYMENTS: Text = Text {
+pub static PAYMENTS: Shared = Shared(Text {
     key: "payments-terms",
     policy: "identity.payments-terms-active-version",
     version: "v3",
@@ -78,16 +103,16 @@ pub static PAYMENTS: Text = Text {
     fingerprint: "sha256:3dcb9d56e8f7a7279f367a6d222374b5ad37d8ffd1b905dd71a4d5070fd4b33e",
     from: Some("2027-01-03T06:00:00.000Z"),
     is_open: true,
-};
+});
 
 /// `IDENTITY_CONSENT_POLICY_KEYS`
-pub static TEXTS: [&Text; 4] = [&TERMS, &PRIVACY, &SELLING, &PAYMENTS];
+pub static TEXTS: [&Text; 4] = [&TERMS.0, &PRIVACY.0, &SELLING.0, &PAYMENTS.0];
 
 /// What a new person agrees to, in the order they are asked: the bundle `registration`.
-pub static REGISTRATION: [&Text; 2] = [&TERMS, &PRIVACY];
+pub static REGISTRATION: [&Text; 2] = [&TERMS.0, &PRIVACY.0];
 
 /// What is agreed to for an account that sells: the bundle `seller-onboarding`.
-pub static ONBOARDING: [&Text; 2] = [&SELLING, &PAYMENTS];
+pub static ONBOARDING: [&Text; 2] = [&SELLING.0, &PAYMENTS.0];
 
 /// What is so of a text now: `ConsentBundleMemberOutcome`.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -177,20 +202,7 @@ impl Text {
         }
     }
 
-    /// `resolveConsentPolicyAcceptanceStatus`: whether this user, or somebody for this account, agreed to what has
-    /// to be agreed to now.
-    pub async fn acceptance(
-        &self,
-        identity: &Pool,
-        user: Option<&str>,
-        account: &str,
-    ) -> Result<Acceptance, Failed> {
-        let standing = self.standing(&mut identity.session().await?).await?;
-        self.acceptance_by(identity, standing, user, account).await
-    }
-
-    /// The same once it is known what is in force.
-    pub async fn acceptance_by(
+    async fn last(
         &self,
         identity: &Pool,
         standing: Standing,
@@ -204,6 +216,38 @@ impl Text {
             standing,
             last,
         })
+    }
+}
+
+impl Personal {
+    /// `resolveConsentPolicyAcceptanceStatus`: whether this person agreed to what has to be agreed to now, in this
+    /// account.
+    pub async fn acceptance(
+        &self,
+        identity: &Pool,
+        user: &str,
+        account: &str,
+    ) -> Result<Acceptance, Failed> {
+        let standing = self.standing(&mut identity.session().await?).await?;
+        self.last(identity, standing, Some(user), account).await
+    }
+}
+
+impl Shared {
+    /// The same for an account, for which anybody who may can have agreed.
+    pub async fn acceptance(&self, identity: &Pool, account: &str) -> Result<Acceptance, Failed> {
+        let standing = self.standing(&mut identity.session().await?).await?;
+        self.acceptance_by(identity, standing, account).await
+    }
+
+    /// The same once it is known what is in force.
+    pub async fn acceptance_by(
+        &self,
+        identity: &Pool,
+        standing: Standing,
+        account: &str,
+    ) -> Result<Acceptance, Failed> {
+        self.last(identity, standing, None, account).await
     }
 }
 
@@ -254,7 +298,7 @@ mod tests {
     const OPEN: Text = Text {
         is_open: true,
         version: "v3",
-        ..TERMS
+        ..TERMS.0
     };
     const CLOSED: Text = Text {
         is_open: false,
