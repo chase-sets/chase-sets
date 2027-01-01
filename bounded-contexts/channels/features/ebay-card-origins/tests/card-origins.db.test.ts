@@ -5,7 +5,8 @@ import { createEbaySellerSetupRuntime } from "../../ebay-connection/api/setup-ru
 import { context, finishListingCheck, fixture, owner } from "../../ebay-connection/tests/db-support";
 import { choice, setupRead } from "../../ebay-connection/tests/setup-fixtures";
 import { createEbayCardOriginAuthority, createEbayCardOrigins } from "../api/runtime";
-import { ebayCardOriginMigrations, recordOriginReading, recordOriginSales } from "../read-model/store";
+import { ebayCardOriginMigrations } from "../read-model/schema";
+import { recordOriginReading, recordOriginSales } from "../read-model/store";
 
 const f = fixture("card_origins");
 const limits = {

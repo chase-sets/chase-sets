@@ -577,6 +577,7 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
           [];
         const status = await services.getCheckoutStatus({
           accountId: access.actor.accountId as AccountId,
+          buyerUserId: access.actor.userId,
           orderIds: orderIds.filter(Boolean) as OrderId[],
           currencyCode: c.req.query("currencyCode") ?? "usd",
           requestedBalanceCreditAmount: c.req.query("requestedBalanceCreditAmount") ?? null,
@@ -627,6 +628,7 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
       try {
         const status = await services.previewCheckoutStatus({
           accountId: access.actor.accountId as AccountId,
+          buyerUserId: access.actor.userId,
           amount: String(c.req.query("amount") ?? "0.00"),
           currencyCode: c.req.query("currencyCode") ?? "usd",
           requestedBalanceCreditAmount: c.req.query("requestedBalanceCreditAmount") ?? null,
@@ -938,6 +940,7 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
           [];
         const recovery = await services.getCheckoutRecoveryOptions({
           accountId: access.actor.accountId as AccountId,
+          buyerUserId: access.actor.userId,
           orderIds: orderIds.filter(Boolean) as OrderId[],
           currencyCode: c.req.query("currencyCode") ?? "usd",
           requestedBalanceCreditAmount: c.req.query("requestedBalanceCreditAmount") ?? null,

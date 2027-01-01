@@ -364,10 +364,11 @@ the host's command `seed` does. A weak one is refused unless it is the one they 
 ## Registering by a page
 
 1. The page asks what has to be agreed to, and gets a list that Identity signed, with the time. It sends that back with
-   whether it was agreed to. The list is empty until a policy asks for it. One that Identity did not sign, that is over a
-   day old or more than 5 minutes ahead, or that names a policy, is 400 `registration_consent_not_server_minted`,
-   `registration_consent_expired` or `registration_consent_affirmation_required`, with the `reason`. Either host
-   takes what the other one signed.
+   whether it was agreed to. The list has the terms of service and the privacy policy, each once it is in force, and is
+   empty before. One that Identity did not sign is 400 `registration_consent_not_server_minted`, one that is over a day
+   old or more than 5 minutes ahead `registration_consent_expired`, and one that nobody agreed to
+   `registration_consent_affirmation_required`, with the `reason`. One that is no longer what is asked for is 400
+   `registration_consent_expired` too, with the `reason` `superseded`. Either host takes what the other one signed.
 2. A password may be left out. One that is too weak is 400 as at a change, before anything is counted. After that three
    in an hour are the last for the place they come from, whatever comes of them. The answer then is 429 `rate_limited`.
 3. Items 3 and 4 of the last section say who may, and item 4 of "Using a code" which names are refused and that nobody is
@@ -419,8 +420,8 @@ Two things differ from the TypeScript:
    transaction that ends the grant holds the lock against turning recovery on, and looks whether it is on.
 9. Identity's events name the request's own trace. As in the TypeScript, the answer names none of them.
 10. Whoever is new may bring `registrationConsent`, what the page showed them with their answer, and it is held to item 1
-    of "Registering by a page". Without it, or with null, they agreed to nothing, which is enough while no policy asks for
-    more. Where it is refused, nobody was registered and the same code can be used again until it is over. How often it
+    of "Registering by a page". Without it, or with null, they agreed to nothing, which is enough while nothing is in
+    force. Where it is refused, nobody was registered and the same code can be used again until it is over. How often it
     was tried wrong still counts. Whoever is there already is not asked. With a link, an answer that the browser kept
     comes with the link it was given for, as `registrationConsentTokenId`. With another one it counts as none.
 
@@ -515,10 +516,11 @@ Two things differ from the TypeScript:
    sign in by email.
 5. Whoever is new is registered as in items 4 and 5 of "Using a code" and item 3 of "Using a link", with the id that the
    attempt gave them. Who may register is not asked, because somebody invited them. A password that is too weak is 400,
-   and that try does not count. What they agreed to comes with the attempt as `registrationConsent`. One that shows other
-   texts than are asked for now, or that is more than a day old or more than 5 minutes ahead, is 400
-   `registration_consent_expired` before anything is stored. So is one whose `resolvedAt` is not written in a form that
-   this host reads. Everything else about it is for Identity to say once the attempt has begun, and the same attempt goes
+   and that try does not count. What they agreed to comes with the attempt as `registrationConsent`. Without it, or where
+   they did not agree, it is 400 `registration_consent_affirmation_required` if something is asked for now. One that shows
+   other texts than are asked for now, or that is more than a day old or more than 5 minutes ahead, is 400
+   `registration_consent_expired`. So is one whose `resolvedAt` is not written in a form that this host reads. Nothing is
+   stored in any of these cases. Everything else about it is for Identity to say once the attempt has begun, and the same attempt goes
    on with one that counts.
 6. A passkey is made as in "Making a passkey", for the address that was invited. What it was to sign is used up in the
    transaction that keeps the passkey, so an attempt that stopped before that goes on with the same one. One that is

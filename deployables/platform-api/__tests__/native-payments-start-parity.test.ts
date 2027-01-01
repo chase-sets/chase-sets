@@ -3,6 +3,7 @@ import { describeParity } from "./native-parity/spec";
 const start = () => import("./native-parity/payments-start");
 const cards = () => import("./native-parity/payments-start-cards");
 const again = () => import("./native-parity/payments-start-again");
+const credit = () => import("./native-parity/payments-start-credit");
 const races = () => import("./native-parity/payments-start-races");
 
 describeParity(
@@ -15,6 +16,7 @@ describeParity(
     "payments with a saved method": async () => (await cards()).savedOnes,
     "payments with a new card": async () => (await cards()).newOnes,
     "payments of an agent": async () => (await cards()).grants,
+    "payments the balance pays a part of": async () => (await credit()).credits,
     "orders that have a payment": async () => (await again()).earlier,
     "declined payments that are ended": async () => (await again()).closing,
     "orders that are tried again": async () => (await again()).recoveries,

@@ -1078,10 +1078,11 @@ mod tests {
         }
     }
 
-    /// A mount that is no context waits for the projections of one, in that context's database.
+    /// A mount that is no context waits for the projections of one, in that context's database. One that is may have
+    /// reads that name a projection of another.
     #[test]
     fn every_read_that_waits_has_the_database_it_waits_in() {
-        let mut beside = Vec::new();
+        let (mut beside, mut several) = (Vec::new(), Vec::new());
         for context in crate::CONTEXTS {
             let mount = context.mount;
             if mount.rules.iter().all(|rule| rule.waits == Waits::None) {
@@ -1098,11 +1099,14 @@ mod tests {
             };
             let config = Config::from(var, crate::CONTEXTS).unwrap();
             let waits_in: Vec<_> = mount.projections.iter().map(|one| one.context).collect();
-            assert!(
-                waits_in.windows(2).all(|two| two[0] == two[1]),
-                "{} waits in several databases",
-                mount.name
-            );
+            if waits_in.windows(2).any(|two| two[0] != two[1]) {
+                assert!(
+                    waits_in.contains(&mount.name),
+                    "{} waits elsewhere",
+                    mount.name
+                );
+                several.push(mount.name);
+            }
             let reactions = mount.rules.iter().filter_map(|rule| match rule.waits {
                 Waits::Through { reaction, .. } => Some(reaction.source),
                 Waits::None | Waits::On(_) | Waits::All => None,
@@ -1111,10 +1115,11 @@ mod tests {
                 let is_there = config.databases.urls.contains_key(name);
                 assert!(is_there, "{} waits in {name}", mount.name);
             }
-            if waits_in.first().is_some_and(|name| *name != mount.name) {
+            if !waits_in.is_empty() && !waits_in.contains(&mount.name) {
                 beside.push((mount.name, waits_in[0]));
             }
         }
+        assert_eq!(several, ["payments"]);
         beside.sort_unstable();
         assert_eq!(
             beside,
