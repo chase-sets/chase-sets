@@ -613,7 +613,7 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     hold what a review may not, with the same codes, unless the photo says it already. What several photos show is
     said at once by 1 to 200 entries, each with a photo and its place, and is stored for all of them or for none. A
     photo that shows it already is passed over, so the same request sent again stores nothing, and one that another
-    change came before is decided again, five times at most. A photo the listing does not show is 409
+    change came before is decided again, at most five times in all. A photo the listing does not show is 409
     `listing_photo_view_gone`, one chosen for another's place is 400 `listing_photo_view_taken`, and one whose
     picture shows another place too is 400 `listing_photo_view_same_picture`, each with the `photoId`.
 37. An offer that cannot be accepted is 409 and says what it was: `offer_not_open` for one that is not open, or whose
