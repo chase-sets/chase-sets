@@ -250,7 +250,7 @@ export async function ended(bench: Bench) {
 export async function unbegun(bench: Bench) {
   const of = await ready(bench);
   const work = await taken(bench, of, [{}, { was: [9, 200], is: [3, 105] }]);
-  const [one, two] = work.members as readonly [Row, Row];
+  const [one, two] = work.members as [Row, Row];
   const row = one.csvRow as Row;
   const n = work.numbers[0]!;
   const good = upload(work);
@@ -463,7 +463,7 @@ export async function unmoved(bench: Bench) {
     ] as const)
       await says(bench, name, 400, invalid, sends(work, move(work, more)), door);
 
-    const [one] = work.members as readonly [Row];
+    const [one] = work.members as [Row];
     const ofIt = {
       [links]: ["channel_listing_id", onChannel(work.numbers[0]!)],
       [runs]: ["run_id", runOf(work)],
@@ -506,7 +506,7 @@ export async function unended(bench: Bench) {
       ["another state", { fromState: "awaiting-live-verification" }],
     ] as const)
       await no(name, 409, stale, end(work, "staged-applied", { ...isThere, ...more }));
-    const [one, two] = work.outcomes as readonly [Row, Row];
+    const [one, two] = work.outcomes as [Row, Row];
     for (const [name, outcomes] of [
       ["a part of it", [one]],
       ["one twice", [one, one]],
