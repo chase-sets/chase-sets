@@ -8,6 +8,7 @@ use crate::heard::{Of, Outcome, Said, host};
 use chase_sets_projection_runner::{
     notes,
     postgres::{Error, holds},
+    signals,
 };
 use chase_sets_projection_schedule::{Cause, operations::Worked};
 use chase_sets_worker_front::server;
@@ -36,6 +37,10 @@ pub struct Exporting(Option<chase_sets_observability::Telemetry>);
 pub fn start(build: &str, alone: bool) -> Exporting {
     std::panic::set_hook(Box::new(panicked));
     holds::watch(held);
+    signals::watch(
+        chase_sets_observability::count,
+        chase_sets_observability::took,
+    );
     if alone {
         notes::watch(noted);
     } else {

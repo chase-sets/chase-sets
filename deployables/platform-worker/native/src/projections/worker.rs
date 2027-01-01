@@ -395,9 +395,10 @@ impl Worker<'_> {
         Binding::parse(evidence.binding.as_deref(), scope).ok()
     }
 
-    /// What the host has whatever it serves. How it trusts a database's certificate also depends on
-    /// variables that it reads from its own process (`TRUST_ENVIRONMENT` in the TypeScript worker), so
-    /// this is enough only for a host in the worker's process, not for a child of it.
+    /// What the host has whatever it serves. How it trusts a database's certificate, and which site the
+    /// waitlist's emails link to, also depend on variables that it reads from its own process
+    /// (`TRUST_ENVIRONMENT` and `CHASE_SETS_PUBLIC_ORIGIN` in the TypeScript worker), so this is enough
+    /// only for a host in the worker's process, not for a child of it.
     fn own(&self) -> Given {
         let socket = |name: &str| format!("{}/{name}.sock", self.sockets);
         let aliases = self.settings.decisions.searches_aliases;
