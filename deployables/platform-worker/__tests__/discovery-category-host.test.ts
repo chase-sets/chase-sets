@@ -5032,7 +5032,9 @@ describe("platform-worker category host wiring", () => {
     expect(source).toContain("constobserver=observeProjectionPasses(createWorkerObserver(");
     // Both kinds of loop take it: the worker's own and the host's schedule of its jobs.
     expect(source.match(/observer,onError,/gu)).toHaveLength(2);
-    expect(source).toContain("=>recordProjectionPass(runnerName,step,positions)");
+    expect(source).toContain(
+      'if(step==="completed")confirmedNativeGroups.add(runnerName);recordProjectionPass(runnerName,step,positions);',
+    );
     expect(source).toContain("onStatus:recordProjectionStatus,");
     // Each of the four pumps takes onPass and onStatus from here.
     expect(source.match(/\.\.\.dispatchRecovery\(/gu)).toHaveLength(4);
