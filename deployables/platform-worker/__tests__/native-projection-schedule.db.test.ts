@@ -1678,7 +1678,7 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
         times.length === jobs.minutely.length &&
         times.every((row) => row.ended) &&
         told.length === every(jobs).length &&
-        told.every((row) => row.ran) && { times, told }
+        told.every((row) => row.ran && row.state !== "running") && { times, told }
       );
     });
 
