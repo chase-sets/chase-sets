@@ -68,6 +68,8 @@ const AGAIN: &str = "idempotency-replay";
 /// What is said of a provider's failure where a tool has no better words: `describeMcpFailure`.
 const PROVIDER: &str = "An outside provider couldn't complete this request. Try again later.";
 const PROVIDER_REASON: &str = "provider-error";
+/// What is said instead, whatever words the tool has, where the provider may have made the change.
+const UNCONFIRMED: &str = "An outside provider didn't confirm this request.";
 /// All that is kept of a change that its context did not make, which tells its caller more.
 const NOT_MADE: &str = "owner-command-failed";
 const NO_KEY: &str = "Owner-authoritative tools require a canonical UUIDv4 idempotency key.";
@@ -521,7 +523,7 @@ fn result_in(answer: &str) -> Option<String> {
 }
 
 fn logged<T>(offer: &Offer, ran: Result<T, Stopped>) -> Result<T, Stopped> {
-    if let Err(Stopped::Failed(why) | Stopped::Provider(_, why)) = &ran {
+    if let Err(Stopped::Failed(why) | Stopped::Provider { why, .. }) = &ran {
         tracing::error!(
             r#type = "platform-api.native.failed",
             step = "tool",
@@ -538,7 +540,9 @@ fn described(stopped: Stopped) -> (String, String) {
     match stopped {
         Stopped::Told(words) => (words.clone(), words),
         Stopped::Failed(_) | Stopped::Relayed => (INTERNAL.into(), INTERNAL_REASON.into()),
-        Stopped::Provider(words, _) => (words.unwrap_or(PROVIDER).into(), PROVIDER_REASON.into()),
+        Stopped::Provider { words, .. } => {
+            (words.unwrap_or(PROVIDER).into(), PROVIDER_REASON.into())
+        }
     }
 }
 
@@ -638,14 +642,22 @@ async fn ended(
             is_known: true,
         },
         Err(stopped) => {
-            // `isInternalFailure`: only a failure here leaves open what was done.
-            let is_known = !matches!(stopped, Stopped::Failed(_) | Stopped::Relayed);
+            // What was done is left open by a failure here and by a provider that gave no clear answer.
+            let is_known = !stopped.is_unknown();
+            let is_providers = matches!(stopped, Stopped::Provider { .. });
             let (words, reason) = described(stopped);
             let (words, reason) = match keeper {
                 None => (words, reason),
                 Some(Keeper::Owner) => (words, NOT_MADE.into()),
                 Some(Keeper::Platform) if is_known => (words, reason),
-                Some(Keeper::Platform) => (format!("{words} {}", kept::UNKNOWN), reason),
+                Some(Keeper::Platform) => {
+                    let words = if is_providers {
+                        UNCONFIRMED
+                    } else {
+                        words.as_str()
+                    };
+                    (format!("{words} {}", kept::UNKNOWN), reason)
+                }
             };
             Ended {
                 told: refuses(&words),
@@ -709,6 +721,11 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(text).unwrap(), long);
 
         let failed = Stopped::Failed(Failed("a column is missing".into()));
+        let provider = |words, is_unclear| Stopped::Provider {
+            words,
+            is_unclear,
+            why: Failed("status 500".into()),
+        };
         for (stopped, words, reason) in [
             (
                 Stopped::Told("Item not found.".into()),
@@ -716,30 +733,37 @@ mod tests {
                 "Item not found.",
             ),
             (failed, INTERNAL, INTERNAL_REASON),
+            (provider(None, false), PROVIDER, PROVIDER_REASON),
+            (provider(None, true), PROVIDER, PROVIDER_REASON),
             // Nobody knows here whether it has left nothing.
             (Stopped::Relayed, INTERNAL, INTERNAL_REASON),
             (
-                Stopped::Provider(None, Failed("status 500".into())),
-                PROVIDER,
+                provider(Some("Start again."), false),
+                "Start again.",
                 PROVIDER_REASON,
             ),
             (
-                Stopped::Provider(Some("Start again."), Failed("status 500".into())),
+                provider(Some("Start again."), true),
                 "Start again.",
                 PROVIDER_REASON,
             ),
         ] {
-            let is_known = !matches!(stopped, Stopped::Failed(_) | Stopped::Relayed);
+            let (is_known, of_provider) = match &stopped {
+                Stopped::Told(_) => (true, false),
+                Stopped::Failed(_) | Stopped::Relayed => (false, false),
+                Stopped::Provider { is_unclear, .. } => (!is_unclear, true),
+            };
             let again = || match &stopped {
                 Stopped::Told(words) => Stopped::Told(words.clone()),
                 Stopped::Failed(Failed(why)) => Stopped::Failed(Failed(why.clone())),
                 Stopped::Relayed => Stopped::Relayed,
-                Stopped::Provider(words, Failed(why)) => {
-                    Stopped::Provider(*words, Failed(why.clone()))
-                }
+                Stopped::Provider {
+                    words, is_unclear, ..
+                } => provider(*words, *is_unclear),
             };
             // Whoever may have changed something by a key the host keeps is told where that leaves them.
-            let unsure = format!("{words} {}", kept::UNKNOWN);
+            let why = if of_provider { UNCONFIRMED } else { words };
+            let unsure = format!("{why} {}", kept::UNKNOWN);
             let of_platform = if is_known { words } else { &unsure };
             for (keeper, words, reason) in [
                 (None, words, reason),

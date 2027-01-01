@@ -11,12 +11,7 @@ const defaultRepoRoot = fileURLToPath(new URL("../", import.meta.url));
 const services = new Map([
   [
     "platform-api",
-    [
-      "src/bootstrap.ts",
-      "src/representative-commerce-state.ts",
-      "src/admin-qa-actor-fixtures.ts",
-      "scripts/activate-agent-grant-revocation.mts",
-    ],
+    ["src/bootstrap.ts", "src/representative-commerce-state.ts", "scripts/activate-agent-grant-revocation.mts"],
   ],
   ["platform-worker", []],
 ]);

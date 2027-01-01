@@ -17,13 +17,16 @@ mod native;
 mod observe;
 pub mod ownership;
 pub mod policy_console;
+pub mod preview_databases;
 mod realtime;
 pub mod relay;
+pub mod release_start;
 pub mod schema_apply;
 pub mod schema_look;
 pub mod seed;
 pub mod streams;
 pub mod wakes;
+pub mod workers_stopped;
 
 use chase_sets_api_mounts::Context;
 use chase_sets_platform_control_api::health;
@@ -55,6 +58,7 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_commercial_terms_api::CONTEXT,
     &chase_sets_customer_feedback_api::CONTEXT,
     &chase_sets_discovery_api::CONTEXT,
+    &chase_sets_ebay_deletion_api::CONTEXT,
     &chase_sets_fulfillment_api::CONTEXT,
     &chase_sets_identity_api::CONTEXT,
     &chase_sets_inventory_api::CONTEXT,

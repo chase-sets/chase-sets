@@ -166,12 +166,26 @@ pub enum Stopped {
     Relayed,
     /// A provider failed. The caller is told these words, or that it did where there are none, and only the log says how.
     /// What is logged has none of the provider's own words, which can hold a secret or a buyer's details.
-    Provider(Option<&'static str>, Failed),
+    Provider {
+        words: Option<&'static str>,
+        /// Whether it may have done what it was asked, since it did not clearly refuse: `isProviderOutcomeUnknown`.
+        is_unclear: bool,
+        why: Failed,
+    },
 }
 
 impl Stopped {
     pub fn told(words: &str) -> Self {
         Self::Told(words.to_owned())
+    }
+
+    /// Whether nobody knows if the call changed something. Then its key never runs it again.
+    pub fn is_unknown(&self) -> bool {
+        match self {
+            Self::Told(_) => false,
+            Self::Failed(_) | Self::Relayed => true,
+            Self::Provider { is_unclear, .. } => *is_unclear,
+        }
     }
 
     /// What a route answers, for an agent, who is refused in the same words. What failed there failed here, and so did
