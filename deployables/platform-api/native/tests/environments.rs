@@ -809,6 +809,11 @@ fn is_given(values: &str, name: &str) -> bool {
 
 /// How a host with these values starts. Every database has one address here, whether or not the chart gives it one.
 fn configured(values: &str) -> Config {
+    lacking(values, "")
+}
+
+/// The same where somebody has not given the environment one of its settings.
+fn lacking(values: &str, absent: &str) -> Config {
     let var = |name: &str| match name {
         "PLATFORM_API_NATIVE_CONTEXTS" | "PLATFORM_API_NATIVE_EXCEPT" => setting(values, name),
         "PLATFORM_API_UPSTREAM" => Some("http://localhost:8081".into()),
@@ -827,7 +832,7 @@ fn configured(values: &str) -> Config {
     let settings = |name: &str| {
         let mut known = CONTEXTS.iter().flat_map(|context| context.settings);
         let is_one = known.any(|setting| setting.name == name) && !is_control(name);
-        let is_one = is_one && is_given(values, name);
+        let is_one = is_one && name != absent && is_given(values, name);
         is_one.then(|| "something".to_owned())
     };
     Config::from(|name| var(name).or_else(|| settings(name)), CONTEXTS).unwrap()
@@ -972,6 +977,21 @@ async fn agents_are_answered_in_previews_by_every_tool_but_these() {
     let [answered, left] = called(&configured(PREVIEW)).unwrap();
     assert_eq!(left, TOOLS_NOT_IN_PREVIEWS);
     assert!(answered.len() > 200, "{}", answered.len());
+
+    // Without the key of who knows what words mean, each tool that searches goes where the item search goes.
+    let [fewer, left] = called(&lacking(PREVIEW, "VOYAGE_API_KEY")).unwrap();
+    let went = left
+        .iter()
+        .filter(|name| !TOOLS_NOT_IN_PREVIEWS.contains(*name));
+    assert!(
+        went.eq([
+            "discovery.get-chatgpt-product-feed",
+            "discovery.search-market"
+        ]
+        .iter())
+    );
+    assert_eq!(fewer.len() + 2, answered.len());
+
     for values in [STAGING, PRODUCTION] {
         assert_eq!(called(&configured(values)), None);
     }
