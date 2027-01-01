@@ -322,6 +322,7 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `tools/call` of 35 tools of the Catalog that change one Category, Blueprint, Reference Record or item, for operators | The record as it is after the change |
 | `POST /mcp`: `tools/call` of ten tools of the Catalog that preview or confirm a change of many Categories, Blueprints or items, for operators | What would come of it, or the job that was added |
 | `POST /mcp`: `tools/call` of 13 tools of the Catalog on shipping measures, contents of products, refreshes, mappings of sets, and batches and jobs that are stopped or repeated, for operators | What the Catalog's routes for them tell |
+| `POST /mcp`: `tools/call` of [four tools of the Catalog](../../../bounded-contexts/catalog/support/authoring-support/catalog-providers-api/README.md#what-agents-start) that preview or confirm a batch of syncs, refresh a provider and make sets of proposals, for operators | What the Catalog's routes for them tell |
 | `POST /mcp`: `tools/call` of the tools that [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-read) reads for, and of `pricing.recommend-price` | An account's listings, offers, reviews and unlisted stock, the evidence policy for operators, and what to ask for a card |
 | `POST /mcp`: `resources/read` of a listing, an offer, a review, a reputation and the recommendations of a card | The same of one of them |
 | `POST /mcp`: `tools/call` of the tools that [Ordering](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#what-agents-read) and [Inventory](../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api/README.md#what-agents-read) read for | What an account bought and sold, its stock, its files and the result of a change, and for operators the postage policies and what came back |
@@ -344,7 +345,10 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    is taken for it, and the context that offers the tool runs it. Contexts offer theirs as `Tools`, and `OFFERED`
    lists them. A tool is answered here only while each route that it tells of is
    (`PLATFORM_API_NATIVE_CONTEXTS`, `PLATFORM_API_NATIVE_EXCEPT`), so `<context>:writes` leaves a context's changes to the
-   TypeScript API here too. Every other tool is sent on before it is counted or kept.
+   TypeScript API here too. A context can lack what some of its tools need (`Runs::answers`). Those and every other tool
+   are sent on before they are counted or kept. So is a call that only the TypeScript API can answer
+   (`Stopped::Left`): one that a tool leaves before its key is used, or while nothing of it was sent to be stored.
+   That one is counted there.
 5. **Who may call it** (`src/agent_tools/admission.rs`). What is not public needs a caller: without one the answer is
    401 with `WWW-Authenticate`, which names where to learn how to sign in. An agent whose scopes are too few, while the
    member it acts for may do it, gets 401 too, with the scopes to ask for. Anybody else who may not is told which
@@ -385,13 +389,15 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    `POST /mcp` of more than 64 KiB, or that does not say how long it is, is sent on as it arrives. Any other is read
    before it is known what it asks, stores nothing here, and is sent on with its body, so its caller is looked up
    twice, once in each server.
+11. **Time.** `POST /mcp` has 60 seconds instead of 30 where a tool is offered that waits for a provider (`Runs::is_slow`).
 
 The other tools and resources and the rules for `Origin` have to be written before the TypeScript API can go.
 `native-agent-tools-parity.test.ts`, `native-agent-calls-parity.test.ts`, `native-agent-carts-parity.test.ts`,
 `native-agent-identity-parity.test.ts`, `native-agent-identity-changes-parity.test.ts`,
 `native-agent-kept-keys-parity.test.ts`, `native-agent-catalog-parity.test.ts`,
 `native-agent-catalog-changes-parity.test.ts`, `native-agent-catalog-bulk-parity.test.ts`,
-`native-agent-catalog-upkeep-parity.test.ts`, `native-agent-marketplace-parity.test.ts`,
+`native-agent-catalog-upkeep-parity.test.ts`, `native-agent-catalog-providers-parity.test.ts`,
+`native-agent-marketplace-parity.test.ts`,
 `native-agent-pricing-parity.test.ts`, `native-agent-ordering-parity.test.ts`,
 `native-agent-inventory-parity.test.ts`, `native-agent-fulfillment-parity.test.ts`,
 `native-agent-channels-parity.test.ts`, `native-agent-support-parity.test.ts` and

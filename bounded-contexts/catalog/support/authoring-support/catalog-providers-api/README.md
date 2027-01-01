@@ -257,6 +257,23 @@ asked, what of it is kept and what is proposed.
 5. The body is not read. `failed` is 502, and its `errorMessage` says why, as the schedule's row does. What a provider
    wrote is in neither.
 
+## What agents start
+
+Agents of who operates the platform call four tools at `POST /mcp`
+([What agents find](../../../../../deployables/platform-api/native/README.md#what-agents-find)), which are in
+`agents.rs`. Each ends in what its route does, and shares the check of Scrydex's account with the routes.
+
+1. `catalog.preview-scope-sync-batch` stores nothing of a batch and needs no key.
+2. `catalog.confirm-scope-sync-batch` is confirmed with the plan's own fingerprint. Where the plan has changed or is held
+   back, the refusal is JSON as text, with the plan as it is now. The same plan under another key is told the batch that is
+   under way.
+3. `catalog.run-provider-refresh` tells a provider that did not answer in the same way as one that did, with `failed` as
+   its status.
+4. `catalog.create-scopes-from-proposals` is refused by a code. What became of each proposal is in the answer.
+
+A call that its route would hand over goes to the TypeScript API before its key is used. To know that of a
+confirmation, its sets are read twice. Where the routes are handed over whole, as below, the tools are not offered here.
+
 ## When the TypeScript API answers
 
 These routes are handed over whole, and nothing is asked here, unless all of this holds when the host starts:
@@ -370,4 +387,4 @@ These answers differ from those of the TypeScript API:
 `cargo test` runs the rules, the requests to a stand-in, and pins on the TypeScript that this follows.
 `deployables/platform-api/__tests__/native-catalog-providers-parity.test.ts` sends the same requests to the
 TypeScript API and to the native host, which both ask the stand-ins of `native-parity/scrydex.ts`, and compares the
-answers, what was asked and what was kept.
+answers, what was asked and what was kept. `native-agent-catalog-providers-parity.test.ts` does it for the tools.
