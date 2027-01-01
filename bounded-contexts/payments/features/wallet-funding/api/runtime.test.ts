@@ -101,13 +101,19 @@ function providerResult(
 /** Lists the fundings a pool stored and did not release, which a start looks for. All else is the pool's own. */
 function listingReservations(pool: PgTransactionalPool): PgTransactionalPool {
   const started = new Map<unknown, unknown>();
+  const released = new Map<unknown, unknown>();
   const listing =
     (rest: PgQueryFunction): PgQueryFunction =>
     async <Row>(sql: string, values: readonly unknown[] = []) => {
       const answer = await rest<Row>(sql, values);
       if (sql.startsWith("INSERT INTO payments_wallet_funding_creation_reservations"))
         started.set(values[0], values[2]);
-      if (sql.includes("SET released = true")) started.delete(values[0]);
+      if (sql.includes("SET released = true")) {
+        if (started.has(values[0])) released.set(values[0], started.get(values[0]));
+        started.delete(values[0]);
+      }
+      if (sql.includes("SET released = false") && released.has(values[0]))
+        started.set(values[0], released.get(values[0]));
       if (!sql.startsWith("SELECT funding_id, requested_amount")) return answer;
       return { rows: [...started].map(([funding_id, amount]) => ({ funding_id, amount })) as Row[] };
     };
@@ -359,6 +365,48 @@ describe("adding money by US bank account", () => {
       expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
     },
   );
+
+  it("restores room held by a debit found processing after a never-created finding", async () => {
+    let clock = new Date(at);
+    const h = harness({
+      now: () => clock,
+      resolveLimits: async () => ({ ...defaultWalletFundingLimits, allowedMethods: ["card", "bank-account"] }),
+    });
+    vi.mocked(h.gateway.createPaymentSession).mockRejectedValueOnce(new Error("no answer"));
+    const quote = await h.runtime.create(bank, context);
+    if (quote.outcome !== "quoted") throw new Error("Expected a bank quote");
+    await h.runtime.create({ ...bank, quoteFingerprint: quote.quote.quote_fingerprint }, context);
+    clock = new Date(Date.parse(at) + 2 * day);
+    h.gateway.retrievePaymentResultByPaymentId = vi.fn(async () => null);
+    await h.runtime.reconcile(context);
+    expect((await h.runtime.stateFor(fundingId)).status).toBe("failed");
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "2000.00" });
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("pending", "processing", { amount: "10.06" }));
+    await h.runtime.processWebhook(
+      refundWebhook({ kind: "payment-authorized", processorStatus: "processing" }),
+      context,
+    );
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+    await h.runtime.check(identity.accountId, fundingId, context);
+    expect((await h.runtime.stateFor(fundingId)).status).toBe("authorized");
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+  });
+
+  it("uses a fresh processing check after the provider rejected the cancellation", async () => {
+    const h = await start();
+    h.gateway.retrievePaymentResult = vi.fn(async () =>
+      providerResult("failed", "requires_payment_method", { amount: "10.06" }),
+    );
+    h.gateway.cancelPayment = vi.fn().mockRejectedValue(new Error("payment already processing"));
+    await h.send("payment-failed", { failureCode: "account_closed" });
+    expect((await h.runtime.stateFor(fundingId)).bankFailure).toBe("account-unavailable");
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("pending", "processing", { amount: "10.06" }));
+    await h.runtime.check(identity.accountId, fundingId, context);
+    const state = await h.runtime.stateFor(fundingId);
+    expect(state.status).toBe("authorized");
+    expect(state.bankFailure).toBeUndefined();
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+  });
 
   it("ends a failed debit only when its reusable intent is cancelled, then releases room for a retry", async () => {
     const h = await start();

@@ -34,6 +34,7 @@ import {
   listWalletFundings,
   listWalletFundingsDueForReturnedMoneyCheck,
   releaseWalletFundingCreation,
+  restoreWalletFundingCreation,
   requireReservedFundingStillFits,
   requireWalletFundingRoom,
   reserveWalletFundingCreation,
@@ -424,6 +425,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
     if (outcome === "captured" ? !isCapturedInFull(held, asked) : cancelled && isForAnotherAmount(held, asked))
       return { result, capture: "funding-provider-amount-mismatch" };
     if (outcome !== "pending" && outcome !== "unknown") {
+      if (processingNow && state.status === "failed") await restoreWalletFundingCreation(deps.pool, fundingId);
       const observed = await command(
         fundingId,
         {
@@ -1267,6 +1269,8 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       const asked = { amount: state.quote.grossAmount, currencyCode: state.quote.currencyCode };
       const bank = state.quote.paymentMethodCategory === "bank-account";
       if (!state.processorPaymentReference) {
+        // Reconciliation needs the reservation as soon as an unexpected debit is identified.
+        if (bank && state.status === "failed") await restoreWalletFundingCreation(db, fundingId);
         await command(
           fundingId,
           {

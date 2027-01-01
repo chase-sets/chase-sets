@@ -566,6 +566,14 @@ describe("how long added money waits", () => {
     ];
     expect((await spend.spendableAt({ accountId, at, fundings })).get("wfp_card")).toBe(at);
     expect(accountCreatedAt).not.toHaveBeenCalled();
+    const mixed = await spend.spendableAt({
+      accountId,
+      at,
+      fundings: [fundings[0]!, { fundingId: "wfp_bank", capturedAt: at }],
+    });
+    expect(accountCreatedAt).toHaveBeenCalledOnce();
+    expect(mixed.get("wfp_card")).toBe(at);
+    expect(mixed.has("wfp_bank")).toBe(false);
   });
 
   it("uses the method at start, the age at start, and the time of capture", async () => {

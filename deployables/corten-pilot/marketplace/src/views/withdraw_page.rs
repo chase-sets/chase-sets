@@ -155,7 +155,7 @@ fn Payment<'a>(p: Pilot, clock: Clock, row: &'a LotRow) -> impl Render {
                 }
             </dl>
             if row.too_late {
-                <p>{p.withdraw_bank_too_late()}</p>
+                <p>{p.withdraw_bank_too_late()} " " <a href={url::SupportList::default()}>{p.add_funds_support()}</a></p>
             } else if let Some(before) = &row.refund_before {
                 <p>{p.withdraw_bank_before(&clock.moment(before))}</p>
             }

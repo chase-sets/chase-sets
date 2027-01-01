@@ -29300,7 +29300,12 @@ impl Prepaid {
             }
             "funder_empty" => vec![],
             "funder_deadlines" => {
-                vec![lot("card", 500, "committed"), lot("expired", 1100, "committed"), lot("recent", 700, "committed")]
+                vec![
+                    lot("card", 500, "committed"),
+                    lot("expired", 1100, "committed"),
+                    PrepaidPayment { disputed: true, ..lot("heldbank", 800, "committed") },
+                    lot("recent", 700, "committed"),
+                ]
             }
             _ if session == "funder_many" || session.starts_with("funder_pages_") => (0..130)
                 .map(|n| match n {
@@ -29333,7 +29338,7 @@ impl Prepaid {
             .map(|r| json!({ "refundId": r.id, "amount": crate::add_funds::text(r.cents), "status": r.payments, "exception": null }))
             .collect();
         let mut payment = json!({ "fundingId": id, "status": "captured", "paymentStarted": true, "refundedAmount": "0.00", "refunds": refunds });
-        if matches!(id, "wfp_expired" | "wfp_recent") {
+        if matches!(id, "wfp_expired" | "wfp_heldbank" | "wfp_recent") {
             payment["paymentMethodCategory"] = json!("bank-account");
             payment["refundBefore"] = json!(if id == "wfp_expired" { "2020-01-01T00:00:00Z" } else { "2099-06-22T10:00:00Z" });
         }
@@ -30288,7 +30293,13 @@ async fn withdrawing_leaves_an_expired_bank_payment_out_of_the_offer_and_the_ref
     let session = "funder_deadlines";
     let (_, _, html) = pilot.send(get(WITHDRAW, Some(session))).await;
     let shown = text(main_of(&html));
-    assert!(shown.contains("You can withdraw $12.00") && shown.contains("You can still spend this money here"), "{shown}");
+    assert!(
+        shown.contains("You can withdraw $12.00")
+            && shown.contains("We can no longer send this money back to your bank automatically."),
+        "{shown}"
+    );
+    assert!(shown.contains("Contact support") && shown.contains("or past its bank refund deadline"), "{shown}");
+    assert_eq!(shown.matches("Request a bank refund before").count(), 1, "{shown}");
     assert!(shown.contains("Request a bank refund before") && shown.contains("2099"), "{shown}");
     let (status, _, _) = pilot.send(post(WITHDRAW, session, &format!("amount=23.00&attempt={KEPT_REVIEW}"), false)).await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -30472,6 +30483,12 @@ fn withdrawing_promises_no_time_and_no_arrival() {
     let words: Value = serde_json::from_str(include_str!("../locales/pilot.en.json")).unwrap();
     for (key, says) in words["withdraw"].as_object().expect("the page's words") {
         let says = says.as_str().unwrap().to_lowercase();
+        // A cutoff for requesting a refund is not a promise of when the money will arrive.
+        let says = if key == "held" {
+            says.strip_suffix(" or past its bank refund deadline.").expect("the eligibility cutoff")
+        } else {
+            &says
+        };
         for promise in [
             "minute",
             "hour",

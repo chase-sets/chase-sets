@@ -202,6 +202,7 @@ fn rows(lots: Vec<PrepaidLot>, fundings: &[Funding], mut refused: HashMap<String
                 .as_deref()
                 .and_then(corten::i18n::parse_timestamp)
                 .is_some_and(|before| before <= SystemTime::now());
+            let refund_before = refund_before.filter(|_| cents(&lot.refundable_amount).is_some_and(|n| n > 0));
             Row { lot, refunds, refused, refund_before, too_late }
         })
         .collect();
@@ -209,7 +210,7 @@ fn rows(lots: Vec<PrepaidLot>, fundings: &[Funding], mut refused: HashMap<String
     rows.sort_by(|a, b| {
         first(b)
             .cmp(&first(a))
-            .then_with(|| b.refund_before.is_some().cmp(&a.refund_before.is_some()))
+            .then_with(|| (b.too_late || b.refund_before.is_some()).cmp(&(a.too_late || a.refund_before.is_some())))
             .then_with(|| b.lot.captured_at.cmp(&a.lot.captured_at))
     });
     rows.truncate(LISTED);
@@ -231,6 +232,7 @@ pub(crate) async fn page(
 
 /// The newest payments, then any older payments that can affect the offer, and older open refunds.
 async fn recorded(config: &Shared, headers: &HeaderMap, lots: &[PrepaidLot]) -> Vec<Funding> {
+    use futures_util::StreamExt as _;
     let caller = config.platform.caller(headers, config.proto, None);
     let mut fundings = match caller.fundings().await {
         Ok(fundings) => fundings,
@@ -248,8 +250,10 @@ async fn recorded(config: &Shared, headers: &HeaderMap, lots: &[PrepaidLot]) -> 
         .filter(needed)
         .chain(lots.iter().filter(older).filter(|lot| !needed(lot)).filter(held).take(OLDER))
         .collect();
-    for lot in older {
-        match caller.funding(&lot.funding_id).await {
+    let reads = older.into_iter().map(|lot| caller.funding(&lot.funding_id));
+    let mut reads = futures_util::stream::iter(reads).buffer_unordered(5);
+    while let Some(answer) = reads.next().await {
+        match answer {
             Ok(funding) => fundings.extend(funding),
             Err(error) => {
                 tracing::warn!("a payment's deadline and refunds could not be read from Payments: {error}");

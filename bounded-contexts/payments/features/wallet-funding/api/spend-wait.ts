@@ -35,30 +35,44 @@ export function createFundingSpendWait(
         ? await deps.fundingsStartedAt(mayWait.map(({ fundingId }) => fundingId))
         : new Map<string, FundingStart>();
       // A bank wait must not make a card with no wait depend on Identity, or vice versa.
-      const needsAge = mayWait.some(({ fundingId, capturedAt }) => {
-        const start = startedAt.get(fundingId);
-        if (!start) return false;
-        const wait = limits.spendWaitHours[start.method];
-        return (
-          wait.newAccount !== wait.established &&
-          Date.parse(capturedAt) + Math.max(wait.newAccount, wait.established) * 3_600_000 > Date.parse(at)
-        );
-      });
-      const createdAt = needsAge ? await deps.accountCreatedAt(accountId) : null;
+      const needsAge = new Set(
+        mayWait
+          .filter(({ fundingId, capturedAt }) => {
+            const start = startedAt.get(fundingId);
+            if (!start) return false;
+            const wait = limits.spendWaitHours[start.method];
+            return (
+              wait.newAccount !== wait.established &&
+              Date.parse(capturedAt) + Math.max(wait.newAccount, wait.established) * 3_600_000 > Date.parse(at)
+            );
+          })
+          .map(({ fundingId }) => fundingId),
+      );
+      let createdAt: string | null | undefined = null;
+      if (needsAge.size) {
+        try {
+          createdAt = await deps.accountCreatedAt(accountId);
+        } catch {
+          // Leave only the age-dependent payments out of Settlement's spendable set.
+          createdAt = undefined;
+        }
+      }
       // Without a start neither the account age nor the method is known.
       const longestNew =
         limits.spendWaitHours["bank-account"].newAccount > limits.spendWaitHours.card.newAccount
           ? "bank-account"
           : "card";
       return new Map(
-        fundings.map(({ fundingId, capturedAt }) => [
-          fundingId,
-          fundingSpendableAt(limits, createdAt, {
-            startedAt: startedAt.get(fundingId)?.startedAt ?? null,
-            capturedAt,
-            method: startedAt.get(fundingId)?.method ?? longestNew,
-          }),
-        ]),
+        fundings
+          .filter(({ fundingId }) => createdAt !== undefined || !needsAge.has(fundingId))
+          .map(({ fundingId, capturedAt }) => [
+            fundingId,
+            fundingSpendableAt(limits, createdAt ?? null, {
+              startedAt: startedAt.get(fundingId)?.startedAt ?? null,
+              capturedAt,
+              method: startedAt.get(fundingId)?.method ?? longestNew,
+            }),
+          ]),
       );
     },
   };

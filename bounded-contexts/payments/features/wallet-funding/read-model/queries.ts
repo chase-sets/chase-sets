@@ -173,6 +173,13 @@ export async function releaseWalletFundingCreation(db: PgQueryable, fundingId: W
     fundingId,
   ]);
 }
+/** A late processor answer can disprove a previous finding that no payment was created. */
+export async function restoreWalletFundingCreation(db: PgQueryable, fundingId: WalletFundingId) {
+  await db.query(
+    "UPDATE payments_wallet_funding_creation_reservations SET released = false WHERE funding_id = $1 AND released",
+    [fundingId],
+  );
+}
 /** A card payment can be disputed for up to 540 days, so one that nothing happened to for longer is left alone. */
 const RETURNED_MONEY_CHECK_DAYS = 540;
 /** How long until a payment is asked about again: after an answer, and after none that settles it. */
