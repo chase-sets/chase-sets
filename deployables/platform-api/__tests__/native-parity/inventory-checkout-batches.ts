@@ -265,7 +265,7 @@ export async function heldUp(bench: Bench) {
   await align(bench, "inventory");
 }
 
-/** The host dies at the second of three lines, and the same is asked for again. */
+/** The host dies at a second line, and the same is asked for again. */
 export async function failures(bench: Bench) {
   await stockUp(bench);
   const { compare, databases } = bench;
@@ -279,7 +279,8 @@ export async function failures(bench: Bench) {
     ["at the commit of a second line", second(committing(placed)), true],
   ] as const) {
     const lines = [wants(n, 1), wants(other, 1), wants(stock.wantedAfter, 1, { lineKey: beside })] as const;
-    const { ask, wishes } = await all(bench, lines);
+    // The other side has all of them where the host dies once the second is stored, so that one is then the last.
+    const { ask, wishes } = await all(bench, isStored ? lines.slice(0, 2) : lines);
     const native = databases.on("native", "inventory");
     if (isStored) await compare.alone(`what is cut off ${word}, on the other side`, "typescript", ask, "front", 200);
     else {
@@ -294,7 +295,7 @@ export async function failures(bench: Bench) {
     await align(bench, "inventory");
     await bench.restart();
     const title = `what was cut off ${word}, asked for again`;
-    await again(bench, title, 200, ask, await become(bench, title, ask, "held,held,held"));
+    await again(bench, title, 200, ask, await become(bench, title, ask, isStored ? "held,held" : "held,held,held"));
     for (const wish of wishes) must(bench, title, await eventsOf(bench, heldAs(wish), placed), 1);
     await align(bench, "inventory");
   }
