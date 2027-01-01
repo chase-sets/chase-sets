@@ -331,7 +331,8 @@ impl Asked<'_> {
             Owner::Consent(known) if *known == Consent::default() => {}
             _ => return Ok(Stored::Otherwise),
         }
-        let at = activation::next_time(&agreement.last_at).map_err(Ended::from)?;
+        let at = activation::next_time(&agreement.last_at);
+        let at = at.map_err(|failed| Lost::Ended(failed.into()))?;
         let agreed = [activation::recorded(id, sort, of, named, &at)];
         let writes = [
             Append {
