@@ -85,7 +85,8 @@ impl Agents {
         // The host lets in nobody else.
         let caller = call.caller.as_ref().filter(|_| call.is_admins());
         let caller = caller.ok_or_else(|| Stopped::told(SIGNED_OUT))?;
-        let (trace, commits) = (call.trace.as_ref(), &Commits::default());
+        // What an agent changes is stored without the ids of its call's trace, as by the TypeScript API.
+        let (trace, commits) = (None, &Commits::default());
         match call.tool.same_as.1 {
             PREVIEW => {
                 let answer = batches::preview(asking, &sent(call)).await;

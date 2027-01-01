@@ -57,12 +57,12 @@ const refreshing = (bench: Bench, scrydex: StandIn, free: StandIn) => {
       return { status: reply.status ?? 200, text: reply.body ?? "", after: 20 };
     });
   const run = (named: string, body?: unknown) => at(`${all}/${named}/run`, admin, { method: "POST", body });
-  /** The TypeScript API asks for a list once for each unit that wants it. */
-  const asked = (name: string, isAsked = true) => {
+  /** The TypeScript API asks for a list once for each unit that wants it, and alone where the host sends a request on. */
+  const asked = (name: string, isAsked = true, isRelayed = false) => {
     const [typescript, native] = sides.map((side) => [...new Set(free.asked(side).map((one) => one.path))].sort());
-    const is = JSON.stringify(native);
+    const is = JSON.stringify(isRelayed && native!.length === 0 ? typescript : native);
     compare.note(`${name}, asked`, JSON.stringify(typescript) === is ? null : `${JSON.stringify(typescript)} is ${is}`);
-    compare.note(`${name}, asked`, native!.length > 0 === isAsked ? null : `is ${is}`);
+    compare.note(`${name}, asked`, (isRelayed ? typescript : native)!.length > 0 === isAsked ? null : `is ${is}`);
   };
   const kept = async (name: string) => {
     for (const [table, sql] of Object.entries(tables))

@@ -242,7 +242,7 @@ export const batched = withScrydex(async (bench, scrydex) => {
 export const providersRead = withProviders(async (bench, { asked: askedOf, says }, _free, world) => {
   const run = async (name: string, providerKey: string, come?: Come, isAsked = true) => {
     const answers = await carry(bench, name, refresh, { providerKey }, come);
-    askedOf(name, isAsked);
+    askedOf(name, isAsked, come?.isLeft || come?.door === "back");
     await kept(bench, name, refreshed);
     return content(answers.native);
   };
@@ -317,10 +317,11 @@ export const failures = withScrydex(async (bench, scrydex) => {
   await prepare(it);
   await it.gone();
   const plan = await it.looked("sets that cannot be stored", chosen("magic_set", "Upper"));
+  const proposals = [named(await propose(bench, "agent failing", { product_domain: "magic" }))];
   for (const [table, tool, given] of [
     [units, confirm, plan],
     ["catalog_provider_refresh_schedule", refresh, { providerKey: "scryfall" }],
-    ["catalog_sync_fanout_leases", create, ofNothing[create]],
+    ["catalog_sync_fanout_leases", create, { proposals }],
   ] as const) {
     const ask = asks(tool, given, operator(bench));
     const its = `${tool} without ${table}`;
