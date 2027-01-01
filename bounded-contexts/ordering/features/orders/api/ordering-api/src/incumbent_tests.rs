@@ -456,7 +456,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  const createOrdersFromPlan = async (",
             "\n  const buildAcceptedOfferPlan",
-            0xfda3_e86e_3f90_f709,
+            0x562c_b7f2_cfde_7714,
         ),
         (
             RUNTIME,
@@ -468,7 +468,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    createOrdersFromCheckout: async (",
             "\n    createOrdersFromAcceptedOffer,",
-            0x8176_e4f7_098c_bf93,
+            0x8516_aa0a_7d8f_f85d,
         ),
         (
             CAPACITY,
