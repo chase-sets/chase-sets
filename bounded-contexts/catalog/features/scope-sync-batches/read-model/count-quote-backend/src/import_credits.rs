@@ -41,6 +41,18 @@ pub trait ImportCreditReads<E>: UsageAuthorityReads<E> {
     ) -> impl Future<Output = Result<Option<CountPeriodCredits>, E>>;
 }
 
+/// The quotes that were admitted whole and may still be under way.
+pub fn recent_allocations(slot: &CountAccountSlot, now_ms: i64) -> PreparationAllocationsQuery<'_> {
+    let recent = AllocationScope::Recent(now_ms.saturating_sub(ALLOCATION_WINDOW_MS));
+    PreparationAllocationsQuery(slot.binding(), recent)
+}
+
+/// Whether one of them holds credits that it has not used, or cannot be read. The limit of a new
+/// batch may not take those.
+pub fn hold_credits(recent: &[AllocationRow], now_ms: i64) -> bool {
+    held_by_allocations(recent, now_ms).is_none_or(|held| held > 0)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImportCredits {
     /// What the period's limit leaves after what was used, the counts made since and the whole

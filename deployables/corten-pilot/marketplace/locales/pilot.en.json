@@ -2622,7 +2622,7 @@
     "not_started_title": "Checkout didn't start",
     "not_started": "We couldn't start your checkout. Nothing was ordered. Try again in a moment.",
     "cart_too_large_title": "This cart is too large for one checkout",
-    "cart_too_large": "Remove some items, check out, and then buy the rest. Nothing was ordered or charged.",
+    "cart_too_large": "Nothing was ordered or charged.",
     "go": "Continue to checkout",
     "go_offer": "Continue",
     "sign_in": "Sign in",

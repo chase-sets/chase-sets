@@ -4,14 +4,15 @@ import type { PublicPolicyPublicationRecord } from "../policy-corpus";
 
 export const publicSellerAgreementPublicationRecord = {
   policyKey: "seller-agreement",
-  version: "v1",
+  version: "v2",
   locale: "en",
   href: "/seller-agreement",
-  publicationStatus: "counsel-review-required",
+  publicationStatus: "approved-not-in-effect",
   effectiveAt: null,
   counselApprovalReference: null,
-  rolloutJurisdictionsOrProductLimits: [],
+  ownerApprovalReference: "todd-ruling-4388-6115402920",
+  rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
   launchRequired: true,
-  contentFingerprint: "sha256:f2134c5f3c4c98814c2d0a649aa79669f577364230fa851a583a36886ff06bed",
+  contentFingerprint: "sha256:96769382bc335291d23b36338003568dec291053513f3fecaf748a591575b9b8",
   consentActivatable: false,
 } as const satisfies PublicPolicyPublicationRecord<"seller-agreement">;

@@ -6,6 +6,8 @@ const attention = () => import("./native-parity/catalog-attention-queue");
 const workbench = () => import("./native-parity/catalog-workbench");
 const daily = () => import("./native-parity/catalog-daily");
 const lists = () => import("./native-parity/catalog-daily-lists");
+const batches = () => import("./native-parity/catalog-batch-previews");
+const confirms = () => import("./native-parity/catalog-batch-confirms");
 
 describeParity(
   "the native host tells how the Catalog's providers stand",
@@ -33,5 +35,9 @@ describeParity(
     "the daily page without all of its parts": async () => (await daily()).dailyWithout,
     "what is on the lists of the daily page": async () => (await lists()).dailyLists,
     "lists that only a provider can tell": async () => (await lists()).dailyListsLeft,
+    "a batch of syncs before it is confirmed": async () => (await batches()).batchPreviews,
+    "a batch of syncs, and what keeps it back": async () => (await batches()).batchGates,
+    "a batch of syncs that is confirmed": async () => (await confirms()).batchConfirms,
+    "a batch whose requests are paid for": async () => (await confirms()).paidConfirms,
   },
 );

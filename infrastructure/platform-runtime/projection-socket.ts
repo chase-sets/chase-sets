@@ -131,6 +131,26 @@ export class ProjectionRequestNotRunError extends Error {
     this.name = "ProjectionRequestNotRunError";
   }
 }
+
+/**
+ * The host answered the request to its end, but not with what this worker accepts. The
+ * work is over, as after an accepted reply, and the host holds no session for it any more.
+ */
+export class ProjectionReplyRefusedError extends Error {
+  constructor() {
+    super(PROJECTION_HOST_UNAVAILABLE);
+    this.name = "ProjectionReplyRefusedError";
+  }
+}
+
+/** Reads the reply to leased work. A frame without its last newline is one the host did not finish. */
+function read<T>(frame: string, parse: (frame: string) => T): T {
+  try {
+    return parse(frame);
+  } catch (error) {
+    throw frame.endsWith("\n") ? new ProjectionReplyRefusedError() : error;
+  }
+}
 // The host's answer to a line it does not serve, or that did not arrive within its 2 s limit.
 const REFUSED = "refused\n";
 
@@ -730,22 +750,25 @@ export function createProjectionSocket(
     },
     run: async (fingerprint, signal) => {
       if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
-      return parseReply(await request(verbs.run, signal, fingerprint), projection, cascadeBudget);
+      return read(await request(verbs.run, signal, fingerprint), (frame) =>
+        parseReply(frame, projection, cascadeBudget),
+      );
     },
     // The host recovers each group it serves: category by replay alone, search
     // by rebuilding its index from the mirrors and replaying (generation cutover).
     recover: async (fingerprint, signal, step = "recover") => {
       if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
       if (step !== "recover" && step !== "rebuild") throw unavailable();
-      return parseRecovery(
-        await request(step === "rebuild" ? verbs.rebuild : verbs.recover, signal, fingerprint),
-        projection,
+      return read(await request(step === "rebuild" ? verbs.rebuild : verbs.recover, signal, fingerprint), (frame) =>
+        parseRecovery(frame, projection),
       );
     },
     // The stream id travels as hex, before the fingerprint the host checks.
     retry: async (fingerprint, signal, streamId) => {
       if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
-      return parseRetry(await request(verbs.retry, signal, `${streamHex(streamId)} ${fingerprint}`), projection);
+      return read(await request(verbs.retry, signal, `${streamHex(streamId)} ${fingerprint}`), (frame) =>
+        parseRetry(frame, projection),
+      );
     },
   };
 }
@@ -782,23 +805,22 @@ export function createGroupProjectionSocket(
     },
     run: async (fingerprint, signal) => {
       expected(fingerprint);
-      return parseGroupReply(await request(verbs.run, signal, fingerprint), projection, members, budgets);
+      return read(await request(verbs.run, signal, fingerprint), (frame) =>
+        parseGroupReply(frame, projection, members, budgets),
+      );
     },
     recover: async (fingerprint, signal, step = "recover") => {
       expected(fingerprint);
       if (step !== "recover" && step !== "rebuild") throw unavailable();
-      return parseGroupRecovery(
-        await request(step === "rebuild" ? verbs.rebuild : verbs.recover, signal, fingerprint),
-        projection,
-        members,
+      return read(await request(step === "rebuild" ? verbs.rebuild : verbs.recover, signal, fingerprint), (frame) =>
+        parseGroupRecovery(frame, projection, members),
       );
     },
     retry: async (fingerprint, signal, member, streamId) => {
       expected(fingerprint);
       if (!Number.isSafeInteger(member) || member < 0 || member >= members) throw unavailable();
-      return parseRetry(
-        await request(verbs.retry, signal, `${member} ${streamHex(streamId)} ${fingerprint}`),
-        projection,
+      return read(await request(verbs.retry, signal, `${member} ${streamHex(streamId)} ${fingerprint}`), (frame) =>
+        parseRetry(frame, projection),
       );
     },
   };
@@ -886,12 +908,11 @@ export function createJobSocket(path: string | (() => string), job: string): Job
     },
     run: async (fingerprint, signal) => {
       if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
-      return parseJobReply(
-        await request(`${job}.run ${fingerprint}`, signal, {
-          deadlineMs: PASS_DEADLINE_MS,
-          replyLimit: JOB_REPLY_LIMIT,
-        }),
-      );
+      const frame = await request(`${job}.run ${fingerprint}`, signal, {
+        deadlineMs: PASS_DEADLINE_MS,
+        replyLimit: JOB_REPLY_LIMIT,
+      });
+      return read(frame, parseJobReply);
     },
   };
 }

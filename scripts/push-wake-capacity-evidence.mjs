@@ -15,6 +15,7 @@ import {
   buildPlatformHelmValues,
   doksStagingApiOverrides,
   doksStagingWorkerAutoscaling,
+  doksProductionWorkerEnvOverrides,
   doksStagingWorkerEnvOverrides,
 } from "./render-platform-helm-values.mjs";
 
@@ -259,7 +260,8 @@ export function loadPushWakeCapacityInputs(repoRoot = process.cwd()) {
       bootstrapDatabasePoolMax: runtimeEnvValue(bootstrap, "DATABASE_POOL_MAX"),
       workerComponentCount: 1,
       stagingWorkerDatabasePoolMax: Number(doksStagingWorkerEnvOverrides.DATABASE_POOL_MAX),
-      productionWorkerDatabasePoolMax: runtimeEnvValue(worker, "DATABASE_POOL_MAX"),
+      baseWorkerDatabasePoolMax: runtimeEnvValue(worker, "DATABASE_POOL_MAX"),
+      productionWorkerDatabasePoolMax: Number(doksProductionWorkerEnvOverrides.DATABASE_POOL_MAX),
       doksStagingWorkerDatabasePoolMax: Number(doksStagingWorkerEnvOverrides.DATABASE_POOL_MAX),
       doksStagingProjectionMaxConcurrentRunners: Number(
         doksStagingWorkerEnvOverrides.WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS ?? 1,
@@ -427,7 +429,7 @@ export function buildPushWakeCapacityEvidence(input) {
     workerPoolDemand: input.defaults.doksStagingWorkerDatabasePoolMax * input.defaults.workerComponentCount,
     workerCapacity: {
       databasePoolMax: input.defaults.doksStagingWorkerDatabasePoolMax,
-      previousDatabasePoolMax: input.defaults.productionWorkerDatabasePoolMax,
+      previousDatabasePoolMax: input.defaults.baseWorkerDatabasePoolMax,
       configuredRunnerConcurrency:
         input.defaults.doksStagingProjectionMaxConcurrentRunners +
         input.defaults.doksStagingJobMaxConcurrentRunners +

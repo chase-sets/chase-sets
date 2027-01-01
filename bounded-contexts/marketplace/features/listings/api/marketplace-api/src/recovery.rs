@@ -16,8 +16,9 @@ use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
 
-/// The most of a target that is looked at.
+/// The most of a target or of a listing's id that is looked at.
 const LONGEST: usize = 1024;
+const CREATE: &str = "listing.create";
 
 /// A kind of change, as its caller names it: `marketplaceMutationKindSchema`.
 #[derive(Clone, Copy)]
@@ -102,10 +103,15 @@ pub async fn single(
         return refused(StatusCode::NOT_FOUND, "not_found");
     }
     let hash = query.get("requestHash").filter(|hash| is_hash(hash));
-    let is_target = !target.is_empty() && js::length(target) <= LONGEST;
+    // Only a listing that is made can be asked for at an id, and whoever did says that here too.
+    let is_made = matches!(sent, Some(Sent::Stamped(change)) if change.kind() == CREATE);
+    let listing = query.get("listingId").filter(|_| is_made).map(js::trim);
+    let listing = listing.filter(|listing| !listing.is_empty());
+    let is_short = |text: &str| js::length(text) <= LONGEST;
+    let is_right = !target.is_empty() && is_short(target) && listing.is_none_or(is_short);
     let told = match (sent, hash) {
-        (Some(sent), Some(hash)) if is_target && is_id(account) => {
-            became(db, account, sent, id, target, hash).await
+        (Some(sent), Some(hash)) if is_right && is_id(account) => {
+            became(db, account, sent, id, (target, listing), hash).await
         }
         _ => None,
     };
@@ -137,7 +143,7 @@ async fn became(
     account: &str,
     sent: Sent,
     id: &str,
-    target: &str,
+    (target, listing): (&str, Option<&str>),
     hash: &str,
 ) -> Option<(Value, Found)> {
     match sent {
@@ -159,14 +165,20 @@ async fn became(
             let (fingerprint, request) = attempt.hashes();
             let (kind, of) = (mutation.kind(), mutation.target());
             let told = attempts::unknown(kind, of, fingerprint, account, target, request);
-            let (stream, changed) = owner(mutation, account, id, target)?;
+            let (stream, changed) = owner(mutation, account, id, (target, listing))?;
             Some((told, stamped(db, &stream, &changed, &attempt).await))
         }
     }
 }
 
-/// `ownerStream` of a change, and the id its receipt has.
-fn owner(mutation: &Mutation, account: &str, id: &str, target: &str) -> Option<(String, String)> {
+/// `ownerStream` of a change, and the id its receipt has. A listing that is made has the id it was asked for at, or
+/// the one that the name of its request gives.
+fn owner(
+    mutation: &Mutation,
+    account: &str,
+    id: &str,
+    (target, listing): (&str, Option<&str>),
+) -> Option<(String, String)> {
     Some(match mutation.kind() {
         "seller.order-capacity" => (
             format!("marketplace.seller-order-capacity-{account}"),
@@ -177,8 +189,9 @@ fn owner(mutation: &Mutation, account: &str, id: &str, target: &str) -> Option<(
             account.to_owned(),
         ),
         kind => {
-            let listing = match kind {
-                "listing.create" => listing_id(account, &Key::given(id)?),
+            let listing = match (kind, listing) {
+                (CREATE, Some(listing)) => listing.to_owned(),
+                (CREATE, None) => listing_id(account, &Key::given(id)?),
                 _ => target.to_owned(),
             };
             (format!("marketplace.listing-{listing}"), listing)
@@ -312,6 +325,32 @@ mod tests {
             assert_eq!(told(NAMED, &query).await.0, 400, "{hash}");
         }
         assert_eq!(told(NAMED, "kind=listing.pause&target=lst_1").await.0, 400);
+    }
+
+    #[tokio::test]
+    async fn a_listing_is_looked_for_at_the_id_it_was_asked_for_at() {
+        let create = Mutation::named(CREATE).unwrap();
+        let of = |mutation, listing| owner(mutation, ACCOUNT, NAMED, ("inv_1", listing)).unwrap();
+        let (stream, changed) = of(create, Some("lst_own"));
+        assert_eq!(
+            (&*stream, &*changed),
+            ("marketplace.listing-lst_own", "lst_own")
+        );
+        let given = listing_id(ACCOUNT, &Key::given(NAMED).unwrap());
+        assert_eq!(of(create, None).1, given);
+        // No other change is asked for at one.
+        let pause = Mutation::named("listing.pause").unwrap();
+        assert_eq!(of(pause, None).1, "inv_1");
+        for (kind, length, status) in [
+            (CREATE, LONGEST, 200),
+            (CREATE, LONGEST + 1, 400),
+            ("listing.pause", LONGEST + 1, 200),
+        ] {
+            let listing = format!("%20{}%20", "a".repeat(length));
+            let hash = hash();
+            let query = format!("kind={kind}&target=one_1&requestHash={hash}&listingId={listing}");
+            assert_eq!(told(NAMED, &query).await.0, status, "{kind} {length}");
+        }
     }
 
     /// Before the rest of it is looked at.

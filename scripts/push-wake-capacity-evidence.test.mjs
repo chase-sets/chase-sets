@@ -137,7 +137,7 @@ describe("push wake capacity evidence", () => {
     // leaves the native host its 11 sessions, so none fits before the trigger.
     expect(evidence.environments.production).toMatchObject({
       apiPoolDemand: 6,
-      workerPoolDemand: 10,
+      workerPoolDemand: 11,
       pgbouncerServerBackendAllocation: 33,
       upgradeTriggerPercent: 80,
       upgradeTrigger: 75,

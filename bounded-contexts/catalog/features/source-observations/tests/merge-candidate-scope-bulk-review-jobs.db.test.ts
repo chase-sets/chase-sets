@@ -38,6 +38,7 @@ import { buildCatalogMergeCandidatesFromObservations } from "../api/promotion/ca
 import {
   createPostgresPromotionTargetExclusion,
   type PromotionTargetExclusion,
+  type PromotionTargetSession,
 } from "../api/promotion/promotion-target-exclusion";
 import { sourceObservationTargetId } from "../api/promotion/promotion-target-identity";
 import {
@@ -79,6 +80,7 @@ import { getSourceObservationDetail, listCatalogMergeCandidates } from "../read-
 import { furySliver, magicCandidate, magicObservation, registeredMagicProfile } from "./magic-provider-role-fixture";
 import { usePromotionPictures } from "./promotion-picture-fixture";
 import { useSeededCatalogDatabase } from "./seeded-catalog-database";
+import { stepwisePromotionSession } from "./stepwise-promotion-session";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -1352,18 +1354,21 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     });
   }
 
-  // The same composition as production, with a worker that dies right after
-  // (or, for d, right before) one durable effect: its claim is released, so the
-  // next worker resumes the unit from durable state.
+  // The same composition as production. With a crash it is a worker of an earlier
+  // release, which stored the approval, the plan, the Item and the completion one
+  // by one, and which dies right after (or, for d, right before) one of them: its
+  // claim is released, so the next worker resumes the unit from durable state.
   function runtimeWith(
     input: Readonly<{
       crash?: CrashPoint;
       rollout?: Parameters<typeof createCatalogIntegrationRolloutControlPolicyFromEnv>[0];
       assetStorage?: CatalogRuntimeDeps["assetStorage"];
-      /** These run once the Item or the set holds what its record said, before anything says it was promoted. */
+      /** What others do once this worker chose the Item, right before it writes it, or right after. */
+      chosen?: () => Promise<unknown>;
+      beforeItem?: () => Promise<unknown>;
       afterItem?: () => Promise<unknown>;
+      /** What others do once the set holds what its record said, before anything says it was promoted. */
       afterSet?: () => Promise<unknown>;
-      beforeAppend?: (eventTypes: readonly string[]) => Promise<void>;
     }>,
   ): Runtime {
     const has = (append: { events: readonly { eventType: string }[] }, eventType: string) =>
@@ -1371,7 +1376,6 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     const eventStore = {
       ...store,
       async appendToStream(append: Parameters<typeof store.appendToStream>[0]) {
-        await input.beforeAppend?.(append.events.map((event) => event.eventType));
         if (input.crash === "d" && has(append, "catalog.merge-candidate.promotion-applied")) throw lostLease();
         const appended = await store.appendToStream(append);
         if (
@@ -1391,18 +1395,32 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       sharedReferences: exclusion.sharedReferences,
       async acquire(request) {
         const session = await exclusion.acquire(request);
+        await input.chosen?.();
+        if (input.crash) {
+          const stopping: PromotionTargetSession = {
+            ...session,
+            async applyCommands(commands, commandContext) {
+              if (input.crash === "bound") throw lostLease();
+              if (input.crash !== "c") return session.applyCommands(commands, commandContext);
+              // They once committed each command on its own, so their worker could die between two.
+              await session.applyCommands(commands.slice(0, 1), commandContext);
+              throw lostLease();
+            },
+          };
+          return stepwisePromotionSession(stopping, eventStore);
+        }
         return {
           ...session,
+          async applyPlan(plan, commandContext, keeper) {
+            await input.beforeItem?.();
+            await session.applyPlan(plan, commandContext, keeper);
+            await input.afterItem?.();
+          },
           async applyCommands(commands, commandContext) {
-            if (input.crash === "bound") throw lostLease();
-            if (input.crash !== "c") {
-              const applied = await session.applyCommands(commands, commandContext);
-              await input.afterItem?.();
-              return applied;
-            }
-            // Earlier releases committed each command on its own, so their worker could die between two.
-            await session.applyCommands(commands.slice(0, 1), commandContext);
-            throw lostLease();
+            await input.beforeItem?.();
+            const applied = await session.applyCommands(commands, commandContext);
+            await input.afterItem?.();
+            return applied;
           },
         };
       },
@@ -1868,13 +1886,12 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       );
     }
 
-    /** Holds the first append of this event until another lane comes to one too, so the two cards overlap. */
-    function meetAt(eventType: string): (eventTypes: readonly string[]) => Promise<void> {
+    /** Holds the first lane where this runs until the other one comes there too, so the two cards overlap. */
+    function meeting(): () => Promise<void> {
       let arrived = 0;
       let meet = () => {};
       const met = new Promise<void>((resolve) => (meet = resolve));
-      return async (eventTypes) => {
-        if (!eventTypes.includes(eventType)) return;
+      return async () => {
         arrived += 1;
         if (arrived === 2) meet();
         await Promise.race([
@@ -1926,7 +1943,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     it("apply each card of a new set once, with one set and one ending", async () => {
       const candidateIds = await arrangeCards("lanes", 201, 6);
       const job = await submit();
-      await workInTwoLanes(runtimeWith({ beforeAppend: meetAt("catalog.merge-candidate.promoted") }), [job.jobId]);
+      await workInTwoLanes(runtimeWith({ beforeItem: meeting() }), [job.jobId]);
 
       const completed = await requireJob(services.sourceObservations, job.jobId);
       expect(completed).toMatchObject({
@@ -1942,48 +1959,59 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     });
 
     it("apply a card once that two jobs ask for at the same moment", async () => {
-      const candidateIds = await arrangeCards("jobs", 211, 3);
+      // Each job has this card only, so both lanes hold it, planned on the same history, when they meet.
+      const candidateIds = await arrangeCards("jobs", 211, 1);
       const jobs = [await submit(), await submit()];
       await workInTwoLanes(
-        runtimeWith({ beforeAppend: meetAt("catalog.merge-candidate.promoted") }),
+        runtimeWith({ beforeItem: meeting() }),
         jobs.map((job) => job.jobId),
       );
 
       const ended = await Promise.all(jobs.map((job) => requireJob(services.sourceObservations, job.jobId)));
-      expect(ended).toMatchObject([
-        { status: "completed", result: { requested: 3, failed: 0 } },
-        { status: "completed", result: { requested: 3, failed: 0 } },
-      ]);
+      expect(ended.map((job) => job.result!.outcomes[0]!.status).sort()).toEqual(["promoted", "skipped-not-eligible"]);
       await expectAppliedOnce(candidateIds);
-      expect(await itemCreations()).toBe(3);
-      expect(reconcileCatalogMergeCandidateApplications(ended).applied.size).toBe(3);
+      expect(await itemCreations()).toBe(1);
+      expect(reconcileCatalogMergeCandidateApplications(ended).applied.size).toBe(1);
       await expectReferenceRecordsOnce();
-      for (const job of jobs) await expectOneEnding(job.jobId, 3);
+      for (const job of jobs) await expectOneEnding(job.jobId, 1);
     });
 
-    it("bring two cards to the one item they share, whether it is there or not", async () => {
-      const existing = await arrange("refresh", "obs_shared_first", "221");
-      const shared: string[] = [];
-      const fresh: string[] = [];
+    it("bring two cards to an item they share when both planned on the same history of it", async () => {
+      await record("obs_shared_first", "221");
+      await services.sourceObservations.promoteObservation({ observationId: "obs_shared_first", context });
+      const itemId = sourceObservationTargetId("obs_shared_first");
+      const candidateIds: string[] = [];
       for (const [id, localId] of [
         ["obs_shared_a", "222"],
         ["obs_shared_b", "223"],
       ] as const) {
         await record(id, localId);
-        shared.push(
+        candidateIds.push(
           await candidateFrom([id], (snapshot) => ({
             ...snapshot,
             promotionIntent: "update-catalog-item",
-            matches: { ...snapshot.matches, catalogItemId: existing.expectedTarget },
+            matches: { ...snapshot.matches, catalogItemId: itemId },
           })),
         );
       }
+      const job = await submit();
+      await workInTwoLanes(runtimeWith({ beforeItem: meeting() }), [job.jobId]);
+
+      const { outcomes } = (await requireJob(services.sourceObservations, job.jobId)).result!;
+      expect(outcomes.map((outcome) => outcome.appliedCatalogItemId ?? outcome.reason)).toEqual([itemId, itemId]);
+      await expectAppliedOnce(candidateIds);
+      expect(await itemCreations()).toBe(1);
+      await expectOneEnding(job.jobId, 2);
+    });
+
+    it("bring two cards to one new item when the second came while the first was making it", async () => {
+      const candidateIds: string[] = [];
       for (const [id, localId] of [
         ["obs_shared_c", "224"],
         ["obs_shared_d", "225"],
       ] as const) {
         await record(id, localId);
-        fresh.push(
+        candidateIds.push(
           await candidateFrom([id], (snapshot) => ({
             ...snapshot,
             proposedExternalCatalogItemReferences: snapshot.proposedExternalCatalogItemReferences.map((reference) => ({
@@ -1994,19 +2022,73 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
         );
       }
       const job = await submit();
-      await workInTwoLanes(services.sourceObservations, [job.jobId]);
+      /** Waits until the other card was refused once and given back. */
+      const otherRefused = () =>
+        vi.waitFor(
+          async () => {
+            const given = await pool.query(
+              `SELECT 1 FROM catalog_source_observation_bulk_review_work_units
+               WHERE job_id = $1 AND state <> 'running' AND attempt_count > 0`,
+              [job.jobId],
+            );
+            expect(given.rows).toHaveLength(1);
+          },
+          { timeout: 20_000, interval: 20 },
+        );
+      let first = true;
+      const chosen = async () => {
+        if (!first) return;
+        first = false;
+        await otherRefused();
+      };
+      await workInTwoLanes(runtimeWith({ chosen }), [job.jobId]);
 
-      const completed = await requireJob(services.sourceObservations, job.jobId);
-      const targets = (ids: readonly string[]) =>
-        completed
-          .result!.outcomes.filter((outcome) => ids.includes(outcome.candidateId))
-          .map((outcome) => outcome.appliedCatalogItemId ?? `${outcome.status}: ${outcome.reason}`);
-      expect(targets(shared)).toEqual([existing.expectedTarget, existing.expectedTarget]);
-      expect(new Set(targets(fresh)).size).toBe(1);
-      await expectAppliedOnce([existing.candidateId, ...shared, ...fresh]);
-      expect(await itemCreations()).toBe(2);
-      await expectOneEnding(job.jobId, 5);
+      const { outcomes } = (await requireJob(services.sourceObservations, job.jobId)).result!;
+      expect(outcomes.map((outcome) => outcome.reason ?? outcome.status)).toEqual(["promoted", "promoted"]);
+      expect(new Set(outcomes.map((outcome) => outcome.appliedCatalogItemId)).size).toBe(1);
+      await expectAppliedOnce(candidateIds);
+      expect(await itemCreations()).toBe(1);
+      await expectOneEnding(job.jobId, 2);
     });
+
+    it.each(["lost", "new"] as const)(
+      "apply a card once when its lost owner still runs and the %s owner writes first",
+      async (writesFirst) => {
+        const candidateIds = await arrangeCards("late", 241, 1);
+        const job = await submit();
+        /** An owner that stops right before it writes the Item, until it is let go. */
+        function ownerThatWaits() {
+          let arrive = () => {};
+          let go = () => {};
+          const arrived = new Promise<void>((resolve) => (arrive = resolve));
+          const released = new Promise<void>((resolve) => (go = resolve));
+          const pass = processOne(
+            runtimeWith({
+              beforeItem: () => {
+                arrive();
+                return released;
+              },
+            }),
+          );
+          return { arrived, finish: () => (go(), pass) };
+        }
+        const lost = ownerThatWaits();
+        await lost.arrived;
+        await abandonUnitClaims(pool, job.jobId, candidateIds);
+        const next = ownerThatWaits();
+        await next.arrived;
+        for (const owner of writesFirst === "lost" ? [lost, next] : [next, lost]) await owner.finish();
+        await resumeWorker(pool, services.sourceObservations);
+
+        expect(await requireJob(services.sourceObservations, job.jobId)).toMatchObject({
+          status: "completed",
+          result: { requested: 1, promoted: 1, failed: 0 },
+        });
+        await expectAppliedOnce(candidateIds);
+        expect(await itemCreations()).toBe(1);
+        await expectOneEnding(job.jobId, 1);
+      },
+    );
 
     it("finish a card that a lost worker left half applied, beside the other cards", async () => {
       const candidateIds = await arrangeCards("half", 231, 4);
@@ -2124,6 +2206,129 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     expect(refused?.reason).toMatch(/^promotion-application-target-history-conflict/);
     expect((await readItem(expectedTarget)).history.length).toBe(before);
     expect(await candidateEvents(candidateId)).toMatchObject({ planned: 1, applied: 0 });
+  });
+
+  it.each([
+    { refused: "its item is archived", tries: 2, reason: /^promotion-plan-blocked:inactive-target/ },
+    { refused: "its profile is revoked", tries: 1, reason: /^promotion-application-profile-revoked/ },
+  ])("stores no approval or plan of a card when $refused before it is written", async ({ refused, tries, reason }) => {
+    const { candidateId, expectedTarget } = await arrange("link-existing", "obs_refused_late", "224");
+    const pinned = await promotionProfile("obs_refused_late");
+    const before = (await readItem(expectedTarget)).history.length;
+    const job = await submit();
+    const archive = () =>
+      services.items.commandHandler({
+        streamId: `catalog.item-${expectedTarget}`,
+        command: { type: "ArchiveCatalogItem" },
+        context,
+      });
+    const revoke = () =>
+      createCatalogProviderIntegrationProfileVersionStore(pool).deprecateProfileVersion(
+        pinned.providerKey,
+        pinned.profileVersion,
+        { profileKey: pinned.profileKey },
+      );
+    const archives = refused === "its item is archived";
+    const runtime = runtimeWith({ beforeItem: archives ? archive : revoke });
+    // A changed Item is tried again, and the next attempt meets what it is now. A revoked profile ends the unit.
+    expect(await processOne(runtime)).toBe(tries === 1 ? 1 : 0);
+    await resumeWorker(pool, services.sourceObservations);
+    expect((await requireJob(services.sourceObservations, job.jobId)).result!.outcomes).toMatchObject([
+      { candidateId, status: "failed", reason: expect.stringMatching(reason) },
+    ]);
+    expect(await candidateEvents(candidateId)).toMatchObject({ approved: 0, planned: 0, applied: 0 });
+    expect((await readItem(expectedTarget)).history).toHaveLength(before + (archives ? 1 : 0));
+  });
+
+  describe.each(["chosen", "beforeItem", "afterItem"] as const)("another writer of the same item (%s)", (moment) => {
+    /** Runs the other writer once at the moment, and proves that it wrote the Item. */
+    function interrupted(itemId: string, write: () => Promise<unknown>) {
+      const interruption = { ran: false };
+      const runtime = runtimeWith({
+        [moment]: async () => {
+          if (interruption.ran) return;
+          interruption.ran = true;
+          const before = (await readItem(itemId)).history.length;
+          await write();
+          expect((await readItem(itemId)).history.length).toBeGreaterThan(before);
+        },
+      });
+      return { runtime, interruption };
+    }
+
+    const edit = (itemId: string) =>
+      services.items.commandHandler({
+        streamId: `catalog.item-${itemId}`,
+        command: { type: "SetCatalogItemTags", tags: ["operator-choice"] },
+        context,
+      });
+
+    async function existingItem(): Promise<string> {
+      await record("obs_shared_first", "221");
+      await services.sourceObservations.promoteObservation({ observationId: "obs_shared_first", context });
+      return sourceObservationTargetId("obs_shared_first");
+    }
+
+    async function cardFor(itemId: string, id: string, localId: string): Promise<string> {
+      await record(id, localId);
+      return candidateFrom([id], (snapshot) => ({
+        ...snapshot,
+        promotionIntent: "update-catalog-item",
+        matches: { ...snapshot.matches, catalogItemId: itemId },
+      }));
+    }
+
+    async function expectPromoted(jobId: string, cards: readonly string[]): Promise<void> {
+      const completed = await requireJob(services.sourceObservations, jobId);
+      expect(completed.result!.outcomes.map((outcome) => outcome.reason ?? outcome.status)).toEqual(
+        cards.map(() => "promoted"),
+      );
+      for (const candidateId of cards)
+        expect(await candidateEvents(candidateId)).toMatchObject({ approved: 1, planned: 1, applied: 1 });
+    }
+
+    it("leaves a card promotable after an operator's edit", async () => {
+      const itemId = await existingItem();
+      const card = await cardFor(itemId, "obs_shared_a", "222");
+      const job = await submit();
+      const { runtime, interruption } = interrupted(itemId, () => edit(itemId));
+      await processOne(runtime);
+      expect(interruption.ran).toBe(true);
+      await resumeWorker(pool, services.sourceObservations);
+      await expectPromoted(job.jobId, [card]);
+      expect((await readItem(itemId)).state.tags).toContain("operator-choice");
+    });
+
+    it("leaves a card promotable after another card of its job", async () => {
+      const itemId = await existingItem();
+      const cards = [await cardFor(itemId, "obs_shared_a", "222"), await cardFor(itemId, "obs_shared_b", "223")];
+      const job = await submit();
+      const { runtime, interruption } = interrupted(itemId, () =>
+        services.sourceObservations.processNextBulkReviewJob({
+          claimOwnerId: "other-lane",
+          claimTtlMs: 120_000,
+          workflowMaxActiveClaims: 2,
+          jobMaxActiveClaims: 2,
+        }),
+      );
+      await processOne(runtime);
+      expect(interruption.ran).toBe(true);
+      await resumeWorker(pool, services.sourceObservations);
+      await expectPromoted(job.jobId, cards);
+    });
+
+    it("leaves a record promotable after an operator's edit", async () => {
+      const itemId = await existingItem();
+      await record("obs_shared_first", "221", {}, "Second Illustrator");
+      const { runtime, interruption } = interrupted(itemId, () => edit(itemId));
+      await runtime.promoteObservation({ observationId: "obs_shared_first", context }).catch(() => undefined);
+      expect(interruption.ran).toBe(true);
+      await drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
+      await expect(
+        services.sourceObservations.promoteObservation({ observationId: "obs_shared_first", context }),
+      ).resolves.toMatchObject({ catalogItemId: itemId });
+      expect(JSON.stringify((await readItem(itemId)).state.fieldValues)).toContain("Second Illustrator");
+    });
   });
 
   it("keeps a candidate's bound plan when its member is promoted on its own before the candidate resumes", async () => {

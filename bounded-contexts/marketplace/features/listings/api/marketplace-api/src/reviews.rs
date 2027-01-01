@@ -199,6 +199,14 @@ pub async fn summary(db: &Pool, account: &str) -> Result<Answer, Failed> {
     Ok(Answer::ok(told.unwrap_or_else(|| unrated(account))))
 }
 
+/// `resolveAccountIdBySlug`: whose shop has an address.
+pub async fn named(db: &Pool, slug: &str) -> Result<Option<String>, Failed> {
+    let sql = "SELECT account_id FROM marketplace_review_account_sources WHERE slug = $1 LIMIT 1";
+    let found = rows::all(db, sql, &[Bind::Text(slug)]).await?;
+    let account = found.first().map(|row| crate::text(row, "account_id"));
+    Ok(account.transpose()?.map(str::to_owned))
+}
+
 /// The columns of what an account is rated as a `role`.
 fn rated(role: &str) -> String {
     let counts = COUNTS.map(|count| format!("summary.{count}_as_{role}"));
