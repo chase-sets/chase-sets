@@ -20,7 +20,7 @@ const describeDb = baseUrl ? describe : describe.skip;
 describeDb("promotion target detachment", () => {
   let services: CatalogServices;
   let pool: PgTransactionalPool;
-  const { boundary, record } = usePromotionTargetExclusionFixture(
+  const { boundary, record, reserve } = usePromotionTargetExclusionFixture(
     (prepare) => createTestDatabaseSnapshot(baseUrl!, "catalog", "promotion_target_detachment", prepare),
     (fresh) => {
       pool = fresh.pool;
@@ -89,13 +89,7 @@ describeDb("promotion target detachment", () => {
     const key = { level: "item" as const, providerKey: "synthetic", externalKey: "product:detach" };
     await createItem("cat_detach_a", "Detach A");
     await linkItem("cat_detach_a", key);
-    await boundary().acquire({
-      keys: [key],
-      additionalTargetIds: ["cat_detach_a"],
-      context,
-      validateAuthority: async () => undefined,
-      selectTarget: async () => "cat_detach_a",
-    });
+    await reserve("cat_detach_a", [key]);
     await boundary().detach({ itemId: "cat_detach_a", references: [key], context });
     const released = await readCompleteStream(createPostgresEventStore({ pool }), {
       streamId: promotionTargetBindingStream(key),
@@ -117,13 +111,7 @@ describeDb("promotion target detachment", () => {
     await createItem("cat_detach_owner", "Owner");
     await createItem("cat_detach_wrong", "Wrong Item");
     await linkItem("cat_detach_owner", key);
-    await boundary().acquire({
-      keys: [key],
-      additionalTargetIds: ["cat_detach_owner"],
-      context,
-      validateAuthority: async () => undefined,
-      selectTarget: async () => "cat_detach_owner",
-    });
+    await reserve("cat_detach_owner", [key]);
 
     await expect(boundary().detach({ itemId: "cat_detach_wrong", references: [key], context })).rejects.toThrow(
       "promotion-target-detach-bound-elsewhere",
