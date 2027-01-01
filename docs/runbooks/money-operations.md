@@ -47,11 +47,12 @@ kubectl --namespace chase-sets-platform get pods \
 
 Go on only when the list has at least one pod and every line says `ready`. A pod that is still shutting down counts. On any `WAIT`, an error or an empty list, do not deploy: finish or abort the rollout, then run the check again. Then check in `pg_stat_activity` of the Settlement database that no transaction is left from before the last older pod stopped.
 
-Once a release that carries on with a repeated request has run in an environment, do not roll the API back past `c17228db2f` there, also not by hand with Helm. `c17228db2f` itself and every later release are allowed. Before a rollback, take the commit of its target: for the production workflow's own rollback that is the `production` marker, and for a Helm revision it is `global.image.tag` in `helm get values chase-sets-platform --namespace chase-sets-platform --revision <revision> --all --output json`. Then check it:
+Once a release that carries on with a repeated request has run in an environment, do not roll the API back past `c17228db2f` there, also not by hand with Helm. This rule alone allows `c17228db2f` itself and every later release. Once the environment has also run the release that posts pending refund debits, the [Wallet's rollback floor](#charge-and-funds-strategy) `2d87960d07` is later and covers both rules. Before a rollback, take the commit of its target: for the production workflow's own rollback that is the `production` marker, and for a Helm revision it is `global.image.tag` in `helm get values chase-sets-platform --namespace chase-sets-platform --revision <revision> --all --output json`. Then check it:
 
 ```bash
 TARGET_COMMIT="<commit of the rollback target>"
-if git merge-base --is-ancestor c17228db2f "$TARGET_COMMIT"; then echo allowed; else echo "NOT ALLOWED"; fi
+ROLLBACK_FLOOR=2d87960d07 # c17228db2f only where no release that posts pending refund debits has run
+if git merge-base --is-ancestor "$ROLLBACK_FLOOR" "$TARGET_COMMIT"; then echo allowed; else echo "NOT ALLOWED"; fi
 ```
 
 On `NOT ALLOWED` or an error, choose a later target or deploy a fix forward. After the rollback run the pod check above again: every line must say `ready`.
