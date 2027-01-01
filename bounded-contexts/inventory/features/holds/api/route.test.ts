@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import type { InventoryActor, InventoryApiEnv } from "../../../api";
 import type { InventoryHoldRow } from "../read-model/queries";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
@@ -17,6 +18,7 @@ const context: EventStoreContext = {
 
 function buildApp(holds: InventoryHoldServices, actor?: InventoryActor) {
   const app = new Hono<InventoryApiEnv>();
+  app.onError(errorHandler);
   app.use("*", async (c, next) => {
     c.set(
       "actor",
@@ -445,11 +447,17 @@ describe("a batch of checkout reservations", () => {
     expect(tried).not.toContain("line_3");
   });
 
-  it("does not call a line refused when the write may be stored, in a batch or alone", async () => {
+  it.each([
+    ["a lost connection", () => new Error("Connection terminated unexpectedly")],
+    [
+      "a lock or commit that timed out",
+      () => Object.assign(new Error("Event append conflict."), { code: "concurrency_conflict" }),
+    ],
+  ])("does not call a line refused after %s, in a batch or alone", async (_name, failure) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { results, tried } = await batch(
       ({ sourceRef }) => {
-        if (sourceRef.lineKey === "line_2") throw new Error("Connection terminated unexpectedly");
+        if (sourceRef.lineKey === "line_2") throw failure();
       },
       [line(1), line(2), line(3)],
     );
@@ -461,7 +469,7 @@ describe("a batch of checkout reservations", () => {
       getHold: async () => null,
       expireDueCheckoutHolds: async () => [],
       createHold: async () => {
-        throw new Error("Connection terminated unexpectedly");
+        throw failure();
       },
     } as unknown as InventoryHoldServices;
     const { mutationAttemptId: _attempt, ...alone } = line(1);
