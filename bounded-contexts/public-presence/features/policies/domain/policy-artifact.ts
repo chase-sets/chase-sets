@@ -1,4 +1,5 @@
 import {
+  isPublicPolicyEffectiveAt,
   publicPolicyHrefsByKey,
   publicPolicyKeys,
   publicPolicyPublicationStatuses,
@@ -9,7 +10,7 @@ import {
 import { canonicalClaimIds, type CanonicalClaimId } from "./canonical-claims";
 import { policyMarkupErrors } from "./policy-markup";
 
-export { publicPolicyHrefsByKey, publicPolicyKeys, publicPolicyPublicationStatuses };
+export { isPublicPolicyEffectiveAt, publicPolicyHrefsByKey, publicPolicyKeys, publicPolicyPublicationStatuses };
 export type { PublicPolicyKey, PublicPolicyPublicationStatus, PublicPolicyVersion };
 
 /**
@@ -519,24 +520,6 @@ function isPublicPolicyKey(value: string): value is PublicPolicyKey {
 
 function isStringArray(value: unknown): value is readonly string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === "string" && entry.trim().length > 0);
-}
-
-/**
- * The canonical Public Policy Artifact instant validator. Consumers use this
- * same predicate for readiness, visible posture, and machine metadata so an
- * invalid timestamp cannot appear published at one seam and pending at
- * another.
- */
-export function isPublicPolicyEffectiveAt(value: unknown): value is string {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) {
-    return false;
-  }
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.valueOf())) {
-    return false;
-  }
-  const normalized = value.includes(".") ? value : value.replace(/Z$/, ".000Z");
-  return parsed.toISOString() === normalized;
 }
 
 function isApprovalReference(value: string | null): value is string {

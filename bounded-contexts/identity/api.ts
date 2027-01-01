@@ -100,6 +100,7 @@ import { endAgentGrantsOfUser } from "./features/agent-grants/api/end-user-grant
 import { apiKeyRoutes } from "./features/api-keys/api/route";
 import { consentRoutes } from "./features/consents/api/route";
 import { termsOfServiceConsentRoutes } from "./features/consents/api/terms-route";
+import { agreementRoutes } from "./features/consents/api/agreements-route";
 import {
   consentActivationRoutes,
   type ConsentActivationRouteOptions,
@@ -2043,6 +2044,7 @@ export function buildIdentityApi(
     ),
   );
   app.route("/consents", consentRoutes(services.consents, services.accountManagement));
+  app.route("/consents/agreements", agreementRoutes(services));
   app.route("/admin/consents", consentActivationRoutes(services.policies, consentActivationOptions));
   app.route("/account-capabilities", accountCapabilityRoutes(services.accountCapabilities));
   app.route(

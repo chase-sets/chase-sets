@@ -2,6 +2,7 @@ import { parseCapabilityAdministrationAuthority } from "@chase-sets/identity/ser
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
+import { publicPolicyPublicationRecords as published } from "@chase-sets/public-docs";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id, insert, refusal, type CallerName } from "./callers";
 import { trap } from "./collections-failures";
@@ -13,7 +14,7 @@ import { account, platformAgent } from "./identity-fixtures";
 import { ago, day } from "./times";
 import { crowded, deaths, writesIn } from "./writes";
 
-const staff: CallerName = "platform admin";
+export const staff: CallerName = "platform admin";
 const anyCase = "support.evidence.any-case";
 const { align, stored, dies, crowd } = writesIn("identity");
 /** Those who are signed in as somebody the setting names. */
@@ -27,7 +28,7 @@ type Assigned = Readonly<{
 }>;
 
 /** Both sides answer this, and store so many events. */
-async function told(
+export async function told(
   bench: Bench,
   name: string,
   status: number,
@@ -323,16 +324,16 @@ export async function fought(bench: Bench) {
   await bench.restart();
 }
 
-const texts = ["terms-of-service", "privacy-policy", "seller-agreement", "payments-terms"] as const;
-type Text = (typeof texts)[number];
+export const texts = ["terms-of-service", "privacy-policy", "seller-agreement", "payments-terms"] as const;
+export type Text = (typeof texts)[number];
 const [terms, privacy, seller, payments] = texts;
 const policies = "/admin/consents";
-const agreed = "/consents/terms-of-service";
+export const agreed = "/consents/terms-of-service";
 const facts = "platform-policy.consent-activation-authority";
 const keyOf = (one: Text) => `identity.${one}-active-version`;
 const streamOf = (one: Text) => `${facts}-${keyOf(one)}`;
 
-const text = (
+export const text = (
   { at }: Bench,
   action: "activate" | "deactivate",
   one: string,
@@ -346,24 +347,55 @@ const whole = {
   contentFingerprint: `sha256:${"5e".repeat(32)}`,
 } as const;
 
-/** Says of a text on both sides that it is in force, after so many events. */
-async function enforce({ databases }: Bench, one: Text, after = 0) {
+const operator = {
+  tenantId: "tnt_identity",
+  audit: { performedByUserId: id("usr", 9), forAccountId: accounts.platform },
+} as unknown as EventStoreContext;
+/** How a text is registered before it is put in force. */
+const inWords = "{ version: string matching /^v[1-9][0-9]*$/ }";
+/** Says of a text on both sides that it is in force, in a version that was published or in another. */
+export async function enforce({ databases }: Bench, one: Text, version = "v1") {
   // Neither host reads a history whose times have more than milliseconds.
   const at = new Date(ago(day)).toISOString();
-  const activation = { version: "v1", documentId: "pol_parity", activatedAt: at, actorUserId: id("usr", 9) };
-  const registration = { contextName: "identity", schemaSummary: "parity", registeredAt: at };
-  const events: (readonly [string, JsonObject])[] = [["activated", { policyKey: keyOf(one), activation }]];
-  if (after === 0) events.unshift(["registered", { policyKey: keyOf(one), registration }]);
-  for (const side of sides)
-    await createPostgresEventStore({ pool: databases.on(side, "identity") }).appendToStream({
+  const activation = { version, documentId: "pol_parity", activatedAt: at, actorUserId: id("usr", 9) };
+  const registration = { contextName: "identity", schemaSummary: inWords, registeredAt: at };
+  for (const side of sides) {
+    const pool = databases.on(side, "identity");
+    const { rows } = await pool.query<{ version: number }>(
+      "SELECT current_version::int AS version FROM event_store_streams WHERE stream_id = $1",
+      [streamOf(one)],
+    );
+    const after = rows[0]?.version ?? 0;
+    const events: (readonly [string, JsonObject])[] = [["activated", { policyKey: keyOf(one), activation }]];
+    if (after === 0) events.unshift(["registered", { policyKey: keyOf(one), registration }]);
+    await createPostgresEventStore({ pool }).appendToStream({
       streamId: streamOf(one),
       expectedVersion: after === 0 ? "no_stream" : after,
-      context: {
-        tenantId: "tnt_identity",
-        audit: { performedByUserId: id("usr", 9), forAccountId: accounts.platform },
-      } as unknown as EventStoreContext,
+      context: operator,
       events: events.map(([kind, payload]) => ({ eventType: `${facts}.${kind}`, payload })),
     });
+  }
+}
+
+/** Says on both sides that a text that is in force is not any more. */
+export async function lift({ databases }: Bench, one: Text) {
+  const at = new Date(ago(day)).toISOString();
+  for (const side of sides) {
+    const pool = databases.on(side, "identity");
+    const { rows } = await pool.query<{ count: number; version: string }>(
+      `SELECT stream_version AS count, payload->'activation'->>'version' AS version FROM event_store_events
+        WHERE stream_id = $1 ORDER BY stream_version DESC LIMIT 1`,
+      [streamOf(one)],
+    );
+    const { count, version } = rows[0]!;
+    const deactivation = { deactivatedVersion: version, deactivatedAt: at, actorUserId: id("usr", 9) };
+    await createPostgresEventStore({ pool }).appendToStream({
+      streamId: streamOf(one),
+      expectedVersion: Number(count),
+      context: operator,
+      events: [{ eventType: `${facts}.deactivated`, payload: { policyKey: keyOf(one), deactivation } }],
+    });
+  }
 }
 
 export async function enforced(bench: Bench) {
@@ -391,7 +423,9 @@ export async function enforced(bench: Bench) {
   await told(bench, "putting what is no text in force", 400, text(bench, "activate", "founders", "{"), unknown);
   await told(bench, "ending what is no text", 400, text(bench, "deactivate", "founders", {}), unknown);
   for (const one of texts) {
-    const code = "publication_not_activatable";
+    // Its version is another, which is said only from the day on that the text is for.
+    const isEarly = Date.now() < Date.parse(published[one].effectiveAt);
+    const code = isEarly ? "publication_not_yet_effective" : "publication_version_mismatch";
     await told(bench, `putting the ${one} in force`, 409, text(bench, "activate", one, whole), { code });
     const never = { code: "invalid_transition" };
     await told(bench, `ending the ${one} that never were`, 409, text(bench, "deactivate", one, {}), never);
@@ -414,17 +448,17 @@ export async function enforced(bench: Bench) {
     if (status !== null)
       for (const action of ["activate", "deactivate"] as const)
         await told(bench, `${action} by ${name}`, status, text(bench, action, "founders", "{", who));
-    const isGuest = name === "checkout guest";
+    const isOther = name === "checkout guest" || name.includes("agent");
     const accept = bench.at(`${agreed}/accept`, who, { method: "POST", body: "{" });
     await told(bench, `the terms, to ${name}`, caller.may === null ? 401 : 200, bench.at(agreed, who));
-    await told(bench, `agreeing by ${name}`, caller.may === null ? 401 : isGuest ? 403 : 409, accept);
+    await told(bench, `agreeing by ${name}`, caller.may === null ? 401 : isOther ? 403 : 409, accept);
   }
 
   await misread(bench);
   const end = text(bench, "deactivate", terms, {});
   await told(bench, "ending the terms", 200, end, { events: 1 });
   await told(bench, "ending the terms twice", 409, end, { code: "invalid_transition" });
-  await enforce(bench, terms, 3);
+  await enforce(bench, terms);
   await told(bench, "ending the terms on the other host", 200, end, { events: 1, door: "back" });
   await told(bench, "ending the terms there twice", 409, end, { code: "invalid_transition" });
   for (const [death, one] of [
@@ -435,12 +469,11 @@ export async function enforced(bench: Bench) {
   await told(bench, "ending the privacy policy after all", 200, text(bench, "deactivate", privacy, {}), { events: 1 });
   await told(bench, "ending what a host that died ended", 409, text(bench, "deactivate", seller, {}));
 
-  // What was agreed to before is told, and the last one of the user and the account.
+  // What was agreed to before is told: the last one of this person in this account.
   const agree = async (change: Readonly<Record<string, unknown>>) => {
     for (const side of sides)
-      await insert(databases.on(side, "identity"), "identity_consent_current_states", {
+      await insert(databases.on(side, "identity"), "identity_consents", {
         subject_type: "user",
-        subject_id: id("usr", 1),
         consent_id: id("cns", 801),
         user_id: id("usr", 1),
         account_id: accounts.owner,
@@ -450,21 +483,80 @@ export async function enforced(bench: Bench) {
         recorded_at: ago(2 * day),
         withdrawn_at: null,
         updated_at: ago(2 * day),
-        last_event_global_position: 1,
         ...change,
       });
   };
   await agree({});
   await shown("the terms somebody agreed to", "v7");
-  await shown("the terms somebody of the account agreed to", "v7", "viewer");
+  await shown("the terms somebody else of the account agreed to", null, "viewer");
   await shown("the terms nobody there agreed to", null, "stranger");
-  const latest = { policy_version: "v8", recorded_at: ago(day), updated_at: ago(day) };
-  await agree({ ...latest, subject_type: "account", subject_id: accounts.owner, consent_id: id("cns", 802) });
-  await shown("the terms the account agreed to", "v8");
+  const latest = { policy_version: "v8", recorded_at: ago(day), updated_at: ago(3 * day) };
+  await agree({ ...latest, account_id: accounts.stranger, consent_id: id("cns", 802) });
+  await agree({ ...latest, subject_type: "account", consent_id: id("cns", 803) });
+  await shown("the terms beside those of another account and of the account", "v7");
+  await agree({ ...latest, consent_id: id("cns", 804) });
+  await shown("the terms agreed to later", "v8");
+  await agree({ ...latest, policy_version: "v9", consent_id: id("cns", 805) });
+  await shown("two texts agreed to at once", "v9");
+  const made = [801, 802, 803, 804, 805].map((n) => id("cns", n));
   for (const side of sides)
-    await databases
-      .on(side, "identity")
-      .query("DELETE FROM identity_consent_current_states WHERE policy_key = $1", [terms]);
+    await databases.on(side, "identity").query("DELETE FROM identity_consents WHERE consent_id = ANY($1)", [made]);
+}
+
+/**
+ * The published version of a text is put in force from the day on that it is for, by a document that names it. Before
+ * that day no version is, whatever is asked.
+ */
+export async function putInForce(bench: Bench) {
+  const { version, contentFingerprint, effectiveAt } = published[seller];
+  const isEarly = Date.now() < Date.parse(effectiveAt);
+  let made = 7_100;
+  const document = async (value: JsonObject, of: Text = seller) => {
+    const documentId = id("pol", (made += 1));
+    const from = new Date(ago(day)).toISOString();
+    const payload = { documentId, policyKey: keyOf(of), status: "inactive", effectiveFrom: from, effectiveUntil: null };
+    for (const side of sides)
+      await createPostgresEventStore({ pool: bench.databases.on(side, "identity") }).appendToStream({
+        streamId: `platform-policy.document-${documentId}`,
+        expectedVersion: "no_stream",
+        context: operator,
+        events: [{ eventType: "platform-policy.document.created", payload: { ...payload, value } }],
+      });
+    return documentId;
+  };
+  const put = (documentId: string, change: object = {}) =>
+    text(bench, "activate", seller, { version, documentId, contentFingerprint, ...change });
+  const refusedAs = (code: string) => ({ code: isEarly ? "publication_not_yet_effective" : code });
+  const right = await document({ version });
+  for (const [name, code, ask] of [
+    ["another version", "publication_version_mismatch", put(right, { version: "v1" })],
+    [
+      "another fingerprint",
+      "publication_fingerprint_mismatch",
+      put(right, { contentFingerprint: whole.contentFingerprint }),
+    ],
+    ["no document", "document_not_found", put(id("pol", 7_100))],
+    ["another text's document", "document_policy_mismatch", put(await document({ version }, payments))],
+    ["a document of another version", "document_version_mismatch", put(await document({ version: "v1" }))],
+    ["a document that says more", "document_invalid", put(await document({ version, note: "1" }))],
+  ] as const)
+    await told(bench, `putting a text in force by ${name}`, 409, ask, refusedAs(code));
+  if (isEarly) {
+    for (const door of ["front", "back"] as const)
+      await told(bench, `putting a text in force before its day, ${door}`, 409, put(right), { ...refusedAs(""), door });
+    return;
+  }
+  const end = text(bench, "deactivate", seller, {});
+  await told(bench, "putting a text in force", 200, put(right), { events: 1 });
+  for (const door of ["front", "back"] as const)
+    await told(bench, `putting it in force again, ${door}`, 200, put(right), { door });
+  await told(bench, "ending it", 200, end, { events: 1 });
+  await told(bench, "putting it in force anew", 200, put(right), { events: 1, door: "back" });
+  await told(bench, "putting it in force by another document", 200, put(await document({ version })), { events: 1 });
+  await told(bench, "ending it anew", 200, end, { events: 1 });
+  await enforce(bench, seller);
+  await told(bench, "putting it in place of an older one", 200, put(right), { events: 1 });
+  await told(bench, "ending it at last", 200, end, { events: 1 });
 }
 
 /** A history of a text that nobody writes. Both say that they cannot tell, and nothing is stored. */

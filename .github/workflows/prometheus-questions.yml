@@ -22,6 +22,7 @@ on:
         options:
           - api-hosts
           - worker-hosts
+          - event-to-turn
 
 permissions: {}
 

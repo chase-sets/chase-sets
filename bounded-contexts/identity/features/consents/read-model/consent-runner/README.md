@@ -30,8 +30,10 @@ would bind, sent as text.
 - The time is the payload's `recordedAt` or `withdrawnAt`, then the fact's
   recorded time, then its occurred time, then the legacy epoch; the updated
   time is the fact's recorded time.
-- The consent group upserts the consent as recorded and, on withdrawal,
-  updates the consent named by `consentId` alone.
+- The consent group inserts the consent as recorded and, on withdrawal,
+  updates the consent named by `consentId` alone. A consent that is recorded
+  again keeps whether and when it was withdrawn, and recording it never takes
+  its updated time back.
 - The current-state group upserts the subject and policy's row from a
   recording at the fact's global position or later, and a withdrawal updates
   it only while it still holds that consent at an earlier or equal position.

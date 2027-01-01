@@ -44,11 +44,21 @@ const acceptedTerms = {
 describe("createSettlementBalanceCreditResolver", () => {
   const input = {
     buyerAccountId: "acc_1" as AccountId,
+    buyerUserId: "usr_1",
     currencyCode: "usd",
     requestedAmount: "20.00",
     orderTotalAmount: "50.00",
   };
 
+  it("never asks for account-wide acceptance without a paying person", async () => {
+    const terms = { resolveTermsAcceptanceStatus: vi.fn(async () => ({ accepted: true, requiredVersion: "v2" })) };
+    const resolver = createSettlementBalanceCreditResolver(fakeDb("40.00"), { termsAcceptanceResolver: terms });
+    expect(await resolver.resolveBalanceCredit({ ...input, buyerUserId: undefined })).toMatchObject({
+      appliedAmount: "0.00",
+      blockedReason: "wallet-terms-not-accepted",
+    });
+    expect(terms.resolveTermsAcceptanceStatus).not.toHaveBeenCalled();
+  });
   it("fails closed when no terms acceptance resolver is wired at all", async () => {
     const resolver = createSettlementBalanceCreditResolver(fakeDbWithAvailableBalance("30.00"));
 
@@ -72,6 +82,7 @@ describe("createSettlementBalanceCreditResolver", () => {
     expect(result.appliedAmount).toBe("0.00");
     expect(result.blockedReason).toBe("wallet-terms-not-accepted");
     expect(termsAcceptanceResolver.resolveTermsAcceptanceStatus).toHaveBeenCalledWith({
+      userId: "usr_1",
       accountId: "acc_1",
     });
   });
@@ -95,6 +106,7 @@ describe("createSettlementBalanceCreditResolver", () => {
     expect(result.remainingExternalAmount).toBe("30.00");
     expect(result.blockedReason).toBeNull();
     expect(termsAcceptanceResolver.resolveTermsAcceptanceStatus).toHaveBeenCalledWith({
+      userId: "usr_1",
       accountId: input.buyerAccountId,
     });
     expect(connect).not.toHaveBeenCalled();
@@ -158,6 +170,7 @@ describe("createSettlementBalanceCreditResolver", () => {
     const holdInput = {
       paymentId: "pay_1" as PaymentId,
       buyerAccountId: "acc_1" as AccountId,
+      buyerUserId: "usr_1",
       currencyCode: "usd",
       requestedAmount: "20.00",
     };
@@ -227,6 +240,7 @@ describe("createSettlementBalanceCreditResolver", () => {
 describe("createSettlementBalanceCreditResolver with Prepaid Balance", () => {
   const input = {
     buyerAccountId: "acc_1" as AccountId,
+    buyerUserId: "usr_1",
     currencyCode: "usd",
     requestedAmount: "20.00",
     orderTotalAmount: "50.00",

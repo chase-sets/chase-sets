@@ -4,6 +4,8 @@ use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, value::RawValue};
 use std::collections::{BTreeMap, HashSet};
 
+mod scans;
+
 pub const CARDS: &str = "ygoprodeck:yugioh:single-card:reference-data";
 pub const SETS: &str = "ygoprodeck:yugioh:set:reference-data";
 /// All that is asked of YGOPRODeck is below it.
@@ -116,8 +118,8 @@ fn refused(sent: &Value) -> Result<(), String> {
 pub struct Card {
     sent: Map<String, Value>,
     prints: Vec<Map<String, Value>>,
-    /// Its picture, if all its prints have the same.
-    picture: Option<Value>,
+    /// Each address of its pictures once. An entry without one counts as an address of its own.
+    pictures: HashSet<Option<String>>,
 }
 
 impl Card {
@@ -137,7 +139,7 @@ impl Card {
             sent.insert("card_sets".into(), listed.into());
         }
         Ok(Self {
-            picture: picture(objects(sent.get("card_images").cloned())?),
+            pictures: pictures(&objects(sent.get("card_images").cloned())?),
             sent,
             prints,
         })
@@ -162,16 +164,27 @@ impl Card {
 
     fn payload(&self, print: Option<&Map<String, Value>>, url: &str) -> Result<Value, String> {
         said(self.sent.get("id")).ok_or("YGOPRODeck card payload is missing id.")?;
+        let picture = self.picture(print);
         let print = print.map_or(Value::Null, |print| print.clone().into());
         let mut payload = Map::from_iter([
             ("kind".to_owned(), "single-card".into()),
             ("card".to_owned(), self.sent.clone().into()),
             ("selectedPrint".to_owned(), print),
         ]);
-        let picture = self.picture.iter().cloned();
         payload.extend(picture.map(|url| ("imageUrls".to_owned(), vec![url].into())));
         payload.insert("sourceUrl".into(), url.into());
         Ok(payload.into())
+    }
+
+    /// `ygoprodeckPrintPicture`: nothing YGOPRODeck says tells which print has which art, so a print of a
+    /// card with several has the scan that is listed for it, or none.
+    fn picture(&self, print: Option<&Map<String, Value>>) -> Option<String> {
+        if self.pictures.len() < 2 {
+            return self.pictures.iter().next().cloned().flatten();
+        }
+        let of = |member: &str| said(print?.get(member));
+        let name = said(self.sent.get("name"))?;
+        scans::scan(&name, &of("set_code")?, &of("set_rarity")?)
     }
 }
 
@@ -236,13 +249,9 @@ fn rarity(written: Option<&Value>) -> Option<String> {
     Some(known.to_owned())
 }
 
-/// `ygoprodeckPrintPicture`: nothing says which print has which art, so a card with several has no
-/// picture.
-fn picture(images: Vec<Map<String, Value>>) -> Option<Value> {
-    let images = images.iter().map(|image| said(image.get("image_url")));
-    let images: HashSet<_> = images.collect();
-    let only = <[_; 1]>::try_from(images.into_iter().collect::<Vec<_>>());
-    only.ok().and_then(|[url]| url).map(Value::from)
+fn pictures(images: &[Map<String, Value>]) -> HashSet<Option<String>> {
+    let images = images.iter();
+    images.map(|image| said(image.get("image_url"))).collect()
 }
 
 /// `normalizeLookup`
