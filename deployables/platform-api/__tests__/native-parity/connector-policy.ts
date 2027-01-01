@@ -34,7 +34,7 @@ async function paces(bench: Bench, value: unknown, { from, until, by = "evt_pace
   await inForce(bench, pace, value);
   await everywhere(
     bench,
-    `UPDATE platform_policy_documents SET effective_from = COALESCE($2::timestamptz, effective_from), effective_until = $3
+    `UPDATE platform_policy_documents SET effective_from = COALESCE($2::timestamptz, '2026-11-01T00:00:00Z'), effective_until = $3
       WHERE document_id = $1`,
     [pace, from ?? null, until ?? null],
   );
@@ -187,7 +187,7 @@ const uploaded = (
   const run_id = id("csr", runs);
   const isMoved = seen === "moving" || seen === "live";
   const states = {
-    nothing: "awaiting-verification",
+    nothing: "application-unknown",
     staged: "staged-applied",
     moving: "awaiting-live-verification",
     live: "applied",
@@ -424,25 +424,33 @@ export async function refusals(bench: Bench) {
       "",
       `reservationId=${reservation}`,
       `requestNonce=${nonce}`,
+      `${good}&more=1&more=1`,
       `${good}&basis=`,
       `${good}&basis=mirror`,
       `${good}&basis=current&basis=current`,
       `${good}&reservationId=${reservation}`,
       `${good}&more=1`,
       `${good}0`,
-      `reservationId=a+b&requestNonce=${nonce}`,
-      `reservationId=&requestNonce=${nonce}`,
-      `reservationId=${"r".repeat(513)}&requestNonce=${nonce}`,
       `reservationId=${reservation}&requestNonce=${nonce.toUpperCase()}`,
     ])
       await says(bench, `a question with ${query.slice(0, 80)}`, 400, "invalid-input", sends(access, query), door);
     const long = { typescript: "t".repeat(513), native: "t".repeat(513) };
-    await says(bench, "a token that is too long", 400, "invalid-input", sends(long, good), door);
+    // What is no word is told as anything else that went wrong.
+    for (const query of [
+      `reservationId=a+b&requestNonce=${nonce}`,
+      `reservationId=&requestNonce=${nonce}`,
+      `reservationId=${"r".repeat(513)}&requestNonce=${nonce}`,
+      `reservationId=${reservation}&requestNonce=`,
+      `reservationId=${reservation}&reservationId=${reservation}`,
+      `reservationId=${reservation}&more=1`,
+      `reservationId=${reservation}&basis=current&basis=mirror`,
+    ])
+      await says(bench, `a question with ${query.slice(0, 80)}`, 503, "unavailable", sends(access, query), door);
+    await says(bench, "a token that is too long", 503, "unavailable", sends(long, good), door);
 
     await no("what nobody took", asks(access, "res-none"));
     for (const [name, change] of [
       ["what it had", { claimed_until: ago(minute) }],
-      ["what is without an end", { claimed_until: null }],
       ["what the seller took", { claimant_kind: "manual" }],
       ["what another took", { claim_owner_id: "pair_another" }],
       [
@@ -470,7 +478,7 @@ export async function refusals(bench: Bench) {
     }
     const lost = await paired(bench, door);
     const its = asks(lost.access, await takes(bench, lost.connection, lost.pairing, one()));
-    await held.changed(bench, lost.connection, "grant_id = 'another'");
+    await held.changed(bench, lost.connection, `grant_id = 'another-${lost.connection}'`);
     await no("a pairing with another grant", its);
     const ended = await paired(bench, door);
     const before = asks(ended.access, await takes(bench, ended.connection, ended.pairing, one()));

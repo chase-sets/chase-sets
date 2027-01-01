@@ -6,7 +6,7 @@
 use super::{
     Connector, Identity, Refusal, Told, basis, done, finish, grants,
     pairings::Held,
-    said::{self, plain},
+    said::plain,
 };
 use crate::{
     Row,
@@ -147,28 +147,35 @@ struct Asked {
     basis: Option<Basis>,
 }
 
-/// Each thing is said once, and nothing else.
+/// Two things are said, and a third where there is a basis. What has another name or is no word is refused as
+/// anything that went wrong: the extension asks again.
 fn asked(query: &str) -> Result<Asked, Refusal> {
-    let (mut reservation, mut nonce, mut basis) = (None, None, None);
-    for (name, value) in form_urlencoded::parse(query.as_bytes()) {
-        let place = match &*name {
-            "reservationId" => &mut reservation,
-            "requestNonce" => &mut nonce,
-            "basis" => &mut basis,
-            _ => return Err(Refusal::InvalidRequest),
-        };
-        if place.replace(value.into_owned()).is_some() {
-            return Err(Refusal::InvalidRequest);
-        }
-    }
-    let basis = match basis {
-        Some(name) => Some(Basis::of(&name).ok_or(Refusal::InvalidRequest)?),
+    let said: Vec<_> = form_urlencoded::parse(query.as_bytes()).collect();
+    let basis = match said.iter().find(|(name, _)| name == "basis") {
+        Some((_, basis)) => Some(Basis::of(basis).ok_or(Refusal::InvalidRequest)?),
         None => None,
     };
+    if said.len() != if basis.is_some() { 3 } else { 2 } {
+        return Err(Refusal::InvalidRequest);
+    }
+    let (mut reservation, mut nonce) = (None, None);
+    for (name, value) in said {
+        match &*name {
+            "reservationId" => reservation = Some(value.into_owned()),
+            "requestNonce" => nonce = Some(value.into_owned()),
+            "basis" => {}
+            _ => return Err(Refusal::Unavailable),
+        }
+    }
+    let word = |said: Option<String>| {
+        let word = said.filter(|said| plain(said).is_ok());
+        word.ok_or(Refusal::Unavailable)
+    };
+    let (reservation, nonce) = (word(reservation)?, word(nonce)?);
     let is_hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
-    let reservation = reservation.filter(|id| plain(id).is_ok());
-    let nonce = nonce.filter(|nonce| nonce.len() == 32 && nonce.bytes().all(is_hex));
-    let (reservation, nonce) = reservation.zip(nonce).ok_or(Refusal::InvalidRequest)?;
+    if nonce.len() != 32 || !nonce.bytes().all(is_hex) {
+        return Err(Refusal::InvalidRequest);
+    }
     Ok(Asked {
         reservation,
         nonce,
@@ -204,7 +211,7 @@ impl Connector {
         let token = authorization.and_then(bearer);
         let token = token.ok_or(Refusal::InvalidCredential)?;
         let asked = asked(query)?;
-        let token = said::plain(token)?;
+        let token = plain(token).map_err(|_| Refusal::Unavailable)?;
         let grant = grants::by_access(&mut self.auth.session().await?, token).await?;
         let grant = grant.ok_or(Refusal::InvalidCredential)?;
         let of = grant.binding()?;
@@ -366,12 +373,21 @@ mod tests {
             &format!("{whole}&basis=current&basis=current"),
             &format!("{whole}&reservationId=res"),
             &format!("{whole}&more=1"),
-            &format!("reservationId=a+b&requestNonce={NONCE}"),
-            &format!("reservationId=&requestNonce={NONCE}"),
             &format!("reservationId=a&requestNonce={}", NONCE.to_uppercase()),
             &format!("reservationId=a&requestNonce={NONCE}0"),
         ] {
             assert_eq!(asked(query), Err(Refusal::InvalidRequest), "{query}");
+        }
+        for query in [
+            &format!("reservationId=a+b&requestNonce={NONCE}"),
+            &format!("reservationId=&requestNonce={NONCE}"),
+            &format!("reservationId={}&requestNonce={NONCE}", "r".repeat(513)),
+            "reservationId=a&requestNonce=",
+            "reservationId=a&reservationId=a",
+            "reservationId=a&more=1",
+            "reservationId=a&basis=current&basis=mirror",
+        ] {
+            assert_eq!(asked(query), Err(Refusal::Unavailable), "{query}");
         }
     }
 

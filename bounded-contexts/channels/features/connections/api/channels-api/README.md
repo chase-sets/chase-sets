@@ -284,7 +284,7 @@ Where it differs from the TypeScript:
 2. `HEAD` on `authorize` is handed on.
 3. Whether the person who paired is still a member is not asked in an exchange, because nothing depends on it there.
 4. A body that holds half a surrogate pair is 400 `invalid-request`, and a claim with one is handed on.
-5. A claim reads the policy each time.
+5. A claim reads the policy each time, and is 503 while it cannot.
 6. A connection whose history cannot be read is 503 for a claim.
 
 It needs `DATABASE_URL_CHANNELS` and `DATABASE_URL_AUTH`, and the TypeScript API's settings

@@ -20,7 +20,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_auth_request_actor::hashed;
 use chase_sets_channels_live_export_snapshot_runner::policy::{KEY, exports};
-use chase_sets_event_store::{Param, Session, Type, now};
+use chase_sets_event_store::{Param, Session, Type, now, room::changes_only_databases};
 use chase_sets_projection_runner::js;
 use http::{HeaderName, HeaderValue, StatusCode, header};
 use serde_json::{Value, json};
@@ -233,6 +233,8 @@ type Told = (&'static str, String);
 impl Connector {
     /// `POST /channel-connector/oauth/connections/{id}/claim`
     pub async fn claim(&self, call: Call) -> Answer {
+        // So one that can take work may still be handed on.
+        changes_only_databases();
         let authorization = call.header("authorization");
         let takes = TAKING.iter().any(|name| call.header(name).is_some());
         let connection = call.params.get("id").to_owned();

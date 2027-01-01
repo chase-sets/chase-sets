@@ -104,7 +104,8 @@ export async function beats(bench: Bench) {
     // Somebody else's clock was ahead of this one.
     await everywhere(
       bench,
-      `UPDATE channel_connector_liveness_authority SET last_seen_at = $2, heartbeat_due_at = $2 WHERE connection_id = $1`,
+      `UPDATE channel_connector_liveness_authority SET last_seen_at = $2::timestamptz,
+          heartbeat_due_at = $2::timestamptz + served_poll_window_seconds * interval '1 second' WHERE connection_id = $1`,
       [named(connection), ago(-hour)],
     );
     await stands(bench, "a claim before the last one", claims(next.access, connection), { state: "active" }, door);
@@ -330,7 +331,8 @@ export async function refusals(bench: Bench) {
     await no("a connection nobody has", access, "none");
     const long = { typescript: "t".repeat(513), native: "t".repeat(513) };
     await both("a token that is too long", 400, "invalid-input", long, connection);
-    for (const to of ["a%20b", "%C3%A9"]) await both(`a connection ${to}`, 400, "invalid-input", access, to);
+    await both("a connection of two words", 400, "invalid-input", access, "a%20b");
+    await no("a connection with an accent", access, "%C3%A9");
 
     await held.belongs(bench, 1, "revoked");
     await both("who left", 403, "authorization-refused", access, connection);
@@ -357,7 +359,7 @@ export async function refusals(bench: Bench) {
       await held.shows(bench, gone.connection, change.startsWith("access") ? "paired" : "unpaired", door);
     }
     const lost = await paired(bench, door);
-    await held.changed(bench, lost.connection, "grant_id = 'another'");
+    await held.changed(bench, lost.connection, `grant_id = 'another-${lost.connection}'`);
     await no("a pairing with another grant", lost.access, lost.connection);
     const left = await paired(bench, door);
     await held.coded(bench, left.connection, door);
@@ -380,13 +382,28 @@ export async function unanswered(bench: Bench) {
       [context, "channel_connector_liveness_authority", {}],
       [context, "channel_connector_dispatch_windows", begins()],
       [context, "channel_order_pull_operations", begins()],
-      [context, "platform_policy_documents", {}],
     ] as const) {
       await forgotten();
       await held.away(bench, name, table, () =>
         says(bench, `a claim without ${table}`, 503, "unavailable", claims(access, connection, body), door),
       );
     }
+    // The TypeScript API goes on with the policy it has read, so it is asked without something else.
+    if (door === "front")
+      for (const [side, name, table] of [
+        ["native", context, "platform_policy_documents"],
+        ["typescript", "auth", "auth_connector_grants"],
+      ] as const)
+        await held.away(bench, name, table, async () => {
+          const ask = claims(access, connection);
+          await bench.compare.alone(
+            `a claim without ${table}`,
+            side,
+            typeof ask === "function" ? ask(side) : ask,
+            door,
+            503,
+          );
+        });
     await forgotten();
     const undo = await Promise.all(
       sides.map((side) =>
