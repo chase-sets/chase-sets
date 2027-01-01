@@ -1,6 +1,9 @@
 //! Which picture a promoted card gets, and what its Catalog Item then says of it.
 //! `seeding/product-asset-normalization.ts` and the picture parts of the application.
-use super::{Refusal, alike, author::Author, item::Item, keys, list, profile::small, text};
+use super::{
+    Refusal, alike, author::Author, is_truthy, item::Item, keys, list, profile::small,
+    source::Revision, text,
+};
 use chase_sets_projection_runner::js;
 use indexmap::IndexSet;
 use serde_json::{Value, json};
@@ -25,6 +28,19 @@ const HOSTS: [(&str, &[&str]); 7] = [
     ("tcgdex", &["assets.tcgdex.net"]),
     ("ygojson", &["ms.yugipedia.com"]),
     ("ygoprodeck", &["images.ygoprodeck.com"]),
+];
+/// `unnamedPictureFolders`: sets with cards whose picture TCGdex has but does not name, and where it
+/// keeps them. A gallery's are under the main set it was packed with. The promos' are in a folder of
+/// their own, for some numbers only.
+const UNNAMED: [(&str, &str); 8] = [
+    ("swsh4.5sv", "swsh/swsh4.5"),
+    ("swsh9tg", "swsh/swsh9"),
+    ("swsh10tg", "swsh/swsh10"),
+    ("swsh11tg", "swsh/swsh11"),
+    ("swsh12tg", "swsh/swsh12"),
+    ("swsh12.5gg", "swsh/swsh12.5"),
+    ("svp", "sv/svp"),
+    ("mep", "me/mep"),
 ];
 /// The hosts of these add the time of a picture to its address.
 const STAMPED: [&str; 2] = ["lorcast", "scryfall"];
@@ -138,6 +154,27 @@ fn base(facts: &Value) -> Option<&str> {
     (facts["kind"] == "pokemon-card").then_some(base)
 }
 
+/// Where the pictures of this set are, if its cards do not say so.
+pub fn folder_of_set(set: &str) -> Option<&'static str> {
+    let own = UNNAMED.iter().find(|(of, _)| *of == set);
+    own.map(|(_, folder)| *folder)
+}
+
+/// `mayShowUnnamedPicture`: whether what the provider sent has to be read to know if this address was
+/// worked out.
+pub fn may_be_worked_out(of: &Revision) -> bool {
+    let base = base(of.facts()).unwrap_or_default();
+    let mut folders = UNNAMED.iter().map(|(_, folder)| format!("/{folder}/"));
+    folders.any(|folder| base.contains(&folder))
+}
+
+/// `isUnnamedTcgdexPicture`: whether Catalog worked the address out because the record names no
+/// picture. Then there may be none. What is not a card as TCGdex sends one says nothing.
+pub fn is_worked_out(of: &Revision) -> bool {
+    let sent = &of.payload;
+    may_be_worked_out(of) && sent.get("localId").is_some() && !is_truthy(&sent["image"])
+}
+
 /// `imageEvidence`: what a record says of its picture.
 pub fn evidence(kind: &str, provider: &str, facts: &Value) -> Option<Value> {
     if let Some(base) = base(facts).filter(|base| is_known("tcgdex", base)) {
@@ -174,6 +211,8 @@ pub enum Order {
         /// The pictures its Item has. One of the same source is not made again.
         held: Vec<Value>,
         is_owned: bool,
+        /// `is_worked_out`
+        is_worked_out: bool,
     },
     /// `remakeProductAssetVariants`: the kept source in its card's own shape.
     Recut {
@@ -199,8 +238,17 @@ pub struct Unmade {
 pub enum Cause {
     /// It has no picture there.
     NotFound,
+    /// It refused, or sent something else than a picture.
+    Invalid,
     /// It could not answer just now.
     Passing,
+}
+
+impl Unmade {
+    /// `isMissingPicture`: whether TCGdex answered without one, which asking again would not change.
+    pub fn is_missing(&self) -> bool {
+        matches!(self.cause, Some(Cause::NotFound | Cause::Invalid))
+    }
 }
 
 impl From<&str> for Unmade {
@@ -270,6 +318,7 @@ pub fn order(author: &Author, item: &str, target: &Item) -> Result<Option<Order>
         at: author.revision.observed_at.clone().unwrap_or_else(epoch),
         held: list(&target.told, "productAssetSets").to_vec(),
         is_owned: is_owned(kind),
+        is_worked_out: is_worked_out(&author.revision),
     }))
 }
 
@@ -297,7 +346,13 @@ pub fn without() -> Value {
 
 /// The part of a plan its picture is, once it was asked for.
 pub fn planned(order: &Order, made: &Made) -> Result<Option<Value>, Refusal> {
-    let Order::Fetch { held, is_owned, .. } = order else {
+    let Order::Fetch {
+        held,
+        is_owned,
+        is_worked_out,
+        ..
+    } = order
+    else {
         return Ok(None);
     };
     let made = match made {
@@ -313,6 +368,7 @@ pub fn planned(order: &Order, made: &Made) -> Result<Option<Value>, Refusal> {
             "imageUrls": shown(set),
         }))),
         Err(unmade) if *is_owned || unmade.cause == Some(Cause::NotFound) => Ok(Some(without())),
+        Err(unmade) if *is_worked_out && unmade.is_missing() => Ok(Some(without())),
         Err(unmade) => Err(refusal(&unmade.words)),
     }
 }
