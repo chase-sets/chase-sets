@@ -281,11 +281,15 @@ async function leased<T>(
 
 const all = async (db: PgQueryable, sql: string, values: readonly unknown[] = []) =>
   (await db.query<Record<string, unknown>>(sql, values)).rows;
+/** The job that asks Stripe for what the native side only reserves. */
+const submission = "payments.reconciliation";
 const schedules = (db: PgQueryable) =>
   all(
     db,
     `SELECT runner_name,interval_ms,next_run_at-last_started_at=interval_ms*interval '1 millisecond' AS on_interval,
-        last_completed_at>=last_started_at AS completed FROM platform_scheduled_runners ORDER BY 1`,
+        last_completed_at>=last_started_at AS completed FROM platform_scheduled_runners
+      WHERE runner_name<>$1 ORDER BY 1`,
+    [submission],
   );
 /** What each table says that differs by design. */
 const apart: Readonly<Record<string, readonly string[]>> = {
@@ -730,7 +734,30 @@ it.skipIf(!config)(
         return checked;
       };
       const comeDue = async () => {
-        for (const { control } of sides) await control.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
+        for (const { control } of sides)
+          await control.query("UPDATE platform_scheduled_runners SET next_run_at=now() WHERE runner_name<>$1", [
+            submission,
+          ]);
+      };
+      /**
+       * When ours submits refunds after this work, in seconds after the job's last start. That start is this many
+       * seconds from now, and the job was to run again `wait` seconds after it.
+       */
+      const submitsAfter = async (start: number, wait: number, work: () => Promise<void>) => {
+        await ours.control.query(
+          `INSERT INTO platform_scheduled_runners (runner_name,interval_ms,last_started_at,next_run_at,updated_at)
+            SELECT $1,300000,at,at+$3::integer*interval '1 second',at FROM (SELECT now()+$2::integer*interval '1 second' AS at) AS started
+            ON CONFLICT (runner_name) DO UPDATE SET last_started_at=EXCLUDED.last_started_at,next_run_at=EXCLUDED.next_run_at`,
+          [submission, start, wait],
+        );
+        await work();
+        const [next] = await all(
+          ours.control,
+          `SELECT CASE WHEN next_run_at<=now() THEN 'due' ELSE extract(epoch FROM next_run_at-last_started_at)::integer::text END AS at
+            FROM platform_scheduled_runners WHERE runner_name=$1`,
+          [submission],
+        );
+        return next?.at;
       };
 
       const parity = async () => {
@@ -861,7 +888,8 @@ it.skipIf(!config)(
         await resolve("unpaid", "full-refund");
         await resolve("nobody", "full-refund");
         await resolve("cancel", "cancel-order", null, "more");
-        await both("s-resolved", "support");
+        // The pass reserved refunds, so the job that submits them is due at once and not in three minutes.
+        expect(await submitsAfter(-120, 300, () => both("s-resolved", "support"))).toBe("due");
 
         // Orders cancelled after they were paid: one alone, three that share a payment and its fee, one paid from the
         // wallet and one partly so, one with no cap, and two whose support refund came first.
@@ -884,8 +912,9 @@ it.skipIf(!config)(
             traceState: "vendor=1",
           },
         });
-        await both("c-cancelled", "cancellation");
-        await both("c-again", "cancellation");
+        // One that just started comes half a minute later, and a pass that reserves nothing leaves it alone.
+        expect(await submitsAfter(600, 300, () => both("c-cancelled", "cancellation"))).toBe("30");
+        expect(await submitsAfter(600, 300, () => both("c-again", "cancellation"))).toBe("300");
 
         // A payment captured after its order was cancelled takes over what was skipped, for that order alone.
         await pay("late", { late: "10.00", lateother: "5.00" }, { fee: "0.50", got: "created" });
@@ -893,7 +922,7 @@ it.skipIf(!config)(
         await both("c-uncaptured", "cancellation");
         await capture("late");
         await page("late", "captured");
-        await both("c-captured", "cancellation");
+        expect(await submitsAfter(600, 10, () => both("c-captured", "cancellation"))).toBe("10");
 
         // Returns: a label ready before the request is resolved, one ready later, one the seller pays, one voided and
         // refunded, one voided and not, one that costs more than the refund, and one whose condition is disputed.
@@ -1015,7 +1044,7 @@ it.skipIf(!config)(
         await readCancellation("unread");
         await page("behind", "captured");
         await page("sbehind", "captured");
-        await decide("j-some");
+        expect(await submitsAfter(-120, 300, () => decide("j-some"))).toBe("due");
         // One that cannot be reserved as things stand waits for an operator, and one another worker is deciding is
         // left to it.
         await page("pending", "captured");
