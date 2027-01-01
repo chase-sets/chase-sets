@@ -6381,7 +6381,8 @@ impl ConsentCalls for Caller<'_> {
         struct Accepted {
             accepted: bool,
         }
-        let req = self.request(Method::POST, "/api/identity/consents/agreements/accept", IDENTITY)
+        let req = self
+            .request(Method::POST, "/api/identity/consents/agreements/accept", IDENTITY)
             .json(&serde_json::json!({"policyKey":form.policy_key,"version":form.version,
                 "contentFingerprint":form.fingerprint,"revision":form.revision,"accepted":form.agree == "yes"}));
         let (answer, receipt) = self.write::<Accepted>(req).await?;

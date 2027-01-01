@@ -153,7 +153,9 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
                 <div class={Callout::INFO} role="status">
                     <p class={Strong}>{p.checkout_balance_unusable()}</p>
                     <p>{p.checkout_balance_unusable_text()}</p>
-                    <a href={crate::consents::review(&format!("payment:{}", screen.order_ids.join(",")))}>{p.account_pages_agreements_link()}</a>
+                    <a href={crate::consents::review(&format!("payment:{}", screen.order_ids.join(",")))}>
+                        {p.account_pages_agreements_link()}
+                    </a>
                 </div>
             }
             // Anything else Payments withholds from this quote, in its words.
