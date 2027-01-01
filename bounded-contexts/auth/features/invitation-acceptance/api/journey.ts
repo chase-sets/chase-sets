@@ -22,10 +22,13 @@ import { startInteractiveAuth, type AuthServices } from "../../../support/runtim
 import { isUserUnavailable, UserUnavailableError } from "../../../support/runtime-support/user-availability";
 import { qualifiesForFoundersWindow } from "../../../support/api-support/registration-gates";
 import {
-  resolveUnaffirmedRegistrationConsent,
+  registrationConsentFrom,
+  REGISTRATION_CONSENT_FRESHNESS_WINDOW_MS,
+  REGISTRATION_CONSENT_CLOCK_SKEW_TOLERANCE_MS,
   createOwnedUserDisplayName,
   marketplacePageOrigin,
   type IdentityAuthMutationClient,
+  type RegistrationConsentSubmission,
 } from "../../../support/api-support/support";
 import { passwordWeakness, WeakPasswordError } from "../../sign-in/domain/password-strength";
 import { isSignInMethodSwitchedOff } from "../../sign-in/api/switched-off-methods";
@@ -46,6 +49,8 @@ type JourneyInput = Readonly<{
   webauthnResponse?: unknown;
   externalCredentialId?: string;
   label?: string;
+  /** As the page sent it; Identity verifies it. */
+  registrationConsent?: unknown;
 }>;
 
 export function parseJourneyInput(value: unknown, key: string | undefined): JourneyInput {
@@ -63,6 +68,7 @@ export function parseJourneyInput(value: unknown, key: string | undefined): Jour
     "webauthnResponse",
     "externalCredentialId",
     "label",
+    "registrationConsent",
   ];
   if (
     Object.keys(data).some((field) => !allowed.includes(field)) ||
@@ -73,7 +79,7 @@ export function parseJourneyInput(value: unknown, key: string | undefined): Jour
     data.token.length > 4096
   )
     throw new InvitationAttemptError("invitation_attempt_invalid");
-  for (const field of allowed.filter((field) => field !== "webauthnResponse")) {
+  for (const field of allowed.filter((field) => field !== "webauthnResponse" && field !== "registrationConsent")) {
     if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 4096))
       throw new InvitationAttemptError("invitation_attempt_invalid");
   }
@@ -139,6 +145,44 @@ export async function lookupInvitationAttempt(
   return { type: authority.accepted ? "accepted-reauth-required" : "confirming", attemptId: input.attemptId };
 }
 
+/** The terms asked of a new person were not answered, or have changed since the page showed them. */
+export class RegistrationConsentNeededError extends Error {
+  constructor(readonly code: "registration_consent_affirmation_required" | "registration_consent_expired") {
+    super("The registration terms have not been agreed to as they are now.");
+    this.name = "RegistrationConsentNeededError";
+  }
+}
+
+/**
+ * Refuses before the attempt stores anything what Identity would refuse once a credential is kept. It only
+ * compares: what Identity is asked to record is always the submission the page sent.
+ */
+async function requireCurrentRegistrationConsent(identity: IdentityAuthMutationClient, brought: unknown) {
+  const required = (await identity.resolveRegistrationConsent()).requirements;
+  const shown = brought as Partial<RegistrationConsentSubmission> | null | undefined;
+  if (required.length > 0 && shown?.affirmed !== true)
+    throw new RegistrationConsentNeededError("registration_consent_affirmation_required");
+  const listed = (requirements: unknown) =>
+    Array.isArray(requirements) &&
+    requirements.length === required.length &&
+    required.every(
+      (policy, index) =>
+        requirements[index]?.policyKey === policy.policyKey &&
+        requirements[index]?.version === policy.version &&
+        requirements[index]?.href === policy.href,
+    );
+  if (shown) {
+    const age = Date.now() - Date.parse(shown.resolution?.resolvedAt ?? "");
+    if (
+      !Number.isFinite(age) ||
+      age > REGISTRATION_CONSENT_FRESHNESS_WINDOW_MS ||
+      age < -REGISTRATION_CONSENT_CLOCK_SKEW_TOLERANCE_MS ||
+      !listed(shown.resolution?.requirements)
+    )
+      throw new RegistrationConsentNeededError("registration_consent_expired");
+  }
+}
+
 /** Refuses a first password that is too easy to guess. The attempt can go on with another. */
 function requireStrongPassword(password: string) {
   const weakness = passwordWeakness(password);
@@ -199,8 +243,7 @@ export async function acceptInvitationAttempt(
     if (!state) {
       if (kind === "password" && !input.password) throw new InvitationAttemptError("invitation_attempt_invalid");
       if (!authority.user) {
-        const consent = await resolveUnaffirmedRegistrationConsent(identity);
-        if (consent.resolution.requirements.length) throw new InvitationAttemptError("invitation_attempt_invalid");
+        await requireCurrentRegistrationConsent(identity, input.registrationConsent);
       }
       if (authority.user) firstProof = await proveEmail(authority.user);
       const userId = authority.user?.userId ?? createId("usr");
@@ -355,7 +398,7 @@ export async function acceptInvitationAttempt(
               displayName: createOwnedUserDisplayName(authority.email),
               reservedUserId: binding.userId,
               ...(foundersQualified ? { foundersBetaAccessStartedAt: state.registrationStartedAt } : {}),
-              registrationConsent: await resolveUnaffirmedRegistrationConsent(identity),
+              registrationConsent: await registrationConsentFrom(input.registrationConsent, identity),
             });
             if (created.userId !== binding.userId) throw new InvitationAttemptError("invitation_attempt_conflict");
             mutationSources.push(created);

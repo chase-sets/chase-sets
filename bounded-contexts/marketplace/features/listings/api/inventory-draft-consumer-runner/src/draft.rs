@@ -183,7 +183,7 @@ pub fn imported(
 
 /// Whether the row made the item of its draft, which then has the id
 /// `inventoryItemIdForDraftRow` gives it. A message's row id always has its prefix.
-fn made(snapshot: &Snapshot) -> bool {
+pub(crate) fn made(snapshot: &Snapshot) -> bool {
     let row = snapshot.import_row_id.strip_prefix("imr_");
     row.is_some() && row == snapshot.inventory_item_id.strip_prefix("inv_")
 }

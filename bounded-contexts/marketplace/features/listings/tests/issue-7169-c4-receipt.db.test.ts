@@ -12,6 +12,7 @@ import type { CommercialTermsResolver } from "../../../api";
 import { module as marketplaceModule } from "../../../index";
 import { createMarketplaceServices } from "../../../support/runtime-support/services";
 import { directPortInput, draftContext, draftMessage, draftProductMeasure } from "./issue-7169-c4-fixture";
+import { listingTestCommand } from "./listing-attempt-test-support";
 import { recordedInventoryItem } from "./recorded-inventory-item-test-support";
 
 const adminUrl = process.env.TEST_DATABASE_URL;
@@ -210,6 +211,49 @@ describeDb("issue-7169-c4-draft-receipt PostgreSQL", () => {
       locations: 1,
       pages: 0,
     });
+  });
+
+  /** A message about an item its own row made, as a card added from an eBay listing is. */
+  const newItemMessage = () => {
+    const { snapshot, ...message } = draftMessage();
+    return { ...message, snapshot: { ...snapshot, inventoryItemId: "inv_c4_1" } };
+  };
+
+  it("waits for the product's shipping measure and then makes the draft", async () => {
+    await pool.query("UPDATE marketplace_catalog_items SET product_measure_snapshots = '[]'");
+    const { inventoryDraftListingConsumer: consumer } = services(pool);
+    await expect(consumer.accept(newItemMessage(), draftContext)).rejects.toMatchObject({
+      code: "inventory-draft-unavailable",
+      diagnostic: "shipping-measure-pending",
+    });
+    expect(await counts()).toMatchObject({ facts: 0, drafts: 0, receipts: 0 });
+    await pool.query("UPDATE marketplace_catalog_items SET product_measure_snapshots = $1", [
+      JSON.stringify([draftProductMeasure()]),
+    ]);
+    expect(await consumer.accept(newItemMessage(), draftContext)).toMatchObject({ listingId: "lst_c4_1" });
+    expect(await counts()).toMatchObject({ drafts: 1, receipts: 1 });
+  });
+
+  it("makes no second listing once the seller has listed the new item, until that listing is removed", async () => {
+    const { listings, inventoryDraftListingConsumer: consumer } = services(pool);
+    const { inventoryItemId } = newItemMessage().snapshot;
+    const own = "lst_own" as never;
+    // Any other way to list the item registers it with the item in the same way.
+    await listings.createBatchDraftListingFromInventorySnapshot(
+      { ...directPortInput(), inventoryItemId, importRowId: "imr_other", listingIdOverride: own },
+      draftContext,
+    );
+    await expect(consumer.accept(newItemMessage(), draftContext)).rejects.toMatchObject({
+      code: "inventory-draft-unavailable",
+      diagnostic: "listing-rejected",
+    });
+    expect(await counts()).toMatchObject({ drafts: 1, receipts: 0 });
+    await listings.withdrawListing(
+      listingTestCommand("listing.withdraw", { listingId: own, accountId: "acc_c4" }),
+      draftContext,
+    );
+    expect(await consumer.accept(newItemMessage(), draftContext)).toMatchObject({ listingId: "lst_c4_1" });
+    expect(await counts()).toMatchObject({ drafts: 2, receipts: 1 });
   });
 
   it("serializes a real legacy direct writer against a consumer without a second creation or capacity fact", async () => {
