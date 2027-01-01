@@ -5,14 +5,18 @@ import { composeTypeScriptApi } from "./hosts";
 import { scrydexKey, scrydexTeam } from "./scrydex";
 
 /** What the Catalog comes with: a version in force for each unit of a provider. */
+export async function seedProviders({ pools, sync }: Pick<ReturnType<typeof composeTypeScriptApi>, "pools" | "sync">) {
+  const { module } = await import("@chase-sets/catalog");
+  if (!module.seed) throw new Error("Catalog has no seed");
+  await module.seed(pools.catalog, undefined, { enabledDataProfiles: ["catalog-integration-bootstrap"] });
+  await sync("catalog");
+}
+
 async function seed(urls: ContextUrls): Promise<Fixture> {
   const api = composeTypeScriptApi(urls);
   try {
     const { callers, tokens } = await seedCallers(api.pools.auth, api.pools.identity);
-    const { module } = await import("@chase-sets/catalog");
-    if (!module.seed) throw new Error("Catalog has no seed");
-    await module.seed(api.pools.catalog, undefined, { enabledDataProfiles: ["catalog-integration-bootstrap"] });
-    await api.sync("catalog");
+    await seedProviders(api);
     return { callers, secrets: [...tokens, scrydexKey, scrydexTeam] };
   } finally {
     await api.close();
