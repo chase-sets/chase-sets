@@ -62,8 +62,19 @@ export const walletFundingSchemaMigrations: readonly BcSchemaMigration[] = [
       "Keep the method with the start, before the payment can reach the Wallet. Earlier starts were all cards.",
     statements: [
       `ALTER TABLE payments_wallet_funding_creation_reservations
-         ADD COLUMN IF NOT EXISTS payment_method_category text NOT NULL DEFAULT 'card'
-           CHECK (payment_method_category IN ('card', 'bank-account'))`,
+         ADD COLUMN IF NOT EXISTS payment_method_category text NOT NULL DEFAULT 'card'`,
+      `DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'payments_wallet_funding_creation_method_check'
+  ) THEN
+    ALTER TABLE payments_wallet_funding_creation_reservations
+      ADD CONSTRAINT payments_wallet_funding_creation_method_check
+      CHECK (payment_method_category IN ('card', 'bank-account')) NOT VALID;
+  END IF;
+END $$;`,
+      `ALTER TABLE payments_wallet_funding_creation_reservations
+         VALIDATE CONSTRAINT payments_wallet_funding_creation_method_check`,
     ],
   },
 ];
