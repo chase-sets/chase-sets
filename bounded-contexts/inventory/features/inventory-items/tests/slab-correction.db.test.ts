@@ -114,6 +114,7 @@ describeDb("correcting a graded card", () => {
         streamVersion: Number(row.stream_version),
         globalPosition: row.global_position,
         payload: row.payload,
+        data: row.payload,
         occurredAt: new Date(row.occurred_at).toISOString(),
         recordedAt: new Date(row.recorded_at).toISOString(),
       } as never);
@@ -220,6 +221,15 @@ describeDb("correcting a graded card", () => {
     for (const answer of answers) expect(itemOf(answer)).toBe(first);
     expect(itemOf(await correct(old))).toBe(first);
     expect(await stock()).toEqual([{ grade: "10", quantity: 1 }]);
+    // Two different corrections at once: one is made, and the other is told so.
+    const other = await add({ certificationNumber: "23456789" });
+    const both = await Promise.all([
+      correct(other, { certificationNumber: "23456789" }),
+      correct(other, { certificationNumber: "34567890" }),
+    ]);
+    expect(both.map((answer) => answer!.outcome).sort()).toEqual(["corrected", "refused"]);
+    expect(both.find((answer) => answer!.outcome === "refused")).toMatchObject({ reason: "already-corrected" });
+    expect(await stock()).toHaveLength(2);
     // Other details are not what it became, so they are not taken for the same request.
     expect(await correct(old, { certificationNumber: "99999999" })).toEqual({
       outcome: "refused",

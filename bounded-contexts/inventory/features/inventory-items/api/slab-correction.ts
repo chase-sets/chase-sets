@@ -265,7 +265,8 @@ export function createSlabCorrectionServices(
       try {
         return await deps.transaction(context, () => move(item, slab, context));
       } catch (error) {
-        if (error instanceof CertificateInUseError) return "certificate";
+        // The same correction sent twice at once finds its own number in use by the item it just made.
+        if (error instanceof CertificateInUseError) return (await load(item))?.laterItemId ?? "certificate";
         // A hold, a sale or another correction came first. What the item is now decides.
         if (attempt === maximumAppends || !isConcurrencyConflict(error)) throw error;
       }
@@ -337,12 +338,14 @@ export function createSlabCorrectionServices(
       const refused = (reason: SlabCorrectionRefusal): SlabCorrectionResult => ({ outcome: "refused", reason });
       if (!loaded.state.gradedCard) return refused("not-graded");
       const slab = await identify(loaded, correction);
-      if (loaded.laterItemId) {
-        const later = await load({ accountId, itemId: loaded.laterItemId });
+      /** What the card became, when that is what was asked for. Another correction may have come first. */
+      const became = async (laterItemId: string): Promise<SlabCorrectionResult> => {
+        const later = await load({ accountId, itemId: laterItemId });
         return slab && later && isThe(later, slab)
-          ? corrected(accountId, loaded.laterItemId, context)
-          : { outcome: "refused", reason: "already-corrected", itemId: loaded.laterItemId };
-      }
+          ? corrected(accountId, laterItemId, context)
+          : { outcome: "refused", reason: "already-corrected", itemId: laterItemId };
+      };
+      if (loaded.laterItemId) return became(loaded.laterItemId);
       // All of this is asked before a listing is touched, and again in the step that moves the card.
       const refusal = await refusalOf(item, loaded, context);
       if (refusal) return refused(refusal);
@@ -354,7 +357,7 @@ export function createSlabCorrectionServices(
       const { managed, knowsWithdrawn } = await channels.readChannels({ ...item, withdrawnListingIds });
       if (managed || !knowsWithdrawn) return { outcome: "waiting" };
       const moved = await moveOnce(item, slab, context);
-      return moved.startsWith("inv_") ? corrected(accountId, moved, context) : refused(moved as SlabCorrectionRefusal);
+      return moved.startsWith("inv_") ? became(moved) : refused(moved as SlabCorrectionRefusal);
     },
 
     remakeSlabDraft: async (item, context) => {
