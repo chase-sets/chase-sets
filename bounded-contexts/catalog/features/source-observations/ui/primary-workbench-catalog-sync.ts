@@ -191,7 +191,8 @@ function catalogSyncProductForm(
   return importForms.size > 1 ? null : firstUnit.productForm;
 }
 
-function catalogSyncUnit(  unit: CatalogPrimaryWorkbenchReadModel["sourceScopeWorkset"]["units"][number],
+function catalogSyncUnit(
+  unit: CatalogPrimaryWorkbenchReadModel["sourceScopeWorkset"]["units"][number],
   index: number,
 ): CatalogPrimaryWorkbenchCatalogSyncUnitReadModel {
   const blocked = !unit.profileReady || unit.state === "blocked" || !unit.unitKey || !unit.importScope;
