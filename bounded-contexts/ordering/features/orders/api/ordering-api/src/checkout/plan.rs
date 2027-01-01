@@ -24,7 +24,8 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 const NO_MONEY: &str = "Money cents must be between 0 and 999999999999.";
-const NO_NET: &str = "Money amount must be a non-negative decimal at or below 9999999999.99.";
+/// `cannotBeBought`, of a listing whose fees are more than what a seller gets for it.
+pub const NOT_NOW: &str = "Nothing was ordered. This listing can't be bought right now. Choose another one, then try again.";
 const NO_MEASURE: &str = "Product measurements are required before checkout can be confirmed.";
 /// The share of a sale a seller ships for where no line says one.
 const USUAL_ALLOWANCE_BPS: i64 = 500;
@@ -33,7 +34,7 @@ impl From<rules::Stop> for Stop {
     /// Of an amount, which is the only thing of a plan that a stored value and a quantity decide.
     fn from(stop: rules::Stop) -> Self {
         match stop {
-            rules::Stop::Poison => Self::refused(NO_MONEY),
+            rules::Stop::Poison => Self::threw(NO_MONEY),
             rules::Stop::Data | rules::Stop::Shape => Self::Failed(rows::unread()),
         }
     }
@@ -224,9 +225,7 @@ fn priced(supply: &Supply, takes: &[Take], postage: &Postage) -> Result<Plan, St
     let mut open: Vec<Begun> = Vec::new();
     for take in takes {
         let listing = &supply.listings[take.listing];
-        let nowhere =
-            |missing: rules::address::Missing| Stop::Refused(missing.says("Shipping origin"));
-        let place = listing.place.map_err(nowhere)?;
+        let place = listing.place;
         let earlier = taken.entry(take.listing).or_default();
         let sold = sold(listing, take, *earlier)?;
         *earlier += take.units;
@@ -332,12 +331,12 @@ fn sold(listing: &Listing, take: &Take, earlier: f64) -> Result<Vec<Sold>, Stop>
                 "fee snapshot does not reproduce its locked unit fee.",
             ));
         }
+        if listing.price < fee_unit {
+            return Err(Stop::refused(NOT_NOW));
+        }
         let whole = rows::whole(units).ok_or_else(rows::unread)?;
         let total = listing.price.times(whole)?;
         fee_unit.times(whole)?;
-        if listing.price < fee_unit {
-            return Err(Stop::refused(NO_NET));
-        }
         Ok(Sold {
             listing: take.listing,
             units: whole,
@@ -367,8 +366,7 @@ impl Sold {
         destination: &Value,
     ) -> Result<Priced, Stop> {
         let listing = &supply.listings[self.listing];
-        let place = listing.place.map_err(|_| rows::unread())?;
-        let (terms, place) = (self.terms(listing)?, &supply.places[place]);
+        let (terms, place) = (self.terms(listing)?, &supply.places[listing.place]);
         let asked = self.described_by.map(|at| ready[at].line);
         let described = Described {
             listing: &listing.id,
@@ -580,7 +578,7 @@ mod tests {
         assert_eq!(told_[0].0, [fee("0.20"), fee("0.10"), fee("0.10")]);
         assert_eq!(
             told(&[locks("11.00")], lines, Goal::LowestTotal),
-            Err(Stop::refused(NO_NET))
+            Err(Stop::refused(NOT_NOW))
         );
     }
 
@@ -589,7 +587,7 @@ mod tests {
         let says = |listing: Value, lines: Value| {
             let told = told(&[listing], lines, Goal::LowestTotal);
             match told {
-                Err(Stop::Refused(says)) => says,
+                Err(Stop::Refused(says) | Stop::Threw(says)) => says,
                 told => panic!("{}", told.is_ok()),
             }
         };
@@ -607,7 +605,7 @@ mod tests {
         );
         assert_eq!(
             says(json!({ "ship_from_address": {} }), open(1.0)),
-            "Shipping origin name is required."
+            format!("{none} Asked.")
         );
         assert_eq!(
             says(

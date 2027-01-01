@@ -70,15 +70,5 @@ export function createChannelActionAttentionSource(
   };
 }
 export function createChannelActionAttentionSourceFromReadModel(db: PgQueryable): SellerAttentionSource {
-  return createChannelActionAttentionSource(async (accountId) => {
-    try {
-      return await readConnectionAttention(db, { accountId });
-    } catch (error) {
-      console.warn("[channels] channel attention could not be read", {
-        accountId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      throw new Error("channel-action-unavailable");
-    }
-  });
+  return createChannelActionAttentionSource((accountId) => readConnectionAttention(db, { accountId }));
 }

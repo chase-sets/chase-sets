@@ -100,17 +100,17 @@ describe("push wake capacity evidence", () => {
       allowance: null,
       additionalDirectListenerContextsBeforeUpgradeTrigger: 101,
     });
-    expect(evidence.terraformDefaults.doksStagingWorkerDatabasePoolMax).toBe(12);
+    expect(evidence.terraformDefaults.doksStagingWorkerDatabasePoolMax).toBe(14);
     expect(evidence.environments.doksStaging).toMatchObject({
       queryConnectionMode: "transaction-pool",
       apiPoolDemand: 12,
-      workerPoolDemand: 12,
+      workerPoolDemand: 14,
       upgradeTriggerPercent: 80,
       upgradeTrigger: 315,
       apiWaiterListenerDemand: 12,
       workerCapacity: {
-        previousDatabasePoolMax: 8,
-        databasePoolMax: 12,
+        previousDatabasePoolMax: 10,
+        databasePoolMax: 14,
         configuredRunnerConcurrency: 12,
         wakeMaxConcurrentRunners: 3,
         wakeStandardLaneRunnerCount: 2,
@@ -137,7 +137,7 @@ describe("push wake capacity evidence", () => {
     // leaves the native host its 11 sessions, so none fits before the trigger.
     expect(evidence.environments.production).toMatchObject({
       apiPoolDemand: 6,
-      workerPoolDemand: 8,
+      workerPoolDemand: 10,
       pgbouncerServerBackendAllocation: 33,
       upgradeTriggerPercent: 80,
       upgradeTrigger: 75,
@@ -306,7 +306,7 @@ describe("push wake capacity evidence", () => {
       "Wave-2 rolling-deploy overlap: 86/94 (above the 75 tier-upgrade trigger; counts 11 native host sessions the totals above leave out)",
     );
     expect(markdown).toContain("Tier-upgrade trigger: 315/394 (80%; headroom 213, no allowance)");
-    expect(markdown).toContain("Worker pool: 8 -> 12; wake max 3; standard lane 2");
+    expect(markdown).toContain("Worker pool: 10 -> 14; wake max 3; standard lane 2");
     expect(markdown).toContain("Query connection mode: `transaction-pool`");
     expect(markdown).toContain("Tier-upgrade trigger: 75/94 (80%; headroom 6, no allowance)");
     expect(markdown).toContain("Posture: **hold-wave-2-direct-listeners-until-tier-or-overlap-decision**");

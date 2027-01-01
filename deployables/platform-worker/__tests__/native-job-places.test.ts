@@ -44,8 +44,8 @@ const having = (service: unknown, [key, ...rest]: readonly string[], value: unkn
 describe("the place a native job takes", () => {
   it("is its TypeScript runner's, whichever group that was composed in", () => {
     const composed = compose("public");
-    // Lanes of durable work sit in two of the groups.
-    for (const group of ["jobs", "inventory-jobs"] as const)
+    // Lanes of durable work sit in three of the groups.
+    for (const group of ["jobs", "inventory-jobs", "outbound-jobs"] as const)
       expect(names(composed[group]), group).toContainEqual(expect.stringMatching(/^job:.+\.lane-1$/u));
     for (const [group, runners] of Object.entries(composed)) {
       expect(runners, group).not.toEqual([]);

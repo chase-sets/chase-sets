@@ -76,7 +76,7 @@ import {
   decisions,
   scopes,
 } from "./integration-jobs-native-runner-parity.test-support";
-import { setsOfTcgdex } from "./integration-jobs-tcgdex-parity.test-support";
+import { setsOfTcgdex, type ItemEvent } from "./integration-jobs-tcgdex-parity.test-support";
 
 const config = configuration();
 it.skipIf(!config)(
@@ -897,7 +897,7 @@ it.skipIf(!config)(
         console.info("p: cards with another identity");
 
         // Candidates that were reviewed keep their decision. What they lack is linked to their Items.
-        const item = async (id: string, ...events: { eventType: string; payload: JsonObject }[]) => {
+        const item = async (id: string, ...events: ItemEvent[]) => {
           const created = {
             itemId: id,
             languageCode: "en",
@@ -916,7 +916,7 @@ it.skipIf(!config)(
           eventType: "catalog.catalog-item.external-catalog-item-reference-linked",
           payload: { providerKey: "tcgplayer", externalKey },
         });
-        const appliedTo = async (of: string, catalogItemId: string) => {
+        const appliedTo = async (of: string, catalogItemId: string, finishField?: string) => {
           const id = await holder(of);
           const { streamId, versions } = { streamId: catalogMergeCandidateStreamId(id), versions: await heads(inc) };
           const version = Number(versions.find((head) => head.stream_id === streamId)!.current_version);
@@ -925,9 +925,15 @@ it.skipIf(!config)(
             ...{ jobId: "job_1", unitId: "unit_1" },
           };
           const payload = { candidateId: id, ...application, appliedAt: then };
+          const fields = [{ fieldPath: "catalogItem.cardVariant", fieldId: finishField ?? "" }];
+          const plan = { ...application, mode: "create", catalogMapping: { fields } };
+          const planned = { candidateId: id, plan, plannedAt: then };
           await createPostgresEventStore({ pool: inc }).appendToStream({
             ...{ streamId, expectedVersion: version, context: others },
-            events: [{ eventType: "catalog.merge-candidate.promotion-applied", payload }],
+            events: [
+              ...(finishField ? [{ eventType: "catalog.merge-candidate.promotion-planned", payload: planned }] : []),
+              { eventType: "catalog.merge-candidate.promotion-applied", payload },
+            ],
           });
         };
         const bare = (count: number) => cards(count).map((one) => ({ ...one, tcgplayer_id: null }));
@@ -1273,6 +1279,7 @@ it.skipIf(!config)(
         await setsOfTcgdex({
           ...{ native, inc, control, provider, imported, both, note, copy, gone, project, parity, lapse, placed },
           ...{ start, worked: () => worked(), ts: () => ts(), state, outcomes, facts },
+          ...{ review, item, linked, appliedTo, holder, choices },
         });
 
         expect(await schedules(control)).toEqual([{ runner_name: lane, interval_ms: 1, on_interval: true }]);
@@ -1813,6 +1820,18 @@ const RECEIPTS: readonly string[] = [
   "w-another-run-references=16",
   "w-kept=ran 1 1 1 0 | asked 2 | completed attempt 1 completed 1/1 imported 1 observed 29 requested 1 | recorded 45; refreshed 13; source-payload-chunk-recorded 12",
   "w-kept-incumbent=processed 1 | asked 18",
+  "f-first=ran 1 1 1 0 | processed 1 | recorded 10 | asked 11",
+  "f-first-says=completed attempt 1 completed 1/1 imported 1 observed 10 requested 1 | xy4 imported 10",
+  "f-first-references=16",
+  "f-first-decided=created ready tcgdex_en_xy4_1; created ready tcgdex_en_xy4_10; created ready tcgdex_en_xy4_2; created ready tcgdex_en_xy4_3; created ready tcgdex_en_xy4_4; created ready tcgdex_en_xy4_5; created ready tcgdex_en_xy4_6; created ready tcgdex_en_xy4_7; created ready tcgdex_en_xy4_8; created ready tcgdex_en_xy4_9",
+  "f-learned=ran 1 1 1 0 | processed 1 | recorded 21; refreshed 1 | asked 12",
+  "f-learned-says=completed attempt 1 completed 1/1 imported 1 observed 12 requested 1 | xy4 imported 12 1 of 12 imported products got no merge candidate: 1 has a finish that a reviewed card already holds. 8 reviewed Catalog Merge Candidates kept their decisions although provider evidence changed. 4 additive external Catalog Item references were linked to promoted Catalog Items; reviewed Catalog Item facts and identity were not rewritten.",
+  "f-learned-references=16",
+  "f-learned-decided=created has-conflicts tcgdex_en_xy4_11 unknown-finish; external-catalog-item-reference-linked product:1010; external-catalog-item-reference-linked product:2002; external-catalog-item-reference-linked product:2007; external-catalog-item-reference-linked product:2008; refreshed ready tcgdex_en_xy4_4",
+  "f-learned-again=ran 1 1 1 0 | processed 1 | recorded 21; refreshed 13 | asked 12",
+  "f-learned-again-says=completed attempt 1 completed 1/1 imported 1 observed 12 requested 1 | xy4 imported 12 1 of 12 imported products got no merge candidate: 1 has a finish that a reviewed card already holds. 8 reviewed Catalog Merge Candidates kept their decisions although provider evidence changed. No reviewed Catalog Item facts or identity were rewritten; non-additive evidence remains preserved under the reviewed decision.",
+  "f-learned-again-references=16",
+  "f-learned-again-decided=refreshed has-conflicts tcgdex_en_xy4_11 unknown-finish; refreshed ready tcgdex_en_xy4_4",
   "x-waited=ran 1 1 1 0 | completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | recorded 3 | processed 1",
   "x-waited-references=16",
   "x-busy=ran 1 0 0 1 | queued attempt 4 processing 0/1 | ",

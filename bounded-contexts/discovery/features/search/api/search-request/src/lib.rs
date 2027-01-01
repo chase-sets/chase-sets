@@ -57,6 +57,9 @@ pub struct SearchRequest {
     pub search: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
+    /// Any of them, instead of the one above. Only agents name more than one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,10 +72,15 @@ pub struct SearchRequest {
     pub price_min: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub price_max: Option<String>,
+    /// What the two are in. An item that is priced otherwise is found whatever its price.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price_currency: Option<String>,
     pub in_stock: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sort: Option<String>,
-    pub status: Status,
+    /// A search that says none finds active items too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<Status>,
     // Missing, NaN and overflow are distinct on the transport boundary.
     // The existing retrieval policy applies the effective limits later.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -89,13 +97,70 @@ pub struct SearchRequest {
     pub dimension_filters: Vec<DimensionFilter>,
 }
 
+/// What an agent looks for in the catalog.
+#[derive(Debug, Default, PartialEq)]
+pub struct AgentSearch {
+    pub search: Option<String>,
+    pub category: Option<String>,
+    pub categories: Vec<String>,
+    pub tag: Option<String>,
+    pub blueprint_id: Option<String>,
+    pub language: Option<String>,
+    pub market_activity: Option<MarketActivity>,
+    pub price_min: Option<String>,
+    pub price_max: Option<String>,
+    pub price_currency: Option<String>,
+    pub sort: Option<String>,
+    pub status: Option<Status>,
+    pub limit: f64,
+    pub offset: Option<f64>,
+    pub cursor: Option<String>,
+}
+
 impl SearchRequest {
+    /// As the catalog's UCP handler and its tools ask `searchItems`. The categories are `normalizeCategorySet`.
+    pub fn from_agent(asked: AgentSearch) -> Self {
+        let categories = asked.categories.iter();
+        let categories = categories.map(|category| category.trim_matches(js_whitespace));
+        let mut categories: Vec<_> = categories
+            .filter(|category| !category.is_empty())
+            .map(str::to_owned)
+            .collect();
+        // JavaScript's default sort compares UTF-16 code units, not scalars.
+        categories.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+        categories.dedup();
+        Self {
+            search: asked.search,
+            category: asked.category,
+            categories,
+            tag: asked.tag,
+            blueprint_id: asked.blueprint_id,
+            language: asked.language,
+            market_activity: asked.market_activity,
+            price_min: asked.price_min,
+            price_max: asked.price_max,
+            price_currency: asked.price_currency,
+            in_stock: false,
+            sort: asked.sort,
+            status: asked.status,
+            limit: Some(asked.limit),
+            offset: asked.offset,
+            cursor: asked.cursor,
+            include_total: true,
+            interpreted: None,
+            field_filters: vec![],
+            reference_filters: vec![],
+            dimension_filters: vec![],
+        }
+    }
+
     pub fn from_query(query: &str) -> Self {
         let scalars = Scalars::new(query);
         let get = |name| scalars.get(name).filter(|value| !value.is_empty());
         let mut request = Self {
             search: get("search").map(|text| text.chars().take(MAX_SEARCH_CODE_POINTS).collect()),
             category: get("category"),
+            categories: vec![],
             tag: get("tag"),
             blueprint_id: get("blueprintId"),
             language: get("language"),
@@ -107,9 +172,10 @@ impl SearchRequest {
             },
             price_min: get("priceMin").and_then(price),
             price_max: get("priceMax").and_then(price),
+            price_currency: None,
             in_stock: get("inStock").as_deref() == Some("true"),
             sort: get("sort"),
-            status: Status::Active,
+            status: Some(Status::Active),
             limit: get("limit").as_deref().map(decimal_prefix),
             offset: get("offset").as_deref().map(decimal_prefix),
             cursor: get("cursor"),
@@ -267,7 +333,7 @@ mod tests {
             "reference.x=a&reference.x=b&field.color=+&field.=x&dimension.form=raw&%69nterpreted",
         ));
         assert_eq!(got.search.as_deref(), Some("encoded"));
-        assert_eq!(got.status, Status::Active);
+        assert_eq!(got.status, Some(Status::Active));
         assert_eq!(got.interpreted, Some(true));
         assert_eq!(
             got.field_filters,
@@ -289,6 +355,62 @@ mod tests {
                 .search
                 .is_none()
         );
+    }
+
+    #[test]
+    fn an_agent_names_several_categories_and_a_currency_and_gets_them_as_the_incumbent_reads_them()
+    {
+        let asked = AgentSearch {
+            search: Some("x".repeat(300)),
+            categories: [
+                "\u{E000}",
+                "  sports  ",
+                "\u{10437}",
+                "",
+                "sports",
+                "\u{FEFF}",
+            ]
+            .map(str::to_owned)
+            .into(),
+            price_max: Some("25.00".into()),
+            price_currency: Some("CAD".into()),
+            limit: 3.0,
+            cursor: Some("next".into()),
+            ..AgentSearch::default()
+        };
+        let request = SearchRequest::from_agent(asked);
+        // By UTF-16 code units, in which a pair comes before a private character.
+        assert_eq!(request.categories, ["sports", "\u{10437}", "\u{E000}"]);
+        let (read, interpreted) = request.into_raw_read();
+        assert_eq!(interpreted, None);
+        assert_eq!((read.status, read.category), (None, None));
+        assert_eq!(read.categories.len(), 3);
+        assert_eq!(read.price_currency.as_deref(), Some("CAD"));
+        assert_eq!(read.price_max.as_deref(), Some("25.00"));
+        assert!(read.paging.include_total);
+        assert_eq!(read.paging.limit, Some(3.0));
+        assert_eq!(read.paging.cursor.as_deref(), Some("next"));
+        // The search itself takes as much of a text as it looks at.
+        assert_eq!(read.paging.search.map(|text| text.len()), Some(300));
+    }
+
+    #[test]
+    fn an_agent_that_calls_a_tool_gets_a_category_an_order_and_a_place_to_begin() {
+        let asked = AgentSearch {
+            category: Some("Cards".into()),
+            market_activity: Some(MarketActivity::Offers),
+            sort: Some("newest".into()),
+            status: Some(Status::Active),
+            limit: 10.0,
+            offset: Some(20.0),
+            ..AgentSearch::default()
+        };
+        let request = SearchRequest::from_agent(asked);
+        assert_eq!(request.category.as_deref(), Some("Cards"));
+        assert_eq!(request.market_activity, Some(MarketActivity::Offers));
+        assert_eq!(request.sort.as_deref(), Some("newest"));
+        assert_eq!(request.status, Some(Status::Active));
+        assert_eq!((request.limit, request.offset), (Some(10.0), Some(20.0)));
     }
 
     #[test]

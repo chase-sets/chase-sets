@@ -1,20 +1,21 @@
 # Fulfillment API
 
 Sixteen reads of the shipments an account is sent and sends, of what it picks, of how it ships, of what
-comes back to a facility, and of what an operator asks about a seller, and thirty-nine changes: ten of a
-shipment, two of the lists a seller picks from, eight of a seller's label batches, six of the labels that bring
+comes back to a facility, and of what an operator asks about a seller, and forty changes: ten of a
+shipment, two of the lists a seller picks from, nine of a seller's label batches, six of the labels that bring
 an order back, two of where a channel's order ships, three of the packages of a batch, three of how a seller ships,
 what an operator lets a seller do, and four of what a facility takes in, under `/api/marketplace`, and what
 EasyPost reports of parcels and refunds, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
-hands routes back: `fulfillment:writes` all forty changes, or a single one by its name, such as
+hands routes back: `fulfillment:writes` all forty-one changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
 Ten changes ask EasyPost: a shipment's label is bought or voided, and the labels of a batch and those of a return
-are priced, bought, checked and voided. Nothing here keeps a file. Where the TypeScript API
-writes while it reads, this leaves the request to it (points 9 and 15 of what it refuses).
+are priced, bought, checked and voided. A sheet of labels is made of the files EasyPost keeps, and nothing here
+keeps one. Where the TypeScript API writes while it reads, this leaves the request to it (points 9 and 15 of what
+it refuses).
 
 | Route | Handler |
 | --- | --- |
@@ -65,6 +66,7 @@ The other changes are these.
 | `POST /account/sales/channel-postage/void` | A label that was bought goes back to the carrier | `label_void.rs`, `label_check.rs` |
 | `POST /account/sales/channel-postage/batch` | How a batch stands. It stores nothing | `postage.rs`, `label_words.rs` |
 | `POST /account/sales/channel-postage/documents` | The packing slips of a batch, and which packages its sheets of labels have. It may keep a corrected address longer | `label_slips.rs`, `label_plan.rs` |
+| `POST /account/sales/channel-postage/labels` | The labels of a batch of one size and mode as one PDF, by `part`. It stores nothing | `label_sheets.rs` |
 | `POST /account/sales/channel-postage/drop` | Another label for an order is given up before it is bought | `postage.rs`, `channel_labels.rs` |
 | `POST /account/sales/channel-postage/ship-to` | Where a channel's order ships, and whether the seller may correct it. It may keep a correction longer | `ship_to.rs`, `pick_sources.rs` |
 | `POST /account/sales/channel-postage/ship-to/correct` | The address of such an order is corrected, or the marketplace's is used again | `ship_to.rs` |
@@ -358,7 +360,7 @@ stored it.
 
 1. `documents` tells one slip for each package, in the order of the batch, and which packages each sheet of
    labels has. A sheet is of one size and one mode, for each hundred packages, so a part always names the
-   same packages. Nothing is bought, and the labels themselves are sent by the TypeScript.
+   same packages. Nothing is bought.
 2. A package with an order that cannot be read any longer, or that was cancelled, has no slip and is counted in
    `omittedCount`.
 3. A slip has the address its label was bought for. A correction cannot change while the label stands, so when the
@@ -369,6 +371,42 @@ stored it.
 5. What each card is comes from the same sources as the pick list. When they cannot be read, a line has only
    what its order says, and `cardDetailsIncomplete` is set. The slip of a second box lists no cards.
 6. How a package was packed and sent, and what its channel made of it, is read from the package's own events.
+
+## How labels are put on a sheet
+
+1. `labels` answers one PDF with a page of the stock's size for each page of each label: 4 by 6 inches for a parcel,
+   7 by 3 for a letter. A label is turned when it lies the other way, scaled to fit and centred. It has the packages
+   that `documents` counts for that sheet. No label is left out: when one cannot be had, there is no sheet.
+2. A label is read only from the host that EasyPost keeps its files on, over HTTPS, without the key, and no redirect
+   is followed. It has 15 seconds and at most 5 MiB, and all of a sheet have 32 MiB and 250 pages. Four are asked
+   for at once and read together once there is room for all four. The next four follow when these are drawn.
+3. A label may be a PDF, a PNG or a JPEG, by its first bytes. A JPEG goes into the sheet as it is, and so does
+   the packed picture of a PNG in gray, in colors or of a palette, for a PDF knows how a PNG prepares its rows. A PNG
+   of 16 bits, with something seen through or stored in passes is decoded, row by row but for the last, and packed
+   again.
+4. An image has at most 40 million points. One that is larger or damaged is 503 `labels_unavailable`: a PNG has
+   every chunk up to its end, each that carries the picture with a right checksum, and unpacks to exactly its
+   points; a JPEG has a frame, a scan and an end mark. A whole PNG that takes more than three times its size and
+   256 KiB when it is packed again, or whose rows or palette are not what a PDF can show, is left to the
+   TypeScript API.
+5. What a PDF says is not believed. `label_sheets/document.rs` finds its objects where they stand, reads no table of
+   where they should be and looks up no length. They stay the bytes they are, and what a page refers to is copied
+   word by word. Limits hold for one document: 20,000 objects, those that are replaced later counted too, 2 MiB in
+   all its streams of objects, 2 MiB in the pages made of several streams, 64 MiB read again for what it refers to
+   more than once, 128 brackets in each other, 512 KiB for one object without its stream, and on the sheet twice
+   its own size and 256 KiB.
+6. A PDF with a password, and one that passes such a limit, is left to the TypeScript API with the whole request.
+   So is one whose page is made of several streams, or whose streams of objects are packed, in another way than
+   plain Flate, and one that lists a page twice. Nothing was stored by then.
+7. A sheet takes as much of the host's memory as it needs, and counts all of it before it is taken: the documents on
+   their way, one document's limits, and the sheet so far. It is kept and sent in parts, so there is never a second
+   copy of it, and its answer has no `Content-Length`. The most a request may have is the room for large answers,
+   32 MiB of a host with 128. A sheet that needs more is left to the TypeScript API. With a larger room the same code
+   makes larger sheets, up to the 32 MiB of labels.
+8. A label is drawn on a thread of its own, which nothing stops from outside. So it looks whether its caller has
+   left at each object, piece of a picture and row, and ends there. Until then it keeps the document, the sheet so
+   far and the picture it is at, although the request's room was given back. The longest step is a PNG stored in
+   passes, which is decoded in one piece of at most 32 MiB.
 
 ## Where a channel's order ships
 
@@ -673,7 +711,10 @@ Of the others:
    `selection_unavailable`, an order that has no room for one 409 `return_blocked` with how it stands in `returns`,
    and a label that cannot be given back 409 `not_voidable`. Without a price it is 503 `rates_unavailable`. A review or
    a confirmation that only JavaScript reads as JSON is left to the TypeScript API, because it may name such a part.
-24. A wallet that is not set up is a failure of this host's configuration, so a review never says that wallet payments
+24. A page of a label's PDF whose sides do not begin at 0 is drawn from where they begin. A PNG that can go on
+   the sheet as it is packed does, where the TypeScript writes three colors of eight bits for each of its points. What
+   is printed is the same.
+25. A wallet that is not set up is a failure of this host's configuration, so a review never says that wallet payments
    are off. The TypeScript API does.
 
 A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API, as the

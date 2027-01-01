@@ -85,11 +85,18 @@ const retiredRunners = new Set([
   "job:inventory.import-product-resolution-maintenance.lane-1",
 ]);
 type RunnerCensus = Record<
-  keyof (typeof baseline.profiles)["proof:enabled"],
+  keyof (typeof baseline.profiles)["proof:enabled"] | "outbound-jobs",
   { name: string; lease: string; intervalMs: number | null }[]
 >;
 function expectedCensus(profile: "landing" | "proof" | "public", enabled = true) {
-  const expected: RunnerCensus = structuredClone(baseline.profiles[`${profile}:${enabled ? "enabled" : "disabled"}`]);
+  const recorded = structuredClone(baseline.profiles[`${profile}:${enabled ? "enabled" : "disabled"}`]);
+  // The lanes that send listing changes left the group of the long jobs for one of their own.
+  const sends = ({ name }: { name: string }) => name.startsWith("job:channels.outbound-operations.");
+  const expected: RunnerCensus = {
+    ...recorded,
+    jobs: recorded.jobs.filter((runner) => !sends(runner)),
+    "outbound-jobs": recorded.jobs.filter(sends),
+  };
   for (const group of ["scheduled", "inventory-jobs"] as const)
     expected[group] = expected[group].filter(({ name }) => !retiredRunners.has(name));
   if (profile !== "landing")
@@ -765,6 +772,7 @@ describe("static worker job registry", () => {
     expect(result.scheduled).toEqual([]);
     expect(result.dispatch).toEqual([]);
     expect(result["inventory-jobs"]).toEqual([]);
+    expect(result["outbound-jobs"]).toEqual([]);
   });
   it("retains generic infrastructure call sites and uses the tested composition exactly once", () => {
     const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
