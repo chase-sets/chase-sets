@@ -72,18 +72,58 @@ async fn take(db: &Pool, call: &ToolCall) -> Result<Value, Stopped> {
     Ok(answer)
 }
 
-/// The arguments fit the catalog's schema, which says nothing of an id's kind and nothing of blanks.
+/// How many references one call names at most.
+const MOST_AT_ONCE: usize = 50;
+
+/// The arguments fit the catalog's schema, which says nothing of an id's kind, of how long a list may be and of texts
+/// that are empty.
 fn asked(call: &ToolCall) -> Result<Asked, Stopped> {
     let item = call.id("catalogItemId", "cat")?;
-    if let Some(issue) = unconfirmed(&call.arguments) {
-        return Err(Stopped::Told(listed(&[issue])));
-    }
     let sent = call.arguments.get("references").unwrap_or(&Value::Null);
+    let issues = unconfirmed(&call.arguments).into_iter();
+    let issues: Vec<Value> = issues.chain(unfit(sent)).collect();
+    if !issues.is_empty() {
+        return Err(Stopped::Told(listed(&issues)));
+    }
     without_nul(sent).map_err(|refused| Stopped::Told(refused.0))?;
     let keys = sent.as_array().into_iter().flatten().map(key);
     Ok(Asked {
         item,
         keys: keys.collect::<Result<_, _>>()?,
+    })
+}
+
+/// What the tool's own schema has against the list: each empty text, and then its length.
+fn unfit(sent: &Value) -> Vec<Value> {
+    let list = sent.as_array().map_or(&[][..], Vec::as_slice);
+    let empty = |(at, one): (usize, &Value)| {
+        let names = ["providerKey", "externalKey"].into_iter();
+        let names = names.filter(|name| one[*name].as_str() == Some(""));
+        let issues = names.map(|name| short(json!(["references", at, name])));
+        issues.collect::<Vec<_>>()
+    };
+    let mut issues: Vec<Value> = list.iter().enumerate().flat_map(empty).collect();
+    if list.len() > MOST_AT_ONCE {
+        issues.push(json!({
+            "origin": "array",
+            "code": "too_big",
+            "maximum": MOST_AT_ONCE,
+            "inclusive": true,
+            "path": ["references"],
+            "message": format!("Too big: expected array to have <={MOST_AT_ONCE} items"),
+        }));
+    }
+    issues
+}
+
+fn short(path: Value) -> Value {
+    json!({
+        "origin": "string",
+        "code": "too_small",
+        "minimum": 1,
+        "inclusive": true,
+        "path": path,
+        "message": "Too small: expected string to have >=1 characters",
     })
 }
 
@@ -107,31 +147,20 @@ fn fits(pair: &Pair) -> Result<(), Stopped> {
         ("providerKey", &pair.provider),
         ("externalKey", &pair.external),
     ];
-    let issues = texts.into_iter().filter_map(|(name, text)| {
-        let (code, bound, last, words) = match text.chars().count() {
-            0 => (
-                "too_small",
-                "minimum",
-                1,
-                "Too small: expected string to have >=",
-            ),
-            count if count > MOST => (
-                "too_big",
-                "maximum",
-                MOST,
-                "Too big: expected string to have <=",
-            ),
-            _ => return None,
-        };
-        Some(json!({
-            "origin": "string",
-            "code": code,
-            bound: last,
-            "inclusive": true,
-            "path": [name],
-            "message": format!("{words}{last} characters"),
-        }))
-    });
+    let issues = texts
+        .into_iter()
+        .filter_map(|(name, text)| match text.chars().count() {
+            0 => Some(short(json!([name]))),
+            count if count > MOST => Some(json!({
+                "origin": "string",
+                "code": "too_big",
+                "maximum": MOST,
+                "inclusive": true,
+                "path": [name],
+                "message": format!("Too big: expected string to have <={MOST} characters"),
+            })),
+            _ => None,
+        });
     let issues: Vec<Value> = issues.collect();
     match issues.is_empty() {
         true => Ok(()),
@@ -258,6 +287,35 @@ pub mod tests {
             let message = "Too big: expected string to have <=2048 characters";
             assert_eq!(refused[0]["message"], message);
         }
+    }
+
+    #[test]
+    fn a_list_is_judged_whole_before_any_key_is() {
+        let issues = |change: Value| {
+            let refused = sent(change).unwrap_err();
+            let refused: Vec<Value> = serde_json::from_str(&refused).unwrap();
+            let named = refused
+                .iter()
+                .map(|one| format!("{} {}", one["code"].as_str().unwrap(), one["path"]));
+            named.collect::<Vec<_>>()
+        };
+        let mut keys = vec![reference("p", "a"); 51];
+        assert_eq!(
+            issues(json!({ "references": keys })),
+            [r#"too_big ["references"]"#]
+        );
+        keys[1] = reference("", "");
+        keys[2] = reference("p", &"a".repeat(MOST + 1));
+        let all = json!({ "references": keys, "confirmed": false });
+        let expected = [
+            r#"invalid_value ["confirmed"]"#,
+            r#"too_small ["references",1,"providerKey"]"#,
+            r#"too_small ["references",1,"externalKey"]"#,
+            r#"too_big ["references"]"#,
+        ];
+        assert_eq!(issues(all), expected);
+        keys.truncate(1);
+        assert!(sent(json!({ "references": vec![keys.remove(0); 50] })).is_ok());
     }
 
     #[test]

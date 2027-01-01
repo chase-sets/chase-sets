@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { keysOf, sameKept, throwAway } from "./agent-call-logs";
 import { expected, nobody, told, unavailable, wrong } from "./agent-calls";
 import {
@@ -328,6 +329,7 @@ export async function failures(bench: Bench) {
 export async function stored(bench: Bench) {
   const { compare, databases, sync } = bench;
   await sync();
+  await links(bench);
   const whole = (table: string, order: string) =>
     `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${order}`;
   for (const [name, context, sql] of [
@@ -353,6 +355,34 @@ export async function stored(bench: Bench) {
     const rows = await compare.rows(name, (side) => databases.on(side, context), sql);
     compare.note(`${name} at all`, rows > 10 ? null : `only ${rows}`);
   }
+}
+
+/** Each link that is stored is known by the hash of what was sent, or else of what nobody was sent, on both sides alike. */
+async function links({ compare, databases }: Bench) {
+  const [typescript, native] = await Promise.all(
+    sides.map(async (side) => {
+      const mails = await databases
+        .on(side, "auth")
+        .query<{
+          token: string | null;
+        }>("SELECT substring(message_json::text FROM 'invite_[0-9a-f]{36}') AS token FROM notification_outbox");
+      const sent = mails.rows.map(({ token }) =>
+        createHash("sha256")
+          .update(token ?? "")
+          .digest("hex"),
+      );
+      const stored = await databases.on(side, "identity").query<{ hash: string }>(
+        `SELECT payload->>'tokenHash' AS hash FROM event_store_events
+          WHERE event_type = 'identity.invitation.acceptance-token-issued' ORDER BY global_position`,
+      );
+      return stored.rows.map(({ hash }) => ({ hash, isSent: sent.includes(hash) }));
+    }),
+  );
+  const became = (all: typeof typescript) => all!.map(({ isSent }) => (isSent ? "sent" : "kept")).join(" ");
+  const said = became(native);
+  compare.note("the links", said === became(typescript) ? null : `are ${said}, not ${became(typescript)}`);
+  compare.note("the links that were sent", said.split("sent").length > 5 ? null : `are ${said}`);
+  for (const [n, { hash }] of typescript!.entries()) if (native![n]) compare.twins.pair(hash, native![n].hash);
 }
 
 async function alone({ compare }: Bench, name: string, ask: Ask, door: Door = "front"): Promise<Answers> {
@@ -430,6 +460,8 @@ export async function left(bench: Bench) {
     ["the route that invites again is left", except("POST /api/identity/invitations/{id}/resend"), [inviteAgain]],
   ] as const) {
     await bench.restart(settings);
+    // The host before this one may have kept its last call a little later.
+    await throwAway(bench);
     for (const tool of changes) {
       const its = `${tool}, where ${name}`;
       const relayed = (those as readonly Change[]).includes(tool);
