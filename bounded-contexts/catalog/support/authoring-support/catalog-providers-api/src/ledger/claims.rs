@@ -1,6 +1,6 @@
 //! What a count is admitted by, read in the transaction that keeps it.
 
-use super::{Books, unread};
+use super::{Books, passing, unread};
 use catalog_scope_sync_count_quote::{
     AllocationRow, COUNT_LEDGER_APPROVAL_SQL, COUNT_LEDGER_CLAIM_SPEND_SQL,
     COUNT_LEDGER_DEBIT_ID_SQL, COUNT_LEDGER_EXECUTIONS_SQL, COUNT_LEDGER_ORDINARY_DEBITS_SQL,
@@ -24,7 +24,7 @@ impl Books {
     ) -> Result<Vec<Row>, Failed> {
         let binds = binds.each_ref().map(|bind| (bind as _, Type::TEXT));
         let binds: &[Param<'_>] = &binds;
-        Ok(self.session().query(sql, binds).await?)
+        Ok(passing(self.session(), sql, binds).await?)
     }
 
     async fn counted<const N: usize>(

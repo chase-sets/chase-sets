@@ -4,7 +4,6 @@
 
 mod claims;
 
-use crate::daily::Connection;
 use catalog_control_plane_readiness::{
     readiness::ProviderUsageObservation,
     scrydex_usage_ledger::{ScrydexUsageLedgerError, retain_scrydex_usage_observation},
@@ -18,8 +17,9 @@ use catalog_scope_sync_count_quote::{
 };
 use chase_sets_api_mounts::Failed;
 use chase_sets_catalog_api::dates;
+use chase_sets_catalog_integration_jobs_runner::postgres::Reads;
 use chase_sets_catalog_scope_sync_batch_runner::postgres::counts;
-use chase_sets_event_store::{DbError, Param, Pool, Session, Type, column};
+use chase_sets_event_store::{DbError, Param, Pool, Row, Session, Type, column};
 use chase_sets_projection_runner::postgres::Error;
 use tokio::sync::Mutex;
 
@@ -73,9 +73,28 @@ pub async fn new_id(session: &mut Session) -> Result<String, DbError> {
     column(rows.first().ok_or(DbError::Column)?, 0)
 }
 
+/// The connection of one transaction. Its rows are dropped as soon as they are read, so they count towards
+/// the request only until then: a request may keep hundreds of counts one after another.
+struct Passing(Mutex<Session>);
+
+impl Reads for Passing {
+    async fn read(&self, sql: &'static str, binds: &[Param<'_>]) -> Result<Vec<Row>, Error> {
+        let rows = passing(&mut *self.0.lock().await, sql, binds).await;
+        rows.map_err(|_| Error::Database)
+    }
+}
+
+async fn passing(
+    session: &mut Session,
+    sql: &str,
+    binds: &[Param<'_>],
+) -> Result<Vec<Row>, DbError> {
+    session.query_into(sql, binds, |rows| rows).await
+}
+
 /// One open transaction.
 pub struct Books {
-    session: Connection,
+    session: Passing,
     /// For the one event it keeps.
     event_id: Option<String>,
 }
@@ -86,7 +105,7 @@ impl Books {
         session.begin().await?;
         let event_id = Some(new_id(&mut session).await?);
         Ok(Self {
-            session: Connection(Mutex::new(session)),
+            session: Passing(Mutex::new(session)),
             event_id,
         })
     }

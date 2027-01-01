@@ -223,6 +223,26 @@ export const acquiredCounts = withScrydex(async (bench, scrydex) => {
   await pay("all of what was asked for meanwhile", made, 0, whole, 409);
   await afresh();
 
+  // What was stopped after the quote is told by the TypeScript API, and nothing is stored or asked for.
+  made = await quoted("a unit that is stopped");
+  await host({ CATALOG_INTEGRATION_IMPORTS_DISABLED: "scrydex" });
+  for (const [name, more] of [
+    ["a unit that is stopped", {}],
+    ["all of a unit that is stopped", whole],
+  ] as const) {
+    for (const side of sides) scrydex.asked(side);
+    const stopped = it.paying(made, { periodReserve: await reserve(), ...more });
+    await compare.same(name, 500, stopped, { relayed: true });
+    for (const side of sides) {
+      const times = it.paidFor(side).length;
+      compare.note(name, times === 0 ? null : `${side} asked ${times} times`);
+    }
+    await it.kept(name);
+  }
+  await host();
+  is("a unit that is open again", await pay("a unit that is open again", made, 2), "complete");
+  await afresh();
+
   await host({ DATABASE_POOL_MAX: "1", DATABASE_POOL_CONNECTION_TIMEOUT_MS: "5000" });
   made = await quoted("with one connection");
   is("with one connection", await pay("with one connection", made, 2), "complete");
@@ -266,11 +286,10 @@ export const answeredCounts = withScrydex(async (bench, scrydex) => {
       scrydex.answer(told(reply));
       is(how, await pay(how, made, 1, more), state);
       await read(how, made);
-      // Whoever pays again pays for what was not asked, if for anything.
+      // What was asked for is not asked for again for a while, whatever came of it.
       scrydex.answer(told());
       const again = await quoted(`${how}, again`);
-      const isOpen = state === "uncertain";
-      is(`${how}, again`, await pay(`${how}, again`, again, isOpen ? 0 : 2), isOpen ? "failed" : "complete");
+      is(`${how}, again`, await pay(`${how}, again`, again, 0), "failed");
       await afresh();
     }
   for (const [name, text] of [
