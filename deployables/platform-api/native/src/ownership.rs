@@ -2,6 +2,7 @@
 //! TypeScript API, so an unlisted method or path always reaches the server that knows it.
 
 use chase_sets_api_mounts::{Context, Mount, Relayed, Rule, coerce};
+use chase_sets_event_store::room::Sizes;
 use corten::http::{HeaderMap, Method};
 use std::fmt;
 
@@ -39,6 +40,8 @@ pub struct Ownership {
     contexts: Vec<&'static Context>,
     routes: Vec<Route>,
     relayed: Vec<&'static Relayed>,
+    /// What the answers of this host may hold.
+    sizes: Sizes,
 }
 
 /// A route handed back stays known, so that a broader one of its context does not answer for it.
@@ -143,6 +146,11 @@ impl Ownership {
         self.relayed.retain(|one| *one != taken);
     }
 
+    /// Takes as large bodies as there is room for.
+    pub fn has_room(&mut self, sizes: Sizes) {
+        self.sizes = sizes;
+    }
+
     /// Whether any change of this context is made here. A route that is not a `GET` counts as one, as in
     /// `<context>:writes`.
     pub fn makes_changes(&self, context: &str) -> bool {
@@ -204,7 +212,9 @@ impl Ownership {
         if self.relayed.iter().any(|one| {
             one.method == *method
                 && matches(one.path, path)
-                && one.asked.is_none_or(|asked| asked.by(query, headers))
+                && one
+                    .asked
+                    .is_none_or(|asked| asked.by(query, headers, self.sizes))
         }) {
             return None;
         }

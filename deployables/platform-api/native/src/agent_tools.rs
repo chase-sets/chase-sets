@@ -95,7 +95,7 @@ pub static CONTEXT: Context = Context {
             Relayed {
                 method: Method::POST,
                 path: TALK,
-                asked: Some(Asked::Larger(LONGEST)),
+                asked: Some(Asked::Larger(room::Most::fixed(LONGEST))),
             },
         ],
         projections: &[],

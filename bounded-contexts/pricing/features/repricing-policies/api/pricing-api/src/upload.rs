@@ -14,15 +14,19 @@ use chase_sets_api_mounts::{
     money,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{DbError, Param, Pool, Session, Type, column};
+use chase_sets_event_store::{DbError, Param, Pool, Session, Type, column, room::Most};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-/// A page sends a file of at most 16 MiB as a text in JSON, where a character can take two.
-const LARGEST: usize = 34 * 1024 * 1024;
+/// A larger one is left to the TypeScript API before it counts as an upload. A page sends a file of at most
+/// 16 MiB as a text in JSON, where a character can take two, and 34 MiB is what that API takes.
+pub const LARGEST: Most = Most {
+    usual: 10 * 1024 * 1024,
+    ever: 34 * 1024 * 1024,
+};
 
 pub const LIMITED: &str = "Too many bulk reprice uploads. Try again shortly.";
 pub const UNREAD: &str = "Request failed.";
@@ -290,7 +294,7 @@ pub async fn start(db: &Pool, call: Call) -> Result<Answer, Failed> {
     }
     let key = call.header("idempotency-key").filter(|key| !key.is_empty());
     let content_type = call.header("content-type").unwrap_or_default();
-    let body = match call.body.read_up_to(LARGEST).await {
+    let body = match call.body.read_up_to(LARGEST.here()).await {
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };

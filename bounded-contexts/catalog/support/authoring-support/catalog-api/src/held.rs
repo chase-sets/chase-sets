@@ -10,7 +10,7 @@ use chase_sets_event_store::{
     room::{changes_only_databases, makes},
 };
 pub use file::LARGEST;
-use file::{File, Held, Unread, folded};
+use file::{File, Held, Kept, Unread, folded};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 
@@ -154,13 +154,14 @@ impl Told {
 /// `POST /scope-sync-batches/resolve-held-sets`
 pub async fn resolve(db: &Pool, call: Call) -> Result<Answer, Stop> {
     let content_type = call.header("content-type").unwrap_or_default();
-    let body = match call.body.read_up_to(LARGEST).await {
+    let body = match call.body.read_up_to(LARGEST.here()).await {
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
     changes_only_databases();
     // A large file takes a while, in which its thread answers nobody else.
-    let read = tokio::task::spawn_blocking(move || file::read(&content_type, &body)).await;
+    let most = Kept::here();
+    let read = tokio::task::spawn_blocking(move || file::read(&content_type, &body, most)).await;
     let file = match read.map_err(|_| Failed("a file of sets could not be read".into()))? {
         Ok(file) => file,
         Err(Unread::Left) => return Ok(Answer::relayed()),

@@ -306,7 +306,13 @@ export async function files(bench: Bench) {
     "header-missing-required-column",
   );
   await compare.same("a byte more", 200, upload(bench, own.live, "a".repeat(most + 1)), relayed);
-  await compare.same("more than anybody reads", 413, upload(bench, own.live, "a".repeat((16 << 20) + 1)), relayed);
+  const over = upload(bench, own.live, "a".repeat((16 << 20) + 1));
+  await compare.same("more than anybody reads", 413, over, relayed);
+  await bench.restart({ PLATFORM_API_NATIVE_ANSWERS_MIB: "256" });
+  await compare.same("more than anybody reads, where there is more memory", 413, over);
+  const more = upload(bench, own.live, `${"a".repeat(1_023)}\n`.repeat(9 << 10));
+  await taken(bench, "9 MiB, where there is more memory", more, "header-missing-required-column");
+  await bench.restart();
   await alike(bench, "after what was left to the other host");
 }
 
