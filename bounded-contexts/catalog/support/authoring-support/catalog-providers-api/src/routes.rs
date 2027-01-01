@@ -15,7 +15,7 @@ use chase_sets_api_mounts::{
     Relayed, Rule, Setting, Waits,
 };
 use chase_sets_catalog_api::{
-    PROJECTIONS, SEND_WINDOW, dates,
+    PROJECTIONS, dates,
     requests::{ATTENTION_QUEUE, Stop, any},
 };
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{Controls, EVIDENCE_SETTINGS};
@@ -36,7 +36,7 @@ const TEAM: &str = "SCRYDEX_TEAM_ID";
 const STAND_IN: &str = "NATIVE_SCRYDEX_ACCOUNT_BASE_URL";
 /// Whether the TypeScript API has a key and a team for Scrydex: `present` or `missing`. It holds neither.
 const CREDENTIALS: &str = "NATIVE_SCRYDEX_CREDENTIALS";
-const OWN: [&str; 5] = [KEY, TEAM, STAND_IN, SEND_WINDOW, CREDENTIALS];
+const OWN: [&str; 4] = [KEY, TEAM, STAND_IN, CREDENTIALS];
 
 /// Each may be missing, which has a meaning of its own.
 const SETTINGS: [Setting; EVIDENCE_SETTINGS.len() + OWN.len()] = {
@@ -136,16 +136,13 @@ struct Key {
 
 impl Able {
     /// None without a key and a team, unless it is said that there are none. None also with a setting that
-    /// cannot be read, where a check may not be kept, and where a request to a provider needs a permit.
+    /// cannot be read, and where a check may not be kept.
     fn of(setting: impl Fn(&str) -> Option<String>) -> Option<Self> {
         let set = |name: &str| {
             let value = setting(name)?;
             let value = js::trim(&value);
             (!value.is_empty()).then(|| value.to_owned())
         };
-        if set(SEND_WINDOW).is_some_and(|value| value != "false") {
-            return None;
-        }
         let key = match (set(CREDENTIALS).as_deref(), set(KEY).zip(set(TEAM))) {
             (None | Some("present"), Some((key, team))) => {
                 let environment = set("DEPLOYMENT_ENVIRONMENT").or_else(|| set("NODE_ENV"))?;

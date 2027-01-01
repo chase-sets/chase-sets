@@ -82,11 +82,9 @@ async fn answer(
     clock: Arc<impl Fn() -> String + Send + Sync>,
 ) -> WireAnswer {
     let mut audience = None;
-    let mut window = None;
     for (key, value) in form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()) {
         match &*key {
             "audience" if audience.is_none() => audience = Some(value),
-            "provider-send-window" if window.is_none() => window = Some(value),
             _ => {}
         }
     }
@@ -98,7 +96,6 @@ async fn answer(
         }),
         Query {
             audience: audience.as_deref(),
-            provider_send_window: window.as_deref(),
         },
         copy,
         || clock(),

@@ -4,7 +4,7 @@
 
 use std::future::Future;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{
     Value,
     value::{RawValue, to_raw_value},
@@ -60,7 +60,6 @@ pub struct Authenticated<'a> {
 #[derive(Default)]
 pub struct Query<'a> {
     pub audience: Option<&'a str>,
-    pub provider_send_window: Option<&'a str>,
 }
 
 pub struct CopyTemplates {
@@ -73,9 +72,6 @@ pub struct CopyTemplates {
 pub trait Sources: Sync {
     type Error: Send;
 
-    fn provider_send_window(
-        &self,
-    ) -> impl Future<Output = Result<Option<Box<RawValue>>, Self::Error>> + Send;
     fn readiness(&self) -> impl Future<Output = Result<Box<RawValue>, Self::Error>> + Send;
     fn profile_reviews(
         &self,
@@ -124,38 +120,6 @@ pub async fn get<S: Sources>(
     if !actor.permissions.contains(&"catalog.view") {
         return Ok(refusal(403, "authorization_forbidden", "Forbidden."));
     }
-    let window = sources
-        .provider_send_window()
-        .await
-        .map_err(ReadError::Source)?
-        .unwrap_or_else(|| {
-            RawValue::from_string(r#"{"state":"unavailable"}"#.to_owned())
-                .expect("fixed window sentinel")
-        });
-    if query.provider_send_window == Some("true") {
-        #[derive(Deserialize)]
-        struct WindowState {
-            state: String,
-        }
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Window<'a> {
-            provider_send_window: &'a RawValue,
-        }
-        let state =
-            serde_json::from_str::<WindowState>(window.get()).map_err(ReadError::SourceDocument)?;
-        let status = if state.state == "unavailable" {
-            503
-        } else {
-            200
-        };
-        return json_reply(
-            status,
-            &Window {
-                provider_send_window: &window,
-            },
-        );
-    }
 
     let scope = actor.job_scope;
     let (readiness, profiles, recent, active) = futures_util::try_join!(
@@ -177,7 +141,6 @@ pub async fn get<S: Sources>(
             .map(to_raw_value)
             .transpose()
             .map_err(ReadError::SourceDocument)?,
-        provider_send_window: window,
         activity: Activity::from_reads(
             query.audience == Some("daily"),
             recent,

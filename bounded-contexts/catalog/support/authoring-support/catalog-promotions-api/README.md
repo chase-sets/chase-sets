@@ -137,9 +137,8 @@ has, and refuses to search without them.
 19. The versions of the provider are locked before they are looked at, so nobody changes one between the look and
     the change.
 
-The routes that store a job are answered here only where no setting stops the work or binds it to a
-send window, and a version is put in force here only where none stops that. The host gets the settings that
-`admission.rs` lists, which must be the ones the TypeScript API has. Where one of them stops a route, that route
+The routes that store a job are answered here only where no setting stops the work, and a version is put in
+force here only where none stops that. The host gets the settings that `admission.rs` lists, which must be the ones the TypeScript API has. Where one of them stops a route, that route
 stays with the TypeScript API, which tells what is stopped.
 
 What may run and what a provider has are told without waiting for a write that the caller names, because no event

@@ -21,7 +21,7 @@ use chase_sets_api_mounts::{
 use chase_sets_catalog_api::requests::{active_imports, profile_reviews, recent_imports};
 use chase_sets_event_store::Pool;
 use http::StatusCode;
-use serde_json::{Value, json, value::RawValue};
+use serde_json::{Value, value::RawValue};
 
 /// The page of the daily work leaves out what became of the profiles.
 const DAILY: &str = "daily";
@@ -29,7 +29,6 @@ const DAILY: &str = "daily";
 pub async fn told(asking: &Asking, caller: &Caller, query: &Query) -> Result<Answer, Failed> {
     let query = read::Query {
         audience: query.get("audience"),
-        provider_send_window: query.get("provider-send-window"),
     };
     Ok(match document(asking, caller, query).await? {
         Some((status, told)) => Answer::new(status, told),
@@ -117,11 +116,6 @@ impl Read<'_> {
 
 impl Sources for Read<'_> {
     type Error = Failed;
-
-    /// Nothing is answered here where requests to a provider need a window.
-    async fn provider_send_window(&self) -> Result<Option<Box<RawValue>>, Failed> {
-        raw(&json!({ "state": "disabled" })).map(Some)
-    }
 
     async fn readiness(&self) -> Result<Box<RawValue>, Failed> {
         raw(&self.asking.readiness().await?)

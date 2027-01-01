@@ -42,7 +42,6 @@ struct Case {
     method: String,
     query: String,
     permissions: Option<Vec<String>>,
-    window: Option<Value>,
     legacy: bool,
     installed_sources: bool,
     #[serde(default)]
@@ -55,7 +54,6 @@ type Calls = Arc<Mutex<Vec<&'static str>>>;
 
 struct Fixture {
     input: Arc<Input>,
-    window: Option<Value>,
     legacy: bool,
     installed_sources: bool,
     fail_readiness: bool,
@@ -103,13 +101,6 @@ impl Fixture {
 
 impl Sources for Fixture {
     type Error = &'static str;
-
-    async fn provider_send_window(&self) -> Result<Option<Box<RawValue>>, Self::Error> {
-        if self.window.is_some() {
-            self.called("window");
-        }
-        self.window.as_ref().map(raw).transpose()
-    }
 
     async fn readiness(&self) -> Result<Box<RawValue>, Self::Error> {
         self.called("readiness");
@@ -174,7 +165,6 @@ async fn wire(input: Arc<Input>, case: &Case) -> Result<Value, &'static str> {
     let calls = Calls::default();
     let source = Fixture {
         input: Arc::clone(&input),
-        window: case.window.clone(),
         legacy: case.legacy,
         installed_sources: case.installed_sources,
         fail_readiness: case.fail_readiness,

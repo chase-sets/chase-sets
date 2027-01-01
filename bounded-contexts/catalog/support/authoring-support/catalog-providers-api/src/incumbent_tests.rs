@@ -14,7 +14,6 @@ const LIMITS: &str = observations!("api/admin/admin-control-plane-read-model-slo
 const MANIFEST: &str = include_str!("../../../../context.json");
 const LOAD: &str = observations!("api/route-modules/control-plane-overview-load.ts");
 const OVERVIEW: &str = observations!("api/admin/admin-control-plane-overview.ts");
-const WINDOW: &str = observations!("api/providers/provider-send-runtime.ts");
 const JOBS: &str = observations!("api/source-observation-integration-job-runtime.ts");
 const WORDS: &str = observations!("ui/localization/locales/en/api-detail-mapping.ts");
 const JOB_STORE: &str =
@@ -118,12 +117,6 @@ fn the_typescript_is_the_one_this_follows() {
             "export function buildCatalogIntegrationControlPlaneOverview(",
             "\n    status: \"unknown\",\n    diagnosticCodes: [],\n",
             0x84be_d2a8_37ba_211c,
-        ),
-        (
-            WINDOW,
-            "export async function readProviderSendWindow(",
-            "\n}\n",
-            0xab9c_91bc_15a4_c562,
         ),
         (
             JOBS,
