@@ -172,8 +172,14 @@ export function matchPokemonCardProducts(
       exclude([chosen], "catalog-item-has-another-product");
       continue;
     }
+    if (without.length === 0) continue;
+    // A product that is already here keeps its links, but gives no further one unless it is named as new ones are.
+    if (!named.includes(chosen)) {
+      exclude([chosen], "card-name-differs");
+      continue;
+    }
     const productId = String(chosen.product.productId);
-    if (isNew && holdersOfProduct.has(productId)) {
+    if ((holdersOfProduct.get(productId) ?? []).some(({ catalogItemId }) => !held.has(catalogItemId))) {
       exclude([chosen], "marketplace-product-on-another-item");
       continue;
     }

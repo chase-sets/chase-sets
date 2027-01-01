@@ -140,6 +140,27 @@ describe("matching a set's TCGplayer cards to Pokemon Items", () => {
     });
   });
 
+  it("adds no finish to a product it has unless every name and key is free to confirm it", () => {
+    const standard = item("Mew", "7", "standard");
+    const kept: [string, string] = ["7/standard", "product:1"];
+    const mew = card(1, "Mew", "007/101");
+    expect(match([mew], [standard, item("Mewtwo", "7", "reverse-holo")], [kept])).toEqual({
+      links: [kept],
+      left: [[1, "card-name-differs"]],
+    });
+    const printings = [standard, item("Mew", "7", "reverse-holo")];
+    expect(match([card(1, "Mewtwo", "007/101")], printings, [kept])).toEqual({
+      links: [kept],
+      left: [[1, "card-name-differs"]],
+    });
+    expect(match([mew], printings, [kept, ["elsewhere", "product:1:reverse-holofoil"]])).toEqual({
+      links: [kept],
+      left: [[1, "marketplace-product-on-another-item"]],
+    });
+    // With nothing to add, a product that is linked already is not listed as left out.
+    expect(match([card(1, "Mewtwo", "007/101")], [standard], [kept])).toEqual({ links: [kept], left: [] });
+  });
+
   it("does not choose between two products or two Items", () => {
     const printings = [item("Mew", "7", "standard"), item("Mew", "7", "reverse-holo")];
     const twins = [card(1, "Mew", "007/101"), card(2, "Mew (Secret)", "007/101")];
