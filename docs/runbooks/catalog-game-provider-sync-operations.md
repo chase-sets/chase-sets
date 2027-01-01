@@ -99,6 +99,8 @@ Operator-visible diagnostics may include provider key, unit key, readiness state
 
 For paid/credited transports (Scrydex), every request uses credits, so imports must be bulk-first and preflighted. Scrydex imports must use bulk/list/search pagination with the highest safe page size and minimal selected fields whenever the provider can return the required data for the selected source scope. Operators should reject or block an import plan that shows one-call-per-card, one-call-per-variant, or one-call-per-sealed-product behavior as the normal path; per-record fallback requires a visible reason and call impact before import.
 
+A Scrydex import runs through a Scope Sync Batch, which holds its credit limit. Starting one directly, or retrying or resuming its job, answers `credit_limit_required`; retry the set in its batch instead. Confirming the same plan again while its batch is queued or running returns that batch. A batch that shares a set and its Scrydex unit with one still queued or running, or with a cancelled one whose import has not stopped yet, is refused with `scope_sync_batch_overlap` and that batch's id: wait until it has finished, or cancel it.
+
 Before starting a Scrydex import from the shared Catalog importer, confirm:
 
 1. Scrydex credential readiness is `configured`, with only a redacted secret reference shown.
