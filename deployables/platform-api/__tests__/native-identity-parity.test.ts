@@ -45,6 +45,7 @@ describeParity(
     "reads after a write": async () => (await changes()).readAfterWrite,
     "what an account may do beyond its role": async () => (await administrators()).given,
     "which text of a consent is in force": async () => (await administrators()).enforced,
+    "a text that is put in force": async () => (await administrators()).putInForce,
     "a profile that changes": async () => (await changes()).changed,
     "founder numbers that run out": async () => (await changes()).full,
     "changes that are none": async () => (await attempts()).refused,

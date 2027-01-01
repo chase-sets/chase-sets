@@ -351,12 +351,14 @@ const operator = {
   tenantId: "tnt_identity",
   audit: { performedByUserId: id("usr", 9), forAccountId: accounts.platform },
 } as unknown as EventStoreContext;
+/** How a text is registered before it is put in force. */
+const inWords = "{ version: string matching /^v[1-9][0-9]*$/ }";
 /** Says of a text on both sides that it is in force, in a version that was published or in another. */
 export async function enforce({ databases }: Bench, one: Text, version = "v1") {
   // Neither host reads a history whose times have more than milliseconds.
   const at = new Date(ago(day)).toISOString();
   const activation = { version, documentId: "pol_parity", activatedAt: at, actorUserId: id("usr", 9) };
-  const registration = { contextName: "identity", schemaSummary: "parity", registeredAt: at };
+  const registration = { contextName: "identity", schemaSummary: inWords, registeredAt: at };
   for (const side of sides) {
     const pool = databases.on(side, "identity");
     const { rows } = await pool.query<{ version: number }>(
@@ -497,6 +499,62 @@ export async function enforced(bench: Bench) {
     await databases
       .on(side, "identity")
       .query("DELETE FROM identity_consent_current_states WHERE policy_key = $1", [terms]);
+}
+
+/**
+ * The published version of a text is put in force from the day on that it is for, by a document that names it. Before
+ * that day no version is, whatever is asked.
+ */
+export async function putInForce(bench: Bench) {
+  const { version, contentFingerprint, effectiveAt } = published[seller];
+  const isEarly = Date.now() < Date.parse(effectiveAt);
+  let made = 7_100;
+  const document = async (value: JsonObject, of: Text = seller) => {
+    const documentId = id("pol", (made += 1));
+    const from = new Date(ago(day)).toISOString();
+    const payload = { documentId, policyKey: keyOf(of), status: "inactive", effectiveFrom: from, effectiveUntil: null };
+    for (const side of sides)
+      await createPostgresEventStore({ pool: bench.databases.on(side, "identity") }).appendToStream({
+        streamId: `platform-policy.document-${documentId}`,
+        expectedVersion: "no_stream",
+        context: operator,
+        events: [{ eventType: "platform-policy.document.created", payload: { ...payload, value } }],
+      });
+    return documentId;
+  };
+  const put = (documentId: string, change: object = {}) =>
+    text(bench, "activate", seller, { version, documentId, contentFingerprint, ...change });
+  const refusedAs = (code: string) => ({ code: isEarly ? "publication_not_yet_effective" : code });
+  const right = await document({ version });
+  for (const [name, code, ask] of [
+    ["another version", "publication_version_mismatch", put(right, { version: "v1" })],
+    [
+      "another fingerprint",
+      "publication_fingerprint_mismatch",
+      put(right, { contentFingerprint: whole.contentFingerprint }),
+    ],
+    ["no document", "document_not_found", put(id("pol", 7_100))],
+    ["another text's document", "document_policy_mismatch", put(await document({ version }, payments))],
+    ["a document of another version", "document_version_mismatch", put(await document({ version: "v1" }))],
+    ["a document that says more", "document_invalid", put(await document({ version, note: "1" }))],
+  ] as const)
+    await told(bench, `putting a text in force by ${name}`, 409, ask, refusedAs(code));
+  if (isEarly) {
+    for (const door of ["front", "back"] as const)
+      await told(bench, `putting a text in force before its day, ${door}`, 409, put(right), { ...refusedAs(""), door });
+    return;
+  }
+  const end = text(bench, "deactivate", seller, {});
+  await told(bench, "putting a text in force", 200, put(right), { events: 1 });
+  for (const door of ["front", "back"] as const)
+    await told(bench, `putting it in force again, ${door}`, 200, put(right), { door });
+  await told(bench, "ending it", 200, end, { events: 1 });
+  await told(bench, "putting it in force anew", 200, put(right), { events: 1, door: "back" });
+  await told(bench, "putting it in force by another document", 200, put(await document({ version })), { events: 1 });
+  await told(bench, "ending it anew", 200, end, { events: 1 });
+  await enforce(bench, seller);
+  await told(bench, "putting it in place of an older one", 200, put(right), { events: 1 });
+  await told(bench, "ending it at last", 200, end, { events: 1 });
 }
 
 /** A history of a text that nobody writes. Both say that they cannot tell, and nothing is stored. */
