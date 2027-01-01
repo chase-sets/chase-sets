@@ -2019,16 +2019,15 @@ describe("Platform Deploy staging recovery", () => {
       ".github/workflows/platform-pr.yml",
     ]);
 
-    // The compose smoke has no registry access. In platform-pr.yml only this job names the level, and its push refuses it.
+    // The compose smoke has no registry access. In platform-pr.yml only this job names the level, and it can publish nothing.
     const { jobs } = parse(readFileSync(".github/workflows/platform-pr.yml", "utf8"));
     expect(Object.keys(jobs).filter((id) => JSON.stringify(jobs[id]).includes("NATIVE_HOST_OPT_LEVEL"))).toEqual([
       "docker-image",
     ]);
     const { env, steps } = jobs["docker-image"];
     expect(env.NATIVE_HOST_OPT_LEVEL).toBe("0");
-    const pushes = steps.filter((step) => /docker push|--push/.test(step.run ?? ""));
-    expect(pushes).toHaveLength(1);
-    expect(pushes[0].if.split(" && ")).toContain("env.NATIVE_HOST_OPT_LEVEL == ''");
+    expect(steps.filter((step) => /docker push|--push/.test(step.run ?? ""))).toEqual([]);
+    expect(JSON.stringify(jobs["docker-image"])).not.toMatch(/secrets\.|doctl/);
   });
 
   it.each([

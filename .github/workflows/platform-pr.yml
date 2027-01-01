@@ -1117,39 +1117,19 @@ jobs:
       !cancelled() &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.docker_image_required == 'true'
-    outputs:
-      image_digest: ${{ steps.push.outputs.image_digest }}
-      image_pushed: ${{ steps.push.outputs.image_pushed }}
     env:
-      DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK: chase-sets
-      PLATFORM_IMAGE_REPOSITORY: chase-sets-platform
-      # Compiles the native hosts unoptimised, which is much faster. Such an image is never pushed.
+      # Compiles the native hosts unoptimised, which is much faster. This job only checks the image and never pushes it.
       NATIVE_HOST_OPT_LEVEL: "0"
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        env:
-          DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-
-      - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
-        if: github.event_name == 'merge_group' && env.DIGITALOCEAN_REGISTRY_TOKEN != ''
-        env:
-          DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          NODE_OPTIONS: --no-deprecation
-        with:
-          version: 2.19.0
-          token: ${{ env.DIGITALOCEAN_REGISTRY_TOKEN }}
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
-        env:
-          DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         id: buildx
         continue-on-error: true
         with:
           driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
-        env:
-          DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         if: steps.buildx.outcome == 'failure'
         with:
           driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
@@ -1162,8 +1142,6 @@ jobs:
           restore-keys: native-hosts-checks-v1-
 
       - name: Build runtime image
-        env:
-          DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
           docker buildx build \
@@ -1182,54 +1160,6 @@ jobs:
       - name: Boot smoke runtime image
         if: github.event_name == 'merge_group'
         run: node ./scripts/platform-image-boot-smoke.mjs chase-sets-platform:pr-validation
-
-      - name: Push boot-smoked merge-group image
-        id: push
-        # Skipped while the repository has no registry secret. A release promotes the image this pushes, so
-        # it also needs optimised hosts, which come from main's cache for previews or compile here.
-        if: github.event_name == 'merge_group' && env.DIGITALOCEAN_REGISTRY_TOKEN != '' && env.NATIVE_HOST_OPT_LEVEL == ''
-        env:
-          DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          PLATFORM_IMAGE: chase-sets-platform:pr-validation
-        run: |
-          set -euo pipefail
-          tree_tag="tree-$(git rev-parse 'HEAD^{tree}')"
-          registry_name="$(doctl registry get --format Name --no-header 2>/dev/null | tr -d '[:space:]' || true)"
-          if [ -z "$registry_name" ]; then
-            doctl registry create "$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK" --region nyc3
-            registry_name="$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK"
-          fi
-
-          doctl registry login --expiry-seconds 3600
-          image="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:${tree_tag}"
-          docker tag "$PLATFORM_IMAGE" "$image"
-          node ./scripts/digitalocean-registry-gc-gate.mjs assert-writable \
-            --registry="$registry_name" \
-            --out="${RUNNER_TEMP}/merge-group-registry-gc-gate.json"
-          push_output="${RUNNER_TEMP}/merge-group-image-push.txt"
-          docker push "$image" | tee "$push_output"
-          digest="$(sed -n 's/^.*digest: \(sha256:[0-9a-f]\{64\}\).*$/\1/p' "$push_output" | tail -n 1)"
-          if ! printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
-            echo "Docker push did not emit an immutable sha256 digest." >&2
-            exit 1
-          fi
-          registry_digest="$(docker buildx imagetools inspect "${image%:*}@${digest}" --format '{{.Manifest.Digest}}')"
-          if [ "$registry_digest" != "$digest" ]; then
-            echo "Registry verification returned ${registry_digest}, not the pushed digest." >&2
-            exit 1
-          fi
-          {
-            echo "image_digest=${digest}"
-            echo "image_pushed=true"
-          } >> "$GITHUB_OUTPUT"
-          echo "Pushed boot-smoked merge-group image ${image}@${digest}"
-
-      - name: Report skipped merge-group image push
-        env:
-          DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-        if: github.event_name == 'merge_group' && (env.DIGITALOCEAN_REGISTRY_TOKEN == '' || env.NATIVE_HOST_OPT_LEVEL != '')
-        run: |
-          echo "This merge_group run has no registry credentials or built unoptimised hosts; build and boot smoke still validated the image."
 
   workflow-lint:
     name: Workflow Lint
