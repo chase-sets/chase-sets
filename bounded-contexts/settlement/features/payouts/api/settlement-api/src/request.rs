@@ -450,7 +450,10 @@ impl Requester<'_> {
     async fn store(&self, request: &Request<'_>) -> Result<Own, Stop> {
         let mut tried = 1;
         let why = loop {
-            let mut db = self.books.db.session().await?;
+            let mut db = match self.books.db.session().await {
+                Ok(db) => db,
+                Err(why) => break why.into(),
+            };
             let (own, writes) = match self.plan(&mut db, request).await {
                 Ok(planned) => planned,
                 Err(why) => break why,
