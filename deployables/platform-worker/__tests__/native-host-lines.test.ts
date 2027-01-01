@@ -50,6 +50,8 @@ it("logs so many lines a minute and tells how many it left out", () => {
   const { read, end, logged, passes } = reading();
   for (let n = 0; n < 65; n += 1) read(line(String(n)));
   expect(logged).toHaveLength(60);
+  read(line("serving", { level: "error", type: "native-host.failed" }));
+  expect(logged.pop()).toEqual(["error", "native-host.failed", "serving"]);
   passes(60_000);
   read(line("next", { missed: 3 }));
   expect(logged.slice(60)).toEqual([

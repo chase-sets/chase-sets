@@ -49,8 +49,11 @@ pub fn start() {
 /// Says a line, unless too many wait already. The next one tells how many were missed.
 pub fn say(level: Level, kind: &'static str, text: &str) {
     let Some(orders) = ORDERS.get() else { return };
-    let text = text.chars().take(LONGEST).collect();
-    if orders.try_send(Order::Write(level, kind, text)).is_err() {
+    let mut short: String = text.chars().take(LONGEST).collect();
+    if short.len() < text.len() {
+        short.push_str("...");
+    }
+    if orders.try_send(Order::Write(level, kind, short)).is_err() {
         MISSED.fetch_add(1, Ordering::Relaxed);
     }
 }

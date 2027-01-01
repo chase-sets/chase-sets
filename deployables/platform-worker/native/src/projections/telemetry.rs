@@ -1,5 +1,4 @@
-//! What the host says of itself over OpenTelemetry, where the worker lets it: its standard
-//! streams go nowhere, and the worker sees only its replies and its exit code. The lines
+//! What the host says of itself over OpenTelemetry, where the worker lets it. The lines
 //! say why it ended and what a pass that did not finish ran into, by fixed names. None
 //! carries an error's text, which may quote a statement, a row or an address. Why it ended
 //! or panicked, and what a runner says itself (`notes`), go to the worker's log as well,
@@ -28,8 +27,8 @@ const FLUSH_LIMIT: Duration = Duration::from_secs(3);
 pub struct Exporting(Option<chase_sets_observability::Telemetry>);
 
 /// Exports as the environment says, which the worker fills in only when it is to
-/// (`WORKER_NATIVE_TELEMETRY`). Without that nothing is said anywhere. Call it outside of an
-/// asynchronous runtime. What a linked crate logs of its own is left out.
+/// (`WORKER_NATIVE_TELEMETRY`). Without that only the worker hears of it (`console`). Call it
+/// outside of an asynchronous runtime. What a linked crate logs of its own is left out.
 pub fn start(build: &str) -> Exporting {
     console::start();
     std::panic::set_hook(Box::new(panicked));

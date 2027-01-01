@@ -42,7 +42,8 @@ export function nativeHostLines(logger: Logger, now: () => number = Date.now) {
       logged = 0;
       tellLeftOut();
     }
-    if (logged >= A_MINUTE) {
+    // Why the host ended is never left out.
+    if (logged >= A_MINUTE && (!said || said.type === "native-host.noted")) {
       leftOut += 1;
       return;
     }
