@@ -542,15 +542,17 @@ mod tests {
     #[test]
     fn the_first_templates_use_only_what_is_made_with_them() {
         let first: Vec<Value> = serde_json::from_str(include_str!("first/records.json")).unwrap();
-        let said = |one: &str| {
-            let of = first.iter().filter(move |record| record["one"] == one);
-            of.map(|record| record["events"][0][1].clone())
+        let said = |one: &str| -> Vec<Value> {
+            let of = first.iter().filter(|record| record["one"] == one);
+            of.map(|record| record["events"][0][1].clone()).collect()
         };
         let found = Found {
             fields: said("Field")
+                .iter()
                 .map(|field| Row::from_iter([("key".into(), field["key"].clone())]))
                 .collect(),
             types: said("Reference Type")
+                .iter()
                 .map(|of| {
                     let keys = ("attribute_keys".into(), of["attributeKeys"].clone());
                     Row::from_iter([("key".into(), of["key"].clone()), keys])

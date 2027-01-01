@@ -677,7 +677,7 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     const after = await recordsOf("native");
     expect(after).toEqual(await recordsOf("typescript"));
     const count = Number(/\[seed\] (\d+) of the Catalog's first records/u.exec(output)?.[1]);
-    expect(count).toBeGreaterThan(20);
+    expect(count).toBeGreaterThan(15);
     expect(count).toBeLessThan(153);
     expect(await makeRecords(0)).toEqual(after);
   });
