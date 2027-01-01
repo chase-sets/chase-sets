@@ -145,6 +145,22 @@ account. The ten others are for who operates the platform, which the host asks o
 what the route tells `platform-admin`. There an agent of an administrator is let in as well, with the scopes for it
 ([What agents find](../../../../../../deployables/platform-api/native/README.md#what-agents-find)).
 
+They change some of it there as well (`agents/changes.rs`), again only for who operates the platform. Twenty-one tools
+each end in the command of a route without a key: an account that is named, suspended, given back or closed, or has a
+badge given or taken away; a person who is named, reached, suspended or given back, and their ways to sign in; an
+invitation that is made, sent again, cancelled or declined; a member's role, end and return; and a key that ends. What a
+tool refuses before its command, it refuses in the order and the words of its `mcp.ts`. The host keeps the key an agent
+sends, so none of the receipts below is written.
+
+1. The two tools that also send an invitation to whoever is asked stay with the TypeScript API, because Auth sends it.
+2. A text with the character NUL is refused. In the TypeScript it fails when it is stored, and its caller is told that the
+   outcome is unknown.
+3. When an invitation ends has to be a time with a zone, as for [the route](#a-command).
+4. While the rows of an account's members are not up to date, no owner of it is ended or given another role. The answer
+   is `INDETERMINATE`, as in the TypeScript, and nothing was changed. The same change under another key goes through
+   once they are. Where a stream cannot be read, the TypeScript says that word too. Here such a call fails, and its
+   outcome is unknown.
+
 ## A change with a key
 
 A change is made with a key its caller makes, a random UUID in `Idempotency-Key`. Whoever lost the answer sends
@@ -435,8 +451,9 @@ or with one that is not whole and meant for this deployment, nobody may.
    came of it. Where it cannot be stored, nothing is given.
 3. Who may is recorded whenever it changes, with a higher revision. A host that was told less than what is recorded gives
    nothing: 403 `authority_receipt_stale`. A change and the event of its attempt are stored in one transaction,
-   which holds only while the record is the same. The TypeScript records who may when it starts, and this host at the
-   first change that gets that far. Before the TypeScript API goes, this host has to record it when it starts as well.
+   which holds only while the record is the same. Both hosts record who may when they start, before they answer
+   anybody. A host that was told others of the revision that is recorded, or that finds a record it cannot read, does
+   not start. One that was told an earlier revision does, and gives nothing.
 4. The same request again is 200 with `appended` false.
 5. Only `platform-admin` in a session reads whether an account has it. That answer is kept in no cache.
 
@@ -552,7 +569,8 @@ needs nothing in their databases.
 To change anything it needs:
 
 1. `INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on the
-   sequence `event_store_events_global_position_seq`.
+   sequence `event_store_events_global_position_seq`. A host that is told who may give a capability needs these when it
+   starts, also where every change is left to the TypeScript API.
 2. For a consent, `SELECT` on `event_subscription_applications`, and `SELECT` and `UPDATE` on
    `event_projection_group_generations` and `event_projection_group_revisions`. It changes neither: it locks their
    rows, which PostgreSQL allows only to a login that may update them.

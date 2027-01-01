@@ -1,6 +1,7 @@
 //! What operators ask of the projections: the work they start, cancel and follow, and the state of
 //! the wakes that start projections. README.md says what each route answers.
 
+pub mod agents;
 mod attention;
 mod days;
 mod economics;

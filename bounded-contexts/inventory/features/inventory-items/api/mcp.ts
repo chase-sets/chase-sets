@@ -212,6 +212,7 @@ export function createInventoryItemMcpHandlers(
       "note",
       "acquisitionOccurredAt",
       "idempotencyKey",
+      "confirmed",
       "confirmationText",
       "dryRun",
       "collisionMode",

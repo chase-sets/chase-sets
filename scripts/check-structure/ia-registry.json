@@ -451,7 +451,7 @@
       "deployable": "public-web",
       "family": "agent-terms",
       "owningContext": "public-presence",
-      "purpose": "Agent connector terms policy artifact surface (public-presence, counsel-pending)."
+      "purpose": "Agent connector terms policy artifact surface (public-presence, owner-approved, not in effect)."
     },
     {
       "deployable": "public-web",
@@ -517,7 +517,7 @@
       "deployable": "public-web",
       "family": "payments-terms",
       "owningContext": "public-presence",
-      "purpose": "Payments terms policy artifact surface (public-presence, counsel-pending)."
+      "purpose": "Payments terms policy artifact surface (public-presence, owner-approved, not in effect)."
     },
     {
       "deployable": "public-web",
@@ -547,7 +547,7 @@
       "deployable": "public-web",
       "family": "seller-agreement",
       "owningContext": "public-presence",
-      "purpose": "Seller agreement policy artifact surface (public-presence, counsel-pending)."
+      "purpose": "Seller agreement policy artifact surface (public-presence, owner-approved, not in effect)."
     },
     {
       "deployable": "public-web",

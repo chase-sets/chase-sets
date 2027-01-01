@@ -751,10 +751,10 @@ describe("Platform API bootstrap DB enrollment", () => {
 
   // -- code-shaped DB census ----------------------------------------------
 
-  it("derives the complete frozen six-entry non-bootstrap census independently of suffixes", async () => {
+  it("derives the complete frozen seven-entry non-bootstrap census independently of suffixes", async () => {
     const fixture = await createDbCensusFixture();
     const census = derivePlatformApiDbTestCensus({ platformApiRoot: fixture.root });
-    expect(census.dbEntries).toHaveLength(19);
+    expect(census.dbEntries).toHaveLength(20);
     expect(census.bootstrapEntries).toHaveLength(13);
     expect(census.dbEntries).toEqual(census.suffixEntries);
     expect(census.dbEntries.filter((entry) => !census.bootstrapEntries.includes(entry)).sort()).toEqual(

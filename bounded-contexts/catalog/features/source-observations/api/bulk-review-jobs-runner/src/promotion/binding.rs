@@ -91,6 +91,14 @@ impl Execution {
     }
 }
 
+/// What an event of such a stream binds the key to, if it does.
+pub fn bound_by(entry: &Entry) -> Result<Option<Binding>, Refusal> {
+    Ok(Change::read(entry)?.and_then(|(change, ..)| match change {
+        Change::Bound(binding) => Some(binding),
+        Change::Released(..) => None,
+    }))
+}
+
 /// One event of such a stream.
 enum Change {
     Bound(Binding),
@@ -281,6 +289,7 @@ pub mod tests {
                 "operationId": "op", "generation": generation, "reason": "r",
             }),
             corrects: None,
+            at: None,
         }
     }
 
