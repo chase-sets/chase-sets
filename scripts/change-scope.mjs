@@ -262,6 +262,7 @@ const foreignTestInputPatterns = new Map([
       /^scripts\/check-structure\/marketplace-attempt-callers\.mjs$/,
     ],
   ],
+  ["bounded-contexts/payments", [/^scripts\/provider-object-disposition\//]],
   [
     "deployables/platform-api",
     [/^deployables\/platform-worker\/src\/(?:context-registry|test-support\/provider-gateways)\.ts$/],

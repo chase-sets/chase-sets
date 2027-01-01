@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { recordRepositoryReads } from "./lib/repository-read-guard.mjs";
+import { gitListingOptions } from "./lib/git-listing.mjs";
 import { unselectedReads } from "./lib/repository-read-scope.mjs";
 import { repoRoot } from "./lib/repo.mjs";
 import { repositoryReadGuardPath } from "../vitest.shared.mjs";
@@ -79,10 +80,14 @@ describe("repository-wide tests", () => {
     readFileSync(new URL("../contracts/http/cookies.ts", import.meta.url), "utf8");
     readdirSync(path.join(repoRoot, "contracts/http"));
     globSync("contracts/http/*.ts", { cwd: repoRoot });
-    execFileSync("git", ["ls-files", "--", "contracts/http"], { cwd: repoRoot });
-    execFileSync("git", ["ls-files", "-z", "contracts/money"], { cwd: repoRoot });
+    execFileSync("git", ["ls-files", "--", "contracts/http"], gitListingOptions({ cwd: repoRoot }));
+    execFileSync("git", ["ls-files", "-z", "contracts/money"], gitListingOptions({ cwd: repoRoot }));
     execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot });
-    const { stdout } = await promisify(execFile)("git", ["ls-files", "--", "package.json"], { cwd: repoRoot });
+    const { stdout } = await promisify(execFile)(
+      "git",
+      ["ls-files", "--", "package.json"],
+      gitListingOptions({ cwd: repoRoot }),
+    );
     expect(stdout.trim()).toBe("package.json");
     expect([...record.files]).toEqual(["contracts/http/cookies.ts"]);
     expect([...record.directories]).toContain("contracts/http");
@@ -117,8 +122,8 @@ describe("repository-wide tests", () => {
         cwd: repoRoot,
         encoding: "utf8",
         windowsHide: true,
-        // Vitest colors its output in CI.
-        env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: undefined },
+        // Vitest colors its output in CI, and options for this run are not meant for the child.
+        env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: undefined, NODE_OPTIONS: "" },
       });
       expect(result.status, result.stdout + result.stderr).toBe(1);
       expect(result.stderr).toContain("contracts/http/cookies.test.ts depends on files that Change Scope does not run");
