@@ -12,28 +12,28 @@ import { publicPolicyRegistry } from "./policy-registry";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../../../../..");
 
-/** The five documents Todd approved and their versions. A version is never used twice for one document. */
-const approvedVersions = {
+/** The five texts approved by the owner; only the agent terms are held back. */
+const textVersions = {
   "terms-of-service": "v3",
-  "privacy-policy": "v2",
+  "privacy-policy": "v3",
   "seller-agreement": "v2",
   "payments-terms": "v3",
   "agent-connector-terms": "v2",
 } as const;
-type ApprovedKey = keyof typeof approvedVersions;
-const approvedKeys = Object.keys(approvedVersions) as ApprovedKey[];
+type TextKey = keyof typeof textVersions;
+const textKeys = Object.keys(textVersions) as TextKey[];
 
-function entryOf(key: ApprovedKey) {
+function entryOf(key: TextKey) {
   return publicPolicyRegistry.find(({ artifact }) => artifact.metadata.policyKey === key)!;
 }
 
-function sectionOf(key: ApprovedKey, id: string) {
+function sectionOf(key: TextKey, id: string) {
   const section = entryOf(key).artifact.sections.find((candidate) => candidate.id === id);
   if (section === undefined) throw new Error(`${key} has no section '${id}'`);
   return section;
 }
 
-function visibleTexts(key: ApprovedKey): readonly Readonly<{ id: string; text: string }>[] {
+function visibleTexts(key: TextKey): readonly Readonly<{ id: string; text: string }>[] {
   const { artifact } = entryOf(key);
   return [
     { id: "description", text: artifact.description },
@@ -41,16 +41,19 @@ function visibleTexts(key: ApprovedKey): readonly Readonly<{ id: string; text: s
   ];
 }
 
-describe.each(approvedKeys)("owner-approved %s", (key) => {
+describe.each(textKeys)("policy text: %s", (key) => {
   const { artifact, requiredSubjectIds } = entryOf(key);
+  const published = key !== "agent-connector-terms";
 
-  it("records the owner's approval, no lawyer's, and no effective date", () => {
+  it("records only the approvals and publication dates given", () => {
+    expect(artifact.metadata.ownerApprovalReference).toBe(
+      key === "privacy-policy" ? "todd-ruling-4388-8285142938" : "todd-ruling-4388-6115402920",
+    );
     expect(artifact.metadata).toMatchObject({
-      version: approvedVersions[key],
-      publicationStatus: "approved-not-in-effect",
-      effectiveAt: null,
+      version: textVersions[key],
+      publicationStatus: published ? "published" : "approved-not-in-effect",
+      effectiveAt: published ? "2027-01-03T06:00:00.000Z" : null,
       counselApprovalReference: null,
-      ownerApprovalReference: "todd-ruling-4388-6115402920",
       launchRequired: true,
     });
     expect(artifact.sections.map(({ id }) => id)).toEqual(requiredSubjectIds);
@@ -64,14 +67,18 @@ describe.each(approvedKeys)("owner-approved %s", (key) => {
     }
   });
 
-  it("lacks only the step that puts it into effect and cannot collect consent", () => {
+  it("is eligible for activation exactly when published", () => {
     const readiness = evaluatePublicPolicyPublicationReadiness(artifact, requiredSubjectIds);
-    expect(readiness.ready).toBe(false);
+    expect(readiness.ready).toBe(published);
+    expect(isConsentActivatable(artifact, requiredSubjectIds)).toBe(published);
+    if (published) {
+      expect(readiness.errors).toEqual([]);
+      return;
+    }
     expect(readiness.errors).toHaveLength(2);
     expect(readiness.errors.join("\n")).toMatch(
       /publication status must be published\.\n.*publication requires an effective ISO timestamp\./,
     );
-    expect(isConsentActivatable(artifact, requiredSubjectIds)).toBe(false);
   });
 
   it("gives every section a scope, and says in an open question that no lawyer reviewed the riskiest ones", () => {
@@ -141,7 +148,7 @@ describe("references between sections", () => {
     const privacy = entryOf("privacy-policy").artifact.sections;
     for (const [number, title] of Object.entries(privacyTitles)) expect(privacy[Number(number) - 1]!.title).toBe(title);
 
-    const cited = (keys: readonly ApprovedKey[]) =>
+    const cited = (keys: readonly TextKey[]) =>
       [...new Set(keys.flatMap((key) => visibleTexts(key).flatMap(({ text }) => citedSectionNumbers(text))))].sort(
         (left, right) => left - right,
       );
@@ -165,7 +172,7 @@ describe("references between sections", () => {
 describe("figures", () => {
   // Every amount, percentage and period in the texts. Rates and fees that a policy document owns stay out of them,
   // so a new figure has to be added here with the reason it may be stated.
-  const figures: Readonly<Record<ApprovedKey, Readonly<Record<string, readonly string[]>>>> = {
+  const figures: Readonly<Record<TextKey, Readonly<Record<string, readonly string[]>>>> = {
     "terms-of-service": {
       description: ["30 DAYS"], // the arbitration opt-out
       "listings-offers-and-contract-formation": ["30 days"], // the federal shipping rule's default
@@ -177,7 +184,7 @@ describe("figures", () => {
     },
     "privacy-policy": {
       "connected-marketplaces": ["180 days", "90 days"], // what Channels applies
-      "cookies-and-analytics": ["14 days"], // Auth's session default
+      "cookies-and-analytics": ["14 days", "30 minutes"], // session and sign-up handoff
       retention: ["90 days", "180 days", "365 days"], // Channels and Customer Feedback
       "privacy-rights-and-requests": ["45 days", "45 days", "45 days", "45 days"], // the owner's answer times
       "state-supplements": ["12 months"], // the period California asks about
@@ -191,13 +198,13 @@ describe("figures", () => {
     "agent-connector-terms": {},
   };
 
-  it.each(approvedKeys)("%s states only the listed ones", (key) => {
+  it.each(textKeys)("%s states only the listed ones", (key) => {
     const stated = Object.fromEntries(
       visibleTexts(key)
         .map(({ id, text }) => [
           id,
           text.match(
-            /(?:US)?\$\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s?(?:%|percent\b|(?:business )?(?:hour|day|week|month|year)s?\b)|(?<![$,])\b\d+ or more\b/gi,
+            /(?:US)?\$\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s?(?:%|percent\b|(?:business )?(?:minute|hour|day|week|month|year)s?\b)|(?<![$,])\b\d+ or more\b/gi,
           ) ?? [],
         ])
         .filter(([, found]) => found!.length > 0),
@@ -211,7 +218,7 @@ describe("sentences about the product", () => {
   const adjustments = "bounded-contexts/settlement/features/wallets/domain/wallet-adjustment.ts";
   // The sentence, the citation its section carries, and what the cited lines must still say.
   const pairs: readonly Readonly<{
-    key: ApprovedKey;
+    key: TextKey;
     section: string;
     sentence: string;
     ref: string;
@@ -325,7 +332,7 @@ describe("sentences about the product", () => {
 
 describe("subjects of the earlier versions", () => {
   // Where each subject of the version before went, with words that show the new section still covers it.
-  const successors: Readonly<Record<ApprovedKey, Readonly<Record<string, readonly [string, string]>>>> = {
+  const successors: Readonly<Record<TextKey, Readonly<Record<string, readonly [string, string]>>>> = {
     "terms-of-service": {
       "wallet-nature-custody-interest": ["wallet-and-payouts", "THE WALLET IS NOT A BANK ACCOUNT OR DEPOSIT"],
       "cash-equivalent-and-marketplace-credit": ["wallet-and-payouts", "**Promotional credit.**"],
@@ -416,7 +423,7 @@ describe("subjects of the earlier versions", () => {
     },
   };
 
-  it.each(approvedKeys)("%s still covers each of them", (key) => {
+  it.each(textKeys)("%s still covers each of them", (key) => {
     for (const [subject, [section, words]] of Object.entries(successors[key])) {
       expect(sectionOf(key, section).draftText, subject).toContain(words);
     }

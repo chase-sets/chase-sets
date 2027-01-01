@@ -1,6 +1,6 @@
 //! The photos a seller sends for a listing, one that takes the place of another, and a photo as a JPEG:
 //! three routes of `route.ts`, and `addListingPhotos`, `replaceListingPhoto` and `getListingPhotoJpeg` of
-//! `runtime.ts`.
+//! `runtime.ts`. A new listing that comes with its photos has them made here too ([`Adding`]).
 //!
 //! Pictures are made by a program of their own and kept in the bucket before the listing names them. What
 //! was kept for a change that is not made is removed again. Where this host has no room, no program or no
@@ -45,7 +45,7 @@ pub const LARGEST_FORM: usize = 64 * 1024 * 1024;
 
 /// The most bytes of a form beside its files, which are copied: names, texts and all else that is said of them. A form
 /// that says more is the TypeScript API's too.
-const LARGEST_WORDS: usize = 1024 * 1024;
+pub const LARGEST_WORDS: usize = 1024 * 1024;
 
 pub const BUCKET: &str = "MARKETPLACE_LISTING_PHOTO_S3_BUCKET";
 pub const REGION: &str = "MARKETPLACE_LISTING_PHOTO_S3_REGION";
@@ -130,7 +130,7 @@ fn unavailable(code: &str, words: &str) -> Answer {
     Answer::error(StatusCode::SERVICE_UNAVAILABLE, code, words)
 }
 
-fn busy() -> Answer {
+pub fn busy() -> Answer {
     unavailable("listing_photos_busy", BUSY).retry_after(60)
 }
 
@@ -169,7 +169,7 @@ impl From<Miss> for Stop {
 
 /// A photo as a form has it.
 #[derive(Debug, PartialEq)]
-struct Sent<'a> {
+pub struct Sent<'a> {
     bytes: &'a [u8],
     kind: String,
     name: Option<String>,
@@ -197,7 +197,7 @@ impl<'a> Sent<'a> {
     }
 
     /// `parseListingPhotoUploads`: each text is of the file with its number, those without a byte included.
-    fn all(form: &'a Form<'a>) -> Vec<Self> {
+    pub fn all(form: &'a Form<'a>) -> Vec<Self> {
         let texts = form.all("listingPhotoAltText").map(|entry| match entry {
             Entry::Field(text) => text.into_owned(),
             Entry::File(_) => "[object File]".to_owned(),
@@ -317,12 +317,56 @@ impl Change<'_> {
         Ok((drawn, photo))
     }
 
-    /// Appends what is decided of the listing as it is now.
+    /// `normalizePhotoUploads`: the photos that came, made and kept, for a listing that has `shown`.
+    async fn draw(&mut self, sent: &[Sent<'_>], shown: &[Value]) -> Result<Vec<Value>, Stop> {
+        let mut added = Vec::new();
+        if sent.is_empty() {
+            return Ok(added);
+        }
+        for one in sent {
+            safe(one.alt.as_deref(), &Value::Null)?;
+        }
+        let limits = limits(self.db).await?;
+        let before = active(shown).count();
+        if before + sent.len() > limits.count {
+            return Err(Refused::Rejected.into());
+        }
+        let at = now();
+        let mut drawn = Vec::new();
+        let lines = self.lines;
+        let place = lines.upload(self.maker.account());
+        let place = place.ok_or_else(|| told(busy()))?;
+        for (one, order) in sent.iter().zip(before..) {
+            one.check(&limits)?;
+            let (made, mut photo) = self.make(&place, one, &at).await?;
+            photo["sortOrder"] = order.into();
+            drawn.push(made);
+            added.push(photo);
+        }
+        drop(place);
+        fits(shown, &drawn, &limits)?;
+        Ok(added)
+    }
+
+    /// `addListingPhotos`: the version of the listing that has them.
+    async fn add(&mut self, sent: &[Sent<'_>]) -> Result<i64, Stop> {
+        let seen = Seen::read(self.db, self.maker.account(), self.id).await?;
+        let added = self.draw(sent, &seen.photos).await?;
+        let decide = |seen: &Seen| {
+            let evidence = all(&seen.photos, added);
+            Ok(event(
+                "marketplace.listing.photos-added",
+                json!({ "evidence": evidence }),
+            ))
+        };
+        self.record(decide).await
+    }
+
+    /// Appends what is decided of the listing as it is now, and tells its version after that.
     async fn record(
         &mut self,
         decide: impl FnOnce(&Seen) -> Result<NewEvent, Stop>,
-        status: &str,
-    ) -> Result<Answer, Stop> {
+    ) -> Result<i64, Stop> {
         let seen = Seen::read(self.db, self.maker.account(), self.id).await?;
         seen.stays_open()?;
         let events = [decide(&seen)?];
@@ -340,10 +384,65 @@ impl Change<'_> {
         }
         let stored = stored?;
         self.maker.commits.record(NAME, &stored);
-        let version = seen.version + stored.len() as i64;
-        Ok(Answer::ok(
-            json!({ "id": self.id, "version": version, "status": status }),
-        ))
+        Ok(seen.version + stored.len() as i64)
+    }
+
+    fn told(&self, version: i64, status: &str) -> Answer {
+        Answer::ok(json!({ "id": self.id, "version": version, "status": status }))
+    }
+}
+
+/// These photos and those that were added.
+fn all(shown: &[Value], added: Vec<Value>) -> Vec<Value> {
+    let each = added.into_iter();
+    each.fold(shown.to_vec(), |photos, one| merged(&photos, one))
+}
+
+/// The photos a new listing comes with. Whoever has one calls [`Adding::end`] before the answer.
+pub struct Adding<'a> {
+    change: Change<'a>,
+    sent: &'a [Sent<'a>],
+}
+
+impl<'a> Adding<'a> {
+    /// None where nothing makes photos.
+    pub fn new(
+        db: &'a Pool,
+        maker: &'a Maker,
+        photos: &'a Photos,
+        id: &'a str,
+        sent: &'a [Sent<'a>],
+    ) -> Option<Self> {
+        let change = Change {
+            db,
+            maker,
+            studio: photos.studio.as_ref()?,
+            lines: &photos.lines,
+            id,
+            kept: Vec::new(),
+        };
+        Some(Self { change, sent })
+    }
+
+    /// The photos as the creation of their listing records them.
+    pub async fn draw(&mut self) -> Result<Vec<Value>, Stop> {
+        let drawn = self.change.draw(self.sent, &[]).await?;
+        Ok(all(&[], drawn))
+    }
+
+    /// Puts them into a listing that is there already, and tells its version after that.
+    pub async fn add(&mut self) -> Result<i64, Stop> {
+        self.change.add(self.sent).await
+    }
+
+    /// The listing names what was kept, or nobody can say that it does not.
+    pub fn named(&mut self) {
+        self.change.kept.clear();
+    }
+
+    /// Removes what was kept for nothing.
+    pub async fn end(self) {
+        self.change.studio.remove(&self.change.kept).await;
     }
 }
 
@@ -353,6 +452,19 @@ pub enum Step<'a> {
     Add,
     /// The photo of this id goes.
     Replace(&'a str),
+}
+
+/// `isMultipartRequest`: what a request says its body is, where it says that it is a form with files.
+pub fn form_kind(headers: &HeaderMap) -> Option<String> {
+    let kind = text_of(headers, "content-type")?;
+    kind.contains("multipart/form-data")
+        .then(|| kind.to_string())
+}
+
+/// None is a form that says more beside its files than is read here.
+pub fn read<'a>(kind: &str, form: &'a [u8]) -> Result<Option<Form<'a>>, Failed> {
+    let form = Form::read_within(kind, form, LARGEST_WORDS);
+    form.ok_or_else(|| Failed("a form with photos could not be read".into()))
 }
 
 /// Photos for the listing `id` of the session's account.
@@ -369,18 +481,15 @@ pub async fn change(
     let Some(studio) = &photos.studio else {
         return Ok(Answer::relayed());
     };
-    let kind = text_of(headers, "content-type").unwrap_or_default();
-    if !kind.contains("multipart/form-data") {
+    let Some(kind) = form_kind(headers) else {
         return changed(Err(refused(NO_FORM)));
-    }
+    };
     let form = match body.read_files(LARGEST_FORM).await {
         Ok(Some(form)) => form,
         Ok(None) => return Ok(Answer::relayed()),
         Err(refused) => return Ok(refused),
     };
-    let form = Form::read_within(&kind, &form, LARGEST_WORDS);
-    let form = form.ok_or_else(|| Failed("a form with photos could not be read".into()))?;
-    let Some(form) = form else {
+    let Some(form) = read(&kind, &form)? else {
         return Ok(Answer::relayed());
     };
     let mut change = Change {
@@ -404,43 +513,8 @@ async fn add(change: &mut Change<'_>, form: &Form<'_>) -> Result<Answer, Stop> {
     if !is_id(change.id) {
         return Err(Refused::Address.into());
     }
-    let sent = Sent::all(form);
-    let seen = Seen::read(change.db, change.maker.account(), change.id).await?;
-    let mut added = Vec::new();
-    if !sent.is_empty() {
-        for one in &sent {
-            safe(one.alt.as_deref(), &Value::Null)?;
-        }
-        let limits = limits(change.db).await?;
-        let shown = active(&seen.photos).count();
-        if shown + sent.len() > limits.count {
-            return Err(Refused::Rejected.into());
-        }
-        let at = now();
-        let mut drawn = Vec::new();
-        let lines = change.lines;
-        let place = lines.upload(change.maker.account());
-        let place = place.ok_or_else(|| told(busy()))?;
-        for (one, order) in sent.iter().zip(shown..) {
-            one.check(&limits)?;
-            let (made, mut photo) = change.make(&place, one, &at).await?;
-            photo["sortOrder"] = order.into();
-            drawn.push(made);
-            added.push(photo);
-        }
-        drop(place);
-        fits(&seen.photos, &drawn, &limits)?;
-    }
-    let decide = |seen: &Seen| {
-        let photos = added
-            .into_iter()
-            .fold(seen.photos.clone(), |photos, one| merged(&photos, one));
-        Ok(event(
-            "marketplace.listing.photos-added",
-            json!({ "evidence": photos }),
-        ))
-    };
-    change.record(decide, "photos-added").await
+    let version = change.add(&Sent::all(form)).await?;
+    Ok(change.told(version, "photos-added"))
 }
 
 /// `replaceListingPhoto`
@@ -479,7 +553,8 @@ async fn replace(change: &mut Change<'_>, form: &Form<'_>, replaced: &str) -> Re
     let others: Vec<_> = others.cloned().collect();
     fits(&others, &[made], &limits)?;
     let decide = |seen: &Seen| replacing(seen, replaced, photo);
-    change.record(decide, "photo-replaced").await
+    let version = change.record(decide).await?;
+    Ok(change.told(version, "photo-replaced"))
 }
 
 /// What a photo says of itself already.

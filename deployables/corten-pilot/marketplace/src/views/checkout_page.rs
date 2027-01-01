@@ -832,6 +832,11 @@ fn PaymentPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Screen)
             <div class={Callout::INFO} role="status">
                 <p class={Strong}>{p.checkout_balance_unusable()}</p>
                 <p>{p.checkout_balance_unusable_text()}</p>
+                if screen.review_terms {
+                    <a class={outline()} href={crate::consents::review(&format!("checkout:{}", screen.session.session_id))}>
+                        {p.account_pages_agreements_link()}
+                    </a>
+                }
             </div>
         }
     };

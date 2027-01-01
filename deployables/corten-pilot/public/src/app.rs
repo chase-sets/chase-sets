@@ -31,6 +31,7 @@ use crate::{api::Platform, views};
 /// public-web's own, so the two read the same configuration.
 pub struct Config {
     pub platform: Platform,
+    pub now: fn() -> std::time::SystemTime,
     /// The site's canonical origin (`CHASE_SETS_PUBLIC_ORIGIN`, `https://chasesets.com`): the
     /// canonical links, the sitemap's URLs, and the host the API is told it is called for.
     pub origin: String,
@@ -56,6 +57,7 @@ impl Config {
         let origin = |name: &str, default: &str| var(name).unwrap_or_else(|| default.into()).trim_end_matches('/').to_owned();
         Config {
             platform: Platform::new(&Platform::origin_from_env()),
+            now: std::time::SystemTime::now,
             origin: origin("CHASE_SETS_PUBLIC_ORIGIN", "https://chasesets.com"),
             marketplace: origin("CHASE_SETS_MARKETPLACE_ORIGIN", "https://marketplace.chasesets.com"),
             indexing: indexing(var("CHASE_SETS_PUBLIC_INDEXING").as_deref()),

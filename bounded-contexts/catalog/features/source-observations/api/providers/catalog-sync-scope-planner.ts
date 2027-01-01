@@ -331,12 +331,10 @@ export async function previewCatalogSyncProviderParticipation(input: {
         unitMatchesProductDomain(unitKey, scope.productDomain) &&
         (!scope.productForm || unitMatchesProductForm(unitKey, scope.productForm)) &&
         // A mapping of another language than the page's names no set for it.
-        (isOffered(unitKey)
-          ? Boolean(
-              acceptedMappingFor(acceptedScopeMappings, version.providerKey, unitKey, scope.languageCode)
-                ?.sealedCoordinates,
-            )
-          : acceptedScopeMappings.some((mapping) => mapping.unitKey === unitKey && mapping.sealedCoordinates))
+        Boolean(
+          acceptedMappingFor(acceptedScopeMappings, version.providerKey, unitKey, scope.languageCode)
+            ?.sealedCoordinates,
+        )
       );
     if (catalogSetNamesProductLineId(unitKey) !== null)
       return scope.reference.kind === "product-line" && unitMatchesProductDomain(unitKey, scope.productDomain);
@@ -366,9 +364,11 @@ export async function previewCatalogSyncProviderParticipation(input: {
     }
   }
 
+  const round = {};
   const units = await Promise.all(
     matchingCandidates.map(({ version, unitKey }) =>
       planProviderUnit({
+        round,
         scope,
         version,
         unitKey,
@@ -538,6 +538,7 @@ export function normalizeCatalogSyncScope(scope: CatalogSyncScope): CatalogSyncS
 }
 
 async function planProviderUnit(input: {
+  round: object;
   scope: CatalogSyncScope;
   version: CatalogProviderIntegrationProfileVersionRecord;
   unitKey: CatalogIntegrationUnitKey;
@@ -670,7 +671,7 @@ async function planProviderUnit(input: {
           transportSteps: [],
         }
       : childExecutionScope && !sealed && adapter
-        ? await planEstimate(adapter, input.unitKey, childExecutionScope, blockers)
+        ? await planEstimate(adapter, input.unitKey, childExecutionScope, blockers, input.round)
         : null;
   const eligibility = catalogSyncProviderEligibility(blockers);
   // A card request only names marketplace products for Items another provider supplies.
@@ -718,13 +719,17 @@ async function planEstimate(
   unitKey: CatalogIntegrationUnitKey,
   childScope: SourceObservationIntegrationJobScope,
   blockers: CatalogSyncProviderParticipationBlocker[],
+  round: object,
 ): Promise<CatalogSyncProviderParticipationUnit["estimate"] | null> {
   try {
-    const plan = await adapter.planImport({
-      unitKey,
-      scopeKey: providerImportScopeKey(childScope),
-      values: providerImportScopeValues(childScope),
-    });
+    const plan = await adapter.planImport(
+      {
+        unitKey,
+        scopeKey: providerImportScopeKey(childScope),
+        values: providerImportScopeValues(childScope),
+      },
+      round,
+    );
     return {
       targetCount: plan.estimatedPayloads ?? null,
       requestStrategy: plan.usageEstimate?.requestStrategy ?? null,
