@@ -1218,27 +1218,27 @@ describe("change-scope", () => {
 
   it.each([
     // Platform API reaches it through the Secret script and the development system, and so do two DB tests.
-    [
-      "scripts/render-platform-helm-values.mjs",
-      ["@chase-sets/app-platform-api", "@chase-sets/event-core-postgres"],
-      true,
-    ],
+    ["scripts/render-platform-helm-values.mjs", ["@chase-sets/app-platform-api", "@chase-sets/event-core-postgres"]],
     // The renderer reads this file when it loads.
     [
       "infrastructure/helm/platform/runtime-values.json",
       ["@chase-sets/app-platform-api", "@chase-sets/event-core-postgres"],
-      true,
     ],
-    ["scripts/apply-digitalocean-database-grant.mjs", ["@chase-sets/event-core-postgres"], true],
-    ["scripts/stripe-key-mode.mjs", ["@chase-sets/platform-runtime"], false],
-    ["scripts/clean-logs.mjs", [], false],
-  ])("runs the tests that import %s, and no others", (changedFile, testedWorkspaces, dbTestsRequired) => {
-    expect(existsSync(changedFile)).toBe(true);
-    const scope = classifyChanges({ changedFiles: [changedFile] });
-    expect(scope.affectedWorkspaces.toSorted()).toEqual([...testedWorkspaces, publicPresenceWorkspaceName].sort());
-    expect(scope.dbTestsRequired).toBe(dbTestsRequired);
-    expect(scope.runtimeAffectedWorkspaces).toEqual([]);
-  });
+    ["scripts/apply-digitalocean-database-grant.mjs", ["@chase-sets/event-core-postgres"]],
+    ["scripts/stripe-key-mode.mjs", ["@chase-sets/platform-runtime"], []],
+    ["scripts/clean-logs.mjs", [], []],
+  ])(
+    "runs the tests that import %s, and no others",
+    (changedFile, testedWorkspaces, dbWorkspaces = ["@chase-sets/event-core-postgres"]) => {
+      expect(existsSync(changedFile)).toBe(true);
+      const scope = classifyChanges({ changedFiles: [changedFile] });
+      expect(scope.affectedWorkspaces.toSorted()).toEqual([...testedWorkspaces, publicPresenceWorkspaceName].sort());
+      // Platform API's DB tests do not import it, so they do not run.
+      expect(scope.dbTestWorkspaces).toEqual(dbWorkspaces);
+      expect(scope.dbTestsRequired).toBe(dbWorkspaces.length > 0);
+      expect(scope.runtimeAffectedWorkspaces).toEqual([]);
+    },
+  );
 
   it("runs the tests of a script's importers beside another change", () => {
     // The files of the change that broke main: it changed the API setting Platform API's pool test reads.
@@ -1271,18 +1271,46 @@ describe("change-scope", () => {
   });
 
   it.each([
-    ["scripts/repository-wide-tests.mjs", false],
-    // It also checks what the DB tests import.
-    ["scripts/lib/repository-read-guard.mjs", true],
-    ["scripts/lib/repository-read-scope.mjs", false],
-  ])("runs every workspace's unit tests for %s", (changedFile, dbTestsRequired) => {
+    ["scripts/repository-wide-tests.mjs", []],
+    // A DB test imports its workspace's Vitest configuration, and the seed tests are all DB tests.
+    [
+      "scripts/lib/repository-read-guard.mjs",
+      ["@chase-sets/event-core-postgres", "@chase-sets/marketplace-seed-testing"],
+    ],
+    ["scripts/lib/repository-read-scope.mjs", []],
+  ])("runs every workspace's unit tests for %s", (changedFile, dbWorkspaces) => {
     expect(existsSync(changedFile)).toBe(true);
     const workspaces = listWorkspacePackages({ repoRoot });
     const scope = classifyChanges({ changedFiles: [changedFile], workspaces, baseDir: repoRoot });
     expect(scope.affectedWorkspaces).toEqual(workspaces.map(({ name }) => name));
     expect(scope.unitTestsRequired).toBe(true);
-    expect(scope.dbTestsRequired).toBe(dbTestsRequired);
+    expect(scope.dbTestWorkspaces).toEqual(dbWorkspaces);
     expect(scope.runtimeAffectedWorkspaces).toEqual([]);
+  });
+
+  it("names the workspaces whose DB tests run", () => {
+    const named = (...changedFiles) => {
+      const scope = classifyChanges({ changedFiles });
+      expect(toOutputMap(scope).db_test_workspaces).toBe(scope.dbTestWorkspaces.join(","));
+      return scope.dbTestWorkspaces;
+    };
+    const unitTest = "bounded-contexts/inventory/features/channel-allocations/api/route.test.ts";
+    const dbTest = "bounded-contexts/payments/tests/provider-journal.db.test.ts";
+    expect(named(unitTest)).toEqual([]);
+    expect(named(unitTest, dbTest)).toEqual(["@chase-sets/payments"]);
+    expect(named("bounded-contexts/payments/index.ts", unitTest)).toEqual(
+      expect.arrayContaining(["@chase-sets/payments", "@chase-sets/app-platform-api"]),
+    );
+    expect(named("bounded-contexts/payments/index.ts", unitTest)).not.toContain("@chase-sets/inventory");
+    // An empty list runs every DB test, which is what a change of the workflow asks for.
+    const workflow = classifyChanges({ changedFiles: [".github/workflows/platform-pr.yml"] });
+    expect(workflow.dbTestsRequired).toBe(true);
+    expect(workflow.dbTestWorkspaces).toEqual([]);
+    // One that needs the Discovery parity job only must not.
+    const parity = ".github/workflows/platform-pr.yml";
+    expect(named(parity, unitTest)).toEqual(["@chase-sets/inventory", publicPresenceWorkspaceName]);
+    const all = listWorkspacePackages({ repoRoot }).filter(({ packageJson }) => packageJson.scripts?.["test:db"]);
+    expect(named("scripts/run-workspaces.mjs")).toHaveLength(all.length);
   });
 
   it("treats a lockfile change as a runtime change of every workspace", () => {

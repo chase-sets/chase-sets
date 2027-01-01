@@ -40,7 +40,7 @@ describe("DB test group selection", () => {
   it("gives the job matrix the selection Change Scope wrote", () => {
     const { jobs } = parse(readFileSync(".github/workflows/platform-pr.yml", "utf8"));
     const step = jobs["change-scope"].steps.find(({ id }) => id === "db-test-groups");
-    expect(step.env.AFFECTED_WORKSPACES).toBe("${{ steps.scope.outputs.affected_workspaces }}");
+    expect(step.env.AFFECTED_WORKSPACES).toBe("${{ steps.scope.outputs.db_test_workspaces }}");
     expect(step.run).toContain('groups="$(node ./scripts/db-test-groups.mjs)"');
     expect(step.run).toContain('echo "groups_json=$groups" >> "$GITHUB_OUTPUT"');
     expect(jobs["change-scope"].outputs.db_test_groups_json).toBe("${{ steps.db-test-groups.outputs.groups_json }}");

@@ -5333,7 +5333,7 @@ console.log("db-prod-1");
     expect(idIdx).toBeLessThan(runIdx);
     const selection = dbProfileJob.slice(dbProfileJob.lastIndexOf("- name:", idIdx), runIdx);
     expect(selection).not.toContain("if:");
-    expect(selection).toContain("AFFECTED_WORKSPACES: ${{ needs['change-scope'].outputs.affected_workspaces }}");
+    expect(selection).toContain("AFFECTED_WORKSPACES: ${{ needs['change-scope'].outputs.db_test_workspaces }}");
     expect(selection).toContain(
       'if [[ -z "$AFFECTED_WORKSPACES" || ",$AFFECTED_WORKSPACES," == *",@chase-sets/app-platform-api,"* ]]; then',
     );
@@ -5487,7 +5487,7 @@ cat "$GITHUB_OUTPUT"`,
     const job = parse(platformPrWorkflow).jobs["db-tests"];
     const step = job.steps.find((candidate) => candidate.name === "Run DB-profile tests");
     expect(step.env).toEqual({
-      AFFECTED_WORKSPACES: "${{ needs['change-scope'].outputs.affected_workspaces }}",
+      AFFECTED_WORKSPACES: "${{ needs['change-scope'].outputs.db_test_workspaces }}",
       DB_WORKSPACE_GROUP: "${{ matrix.db-workspace-group }}",
     });
     const node = `node() { case "$1" in *db-test-groups.mjs) "$REAL_NODE" "$@" ;; *) printf '%s\\n' "$@" ;; esac; }`;
