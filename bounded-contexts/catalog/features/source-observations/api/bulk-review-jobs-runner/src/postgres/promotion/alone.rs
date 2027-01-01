@@ -12,12 +12,16 @@ use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
 use tokio_postgres::Row;
 
-/// `getSourceObservationDetail`
+/// `getSourceObservationDetail`. Of what the provider sent it tells only what `is_worked_out` asks.
 pub const OBSERVATION: &str = r#"SELECT observation_id, provider_key, external_key, language_code, normalized, status,
             promoted_catalog_item_id, promoted_reference_record_id,
             to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
             source_profile_key, source_profile_version, source_mapping_fingerprint,
-            source_record_hash
+            source_record_hash,
+            CASE WHEN normalized->>'kind' = 'pokemon-card' AND source_payload->'localId' IS NOT NULL
+                THEN jsonb_build_object('localId', source_payload->'localId',
+                    'image', source_payload->'image')
+            END
      FROM catalog_source_observations
      WHERE observation_id = $1"#;
 const CONTRACT: &str = "SELECT executable_mapping_contract_json
@@ -118,9 +122,9 @@ pub fn observation(row: &Row) -> Result<Observation, Error> {
         profile_version: marker(10)?,
         mapping_fingerprint: marker(11)?,
         hash: get(row, 12)?,
+        payload: get::<Option<Value>>(row, 13)?.unwrap_or_default(),
         // No step that begins with the row asks for these.
         run: None,
-        payload: Value::Null,
         promotion: Promotion::default(),
     };
     Ok(Observation {
