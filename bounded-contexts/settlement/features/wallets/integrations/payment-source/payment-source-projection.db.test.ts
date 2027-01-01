@@ -663,6 +663,47 @@ describe("seller capture credit real event store", () => {
           refundedOrderAmounts: [{ orderId, amount: total }],
           orderRefundCaps: sale.orders.map((order) => ({ orderId: order.orderId, amount: order.paid })),
         }),
+      /** What an earlier release left: the seller's whole part taken, and the sale's own credits still pending. */
+      async refundBefore(sale: Sale, amount: string) {
+        const { orderId, seller } = sale.orders[0]!;
+        const state = await services.wallets.loadWalletState(seller as never);
+        const balanceAmount = (Number(state.availableBalanceAmount) - Number(amount)).toFixed(2);
+        await settlementStore.appendToStream({
+          streamId: `settlement.wallet-${seller}`,
+          expectedVersion: "any",
+          context,
+          events: [
+            {
+              eventId: `evt_refund_${sale.paymentId}` as never,
+              eventType: "settlement.wallet.ledger-entry-posted",
+              payload: {
+                accountId: seller,
+                ledgerEntryId: `led_refund_${sale.paymentId}_${orderId}_1`,
+                kind: "refund",
+                direction: "debit",
+                amount,
+                currencyCode: "usd",
+                fundsStatus: "available",
+                orderId,
+                paymentId: sale.paymentId,
+                payoutId: null,
+                description: "Refund debit",
+                postedAt: refundedAt,
+              },
+            },
+            ...(Number(balanceAmount) < 0 && state.negativeBalanceStatus === "in-good-standing"
+              ? [
+                  {
+                    eventId: `evt_negative_${sale.paymentId}` as never,
+                    eventType: "settlement.wallet.negative-balance-entered",
+                    payload: { accountId: seller, balanceAmount, enteredAt: refundedAt },
+                  },
+                ]
+              : []),
+          ],
+        });
+        await project();
+      },
       /** A refund Support authorized, `platform` of it paid from the protection reserve. */
       async authorize(sale: Sale, refundId: string, seller: string, platform: string, reserved = true) {
         await pools.settlement.query(
@@ -786,12 +827,32 @@ describe("seller capture credit real event store", () => {
   it.each([
     ["without a fraud warning", false],
     ["with a fraud warning", true],
-  ])("a sale refunded in full before delivery costs the seller no other sale, %s", async (_case, warned) => {
+  ])("a full refund before delivery is paid from its own sale at once, %s", async (_case, warned) => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    if (warned) await funds.warnOfFraud(saleA);
+    await funds.refund(saleA, "ord_a", "55.00");
+    expect(await funds.balances()).toEqual({ pending: "0.00", available: "0.00" });
+    expect(await funds.held()).toBe("0.00");
+    expect(await funds.cleared()).toEqual(creditsOf("pay_a", "ord_a"));
+    expect((await walletHistory()).filter((event) => event.eventType.includes("negative-balance"))).toEqual([]);
+
+    // The release job finds nothing left to do.
+    expect(await funds.due(muchLater)).toEqual([]);
+    const before = await walletHistory();
+    expect(await funds.release(muchLater, "worker-a")).toEqual({ released: 0, skipped: 0 });
+    expect(await walletHistory()).toEqual(before);
+  });
+
+  it.each([
+    ["without a fraud warning", false],
+    ["with a fraud warning", true],
+  ])("a full refund an earlier release posted costs the seller no other sale, %s", async (_case, warned) => {
     const funds = sellerFunds();
     await funds.sell(saleA);
     if (warned) await funds.warnOfFraud(saleA);
     expect(await funds.due(muchLater)).toEqual([]);
-    await funds.refund(saleA, "ord_a", "55.00");
+    await funds.refundBefore(saleA, "50.00");
     expect(await funds.balances()).toEqual({ pending: "50.00", available: "-50.00" });
 
     // The refund decides, not delivery, the clearance window or the hold.
@@ -816,7 +877,7 @@ describe("seller capture credit real event store", () => {
     const funds = sellerFunds();
     await funds.sell(saleA);
     await funds.warnOfFraud(saleA);
-    await funds.refund(saleA, "ord_a", "55.00");
+    await funds.refundBefore(saleA, "50.00");
     // The next sale is split: 50.00 of it pays the debt, and the rest cleared as usual.
     await funds.sell(saleB);
     for (const [ledgerEntryId, amount] of [
@@ -848,9 +909,9 @@ describe("seller capture credit real event store", () => {
   it("clears a refunded sale whose own proceeds had partly paid an earlier debt", async () => {
     const funds = sellerFunds();
     await funds.sell(saleA);
-    await funds.refund(saleA, "ord_a", "55.00");
+    await funds.refundBefore(saleA, "50.00");
     await funds.sell(saleB);
-    await funds.refund(saleB, "ord_b", "88.00");
+    await funds.refundBefore(saleB, "80.00");
     expect(await funds.balances()).toEqual({ pending: "80.00", available: "-80.00" });
     expect(await funds.due(soon)).toEqual(
       [...creditsOf("pay_a", "ord_a"), "led_sale_pay_b_ord_b_pending", "led_shipping_allowance_pay_b_ord_b"].sort(),
@@ -921,12 +982,12 @@ describe("seller capture credit real event store", () => {
     await funds.sell(saleB);
     await funds.sell(saleA);
     await funds.refund(saleB, "ord_b", "88.00");
-    expect(await funds.balances()).toEqual({ pending: "130.00", available: "-80.00" });
+    expect(await funds.balances()).toEqual({ pending: "50.00", available: "0.00" });
 
     // 5.00 of the 55.00 the buyer paid never reached the seller, so 52.00 is more than the sale brought in.
     await funds.authorize(saleA, "rfd_1", "52.00", "3.00");
     await funds.refund(saleA, "ord_a", "55.00", "55.00", "rfd_1");
-    expect(await funds.balances()).toEqual({ pending: "130.00", available: "-130.00" });
+    expect(await funds.balances()).toEqual({ pending: "0.00", available: "0.00" });
     expect(
       (
         await pools.settlement.query(
@@ -966,8 +1027,8 @@ describe("seller capture credit real event store", () => {
     await funds.sell(shared);
     await funds.sell(saleA);
     await funds.refund(shared, "ord_1", "55.00");
-    expect(await funds.due(muchLater)).toEqual(creditsOf("pay_shared", "ord_1"));
-    await funds.release(soon);
+    expect(await funds.cleared()).toEqual(creditsOf("pay_shared", "ord_1"));
+    expect(await funds.due(muchLater)).toEqual([]);
     expect(await funds.balances()).toEqual({ pending: "50.00", available: "0.00" });
     expect(await funds.balances("acc_other")).toEqual({ pending: "50.00", available: "0.00" });
   });
@@ -1006,7 +1067,7 @@ describe("seller capture credit real event store", () => {
   it("clears each refunded credit once when release jobs overlap", async () => {
     const funds = sellerFunds();
     await funds.sell(saleA);
-    await funds.refund(saleA, "ord_a", "55.00");
+    await funds.refundBefore(saleA, "50.00");
     const runs = await Promise.allSettled(
       ["worker-a", "worker-b", undefined, undefined].map((claimOwnerId) =>
         funds.wallets.releaseMaturePendingSaleCredits(

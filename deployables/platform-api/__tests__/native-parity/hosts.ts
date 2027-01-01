@@ -13,12 +13,16 @@ import {
   resolveActorFromRequest,
 } from "@chase-sets/auth/server";
 import { refreshProjectionReplaySummary, syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
+import type { PostageLabelProvider, PostageProviderWebhookGateway } from "@chase-sets/postage-labels";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
+import { parseCapabilityAdministrationAuthority } from "@chase-sets/identity/server";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { createTwilioMessagingWebhookGateway } from "@chase-sets/twilio-messaging";
+import { createPostgresAgentGrantConsentDirectory } from "@chase-sets/platform-runtime/agent-guardrails";
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
+import { createPostgresMcpAuditLog } from "@chase-sets/platform-runtime/mcp-audit-log";
 import type { RealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
 import { resolvePlatformInternalAuthSecret } from "@chase-sets/platform-runtime/http";
 import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/runtime-lifecycle";
@@ -118,6 +122,12 @@ export type Admission = NonNullable<
   NonNullable<Parameters<typeof createPlatformApiHost>[0]["hostPorts"]>["registrationAdmission"]
 >;
 
+/** What the TypeScript API asks a carrier with, and what it takes from it. */
+type CarrierPorts = Readonly<{
+  postageLabelProvider: PostageLabelProvider;
+  postageWebhookGateway: PostageProviderWebhookGateway;
+}>;
+
 /** Whose logins are taken besides Google's, and the workspaces whose people the admin site is for. */
 export type Logins = Readonly<{ facebook?: true; workspaces?: readonly string[] }>;
 
@@ -135,6 +145,7 @@ export function composeTypeScriptApi(
   accountsApi?: StripeConnectAccountsApi,
   registrationAdmission?: Admission,
   logins: Logins = {},
+  carrier?: CarrierPorts,
 ) {
   const runtimePools = createPlatformApiRuntimePools({
     runtimeProfile: "public",
@@ -153,18 +164,27 @@ export function composeTypeScriptApi(
         secretKey: keys.secret,
         publishableKey: keys.publishable,
         webhookSecret: keys.webhook,
+        previousWebhookSecrets: [keys.webhookBefore],
         apiBaseUrl: stripe,
       })
     : createFakePaymentProcessorGateway();
   const delivery = { baseUrl: photos, allowLocal: false };
-  const noFiles = () => Promise.reject(new Error("photos are not kept here"));
   const runtime = createPlatformApiHost({
     pools,
     runtimeLifecycle,
     controlPlane,
     workSignalStore,
     hostPorts: {
-      capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
+      // As the native host is told.
+      deploymentEnvironment: "test",
+      capabilityAdministrationAuthority: parseCapabilityAdministrationAuthority(
+        process.env.SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON,
+        {
+          environment: "test",
+          deploymentInstance: process.env.CHASE_SETS_DEPLOYMENT_INSTANCE,
+          implementationSha: process.env.CHASE_SETS_IMPLEMENTATION_SHA,
+        },
+      ),
       processorGateway,
       paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),
       moneyMovementGateway: stripe
@@ -177,7 +197,7 @@ export function composeTypeScriptApi(
           })
         : createFakeMoneyMovementGateway(),
       listingPhotoDelivery: delivery,
-      listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
+      listingPhotoStorage: { ...pictureStorage(photos), publicDelivery: delivery },
       returnIntakeEvidenceStorage: pictureStorage(),
       ...createDiscoverySearchHostPorts({ apiKey: embeddingKey, queryTimeoutMs: embeddingWaitMs }),
       socialLoginProviders: [
@@ -193,6 +213,7 @@ export function composeTypeScriptApi(
         open: process.env.CHASE_SETS_OFFER_LIFECYCLE_OPEN === "true",
         ...(urls.control ? { db: pools.control } : {}),
       }),
+      ...(carrier ? { ...carrier, addressVerificationProvider: carrier.postageLabelProvider } : {}),
     },
   });
   // As the worker does, a tail without an event for the group is saved at once. What only the native
@@ -228,6 +249,7 @@ export async function startTypeScriptApi(
   accountsApi?: StripeConnectAccountsApi,
   registrationAdmission?: Admission,
   logins?: Logins,
+  carrier?: CarrierPorts,
 ) {
   const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
@@ -237,6 +259,7 @@ export async function startTypeScriptApi(
     accountsApi,
     registrationAdmission,
     logins,
+    carrier,
   );
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();
@@ -253,6 +276,8 @@ export async function startTypeScriptApi(
     // As `main.ts` has them.
     ...(controlPool
       ? {
+          agentGrantConsent: createPostgresAgentGrantConsentDirectory(controlPool),
+          agentGrantActivity: createPostgresMcpAuditLog(controlPool),
           getProjectionReplay: () => refreshProjectionReplaySummary(runtime),
           readinessChecks: [
             { name: "control.database", check: async () => void (await controlPool.query("SELECT 1")) },

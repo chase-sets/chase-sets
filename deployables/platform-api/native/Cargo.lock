@@ -110,10 +110,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "catalog-control-plane-readiness"
+version = "0.1.0"
+dependencies = [
+ "catalog-scope-sync-count-quote",
+ "chase-sets-durable-job-stream",
+ "chase-sets-platform-runtime",
+ "futures-util",
+ "regex",
+ "serde",
+ "serde_json",
+ "time",
+ "url",
+]
+
+[[package]]
 name = "catalog-observation-bulk-review-status"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "catalog-scope-sync-count-quote"
+version = "0.1.0"
+dependencies = [
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -166,6 +191,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-agent-authorizations-api"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chase-sets-api-mounts",
+ "chase-sets-auth-revocation-recovery-runner",
+ "chase-sets-auth-webhook-dispatch-runner",
+ "chase-sets-event-store",
+ "chase-sets-identity-api",
+ "chase-sets-owner-writes",
+ "chase-sets-projection-runner",
+ "getrandom 0.4.4",
+ "http",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-agent-documents-api"
 version = "0.1.0"
 dependencies = [
@@ -182,11 +227,13 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-projection-runner",
  "http",
+ "opentelemetry",
  "ryu-js",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -244,6 +291,25 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-auth-webhook-dispatch-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-auth-revocation-recovery-runner",
+ "chase-sets-platform-runtime",
+ "chase-sets-projection-runner",
+ "hmac",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -332,6 +398,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-bulk-review-jobs-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-catalog-admin-item-runner",
+ "chase-sets-catalog-api",
+ "chase-sets-catalog-product-selection",
+ "chase-sets-catalog-set-keys",
+ "chase-sets-catalog-source-observation-runner",
+ "chase-sets-object-storage",
+ "chase-sets-projection-runner",
+ "indexmap",
+ "reqwest 0.12.28",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "unicode-normalization",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-catalog-integration-jobs-runner"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chase-sets-catalog-admin-item-runner",
+ "chase-sets-catalog-api",
+ "chase-sets-catalog-bulk-review-jobs-runner",
+ "chase-sets-catalog-provider-scope-refresh-runner",
+ "chase-sets-catalog-source-observation-runner",
+ "chase-sets-catalog-sync-scope-planner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "chase-sets-catalog-item-runner"
 version = "0.1.0"
 dependencies = [
@@ -364,16 +469,63 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-promotions-api"
+version = "0.1.0"
+dependencies = [
+ "catalog-scope-sync-count-quote",
+ "catalog-source-observation-list",
+ "chase-sets-api-mounts",
+ "chase-sets-catalog-api",
+ "chase-sets-catalog-bulk-review-jobs-runner",
+ "chase-sets-catalog-integration-jobs-runner",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "http",
+ "opentelemetry",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "chase-sets-catalog-provider-scope-refresh-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
  "icu_collator",
  "icu_locale_core",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
  "unicode-normalization",
+]
+
+[[package]]
+name = "chase-sets-catalog-providers-api"
+version = "0.1.0"
+dependencies = [
+ "catalog-control-plane-readiness",
+ "catalog-scope-sync-count-quote",
+ "chase-sets-api-mounts",
+ "chase-sets-catalog-api",
+ "chase-sets-catalog-bulk-review-jobs-runner",
+ "chase-sets-catalog-integration-jobs-runner",
+ "chase-sets-catalog-promotions-api",
+ "chase-sets-catalog-scope-sync-batch-runner",
+ "chase-sets-catalog-workbench",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "chrono",
+ "http",
+ "reqwest 0.12.28",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -393,6 +545,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-scope-sync-batch-runner"
+version = "0.1.0"
+dependencies = [
+ "catalog-scope-sync-count-quote",
+ "catalog-source-observation-run-status",
+ "chase-sets-catalog-bulk-review-jobs-runner",
+ "chase-sets-catalog-integration-jobs-runner",
+ "chase-sets-catalog-sync-scope-planner",
+ "chase-sets-platform-runtime",
+ "chase-sets-projection-runner",
+ "regex",
+ "serde_json",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "chase-sets-catalog-set-keys"
 version = "0.1.0"
 dependencies = [
@@ -403,22 +571,74 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-source-observation-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-catalog-reference-data-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-catalog-sync-scope-planner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "chase-sets-catalog-workbench"
+version = "0.1.0"
+dependencies = [
+ "catalog-control-plane-readiness",
+ "chase-sets-projection-runner",
+ "icu_collator",
+ "icu_locale_core",
+ "icu_normalizer",
+ "icu_properties",
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-channel-tracking-writeback-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-channels-api"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "bytes",
  "chase-sets-api-mounts",
  "chase-sets-channels-connection-health-runner",
  "chase-sets-channels-connection-runner",
  "chase-sets-channels-desired-state-runner",
  "chase-sets-channels-drift-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-live-export-snapshot-runner",
+ "chase-sets-channels-outbound-operations-runner",
+ "chase-sets-channels-sync-run-runner",
  "chase-sets-event-store",
+ "chase-sets-marketplace-inbound-clamp-releaser",
  "chase-sets-owner-writes",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "http",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
 ]
 
 [[package]]
@@ -452,8 +672,12 @@ name = "chase-sets-channels-desired-state-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
+ "chrono",
  "serde_json",
  "sha2 0.10.9",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -469,6 +693,20 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chase-sets-channels-connection-runner",
+ "chase-sets-projection-runner",
+ "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -497,12 +735,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-outbound-operations-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-channel-tracking-writeback-runner",
+ "chase-sets-channels-connection-health-runner",
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-live-export-snapshot-runner",
+ "chase-sets-channels-sync-run-runner",
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "chase-sets-channels-sync-run-runner"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -520,11 +779,16 @@ name = "chase-sets-checkout-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-easypost",
  "chase-sets-event-store",
+ "chase-sets-fulfillment-api",
  "chase-sets-inventory-api",
+ "chase-sets-marketplace-api",
  "chase-sets-ordering-api",
  "chase-sets-payments-api",
  "chase-sets-projection-runner",
+ "chase-sets-settlement-api",
+ "futures-util",
  "http",
  "icu_collator",
  "icu_locale_core",
@@ -759,6 +1023,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-durable-job-stream"
+version = "0.1.0"
+
+[[package]]
+name = "chase-sets-easypost"
+version = "0.1.0"
+dependencies = [
+ "reqwest 0.12.28",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-event-core-postgres-read-model"
 version = "0.1.0"
 
@@ -782,8 +1058,13 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "chase-sets-api-mounts",
+ "chase-sets-easypost",
  "chase-sets-event-store",
+ "chase-sets-fulfillment-carrier-event-retry-runner",
+ "chase-sets-fulfillment-order-observation-runner",
  "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-fulfillment-postage-operation-runner",
+ "chase-sets-fulfillment-return-label-runner",
  "chase-sets-object-storage",
  "chase-sets-projection-runner",
  "futures-util",
@@ -792,10 +1073,42 @@ dependencies = [
  "http",
  "icu_collator",
  "icu_locale_core",
+ "icu_normalizer",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
  "tracing",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-carrier-event-retry-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-fulfillment-postage-operation-runner",
+ "chase-sets-fulfillment-return-label-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-channel-record-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-order-observation-runner"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chase-sets-fulfillment-channel-record-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -805,6 +1118,26 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-postage-operation-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-easypost",
+ "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-return-label-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
 ]
 
 [[package]]
@@ -821,10 +1154,12 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "chase-sets-api-mounts",
+ "chase-sets-easypost",
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-event-store",
  "chase-sets-identity-account-state",
  "chase-sets-owner-writes",
+ "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "chase-sets-reported-content-facts",
  "chase-sets-settlement-fulfillment-source-runner",
@@ -1011,6 +1346,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",
+ "tokio-postgres",
 ]
 
 [[package]]
@@ -1029,11 +1365,15 @@ dependencies = [
 name = "chase-sets-marketplace-inventory-supply-runner"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chase-sets-marketplace-listing-moderation-runner",
  "chase-sets-projection-runner",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -1063,9 +1403,12 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-runner",
+ "chase-sets-object-storage",
  "chase-sets-projection-runner",
+ "futures-util",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]
@@ -1186,6 +1529,7 @@ dependencies = [
 name = "chase-sets-marketplace-seller-metrics-runner"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-payment-dispute-report-runner",
  "chase-sets-projection-runner",
  "serde_json",
 ]
@@ -1245,6 +1589,23 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "chase-sets-operator-session-api"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-identity-api",
+ "chase-sets-projection-runner",
+ "getrandom 0.4.4",
+ "http",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1334,6 +1695,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-payment-dispute-report-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-payments-api"
 version = "0.1.0"
 dependencies = [
@@ -1341,15 +1710,39 @@ dependencies = [
  "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
  "chase-sets-marketplace-public-gallery",
+ "chase-sets-payments-payment-outcome-runner",
+ "chase-sets-payments-refund-effect-runner",
  "chase-sets-payments-wallet-funding-runner",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "chase-sets-settlement-fulfillment-source-runner",
  "chase-sets-stripe",
+ "futures-util",
  "http",
  "serde_json",
  "sha2 0.11.3",
  "tracing",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-payments-payment-outcome-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-stripe",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-payments-refund-effect-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
 ]
 
 [[package]]
@@ -1365,11 +1758,14 @@ name = "chase-sets-platform-api"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "chase-sets-agent-authorizations-api",
  "chase-sets-agent-documents-api",
  "chase-sets-api-mounts",
  "chase-sets-auth-api",
  "chase-sets-auth-request-actor",
  "chase-sets-catalog-api",
+ "chase-sets-catalog-promotions-api",
+ "chase-sets-catalog-providers-api",
  "chase-sets-channels-api",
  "chase-sets-checkout-api",
  "chase-sets-collections-api",
@@ -1383,6 +1779,7 @@ dependencies = [
  "chase-sets-marketplace-api",
  "chase-sets-notifications-api",
  "chase-sets-observability",
+ "chase-sets-operator-session-api",
  "chase-sets-ordering-api",
  "chase-sets-payments-api",
  "chase-sets-platform-control-api",
@@ -1437,6 +1834,7 @@ dependencies = [
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "chase-sets-reported-content-facts",
+ "chase-sets-settlement-payout-review-hold",
  "chase-sets-support-hold-collision-runner",
  "chase-sets-support-request-page-runner",
  "http",
@@ -1633,6 +2031,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-identity-api",
  "chase-sets-platform-runtime",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
@@ -1640,6 +2039,7 @@ dependencies = [
  "chase-sets-settlement-fulfillment-source-runner",
  "chase-sets-settlement-payout-check-runner",
  "chase-sets-settlement-payout-policy-windows",
+ "chase-sets-settlement-payout-review-hold",
  "chase-sets-settlement-payout-runner",
  "chase-sets-stripe",
  "http",
@@ -1648,6 +2048,7 @@ dependencies = [
  "opentelemetry",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
  "tracing",
 ]
 
@@ -1685,6 +2086,18 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-native-fresh-policy-window",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-settlement-payout-review-hold"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-policy-documents",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -4226,6 +4639,7 @@ version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 dependencies = [
+ "serde",
  "zeroize_derive",
 ]
 

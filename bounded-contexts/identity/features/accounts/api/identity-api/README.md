@@ -1,18 +1,19 @@
 # Identity API
 
-Eighteen reads: what a caller is shown as, how they want pages shown, what they agreed to, their account,
-its shipping addresses, the people themselves, who belongs to an account and who is asked to join it, the
-keys programs sign in with, who has access to what, and how many founder numbers are taken. Beside them fourteen
-changes, and what came of each: a person's own name, the names of an account, the address it usually has things
-sent to, an address it gives up, an invitation that is made, sent again or cancelled, a member's role, a
-membership that is revoked or reinstated, a consent that is taken back, and a key a program signs in with that is
-made, made anew or revoked. Also what somebody reports about the
-profile of an account, and commands, which take no key: the same fourteen changes, and an account that is made,
-suspended, given back or closed, a badge it is given or loses, a person who is made, suspended or given back, where they
-are reached, that this is proved, how they may sign in, a membership that is made, and an invitation that is
-declined. They are for the
-[native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
-routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `identity`. Both read the same
+Twenty reads: what a caller is shown as, how they want pages shown, what they agreed to, their account, its
+shipping addresses, the people themselves, who belongs to an account and who is asked to join it, the keys
+programs sign in with, who has access to what, how many founder numbers are taken, whether a caller agreed to
+the terms of service, and whether an account may do something beyond its role. Beside them sixteen changes, and
+what came of each: a person's own name, the names of an account, an address it adds or changes, the one it
+usually has things sent to, one it gives up, an invitation that is made, sent again or cancelled, a member's
+role, a membership that is revoked or reinstated, a consent that is taken back, and a key a program signs in with
+that is made, made anew or revoked. Also what somebody reports about the profile of an account, and commands,
+which take no key: the same sixteen changes, and an account that is made, suspended, given back or closed, a
+badge it is given or loses, a person who is made, suspended or given back, where they are reached, that this is
+proved, how they may sign in, a membership that is made, and an invitation that is declined. And how somebody
+wants pages shown from now on, which text of a consent is in force, and what an account may do beyond its role.
+They are for the [native platform API](../../../../../../deployables/platform-api/native/README.md). The
+TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `identity`. Both read the same
 tables and write the same events and receipts, so requests may be split between them.
 
 | Route | Handler |
@@ -35,8 +36,12 @@ tables and write the same events and receipts, so requests may be split between 
 | `GET /api/identity/access-hub/accounts/{accountId}` | `hub.rs` |
 | `GET /api/identity/access-hub/users/{userId}/account` | `hub.rs` |
 | `GET /api/public/identity/founders-cohort` | `cohort.rs` |
+| `GET /api/identity/consents/terms-of-service` | `activation.rs` |
+| `GET /api/identity/account-capabilities/{accountId}/{capabilityKey}` | `capabilities.rs` |
 | `PUT /api/identity/users/{id}` | `changes.rs`, and without `Idempotency-Key` `user_commands.rs` |
 | `PUT /api/identity/accounts/{id}` | `changes.rs`, and without one `account_commands.rs` |
+| `POST /api/identity/accounts/{accountId}/shipping-addresses` | `changes.rs`, and without one `addresses.rs`, both after `address_checks.rs` |
+| `PUT /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}` | the same |
 | `POST /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/default` | `changes.rs`, and without one `addresses.rs` |
 | `POST /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/archive` | `changes.rs`, and without one `addresses.rs` |
 | `POST /api/identity/invitations` | `changes.rs`, and without one `invitations.rs` |
@@ -49,7 +54,7 @@ tables and write the same events and receipts, so requests may be split between 
 | `POST /api/identity/api-keys` | `changes.rs`, and without one `api_key_changes.rs` |
 | `POST /api/identity/api-keys/{id}/rotate` | `changes.rs`, and without one `api_key_changes.rs` |
 | `POST /api/identity/api-keys/{id}/revoke` | `changes.rs`, and without one `api_key_changes.rs` |
-| `GET /api/identity/account-management/attempts`, for an `action` that is one of these | `changes.rs` |
+| `GET /api/identity/account-management/attempts` | `changes.rs` |
 | `POST /api/identity/accounts/{accountId}/profile-reports` | `reports.rs` |
 | `POST /api/identity/accounts` | `account_commands.rs` |
 | `POST /api/identity/accounts/{id}/suspend` | `account_commands.rs` |
@@ -66,18 +71,21 @@ tables and write the same events and receipts, so requests may be split between 
 | `POST /api/identity/users/{id}/reactivate` | `user_commands.rs` |
 | `POST /api/identity/memberships` | `memberships.rs` |
 | `POST /api/identity/invitations/{id}/decline` | `invitations.rs` |
+| `PUT /api/identity/preferences` | `preference_changes.rs` |
+| `POST /api/identity/consents/terms-of-service/accept` | `activation.rs` |
+| `POST /api/identity/admin/consents/{policyKey}/activate` | `activation.rs` |
+| `POST /api/identity/admin/consents/{policyKey}/deactivate` | `activation.rs` |
+| `POST /api/identity/account-capabilities/grant` | `capabilities.rs` |
+| `POST /api/identity/account-capabilities/revoke` | `capabilities.rs` |
 
 The host relays the rest:
 
-1. Every other write: adding or changing an address, how somebody wants pages shown, giving a consent and which
-   text of one is in force, and what an account may do beyond its role.
-2. Everything under `/api/identity/internal`, which is between services: registration, sign-in methods
+1. Everything under `/api/identity/internal`, which is between services: registration, sign-in methods
    and invitation tokens.
-3. What came of any other change: `GET /api/identity/account-management/attempts` with another `action` the
-   TypeScript API knows. One nobody knows is answered here.
-4. `GET /api/identity/consents/terms-of-service`.
-5. `GET /api/identity/account-capabilities/{accountId}/{capabilityKey}`, with the grant and revoke it belongs to.
-6. `POST /api/identity/api-keys/resolve`.
+2. An address that is added or changed, where the host has no `EASYPOST_API_KEY`. What came of it is answered here.
+3. `PUT /api/identity/preferences` with a language or a time zone that is not in the lists of
+   `preference_changes.rs`, whole and before anything is stored.
+4. `POST /api/identity/api-keys/resolve`.
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as left.
 Another fails when a table gains a column, until somebody says whether it is told. A third holds that a change
@@ -161,7 +169,16 @@ An account and its addresses have rules of their own:
    stream of their own and need no lock.
 3. An address that was given up is not used again. When it was the usual one, the one that was added or changed
    last takes its place.
-4. The path says all there is to say of an address. The body is not looked at.
+4. The path says all there is to say of an address that is chosen or given up. The body is not looked at.
+5. Before an address is added or changed, EasyPost is asked whether mail can be delivered there. That creates an
+   address at EasyPost and costs nothing. An earlier answer with the key, who asks and the version of the addresses
+   are looked at first, and the transaction begins after EasyPost has answered.
+6. When EasyPost writes the address another way, nothing is stored until the body says which one is meant, in
+   `addressVerificationDecision`. What EasyPost says is kept with the address.
+7. An address nobody could ask about, or of which EasyPost can't say, is kept as `unverified`.
+8. The first address is the usual one. An address that is changed to what it is already stores a receipt and no event,
+   whenever it was checked.
+9. No address is in a log or a failure.
 
 An invitation has rules of its own:
 
@@ -227,7 +244,9 @@ A key a program signs in with has rules of its own:
 | The account would have no owner | 409 | `conflict`, `last-active-owner` |
 | Another consent counts for the same subject and policy | 409 | `conflict`, `current-consent` |
 | The body is not such a request | 400 | `not-recorded`, `validation-failed` |
-| A name is missing | 400 | `validation_failed`, with the field |
+| A name, or a part of an address that has to be there, is missing | 400 | `validation_failed`, with the field |
+| Mail can't be delivered to the address | 400 | `not-recorded`, `shipping-address-undeliverable` |
+| EasyPost writes the address another way, and the body does not say which one is meant | 400 | `not-recorded`, `address-standardization-suggested`, with that way |
 | The account may not be shown under that name | 400 | `text_control_character`, `text_direction_override`, `text_unsafe_link` or `text_duplicate_link` |
 | The key is no random UUID | 400 | `not-recorded`, `interruption-safe-client-required` |
 | It is somebody else, another account's or a member's above the caller; the key was used for something else; no role is asked for | 403 | `not-recorded`, `authorization_forbidden` |
@@ -245,6 +264,11 @@ end a change that was begun. Where this differs from the TypeScript:
    PostgreSQL refuses it. Neither stores anything.
 3. A history another writer adds to while it is read is read once more. The TypeScript answers 503 or
    `indeterminate`.
+4. EasyPost is asked before the transaction that stores an address. The TypeScript asks inside it. Either way another
+   change meanwhile makes this one 409, `owner-version-conflict`.
+   Two requests with one key at the same moment may both ask EasyPost. One is stored, and a second address at EasyPost
+   stays unused.
+5. EasyPost has 15 seconds to answer. An address is kept as `unverified` after that.
 
 ## A report
 
@@ -280,13 +304,13 @@ loses the answer reads what is there now, and makes a key anew whose secret was 
 | `platform-admin`, and the person with `security.manage` | Says how that person may sign in |
 | `platform-admin`, and whoever has `memberships.manage` in the account | Makes a membership, in a role that is not above their own, and declines an invitation |
 
-The fourteen changes that take a key are commands without `Idempotency-Key`. A header that is there and is no key is
+The sixteen changes that take a key are commands without `Idempotency-Key`. A header that is there and is no key is
 refused, as above.
 
 | Who may | What |
 | --- | --- |
 | `platform-admin`, and the person with `security.manage` | Changes that person's name |
-| `platform-admin`, and whoever has `accounts.manage` in the account | Changes the names of an account, chooses its usual address and gives one up |
+| `platform-admin`, and whoever has `accounts.manage` in the account | Changes the names of an account, adds and changes an address, chooses the usual one and gives one up |
 | `platform-admin`, and whoever has `memberships.manage` in the account | Makes, sends again and cancels an invitation, and changes, ends and gives back a membership. No role above their own, before or after |
 | Who gave it, for an account only while they still manage it | Takes back a consent |
 | `platform-admin`, and the person with `security.manage` | Makes a key for that person, makes it anew and revokes it |
@@ -295,6 +319,8 @@ refused, as above.
 | --- | --- | --- |
 | It is done, or was so already for a badge and a way to sign in | 200, or 201 for what is made | `id`, `version` and `status`, and an account's `badges` where one was asked for |
 | It cannot be done to what is there, or the request does not say what it has to | 400 | `validation_failed` with why, `validation_error` for a way to sign in nobody knows, or the code of a name that may not be shown |
+| Mail can't be delivered to the address | 400 | `shipping_address_undeliverable` |
+| EasyPost writes the address another way, and the body does not say which one is meant | 409 | `address_standardization_suggested`, with that way and what EasyPost says |
 | Another change was first, or held on to the history for over 2 seconds | 409 | `conflict` |
 | Marketplace has not said that it takes no more grants for what ends | 409 | `conflict`; the same request goes on where it was |
 | The account would have no owner | 409 | `conflict` |
@@ -311,6 +337,9 @@ refused, as above.
    request. Without a body it is `operator-other`. The answer does not tell the reason.
 3. A founder's badge is given by a claim alone and stays. A hold on payouts is not a badge any more.
 4. Whether somebody else is reached at an address is asked of `identity_user_emails` and `identity_user_phones`.
+   The e-mail address a person was made with has the id `<userId>-primary-email`, and every other contact has one that
+   starts with `ctm_`. `platform-admin` confirms either, each time anew, and the event names who did. That ends no
+   sign-in and is no proof by the person: the first one they give ends what was there before it, as `auth-api` says.
 5. Before an account is closed, and before an account or a person is suspended or given back, what Marketplace was given for them is closed, as for a
    membership that changes with a key. A command for an account or a membership holds the account's lock.
 6. Names there are already are stored once more. The usual address chosen again, one given up already and a consent
@@ -349,6 +378,83 @@ Where this differs from the TypeScript:
    help.
 7. A wallet in another currency than US dollars is one that cannot be read, and so is one with an entry that does not
    say whether it is of a payout. There is none.
+
+## How somebody wants pages shown
+
+`PUT /preferences` names one or more of `colorMode`, `density`, `locale`, `reducedMotion` and `timeZone`, and
+nothing else. It takes an `Idempotency-Key` of 1 to 128 visible ASCII characters, which is stored as a digest.
+
+1. What somebody said and the receipt of the request are stored in one transaction. What is so already stores a
+   receipt and no other event.
+2. The same request again is told what came of it, once the history proves the receipt, and what the preferences
+   are by then.
+3. `locale` and `timeZone` are stored in the one form there is of each. This host knows 34 languages and 43 time
+   zones that are written in that form already. A request with any other goes to the TypeScript API, whose Node
+   knows the form.
+4. The answer sets the cookie `chase_sets_color_mode` for 400 days. It is `Secure` for every site but a local one
+   that is asked without TLS. Which site that is, the proxy says where `CHASE_SETS_TRUST_FORWARDED_HEADERS` is `true`.
+
+| What came of it | Status | Answer |
+| --- | --- | --- |
+| It is stored, now or by an earlier request with the key (`replayed`) | 200 | `updated` or `unchanged`, with the receipt and the preferences now |
+| The key was used for another request, or others were first twice | 409 | `preference_write_conflict`, with the preferences now |
+| There is no such key, or it is not such a request | 400 | `validation_failed` |
+| The history or the receipt cannot be read or proves nothing | 500 | The TypeScript answers 400 |
+
+## Which text is in force
+
+A consent text is put in force by whoever has `platform-policy.manage` and signed in no more than 15 minutes ago.
+The four texts are the terms of service, the privacy policy, the seller agreement and the payments terms.
+
+1. No text is published yet that somebody can agree to. So `activate` is 409 `publication_not_activatable` for every
+   request that is whole, agreeing to the terms of service is 409 `terms_of_service_not_active`, and
+   `GET /consents/terms-of-service` names no version that is required. A test fails when one of the four can be agreed
+   to: both changes have to be written here first.
+2. `deactivate` takes a text out of force with an event at the version it decided on, and tells the whole of its
+   authority. The body is `{}`. A text that is not in force is 409 `invalid_transition`, and one that somebody else
+   changed meanwhile `activation_concurrency_conflict`.
+3. Neither a guest nor the system agrees to anything: 403 `consent_shared_principal_forbidden`.
+4. A history of a text that cannot be read is 503 `activation_unavailable`, and one that is too long is 409
+   `history_too_long`. Nothing is stored then.
+
+## What an account may do beyond its role
+
+There is one such thing, `support.evidence.any-case`, which Platform Operations declares. Those who may give it are named
+in `SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON`, for one environment and one deployment. Without the setting,
+or with one that is not whole and meant for this deployment, nobody may.
+
+1. A request names `accountId`, `capabilityKey` and `expectedVersion`, the version whoever asks last saw. It needs a
+   person who is named, who signed in no more than 15 minutes ago, and an account of the caller's tenant.
+2. Every request of somebody who is signed in, and whose body could be read, leaves an event of its attempt, with what
+   came of it. Where it cannot be stored, nothing is given.
+3. Who may is recorded whenever it changes, with a higher revision. A host that was told less than what is recorded gives
+   nothing: 403 `authority_receipt_stale`. A change and the event of its attempt are stored in one transaction,
+   which holds only while the record is the same. The TypeScript records who may when it starts, and this host at the
+   first change that gets that far. Before the TypeScript API goes, this host has to record it when it starts as well.
+4. The same request again is 200 with `appended` false.
+5. Only `platform-admin` in a session reads whether an account has it. That answer is kept in no cache.
+
+| What came of it | Status | Code |
+| --- | --- | --- |
+| It is not such a request | 400 | `invalid_assignment_input` |
+| An agent, a guest or a key asks | 403 | `human_session_required` |
+| The setting does not name them | 403 | `administration_authority_required` |
+| They signed in longer ago | 403 | `recent_authentication_required` |
+| It is another thing | 403 | `invalid_capability_key` |
+| The account is not there or another tenant's | 403, and 404 for the read | `target_account_outside_tenant`, `account_not_found` |
+| Another change was first | 409 | `assignment_concurrency_conflict` |
+| What is recorded of who may cannot be read, or says something else at the same revision | 503 | `authority_unavailable` |
+| `expectedVersion` is not the version now, or nobody can say | 503 | `assignment_unavailable` |
+
+## Settings
+
+None is needed for the host to start.
+
+| Setting | What it is for |
+| --- | --- |
+| `SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON` | Who may say what an account may do beyond its role |
+| `CHASE_SETS_DEPLOYMENT_INSTANCE`, `CHASE_SETS_IMPLEMENTATION_SHA`, `DEPLOYMENT_ENVIRONMENT` or `NODE_ENV` | Whether that is meant for this deployment, and which release says so |
+| `CHASE_SETS_TRUST_FORWARDED_HEADERS` | Whether the proxy says which site was asked |
 
 ## What Auth records here
 
@@ -394,9 +500,11 @@ Auth keeps of it.
    in the same time. A list that names a policy all the same registers nobody.
 11. A name that is refused is 400 and one that is taken 409, both with the code Auth tells whoever asked. A claim that
    does not fit what is there is 409 as well.
-12. What somebody is reached by, and whether it was confirmed, is read from their own stream. That a number is theirs,
-   that they sign in with codes, and that they sign in with no passkey any more are one event each, stored where it is
-   not so yet. The last of these is the system's and switches nothing off for the person.
+12. What somebody is reached by, whether it was confirmed and when, and whether they proved any of it themselves, is
+   read from their own stream. Auth records a proof as the system, so a confirmation that names anybody else was made by
+   an operator and is no proof. That a number is theirs, that they sign in with codes, and that they sign in with no
+   passkey any more are one event each, stored where it is not so yet. The last of these is the system's and switches
+   nothing off for the person.
 13. What a link lets somebody accept is read by `accepting.rs` from the streams of the invitation, the account, the person,
    the membership and the attempt, all as they were at one moment. It is nothing where one of them does not agree with
    the others, whatever the reason. Without an attempt the person is whoever registered with the address, or has it in

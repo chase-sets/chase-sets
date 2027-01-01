@@ -290,13 +290,10 @@ export class CountAcquisitionRefused extends Error {
 /**
  * Who governs a staging acquisition's Scrydex billing-period cap. A `reserve`
  * carries the host dispatch-log reserve, whose `runId` is the caller's host
- * dispatch id; `capture-run` is built only by count capture from its active run
- * and is honored only inside that run's bound acquisition request.
+ * dispatch id.
  */
-export type CountPeriodAuthority =
-  | Readonly<{ kind: "reserve"; reserve: unknown }>
-  | Readonly<{ kind: "capture-run"; runId: string }>;
-/** The period gate the count store evaluates under the headroom lock before each non-capture send. */
+export type CountPeriodAuthority = Readonly<{ kind: "reserve"; reserve: unknown }>;
+/** The period gate the count store evaluates under the headroom lock before each send. */
 export type CountPeriodGate = Readonly<{
   reserve: unknown;
   runId: string;

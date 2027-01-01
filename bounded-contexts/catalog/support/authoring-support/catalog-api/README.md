@@ -94,14 +94,20 @@ so requests may be split between them.
 | `POST /attention-queue/commands` | `attention.rs` |
 | `GET /scope-sync-batches/{batchId}`, `POST /scope-sync-batches/{batchId}/cancel` and `/resume`, and `POST /scope-sync-batches/{batchId}/units/{scopeRecordId}/retry` | `batches.rs` |
 
-The host relays everything else under `/api/catalog`. That includes, of an item,
-`/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
-how a set is covered, a provider that is read at once, the attention queue itself, which tells how
-ready each provider is, and whatever plans, starts or counts a batch of sets.
-Of source observations it includes promotions of one or many, a new reading of what was promoted, the
-start of an import or of a sync and what either would do, the generation of merge candidates, the
-options of providers and the pages of the workbench. Of a profile version it includes making one from
-nothing and activating it.
+Two other crates answer under names of their own:
+
+1. [The crate of the routes that decide what a promotion decides](../catalog-promotions-api/README.md): taking
+   references from an item, promoting many observations and what that would do, promoting again what was
+   promoted, activating a profile version, what the settings let run, and the options of a provider that are kept.
+2. [The crate of the routes that ask a provider](../catalog-providers-api/README.md): the attention queue
+   itself, how the providers stand, and the pages of the workbench.
+
+The host relays everything else under `/api/catalog`, but for `/operator-session`, which has
+[a mount of its own](../../../features/operator-session/api/operator-session-api/README.md). That includes
+the creation of many proposed sets at once, a provider that is read at once, and whatever plans, starts or
+counts a batch of sets. Of source observations it includes the promotion of one, how far the promotion of a set
+is, the start of an import or of a sync, the generation of merge candidates and what an import would bring, on
+the daily page of the workbench.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -532,9 +538,8 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     not keep the batch from it. Resuming queues the sets that were cancelled, and a retry queues one that
     failed or was cancelled. A batch or a set that is in another state is told as it is. The body is not
     read.
-84. Planning, confirming and counting stay with TypeScript, and so does every request about a batch with
-    the header `x-catalog-count-capture`. `counts` and `count-capture` are the ids of no batch, so they are
-    404 here.
+84. Planning, confirming and counting stay with TypeScript. `counts` is the id of no batch, so it is 404
+    here.
 85. What providers have of a set is told by provider. One it is to be read from is there even when nothing
     of it was ever proposed: one whose active profile imports sayings, promotes them to items and serves
     the set's game and kind, unless an operator said for that unit that the provider has no such set. A

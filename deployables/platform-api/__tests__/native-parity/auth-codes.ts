@@ -4,7 +4,7 @@ import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import { createIdentityOwnerEpochs } from "@chase-sets/identity/server";
 import type { PlatformApiContextName } from "../../src/config";
 import { store } from "./auth-fixtures";
-import { somebody, type How, type Somebody } from "./auth-password-change";
+import { begun, somebody, type How, type Somebody } from "./auth-password-change";
 import { current, password as passwordOf } from "./auth-reads";
 import { committing, elsewhere, given, inserted, keeping, post, refused, session } from "./auth-signing-in";
 import { atOnce, type Bench } from "./bench";
@@ -12,7 +12,7 @@ import { accounts, id, insert, type CallerName } from "./callers";
 import { strike, trap, type Caught } from "./collections-failures";
 import type { Answer, Ask, Door } from "./compare";
 import { sides, type Side } from "./databases";
-import { tell } from "./identity-fixtures";
+import { tell, type Told } from "./identity-fixtures";
 import { ago, day, hour, minute } from "./times";
 
 const path = "/phone-code/consume";
@@ -33,7 +33,11 @@ type Reached = How &
   Readonly<{
     /** Whether they have shown that their address, or this number, is theirs. */
     address?: true;
+    /** Their address is the one they were registered with, which is named after them. */
+    registered?: true;
     number?: true;
+    /** Who else said so for them. The second is an operator who confirmed what is their own. */
+    saidBy?: "an operator" | "themselves as an operator";
     /** Whether they sign in with codes already. */
     byCode?: true;
     /** How many agents act for them, and whether an extension and another site may. */
@@ -41,7 +45,12 @@ type Reached = How &
     linked?: true;
     status?: string;
   }>;
-export type Person = Somebody & Readonly<{ phone: string; contact: string; agents: readonly string[] }>;
+export type Person = Somebody &
+  Readonly<{ address: string; phone: string; contact: string; agents: readonly string[] }>;
+
+/** Who records what Auth tells Identity. */
+const system = "usr_identity_system";
+const operator = id("usr", 1);
 
 let agents = 1_000;
 /** Somebody with a number, whom both contexts know. */
@@ -50,7 +59,8 @@ export async function person(bench: Bench, how: Reached = {}): Promise<Person> {
   const n = Number(who.user.slice(-16));
   const phone = `${ours}${n}`;
   const contact = id("ctm", 10 * n + 9);
-  const first = { contactMethodId: id("ctm", 10 * n), type: "email", value: who.email };
+  const address = how.registered ? `${who.user}-primary-email` : id("ctm", 10 * n);
+  const first = { contactMethodId: address, type: "email", value: who.email };
   const contacts = [
     { ...first, verifiedAt: how.address ? then : null },
     { contactMethodId: contact, type: "phone", value: phone, verifiedAt: how.number ? then : null },
@@ -61,6 +71,18 @@ export async function person(bench: Bench, how: Reached = {}): Promise<Person> {
   if (how.byCode) ways.push("sms-code");
   const theirs = Array.from({ length: how.agents ?? 0 }, () => id("upa", (agents += 1)));
   const profile = { displayName: `Changes ${n}`, givenName: "Changes", familyName: String(n) };
+  const events: Told = [
+    ["created", { userId: who.user, ...profile, primaryEmail: who.email, primaryContactMethod: contacts[0] }],
+    ["contact-method-added", { contactMethodId: contact, contactMethodType: "phone", value: phone }],
+    ...(how.number ? [["contact-method-verified", { contactMethodId: contact, verifiedAt: then }] as const] : []),
+    ...ways.map((authMethod) => ["auth-method-enabled", { authMethod }] as const),
+    ...who.passkeys.map((credentialId) => ["passkey-registered", { credentialId }] as const),
+    ...(how.logins ?? []).map((login) => ["social-login-linked", login] as const),
+  ];
+  begun.set(who.user, events.length);
+  const by = { "an operator": operator, "themselves as an operator": who.user, nobody: system }[
+    how.saidBy ?? "nobody"
+  ] as `usr_${string}`;
   for (const side of sides) {
     const [auth, identity] = [bench.databases.on(side, "auth"), bench.databases.on(side, "identity")];
     await auth.query(
@@ -121,16 +143,27 @@ export async function person(bench: Bench, how: Reached = {}): Promise<Person> {
         access_token_expires_at: ago(-hour),
         granted_at: then,
       });
-    await tell(identity, "user", who.user, [
-      ["created", { userId: who.user, ...profile, primaryEmail: who.email, primaryContactMethod: contacts[0] }],
-      ["contact-method-added", { contactMethodId: contact, contactMethodType: "phone", value: phone }],
-      ...(how.number ? [["contact-method-verified", { contactMethodId: contact, verifiedAt: then }] as const] : []),
-      ...ways.map((authMethod) => ["auth-method-enabled", { authMethod }] as const),
-      ...who.passkeys.map((credentialId) => ["passkey-registered", { credentialId }] as const),
-      ...(how.logins ?? []).map((login) => ["social-login-linked", login] as const),
-    ]);
+    await tell(identity, "user", who.user, events, by);
   }
-  return { ...who, phone, contact, agents: theirs };
+  return { ...who, address, phone, contact, agents: theirs };
+}
+/** An operator confirms an address or a number of somebody now. Auth has yet to read of it. */
+export async function confirmFor({ databases }: Bench, { user }: Person, contactMethodId: string) {
+  for (const side of sides)
+    await createPostgresEventStore({ pool: databases.on(side, "identity") }).appendToStream({
+      streamId: `identity.user-${user}`,
+      expectedVersion: "any",
+      context: {
+        tenantId: "tnt_identity",
+        audit: { performedByUserId: operator, forAccountId: accounts.owner },
+      } as unknown as EventStoreContext,
+      events: [
+        {
+          eventType: "identity.user.contact-method-verified",
+          payload: { contactMethodId, verifiedAt: new Date().toISOString() },
+        },
+      ],
+    });
 }
 
 type Sent = Readonly<{ tokenId: string; phone: string; code: string }>;
@@ -171,12 +204,13 @@ async function became({ compare, databases }: Bench, name: string, { tokenId }: 
   compare.note(name, rows[0]?.row === wanted ? null : `is ${rows[0]?.row}, not ${wanted}`);
 }
 
-/** What Auth has recorded about somebody in Identity, by the kinds of the events. */
+/** What Auth has recorded about somebody in Identity since they were set up, by the kinds of the events. */
 export async function recorded({ compare, databases }: Bench, name: string, user: string, wanted: readonly string[]) {
   const sql = `SELECT event_type FROM event_store_events
-    WHERE stream_id = $1 AND performed_by_user_id = 'usr_identity_system' ORDER BY stream_version`;
+    WHERE stream_id = $1 AND performed_by_user_id = $2 AND stream_version > $3 ORDER BY stream_version`;
   const db = databases.on("native", "identity");
-  const { rows } = await db.query<{ event_type: string }>(sql, [`identity.user-${user}`]);
+  const since = [`identity.user-${user}`, system, begun.get(user) ?? 0];
+  const { rows } = await db.query<{ event_type: string }>(sql, since);
   const found = rows.map(({ event_type }) => event_type.replace("identity.user.", "")).join();
   compare.note(name, found === wanted.join() ? null : `recorded ${found || "nothing"}`);
 }
@@ -458,6 +492,35 @@ export async function firstProofs(bench: Bench) {
   const since = await person(bench, { number: true, byCode: true });
   await earlier(since, { proven_at: ago(day), settled_at: ago(day), unconfirmed_contact_ids: [since.contact] });
   await letIn(bench, "a number from before it that was confirmed since", await useNew(bench, since));
+
+  // What an operator confirmed is verified, and they have yet to prove it.
+  for (const saidBy of ["an operator", "themselves as an operator"] as const)
+    for (const door of doors) {
+      const who = await person(bench, { ...unproven, number: true, saidBy });
+      const name = `a number confirmed by ${saidBy}, ${door}`;
+      await letIn(bench, name, await useNew(bench, who), true, door);
+      await acting(name, who, 0);
+      await letIn(bench, `${name}, again`, await useNew(bench, who), false, door);
+      await recorded(bench, name, who.user, [noPasskeys, byCodes]);
+    }
+  // It has to be confirmed after the first proof, by the millisecond.
+  for (const [name, after, isIn] of [
+    ["a number confirmed in the millisecond of it", "999 microseconds", false],
+    ["a number confirmed in the next one", "-1 microseconds", true],
+  ] as const) {
+    const who = await person(bench, { number: true, byCode: true, saidBy: "an operator" });
+    for (const side of sides) {
+      const sql = `SELECT (date_trunc('milliseconds', max(recorded_at)) + $2::interval)::text AS at
+        FROM event_store_events WHERE stream_id = $1 AND event_type = 'identity.user.contact-method-verified'`;
+      const identity = databases.on(side, "identity");
+      const { rows } = await identity.query<{ at: string }>(sql, [`identity.user-${who.user}`, after]);
+      const { at } = rows[0]!;
+      const row = { proven_at: at, settled_at: at, unconfirmed_contact_ids: [who.contact] };
+      await insert(databases.on(side, "auth"), proofs, { user_id: who.user, ...row });
+    }
+    const code = await useNew(bench, who);
+    await (isIn ? letIn(bench, name, code) : refused(bench, name, 403, unavailable, code));
+  }
 }
 
 let newcomers = 400;

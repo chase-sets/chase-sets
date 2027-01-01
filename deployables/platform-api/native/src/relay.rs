@@ -6,7 +6,7 @@
 
 use crate::{
     errors,
-    native::{HandedOver, Matched, Native},
+    native::{HandedOver, Matched, Native, SLOW},
     ownership::Ownership,
 };
 use chase_sets_api_mounts::Answer;
@@ -335,16 +335,29 @@ where
             let relay = self.relay.clone();
             let native = relay.0.native.clone();
             let mut again = again(&request);
+            if native.is_slow(&owned)
+                && let Some(asked) = request.uri().path_and_query()
+                && let Ok(asked) = format!("{SLOW}{asked}").parse()
+            {
+                *request.uri_mut() = asked;
+            }
             request.extensions_mut().insert(Matched { native, owned });
             let answering = self.inner.call(request);
             return Box::pin(async move {
                 let mut response = answering.await?;
-                let Some(HandedOver { body, kept, turn }) = response.extensions_mut().remove()
+                let Some(HandedOver {
+                    body,
+                    unread,
+                    kept,
+                    turn,
+                }) = response.extensions_mut().remove()
                 else {
                     return Ok(response);
                 };
                 if let Some(body) = body {
                     *again.body_mut() = body.into();
+                } else if let Some(body) = unread.and_then(|unread| unread.take()) {
+                    *again.body_mut() = body;
                 }
                 Ok(match turn {
                     Some(turn) => {

@@ -9,11 +9,17 @@ use crate::{
     streams::{self, Control},
     wakes::Wakes,
 };
+use chase_sets_agent_authorizations_api::NAME as AGENT_AUTHORIZATIONS;
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
-use chase_sets_api_mounts::{Context, Patience, Relayed};
+use chase_sets_api_mounts::{Context, Patience, Relayed, proofs::CONTROL as PROOFS};
 use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
+use chase_sets_catalog_promotions_api::{
+    ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, REAPPLY, Work, is_open,
+};
+use chase_sets_catalog_providers_api::NAME as CATALOG_PROVIDERS;
 use chase_sets_event_store::Limits;
 use chase_sets_notifications_api::webhooks;
+use chase_sets_operator_session_api::NAME as OPERATOR_SESSION;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
 use chase_sets_stripe::{
     Stripe, accounts::AccountsApi, is_live_publishable, key_kind, webhooks::Secrets,
@@ -61,11 +67,17 @@ const STRIPE_BASE: &str = "NATIVE_STRIPE_API_BASE_URL";
 const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
 /// Which of Stripe's interfaces the payout accounts are kept with, as the TypeScript API is told it.
 const STRIPE_ACCOUNTS: &str = "STRIPE_CONNECT_ACCOUNTS_API";
-const ASKING_STRIPE: &[&[(Method, &str)]] = &[chase_sets_settlement_api::ASKING_STRIPE];
+const ASKING_STRIPE: &[&[(Method, &str)]] = &[
+    chase_sets_settlement_api::ASKING_STRIPE,
+    chase_sets_payments_api::ASKING_STRIPE,
+];
 /// What Stripe signs its reports of payouts and payout accounts with, and what it signed them with before, separated
 /// by commas. Without the first those reports stay with the TypeScript API, which may take another secret for it.
 const CONNECT_SECRET: &str = "STRIPE_CONNECT_WEBHOOK_SECRET";
 const CONNECT_SECRETS_BEFORE: &str = "STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS";
+/// The same of its reports of payments.
+const PAYMENTS_SECRET: &str = "STRIPE_WEBHOOK_SECRET";
+const PAYMENTS_SECRETS_BEFORE: &str = "STRIPE_WEBHOOK_SECRET_PREVIOUS";
 /// The same of requests that are set apart by what they ask.
 const ASKED_OF_STRIPE: &[&Relayed] = &[&chase_sets_payments_api::ASKED_OF_STRIPE];
 
@@ -90,6 +102,17 @@ fn database_setting(name: &str) -> String {
     format!("DATABASE_URL_{context}")
 }
 
+/// The mounts that are no context and have no database of their own.
+const NO_DATABASE: [&str; 8] = [
+    AGENT_AUTHORIZATIONS,
+    AGENT_DOCUMENTS,
+    AGENT_TOOLS,
+    CATALOG_PROMOTIONS,
+    CATALOG_PROVIDERS,
+    OPERATOR_SESSION,
+    realtime::NAME,
+    webhooks::NAME,
+];
 /// The mounts that are no context, and have the control database as their own.
 const CONTROLLED: [&str; 2] = [
     chase_sets_platform_control_api::NAME,
@@ -317,6 +340,16 @@ impl Config {
             }
         }
 
+        if !is_open(Work::Promotion, set) {
+            ownership.hand_back(&Method::POST, ADMITTED);
+        }
+        if !is_open(Work::Reapply, set) {
+            ownership.hand_back(&Method::POST, REAPPLY);
+        }
+        if !is_open(Work::Activation, set) {
+            ownership.hand_back(&Method::POST, ACTIVATED);
+        }
+
         if set(CURSOR_SECRET).is_some() {
             ownership.hand_back(&Method::GET, realtime::ACCOUNT);
             ownership.hand_back(&Method::GET, realtime::PUBLIC);
@@ -332,14 +365,21 @@ impl Config {
                     Some(name) => AccountsApi::named(&name).ok_or(StripeRefused::Accounts)?,
                 };
                 let stripe = stripe(&key, base.as_deref(), publishable.as_deref(), is_production)?;
-                let stripe = stripe.with_accounts(accounts);
-                let Some(secret) = set(CONNECT_SECRET) else {
-                    return Ok(stripe);
+                let mut stripe = stripe.with_accounts(accounts);
+                let secrets = |now, before| {
+                    let now = set(now)?;
+                    let before = set(before).unwrap_or_default();
+                    let before = before.split(',').map(str::trim);
+                    let secrets = before.filter(|secret| !secret.is_empty());
+                    Some(Secrets::new(std::iter::once(&*now).chain(secrets)))
                 };
-                let before = set(CONNECT_SECRETS_BEFORE).unwrap_or_default();
-                let before = before.split(',').map(str::trim);
-                let secrets = before.filter(|secret| !secret.is_empty());
-                Ok(stripe.hearing(Secrets::new(std::iter::once(&*secret).chain(secrets))))
+                if let Some(connect) = secrets(CONNECT_SECRET, CONNECT_SECRETS_BEFORE) {
+                    stripe = stripe.hearing(connect);
+                }
+                if let Some(payments) = secrets(PAYMENTS_SECRET, PAYMENTS_SECRETS_BEFORE) {
+                    stripe = stripe.hearing_payments(payments);
+                }
+                Ok(stripe)
             })
             .transpose()
             .map_err(ConfigRefused::Stripe)?;
@@ -355,6 +395,20 @@ impl Config {
 
         if stripe.as_ref().and_then(Stripe::connect).is_none() {
             ownership.hand_back(&Method::POST, chase_sets_settlement_api::WEBHOOK);
+        }
+        if stripe.as_ref().and_then(Stripe::payments).is_none() {
+            ownership.hand_back(&Method::POST, chase_sets_payments_api::WEBHOOK);
+        }
+
+        let mut proofs = None;
+        if stripe.as_ref().is_some_and(|stripe| !stripe.is_live()) {
+            proofs = set(CONTROL);
+            if proofs.is_none() {
+                ownership.hand_back(&Method::POST, chase_sets_payments_api::SETUPS);
+                for path in chase_sets_settlement_api::SESSIONS {
+                    ownership.hand_back(&Method::POST, path);
+                }
+            }
         }
 
         // The connector still refuses every server but the preview's own.
@@ -403,17 +457,24 @@ impl Config {
                 .contexts()
                 .iter()
                 .flat_map(|context| context.reads.iter().chain([&context.mount.name]))
-                // The first reads the databases of the others, the next two have none, and the last
-                // uses the notifications' database.
-                .filter(|name| {
-                    ![realtime::NAME, AGENT_DOCUMENTS, AGENT_TOOLS, webhooks::NAME].contains(name)
-                });
+                // Some read the databases of others, and the rest have none.
+                .filter(|name| !NO_DATABASE.contains(name));
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
                 let own = database_setting(context);
                 let url = set(&own)
                     .or_else(|| shared.clone())
                     .ok_or(ConfigRefused::MissingDatabase(own))?;
                 urls.insert(*context, verified(url));
+            }
+            // What a read of this mount waits for is the Catalog's.
+            let mut mounts = ownership.contexts().iter().map(|one| one.mount.name);
+            if mounts.any(|name| name == CATALOG_PROVIDERS)
+                && let Some(url) = urls.get("catalog").cloned()
+            {
+                urls.insert(CATALOG_PROVIDERS, url);
+            }
+            if let Some(url) = proofs {
+                urls.insert(PROOFS, verified(url));
             }
         }
         let mut settings = HashMap::new();
@@ -499,6 +560,7 @@ mod tests {
     };
 
     const RELAYED: (&str, &str) = (UPSTREAM, "http://platform-api:8080");
+    const URL: &str = "postgresql://api:hidden@control:5432/control?sslmode=disable";
     const NATIVE: [(&str, &str); 5] = [
         RELAYED,
         (CONTEXTS, "saved-lists"),
@@ -838,8 +900,64 @@ mod tests {
     }
 
     #[test]
+    fn the_mounts_beside_the_catalog_need_its_database_and_no_other_of_their_own() {
+        for (name, databases) in [(CATALOG_PROMOTIONS, 4), (CATALOG_PROVIDERS, 5)] {
+            let asked = |setting: &str| {
+                let told = match setting {
+                    CONTEXTS => name,
+                    "DATABASE_URL" => return None,
+                    "DATABASE_URL_CATALOG"
+                    | "DATABASE_URL_AUTH"
+                    | "DATABASE_URL_IDENTITY"
+                    | "DATABASE_URL_PLATFORM_OPERATIONS" => "postgresql://api@own:5432/one",
+                    _ => NATIVE.iter().find(|(key, _)| *key == setting)?.1,
+                };
+                Some(told.to_owned())
+            };
+            let config = Config::from(asked, crate::CONTEXTS).unwrap();
+            assert_eq!(config.databases.urls.len(), databases, "{name}");
+        }
+    }
+
+    #[test]
+    fn promotions_of_many_are_native_only_where_nothing_stops_any() {
+        let native = |more: &'static str, value: &'static str, path: &str| {
+            let var = |name: &str| {
+                let own = [(CONTEXTS, "catalog-promotions"), (more, value)];
+                let mut set = own.into_iter().chain(NATIVE);
+                Some(set.find(|(key, _)| *key == name)?.1.to_owned())
+            };
+            let owned = Config::from(var, crate::CONTEXTS).unwrap().ownership;
+            let none = HeaderMap::new();
+            owned.route(&Method::POST, path, None, &none).is_some()
+        };
+        let preview = "/api/catalog/source-observations/bulk-promote/preview";
+        for (name, value, is_native) in [
+            ("CATALOG_INTEGRATION_CONTROL_PLANE_MODE", "open", true),
+            (
+                "CATALOG_INTEGRATION_CONTROL_PLANE_MODE",
+                "dry-run-only",
+                false,
+            ),
+            ("CATALOG_INTEGRATION_PROMOTION_DISABLED", "tcgdex", false),
+            ("DEPLOYMENT_ENVIRONMENT", "production", false),
+            (SEND_WINDOW, "true", false),
+        ] {
+            assert_eq!(native(name, value, ADMITTED), is_native, "{name}");
+            // It has stops of its own.
+            let is_native = is_native || name == "CATALOG_INTEGRATION_PROMOTION_DISABLED";
+            assert_eq!(native(name, value, REAPPLY), is_native, "{name}");
+            assert!(native(name, value, preview), "{name}");
+        }
+        assert!(!native(
+            "CATALOG_INTEGRATION_REAPPLY_DISABLED",
+            "tcgdex",
+            REAPPLY
+        ));
+    }
+
+    #[test]
     fn streams_are_native_only_where_they_can_be_counted() {
-        const URL: &str = "postgresql://api:hidden@control:5432/control?sslmode=disable";
         let told = |more: &[(&str, &str)]| {
             let all = "catalog,discovery,inventory,pricing,realtime,settlement";
             let set = [

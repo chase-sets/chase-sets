@@ -217,6 +217,10 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
     resolve(repoRoot, "deployables/platform-worker/native/src/bin/discovery-projections.rs"),
     "utf8",
   ).replace(/\s+/gu, " ");
+  const nativeGuardSource = readFileSync(
+    resolve(repoRoot, "deployables/platform-worker/native/src/projections/guard.rs"),
+    "utf8",
+  ).replace(/\s+/gu, " ");
   const categoryHostSource = readFileSync(
     resolve(repoRoot, "deployables/platform-worker/src/discovery-category-host.ts"),
     "utf8",
@@ -381,14 +385,38 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
         'admission: nativeJobDelivers(name) ? deliveryAdmission : nativeJobRunsApart(name) ? dispatchAdmission : passing("category").admission,',
       ) &&
       // A host that schedules its own groups takes the first admission itself, by the same lease
-      // name, for every group, step and job but those. Otherwise this worker takes it.
+      // name, for every group, step and job but those. Otherwise this worker takes it. The other two
+      // it takes for the jobs its own schedule starts, by the names this worker takes them under for
+      // the jobs it asks for.
       categoryHostSource.includes(
         "scheduling ? { admission: HOST_ADMITS, hold: scheduling.hold(name) } : { admission, logger: input.logger };",
       ) &&
       nativeAdmissionSource.includes('format!("projection-host-admission:{runner}")') &&
       nativeHostSource.includes("let runner = hosted[0].runner_name();") &&
-      nativeHostSource.includes("apart: false,") &&
-      nativeHostSource.includes("apart: host.apart,") &&
+      categoryHostSource.includes(
+        'export const NOTIFICATION_DISPATCH_ADMISSION_LEASE = "projection-host-admission:notification-dispatch";',
+      ) &&
+      categoryHostSource.includes('export const DELIVERY_ADMISSION_LEASE = "projection-host-admission:delivery";') &&
+      nativeHostSource.includes('const LONG_ADMISSION: &str = "notification-dispatch";') &&
+      nativeHostSource.includes('const DELIVERY_ADMISSION: &str = "delivery";') &&
+      nativeHostSource.includes(
+        "admission: admission(&runner), long: admission(LONG_ADMISSION), deliveries: admission(DELIVERY_ADMISSION),",
+      ) &&
+      nativeHostSource.includes(
+        "Some(set) if set.deliveries.contains(&j.job.name()) => Admits::Deliveries, Some(set) if set.apart.contains(&j.job.name()) => Admits::Long, _ => Admits::Turns,",
+      ) &&
+      // It is told which those are by the same rules that count them here.
+      categoryHostSource.includes(
+        "const apart = jobs.map(({ name }) => name).filter(nativeJobRunsApart); const deliveries = apart.filter(nativeJobDelivers);",
+      ) &&
+      categoryHostSource.includes(
+        'env.DISCOVERY_SCHEDULE_APART = schedule.apart.join(","); env.DISCOVERY_SCHEDULE_DELIVERIES = schedule.deliveries.join(",");',
+      ) &&
+      nativeHostSource.includes("Admits::Long | Admits::Deliveries if !is_own => Admits::Worker, admits => admits,") &&
+      nativeHostSource.includes("guarded.job(admits, pass).await") &&
+      nativeGuardSource.includes(
+        "Admits::Turns => &guard.admission, Admits::Long => &guard.long, Admits::Deliveries => &guard.deliveries, Admits::Worker => return work.await, }; match admission.pass(&self.asker, work).await {",
+      ) &&
       categoryHostSource.includes(
         "const dispatchAdmission = createHostAdmission(leases, input.ownerId, { leaseName: NOTIFICATION_DISPATCH_ADMISSION_LEASE,",
       ) &&

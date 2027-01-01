@@ -54,6 +54,11 @@ const OPEN: &str = concat!(
 );
 /// How many of them are told. One more is read, to say whether that is all.
 const MOST: usize = 50;
+const RECENT: &str = concat!(
+    "SELECT ",
+    told_columns!(),
+    " FROM catalog_source_observation_integration_durable_jobs WHERE job_kind = ANY($1::text[]) AND event_context->>'tenantId' = $2 AND event_context->'audit'->>'forAccountId' = $3 AND event_context->'audit'->>'performedByUserId' = $4 ORDER BY updated_at DESC, created_at DESC, job_id ASC LIMIT 50"
+);
 const JOB_EVENTS: &str = chase_sets_api_mounts::job_events!(
     "catalog_source_observation_integration_durable_jobs",
     "catalog_source_observation_integration_job_events"
@@ -88,35 +93,67 @@ pub fn told(row: &Row, caller: &Caller) -> Result<Option<Value>, Failed> {
     project_public_job(snapshot, &owner(caller)).map_err(unread)
 }
 
+/// The same of a job that was just queued, which nobody has claimed.
+pub fn queued(row: &Row, caller: &Caller) -> Result<Option<Value>, Failed> {
+    let mut row = row.clone();
+    row.insert("is_unclaimed".into(), true.into());
+    told(&row, caller)
+}
+
 pub async fn one(db: Pool, id: String, caller: Caller) -> Result<Option<Value>, Failed> {
     let rows = rows::all(&db, READ, &[Bind::Text(&id), Bind::Texts(&VISIBLE)]).await?;
     rows.first().map_or(Ok(None), |row| told(row, &caller))
 }
 
-/// The caller's imports that are under way, the oldest first.
-pub async fn active(db: &Pool, caller: &Caller) -> Result<Value, Failed> {
-    let binds = [
-        Bind::Texts(&VISIBLE),
+fn theirs<'a>(kinds: &'a [&'a str], caller: &'a Caller) -> [Bind<'a>; 4] {
+    [
+        Bind::Texts(kinds),
         Bind::Text(&caller.tenant_id),
         Bind::Text(&caller.account_id),
         Bind::Text(&caller.user_id),
-    ];
-    let rows = rows::all(db, OPEN, &binds).await?;
+    ]
+}
+
+/// The first jobs of these kinds that the caller has open, the oldest first, and whether there are
+/// more.
+async fn open(db: &Pool, kinds: &[&str], caller: &Caller) -> Result<(Vec<Value>, bool), Failed> {
+    let rows = rows::all(db, OPEN, &theirs(kinds, caller)).await?;
     let mut items = Vec::new();
     for row in rows.iter().take(MOST) {
         items.extend(told(row, caller)?);
     }
-    let completeness = if rows.len() > MOST {
-        "incomplete"
-    } else {
-        "complete"
-    };
+    Ok((items, rows.len() > MOST))
+}
+
+/// The jobs by which the caller has observations promoted once more, those that wait or go on.
+pub async fn reapplying(db: &Pool, caller: &Caller) -> Result<Vec<Value>, Failed> {
+    let (mut jobs, _) = open(db, &["reapply"], caller).await?;
+    jobs.retain(|job| job["operatorStatus"] == "queued" || job["operatorStatus"] == "running");
+    Ok(jobs)
+}
+
+/// The caller's imports that are under way, the oldest first.
+pub async fn active(db: &Pool, caller: &Caller) -> Result<Value, Failed> {
+    let (items, has_more) = open(db, &VISIBLE, caller).await?;
+    let completeness = if has_more { "incomplete" } else { "complete" };
     Ok(json!({
         "items": items,
         "total": items.len(),
         "count": items.len(),
         "completeness": completeness,
     }))
+}
+
+/// The caller's last imports, whatever became of them, the one that changed last first.
+pub async fn recent(db: &Pool, caller: &Caller) -> Result<Vec<Value>, Failed> {
+    let binds = theirs(&VISIBLE, caller);
+    let rows = rows::all(db, RECENT, &binds).await?;
+    let told = rows.iter().map(|row| told(row, caller));
+    Ok(told
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .flatten()
+        .collect())
 }
 
 /// Where an import of the caller's stands, as it goes on.

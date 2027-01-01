@@ -50,7 +50,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "  app.onError(errorHandler);",
                 "\n  const connectorChannels",
             ),
-            0x56cc_57f4_9440_1922,
+            0x22b4_e0f8_0502_1588,
         ),
         (
             part(

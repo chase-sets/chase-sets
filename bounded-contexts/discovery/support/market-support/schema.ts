@@ -359,6 +359,7 @@ export const discoveryMarketSchemaMigrations: readonly BcSchemaMigration[] = [
       const catalogItemIds = [...new Set(converted.rows.map((row) => row.catalog_catalog_item_id))].sort();
       for (const catalogItemId of catalogItemIds) await refreshSearchIndexMarketSignals(db, catalogItemId);
     },
+    emptyDatabaseStatements: [],
   },
   {
     migrationId: "20261017_discovery_market_account_status_stream_version",

@@ -443,6 +443,11 @@ impl<'a> Known<'a> {
     fn refunded(&self) -> Option<&'a MoneyTimeline> {
         self.order.money_timeline.as_ref().filter(|m| cents(&m.refunded_amount) > 0)
     }
+
+    /// Whether completed refunds cover the whole order, and not only an earlier part of it.
+    fn refunded_in_full(&self) -> bool {
+        self.refunded().is_some_and(|m| cents(&m.refunded_amount) >= cents(&self.order.total_amount))
+    }
 }
 
 /// The pilot's support page with Report a problem for `order`.
@@ -696,6 +701,20 @@ impl Dispute {
     }
 }
 
+/// What a buyer reads about the money of a cancelled purchase: a refund on its way, one that was made, or,
+/// when no refund is known, what happens if there was a payment.
+fn buyer_got_back(t: OrdersMsg, p: Pilot, facts: &Known<'_>) -> String {
+    let refunds = facts.order.money_timeline.as_ref().map_or(&[][..], |m| m.refunds.as_slice());
+    let waiting = refunds.iter().find(|refund| refund.status == "requested");
+    if let Some((refund, amount)) = waiting.and_then(|refund| Some((refund, refund.amount.as_deref()?))) {
+        return p.order_now_cancelled_refunding(money(t, amount, &refund.currency_code)).to_string();
+    }
+    facts.refunded().map_or_else(
+        || p.order_now_cancelled_text().to_owned(),
+        |back| p.order_now_cancelled_refunded(money(t, &back.refunded_amount, &back.currency_code)).to_string(),
+    )
+}
+
 /// The headline and the sentence under it: what is happening, or what the reader does next.
 fn said(clock: Clock, t: OrdersMsg, p: Pilot, facts: &Known<'_>) -> (String, Option<String>) {
     let o = facts.order;
@@ -749,10 +768,13 @@ fn said(clock: Clock, t: OrdersMsg, p: Pilot, facts: &Known<'_>) -> (String, Opt
         (side, State::Cancelled) => {
             let when = o.cancelled_at.as_deref().map(|at| p.order_now_cancelled_on(clock.day(at)).to_string());
             let then = match side {
-                Side::Buyer => p.order_now_cancelled_text(),
-                Side::Seller => p.order_now_sale_cancelled_text(),
+                Side::Buyer => buyer_got_back(t, p, facts),
+                Side::Seller if o.cancellation_reason.as_deref() == Some("support-cancel-order") && facts.refunded_in_full() => {
+                    p.order_now_sale_cancelled_refunded().to_owned()
+                }
+                Side::Seller => p.order_now_sale_cancelled_text().to_owned(),
             };
-            (p.order_now_cancelled(), Some(when.map_or_else(|| then.to_owned(), |when| format!("{when} {then}"))))
+            (p.order_now_cancelled(), Some(when.map_or_else(|| then.clone(), |when| format!("{when} {then}"))))
         }
         (_, State::Other) => return (status_words(p, facts.side, &o.status), None),
     };

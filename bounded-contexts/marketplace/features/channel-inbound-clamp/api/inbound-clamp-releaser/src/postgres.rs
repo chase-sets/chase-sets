@@ -20,6 +20,9 @@ use tokio_postgres::{
     types::{FromSql, ToSql},
 };
 
+pub(crate) mod engage;
+pub use engage::{Found, Take, Unconfirmed, follow, leaves_any, moved, sale, take, unconfirmed};
+
 const MARKETPLACE: &str = "marketplace";
 
 /// `assertRequestedListings`, which the incumbent decides from every row.
@@ -87,7 +90,8 @@ pub struct Recovered {
 }
 
 /// One listing the run holds.
-struct Clamp {
+#[derive(Debug)]
+pub struct Clamp {
     listing: String,
     observed: i64,
     /// The version it was paused at. None while the pause is unconfirmed.
@@ -137,13 +141,7 @@ pub async fn recover(
     }
     let held = steps
         .on(MARKETPLACE, async |handler: &mut Handler<'_>| {
-            let Run {
-                account,
-                connection,
-                id,
-            } = run;
-            let counted = rows(handler, HELD, &[account, connection, id]).await?;
-            get(counted.first().ok_or(Error::State)?, 0)
+            held_by(handler, run).await
         })
         .await?;
     Ok(Recovered {
@@ -153,8 +151,19 @@ pub async fn recover(
     })
 }
 
+/// How many listings the run holds.
+pub async fn held_by(handler: &Handler<'_>, run: &Run<'_>) -> Result<i64, Error> {
+    let Run {
+        account,
+        connection,
+        id,
+    } = run;
+    let counted = rows(handler, HELD, &[account, connection, id]).await?;
+    get(counted.first().ok_or(Error::State)?, 0)
+}
+
 /// What the run holds, or none when a listing it was over is not the account's.
-async fn clamps(
+pub async fn clamps(
     handler: &Handler<'_>,
     run: &Run<'_>,
     listings: &[String],
@@ -174,7 +183,9 @@ async fn clamps(
     held.iter().map(clamp).collect::<Result<_, _>>().map(Some)
 }
 
-async fn put_back(
+/// Settles one listing the run holds. Its caller commits, or rolls back after an error, and does it
+/// once more when that was `Error::Unsettled` and the keys it met are settled.
+pub async fn put_back(
     handler: &mut Handler<'_>,
     context: &Context,
     run: &Run<'_>,

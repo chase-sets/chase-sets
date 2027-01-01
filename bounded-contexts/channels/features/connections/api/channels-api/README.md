@@ -1,6 +1,6 @@
 # Channels API
 
-Thirteen reads and fourteen changes of a seller's sales channels under `/api/channels`, for the
+Fifteen reads and twenty-five changes of a seller's sales channels under `/api/channels`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `channels`. `channels:writes` in
 `PLATFORM_API_NATIVE_EXCEPT` leaves the changes to them. Both read and write the same tables and events under
@@ -9,6 +9,7 @@ the same locks, so requests may be split between them. Nothing here asks a chann
 | Route | Handler |
 | --- | --- |
 | `GET /connections` | `connections.rs` |
+| `GET /connections/providers` | `connections.rs` |
 | `GET /connections/{id}` | `connections.rs` |
 | `GET /connections/{connectionId}/attention` | `attention.rs` |
 | `GET /connections/{connectionId}/drift` | `drift.rs` |
@@ -17,17 +18,29 @@ the same locks, so requests may be split between them. Nothing here asks a chann
 | `GET /connections/{connectionId}/outbound-operations` | `operations.rs` |
 | `GET /connections/{connectionId}/automatic-sales` | `sales.rs` |
 | `GET /connections/{id}/market-coverage` | `coverage.rs` |
+| `GET /connections/{connectionId}/manual-sync` | `manual/panel.rs` and `inbound.rs` |
 | `GET /order-history` | `history.rs` |
 | `GET /publication` | `publication.rs` |
 | `GET /publication/{connectionId}` | `publication.rs` |
 | `GET /sale-earnings` | `earnings.rs` |
 | `POST /connections` | `connections.rs` and `closing.rs` |
+| `POST /connections/{id}/activate` | `connections.rs` and `closing.rs` |
+| `POST /connections/{id}/disconnect` | `connections/ending.rs`, `closing.rs` and `inbound.rs` |
 | `POST /connections/{id}/pause` | `connections.rs` and `closing.rs` |
 | `POST /connections/{id}/resume` | `connections.rs` and `closing.rs` |
 | `POST /connections/{connectionId}/attention/resolve` | `attention/resolve.rs` |
 | `POST /connections/{connectionId}/drift/{channelListingId}/accept` | `answers.rs` |
 | `POST /connections/{connectionId}/drift/{channelListingId}/repush` | `answers.rs` |
 | `POST /connections/{connectionId}/listing-differences` | `answers.rs`, and `answers/ebay.rs` for eBay |
+| `POST /connections/{connectionId}/manual-sync/resume-listings` | `manual/panel.rs` and `manual/listings.rs` |
+| `POST /connections/{connectionId}/manual-sync/ingest` | `manual/ingest.rs`, `manual/sheet.rs` and `manual/snapshot.rs` |
+| `POST /connections/{connectionId}/manual-sync/compose` | `manual/compose.rs` and `manual/composition.rs` |
+| `POST /connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp` | `manual/download.rs` |
+| `POST /connections/{connectionId}/manual-sync/runs/{runId}/download` | `manual/download.rs` and `manual/step.rs` |
+| `POST /connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt` | `manual/attempt.rs` and `manual/step.rs` |
+| `POST /connections/{connectionId}/manual-sync/runs/{runId}/release` | `manual/end.rs` and `manual/listings.rs` |
+| `POST /connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled` | `manual/end.rs` and `manual/listings.rs` |
+| `POST /connections/{connectionId}/manual-sync/runs/{runId}/verify` | `manual/end.rs` and `manual/verify.rs` |
 | `POST /order-history` | `history/upload.rs` and `history/file.rs` |
 | `POST /connections/{connectionId}/automatic-sales` | `sale_changes.rs` |
 | `POST /connections/{connectionId}/orders-to-check` | `sale_changes.rs` |
@@ -39,17 +52,19 @@ the same locks, so requests may be split between them. Nothing here asks a chann
 The host relays every other request under `/api/channels`. `LEFT` in `incumbent_tests.rs` names the
 context's reads among them, and these are the reasons:
 
-1. The providers there are, and one connection to eBay, tell how the TypeScript API is configured.
+1. One connection to eBay tells how the TypeScript API is configured.
 2. The setup, listing labels, listing matches, listing stock and new listings of an eBay connection use its
    credential, and `/ebay/consent` is part of signing in.
-3. A read of how a connector is paired is written to the connector's audit, and a sync by hand is read
-   through the connector's authority, which may end a pairing.
+3. A read of how a connector is paired is written to the connector's audit.
 4. The count for staff reads the table that keeps the credentials.
 
-Every other change stays there too: choosing where a new connection sells from, ending one, pairing a connector,
-a sync by hand, and everything of eBay but a pause and the answer to a difference. A connection to eBay that is
-to sell again is handed on by the route itself, because only the TypeScript API can say whether eBay still takes
-the seller's credential.
+Every other change stays there too: pairing a connector, and everything of eBay but a pause and the answer to a
+difference. A connection to eBay that is to sell, to sell again or to end is handed on by the route itself. Only the
+TypeScript API can say whether eBay still takes the seller's credential, and only it asks eBay to end it.
+
+The channels there are to connect are handed on too, until this host is told where sellers sign in at eBay:
+`NATIVE_EBAY_ENVIRONMENT` is `sandbox` or `production` where the TypeScript API offers that sign-in, and `off` where
+it does not. Whoever may not connect a channel is told of none either way.
 
 A read the TypeScript gains fails that test until it is added here or there. The connector's own routes and
 what channels send have prefixes of their own and stay with the TypeScript API.
@@ -121,25 +136,80 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
     transaction. Where Marketplace cannot be asked, the answer is 409 `connection-change-pending`, no event is
     stored, and the same change asked for again goes on with the closing, at either host. A change that comes
     too late, because another one was stored after it had looked, closes nothing.
-11. A connection is made for TCGplayer alone, and one to eBay by signing in there. It is to the channel's own
+11. A connection ends with all it had, in one transaction: the pairing of the seller's extension is closed, what the
+    extension told of the market and which seller it saw are deleted, and the event is stored. The withdrawal of
+    what was told is queued in `channel_seller_market_evidence_pending_withdrawals` by its pseudonym alone. The grant
+    of the pairing is revoked in Auth first, once Marketplace has recorded that it takes none of the epoch, and with
+    no transaction open here. A host that stops between the two leaves a pairing without a grant, and the same
+    request asked again ends both. One that ended before is told as it is and stores no event of its own, but loses a
+    pairing it still has. The receipt names the event of the connection and not that of the pairing.
+12. A connection is made for TCGplayer alone, and one to eBay by signing in there. It is to the channel's own
     environment that belongs to `DEPLOYMENT_ENVIRONMENT`, and is told with 201. An account that has closed gets
     none.
-12. A connection that is made, paused or sells again is an event of `channels.connection-{id}`, and the answer
+13. A connection that is made, begins to sell, is paused, sells again or ends is an event of `channels.connection-{id}`, and the answer
     tells the connection as it is after it, with the receipt of that event. One that is paused already stores
-    nothing. One that never sold is 409 `invalid-transition`, and one that ended is 409
-    `connection-disconnected`.
-13. One sells again only while the policy for imports to TCGplayer can be read and every storage location it
-    sells from is still in use and has not changed since the seller chose it. The rest is 409 and says which.
-14. An answer to what waits for the seller is two transactions. The first judges the connection's health by the
+    nothing. One that never sold can be neither paused nor sell again, which is 409 `invalid-transition`, and one
+    that ended can only be ended again: the rest is 409 `connection-disconnected`.
+14. One begins to sell from up to 200 storage locations that the seller names, each of them theirs and in use, and
+    the event keeps the version of each. One sells again only while none of them has changed since. For both the
+    policy for imports to TCGplayer has to be readable. The rest is 409 and says which.
+15. An answer to what waits for the seller is two transactions. The first judges the connection's health by the
     policy in force, as every look at it does, and stores what that changes. The second stores the answer, and
     only while the reason is as it was: otherwise it is 409 `stale`. A reason that was answered already is
     `inert`. That something has mended itself only the workers say.
-15. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
+16. A file of TCGplayer's that the seller sends is kept as a snapshot of the list it is of, live or staged. One
+    transaction under the lock of that list numbers it, stores its rows a megabyte at a time, and locks the stream
+    of the connection last, so that nothing is kept of one that ended meanwhile. The first staged file of a
+    connection says which columns every later one has. A file that is no such list is 200 with `refused` and its
+    reason, and nothing of it is kept. No event tells of a file, and nothing is asked of TCGplayer.
+17. What a seller says of their own upload is an event of `channels.tcgplayer-sync-run-{runId}`. It is taken once,
+    of a run that was downloaded by hand, at the revision the caller names and until its lease ends. The run is
+    then awaiting verification. The event and what the projection makes of it are one transaction.
+18. A run ends once, at the revision the caller names. One that was downloaded and not uploaded is released, or
+    its file was refused by TCGplayer, and one that was uploaded is verified. One transaction stores the event of
+    the run, settles each change it was made of in `channel_outbound_operations`, tells the listing's link what
+    came of it, and keeps the receipt in `channel_outbound_reservation_settlements`. It is the code by which the
+    workers end a run whose claim ran out, `outbound-operations-runner`.
+19. A run is `applied` where the staged file the seller sent after the import has every card the run changed, with
+    the quantity and the price it was to have, and TCGplayer's own summary names the same file and as many
+    products. Otherwise it is `application-unknown`. A file that is not staged, not of this connection or not
+    whole is 409 `staged-basis-unavailable`.
+20. What a run held paused goes back on sale once it has ended, by `inbound-clamp-releaser`, each listing in a
+    transaction on Marketplace. What Marketplace cannot do then stays on record in
+    `channels_manual_sync_clamp_status`, and the seller can ask for it again. It never changes the answer.
+21. What a seller asks to put back on sale is every listing that an ended run of the connection still holds. The
+    answer is the panel as it is after that, whether or not all of them could be put back.
+22. A sync by hand tells whether sales on TCGplayer reach Chase Sets by themselves. They do while the seller's
+    extension is paired and the grant it was given in Auth is good. Asking is not only a read: a pairing whose
+    code ran out, whose grant ended or whose connection does ends then, by the code that ends one with its
+    connection, `ebay-client`. The grant is revoked in Auth first, and then one transaction under the lock of the
+    connection's stream closes the pairing, stores its event and moves its liveness on. A host that stops
+    between the two leaves a pairing without a grant, and who asks next closes it. `channels:writes` does not
+    leave this to the TypeScript API, because the panel is a `GET`.
+23. The file of a composed run is given once, at the revision the caller names, and the run is then `claimed`. The
+    answer's `x-channel-sync-run-revision` is the revision after it. The file has a row for each card that changes,
+    under the headings of the seller's own staged file. A file whose answer was lost is not given again: the run is
+    released, and another one composed.
+24. While sales on TCGplayer do not reach Chase Sets by themselves, every listing on sale of the items in a run is
+    paused before its file is given, and stays so until the run ends. What is to be paused is recorded in
+    `channels_manual_sync_clamp_status` first, so that a pause which outlives its request is found and undone. Where
+    one listing could not be paused the answer is 409 `inbound-clamp-recovery` and no file is given. `retry-clamp`
+    does the same without giving the file, and answers with the panel. A run that ended meanwhile gives its listings
+    back.
+25. A sync by hand is composed of the changes that wait for TCGplayer: the oldest of each listing, up to the most
+    that `channels.tcgplayer-staged-import` allows. It rests on the newest staged file, which must be whole and newer
+    than the one that verified the run before. One transaction under the connection's lock takes the changes, as the
+    workers take theirs, finds the row of the file that each listing is linked to, and stores the run with a row for
+    each. A change that no row can take stays in the run with the reason. Another run under way is 409
+    `run-outstanding`. Where nothing waits, or the connection's changes are held, the answer is 400 `invalid-action`,
+    and what the connection's health was found to be is stored even so. The seller has the changes for as long as
+    `channels.tcgplayer-manual-claim-lease` says, and the run keeps what that policy was, with its digest.
+26. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
     the TypeScript API.
 
 ## Database access
 
-The host reads `DATABASE_URL_CHANNELS`, `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_INVENTORY`,
+The host reads `DATABASE_URL_CHANNELS`, `DATABASE_URL_AUTH`, `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_INVENTORY`,
 `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_ORDERING` and `DATABASE_URL_SETTLEMENT`, besides what every context needs. Its login needs
 `SELECT` in Channels on:
 
@@ -168,6 +238,14 @@ The host reads `DATABASE_URL_CHANNELS`, `DATABASE_URL_FULFILLMENT`, `DATABASE_UR
    `event_subscription_checkpoints`. The events of a connection name where its credential is kept, never
    the credential, and no answer tells it.
 
+The panel of a sync by hand needs these too:
+
+1. `SELECT` on the columns `account_id`, `code_expires_at`, `created_sequence`, `grant_id`, `revision` and
+   `user_id` of `channel_connector_pairings`, `SELECT` on `channel_sync_run_rows`, and `UPDATE` on
+   `channel_connections`, whose row it only locks.
+2. `UPDATE` on `channel_connector_pairings`, and `INSERT` and `UPDATE` on
+   `channel_connector_liveness_authority`, to end a pairing, with what an event needs, below.
+
 The changes need these too:
 
 1. `INSERT` and `UPDATE` on `channel_order_absorption`, `channel_drift_decisions`, `channel_outbound_lanes`,
@@ -184,17 +262,32 @@ The changes need these too:
    `platform_policy_documents`, which an answer only locks.
 6. `SELECT` and `INSERT` on `event_configuration_store_identity` and `event_configuration_guard_history`, and
    `SELECT`, `INSERT` and `UPDATE` on `event_configuration_journal_heads`, here and in Marketplace.
-7. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE`
-   on `event_store_events_global_position_seq`.
+7. `INSERT` on `channel_inventory_snapshots` and `channel_inventory_snapshot_rows`, `SELECT`, `INSERT` and
+   `UPDATE` on `channel_export_schema_pins`, whose row a file only locks, `SELECT` on `channel_sync_run_rows` and
+   `UPDATE` on `channel_sync_runs`.
+8. `DELETE` on `channel_outbound_operations`, `SELECT` on `channel_tracking_writeback_operations`, `SELECT` and
+   `INSERT` on `channels_channel_publication_operations` and `channel_outbound_reservation_settlements`, and
+   `UPDATE` on the latter, and `INSERT` and `UPDATE` on `channels_manual_sync_clamp_status`. `INSERT` on
+   `channel_sync_runs` and `channel_sync_run_rows`.
+9. `DELETE` on `channel_seller_market_evidence_requests` and `channel_tcgplayer_seller_bindings`, `SELECT` and
+   `DELETE` on `channel_seller_market_evidence_subjects`, and `SELECT` and `INSERT` on
+   `channel_seller_market_evidence_pending_withdrawals`, to end a connection.
+10. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE`
+    on `event_store_events_global_position_seq`.
 
 In the other contexts it needs `SELECT` on:
 
-1. Fulfillment: `fulfillment_postage_label_operations` and
+1. Auth: `auth_connector_grants` but for its hashes, and `UPDATE` to end a grant.
+2. Fulfillment: `fulfillment_postage_label_operations` and
    `fulfillment_channel_fulfillment_record_tenant_resolutions`.
-2. Inventory: `event_store_events` and `inventory_holds`.
-3. Ordering: `ordering_order_pages` and `ordering_order_line_pages`.
-4. Settlement: `settlement_ledger_entry_pages`, `settlement_marketplace_label_postage` and
+3. Inventory: `event_store_events`, `inventory_holds` and `inventory_switch_cutover_baselines`.
+4. Ordering: `ordering_order_pages` and `ordering_order_line_pages`.
+5. Settlement: `settlement_ledger_entry_pages`, `settlement_marketplace_label_postage` and
    `settlement_order_fulfillment_sources`.
+
+In Marketplace it also needs what
+[the inbound clamp releaser](../../../../../marketplace/features/channel-inbound-clamp/api/inbound-clamp-releaser/README.md#grants)
+names.
 
 ## What it refuses and what it keeps
 
@@ -237,6 +330,28 @@ In the other contexts it needs `SELECT` on:
     these that is true is told: automatic sales are off, the orders that wait to ship were not read or are due
     for 15 minutes, a sale is not recorded. It comes after what the seller has to clear and before the rest. When
     none is true any more, the changes that still wait are not told.
+14. A file of a sync by hand is left to the TypeScript API where it is larger than 8 MiB or does not say how large
+    it is, has more than 1,000 columns, has a row or a line of headings of more than 64 KiB, or has long headings
+    over very many rows. A large file needs most of the room one request may hold, so one with more than about
+    50,000 rows is left there too, however idle this host is. So is a time that neither has the form
+    `2026-07-01T10:00:00Z` nor is plainly none.
+15. A run that somebody else ends between the look and the transaction is 409 `stale-fence`. The TypeScript answers
+    that or 500, depending on how far the other was.
+16. The listings of an ended run are put back one after another, and none is begun after 12 seconds, so that the
+    caller has their answer in time. The rest stays on record as paused. What puts one listing back is one
+    transaction, where the TypeScript commits each part by itself.
+17. It is the same with pausing them. No listing is begun after 12 seconds either: the answer is then 409
+    `inbound-clamp-recovery`, and asked again it goes on with the rest.
+18. The panel of a sync by hand is 503 `manual-sync-unavailable` where the pairing or its grant cannot be read or
+    ended, and `resume-listings` is 400 with the same code, as in the TypeScript API. Whether the person who gave the
+    grant is still a member is not asked here, because no answer tells it.
+19. Whether Inventory holds the seller's changes is asked before a run is composed, not within its transaction, so
+    that no connection is held while another is waited for. An Inventory that cannot be asked is 500 whatever else
+    would have been refused.
+20. An Inventory whose storage locations cannot be read is 500 where a connection is to sell, or to sell again. The
+    TypeScript says 409 `binding-not-current`.
+21. A connection that is to sell is looked at once. One that somebody else changes meanwhile is 500, and asked again
+    the answer is what it is then. One that is to end is looked at up to four times.
 
 ## Proof
 

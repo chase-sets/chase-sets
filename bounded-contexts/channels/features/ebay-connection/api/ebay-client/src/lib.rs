@@ -5,20 +5,27 @@
 //!
 //! Nothing here can print a secret: no type that holds one is `Debug`, and a
 //! failure says only what kind it is.
+#[cfg(feature = "provider")]
 use std::sync::OnceLock;
 
 mod connection;
 mod credential;
 mod keyring;
+#[cfg(feature = "provider")]
 mod provider;
 #[cfg(test)]
+#[cfg(feature = "provider")]
 mod tests;
 
-#[cfg(feature = "native-postgres")]
+#[cfg(all(feature = "native-postgres", feature = "provider"))]
 pub mod closure;
-#[cfg(feature = "native-postgres")]
+#[cfg(all(feature = "native-postgres", feature = "provider"))]
 pub mod disconnect;
 #[cfg(feature = "native-postgres")]
+pub mod evidence;
+#[cfg(feature = "native-postgres")]
+pub mod pairing;
+#[cfg(all(feature = "native-postgres", feature = "provider"))]
 pub mod postgres;
 
 /// The event that ends a Connection.
@@ -26,6 +33,7 @@ pub use chase_sets_channels_connection_runner::DISCONNECTED;
 pub use connection::{Connection, Status, read as read_connection};
 pub use credential::{Envelope, Refresh, Sealed, TokenSet};
 pub use keyring::{Closed, Keyring};
+#[cfg(feature = "provider")]
 pub use provider::{
     ANSWER, Answered, CALLING, Call, Ebay, Feed, Listings, REFRESHING, REVOCATION, Reply, Unread,
     component, error_ids,
@@ -65,11 +73,13 @@ impl Environment {
 
 /// What the deployment gives the eBay jobs. Either may be missing: a seller's
 /// account is still removed here without them.
+#[cfg(feature = "provider")]
 pub struct Custody {
     pub ebay: Option<Ebay>,
     pub keyring: Option<Keyring>,
 }
 
+#[cfg(feature = "provider")]
 impl Custody {
     /// Whether a credential of this environment may be used here (`issuedHere`).
     pub fn issued(&self, envelope: &Envelope) -> bool {
@@ -79,15 +89,18 @@ impl Custody {
     }
 }
 
+#[cfg(feature = "provider")]
 static KEPT: OnceLock<Custody> = OnceLock::new();
 
 /// Set once by the host, before the first pass that needs it. False if it was
 /// already set.
+#[cfg(feature = "provider")]
 pub fn keep(custody: Custody) -> bool {
     KEPT.set(custody).is_ok()
 }
 
 /// What the host named, if it did.
+#[cfg(feature = "provider")]
 pub fn kept() -> Option<&'static Custody> {
     KEPT.get()
 }

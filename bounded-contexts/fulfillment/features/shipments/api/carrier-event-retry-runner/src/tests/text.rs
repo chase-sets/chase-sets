@@ -204,7 +204,7 @@ fn the_rules_are_the_incumbent_text() {
 #[cfg(feature = "native-postgres")]
 #[test]
 fn a_subject_is_found_as_the_incumbent_finds_it() {
-    let subject = crate::postgres::SUBJECT;
+    let subject = crate::event::SUBJECT;
     let candidates = subject.split("     SELECT DISTINCT ON").next().unwrap();
     assert!(RUNTIME.replace('\r', "").contains(candidates));
 }

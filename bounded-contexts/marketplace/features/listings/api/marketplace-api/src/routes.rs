@@ -4,20 +4,24 @@ use crate::{
     CONTROL, IDENTITY, INVENTORY, NAME, ORDERING, PRICING, TERMS, account, authoring,
     batch_changes, batch_prepare, batches,
     changes::{Maker, limited},
-    drafts, evidence, evidence_policy, fees, gate, listing_changes, listing_create,
-    listing_photo_changes, listing_stock, listings, metrics, offer_acceptance, offer_changes,
+    consent, drafts, evidence, evidence_policy, evidence_steps, fees, gate, listing_changes,
+    listing_create, listing_photo_changes,
+    listing_photo_files::{self, LARGEST_FORM, Photos},
+    listing_stock, listings, metrics, offer_acceptance, offer_changes,
     offer_lifecycle::{self, Admission},
     offer_payment, offer_policies, offers, payment_changes, policy_changes, previews, public,
+    recovery::{self, Sent, Whose},
     reports::{self, Reporter},
     reviews,
     seller_settings::{self, Step},
     supply, targets, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Limit,
-    Limiter, Limits, Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Asked, Call, Caller, Context, Failed, Hosted,
+    Limit, Limiter, Limits, Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription,
+    Waits,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, room};
 use chase_sets_marketplace_public_gallery::{
     Base, CATALOG_BASE, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, PROFILE,
 };
@@ -43,6 +47,9 @@ const PURCHASE_LIMITS: &str = "/api/marketplace/account/listings/{id}/purchase-l
 const CERTIFICATION: &str = "/api/marketplace/account/listings/{id}/certification-number";
 const PAUSE_LISTING: &str = "/api/marketplace/account/listings/{id}/pause";
 const WITHDRAW_LISTING: &str = "/api/marketplace/account/listings/{id}/withdraw";
+const PHOTOS: &str = "/api/marketplace/account/listings/{id}/photos";
+const PHOTO_REPLACED: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}/replace";
+const PHOTO_JPEG: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}/jpeg";
 const PHOTO_ORDER: &str = "/api/marketplace/account/listings/{id}/photos/reorder";
 const PHOTO_SAID: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}/classify";
 const PHOTO: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}";
@@ -96,13 +103,18 @@ const UNLISTED: &str = "/api/marketplace/account/unlisted-stock";
 const UNLISTED_ITEMS: &str = "/api/marketplace/account/unlisted-stock/items";
 const UNLISTED_PRICES: &str = "/api/marketplace/account/unlisted-stock/prices";
 const UNLISTED_CONFIRM: &str = "/api/marketplace/account/unlisted-stock/confirm";
+const ATTEMPT: &str = "/api/marketplace/mutation-attempts/{attemptId}";
 const GATE: &str = "/api/marketplace/listing-gate-policy";
 const GATE_ONE: &str = "/api/marketplace/listing-gate-policy/{id}";
 
 const EVIDENCE: &str = "/api/marketplace/listing-evidence-policy";
 const DRAFTS: &str = "/api/marketplace/listing-evidence-policy/drafts";
 const ROLLBACK: &str = "/api/marketplace/listing-evidence-policy/documents/{id}/rollback-draft";
+const VALIDATE: &str = "/api/marketplace/listing-evidence-policy/drafts/{id}/validate";
+const REJECT: &str = "/api/marketplace/listing-evidence-policy/drafts/{id}/reject";
+const PUT_IN_FORCE: &str = "/api/marketplace/listing-evidence-policy/drafts/{id}/activate";
 const SELECTORS: &str = "/api/marketplace/listing-evidence-policy/selectors";
+const ACTIVATE: &str = "/api/marketplace/policies/offer-payment-consent/activate";
 
 const PAGES: Waits = Waits::On(&["marketplace-listing-projection"]);
 
@@ -169,15 +181,12 @@ const fn operator_read(path: &'static str, waits: Waits) -> Rule {
     permitted(path, "listing-evidence-policy.view", OPERATORS, waits)
 }
 
-/// A new draft of the policy of evidence.
-const fn draft(path: &'static str) -> Rule {
-    change(
-        Method::POST,
-        path,
-        "listing-evidence-policy.draft",
-        OPERATORS,
-    )
+/// A new draft of the policy of evidence, or the next step of one.
+const fn drafted(path: &'static str, permission: &'static str) -> Rule {
+    change(Method::POST, path, permission, OPERATORS)
 }
+
+const DRAFT_EVIDENCE: &str = "listing-evidence-policy.draft";
 
 /// A change of what a seller sets for the whole account, or of a listing.
 const fn seller_change(method: Method, path: &'static str) -> Rule {
@@ -293,6 +302,24 @@ const fn standing_change(path: &'static str) -> Rule {
     }
 }
 
+/// What became of a change, which the handler tells only to who may send it.
+const ATTEMPTED: Rule = Rule {
+    method: Method::GET,
+    path: ATTEMPT,
+    access: Access::SignedIn,
+    refusals: SILENT,
+    waits: Waits::All,
+};
+
+/// Putting a text of consent in force, which the handler refuses in codes of its own.
+const ACTIVATING: Rule = Rule {
+    method: Method::POST,
+    path: ACTIVATE,
+    access: Access::SignedIn,
+    refusals: SILENT,
+    waits: Waits::None,
+};
+
 const SILENT: Refusals = Refusals {
     signed_out: None,
     forbidden: None,
@@ -310,6 +337,15 @@ const fn for_anyone(path: &'static str, access: Access) -> Rule {
         access,
         refusals: SILENT,
         waits: Waits::All,
+    }
+}
+
+/// A form with files that is larger than this host reads.
+const fn too_large(path: &'static str) -> Relayed {
+    Relayed {
+        method: Method::POST,
+        path,
+        asked: Some(Asked::Larger(LARGEST_FORM)),
     }
 }
 
@@ -374,9 +410,12 @@ pub static CONTEXT: Context = Context {
             seller_change(Method::POST, CERTIFICATION),
             seller_change(Method::POST, PAUSE_LISTING),
             seller_change(Method::POST, WITHDRAW_LISTING),
+            seller_change(Method::POST, PHOTOS),
             seller_change(Method::POST, PHOTO_ORDER),
             seller_change(Method::POST, PHOTO_SAID),
+            seller_change(Method::POST, PHOTO_REPLACED),
             seller_change(Method::DELETE, PHOTO),
+            read(PHOTO_JPEG, Waits::All),
             seller_change(Method::POST, PRICES),
             seller_change(Method::POST, BATCHED),
             seller_change(Method::POST, PREPARE),
@@ -415,6 +454,7 @@ pub static CONTEXT: Context = Context {
             REPORTING_LISTING,
             open(RATED),
             for_anyone(REVIEWS, Access::Optional),
+            ATTEMPTED,
             read(METRICS, Waits::All),
             open(CHIPS),
             unlisted_read(UNLISTED),
@@ -434,15 +474,24 @@ pub static CONTEXT: Context = Context {
                 Waits::On(&["platform-policy-document-projection"]),
             ),
             operator_read(SELECTORS, Waits::All),
-            draft(DRAFTS),
-            draft(ROLLBACK),
+            drafted(DRAFTS, DRAFT_EVIDENCE),
+            drafted(ROLLBACK, DRAFT_EVIDENCE),
+            drafted(VALIDATE, "listing-evidence-policy.validate"),
+            drafted(REJECT, DRAFT_EVIDENCE),
+            drafted(PUT_IN_FORCE, "listing-evidence-policy.activate"),
+            ACTIVATING,
         ],
-        // A listing that comes with its photos.
-        relayed: &[Relayed {
-            method: Method::POST,
-            path: LISTINGS,
-            asked: Some(Asked::Multipart),
-        }],
+        relayed: &[
+            // A listing that comes with its photos.
+            Relayed {
+                method: Method::POST,
+                path: LISTINGS,
+                asked: Some(Asked::Multipart),
+            },
+            // Photos this host never has room for.
+            too_large(PHOTOS),
+            too_large(PHOTO_REPLACED),
+        ],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "marketplace-managed-offer-projection": "marketplace" "v1";
@@ -487,6 +536,14 @@ pub static CONTEXT: Context = Context {
         setting(CATALOG_BASE),
         setting(PROFILE),
         setting(offer_lifecycle::OPEN),
+        setting(listing_photo_files::BUCKET),
+        setting(listing_photo_files::REGION),
+        setting(listing_photo_files::ENDPOINT),
+        setting(listing_photo_files::KEY_ID),
+        setting(listing_photo_files::SECRET),
+        setting(listing_photo_files::PATH_STYLE),
+        setting(listing_photo_files::MAKER),
+        setting(listing_photo_files::LIBRARY),
         setting("CHASE_SETS_RATE_LIMITS_DISABLED"),
         setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REVIEW_AUTHORING_MAX"),
         setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REVIEW_AUTHORING_WINDOW_MS"),
@@ -520,6 +577,10 @@ struct Routes {
     orders: Pool,
     terms: previews::Terms,
     photos: Option<Base>,
+    /// What makes and keeps the photos sellers send.
+    studio: Photos,
+    /// The photos an account takes away.
+    downloaded: Limiter,
     /// What an account writes in reviews.
     authored: Limiter,
     /// What an account or a visitor reports.
@@ -536,6 +597,8 @@ struct Routes {
     accepted_from: Limiter,
     /// Whether offers can be paused, resumed and withdrawn.
     admission: Admission,
+    /// Where this runs.
+    environment: Option<String>,
     limits: Arc<Limits>,
 }
 
@@ -552,7 +615,8 @@ impl Routes {
             Limiter::new(surface, limit.configured(key, |name| hosted.setting(name)))
         };
         Self {
-            // These two a policy can change.
+            // These three a policy can change.
+            downloaded: Limiter::new(listing_photo_files::SURFACE, in_ten_minutes(30)),
             drafted: Limiter::new(drafts::SURFACE, in_ten_minutes(30)),
             quoted: Limiter::new(previews::SURFACE, in_ten_minutes(previews::MOST)),
             limits: hosted.limits.clone(),
@@ -582,6 +646,7 @@ impl Routes {
                 is_open: hosted.setting(offer_lifecycle::OPEN).is_some_and(is_on),
                 control: hosted.database(CONTROL),
             },
+            environment: hosted.setting(ENVIRONMENT).map(str::to_owned),
             db: hosted.database(NAME),
             market: hosted.database(PRICING),
             stock: hosted.database(INVENTORY),
@@ -591,11 +656,22 @@ impl Routes {
                 accounts: hosted.database(IDENTITY),
             },
             photos: Base::configured(|name| hosted.setting(name)),
+            studio: Photos::new(hosted),
         }
     }
 }
 
 impl Answers for Routes {
+    /// A photo is made into a JPEG once for each request, and counted once.
+    fn stores(&self, rule: &Rule) -> bool {
+        rule.path == PHOTO_JPEG
+    }
+
+    /// Pictures are made one after the other.
+    fn is_slow(&self, rule: &Rule) -> bool {
+        matches!(rule.path, PHOTOS | PHOTO_REPLACED | PHOTO_JPEG)
+    }
+
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         self.answer_acting(rule, call, None)
     }
@@ -636,6 +712,9 @@ impl Routes {
             let (id, photo) = (named("id"), named("photoId"));
             return listing_photo_changes::change(db, &maker, step, id, photo, call.body).await;
         }
+        if let PHOTOS | PHOTO_REPLACED | PHOTO_JPEG = rule.path {
+            return self.photo(rule, call).await;
+        }
         if let Some(step) = stock_step(rule) {
             let caller = call.signed_in()?;
             let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
@@ -669,8 +748,18 @@ impl Routes {
             {
                 return self.offer(rule, call, acting).await;
             }
-            GATE | GATE_ONE | DRAFTS | ROLLBACK if rule.method != Method::GET => {
+            GATE | GATE_ONE | DRAFTS | ROLLBACK | VALIDATE | REJECT | PUT_IN_FORCE
+                if rule.method != Method::GET =>
+            {
                 return self.decide(rule, call).await;
+            }
+            ACTIVATE => {
+                let caller = call.caller.clone().ok_or_else(unhandled)?;
+                let maker = policies::Maker::new(&caller, call.trace, call.commits);
+                let environment = self.environment.as_deref();
+                let acting = acting.as_ref();
+                let told = consent::activate(db, &maker, &caller, acting, environment, call.body);
+                return Ok(told.await);
             }
             DRAFT | CLAIM => return self.draft(rule, call).await,
             PREVIEW => {
@@ -708,6 +797,7 @@ impl Routes {
             CHIPS => return metrics::chips(db, named("accountId")).await,
             SUBMIT | UPDATE | WITHDRAW | REPLY => return self.write(rule, call).await,
             REPORT | REPORT_LISTING => return self.report(rule, call, acting).await,
+            ATTEMPT => return self.became(call, acting.as_ref()).await,
             _ => {}
         }
         let caller = call.signed_in()?;
@@ -765,19 +855,9 @@ impl Routes {
         let caller = call.signed_in()?;
         let may = match rule.path {
             DECLINE | ACCEPT => caller.may(LISTINGS_VIEW),
-            SUBMITTED => match &acting {
-                Some(acting) if acting.role_key == GUEST => return Ok(unregistered()),
-                // A person needs no more than an account to make an offer, and an agent does.
-                acting => {
-                    let is_person = acting.as_ref().is_some_and(|by| by.session_id.is_some());
-                    is_person || caller.may(OFFERS_MANAGE)
-                }
-            },
-            // Those who made one before their email was verified may change it as well.
-            _ => {
-                let is_withheld = |by: &Acting| by.withheld.contains(&OFFERS_MANAGE);
-                caller.may(OFFERS_MANAGE) || acting.as_ref().is_some_and(is_withheld)
-            }
+            SUBMITTED if acting.as_ref().is_some_and(is_guest) => return Ok(unregistered()),
+            SUBMITTED => may_submit(caller, acting.as_ref()),
+            _ => may_change_own(caller, acting.as_ref()),
         };
         if !may {
             return Ok(forbidden());
@@ -831,6 +911,52 @@ impl Routes {
         offer_lifecycle::change(db, admission, &maker, step, id).await
     }
 
+    /// What became of a change, for whoever may send it.
+    async fn became(&self, call: Call, acting: Option<&Acting>) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?;
+        let sent = Sent::asked(&call.query);
+        let may = match sent.map_or(Whose::Anyone, Sent::whose) {
+            Whose::Submitter if acting.is_some_and(is_guest) => return Ok(unregistered()),
+            Whose::Submitter => may_submit(caller, acting),
+            Whose::Seller => caller.may(OFFERS_MANAGE),
+            Whose::Buyer => may_change_own(caller, acting),
+            Whose::Anyone => true,
+        };
+        if !may {
+            return Ok(forbidden());
+        }
+        let (account, id) = (&caller.account_id, call.params.get("attemptId"));
+        Ok(recovery::single(&self.db, account, id, sent, &call.query).await)
+    }
+
+    /// The photos a seller sends of a listing, or takes away.
+    async fn photo(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?;
+        let (id, photo) = (call.params.get("id"), call.params.get("photoId"));
+        if rule.path == PHOTO_JPEG {
+            // Nothing is stored for one, so whatever can't be done here can be asked for again.
+            room::changes_only_databases();
+            let account = &caller.account_id;
+            if !listing_photo_files::is_address(id, photo) {
+                return Ok(previews::misnamed());
+            }
+            if !self.studio.is_open() {
+                return Ok(Answer::relayed());
+            }
+            return match self.downloaded.limited(&self.limits, account).await {
+                Some(seconds) => Ok(limited(listing_photo_files::SURFACE, seconds)),
+                None => self.studio.jpeg(&self.db, account, id, photo).await,
+            };
+        }
+        let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+        let step = match rule.path {
+            PHOTO_REPLACED => listing_photo_files::Step::Replace(photo),
+            _ => listing_photo_files::Step::Add,
+        };
+        let (db, headers) = (&self.db, &call.headers);
+        listing_photo_files::change(db, &maker, &self.studio, step, id, headers, call.body).await
+    }
+
     /// What an operator changes of the policies.
     async fn decide(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let caller = call.signed_in()?;
@@ -841,6 +967,9 @@ impl Routes {
             GATE_ONE => gate::change(db, maker, Some(id), call.body).await,
             DRAFTS => evidence_policy::draft(db, maker, call.body).await,
             ROLLBACK => evidence_policy::rollback(db, maker, id).await,
+            VALIDATE => evidence_steps::validate(db, maker, id).await,
+            REJECT => evidence_steps::reject(db, maker, id).await,
+            PUT_IN_FORCE => evidence_steps::activate(db, maker, id, call.body).await,
             _ => Err(unhandled()),
         }
     }
@@ -964,7 +1093,21 @@ const GUEST: &str = "guest-buyer";
 
 /// `sessionProvenance` of `guest-checkout`: a person in that role has a session, and a checkout has none.
 fn is_checkout(acting: &Acting) -> bool {
-    acting.role_key == GUEST && acting.session_id.is_none()
+    is_guest(acting) && acting.session_id.is_none()
+}
+
+fn is_guest(acting: &Acting) -> bool {
+    acting.role_key == GUEST
+}
+
+/// A person needs no more than an account to make an offer, and an agent does.
+fn may_submit(caller: &Caller, acting: Option<&Acting>) -> bool {
+    acting.is_some_and(|by| by.session_id.is_some()) || caller.may(OFFERS_MANAGE)
+}
+
+/// Those who made an offer before their email was verified may change it as well.
+fn may_change_own(caller: &Caller, acting: Option<&Acting>) -> bool {
+    caller.may(OFFERS_MANAGE) || acting.is_some_and(|by| by.withheld.contains(&OFFERS_MANAGE))
 }
 
 fn unregistered() -> Answer {
@@ -992,7 +1135,7 @@ fn unhandled() -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Body, Caller, Commits, Query};
+    use chase_sets_api_mounts::{Body, Commits, Query};
     use http::HeaderMap;
     use serde_json::Value;
     use std::{collections::HashMap, time::Duration};
@@ -1085,11 +1228,18 @@ mod tests {
                     assert_eq!(told.status, StatusCode::CONFLICT);
                     assert_eq!(told.body["error"]["code"], "history_incomplete");
                 }
+                ACTIVATE => {
+                    let told = told.unwrap();
+                    assert_eq!(told.status, StatusCode::FORBIDDEN);
+                    assert_eq!(told.body["error"]["code"], "permission_required");
+                }
                 // No setting opens them.
                 PAUSE | RESUME | WITHDRAW_OFFER => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::SERVICE_UNAVAILABLE);
                 }
+                // No setting says where a photo is kept.
+                PHOTOS | PHOTO_REPLACED => assert!(told.unwrap().is_relayed()),
                 SUBMITTED if rule.method == Method::GET => assert!(told.is_err()),
                 // Nobody has said anything yet.
                 GATE | GATE_ONE | CAPACITY | UNLISTED | LISTINGS if rule.method == Method::GET => {
@@ -1100,7 +1250,8 @@ mod tests {
                 | DRAFT | CLAIM | READINESS | PREVIEW | STANDARD | SUBMITTED | OFFER_PRICE
                 | DECLINE | ACCEPT | ACCEPT_TERMS | BULK | COMMAND | PAYMENT_COMMAND | PRICE
                 | PURCHASE_LIMITS | CERTIFICATION | PAUSE_LISTING | WITHDRAW_LISTING | QUANTITY
-                | PUBLISH | LISTINGS | PRICES | BATCHED | PREPARE | RETRY => {
+                | PUBLISH | LISTINGS | PRICES | BATCHED | PREPARE | RETRY | PUT_IN_FORCE
+                | ATTEMPT | PHOTO_JPEG => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }
@@ -1120,6 +1271,7 @@ mod tests {
             (TARGETS, "targets={}", "invalid_input"),
             (TARGETS, "targets=", "invalid_input"),
             (BATCH, "family=listing.pause", "invalid_attempt"),
+            (ATTEMPT, "kind=listing.pause", "invalid_attempt"),
             (SUBMITTED, "limit=ten", "invalid_query"),
             (MATCHES, "offset=1.5", "invalid_query"),
             (POLICIES, "after=a%20b", "invalid_authority"),
@@ -1182,6 +1334,35 @@ mod tests {
             let answers = (CONTEXT.answers)(&hosted(&[]));
             let told = answers.answer_acting(rule, call, Some(acting)).await;
             assert_eq!(told.unwrap().status, status, "{path}");
+        }
+        // What became of one is told to who may send it, and of anything else to every account.
+        for (kind, acting, permissions, status) in [
+            ("offer.submit", acting(GUEST, Some("ses_1")), manage(), 403),
+            ("offer.submit", acting("viewer", Some("ses_1")), none(), 400),
+            ("offer.submit", acting("owner", None), none(), 403),
+            ("offer.decline", withheld(), none(), 403),
+            ("offer.accept", withheld(), manage(), 400),
+            ("offer.update-price", withheld(), none(), 400),
+            (
+                "offer-policy.command",
+                acting("viewer", Some("ses_1")),
+                none(),
+                403,
+            ),
+            (
+                "listing.pause",
+                acting("viewer", Some("ses_1")),
+                none(),
+                400,
+            ),
+            ("nothing", acting("viewer", Some("ses_1")), none(), 400),
+        ] {
+            let call = call(rule(ATTEMPT), &format!("kind={kind}"), permissions);
+            let answers = (CONTEXT.answers)(&hosted(&[]));
+            let told = answers
+                .answer_acting(rule(ATTEMPT), call, Some(acting))
+                .await;
+            assert_eq!(told.unwrap().status, status, "{kind}");
         }
         let call = call(changing(SUBMITTED), "", Vec::new());
         let answers = (CONTEXT.answers)(&hosted(&[]));
