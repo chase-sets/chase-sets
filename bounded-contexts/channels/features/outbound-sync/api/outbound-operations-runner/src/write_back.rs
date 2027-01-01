@@ -152,8 +152,18 @@ fn messaged(payload: &Map<String, Value>) -> bool {
     }
 }
 
+/// `withoutLetterMessage`: the letter for an extension that can send its buyer no message.
+pub fn without_message(mut letter: Map<String, Value>) -> Map<String, Value> {
+    if letter.get("version").and_then(Value::as_f64) != Some(1.0) {
+        letter.remove("publicUrl");
+        letter.insert("version".into(), 1.into());
+        letter.insert("shippedMessage".into(), Value::Null);
+    }
+    letter
+}
+
 /// `payloadDigest` of an admitted payload, which holds no array or object.
-fn digest(payload: &Map<String, Value>) -> String {
+pub fn digest(payload: &Map<String, Value>) -> String {
     let mut members: Vec<(&String, &Value)> = payload.iter().collect();
     members.sort_by_key(|(key, _)| *key);
     let members: Vec<String> = members

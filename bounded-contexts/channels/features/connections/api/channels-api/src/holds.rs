@@ -351,14 +351,45 @@ async fn raise(db: &Pool, connection: &str) -> Result<Option<Raise>, Failed> {
     Ok((!lines.is_empty()).then_some(Raise::SaleUnrecorded))
 }
 
-/// What keeps quantities of a connection from going up while an upload is under way: all of them, or those of some
-/// SKUs.
+/// What keeps quantities of a connection from going up: all of them, or those of some SKUs.
+#[derive(Debug, PartialEq)]
 pub struct Held(Option<Vec<String>>);
 
 impl Held {
     /// `readRaiseHold`, where how long ago the orders were read does not count.
     pub async fn of(db: &mut Session, connection: &str) -> Result<Option<Self>, Failed> {
-        let binds = [Said::from(connection), Said(None)];
+        Self::read(db, connection, None).await
+    }
+
+    /// The same at a time, when orders that should have been read long ago no longer count as read.
+    pub async fn since(
+        db: &mut Session,
+        connection: &str,
+        at: &str,
+    ) -> Result<Option<Self>, Failed> {
+        let since = iso(millis(at)? - OVERDUE)?;
+        Self::read(db, connection, Some(&since)).await
+    }
+
+    pub const fn of_all() -> Self {
+        Self(None)
+    }
+
+    #[cfg(test)]
+    pub fn of_skus(skus: &[&str]) -> Self {
+        Self(Some(skus.iter().map(|sku| (*sku).to_owned()).collect()))
+    }
+
+    pub const fn is_of_all(&self) -> bool {
+        self.0.is_none()
+    }
+
+    async fn read(
+        db: &mut Session,
+        connection: &str,
+        since: Option<&str>,
+    ) -> Result<Option<Self>, Failed> {
+        let binds = [Said::from(connection), Said(since)];
         let reading = read_on(db, READING, &Said::all(&binds)).await?;
         if Raise::of(reading.first())?.is_some() {
             return Ok(Some(Self(None)));
@@ -379,14 +410,23 @@ impl Held {
         let Some(skus) = &self.0 else {
             return true;
         };
-        let key = parse(external).map(|(key, _)| key);
-        let sku = key.map(|key| key.strip_prefix("product:").unwrap_or(key));
-        let is_sku = |sku: &&str| {
-            !sku.starts_with('0') && !sku.is_empty() && sku.bytes().all(|b| b.is_ascii_digit())
-        };
-        let sku = sku.filter(is_sku).unwrap_or_default();
+        let sku = sku_of(external).unwrap_or_default();
         skus.iter().any(|held| held == sku)
     }
+
+    /// The same of one whose name there may be of no SKU. Then only what holds all of them is about it.
+    pub fn names(&self, external: &str) -> bool {
+        self.0.is_none() || sku_of(external).is_some() && self.is_of(external)
+    }
+}
+
+/// `skuOf`
+fn sku_of(external: &str) -> Option<&str> {
+    let (key, _) = parse(external)?;
+    let sku = key.strip_prefix("product:").unwrap_or(key);
+    let is_sku =
+        !sku.is_empty() && !sku.starts_with('0') && sku.bytes().all(|b| b.is_ascii_digit());
+    is_sku.then_some(sku)
 }
 
 /// `readRaiseHolds`. One that has ended is told no more, although its changes still wait to be sent.

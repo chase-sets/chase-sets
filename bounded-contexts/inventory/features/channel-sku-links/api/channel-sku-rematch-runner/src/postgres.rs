@@ -12,6 +12,7 @@ use chase_sets_projection_runner::postgres::{
 };
 use std::{num::NonZeroU32, time::Duration};
 
+pub mod due;
 pub mod record;
 
 const INVENTORY: &str = "inventory";
