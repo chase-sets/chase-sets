@@ -915,13 +915,21 @@ it.skipIf(!config)(
         await gives("left", {}, [{ type: "DispatchShipment", dispatchedAt: at(9) }]);
         await gives("other", { request: { providerLabelId: "pl_elsewhere" } });
         await gives("nameless", { request: { providerLabelId: null } });
+        await gives("doubled");
+        await gives("unsettled");
         easypost.says({
           ...refund("asked", "submitted"),
           ...refund("repaid", "refunded"),
           ...refund("denied", "rejected"),
-          // The carrier's word for a label it cannot refund, which the shipment knows no name for.
+          // The carrier's word for a label it cannot refund.
           ...refund("never", "not_applicable"),
           "eps_unvoided/refund": { status: 422, body: refusal },
+          ...stands("unvoided", null),
+          // It was asked before, and that request stands.
+          "eps_doubled/refund": { status: 422, body: refusal },
+          ...stands("doubled", "submitted"),
+          "eps_unsettled/refund": { status: 503, body: { error: { ...refusal.error, code: "SHIPMENT.UNAVAILABLE" } } },
+          ...stands("unsettled", null),
         });
         await again("d-voids");
         console.info("d: voids");

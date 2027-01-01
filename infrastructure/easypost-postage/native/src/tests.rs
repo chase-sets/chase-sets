@@ -124,6 +124,41 @@ async fn a_refund_is_asked_for_once_and_a_refusal_is_checked_against_what_stands
 }
 
 #[tokio::test]
+async fn an_answer_that_is_not_clear_is_never_taken_for_no_refund() {
+    let other = json!({ "id": "shp_2", "refund_status": null }).to_string();
+    for (status, body) in [
+        ("200 OK", r#"{"id":"shp_1","refund_status":"on_hold"}"#),
+        ("200 OK", r#"{"id":"shp_1","refund_status":""}"#),
+        ("200 OK", r#"{"id":"shp_1","refund_status":7}"#),
+        ("200 OK", r#"{"refund_status":"refunded"}"#),
+        ("200 OK", &*other),
+        ("200 OK", "["),
+        ("200 OK", "null"),
+    ] {
+        let unclear = reply(status, body);
+        // The first look: nothing is asked for then.
+        let (refund, requests) = refunded(&[unclear.clone()]).await;
+        assert_eq!(
+            (refund, requests),
+            (Err(Error::Unreadable), vec![READ.to_owned()]),
+            "{body}"
+        );
+        let refused = [
+            shipment(json!(null)),
+            reply("422 Unprocessable Entity", "{}"),
+            unclear.clone(),
+        ];
+        assert_eq!(refunded(&refused).await.0, Err(Error::Unreadable), "{body}");
+        let accepted = [shipment(json!(null)), unclear];
+        assert_eq!(
+            refunded(&accepted).await.0,
+            Err(Error::Unreadable),
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_purchase_is_looked_up_by_its_key() {
     let bought = json!({
         "id": "shp_1",
@@ -652,25 +687,90 @@ fn only_easyposts_own_tracking_page_is_kept() {
 
 #[tokio::test]
 async fn a_void_is_asked_for_without_reading_first() {
-    let void = async |reply: String| {
-        let (easypost, listener) = stand_in().await;
-        let (voided, requests) =
-            tokio::join!(easypost.void("shp_1"), answer(listener, vec![reply]));
-        (voided, requests[0].lines().next().unwrap().to_owned())
-    };
     let answer = json!({ "id": "shp_1", "mode": "production", "refund_status": "not_applicable" });
-    let voided = |mode, reference: Option<&str>, status: &str| Voided {
-        mode,
-        reference: reference.map(str::to_owned),
-        status: status.to_owned(),
+    let told = voided(Mode::Production, Some("shp_1"), RefundStatus::Rejected);
+    assert_eq!(void(&[ok(&answer)]).await, (Ok(told), vec![ASK.to_owned()]));
+    let silent = voided(Mode::Test, Some("shp_1"), RefundStatus::Submitted);
+    assert_eq!(void(&[shipment(json!(null))]).await.0, Ok(silent));
+}
+
+fn voided(mode: Mode, reference: Option<&str>, status: RefundStatus) -> Voided {
+    let reference = reference.map(str::to_owned);
+    let refund = Refund { status, reference };
+    Voided { mode, refund }
+}
+
+async fn void(replies: &[String]) -> (Result<Voided, Unclear>, Vec<String>) {
+    let (easypost, listener) = stand_in().await;
+    let (voided, requests) =
+        tokio::join!(easypost.void("shp_1"), answer(listener, replies.to_vec()));
+    let first = |request: &String| request.lines().next().unwrap().to_owned();
+    (voided, requests.iter().map(first).collect())
+}
+
+#[tokio::test]
+async fn a_void_that_is_turned_down_is_checked_against_what_stands() {
+    let refused = || reply("422 Unprocessable Entity", "{}");
+    let both = || vec![ASK.to_owned(), READ.to_owned()];
+    let rejected = voided(Mode::Test, None, RefundStatus::Rejected);
+    let asked = void(&[refused(), shipment(json!(null))]).await;
+    assert_eq!(asked, (Ok(rejected), both()));
+    // An earlier request for it stands, whatever the refusal was.
+    for turned_down in [refused(), reply("500 Internal Server Error", "")] {
+        let standing = voided(Mode::Test, Some("shp_1"), RefundStatus::Submitted);
+        let asked = void(&[turned_down, shipment(json!("submitted"))]).await;
+        assert_eq!(asked, (Ok(standing), both()));
+    }
+}
+
+#[tokio::test]
+async fn a_void_nobody_can_tell_the_end_of_keeps_the_status_and_the_code_only() {
+    let refusal = |code: Value| {
+        let error = json!({ "error": { "code": code, "message": "2 Market St" } });
+        reply("503 Service Unavailable", &error.to_string())
     };
-    let told = voided(Mode::Production, Some("shp_1"), "not_applicable");
-    assert_eq!(void(ok(&answer)).await, (Ok(told), ASK.to_owned()));
-    let silent = voided(Mode::Test, None, "submitted");
-    assert_eq!(void(ok(&json!({}))).await.0, Ok(silent));
-    let refused = reply("422 Unprocessable Entity", "{}");
-    assert_eq!(void(refused).await.0, Err(Error::Refused(422)));
-    assert_eq!(void(reply("200 OK", "[]")).await.0, Err(Error::Unreadable));
+    let unclear = |error, status, code: Option<&str>| {
+        let code = code.map(str::to_owned);
+        Err(Unclear {
+            error,
+            status,
+            code,
+        })
+    };
+    let none = || shipment(json!(null));
+    let long = "A".repeat(81);
+    for (code, kept) in [
+        (
+            json!("SHIPMENT.REFUND.UNAVAILABLE"),
+            Some("SHIPMENT.REFUND.UNAVAILABLE"),
+        ),
+        (json!("2 Market St"), None),
+        (json!(""), None),
+        (json!(long), None),
+        (json!(7), Some("7")),
+    ] {
+        let expected = unclear(Error::Refused(503), Some(503), kept);
+        assert_eq!(void(&[refusal(code), none()]).await.0, expected);
+    }
+    // What the look was told counts, not the refusal before it.
+    let refused = || reply("422 Unprocessable Entity", "{}");
+    let unread = || unclear(Error::Unreadable, Some(200), None);
+    let gone = reply("404 Not Found", r#"{"error":{"code":"NOT_FOUND"}}"#);
+    let expected = unclear(Error::Refused(404), Some(404), Some("NOT_FOUND"));
+    assert_eq!(void(&[refused(), gone]).await.0, expected);
+    assert_eq!(void(&[refused(), ok(&json!({}))]).await.0, unread());
+    for body in [
+        "[]",
+        "[",
+        "{}",
+        r#"{"id":"shp_1","refund_status":"on_hold"}"#,
+    ] {
+        assert_eq!(void(&[reply("200 OK", body)]).await.0, unread(), "{body}");
+    }
+    let (easypost, listener) = stand_in().await;
+    drop(listener);
+    let expected = unclear(Error::Unreachable, None, None);
+    assert_eq!(easypost.void("shp_1").await, expected);
 }
 
 #[test]
@@ -853,19 +953,23 @@ fn the_incumbent_still_asks_this_way() {
         "providerLabelId: shipment.postage_label?.id ?? shipment.id,",
         "trackingIdentifier: shipment.tracking_code || null,",
         "/shipments/${encodeURIComponent(request.providerShipmentId)}",
-        "${apiBaseUrl}${path}/refund",
-        "if (response.status === 422) return { status: \"rejected\", refundReference: null };",
+        "refundFetch(`${shipmentPath(providerShipmentId)}/refund`, \"POST\")",
+        "refundFetch(shipmentPath(providerShipmentId), \"GET\")",
+        "if (shipment?.id !== providerShipmentId || (!refund && (shipment.refund_status ?? null) !== null)) {",
+        "standing ?? (response.status === 422 ? { status: \"rejected\", refundReference: null } : null);",
+        "return code !== null && /^[\\w.]{1,80}$/.test(code) ? code : null;",
         "return Number.isFinite(parsed) ? Math.round(parsed * 100) : null;",
         "label?.label_pdf_url ?? label?.label_url",
         "easyPostRequest<EasyPostShipment>(\"/shipments\", {",
         "`/shipments/${shipment.id}/buy`",
-        "`/shipments/${request.providerShipmentId}/refund`",
+        "const { refund, shipment } = await requestRefund(request.providerShipmentId);",
         "country: normalizeText(address.country || \"US\", \"Country\"),",
         "...(request.labelSize ? { label_size: request.labelSize } : {}),",
         "...(request.deliveryConfirmation === \"signature\" ? { delivery_confirmation: \"SIGNATURE\" } : {}),",
         "...(request.insuranceAmount ? { insurance: request.insuranceAmount } : {}),",
         "providerRateId: shipment.selected_rate?.id ?? fallbackRate?.id ?? null,",
-        "refundStatus: refunded.refund_status ?? \"submitted\",",
+        "refundReference: refund ? refund.refundReference : request.providerShipmentId,",
+        "refundStatus: refund?.status ?? \"submitted\",",
         "const match = /^(\\d+)(?:\\.(\\d{1,2})0*)?$/.exec(value.trim());",
         "const asked = insuredCents(requestedAmount || \"0\");",
         "return asked === 0n || (asked !== null && asked === insuredCents(shipment.insurance));",
