@@ -97,7 +97,8 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. The log
    `catalog_reference_types`, `catalog_reference_records`, `catalog_reference_record_aliases`,
    `catalog_scope_records`, `catalog_provider_scope_mappings`, `catalog_provider_scope_observations`,
    `catalog_merge_candidates`, `catalog_items`, `catalog_item_aliases`, `catalog_external_catalog_item_references`
-   and `catalog_external_product_references`, and on `catalog_provider_option_query_cache`.
+   and `catalog_external_product_references`, and on `catalog_provider_option_query_cache` and
+   `catalog_scope_sync_count_history`, which hold what is known of a set that Scrydex is asked for.
 5. `SELECT, INSERT` on `catalog_source_observation_bulk_review_jobs`,
    `catalog_source_observation_bulk_review_job_events` and `catalog_source_observation_bulk_review_work_units`.
 6. The same on `catalog_source_observation_integration_job_events`, `catalog_source_observation_integration_work_units`,

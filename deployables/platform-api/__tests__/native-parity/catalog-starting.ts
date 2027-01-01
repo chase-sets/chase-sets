@@ -118,15 +118,15 @@ export async function syncs(bench: Bench) {
   await sync("a set whose candidates have conflicts", 202, magic, fresh);
   await onBoth(bench, "DELETE FROM catalog_merge_candidates WHERE scope_record_id LIKE 'csr\\_batch\\_%'");
 
-  // The sets that TCGplayer lists are asked for by the operator's browser.
-  for (const [name, of] of [
+  // The sets that TCGplayer lists are asked for by the operator's browser. Lorcana's cards are paid for as well.
+  for (const [name, of, status = 202] of [
     ["pokemon_set", "pokemon"],
     ["magic_set", "magic"],
     ["yugioh_set", "yugioh"],
-    ["lorcana_set", "lorcana"],
+    ["lorcana_set", "lorcana", 409],
   ] as const) {
-    await sync(name, 202, { scope: scope(name, of) });
-    await sync(`${name}, once more`, 202, { scope: scope(name, of) });
+    await sync(name, status, { scope: scope(name, of) });
+    await sync(`${name}, once more`, status, { scope: scope(name, of) });
   }
   const all = own.map(({ unit }) => unit);
   const one = all.find((unit) => unit.startsWith("scryfall:"));
@@ -303,6 +303,15 @@ export async function singles(bench: Bench) {
   for (const body of ["{", "[]", "7", ""]) await queue(`the body ${body}`, 400, body);
   await told("an import whose body is null", queued, "null", "invalid_action");
 
+  // Versions that were put in force at the same moment are told in no certain order.
+  await onBoth(
+    bench,
+    `UPDATE ${versions} one SET activated_at = '2026-01-01'::timestamptz + n * interval '1 second'
+      FROM (SELECT provider_key, profile_key, profile_version,
+                   row_number() OVER (ORDER BY provider_key, profile_key, profile_version) AS n FROM ${versions}) own
+      WHERE (own.provider_key, own.profile_key, own.profile_version)
+          = (one.provider_key, one.profile_key, one.profile_version) AND one.activated_at IS NOT NULL`,
+  );
   const set = { provider: "tcgdex", seriesId: "base", setId: "base1", language: "en" };
   const seen = new Set<string | null>();
   for (const own of [
@@ -312,7 +321,7 @@ export async function singles(bench: Bench) {
     { provider: "tcgdex" },
     { ...set, setName: "Base", productLineId: "3" },
     { ...set, setId: 7, seriesId: null },
-    { provider: "scryfall", setId: "lea" },
+    { provider: "scryfall", setId: "lea", unitKey: "scryfall:mtg:single-card:reference-data" },
   ]) {
     const name = JSON.stringify(own);
     const first = await queue(name, 202, { action: "import", scope: own });

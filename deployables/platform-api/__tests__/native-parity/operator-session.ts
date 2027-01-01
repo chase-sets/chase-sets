@@ -154,7 +154,7 @@ export async function makers(bench: Bench) {
 }
 
 /** The native host turns a change from another site's page away before a route sees it, as everywhere. */
-async function turnedAway({ compare }: Bench, name: string, ask: Ask) {
+export async function turnedAway({ compare }: Bench, name: string, ask: Ask) {
   const { status, text } = await compare.alone(name, "native", ask);
   const isIt = status === 403 && text.includes("Cross-site request refused.");
   compare.note(name, isIt ? null : `is ${status} ${text.slice(0, 200)}`);

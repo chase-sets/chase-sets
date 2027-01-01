@@ -157,6 +157,11 @@ export const answered = withScrydex(async (bench, scrydex) => {
 export const stopped = withScrydex(async (bench, scrydex) => {
   const { start, asks, both, same } = providers(bench, scrydex);
   scrydex.answer(well);
+  const { rows: before } = await bench.databases
+    .on("typescript", "catalog")
+    .query<{
+      row: unknown;
+    }>(`SELECT to_jsonb(one) AS row FROM ${versions} one WHERE provider_key IN ('tcgdex', 'tcgplayer')`);
   const card = "tcgdex:pokemon:single-card:source-observation-import";
   for (const settings of [
     { CATALOG_INTEGRATION_CONTROL_PLANE_MODE: "read-only", CATALOG_INTEGRATION_DISABLED_PROVIDER_ADAPTERS: "scryfall" },
@@ -200,6 +205,12 @@ export const stopped = withScrydex(async (bench, scrydex) => {
   await both(`DELETE FROM ${versions} WHERE provider_key = 'tcgplayer'`);
   await both(`UPDATE ${versions} SET active = true WHERE provider_key = 'tcgdex' AND lifecycle = 'active'`);
   await same("no version of TCGplayer");
+  // The other phases find what the Catalog came with.
+  await both(
+    `INSERT INTO ${versions} SELECT (jsonb_populate_record(NULL::${versions}, one)).* FROM jsonb_array_elements($1::jsonb) one
+      ON CONFLICT (provider_key, profile_key, profile_version) DO UPDATE SET profile_json = excluded.profile_json`,
+    [JSON.stringify(before.map(({ row }) => row))],
+  );
 });
 
 /** A check that cannot be kept is an error for who waited, and is told to whoever asks next. */

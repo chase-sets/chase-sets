@@ -7,6 +7,8 @@ import type { Row } from "./catalog-overview";
 import { staging, well, withScrydex } from "./catalog-readiness";
 import { readable, type Answer } from "./compare";
 import { sides, type Side } from "./databases";
+import { publicHost } from "./hosts";
+import { turnedAway } from "./operator-session";
 import type { Scrydex } from "./scrydex";
 
 const path = "/scope-sync-batches/counts/quote";
@@ -14,7 +16,8 @@ export const admin = "platform admin";
 export const history = "catalog_scope_sync_count_history";
 export const authority = "catalog_scope_sync_count_usage_authority";
 const cards = "scrydex:one-piece:single-card:source-observation-import";
-export const site = { host: "admin.test", origin: "http://admin.test" };
+/** What a browser sends from our own page. */
+export const site = { origin: `http://${publicHost}`, "sec-fetch-site": "same-origin" };
 
 type Quote = Readonly<{
   quoteId: string;
@@ -113,11 +116,14 @@ export const quotedCounts = withScrydex(async (bench, scrydex) => {
   for (const [name, headers, status] of [
     ["another page", { ...site, origin: "http://other.test" }, 403],
     ["a page that hides", { ...site, origin: "null" }, 403],
-    ["our page over TLS", { ...site, origin: "https://admin.test" }, 403],
-    ["our page, by another site", { ...site, "sec-fetch-site": "cross-site" }, 403],
-    ["our page, by a site beside it", { ...site, "sec-fetch-site": "same-site" }, 200],
+    ["our page over TLS", { ...site, origin: `https://${publicHost}` }, 403],
   ] as const)
     await compare.same(name, status, asking(body, headers), { told: it.toldOfQuote });
+  // The native host itself refuses what a browser says is from elsewhere.
+  for (const from of ["cross-site", "same-site"])
+    await turnedAway(bench, `our page, by ${from}`, asking(body, { ...site, "sec-fetch-site": from }));
+  const other = asking(body, { ...site, "sec-fetch-site": "cross-site" });
+  await compare.alone("our page, by another site", "typescript", other, "front", 403);
 
   const first = await quote("a set that nobody counted", body);
   const two = first?.native.plannedCredits === 2 && first.native.targets.every(({ source }) => source === null);
@@ -184,8 +190,8 @@ export const quotedCounts = withScrydex(async (bench, scrydex) => {
     "a cap above all": { ...body, cap: 10_001 },
   }))
     await quote(name, sent, 400);
-  for (const [name, sent, is] of [
-    ["no selection", {}, "selection is required."],
+  for (const [name, sent, is, status = 500] of [
+    ["no selection", {}, "selection is required.", 400],
     ["another mode", { selection: { mode: "all" } }, "validation_failed"],
     ["a blank id", { selection: { mode: "ids", scopeRecordIds: [" "] } }, "scopeRecordId is required."],
     ["a scope that is not there", chosen("paid", "nothing"), "complete active selection"],
@@ -193,7 +199,7 @@ export const quotedCounts = withScrydex(async (bench, scrydex) => {
     ["no JSON", "{", ""],
   ] as const)
     for (const side of sides) {
-      const answer = await compare.alone(name, side, asking(sent), "front", side === "native" ? 400 : 500);
+      const answer = await compare.alone(name, side, asking(sent), "front", side === "native" ? 400 : status);
       if (side === "native" && !answer.text.includes(is)) compare.note(name, `is told ${answer.text}`);
     }
 
@@ -221,6 +227,7 @@ export const quotedCounts = withScrydex(async (bench, scrydex) => {
   await quote("credits that nobody knows", body);
   await both(`DELETE FROM ${authority}`);
   await quote("credits that nobody looked at", body);
+  await start();
   await checked();
 
   await start(limited);

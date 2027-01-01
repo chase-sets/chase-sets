@@ -154,19 +154,24 @@ export const unrefreshed = withProviders(async (bench, { both, kept, refresh, ru
   await refresh("a provider that hangs up", "failed", "scryfall");
   says(world);
 
-  await compare.same(
-    "a provider that is paused",
-    200,
-    at(`${all}/ygoprodeck/pause`, admin, { method: "POST", body: {} }),
-  );
+  // Who pauses one asks a mount that this spec leaves with the TypeScript API.
+  const relayed = { relayed: true };
+  const paused = at(`${all}/ygoprodeck/pause`, admin, { method: "POST", body: {} });
+  await compare.same("a provider that is paused", 200, paused, relayed);
   await refresh("a provider that is paused", "succeeded", "ygoprodeck");
-  await compare.same("a provider that goes on", 200, at(`${all}/ygoprodeck/resume`, admin, { method: "POST" }));
+  await compare.same(
+    "a provider that goes on",
+    200,
+    at(`${all}/ygoprodeck/resume`, admin, { method: "POST" }),
+    relayed,
+  );
 
   await start({ CATALOG_INTEGRATION_PROVIDER_OPTION_QUERY_PROVIDERS_DISABLED: "lorcast" });
   await refresh("a provider that is stopped", "failed", "lorcast", { isAsked: false });
   await refresh("a provider beside one that is stopped", "succeeded", "ygoprodeck");
   await start({ CATALOG_INTEGRATION_PROVIDER_OPTION_QUERIES: "cache-only" });
   await refresh("a provider whose stored list is used", "succeeded", "ygoprodeck", { isAsked: false });
+  await both("DELETE FROM catalog_provider_option_query_cache WHERE provider_key = 'scryfall'");
   await refresh("a provider without a stored list", "failed", "scryfall", { isAsked: false });
   await start();
 
