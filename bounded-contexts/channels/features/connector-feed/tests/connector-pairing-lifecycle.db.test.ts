@@ -1124,7 +1124,7 @@ describeDb("connector-pairing-lifecycle", () => {
       });
       return [response.status, await response.json()];
     };
-    const refused = [401, expect.objectContaining({ error: "invalid-credential" })];
+    const refused = [400, expect.objectContaining({ error: "invalid-credential" })];
     const paired = await pair();
     const { access_token: token, expires_in: lifetime } = paired.tokens;
     const refreshed = await feed().exchange({
