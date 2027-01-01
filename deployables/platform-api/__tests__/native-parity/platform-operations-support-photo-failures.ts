@@ -144,7 +144,7 @@ export async function untaken(bench: Bench) {
 async function caseOf({ databases }: Bench, one: string) {
   const { rows } = await databases.on("native", context).query<{
     found: string;
-  }>("SELECT substring(stream_id FROM 'sup_[0-9A-Za-z]+') AS found FROM event_store_events WHERE stream_id LIKE $1", [`%${one}%`]);
+  }>("SELECT substring(stream_id FROM 'sup_[0-9A-Za-z]+') AS found FROM event_store_events WHERE strpos(stream_id, $1) > 0", [one]);
   return rows[0]!.found;
 }
 
