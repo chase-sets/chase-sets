@@ -475,11 +475,79 @@ describe("production-recovery-mode and whole statements", () => {
     expect(change(before.replace("'XXX'", "'YYY'"))).toMatchObject(fork);
     // The same statement a second time.
     expect(change(before.replace("`;", "UPDATE prices SET cents = 0 WHERE currency = 'XXX';\n`;"))).toMatchObject(fork);
-    // Laid out differently, left alone, and joined by a statement that adds an index.
-    expect(change(before.replace("  SET cents", "      SET cents"))).toMatchObject(pitr);
+    // Laid out differently: nothing here can tell a space that means nothing from one that does.
+    expect(change(before.replace("  SET cents", "      SET cents"))).toMatchObject(fork);
+    // Left alone, saved with other line ends, and joined by a statement that adds an index.
     expect(change(before)).toMatchObject(pitr);
+    expect(change(before.replaceAll("\n", "\r\n"))).toMatchObject(pitr);
     expect(
       change(before.replace("`;", "CREATE INDEX IF NOT EXISTS prices_by_cents ON prices (cents);\n`;")),
+    ).toMatchObject(pitr);
+  });
+
+  it("compares a statement by its exact text, so a space or line end that changes its meaning counts", () => {
+    const change = (base, release) => classify({ [schema]: { base, release } }).record;
+    const sql = (...lines) => ["export const priceSchemaSql = `", ...lines, "`;"].join("\n");
+
+    // A line end moved behind a comment takes the condition into the comment.
+    expect(
+      change(
+        sql("DELETE FROM prices -- the retired currency", "  WHERE currency = 'XXX';"),
+        sql("DELETE FROM prices -- the retired currency WHERE currency = 'XXX';"),
+      ),
+    ).toMatchObject(fork);
+    // Spaces inside a quoted value.
+    expect(
+      change(sql("DELETE FROM prices WHERE label = 'a b';"), sql("DELETE FROM prices WHERE label = 'a  b';")),
+    ).toMatchObject(fork);
+    // A tab written out for a space inside a quoted value.
+    expect(
+      change(
+        "const SQL = \"DELETE FROM prices WHERE label = 'a b'\";",
+        "const SQL = \"DELETE FROM prices WHERE label = 'a\\tb'\";",
+      ),
+    ).toMatchObject(fork);
+    // A backslash that joins two lines, where a line end stood that closed a comment.
+    expect(
+      change(
+        "const SQL = `DELETE FROM prices -- retired\n  WHERE currency = 'XXX'`;",
+        "const SQL = `DELETE FROM prices -- retired\\\n  WHERE currency = 'XXX'`;",
+      ),
+    ).toMatchObject(fork);
+    // A line end written out for the one that stood there says the same.
+    expect(
+      change(
+        "const SQL = `DELETE FROM prices\n  WHERE currency = 'XXX'`;",
+        "const SQL = `DELETE FROM prices\\n  WHERE currency = 'XXX'`;",
+      ),
+    ).toMatchObject(pitr);
+  });
+
+  it("does not see statements that only change places", () => {
+    const before = [
+      "export const priceSchemaSql = `",
+      "INSERT INTO retired_prices SELECT * FROM prices WHERE currency = 'XXX';",
+      "DELETE FROM prices WHERE currency = 'XXX';",
+      "`;",
+    ].join("\n");
+    const lines = before.split("\n");
+    const moved = [lines[0], lines[2], lines[1], lines[3]].join("\n");
+    // A known limit: the runbook names it, and point-in-time recovery covers such a release.
+    expect(classify({ [schema]: { base: before, release: moved } }).record).toMatchObject(pitr);
+  });
+
+  it.each([
+    ["MERGE INTO prices p USING incoming i ON p.id = i.id", "WHEN MATCHED THEN UPDATE SET cents = i.cents;"],
+    ["merge into prices p using incoming i on p.id = i.id", "when matched then delete;"],
+  ])("requires a fork for a merge in schema work that rewrites or deletes rows: %s %s", (...lines) => {
+    expect(classify({ [schema]: lines }).record).toMatchObject(fork);
+  });
+
+  it("needs no fork for a merge that only adds rows, or for one outside schema work", () => {
+    const adds = ["MERGE INTO prices p USING incoming i ON p.id = i.id", "WHEN NOT MATCHED THEN INSERT VALUES (i.id);"];
+    expect(classify({ [schema]: adds }).record).toMatchObject(pitr);
+    expect(
+      classify({ [reset]: ["MERGE INTO prices p USING incoming i ON p.id = i.id WHEN MATCHED THEN DELETE;"] }).record,
     ).toMatchObject(pitr);
   });
 
@@ -548,12 +616,13 @@ describe("production-recovery-mode and whole statements", () => {
     ).toMatchObject(fork);
   });
 
-  it("takes every mention of a data step but a call to it", () => {
+  it("takes every mention of a data step but a call of a migration's own", () => {
     expect(
       classify({
         "contracts/bounded-context-module/index.ts": [
           "  await migration.dataStep(client);",
-          "  return migration.dataStep === undefined;",
+          "  await migration.dataStep?.(client);",
+          "  await migration.dataStep ?. (client);",
         ],
       }).record,
     ).toMatchObject(pitr);
@@ -562,6 +631,10 @@ describe("production-recovery-mode and whole statements", () => {
       "    async dataStep(db) {",
       "  dataStep,",
       "  const { migrationId: id, dataStep } = migration;",
+      // An assignment registers a step as a property does, and a read is not told from one.
+      "  migration.dataStep = purge;",
+      "  Object.assign(migration, { dataStep: purge });",
+      "  return migration.dataStep === undefined;",
     ]) {
       expect(classify({ [schema]: ["  {", '    migrationId: "20270101_backfill",', line] }).record).toMatchObject(fork);
     }
@@ -611,6 +684,19 @@ describe("production-recovery-mode and whole statements", () => {
       'const FIX: &str = "update only public.event_store_events set payload = $2";',
     ],
     [reset, 'await deleteRows(client, "DELETE FROM event_store_streams WHERE stream_id LIKE $1");'],
+    [
+      reset,
+      "MERGE INTO event_store_events e USING fixes f ON e.event_id = f.event_id",
+      "WHEN MATCHED THEN UPDATE SET payload = f.payload;",
+    ],
+    [
+      reset,
+      'MERGE INTO "public"."event_store_events" e USING gone g ON e.event_id = g.event_id WHEN MATCHED THEN DELETE;',
+    ],
+    [
+      reset,
+      "merge into only event_store_streams s using gone g on s.stream_id = g.stream_id when matched then delete;",
+    ],
     [eventSchema, "ALTER TABLE event_store_events ALTER COLUMN payload TYPE jsonb;"],
   ])("requires a fork when %s deletes or rewrites events: %s", (filePath, ...lines) => {
     expect(classify({ [filePath]: lines }).record).toMatchObject(fork);

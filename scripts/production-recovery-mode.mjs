@@ -43,14 +43,17 @@ const DESTRUCTIVE_STATEMENTS = [
   // Events are what everything else is rebuilt from, and ordinary code only appends them.
   /\b(?:DELETE\s+FROM|UPDATE)\s+(?:ONLY\s+)?[\w."]*\bevent_store_events\b/i,
   /\bDELETE\s+FROM\s+(?:ONLY\s+)?[\w."]*\bevent_store_streams\b/i,
+  /\bMERGE\s+INTO\s+(?:ONLY\s+)?[\w."]*\bevent_store_events\b[\s\S]*\bTHEN\s+(?:UPDATE|DELETE)\b/i,
+  /\bMERGE\s+INTO\s+(?:ONLY\s+)?[\w."]*\bevent_store_streams\b[\s\S]*\bTHEN\s+DELETE\b/i,
 ];
 // These say what they do in two places, and between two semicolons of a program the second place can belong to
 // another statement. They are judged on each line a release adds.
 const DESTRUCTIVE_LINES = [
   /\bALTER\s+TABLE\b.*\bDROP\s+(?!(?:CONSTRAINT|DEFAULT|NOT|EXPRESSION|IDENTITY)\b)[\w"$]/i,
   /\balter\s+table\b.*\brename\b/i,
-  // The hook with which a registered migration rewrites rows, a shorthand property included. Calling it is no change.
-  /(?<![.\w])dataStep\b/,
+  // The hook with which a registered migration rewrites rows: a property, a shorthand, a method or an assignment to
+  // one. Only a call of a migration's own step is no change.
+  /(?<!\.)\bdataStep\b|\bdataStep\b(?!\s*(?:\?\.\s*)?\()/,
 ];
 // These statements run only in a database that holds no event and no applied migration, so never on stored rows. The
 // schema that an image exports calls the list `whenEmpty`. A `]` inside the list ends it early, and the rest counts.
@@ -66,6 +69,7 @@ const ROW_REWRITES = [
   /\bDELETE\s+FROM\b/i,
   /\bUPDATE\s+(?:ONLY\s+)?(?!(?:SET|ON|OF|OR|SKIP|NOWAIT)\b)[\w."$]/,
   /\bupdate\s+(?:only\s+)?[\w."$]+\s+set\b/i,
+  /\bMERGE\s+INTO\b[\s\S]*\bTHEN\s+(?:UPDATE|DELETE)\b/i,
 ];
 const STORED_DATA_REASON = "A statement that drops, rewrites or renames stored data was added or changed.";
 const DEPLOYED_ROOTS = ["bounded-contexts", "contracts", "deployables", "infrastructure"];
@@ -75,23 +79,24 @@ const STATEMENT_FILES = DEPLOYED_ROOTS.flatMap((root) =>
 // A helper that tests keep beside the code they test. It runs in production only if deployed code names it.
 const TEST_SUPPORT_FILE = /[.-]test-support\.[cm]?[jt]sx?$/;
 
-// The lines and the statements of a file, without the statements that run only in an empty database. A string can
-// hold a whole script with its line ends written out.
+// The lines and the statements of a file, without the statements that run only in an empty database. Their text is
+// kept as it is written, apart from how a line ends: a space or a line end can change what SQL means, after a `--`
+// or inside a quoted value. A string can hold a whole script with its line ends written out.
 function piecesOf(filePath, text) {
   const read = String(text ?? "")
+    .replace(/\r\n?/g, "\n")
     .replace(EMPTY_DATABASE_STATEMENTS, "")
-    // A string can also carry on over a line end that a backslash hides.
-    .replace(/\\\r?\n/g, "\n")
-    .replace(/\\[nr]/g, "\n")
-    .replace(/\\t/g, " ");
+    // A backslash at the end of a line joins it to the next one.
+    .replace(/\\\n/g, "")
+    .replace(/\\r\\n|\\[nr]/g, "\n")
+    .replace(/\\t/g, "\t");
   // A template without a placeholder cannot hold another template, so it ends at its own quote.
   const endsAtQuote = (statement) => /\.[cm]?[jt]s$/.test(filePath) && !statement.includes("${");
   return {
-    lines: read.split("\n").map((line) => line.trim()),
+    lines: read.split("\n"),
     statements: read
       .split(";")
-      .flatMap((statement) => (endsAtQuote(statement) ? statement.split(/(?<!\\)`/) : [statement]))
-      .map((statement) => statement.replace(/\s+/g, " ").trim()),
+      .flatMap((statement) => (endsAtQuote(statement) ? statement.split(/(?<!\\)`/) : [statement])),
   };
 }
 
@@ -107,8 +112,8 @@ function added(before, after) {
 }
 
 // The files in which a release added or changed a statement that can change rows already stored, whatever table it
-// names, and the test helpers among them that no deployed file names. Each file comes with its text in the commit
-// production runs and in the release; `null` stands for a file that a commit does not have.
+// names, and the test helpers among them that no deployed file names. Each file comes with its text at the merge base
+// of the release and the commit production runs, and in the release; `null` stands for a file a commit does not have.
 export function storedDataMatches(changedFiles, source = {}) {
   // True when nothing but tests, documents and other such helpers name the file anywhere in the deployed code.
   const runsOnlyInTests = (filePath, seen = new Set()) => {
@@ -147,7 +152,7 @@ export function storedDataMatches(changedFiles, source = {}) {
         filePath,
         ruleId: "stored-data-statement",
         reason: STORED_DATA_REASON,
-        statement: statement.slice(0, 200),
+        statement: statement.replace(/\s+/g, " ").trim().slice(0, 200),
       });
   }
   return { matches, testSupportFiles };

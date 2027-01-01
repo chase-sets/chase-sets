@@ -361,12 +361,12 @@ kubectl --namespace chase-sets-platform scale deployments,rollouts \
   --replicas=0
 ```
 
-A release takes a restore-point fork for what it does to the schema, not for the names of the files it changes. It compares each file the release changed with the same file in the commit production runs, and judges every statement that is new or changed. A statement is the text between two semicolons, so a table named on the next line and a condition that was taken away are both seen. The release takes a fork for:
+A release takes a restore-point fork for what it does to the schema, not for the names of the files it changes. It compares each file the release changed with the same file at the merge base of the release and the commit production runs, and judges every statement that is new or changed. For an ordinary release the merge base is the commit production runs. When production runs a commit the release does not contain, such as a hotfix from a branch, it is the last commit the two share, and a statement the release shares only with that hotfix is judged as new. A statement is the text between two semicolons, so a table named on the next line and a condition that was taken away are both seen. Its text is compared exactly, apart from how lines end, because a space or a line end can change what SQL means; a statement that is only laid out differently therefore takes a fork too. The release takes a fork for:
 
 1. A statement that drops a table, column, schema, type or sequence, truncates or renames, or changes a column's type or a table's logging, whatever table it names.
-2. An `UPDATE` or `DELETE` of `event_store_events`, or a `DELETE` of `event_store_streams`.
-3. Any other `UPDATE` or `DELETE` in schema work or in the code that stores events. Schema work is a file named for a schema or migration, and the whole of any other file that declares a `migrationId`. The code that stores events is a file whose path holds `event-store`, `upcaster` or `stored-event`, and the schema, stream reservation and native owner writes under `infrastructure/event-core-postgres/`.
-4. A new line that names a `dataStep`, except to call it.
+2. An `UPDATE` or `DELETE` of `event_store_events`, or a `DELETE` of `event_store_streams`, also as the action of a `MERGE`.
+3. Any other `UPDATE` or `DELETE`, or a `MERGE` that updates or deletes, in schema work or in the code that stores events. Schema work is a file named for a schema or migration, and the whole of any other file that declares a `migrationId`. The code that stores events is a file whose path holds `event-store`, `upcaster` or `stored-event`, and the schema, stream reservation and native owner writes under `infrastructure/event-core-postgres/`.
+4. A new line that names a `dataStep`: a property, a shorthand, a method, an assignment such as `migration.dataStep = purge`, or a read. Only a call of a migration's own step, `migration.dataStep(...)`, is left out.
 
 Statements in an `emptyDatabaseStatements` list run only in an empty database and are left out. So is a test helper kept beside the code (`*.test-support.ts` or `*-test-support.ts`) when nothing in the deployed directories names it except tests, documents and other such helpers; the record lists it under `testSupportFiles`. Keep a migration in a file named for a schema or migration: any other file that declares one is schema work as a whole, so a change to an ordinary `UPDATE` or `DELETE` in it takes a fork.
 
@@ -377,6 +377,7 @@ The rules have limits:
 - They read only files under `bounded-contexts/`, `contracts/`, `deployables/` and `infrastructure/` whose names end in `.js`, `.mjs`, `.rs`, `.sql` or `.ts`.
 - A semicolon inside a quoted value ends a statement early, so a change after that semicolon is judged without the part before it.
 - Statements with no semicolon between them count as one: strings in a list, or templates that hold a placeholder. A change to one re-judges the others, so an old statement can take a fork again.
+- Statements that only change places are not seen. Moving an unchanged `DELETE` ahead of the `INSERT` that archives its rows takes no fork; PITR still covers such a release. Judging everything after the first change in a file instead would have taken a fork in 67 of the 129 releases from 2026-12-30 to 2027-01-01.
 - A `]` inside an `emptyDatabaseStatements` list ends the list early, and the statements after it count.
 - A column dropped or renamed without the word `COLUMN` is seen on the line of its `ALTER TABLE`, and on a later line only when no quote stands between the two.
 - They cannot see a backfill in ordinary code, an `INSERT` that overwrites rows, a rewrite that code runs when it starts, a statement a helper function builds, or a delete of events whose table is named through a variable outside the code that stores events.
