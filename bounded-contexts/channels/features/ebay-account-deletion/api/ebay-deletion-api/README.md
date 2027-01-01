@@ -17,9 +17,12 @@ It follows `route.ts`, `signature.ts`, `runtime.ts` and `staff-route.ts` beside 
 2. **A notice** counts with eBay's signature. Its header names a key, which the host asks eBay for with the deployment's
    own application and keeps for an hour, 128 of them at most. What eBay signs is the body as `JSON.stringify` writes it.
    A notice that is not signed by eBay is 412, whatever else is wrong with it.
-   Notices that wait for the same key share one request. At most eight keys are asked for at once: a notice waits up to
-   5 seconds for its turn and is 503 after that. A request may take 5 seconds and 64 KiB. Once begun it goes on without
+   Notices that wait for the same key share one request. It may take 5 seconds and 64 KiB. Once begun it goes on without
    the one who asked, so that the key and the token are kept for the next notice.
+   A name eBay has no key for is not asked about again for ten minutes, 128 such names at most. In a minute the host asks
+   at most five times for all names it does not know together, and five times for each one it knows. A notice that
+   cannot be checked for one of these reasons is 503, so that eBay sends it again. The host's memory of names and keys
+   ends with its process.
 3. **A receipt** is kept for 30 days: when the notice was made and a fingerprint of the user, with the user's id sealed.
    The same notice again changes nothing and is 200. Another one under its id is 409.
 4. **200 only when it is kept.** Without a setting, a key from eBay or the database the answer is 503, so eBay sends the
