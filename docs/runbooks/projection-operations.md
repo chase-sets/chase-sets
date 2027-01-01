@@ -869,6 +869,7 @@ It covers the settings, the groups, the jobs, the care of the projections' own t
 | `settings: ...` | The worker's settings are refused, with the variable's name |
 | `database <name>: ...`, `pool <name>: ...` | The database, or the pool it is read through, did not answer (`connect`, `deadline`, `database`) or is not the one its address says (`refused`) |
 | `databases: not-asked` | Another line says why the host does not start, so no database was asked |
+| `pools: not-asked` | The addresses of the pools cannot be made from the settings, so no pool was asked |
 
 Any other reason names what a listed group or job lacks, such as `stripe` or `binding`. A job that the settings switch off is in nobody's way and is not named. The check does not look at tables, functions or the version of a schema.
 
