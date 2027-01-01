@@ -2145,7 +2145,7 @@ fn the_typescript_is_the_one_this_follows() {
             ERRORS,
             "function classifyListingError(",
             "\n}\n",
-            0x3d91_d753_7d74_cb38,
+            0x2db8_a583_8696_d8c1,
         ),
         (
             RUNTIME,
