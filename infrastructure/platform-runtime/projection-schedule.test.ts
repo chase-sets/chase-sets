@@ -97,7 +97,7 @@ describe("the schedule", () => {
   function scheduling(
     hold: SchedulePort["hold"] = async () => () => {},
     attest: SchedulePort["attest"] = async () => LINE,
-    turns?: "small",
+    turns?: "small" | "any",
   ) {
     vi.useFakeTimers({ now: 0 });
     const connections: {
@@ -283,11 +283,24 @@ describe("the schedule", () => {
     expect(one.onFailure).toHaveBeenCalledTimes(1);
   });
 
-  it("lets the host give a second turn only when told to", () => {
-    const { schedule, connections, reports } = scheduling(undefined, undefined, "small");
+  it.each(["small", "any"] as const)("lets the host give a second turn only when told to: %s", (turns) => {
+    const { schedule, connections, reports } = scheduling(undefined, undefined, turns);
     schedule.pump("one", { dispatch: dispatch("p"), ...reports() });
     schedule.start();
-    expect(JSON.parse(connections[0]!.lines.at(-1)!)).toEqual({ start: { pollMs: 250, turns: "small" } });
+    expect(JSON.parse(connections[0]!.lines.at(-1)!)).toEqual({ start: { pollMs: 250, turns } });
+  });
+
+  it("names the groups whose turns are under way", async () => {
+    const { schedule, connections, say } = await started();
+    expect(schedule.turning()).toEqual([]);
+    say({ event: "turn", group: "two", over: false });
+    say({ event: "turn", group: "one", over: false });
+    expect(schedule.turning()).toEqual(["two", "one"]);
+    say({ event: "turn", group: "two", over: true });
+    expect(schedule.turning()).toEqual(["one"]);
+    connections[0]!.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(schedule.turning()).toEqual([]);
   });
 
   it("connects ever less often to a host that does not answer, then at once again", async () => {
