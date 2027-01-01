@@ -5,10 +5,14 @@ use chase_sets_marketplace_inventory_supply_runner::Stop;
 use sha2::{Digest, Sha256};
 
 pub mod draft;
+#[cfg(feature = "elsewhere")]
+pub mod elsewhere;
 pub mod limits;
 pub mod photos;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
+#[cfg(feature = "elsewhere")]
+pub mod sides;
 #[cfg(feature = "studio")]
 pub mod studio;
 #[cfg(test)]

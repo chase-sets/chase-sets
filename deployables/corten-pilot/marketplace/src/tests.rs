@@ -29394,6 +29394,34 @@ async fn agreement_review_posts_only_the_document_shown_and_returns_to_a_known_p
 }
 
 #[tokio::test]
+async fn agreement_review_keeps_the_checked_shortfall_and_way_back_from_add_funds() {
+    let pilot = Pilot::new().await;
+    for (kind, id) in [("checkout", "chk_1"), ("labels", KEPT_REVIEW)] {
+        let from = format!("{ADD_FUNDS}?need=14.72&{kind}={id}");
+        let (_, _, page) = pilot.send(get(&from, Some("funder_terms"))).await;
+        let review = page.split('"').find(|s| s.starts_with("/account/consents?back=")).unwrap();
+        let (_, _, form) = pilot.send(get(review, Some("payer"))).await;
+        let action = hidden(&form, "back");
+        assert_eq!(action, format!("funds:{kind}:{id}:14.72"));
+        let data = format!(
+            "intent=agree&agree=yes&policy_key=payments-terms&version=v3&fingerprint=sha256%3Ashown&revision=cns_revision&back={action}"
+        );
+        let (status, headers, _) = pilot.send(post(CONSENTS, "payer", &data, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let to = headers[header::LOCATION].to_str().unwrap();
+        assert!(to.starts_with(ADD_FUNDS));
+        let params = query(to);
+        assert_eq!(params[kind], id);
+        assert_eq!(params["need"], "14.72");
+        let (_, _, returned) = pilot.send(get(to, Some("funder"))).await;
+        assert!(returned.contains(r#"value="14.72""#), "{to}");
+    }
+    assert!(crate::add_funds::Place::after_agreement("funds:labels:bad:10").is_none());
+    assert!(crate::add_funds::Place::after_agreement("funds:checkout:../outside:10").is_none());
+    assert!(crate::add_funds::Place::after_agreement("funds:checkout:chk_1:-1").unwrap().need.is_none());
+}
+
+#[tokio::test]
 async fn agreement_review_keeps_history_when_only_the_review_fails() {
     let pilot = Pilot::new().await;
     for session in ["agreements_old", "agreements_down"] {
