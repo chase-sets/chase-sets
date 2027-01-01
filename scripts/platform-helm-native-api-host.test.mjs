@@ -348,10 +348,12 @@ describe("the platform API's native host in its pod", () => {
     // The platform's own database has a setting of its own.
     const urlOf = (name) =>
       name === "control" ? "PLATFORM_CONTROL_DATABASE_URL" : `DATABASE_URL_${name.toUpperCase()}`;
-    const byChanges = nativeApiReadByChanges.checkout.map(urlOf);
+    const byChanges = nativeApiReadByChanges.checkout.map(urlOf).sort();
     expect(byChanges).not.toEqual([]);
     const given = (except, contexts = { checkout }) =>
-      nativeApiHostOf(contexts, { except }).nativeHost.componentEnv.filter((name) => byChanges.includes(name));
+      nativeApiHostOf(contexts, { except })
+        .nativeHost.componentEnv.filter((name) => byChanges.includes(name))
+        .sort();
     expect(given(["checkout:writes"])).toEqual([]);
     // All of them, and all but one.
     expect(given([])).toEqual(byChanges);
