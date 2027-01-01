@@ -366,7 +366,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "function hasLedgerEntry(",
             "  switch (command.type) {",
-            0xe79a_df01_3e96_d043,
+            0x3b2e_1c68_bd2b_2893,
         ),
         (
             DOMAIN,
@@ -378,13 +378,13 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "    case \"PostLedgerEntry\":",
             "    case \"MarkLedgerEntryAvailable\": {",
-            0x534c_1d8a_67c0_a9fe,
+            0x3a1e_29da_6662_96b4,
         ),
         (
             DOMAIN,
             "    case \"MarkLedgerEntryAvailable\": {",
             "    case \"EvaluateNegativeBalanceCollections\": {",
-            0xaf68_5e98_5f79_d19e,
+            0x0c7a_1c94_2780_34df,
         ),
         (
             DOMAIN,
@@ -396,7 +396,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "export const evolveWallet",
             "",
-            0x12c7_eef4_0cc4_dca7,
+            0x239c_ac0e_9742_5120,
         ),
         (
             PREPAID_TS,
@@ -1454,8 +1454,161 @@ fn a_refund_of_a_whole_sale_takes_its_pending_money_first() {
     };
     assert_eq!(told(&both, &credit), ("post 11.00".into(), 1100, 1600));
     // Posted already, it frees nothing.
-    let again = [sale, of_sale("led_refund", "refund", "10.00", "available")];
+    let again = [
+        sale.clone(),
+        of_sale("led_refund", "refund", "10.00", "available"),
+    ];
     assert_eq!(told(&again, &refund(1000)), (String::new(), -1000, 1000));
+    // Refunds that are still pending count too, and are freed after what they are of, also when
+    // all of that is available by now.
+    let part = of_sale("led_p", "refund", "4.00", "pending");
+    let partly = [part.clone(), sale];
+    assert_eq!(
+        told(&partly, &refund(600)),
+        ("free led_a 10.00, free led_p 4.00, post 6.00".into(), 0, 0)
+    );
+    assert_eq!(
+        told(&partly, &refund(599)),
+        ("post 5.99, enter -5.99".into(), -599, 600)
+    );
+    let cleared = [of_sale("led_a", "sale", "10.00", "available"), part];
+    assert_eq!(
+        told(&cleared, &refund(600)),
+        ("free led_p 4.00, post 6.00".into(), 0, 0)
+    );
+}
+
+/// What has been refunded of a sale while both are pending is never available.
+#[test]
+fn a_sale_is_made_available_with_the_refunds_pending_against_it() {
+    let at = json!(AT);
+    let clear = |history: &[(&'static str, Value)], id: &str| {
+        let mut wallet = fold(&[&[opened("usd")], history].concat()).unwrap();
+        let events = wallet.clear(id, Some(&at))?;
+        wallet.record(&events).unwrap();
+        let line = |(kind, data): &(&str, Value)| {
+            let text = |name: &str| data.get(name).and_then(Value::as_str).unwrap_or("-");
+            match *kind {
+                wallet::AVAILABLE => format!(
+                    "{} {} {}",
+                    text("ledgerEntryId"),
+                    text("amount"),
+                    text("direction")
+                ),
+                wallet::ENTERED => format!("enter {}", text("balanceAmount")),
+                wallet::RECOVERED => format!("recover {}", text("balanceAmount")),
+                other => other.into(),
+            }
+        };
+        let lines: Vec<_> = events.iter().map(line).collect();
+        Ok::<_, Stop>((lines.join(", "), wallet.available(), wallet.pending()))
+    };
+    let told = |line: &str, available: i64, pending: i64| Ok((line.to_owned(), available, pending));
+
+    let sale = of_sale("led_a", "sale", "9.00", "pending");
+    let rebate = of_sale("led_b", "rebate", "1.04", "pending");
+    let first = of_sale("led_p", "refund", "4.50", "pending");
+    let second = of_sale("led_q", "refund", "5.00", "pending");
+    let whole = [first.clone(), rebate.clone(), second, sale.clone()];
+    for due in ["led_a", "led_b"] {
+        assert_eq!(
+            clear(&whole, due),
+            told(
+                "led_b 1.04 -, led_a 9.00 -, led_p 4.50 debit, led_q 5.00 debit",
+                54,
+                0
+            )
+        );
+    }
+    // A refund says what it takes, not that it can be made available.
+    assert_eq!(clear(&whole, "led_p"), Err(Stop::Poison));
+    // What is available already is not told again.
+    let rest = [
+        of_sale("led_b", "rebate", "1.04", "available"),
+        first.clone(),
+        sale.clone(),
+    ];
+    assert_eq!(
+        clear(&rest, "led_a"),
+        told("led_a 9.00 -, led_p 4.50 debit", 554, 0)
+    );
+    assert_eq!(clear(&rest, "led_b"), told("", 104, 450));
+
+    // The wallet stands as the whole of it leaves it.
+    let entered = (wallet::ENTERED, json!({ "enteredAt": AT }));
+    for (debt, line, available) in [
+        ("5.00", "", -50),
+        ("4.50", ", recover 0.00", 0),
+        ("4.49", ", recover 0.01", 1),
+    ] {
+        let owed = entry("led_d", "debit", debt, json!({}));
+        let history = [owed, entered.clone(), sale.clone(), first.clone()];
+        let line = format!("led_a 9.00 -, led_p 4.50 debit{line}");
+        assert_eq!(
+            clear(&history, "led_a"),
+            told(&line, available, 0),
+            "{debt}"
+        );
+    }
+    let small = [of_sale("led_a", "sale", "4.00", "pending"), first.clone()];
+    assert_eq!(
+        clear(&small, "led_a"),
+        told("led_a 4.00 -, led_p 4.50 debit, enter -0.50", -50, 0)
+    );
+
+    // Only refunds of the same order and payment go with it, and only with a sale or a rebate.
+    let pending = |id: &str, direction: &str, extra: Value| {
+        let base = json!({ "kind": "refund", "fundsStatus": "pending", "orderId": "ord_1", "paymentId": "pay_1" });
+        entry(id, direction, "4.50", with(base, extra))
+    };
+    for other in [
+        json!({ "orderId": "ord_2" }),
+        json!({ "paymentId": "pay_2" }),
+        json!({ "orderId": null }),
+        json!({ "kind": "adjustment" }),
+    ] {
+        let history = [sale.clone(), pending("led_p", "debit", other.clone())];
+        assert_eq!(
+            clear(&history, "led_a"),
+            told("led_a 9.00 -", 900, -450),
+            "{other}"
+        );
+    }
+    for nobody in [Value::Null, json!("")] {
+        let none = json!({ "kind": "sale", "orderId": nobody });
+        let history = [
+            pending("led_s", "credit", none.clone()),
+            pending("led_p", "debit", with(none, json!({ "kind": "refund" }))),
+        ];
+        assert_eq!(clear(&history, "led_s"), told("led_s 4.50 -", 450, -450));
+    }
+    let given = pending("led_g", "credit", json!({ "kind": "adjustment" }));
+    assert_eq!(
+        clear(&[sale, given, first], "led_g"),
+        told("led_g 4.50 -", 450, 450)
+    );
+}
+
+/// The fact says which way its amount goes. One that does not is of a credit, whatever it names.
+#[test]
+fn a_fact_of_a_debit_takes_its_amount_from_what_is_available() {
+    let history = |direction: Value, amount: &str| {
+        let data = json!({ "ledgerEntryId": "led_p", "amount": amount, "availableAt": AT, "direction": direction });
+        let refund = of_sale("led_p", "refund", "3.00", "pending");
+        fold(&[opened("usd"), refund, (wallet::AVAILABLE, data)])
+            .map(|wallet| (wallet.available(), wallet.pending()))
+    };
+    assert_eq!(history(json!("debit"), "3.00"), Ok((-300, 0)));
+    for direction in [Value::Null, json!("credit"), json!("Debit"), json!(1)] {
+        assert_eq!(
+            history(direction.clone(), "3.00"),
+            Ok((300, -600)),
+            "{direction}"
+        );
+    }
+    for direction in [Value::Null, json!("debit")] {
+        assert_eq!(history(direction, "3.001"), Err(Stop::Poison));
+    }
 }
 
 #[test]

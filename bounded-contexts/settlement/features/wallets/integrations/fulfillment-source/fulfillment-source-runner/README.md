@@ -36,8 +36,14 @@ the shipment and the provider's label id, so the wallet refuses a second posting
 even when the label's row is gone.
 
 One posting brings more: a refund debit that completes the refund of an order's sale first
-makes the pending credits of that sale available. The wallet's standing is then decided
-once, by the balance after the whole append.
+clears what is still pending of that sale, its credits and then the refunds against them. The
+wallet's standing is then decided once, by the balance after the whole append.
+
+A refund debit can be pending with its sale. It is never made available by itself: when a
+pending sale or rebate credit becomes available, every pending sale and rebate credit of that
+order and payment does, and the pending refund debits with them, in one append. An
+availability fact says `"direction": "debit"` where it takes its amount from the available
+balance, and one that says nothing is of a credit. No native group posts a pending refund.
 
 Money a seller added by card is kept apart from what they earned, in a lot for each
 funding. `src/wallet/prepaid.rs` has its rules for every native group and job that
