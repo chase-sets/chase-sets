@@ -305,6 +305,19 @@
           ]
         },
         {
+          "routePath": "/consents/agreements",
+          "methods": ["GET", "HEAD"],
+          "dependencies": [
+            { "readModelTable": "identity_consents" },
+            { "readModelTable": "identity_consent_current_states" }
+          ]
+        },
+        {
+          "routePath": "/consents/terms-of-service",
+          "methods": ["GET", "HEAD"],
+          "dependencies": [{ "readModelTable": "identity_consents" }]
+        },
+        {
           "routePath": "/consents",
           "methods": ["GET", "HEAD"],
           "dependencies": [

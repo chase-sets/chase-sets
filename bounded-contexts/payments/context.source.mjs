@@ -324,8 +324,22 @@ export const contextManifest = {
             },
             {
               targetContextName: "identity",
-              readModelTable: "identity_consent_current_states",
+              readModelTable: "identity_consents",
             },
+          ],
+        },
+        {
+          routePath: "/account/checkout/preview-status",
+          methods: ["GET", "HEAD"],
+          dependencies: [{ targetContextName: "identity", readModelTable: "identity_consents" }],
+        },
+        {
+          routePath: "/account/checkout/recovery",
+          methods: ["GET", "HEAD"],
+          dependencies: [
+            { readModelTable: "payments_order_inputs" },
+            { readModelTable: "payments_payment_pages" },
+            { targetContextName: "identity", readModelTable: "identity_consents" },
           ],
         },
       ],

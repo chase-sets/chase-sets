@@ -426,7 +426,39 @@
             },
             {
               "targetContextName": "identity",
-              "readModelTable": "identity_consent_current_states"
+              "readModelTable": "identity_consents"
+            }
+          ]
+        },
+        {
+          "routePath": "/account/checkout/preview-status",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "dependencies": [
+            {
+              "targetContextName": "identity",
+              "readModelTable": "identity_consents"
+            }
+          ]
+        },
+        {
+          "routePath": "/account/checkout/recovery",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "dependencies": [
+            {
+              "readModelTable": "payments_order_inputs"
+            },
+            {
+              "readModelTable": "payments_payment_pages"
+            },
+            {
+              "targetContextName": "identity",
+              "readModelTable": "identity_consents"
             }
           ]
         }
@@ -504,7 +536,7 @@
         ],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
-          "behavior": "Terms acceptance carries Identity's receipt. The matching Payments readFreshnessRoutes entry also declares targetContextName identity and readModelTable identity_consent_current_states; the exact-dependency gate waits on that Identity projection before this status read. This inventory table list names the Payments-owned dependency only. Timeout retains orders and manual recovery without restoring wallet eligibility."
+          "behavior": "Terms acceptance carries Identity's receipt. The matching Payments readFreshnessRoutes entry also declares targetContextName identity and readModelTable identity_consents; the exact-dependency gate waits on that Identity projection before this status read. This inventory table list names the Payments-owned dependency only. Timeout retains orders and manual recovery without restoring wallet eligibility."
         }
       },
       "proof": {
