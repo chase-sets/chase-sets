@@ -39,7 +39,7 @@ export function createEbayNotificationKeyNames(
       );
       return rows.map(({ name }) => name);
     },
-    /** Keeps the newest names only. */
+    /** Drops all but the newest names. One that another process stores again meanwhile has a new time and stays. */
     async keep(name) {
       await db.query(
         `WITH kept AS (
@@ -47,10 +47,12 @@ export function createEbayNotificationKeyNames(
            VALUES ($1,$2,statement_timestamp())
            ON CONFLICT (environment,key_name) DO UPDATE SET last_verified_at=EXCLUDED.last_verified_at
          )
-         DELETE FROM channels_ebay_notification_key_names
-         WHERE environment=$1 AND key_name<>$2 AND key_name NOT IN (
-           SELECT key_name FROM channels_ebay_notification_key_names WHERE environment=$1 AND key_name<>$2
-           ORDER BY last_verified_at DESC, key_name LIMIT $3)`,
+         DELETE FROM channels_ebay_notification_key_names stored USING (
+           SELECT key_name,last_verified_at FROM channels_ebay_notification_key_names
+           WHERE environment=$1 AND key_name<>$2 ORDER BY last_verified_at DESC, key_name OFFSET $3
+         ) oldest
+         WHERE stored.environment=$1 AND stored.key_name=oldest.key_name
+           AND stored.last_verified_at=oldest.last_verified_at`,
         [environment, name, namesKept - 1],
       );
     },
