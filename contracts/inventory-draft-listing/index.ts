@@ -92,6 +92,7 @@ export type InventoryDraftListingErrorCode = (typeof inventoryDraftListingErrorC
 
 export const inventoryDraftListingUnavailableDiagnostics = [
   "listing-rejected",
+  "shipping-measure-pending",
   "unexpected-failure",
   "receipt-ledger-not-ready",
   "consumer-unbound",
