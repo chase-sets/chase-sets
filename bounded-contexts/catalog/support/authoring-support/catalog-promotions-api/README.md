@@ -7,8 +7,8 @@ mount of their own, because they use the rules of
 [the lane that promotes](../../../features/source-observations/api/bulk-review-jobs-runner/README.md),
 which itself uses [the crate of the Catalog's other routes](../catalog-api/README.md).
 
-The TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog-promotions`.
-It can be named with or without `catalog`. Both write the same streams, so requests may be split between
+The TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog-promotions`,
+as staging and previews do. It can be named with or without `catalog`. Both write the same streams, so requests may be split between
 them.
 
 | Route | Handler |

@@ -214,7 +214,7 @@ pub fn ended(answer: &Value) -> Result<(), Refusal> {
     ended.ok_or(Refusal::Unavailable)
 }
 
-fn truthy(value: &Value) -> bool {
+pub(crate) fn truthy(value: &Value) -> bool {
     match value {
         Value::Null | Value::Bool(false) => false,
         Value::String(text) => !text.is_empty(),
@@ -224,7 +224,7 @@ fn truthy(value: &Value) -> bool {
 }
 
 /// `Number(statusCode)`, as far as it can name a status.
-fn number(value: &Value) -> f64 {
+pub(crate) fn number(value: &Value) -> f64 {
     let read = match value {
         Value::String(text) => js::trim(text).parse().ok(),
         other => other.as_f64(),

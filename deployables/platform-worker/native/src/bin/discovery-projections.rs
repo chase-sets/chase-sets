@@ -62,6 +62,8 @@ use tokio::{
 mod check;
 #[path = "../projections/config.rs"]
 mod config;
+#[path = "../projections/console.rs"]
+mod console;
 #[path = "../projections/guard.rs"]
 mod guard;
 #[path = "../projections/idle.rs"]

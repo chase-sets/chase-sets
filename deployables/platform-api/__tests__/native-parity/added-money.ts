@@ -35,20 +35,19 @@ export async function knownSince({ databases }: Bench, account: string, since: s
   }
 }
 
-const document = "wallet-funding-account-limits";
-/** What an account may hold, and when its money can be spent, as both sides have it stored. Null is nothing stored. */
-export async function allowing({ databases }: Bench, limits: JsonObject | null) {
+/** Both sides have this policy of Payments stored. Null is nothing stored. */
+async function keeping({ databases }: Bench, document: string, value: JsonObject | null) {
   for (const side of sides) {
     const db = databases.on(side, "payments");
     await db.query("DELETE FROM platform_policy_documents WHERE document_id = $1", [document]);
-    if (limits === null) continue;
+    if (value === null) continue;
     await insert(db, "platform_policy_documents", {
       document_id: document,
-      policy_key: "payments.wallet-funding-account-limits",
+      policy_key: `payments.${document}`,
       context_name: "payments",
       schema_summary: "",
       status: "active",
-      value: JSON.stringify(limits),
+      value: JSON.stringify(value),
       effective_from: ago(day),
       created_at: ago(day),
       updated_at: ago(day),
@@ -56,9 +55,32 @@ export async function allowing({ databases }: Bench, limits: JsonObject | null) 
   }
   await forgotten();
 }
+/** What an account may hold, and when its money can be spent. */
+export const allowing = (bench: Bench, limits: JsonObject | null) =>
+  keeping(bench, "wallet-funding-account-limits", limits);
+/** How money may be added. Null is as at the launch: by card alone. */
+export const taking = (bench: Bench, allowedMethods: readonly string[] | null) =>
+  keeping(
+    bench,
+    "wallet-funding-limits",
+    allowedMethods && {
+      minimumAmount: "5.00",
+      maximumAmount: "500.00",
+      rollingThirtyDayMaximumAmount: "2000.00",
+      rollingWindowDays: 30,
+      allowedCurrencies: ["usd"],
+      allowedMethods: [...allowedMethods],
+    },
+  );
 
-/** When the payment of this money was started, which Payments has on record. Null is nothing of it. */
-export async function startedAt({ databases }: Bench, account: string, fundingId: string, at: string | null) {
+/** When the payment of this money was started, which Payments has on record, and how. Null is nothing of it. */
+export async function startedAt(
+  { databases }: Bench,
+  account: string,
+  fundingId: string,
+  at: string | null,
+  method = "card",
+) {
   const reservations = "payments_wallet_funding_creation_reservations";
   for (const side of sides) {
     const db = databases.on(side, "payments");
@@ -69,6 +91,7 @@ export async function startedAt({ databases }: Bench, account: string, fundingId
         account_id: account,
         requested_amount: "10.00",
         created_at: at,
+        payment_method_category: method,
       });
   }
 }
