@@ -26,7 +26,6 @@ import {
 } from "./privacy-policy-product-truth";
 import { privacyPolicyArtifact, requiredPrivacyPolicySubjectIds } from "./privacy-policy";
 import { agentConnectorTermsPolicyArtifact } from "./agent-connector-terms";
-import { sellerAgreementPolicyArtifact } from "./seller-agreement";
 import { termsOfServicePolicyArtifact } from "./terms-of-service";
 
 const domainDirectory = dirname(fileURLToPath(import.meta.url));
@@ -87,34 +86,33 @@ function expectSoleViolation(violations: readonly string[], matcher: RegExp | st
 }
 
 describe("Privacy Policy candidate", () => {
-  it("is the complete twelve-subject counsel candidate with a valid closed-schema structure", () => {
+  it("is the complete fourteen-section text with a valid closed-schema structure", () => {
     expect(privacyPolicyArtifact.sections.map((section) => section.id)).toEqual([...requiredPrivacyPolicySubjectIds]);
-    expect(requiredPrivacyPolicySubjectIds).toHaveLength(12);
+    expect(requiredPrivacyPolicySubjectIds).toHaveLength(14);
     expect(validatePublicPolicyArtifactStructure(privacyPolicyArtifact)).toEqual([]);
     for (const section of privacyPolicyArtifact.sections) {
-      expect(section.reviewStatus, section.id).toBe("counsel-required");
+      expect(section.reviewStatus, section.id).toBe("owner-approved");
       expect(section.draftText.trim().length, section.id).toBeGreaterThan(0);
       expect(section.reviewManifest.scopeNote.trim().length, section.id).toBeGreaterThan(0);
     }
   });
 
-  it("stays fail-closed: counsel-review-required, no effective date, no approval reference, no rollout scope", () => {
+  it("is approved by the owner, not in effect, and cannot collect consent", () => {
     expect(privacyPolicyArtifact.metadata).toMatchObject({
-      publicationStatus: "counsel-review-required",
+      version: "v2",
+      publicationStatus: "approved-not-in-effect",
       effectiveAt: null,
       counselApprovalReference: null,
-      rolloutJurisdictionsOrProductLimits: [],
+      ownerApprovalReference: "todd-ruling-4388-6115402920",
+      rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
     });
-    const readiness = evaluatePublicPolicyPublicationReadiness(privacyPolicyArtifact, requiredPrivacyPolicySubjectIds);
-    expect(readiness.ready).toBe(false);
-    expect(readiness.errors).toEqual(
-      expect.arrayContaining([
+    expect(evaluatePublicPolicyPublicationReadiness(privacyPolicyArtifact, requiredPrivacyPolicySubjectIds)).toEqual({
+      ready: false,
+      errors: [
         "Privacy Policy publication status must be published.",
         "Privacy Policy publication requires an effective ISO timestamp.",
-        "Privacy Policy publication requires a non-placeholder counsel approval reference.",
-        "Privacy Policy publication requires at least one reviewed rollout jurisdiction or product limit.",
-      ]),
-    );
+      ],
+    });
     expect(isConsentActivatable(privacyPolicyArtifact, requiredPrivacyPolicySubjectIds)).toBe(false);
   });
 
@@ -152,28 +150,19 @@ describe("Privacy Policy candidate", () => {
     expect(evaluateCanonicalClaimConsistency(registry, repoRoot)).toEqual([]);
   });
 
-  it("separates payment requests and capture evidence from platform-held strategy and payout onboarding", () => {
-    const section = privacyPolicyArtifact.sections.find(({ id }) => id === "stripe-managed-processing")!;
-    expect(section.draftText).toContain("requests payment through Stripe");
-    expect(section.draftText).toContain("authorization is distinct from capture");
-    expect(section.draftText).toContain("webhook or reconciliation");
-    expect(section.draftText).not.toMatch(
-      /charges your selected payment method as part of completing|immediately confirm|statement will carry/i,
+  it("says what Stripe collects and that we keep no full numbers or identity documents", () => {
+    expect(privacyPolicyArtifact.description).toContain("Stripe collects your card, bank and identity-check details.");
+    expect(privacyPolicyArtifact.description).toContain(
+      "We do not store full card or bank account numbers, tax identification numbers or identity documents.",
     );
-    const [capture, strategy, onboarding] = section.reviewManifest.assumptions;
-    expect(capture.assertion).toContain("records capture");
-    expect(capture.evidenceRef).toContain(
-      "bounded-contexts/payments/features/payments/api/runtime.ts#webhook-capture-recording",
+    expect(sectionText(privacyPolicyArtifact, "recipients-and-disclosures")).toContain(
+      "| Stripe | To take payments, check sellers' identity, send payouts, prevent fraud and prepare tax forms.",
     );
-    expect(capture.evidenceRef).toContain(
-      "bounded-contexts/payments/features/payments/domain/domain.ts#record-payment-capture",
+    // When a charge is captured is the Payments Terms' subject; this notice must not state its own version.
+    const text = privacyPolicyArtifact.sections.map(({ draftText }) => draftText).join("\n");
+    expect(text).not.toMatch(
+      /charges? your (?:selected )?(?:card|payment method)|immediately confirm|statement will carry/i,
     );
-    expect(capture.evidenceRef).not.toMatch(/1485-1515|0006-stripe-connect/);
-    expect(strategy.evidenceRef).toBe("docs/adr/0006-stripe-connect-custom-account-experience.md:15");
-    expect(onboarding.assertion).toContain("seller onboarding uses Stripe embedded components");
-    expect(onboarding.evidenceRef).not.toContain("stripe-payments");
-    expect(section.reviewManifest.openQuestions.join(" ")).toMatch(/network.*control/i);
-    expect(section.reviewStatus).toBe("counsel-required");
   });
 
   it("carries one classification binding per derived or pilot-evidenced fact, with closed families and boundaries", () => {
@@ -225,21 +214,30 @@ describe("Privacy Policy candidate", () => {
         expect(slice.text, `${fact.factId} -> ${ref}`).toContain(token);
       }
     }
-    // The operative copy still names marketplace-web's retired cache; the
-    // wording is Todd's to change, and the issue carries it.
-    expect(privacyPilotEvidencedFacts.find((fact) => fact.factId === "cache-storage-marketplace-pwa")?.followUp).toBe(
-      "https://github.com/chase-sets/chase-sets/issues/12095",
-    );
   });
 
   it("reserves the 'service provider' characterization for the N6 counsel question", () => {
     expect(evaluatePrivacyReservedCharacterizations(privacyPolicyArtifact)).toEqual([]);
     const reintroduced = withSection("recipients-and-disclosures", (text) =>
-      text.replace("the companies that perform specific functions for the marketplace", "its service providers"),
+      text.replace("| Postage provider and carriers |", "| Our service providers |"),
     );
     expect(evaluatePrivacyReservedCharacterizations(reintroduced)).toEqual([
       "Privacy section 'recipients-and-disclosures' uses the reserved characterization 'service provider' in operative copy; the N6 counsel question owns whether any provider is a 'service provider', 'contractor', 'processor', or an independent business.",
     ]);
+    for (const text of ["Our service providers help us.", "Our **service** [providers](https://chasesets.com/help)."]) {
+      for (const [mutant, place] of [
+        [withSection("security", (body) => `${body} ${text}`), "section 'security'"],
+        [
+          { ...privacyPolicyArtifact, description: `${privacyPolicyArtifact.description}\n\n${text}` },
+          "the description",
+        ],
+        [{ ...privacyPolicyArtifact, title: `${privacyPolicyArtifact.title}: ${text}` }, "the title"],
+      ] as const) {
+        expect(evaluatePrivacyReservedCharacterizations(mutant), text).toEqual([
+          expect.stringContaining(`Privacy ${place} uses the reserved characterization 'service provider'`),
+        ]);
+      }
+    }
     const droppedQuestion: PublicPolicyArtifact = {
       ...privacyPolicyArtifact,
       sections: privacyPolicyArtifact.sections.map((section) =>
@@ -261,43 +259,36 @@ describe("Privacy Policy candidate", () => {
     ]);
   });
 
-  it("makes no closed-count claim about cookies or browser storage", () => {
+  it("makes no closed-count claim about cookies and names no stored key", () => {
     const cookies = sectionText(privacyPolicyArtifact, "cookies-and-analytics");
-    expect(cookies).toContain("rather than asserting a fixed total");
     expect(cookies).not.toMatch(
       /\b(?:ten|eleven|twelve|five|six|\d+)\s+(?:first-party\s+)?cookies\b|\bthese are the only\b|\bthe complete list of cookies\b/i,
     );
+    // The bindings tie these plain words to the real names, which stay in the review record.
+    expect(cookies).not.toMatch(/chase_sets_|chase-sets:|corten|mutation\/v1/i);
   });
 
-  it("reserves every counsel-owned conclusion behind an explicit placeholder", () => {
-    expect(sectionText(privacyPolicyArtifact, "gpc-and-sale-share")).toContain("[SALE-SHARE-AND-GPC-STATEMENT:");
-    expect(sectionText(privacyPolicyArtifact, "privacy-rights-and-requests")).toContain(
-      "[RIGHTS-VERIFICATION-AND-RESPONSE:",
-    );
-    expect(sectionText(privacyPolicyArtifact, "children")).toContain("[CHILDREN-STATEMENT:");
-    expect(sectionText(privacyPolicyArtifact, "state-supplements")).toContain("[STATE-SUPPLEMENTS:");
-    const admt = sectionText(privacyPolicyArtifact, "automated-decisionmaking-technology");
-    expect(admt).toContain("[ADMT-APPLICABILITY:");
-    expect(admt).toContain("became effective on January 1, 2026");
-    expect(admt).toContain("begins on January 1, 2027 for businesses whose use");
-    expect(admt).toContain("does not currently use card-scanning or image-recognition technology");
-    expect(admt).not.toMatch(/ADMT (?:rules|regulations|requirements) apply to Chase Sets/i);
+  it("makes no claim about laws that counsel still has to answer", () => {
+    const text = privacyPolicyArtifact.sections.map(({ draftText }) => draftText).join("\n");
+    expect(text).not.toMatch(/\b(?:CCPA|CPRA|ADMT|COPPA|GDPR)\b|strictly necessary|exempt from consent/i);
+    for (const [id, question] of [
+      ["gpc-and-sale-share", "constitutes a 'sale' or 'sharing'"],
+      ["automated-decisionmaking-technology", "ADMT applicability to Chase Sets"],
+      ["children", "COPPA applicability conclusion"],
+      ["state-supplements", "need state-specific supplements"],
+      ["privacy-rights-and-requests", "Which rights apply in which launch states"],
+    ] as const) {
+      expect(privacySection(privacyPolicyArtifact, id).reviewManifest.openQuestions.join(" "), id).toContain(question);
+    }
   });
 
-  it("claims no concrete provider-controlled storage behaviour anywhere in operative copy", () => {
+  it("says only that Stripe's scripts load and may store something", () => {
     for (const section of privacyPolicyArtifact.sections) {
       expect(section.draftText, section.id).not.toMatch(/\b(?:__stripe_mid|__stripe_sid|machine identifier cookie)\b/i);
     }
-    const cookies = sectionText(privacyPolicyArtifact, "cookies-and-analytics");
-    expect(cookies).toContain("may use provider-controlled client-side storage");
-    expect(cookies).toContain("described by that provider rather than by Chase Sets");
-  });
-
-  it("describes the marketplace CacheStorage family factually without a legal conclusion", () => {
-    const cookies = sectionText(privacyPolicyArtifact, "cookies-and-analytics");
-    expect(cookies).toContain("chase-sets-marketplace-pwa-v1");
-    expect(cookies).toContain("skips requests carrying credentials");
-    expect(cookies).not.toMatch(/\b(?:strictly necessary|not personal information|exempt from consent)\b/i);
+    expect(sectionText(privacyPolicyArtifact, "cookies-and-analytics")).toContain(
+      "Pages for payments and payout setup load scripts from Stripe, which may use its own storage",
+    );
   });
 });
 
@@ -305,38 +296,36 @@ describe(
   "Privacy Policy one-variable controls",
   () => {
     it("removing the chosen sign-up method key reds only its pilot-evidenced Web Storage disclosure", () => {
-      const mutant = withSection("cookies-and-analytics", (text) =>
-        text.replace("chase-sets:registration-chosen", "a sign-up key"),
-      );
+      const mutant = withSection("cookies-and-analytics", (text) => text.replace("a chosen sign-up method, ", ""));
       expectSoleViolation(
         evaluate(mutant),
-        /does not disclose 'chase-sets:registration-chosen' required by binding 'web-storage-registration-method'\./,
+        /does not disclose 'chase-sets:registration-chosen' as 'a chosen sign-up method' required by binding 'web-storage-registration-method'\./,
       );
     });
 
     it("control 1: removing exactly chase_sets_anonymous_cart reds only that cookie binding", () => {
       const mutant = withSection("cookies-and-analytics", (text) =>
-        text.replace("a signed-out cart (chase_sets_anonymous_cart), ", "a signed-out cart, "),
+        text.replace("Your cart, sell list", "Your sell list"),
       );
       expectSoleViolation(
         evaluate(mutant),
-        /Privacy section 'cookies-and-analytics' does not disclose 'chase_sets_anonymous_cart' required by binding 'cookie-anonymous-cart'\./,
+        /Privacy section 'cookies-and-analytics' does not disclose 'chase_sets_anonymous_cart' as 'Your cart' required by binding 'cookie-anonymous-cart'\./,
       );
     });
 
     it("control 2: removing exactly the corten-zone cookie reds only that pilot-evidenced cookie binding", () => {
       const mutant = withSection("cookies-and-analytics", (text) =>
-        text.replace("The corten-zone cookie holds", "Another cookie holds"),
+        text.replace(", and your time zone for up to a year", ""),
       );
       expectSoleViolation(
         evaluate(mutant),
-        /does not disclose 'corten-zone' required by binding 'cookie-corten-zone'\./,
+        /does not disclose 'corten-zone' as 'your time zone for up to a year' required by binding 'cookie-corten-zone'\./,
       );
     });
 
     it("control 3: removing exactly Facebook from recipients reds only the Facebook recipient disclosure", () => {
       const mutant = withSection("recipients-and-disclosures", (text) =>
-        text.replace("when you choose Google or Facebook social login", "when you choose Google social login"),
+        text.replace("| Google or Facebook |", "| Google |"),
       );
       expectSoleViolation(
         evaluate(mutant),
@@ -345,14 +334,8 @@ describe(
     });
 
     it("control 6: removing only the provider-injected disclosure keeps every cookie and Web Storage binding green", () => {
-      const cookies = sectionText(privacyPolicyArtifact, "cookies-and-analytics");
-      const providerParagraphStart = cookies.indexOf("Some pages load a payment provider's own browser script.");
-      const providerParagraphEnd = cookies.indexOf("In production builds the marketplace also registers");
-      expect(providerParagraphStart).toBeGreaterThan(-1);
-      expect(providerParagraphEnd).toBeGreaterThan(providerParagraphStart);
-      const mutant = withSection(
-        "cookies-and-analytics",
-        (text) => text.slice(0, providerParagraphStart) + text.slice(providerParagraphEnd),
+      const mutant = withSection("cookies-and-analytics", (text) =>
+        text.replace("Pages for payments and payout setup load scripts from Stripe, which", "Stripe"),
       );
 
       // Six required route tokens across the five provider surfaces.
@@ -389,6 +372,26 @@ describe(
         evaluate(mutant),
         /operator-only subject 'catalog\.primaryWorkbench\.observationSelection\.\*' appears in the operative copy of section 'cookies-and-analytics'/,
       );
+      // The opening text is operative too, and a mark inside the name does not hide it.
+      for (const name of [
+        "catalog.primaryWorkbench.observationSelection.",
+        "catalog.**primaryWorkbench**.observationSelection.",
+        "catalog.[primaryWorkbench](https://chasesets.com/help).observationSelection.",
+      ]) {
+        const sentence = `Operators also keep review selections in ${name} keys.`;
+        expectSoleViolation(
+          evaluate({ ...privacyPolicyArtifact, description: `${privacyPolicyArtifact.description}\n\n${sentence}` }),
+          /operator-only subject 'catalog\.primaryWorkbench\.observationSelection\.\*' appears in the operative copy of the description/,
+        );
+        expectSoleViolation(
+          evaluate({ ...privacyPolicyArtifact, title: `${privacyPolicyArtifact.title}: ${sentence}` }),
+          /appears in the operative copy of the title/,
+        );
+        expectSoleViolation(
+          evaluate(withSection("cookies-and-analytics", (text) => `${text} ${sentence}`)),
+          /appears in the operative copy of section 'cookies-and-analytics'/,
+        );
+      }
     });
 
     it("operator-visibility control: dropping the N9 counsel question hides an operator-only subject", () => {
@@ -424,14 +427,71 @@ describe(
 
     it("hostedDomain control: omitting Google's hosted-domain mapping fails for its own reason", () => {
       const mutant = withSection("data-categories-and-sources", (text) =>
-        text.replace(
-          " For Google, that mapped profile also includes the hosted domain (the Google Workspace domain claim) when the signing-in account has one.",
-          "",
-        ),
+        text.replace(" and, for Google, your workspace domain", ""),
       );
       expectSoleViolation(
         evaluate(mutant),
-        /Privacy section 'data-categories-and-sources' does not disclose 'hostedDomain' required by binding 'social-provider-google'\./,
+        /Privacy section 'data-categories-and-sources' does not disclose 'hostedDomain' as 'for Google, your workspace domain' required by binding 'social-provider-google'\./,
+      );
+    });
+
+    it("wording control: a phrase for a token the section is not required to disclose is rejected", () => {
+      const mutantBindings = privacyProductTruthBindings.map((binding) =>
+        binding.factId === "cookie-anonymous-cart"
+          ? {
+              ...binding,
+              disclosures: binding.disclosures.map((disclosure) => ({
+                ...disclosure,
+                wording: { ...disclosure.wording, chase_sets_cart_copy: "sell list" },
+              })),
+            }
+          : binding,
+      );
+      expectSoleViolation(
+        evaluate(privacyPolicyArtifact, mutantBindings),
+        /binding 'cookie-anonymous-cart' gives wording for 'chase_sets_cart_copy', which section 'cookies-and-analytics' is not required to disclose\./,
+      );
+    });
+
+    it("gives every cookie and stored item its own words, except two that serve one purpose", () => {
+      const users = new Map<string, string[]>();
+      for (const binding of privacyProductTruthBindings) {
+        if (!/^(?:cookie|web-storage)-/.test(binding.factId)) continue;
+        for (const { wording } of binding.disclosures) {
+          for (const words of Object.values(wording ?? {}))
+            users.set(words, [...(users.get(words) ?? []), binding.factId]);
+        }
+      }
+      expect([...users.values()].filter((facts) => facts.length > 1)).toEqual([
+        ["cookie-corten-notice", "web-storage-corten-notice"],
+        ["web-storage-inventory-recovery", "web-storage-shipment-recovery"],
+      ]);
+    });
+
+    it("gap controls: a fact the text leaves out keeps its counsel question, and goes once the text covers it", () => {
+      expect(
+        privacyProductTruthBindings.flatMap(({ factId, gaps }) =>
+          (gaps ?? []).map(({ sectionId }) => `${factId}: ${sectionId}`),
+        ),
+      ).toEqual(["ebay-location-creation: recipients-and-disclosures", "ebay-order-shipping: connected-marketplaces"]);
+
+      const unasked = withPrivacySection("recipients-and-disclosures", (section) => ({
+        ...section,
+        reviewManifest: {
+          ...section.reviewManifest,
+          openQuestions: section.reviewManifest.openQuestions.filter(
+            (question) => !question.startsWith("Not disclosed"),
+          ),
+        },
+      }));
+      expectSoleViolation(
+        evaluate(unasked),
+        /asks no open question 'Not disclosed in the text \(eBay location\):' about a fact of binding 'ebay-location-creation'/,
+      );
+      const disclosed = withSection("connected-marketplaces", (text) => `${text} We keep a hash of the shipment.`);
+      expectSoleViolation(
+        evaluate(disclosed),
+        /binding 'ebay-order-shipping' says section 'connected-marketplaces' leaves out .* require the disclosure instead\./,
       );
     });
 
@@ -665,27 +725,45 @@ describe(
       ]);
     });
 
-    it("keeps the candidate publishable only after counsel approval is separately recorded", () => {
-      const approved: PublicPolicyArtifact = {
-        ...privacyPolicyArtifact,
-        metadata: {
-          ...privacyPolicyArtifact.metadata,
-          publicationStatus: "published",
-          effectiveAt: "2026-09-01T00:00:00.000Z",
-          counselApprovalReference: "LEGAL-PRIVACY-TEST-2026-08-15",
-          rolloutJurisdictionsOrProductLimits: ["Test-only reviewed launch scope."],
-        },
-        sections: privacyPolicyArtifact.sections.map((section) => ({
-          ...section,
-          reviewStatus: "counsel-approved" as const,
-        })),
+    it("is publishable with the owner's approval before general availability or with counsel's, and with neither is not", () => {
+      const published = (
+        reviewStatus: "owner-approved" | "counsel-approved",
+        references: Readonly<{ ownerApprovalReference?: string; counselApprovalReference: string | null }>,
+      ): PublicPolicyArtifact => {
+        const { ownerApprovalReference: _recorded, ...metadata } = privacyPolicyArtifact.metadata;
+        return {
+          ...privacyPolicyArtifact,
+          metadata: {
+            ...metadata,
+            ...references,
+            publicationStatus: "published",
+            effectiveAt: "2026-09-01T00:00:00.000Z",
+            rolloutJurisdictionsOrProductLimits: ["Test-only reviewed launch scope."],
+          },
+          sections: privacyPolicyArtifact.sections.map((section) => ({ ...section, reviewStatus })),
+        };
       };
-      expect(evaluatePublicPolicyPublicationReadiness(approved, requiredPrivacyPolicySubjectIds)).toEqual({
-        ready: true,
-        errors: [],
-      });
-      // The candidate that ships in this change is still the fail-closed one.
-      expect(privacyPolicyArtifact.metadata.publicationStatus).toBe("counsel-review-required");
+      const owner = "todd-ruling-4388-6115402920";
+      const counsel = "LEGAL-PRIVACY-TEST-2026-08-15";
+      for (const allowed of [
+        published("owner-approved", { ownerApprovalReference: owner, counselApprovalReference: null }),
+        published("counsel-approved", { counselApprovalReference: counsel }),
+      ]) {
+        expect(evaluatePublicPolicyPublicationReadiness(allowed, requiredPrivacyPolicySubjectIds)).toEqual({
+          ready: true,
+          errors: [],
+        });
+      }
+      // Each kind of approval needs its own reference; the other kind's does not stand in for it.
+      for (const refused of [
+        published("owner-approved", { counselApprovalReference: null }),
+        published("owner-approved", { counselApprovalReference: counsel }),
+        published("counsel-approved", { ownerApprovalReference: owner, counselApprovalReference: null }),
+      ]) {
+        expect(evaluatePublicPolicyPublicationReadiness(refused, requiredPrivacyPolicySubjectIds).ready).toBe(false);
+      }
+      // The text that ships in this change is approved by the owner only.
+      expect(privacyPolicyArtifact.metadata.publicationStatus).toBe("approved-not-in-effect");
       expect(isConsentActivatable(privacyPolicyArtifact, requiredPrivacyPolicySubjectIds)).toBe(false);
     });
   },
@@ -693,14 +771,6 @@ describe(
 );
 
 type PrivacySection = PublicPolicyArtifact["sections"][number];
-
-function manifestTexts(artifact: PublicPolicyArtifact): readonly string[] {
-  return artifact.sections.flatMap((section) => [
-    section.reviewManifest.scopeNote,
-    ...section.reviewManifest.openQuestions,
-    ...section.reviewManifest.assumptions.flatMap(({ assertion, evidenceRef }) => [assertion, evidenceRef]),
-  ]);
-}
 
 function privacySection(artifact: PublicPolicyArtifact, sectionId: string): PrivacySection {
   const section = artifact.sections.find(({ id }) => id === sectionId);
@@ -715,128 +785,59 @@ function withPrivacySection(sectionId: string, change: (section: PrivacySection)
   };
 }
 
-function rolloutScopeErrors(artifact: PublicPolicyArtifact): readonly string[] {
-  const errors: string[] = [];
-  if (artifact.metadata.rolloutJurisdictionsOrProductLimits.length !== 0) errors.push("publication metadata populated");
-  const scope = privacySection(artifact, "privacy-notice-scope").reviewManifest;
-  if (!scope.decisionRefs.includes(5678)) errors.push("privacy-notice-scope does not cite #5678");
-  if (
-    !scope.openQuestions.some((question) =>
-      question.includes("Initial rollout jurisdictions are ratified (#5678: US, all 50 states + DC)"),
-    )
-  ) {
-    errors.push("privacy-notice-scope does not state the ratified rollout scope");
-  }
-  const supplements = privacySection(artifact, "state-supplements").reviewManifest;
-  if (!supplements.decisionRefs.includes(5678)) errors.push("state-supplements does not cite #5678");
-  if (!supplements.scopeNote.includes("ratified #5678 rollout scope")) errors.push("state-supplements scope drifted");
-  if (
-    !supplements.openQuestions.some(
-      (question) =>
-        question.includes("(US, all 50 states + DC) need state-specific supplements") &&
-        question.includes("are counsel judgments"),
-    )
-  ) {
-    errors.push("state-supplement counsel question missing");
-  }
-  if (manifestTexts(artifact).some((text) => /undecided/i.test(text))) errors.push("rollout scope called undecided");
-  return errors;
-}
-
-/** The scope subject's draft text, byte-identical to its text before the Connector Pairing question was added. */
-const privacyScopeDraftFixture =
-  "This privacy notice describes how Chase Sets Limited (“Chase Sets”) collects, uses, shares, and retains personal information when you visit the Chase Sets website, join the waitlist, create an Account, buy or sell trading cards and related collectibles, set up payouts, or contact support. It applies to the Chase Sets marketplace and its account, developer, and support surfaces. It does not replace the Terms of Service or the other policies that govern your use of the marketplace, and it does not cover the independent practices of other users or of providers acting under their own notices, such as the payment processing described in the Stripe-managed processing section below.";
-
 const connectorGlossaryRef = "bounded-contexts/channels/GLOSSARY.md:21-32";
 
-function privacyConnectorPairingErrors(artifact: PublicPolicyArtifact): readonly string[] {
-  const errors: string[] = [];
-  const section = privacySection(artifact, "privacy-notice-scope");
-  if (section.draftText !== privacyScopeDraftFixture) errors.push("privacy-notice-scope draft text changed");
-  const questions = section.reviewManifest.openQuestions.filter((question) => question.includes("Connector Pairing"));
-  if (questions.length !== 1) return [...errors, `expected one Connector Pairing question, found ${questions.length}`];
-  for (const fragment of [
+function connectorPairingErrors(artifact: PublicPolicyArtifact): readonly string[] {
+  const questions = privacySection(artifact, "connected-marketplaces").reviewManifest.openQuestions.filter((question) =>
+    question.includes("Connector Pairing"),
+  );
+  if (questions.length !== 1) return [`expected one Connector Pairing question, found ${questions.length}`];
+  return [
     `Channels ships Connector Pairing (${connectorGlossaryRef})`,
-    "neither an agent nor a seller actor",
-    "covered surfaces do not name Channel Connections or Connector Pairing",
+    "one-use code to bind a Connector to one Channel Connection",
     "is a counsel question",
-  ]) {
-    if (!questions[0]!.includes(fragment)) errors.push(`question lacks '${fragment}'`);
-  }
-  return errors;
+  ].flatMap((fragment) => (questions[0]!.includes(fragment) ? [] : [`question lacks '${fragment}'`]));
 }
 
 describe("Privacy reconciliation with ratified decisions and sibling artifacts", () => {
-  it("privacy rollout scope cites ratified decision and preserves empty publication metadata", () => {
-    expect(rolloutScopeErrors(privacyPolicyArtifact)).toEqual([]);
-    // The Seller Agreement carries the same ratified scope with the same publication-time placement.
-    const sellerRolloutQuestion = sellerAgreementPolicyArtifact.sections
-      .flatMap(({ reviewManifest }) => reviewManifest.openQuestions)
-      .find((question) => question.includes("#5678"));
-    expect(sellerRolloutQuestion).toContain("#5678: US, all 50 states + DC");
-    expect(sellerRolloutQuestion).toContain("rolloutJurisdictionsOrProductLimits metadata field at publication time");
-    expect(sellerAgreementPolicyArtifact.metadata.rolloutJurisdictionsOrProductLimits).toEqual([]);
-
-    const undecided = withPrivacySection("privacy-notice-scope", (section) => ({
-      ...section,
-      reviewManifest: {
-        ...section.reviewManifest,
-        openQuestions: section.reviewManifest.openQuestions.map((question, index) =>
-          index === 0 ? "Launch jurisdiction scope is undecided." : question,
-        ),
-      },
-    }));
-    expect(rolloutScopeErrors(undecided)).toEqual([
-      "privacy-notice-scope does not state the ratified rollout scope",
-      "rollout scope called undecided",
-    ]);
-    const populated = {
-      ...privacyPolicyArtifact,
-      metadata: { ...privacyPolicyArtifact.metadata, rolloutJurisdictionsOrProductLimits: ["US"] },
-    };
-    expect(rolloutScopeErrors(populated)).toEqual(["publication metadata populated"]);
-  });
-
-  it("records the ratified privacy-request email and its operator authority in both manifests", () => {
-    expect(sectionText(privacyPolicyArtifact, "privacy-rights-and-requests")).toContain(
-      "US, or to legal@chasesets.com.",
+  it("carries the ratified rollout scope as the limit of the owner's approval", () => {
+    expect(privacyPolicyArtifact.metadata.rolloutJurisdictionsOrProductLimits).toEqual(
+      termsOfServicePolicyArtifact.metadata.rolloutJurisdictionsOrProductLimits,
     );
-    for (const id of ["privacy-notice-scope", "privacy-rights-and-requests"]) {
-      const section = privacySection(privacyPolicyArtifact, id);
-      expect(section.reviewManifest.decisionRefs).toEqual(expect.arrayContaining([5677, 8668, 10299]));
-      expect(section.reviewManifest.productTruthRefs).toContain(
-        "https://github.com/chase-sets/chase-sets/issues/8668#issuecomment-6043970242",
-      );
-      expect(section.reviewManifest.productTruthRefs).toContain(
-        "https://github.com/chase-sets/chase-sets/issues/10299#issuecomment-6883088071",
-      );
-      expect(JSON.stringify(section.reviewManifest)).not.toContain("[NOTICE-EMAIL]");
-      const emailStatements = [section.reviewManifest.scopeNote, ...section.reviewManifest.openQuestions].filter(
-        (statement) => /notice.{0,20}email|legal@chasesets.com/i.test(statement),
-      );
-      expect(emailStatements.length).toBeGreaterThan(0);
-      for (const statement of emailStatements) expect(statement).not.toMatch(/pending|missing|counsel-owned/);
-      expect(section.reviewStatus).toBe("counsel-required");
-    }
-    expect(
-      privacySection(privacyPolicyArtifact, "privacy-rights-and-requests").reviewManifest.openQuestions.join(" "),
-    ).toContain("are counsel judgments");
+    const supplements = privacySection(privacyPolicyArtifact, "state-supplements");
+    expect(supplements.reviewManifest.decisionRefs).toContain(5678);
+    expect(supplements.reviewManifest.openQuestions.join(" ")).toContain(
+      "#5678 rollout jurisdictions (US, all 50 states + DC)",
+    );
+    expect(supplements.draftText).toContain("**All states.** Section 8 applies to you in every state");
   });
 
-  it("connector pairing privacy manifest question is draft-preserving", () => {
-    expect(privacyConnectorPairingErrors(privacyPolicyArtifact)).toEqual([]);
+  it("gives the ratified privacy address wherever it says how to ask, with the operator's authority", () => {
+    for (const id of ["privacy-rights-and-requests", "contact"]) {
+      const section = privacySection(privacyPolicyArtifact, id);
+      expect(section.draftText).toContain("legal@chasesets.com");
+      expect(section.draftText).toContain("Chase Sets Limited, PO Box 164, Maize, KS 67101-0164");
+      expect(section.reviewManifest.decisionRefs).toEqual(expect.arrayContaining([5677, 8668, 10299]));
+      expect(section.reviewManifest.productTruthRefs).toEqual(
+        expect.arrayContaining([
+          "https://github.com/chase-sets/chase-sets/issues/8668#issuecomment-6043970242",
+          "https://github.com/chase-sets/chase-sets/issues/10299#issuecomment-6883088071",
+        ]),
+      );
+    }
+  });
+
+  it("keeps one Connector Pairing question, on the same glossary entry as the Agent Connector Terms", () => {
+    expect(connectorPairingErrors(privacyPolicyArtifact)).toEqual([]);
     const glossary = readCitedSourceSlice(repoRoot, connectorGlossaryRef);
     expect(glossary.error).toBeUndefined();
-    expect(glossary.text).toContain("It is neither an agent nor a seller actor.");
     expect(glossary.text).toContain("## Connector Pairing");
-    // One status and provenance across artifacts: the Agent Connector Terms question cites the same entry.
     const agentQuestion = agentConnectorTermsPolicyArtifact.sections
       .flatMap(({ reviewManifest }) => reviewManifest.openQuestions)
       .find((question) => question.includes("Connector Pairing"));
     expect(agentQuestion).toContain(`(${connectorGlossaryRef})`);
-    expect(agentQuestion).toContain("neither an agent nor a seller actor");
 
-    const omitted = withPrivacySection("privacy-notice-scope", (section) => ({
+    const omitted = withPrivacySection("connected-marketplaces", (section) => ({
       ...section,
       reviewManifest: {
         ...section.reviewManifest,
@@ -845,23 +846,6 @@ describe("Privacy reconciliation with ratified decisions and sibling artifacts",
         ),
       },
     }));
-    expect(privacyConnectorPairingErrors(omitted)).toEqual(["expected one Connector Pairing question, found 0"]);
-    const misclassified = withPrivacySection("privacy-notice-scope", (section) => ({
-      ...section,
-      reviewManifest: {
-        ...section.reviewManifest,
-        openQuestions: section.reviewManifest.openQuestions.map((question) =>
-          question.replace("neither an agent nor a seller actor", "an authorized agent"),
-        ),
-      },
-    }));
-    expect(privacyConnectorPairingErrors(misclassified)).toEqual([
-      "question lacks 'neither an agent nor a seller actor'",
-    ]);
-    const draftChanged = withPrivacySection("privacy-notice-scope", (section) => ({
-      ...section,
-      draftText: `${section.draftText} It also covers Connector Pairing.`,
-    }));
-    expect(privacyConnectorPairingErrors(draftChanged)).toEqual(["privacy-notice-scope draft text changed"]);
+    expect(connectorPairingErrors(omitted)).toEqual(["expected one Connector Pairing question, found 0"]);
   });
 });

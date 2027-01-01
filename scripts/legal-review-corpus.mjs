@@ -175,6 +175,7 @@ export async function loadLegalReviewMembershipAuthorities(options = {}) {
     complianceArticleSlugs: complianceManifestModule.complianceLegalReviewArticleSlugs,
     incorporatedHelpArticleSlugs: complianceManifestModule.incorporatedHelpArticleSlugs,
     helpArticleIncorporations: complianceManifestModule.helpArticleIncorporations,
+    termsIncorporatedComplianceArticles: complianceManifestModule.termsIncorporatedComplianceArticles,
     complianceLocale: complianceManifestModule.complianceLegalReviewLocale,
     dmcaComplianceArticleSlug: complianceManifestModule.dmcaComplianceArticleSlug,
     dmcaUnverifiedRegistrationMarker: complianceManifestModule.dmcaUnverifiedRegistrationMarker,
@@ -214,6 +215,7 @@ export async function loadLegalReviewAuthorities(options = {}) {
     canonicalClaimViolations,
     generatedOutputErrors,
     validateArtifactStructure: artifactModule.validatePublicPolicyArtifactStructure,
+    publicPolicyDisplayNames: artifactModule.publicPolicyDisplayNames,
     evaluatePublicationReadiness: artifactModule.evaluatePublicPolicyPublicationReadiness,
     resolveDisclosureText: claimsModule.resolveUnresolvedPublicDisclosureText,
   };
@@ -573,11 +575,13 @@ function buildPolicyMembers(authorities, errors) {
       rolloutJurisdictionsOrProductLimits: [...artifact.metadata.rolloutJurisdictionsOrProductLimits],
       title: artifact.title,
       description: artifact.description,
+      textFormat: artifact.textFormat ?? null,
       sections,
       reviewedContentSha256: computeReviewedPolicyContentDigest({
         metadata: artifact.metadata,
         title: artifact.title,
         description: artifact.description,
+        textFormat: artifact.textFormat,
         sections,
       }),
       publicationReadinessErrors: [...evaluateReadiness(artifact, requiredSubjectIds ?? []).errors],
@@ -611,7 +615,7 @@ function normalizeReviewManifest(manifest) {
  * separately at launch, and a publication-only transition must not read as a
  * new document to review.
  */
-export function computeReviewedPolicyContentDigest({ metadata, title, description, sections }) {
+export function computeReviewedPolicyContentDigest({ metadata, title, description, textFormat, sections }) {
   const projection = {
     metadata: {
       policyKey: metadata.policyKey,
@@ -622,6 +626,7 @@ export function computeReviewedPolicyContentDigest({ metadata, title, descriptio
     },
     title,
     description,
+    ...(textFormat ? { textFormat } : {}),
     sections: sections.map((section) => ({
       id: section.id,
       title: section.title,
@@ -800,12 +805,12 @@ function buildConsentSurfaces(authorities, membership, errors) {
 
 /**
  * AC6's cross-reference closure: the Terms subject that incorporates sibling
- * policies by reference must actually name every registered sibling route and
+ * policies by reference must actually name every registered sibling document and
  * its declared incorporated Help Article identities, so an added corpus
  * document or a renamed operational standard cannot silently fall out of the
  * incorporating clause.
  */
-const TERMS_INCORPORATION_SECTION_ID = "conduct-and-policy-incorporation";
+const TERMS_INCORPORATION_SECTION_ID = "agreement-and-incorporated-policies";
 
 function validateTermsIncorporationCrossReference(authorities, errors) {
   const termsEntry = authorities.policyRegistry.find(
@@ -827,9 +832,9 @@ function validateTermsIncorporationCrossReference(authorities, errors) {
     if (siblingKey === "terms-of-service") {
       continue;
     }
-    if (!prose.includes(entry.artifact.metadata.href)) {
+    if (!prose.includes(authorities.publicPolicyDisplayNames[siblingKey])) {
       errors.push(
-        `Terms of Service subject '${TERMS_INCORPORATION_SECTION_ID}' does not incorporate registered policy '${siblingKey}' by its canonical route.`,
+        `Terms of Service subject '${TERMS_INCORPORATION_SECTION_ID}' does not name registered policy '${siblingKey}'.`,
       );
     }
   }
@@ -841,7 +846,17 @@ function validateHelpArticleIncorporations(authorities, errors) {
     errors.push("Help Article incorporations must name their registered policy sections.");
     return;
   }
-  for (const { policyKey, sectionId, articleSlugs } of incorporations) {
+  const reproduced = authorities.termsIncorporatedComplianceArticles;
+  if (!isPlainObject(reproduced)) {
+    errors.push("The compliance Help Articles that the Terms incorporate must be declared.");
+    return;
+  }
+  for (const incorporation of [...incorporations, reproduced]) {
+    const { policyKey, sectionId, articleSlugs } = incorporation;
+    const [packetSlugs, packetPart] =
+      incorporation === reproduced
+        ? [authorities.complianceArticleSlugs, "articles the packet reproduces"]
+        : [authorities.incorporatedHelpArticleSlugs, "packet summaries"];
     const artifact = authorities.policyRegistry.find(
       (entry) => entry.artifact.metadata.policyKey === policyKey,
     )?.artifact;
@@ -853,9 +868,9 @@ function validateHelpArticleIncorporations(authorities, errors) {
       continue;
     }
     for (const slug of articleSlugs) {
-      if (!(authorities.incorporatedHelpArticleSlugs ?? []).includes(slug)) {
+      if (!(packetSlugs ?? []).includes(slug)) {
         errors.push(
-          `Help Article '${slug}' incorporated by '${policyKey}/${sectionId}' is missing from the packet summaries.`,
+          `Help Article '${slug}' incorporated by '${policyKey}/${sectionId}' is missing from the ${packetPart}.`,
         );
       }
       const article = authorities.helpArticles?.find(
@@ -863,7 +878,7 @@ function validateHelpArticleIncorporations(authorities, errors) {
       );
       if (article && containsArticleIdentity(section.draftText, article)) continue;
       errors.push(
-        `${artifact.title === "Terms of service" ? "Terms of Service" : artifact.title} subject '${sectionId}' does not name incorporated Help Article '${slug}'.`,
+        `${authorities.publicPolicyDisplayNames[policyKey]} subject '${sectionId}' does not name incorporated Help Article '${slug}'.`,
       );
     }
   }

@@ -178,6 +178,20 @@ const locations = [
   `${health}?returnPath=https%3A%2F%2Felsewhere.example%2Fcatalog%2Fintegrations`,
   `${health}?returnPath=https%3A%2F%2F`,
   `${health}?returnPath=%2Fcatalog%2Fintegrations%3Flegacy%3D1`,
+  // A set may be called as a retired page is.
+  `${daily}?expansionId=compat&expansionName=Legacy+of+Destruction&filter.search=raw-json`,
+  ...[
+    "/catalog/integrations?expansionName=Legacy+of+Destruction&importScope=en:compat:raw-json",
+    "/catalog/integrations?section=raw-json",
+    "/catalog/integrations?source=legacy",
+    "/catalog/integrations?section=triage&source=set",
+    "/catalog/integrations?compatMode=1",
+    "/catalog/integrations?filter.god-page=1",
+    "/catalog/integrations?expansionName=god-page",
+    "/catalog/legacy-review",
+    "/catalog/integrations?returnPath=/catalog/god-page",
+    "/catalog/integrations?returnPath=/catalog/integrations?expansionName%3DLegacy",
+  ].map((path) => `${health}?returnPath=${encodeURIComponent(path)}`),
   `${health}?returnPath=%5Ccatalog%5Cintegrations`,
   `${health}?providerKey=tcgdex&returnPath=%20catalog%2Fintegrations%20`,
 ];
@@ -612,6 +626,7 @@ const records: readonly CatalogScopeDetailWorkbenchScope[] = [
   { ...record, scopeRecordId: "scope_line", scopeKind: "product-line", name: "Pokémon", languageEditions: ["ja"] },
   { ...record, scopeRecordId: "scope_line", scopeKind: "product-line", name: " " },
   { ...record, scopeKind: "language-edition" },
+  { ...record, name: "\nLegacy \r\n\n of  Destruction\u00a0\r ", languageEditions: ["e\nn"] },
 ];
 const recordPage = "/catalog/scopes/scope_set";
 const recordLocations = [
