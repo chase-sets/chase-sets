@@ -4,7 +4,7 @@ import { trap } from "./collections-failures";
 import type { Ask } from "./compare";
 import { sides } from "./databases";
 import { brokenPlace, eligibility, listingOf, scan, shownByCheck } from "./ebay-new-listings-seed";
-import { connectionNames, connectionOf, type ConnectionName } from "./ebay-sellers-subject";
+import { connectionNames, connectionOf, readable, type ConnectionName } from "./ebay-sellers-subject";
 
 export const newListingsOf = (name: ConnectionName) => `/ebay/connections/${connectionOf(name)}/new-listings`;
 /** What a seller wants at eBay. */
@@ -36,9 +36,8 @@ export async function newListings(bench: Bench) {
     const said = `${told.needs}: ${told.ready.count} ready, ${told.waiting.count} waiting, ${told.refused.count} refused, ${told.withoutPhoto} without a photo; ${problems}`;
     compare.note(name, said === expected ? null : `says "${said}"`);
   };
-  const good: readonly ConnectionName[] = ["open", "busy", "read-only", "stopped", "shop", "slabs", "pictured"];
   for (const name of connectionNames) {
-    await compare.same(`new listings of ${name}`, good.includes(name) ? 200 : 409, asks({}, name));
+    await compare.same(`new listings of ${name}`, readable.includes(name) ? 200 : 409, asks({}, name));
     if (name !== "shop") await compare.same(`a wish for ${name}`, 409, asks(wants("ready"), name));
   }
   await compare.same("those of somebody else's", 409, at(newListingsOf("shop"), "stranger"));

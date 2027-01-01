@@ -4,10 +4,11 @@ import { strike, trap, type Caught } from "./collections-failures";
 import type { Ask } from "./compare";
 import { sides } from "./databases";
 import { photosOf, stockOf } from "./ebay-listed-slabs";
+import { matchesOf, review } from "./ebay-listing-matches";
 import { newListingsOf, wants } from "./ebay-new-listings";
 import { listingOf } from "./ebay-new-listings-seed";
 import { ebaySettings, sellerTokens, type EbaySettings } from "./ebay-notices";
-import { connectionNames, connectionOf, stateOf, type ConnectionName } from "./ebay-sellers-subject";
+import { connectionNames, connectionOf, readable, stateOf, type ConnectionName } from "./ebay-sellers-subject";
 import * as fresh from "./freshness";
 
 const of = (id: string, more = "") => `/ebay/connections/${id}${more}`;
@@ -40,8 +41,10 @@ export async function callers({ compare, fixture, at }: Bench) {
     ["POST", stockOf("open"), stock, 409],
     ["GET", photosOf("open"), listing, 200],
     ["POST", photosOf("open"), stock, 409],
+    ["GET", matchesOf("open"), ["channels.view", "channels.manage"], 200],
+    ["POST", matchesOf("open"), ["channels.manage"], 409],
   ];
-  const theirs = [labelsOf("open"), newListingsOf("open"), stockOf("open")];
+  const theirs = [labelsOf("open"), newListingsOf("open"), stockOf("open"), matchesOf("open")];
   for (const [name, caller] of Object.entries(fixture.callers))
     for (const [method, path, needs, status] of routes)
       for (const verb of method === "GET" ? ["GET", "HEAD"] : [method]) {
@@ -241,10 +244,9 @@ async function bring({ databases }: Bench, name: ConnectionName, row: Readonly<R
 }
 
 export async function labels({ compare, at }: Bench) {
-  const good: readonly ConnectionName[] = ["open", "busy", "read-only", "stopped", "shop", "slabs", "pictured"];
   for (const name of connectionNames) {
-    await compare.same(`labels of ${name}`, good.includes(name) ? 200 : 409, at(labelsOf(name), "owner"));
-    const asks = good.includes(name) && name !== "read-only";
+    await compare.same(`labels of ${name}`, readable.includes(name) ? 200 : 409, at(labelsOf(name), "owner"));
+    const asks = readable.includes(name) && name !== "read-only";
     await compare.same(`a list for ${name}`, asks ? 200 : 409, at(labelsOf(name), "owner", read));
     await compare.same(`a confirmation for ${name}`, 409, at(labelsOf(name), "owner", confirms()));
   }
@@ -385,12 +387,13 @@ export async function readAfter(bench: Bench) {
     const { path: to, headers } = fresh.after(bench, path, { channels: position });
     return { ...ask, path: to, headers: { ...headers, ...ask.headers } };
   };
-  const listed = [stockOf("slabs"), photosOf("pictured")];
+  const listed = [stockOf("slabs"), photosOf("pictured"), matchesOf("matched")];
   const reads = ["/ebay/consent", shown("open"), labelsOf("open"), newListingsOf("shop"), ...listed];
   for (const path of reads) await compare.same(`${path} of what was just stored`, 503, after(path));
   await compare.same("an answer after it", 200, after(checked("open"), answer("nobody-knows", "handled")));
   await compare.same("a command after it", 409, after(labelsOf("open"), confirms([])));
   await compare.same("a wish after it", 409, after(newListingsOf("shop"), wants([])));
+  await compare.same("a choice after it", 409, after(matchesOf("matched"), review([1])));
   await fresh.applied(bench, "channels", "channels", position, [
     ["channel-connection-projection", 1],
     ["ebay-seller-setup-reconciliation", 1],
@@ -421,13 +424,15 @@ export async function settings({ compare, at, hear }: Bench) {
       at(labelsOf("open"), "owner", post({})),
       at(newListingsOf("shop"), "owner"),
       at(newListingsOf("shop"), "owner", wants([listingOf("sealed")])),
+      at(matchesOf("matched"), "owner"),
+      at(matchesOf("matched"), "owner", review([1])),
     ];
     for (const [n, ask] of all.entries())
       await compare.same(`${name}: ${ask.method ?? "GET"} ${ask.path} ${n}`, statuses[n]!, ask);
   };
-  const noApplication = [404, 404, 409, 409, 200, 200, 409, 409, 409, 409, 409];
+  const noApplication = [404, 404, 409, 409, 200, 200, 409, 409, 409, 409, 409, 409, 409];
   await hear({ ...ebaySettings, EBAY_LISTING_LABELS_ENABLED: "false" });
-  await asks("without labels", [200, 400, 409, 409, 200, 200, 200, 409, 409, 200, 409]);
+  await asks("without labels", [200, 400, 409, 409, 200, 200, 200, 409, 409, 200, 409, 200, 409]);
   await hear(without("EBAY_OAUTH_RUNAME"));
   await asks("without a name to come back to", noApplication);
   await hear(
@@ -440,7 +445,7 @@ export async function settings({ compare, at, hear }: Bench) {
   );
   await asks("without an application", noApplication);
   await hear(without("CHANNELS_CREDENTIAL_KEYRING_JSON"));
-  await asks("without keys", [200, 400, 409, 409, 200, 200, 409, 409, 409, 409, 409]);
+  await asks("without keys", [200, 400, 409, 409, 200, 200, 409, 409, 409, 409, 409, 409, 409]);
   await hear();
 }
 

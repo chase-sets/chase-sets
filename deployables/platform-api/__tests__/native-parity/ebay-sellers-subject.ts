@@ -43,9 +43,22 @@ const kinds = {
   slabs: {},
   /** The one whose photos at eBay go into drafts here. */
   pictured: {},
+  /** The one whose listings at eBay are matched to what is here. */
+  matched: {},
 } as const satisfies Readonly<Record<string, Kind>>;
 export type ConnectionName = keyof typeof kinds;
 export const connectionNames = Object.keys(kinds) as readonly ConnectionName[];
+/** Those whose seller can be asked about at eBay. */
+export const readable: readonly ConnectionName[] = [
+  "open",
+  "busy",
+  "read-only",
+  "stopped",
+  "shop",
+  "slabs",
+  "pictured",
+  "matched",
+];
 
 /** Their ids, which the seed has given them by the time a case asks. */
 const ids = new Map<string, string>();
@@ -301,6 +314,8 @@ export const ebaySellers: Subject = {
         channels_inventory_allocation_facts, channels_seller_availability_facts, channels_catalog_item_category_facts,
         channels_catalog_category_facts, channels_external_product_reference_facts, platform_policy_documents`,
       // A row that is locked needs the right to change it.
+      "INSERT, UPDATE ON channels_ebay_listing_checks",
+      "SELECT, INSERT, UPDATE ON channels_ebay_listing_census_reservations",
       `UPDATE ON event_store_streams, channels_ebay_seller_bindings, channels_ebay_oauth_attempts,
         channels_ebay_order_lines, channels_ebay_order_reads, channels_ebay_sale_links, channels_ebay_label_runs,
         channel_order_attention, channels_ebay_new_listings`,
