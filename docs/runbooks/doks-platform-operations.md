@@ -709,7 +709,11 @@ Delete local Secret snapshots and kubeconfig files when evidence capture is comp
 
 #### Item Shipping Measures
 
-**An old image was deployed again.** `catalog_resolved_product_measures` is no longer written. The bootstrap of a release that still had `catalog.item-product-measures-fill` deletes the measures of every item without rows in that table, which is every item first measured since. Do not redeploy such an image, by a revert or by hand, without following steps 2 to 4 afterwards. A plain Helm rollback is safe if its target reads `catalog_item_product_measures`, because bootstrap hooks run only on install and upgrade.
+**An old image is needed again.** The table `catalog_resolved_product_measures` was dropped after [#15316 Stop writing the product rows of shipping measures](https://github.com/chase-sets/chase-sets/pull/15316) was in production. Images with commit `ccd9662f73` in their history work without it. For an image from before that commit:
+
+- Do not use a plain Helm rollback. It runs no bootstrap, so the table stays away and every write of measures fails.
+- Deploy the image instead. Its bootstrap creates the table empty. Then follow steps 2 to 4 below before you reopen: an image that still has `catalog.item-product-measures-fill` has deleted the measures of every item, and a still older one reads the empty table.
+- A later release does not drop the table again, because that migration is already recorded. Have its removal reviewed once no such image is needed.
 
 **The database was restored to a time before 2027-01-01 08:30 UTC.** Production finished writing `catalog_item_product_measures`, one row per Catalog Item, at 2027-01-01 08:29:53 UTC, and postage reads only this table. After any restore to a time before 08:30 UTC that day, rebuild its projection group before you reopen, even if the rows are there: some can be old or incomplete. The workers also start to rebuild the groups of a restored fork by themselves, because a fork has no recovery markers. Request this rebuild anyway and wait for it.
 
