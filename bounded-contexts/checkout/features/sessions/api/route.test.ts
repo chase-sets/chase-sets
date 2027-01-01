@@ -4605,6 +4605,7 @@ describe("HTTP union cleanup caller closure", () => {
         command: {
           type: "RecordOrdersCreated",
           orderIds: ["ord_concurrent" as never],
+          fulfilledLineKeys: h.ids,
           recordedAt: "2026-09-01T00:00:00Z",
         },
       });

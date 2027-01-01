@@ -892,7 +892,7 @@ describeDb("a checkout's own holds on Postgres", () => {
   it("names only the lines it ordered when a buyer accepts that the others can't be had", async () => {
     await stock(5, { listings: ["lst_card", "lst_second"] });
     await pools.ordering.query(
-      "UPDATE ordering_market_listing_inputs SET ship_from_address = NULL WHERE listing_id = 'lst_second'",
+      "UPDATE ordering_market_listing_inputs SET ship_from_address = '{}' WHERE listing_id = 'lst_second'",
     );
     const asked = checkout([
       { quantity: 1, locked: true, listingId: "lst_second" },
