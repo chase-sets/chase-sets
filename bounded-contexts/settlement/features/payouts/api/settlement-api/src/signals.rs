@@ -29,6 +29,9 @@ pub enum Signal {
     /// A seller was shown Stripe's form for their payout account, or was not.
     SetupShown,
     SetupNotShown,
+    /// The same of Stripe's own page.
+    PageShown,
+    PageNotShown,
     /// The same of the form that changes it.
     ManagementShown,
     ManagementNotShown,
@@ -83,8 +86,8 @@ impl Signal {
             Self::ProviderChecked => "provider-health-checked",
             Self::SetupChecked => "payout-readiness-refresh-succeeded",
             Self::SetupNotChecked => "payout-readiness-refresh-failed",
-            Self::SetupShown => "payout-setup-session-created",
-            Self::SetupNotShown => "payout-setup-session-failed",
+            Self::SetupShown | Self::PageShown => "payout-setup-session-created",
+            Self::SetupNotShown | Self::PageNotShown => "payout-setup-session-failed",
             Self::ManagementShown => "payout-account-management-session-created",
             Self::ManagementNotShown => "payout-account-management-session-failed",
             Self::BannerNotShown => "payout-notification-banner-session-failed",
@@ -116,6 +119,8 @@ impl Signal {
             | Self::SetupNotChecked
             | Self::SetupShown
             | Self::SetupNotShown
+            | Self::PageShown
+            | Self::PageNotShown
             | Self::ManagementShown
             | Self::ManagementNotShown
             | Self::BannerNotShown
@@ -144,6 +149,7 @@ impl Signal {
     const fn surface(self) -> Option<&'static str> {
         match self {
             Self::SetupShown | Self::SetupNotShown => Some("embedded-payout-setup"),
+            Self::PageShown | Self::PageNotShown => Some("hosted-onboarding"),
             Self::ManagementShown | Self::ManagementNotShown => Some("embedded-account-management"),
             _ => None,
         }

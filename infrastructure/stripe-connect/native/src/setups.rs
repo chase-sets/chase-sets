@@ -1,5 +1,5 @@
-//! How an account saves a way to pay at Stripe (`createCustomer`, `createSetupSession` for a page that shows Stripe's
-//! form, and `retrieveSetupSessionResult`).
+//! How an account saves a way to pay at Stripe (`createCustomer`, `createSetupSession` and
+//! `retrieveSetupSessionResult`).
 use super::{
     Error, Stripe,
     methods::{Method, kept},
@@ -16,6 +16,8 @@ pub struct NewSetup<'a> {
     pub customer: &'a str,
     pub consent: &'a str,
     pub consent_text: &'a str,
+    /// Where Stripe's own page is left for. Without it the setup is for a page that shows Stripe's form.
+    pub left_for: Option<&'a str>,
     pub idempotency_key: &'a str,
 }
 
@@ -25,6 +27,8 @@ pub struct Setup {
     pub reference: String,
     /// What Stripe's form goes on with.
     pub client_secret: Option<Hidden>,
+    /// Stripe's own page.
+    pub url: Option<Hidden>,
     pub status: String,
 }
 
@@ -57,9 +61,7 @@ impl Stripe {
 
     /// Begins the setup of a payment method that can be charged later.
     pub async fn begin_setup(&self, setup: &NewSetup<'_>) -> Result<Setup, Error> {
-        let form = [
-            ("customer", setup.customer),
-            ("usage", "off_session"),
+        let methods = [
             ("allowed_payment_method_types[0]", "card"),
             ("allowed_payment_method_types[1]", "us_bank_account"),
             // A bank account that is typed in would wait days for small deposits.
@@ -67,19 +69,46 @@ impl Stripe {
                 "payment_method_options[us_bank_account][verification_method]",
                 "instant",
             ),
+        ];
+        let (path, mut form, unsaid): (&[&str], _, _) = match setup.left_for {
+            None => {
+                let mut form = vec![("customer", setup.customer), ("usage", "off_session")];
+                form.extend(methods);
+                (&["setup_intents"], form, "requires_payment_method")
+            }
+            Some(page) => {
+                let mut form = vec![("mode", "setup")];
+                form.extend(methods);
+                form.extend([
+                    ("customer", setup.customer),
+                    ("currency", "usd"),
+                    ("ui_mode", "hosted_page"),
+                    ("success_url", page),
+                    ("cancel_url", page),
+                    ("client_reference_id", setup.account),
+                ]);
+                (&["checkout", "sessions"], form, "open")
+            }
+        };
+        form.extend([
             ("metadata[account_id]", setup.account),
             ("metadata[setup_reference]", setup.consent),
             ("metadata[saved_payment_consent_id]", setup.consent),
             ("metadata[saved_payment_consent_text]", setup.consent_text),
-        ];
-        let made = self.made(&["setup_intents"], &form, setup.idempotency_key);
-        let (reference, made) = made.await?;
+        ]);
+        let (reference, made) = self.made(path, &form, setup.idempotency_key).await?;
+        let hidden = |field: &str| {
+            let word = word(&made[field])?;
+            Ok::<_, Error>(word.map(|word| Hidden(word.to_owned())))
+        };
         Ok(Setup {
             reference,
-            client_secret: word(&made["client_secret"])?.map(|secret| Hidden(secret.to_owned())),
-            status: word(&made["status"])?
-                .unwrap_or("requires_payment_method")
-                .to_owned(),
+            client_secret: hidden("client_secret")?,
+            url: match setup.left_for {
+                Some(_) => hidden("url")?,
+                None => None,
+            },
+            status: word(&made["status"])?.unwrap_or(unsaid).to_owned(),
         })
     }
 
