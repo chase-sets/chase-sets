@@ -10,6 +10,7 @@ import {
   forgetCardOrigins,
   readMissingCards,
   rememberAddedCards,
+  rememberManagedCards,
   type OriginHold,
 } from "../read-model/store";
 
@@ -47,13 +48,14 @@ export function createEbayCardOrigins(deps: {
     return missingCards(accountId);
   }
 
-  /** Pauses the listings here of cards that sold or ended on eBay, and puts back the ones it paused once it may. */
+  /** Pauses whatever is for sale here of cards that may have sold on eBay, and puts back what it paused once it may. */
   async function processCardOrigins(): Promise<number> {
     if (Date.now() >= sweepFrom) {
       await forgetCardOrigins(deps.db);
       await rememberAddedCards(deps.db);
       sweepFrom = Date.now() + sweepMs;
     }
+    await rememberManagedCards(deps.db);
     if (deps.marketplaceClamp.kind !== "available") return 0;
     let done = 0;
     for (; done < holdsPerPass; done++) {
@@ -77,19 +79,19 @@ export function createEbayCardOrigins(deps: {
     clamp: Extract<MarketplaceChannelInboundClampCapability, { kind: "available" }>["port"],
     hold: OriginHold,
   ) {
-    // Without a listing nothing is on sale, but a listing these facts do not show yet may be.
+    // While these facts are being rebuilt they may not show the listings that were paused.
     if (!hold.listingIds.length) return false;
-    const input = {
+    const input = (holdId: string) => ({
       accountId: hold.accountId,
       connectionId: hold.bindingId,
-      runId: "ebay-card-" + hold.holdId,
+      runId: "ebay-card-" + holdId,
       listingIds: hold.listingIds,
-    };
+    });
     const context = deps.context(hold.accountId);
-    if (hold.settled) return (await clamp.recover(input, context)).heldListingCount === 0;
-    const { kind } = await clamp.engage(input, context);
-    // A listing that changed on its own meanwhile, such as one that was withdrawn, is never the clamp's again.
-    return kind === "engaged" || (hold.attempts > 1 && !hold.onSale);
+    if (!hold.settled) return (await clamp.engage(input(hold.holdIds.at(-1)!), context)).kind === "engaged";
+    let held = 0;
+    for (const holdId of hold.holdIds) held += (await clamp.recover(input(holdId), context)).heldListingCount;
+    return held === 0;
   }
 
   return { missingCards, confirmStillHere, processCardOrigins };

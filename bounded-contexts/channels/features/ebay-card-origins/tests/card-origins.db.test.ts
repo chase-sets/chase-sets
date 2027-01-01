@@ -5,7 +5,7 @@ import { createEbaySellerSetupRuntime } from "../../ebay-connection/api/setup-ru
 import { context, finishListingCheck, fixture, owner } from "../../ebay-connection/tests/db-support";
 import { choice, setupRead } from "../../ebay-connection/tests/setup-fixtures";
 import { createEbayCardOriginAuthority, createEbayCardOrigins } from "../api/runtime";
-import { ebayCardOriginMigrations, recordOriginReading } from "../read-model/store";
+import { ebayCardOriginMigrations, recordOriginReading, recordOriginSales } from "../read-model/store";
 
 const f = fixture("card_origins");
 const limits = {
@@ -272,6 +272,7 @@ describe("a card that was added from an eBay listing", () => {
           missingAt: expect.any(Date),
           listingId: "listing-card",
           listingStatus: "paused",
+          staysOnSale: false,
         },
       ],
     });
@@ -362,7 +363,7 @@ describe("a card that was added from an eBay listing", () => {
     expect(await s.onSale()).toEqual([managed]);
     expect(await s.mayGoOnSale(managed)).toBe(false);
     expect((await s.origins.missingCards(owner)).cards).toContainEqual(
-      expect.objectContaining({ itemId: managed, state: "unknown", listingStatus: "active" }),
+      expect.objectContaining({ itemId: managed, state: "unknown", listingStatus: "active", staysOnSale: true }),
     );
   });
 
@@ -424,9 +425,66 @@ describe("a card that was added from an eBay listing", () => {
       "UPDATE channels_ebay_card_origins SET held_at=held_at-interval '2 hours' WHERE held_at IS NOT NULL",
     );
     expect(await s.onSale()).toEqual([managed]);
-    expect(new Set(s.engage.mock.calls.map(([{ runId }]) => runId)).size).toBe(2);
+    const runs = new Set(s.engage.mock.calls.map(([{ runId }]) => runId));
+    expect(runs.size).toBe(2);
     await s.confirm(card);
     expect(await s.onSale()).toEqual([card, managed]);
+    // Both pauses are let go, because the first may still be one of them.
+    expect(new Set(s.recover.mock.calls.map(([{ runId }]) => runId))).toEqual(runs);
+  });
+
+  it("is paused when it comes on sale only after its eBay listing was gone", async () => {
+    const s = await shop();
+    const becomes = (status: string) =>
+      s.db.query("UPDATE channels_listing_publication_facts SET listing_status=$2 WHERE listing_id=$1", [
+        "listing-card",
+        status,
+      ]);
+    await becomes("draft");
+    delete s.ebay.search[onEbay.card];
+    await s.check();
+    expect(await s.onSale()).toEqual([managed]);
+    expect(s.engage).not.toHaveBeenCalled();
+    await becomes("active");
+    expect(await s.onSale()).toEqual([managed]);
+    expect(s.engage).toHaveBeenCalledOnce();
+  });
+
+  it("leaves sale here as soon as eBay reports an order for it, unless it is managed or was answered since", async () => {
+    const s = await shop();
+    s.ebay.offers[onEbay.managed] = { quantity: 1 };
+    delete s.ebay.search[onEbay.managed];
+    const linked = await s.check();
+    if (!("rows" in linked)) throw new Error("expected a screen, not " + JSON.stringify(linked));
+    await s.ask({ intent: "manage", proof: linked.proof, choices: [] });
+    const { rows } = await s.db.query<{ binding: string }>(
+      "SELECT binding_id AS binding FROM channels_ebay_seller_bindings",
+    );
+    const sell = (soldAt: Date, binding = rows[0]!.binding) =>
+      recordOriginSales(
+        s.db,
+        binding,
+        [onEbay.managed, onEbay.card, onEbay.card].map((listingId) => ({ listingId, soldAt: soldAt.toISOString() })),
+      );
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+    // A check saw it for sale long after that order, and another seller's order says nothing.
+    await sell(ago(24 * 60));
+    await sell(ago(0), "another binding");
+    expect(await s.onSale()).toEqual([card, managed]);
+
+    const before = ago(1);
+    await sell(ago(1));
+    expect(await s.onSale()).toEqual([managed]);
+    expect((await s.origins.missingCards(owner)).cards).toMatchObject([{ itemId: card, state: "ended" }]);
+    // A check that began before the order was read still found it for sale.
+    await recordOriginReading(s.db, rows[0]!.binding, { live: [onEbay.card], unclear: [] }, before);
+    expect((await s.origins.missingCards(owner)).total).toBe(1);
+
+    await s.confirm(card);
+    await sell(ago(1));
+    expect(await s.onSale()).toEqual([card, managed]);
+    await sell(new Date(Date.now() + 1000));
+    expect(await s.mayGoOnSale(card)).toBe(false);
   });
 
   it("waits for the seller's word alone once eBay is disconnected, and is forgotten with the account", async () => {
@@ -435,13 +493,15 @@ describe("a card that was added from an eBay listing", () => {
     await s.r.feed.disconnectChannelConnection(s.target, context());
     await s.db.query("UPDATE channels_connection_facts SET status='disconnected'");
     expect(await s.mayGoOnSale(card)).toBe(false);
-    expect(await s.onSale()).toEqual([card, managed]);
+    // Neither was ever managed, so either may have sold.
+    expect(await s.onSale()).toEqual([]);
     expect((await s.origins.missingCards(owner)).cards).toMatchObject([
-      { itemId: card, state: "unknown", missingAt: null, listingStatus: "active" },
+      { itemId: card, state: "unknown", missingAt: null, listingStatus: "paused", staysOnSale: false },
       { itemId: managed, state: "unknown" },
     ]);
     await s.confirm(card);
     expect(await s.mayGoOnSale(card)).toBe(true);
+    expect(await s.onSale()).toEqual([card]);
 
     await s.db.query("INSERT INTO channels_ebay_closed_accounts (account_id) VALUES ($1)", [owner]);
     await createEbayCardOrigins({ db: s.db, marketplaceClamp: { kind: "not-mounted" }, context }).processCardOrigins();

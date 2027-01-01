@@ -2126,6 +2126,7 @@ export function createAccountListingRoutes(
         "quantity-exceeds-stock",
         "quantity-sold",
         "listed-elsewhere",
+        "outside-listing-unavailable",
         "command-rejected",
         "certification-number-required",
         "item-details-loading",

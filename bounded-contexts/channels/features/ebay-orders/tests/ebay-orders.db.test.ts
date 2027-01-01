@@ -303,6 +303,26 @@ describe("eBay sales", () => {
     expect(JSON.stringify(kept.rows)).not.toMatch(/buyer|Synthetic|Austin|y\.test/u);
   });
 
+  it("says at once that an unmanaged card sold that was added from a listing, and keeps nothing else of its order", async () => {
+    const line = { legacyItemId: "999" };
+    const shop = await seller([
+      sold("elsewhere", 30, { line }),
+      sold("called-off", 20, { line: { legacyItemId: "998" }, cancelStatus: { cancelState: "CANCELED" } }),
+    ]);
+    await shop.db.query(
+      `INSERT INTO channels_ebay_card_origins(account_id,item_id,binding_id,external_listing_id,added_at)
+       SELECT account_id,'item-'||listing,binding_id,listing,now() FROM channels_ebay_seller_bindings,
+         unnest(ARRAY['999','998','997']) listing`,
+    );
+    expect(await shop.service.readDueOrders()).toBe(1);
+    const { rows } = await shop.db.query(
+      "SELECT external_listing_id AS listing FROM channels_ebay_card_origins WHERE missing_at IS NOT NULL",
+    );
+    expect(rows).toEqual([{ listing: "999" }]);
+    expect(await shop.lines()).toEqual([]);
+    expect(shop.recorder).not.toHaveBeenCalled();
+  });
+
   it("keeps what each order came to, and shows what it earned until it is cancelled", async () => {
     const usd = (value: string) => ({ value, currency: "USD" });
     const priced = (orderId: string, minutes: number, changes: Parameters<typeof ebayOrder>[1] = {}) =>

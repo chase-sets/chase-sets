@@ -166,6 +166,8 @@ export const marketplaceEnglishTranslations = {
     "Another photo is chosen for the same view, so nothing was saved. Choose one photo for each view.",
   "marketplace.features.listings.api.route.error.photoViewSamePicture":
     "This is the same picture as another photo, and one picture can't show two views. Nothing was saved. Add another photo.",
+  "marketplace.features.listings.api.route.error.outsideListingUnavailable":
+    "We couldn't check whether this card can still sell on eBay, so it wasn't published. Try again in a few minutes.",
   "marketplace.features.listings.api.route.error.photosBusy":
     "Too many photos are being processed right now. Try again in a minute.",
   "marketplace.features.listings.api.route.error.photosTooSlow":

@@ -271,7 +271,7 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
     expect(mayGoOnSale).toHaveBeenCalledExactlyOnceWith({ accountId: "acc_seller", inventoryItemId: "itm_shared" });
     // Without an answer it stays off sale too.
     mayGoOnSale.mockRejectedValueOnce(new Error("secret"));
-    await expect(publish()).rejects.toThrow("Whether the item is listed elsewhere is unavailable.");
+    await expect(publish()).rejects.toMatchObject({ name: "OutsideListingUnavailableError" });
     expect(await streamVersion(pools.marketplace, "lst_requested")).toBe(paused);
 
     mayGoOnSale.mockClear();

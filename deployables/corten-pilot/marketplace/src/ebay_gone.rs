@@ -44,6 +44,8 @@ pub struct Card {
     pub missing_at: Option<String>,
     /// Its listing here: `draft`, `active`, `paused`, or none.
     pub listing_status: Option<String>,
+    /// Its eBay sales were counted here until eBay was disconnected, so nothing takes it off sale.
+    pub stays_on_sale: bool,
 }
 
 /// Where a card stands here.
@@ -59,10 +61,10 @@ pub enum Here {
 
 impl Card {
     pub fn here(&self) -> Here {
-        match (self.listing_status.as_deref(), self.state.as_str()) {
-            (Some("active"), "ended") => Here::Pausing,
-            (Some("active"), _) => Here::OnSale,
-            (Some("paused"), _) => Here::Paused,
+        match self.listing_status.as_deref() {
+            Some("active") if self.stays_on_sale => Here::OnSale,
+            Some("active") => Here::Pausing,
+            Some("paused") => Here::Paused,
             _ => Here::NotListed,
         }
     }

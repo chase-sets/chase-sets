@@ -217,6 +217,10 @@ dbDescribe("Offer attempt first results on PostgreSQL", () => {
       inventoryItemId: "inv_one",
     });
     expect(await events()).toEqual(before);
+    // Without an answer nothing is accepted either, and the caller may ask again.
+    mayGoOnSale.mockRejectedValueOnce(new Error("secret"));
+    await expect(accept()).rejects.toMatchObject({ code: "offer_order_admission_unavailable" });
+    expect(await events()).toEqual(before);
     mayGoOnSale.mockResolvedValue(true);
     await accept();
     expect(await events()).not.toEqual(before);

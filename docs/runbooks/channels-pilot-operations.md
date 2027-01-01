@@ -772,9 +772,12 @@ selling twice, with the same switch as the rest of the eBay connection:
 
 - It can't be published here, and an offer on it can't be accepted, until its eBay listing is managed or the seller says
   that the card is still there. Publishing answers `listing_listed_elsewhere`.
-- When a listing check has read every listing of the seller and no longer finds the card's listing for sale, the
-  `channels.ebay-card-origins` job pauses the card's listings here. The pause reason is `channel-inbound-dark`, the same
-  as during a manual sync.
+- When eBay reports an order for the card's listing, or a listing check has read every listing of the seller and no
+  longer finds it for sale, the `channels.ebay-card-origins` job pauses whatever is for sale here of the card, however it
+  came on sale. It looks every 30 seconds. The pause reason is `channel-inbound-dark`, the same as during a manual sync.
+
+Orders are read while the seller has at least one managed listing. Otherwise, and for a listing that ended without an
+order, the card is paused after the next listing check that finishes.
 
 A check that failed, stopped early or could not use the listing search changes nothing. Neither does a listing that
 eBay was just asked to move. Cards whose listing is managed are never paused this way, because their sales on eBay are
@@ -785,15 +788,18 @@ that they still have the card, and then the job puts back the listings it paused
 last finished check saw the eBay listing for sale. Stock changes only when the seller records a sale.
 
 After a disconnect nothing can say what became of the listings, so every card that was added from that account is
-listed there, also those that were managed. They stay on sale until the seller pauses them, and can't be published
-again before the seller answers.
+listed there. Those that were managed stay on sale, because their sales were counted until then. The others are paused.
+None can be published again before the seller answers.
 
 A warning named `the listings of a card that left eBay could not be paused or put back` gives the item and the kind of
 error. The job tries again after a minute, then less often, at least once an hour.
 
 An API of an earlier release does not refuse yet, so during a rollout a card can still be published there. The job
-pauses it once a finished check no longer finds its eBay listing. A card that was paused before and is on sale
-again is paused anew, an hour after its last pause at the earliest.
+pauses it once its eBay listing is known to have sold or ended. A card that was paused before and is on sale again is
+paused anew, five minutes after its last pause at the earliest.
+
+When Channels can't be read, publishing answers 503 `listing_outside_check_unavailable`, accepting an offer answers 503
+`offer_order_admission_unavailable`, and nothing is changed.
 
 ### Photos from a seller's eBay listings
 

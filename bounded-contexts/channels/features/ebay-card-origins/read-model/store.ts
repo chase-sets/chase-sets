@@ -12,11 +12,14 @@ const addedSql = `INSERT INTO channels_ebay_card_origins(account_id,item_id,bind
     AND binding.account_id=stock.account_id AND binding.subject_fingerprint IS NOT NULL
   WHERE stock.status='added'`;
 
+/** Every card whose listings here may have to be paused or put back. */
+const watchedSql = `(missing_at IS NOT NULL OR (managed_at IS NULL AND confirmed_at IS NULL) OR hold_ids<>'{}')`;
+
 /**
  * One row per inventory item that was added from an eBay listing, for as long as the account exists. `missing_at` is
- * when a listing check first saw that listing sold or ended, and `confirmed_at` when the seller said that the card is
- * still there. `hold_id` names the pause of its listings here, from before it is asked for until it is let go, and
- * `held_at` is when they were all paused.
+ * when that listing was first seen sold or ended, and `confirmed_at` when the seller said that the card is still there.
+ * `managed_at` is when it was first seen managed, which a disconnect keeps. `hold_ids` name the pauses of its listings
+ * here, each from before it is asked for until all are let go, and `held_at` is when the last one was made.
  */
 export const ebayCardOriginMigrations: readonly BcSchemaMigration[] = [
   {
@@ -25,14 +28,14 @@ export const ebayCardOriginMigrations: readonly BcSchemaMigration[] = [
     statements: [
       `CREATE TABLE IF NOT EXISTS channels_ebay_card_origins (
   account_id text NOT NULL, item_id text NOT NULL, binding_id text NOT NULL, external_listing_id text,
-  added_at timestamptz NOT NULL, seen_at timestamptz, missing_at timestamptz, confirmed_at timestamptz,
-  hold_id uuid, held_at timestamptz, retry_at timestamptz NOT NULL DEFAULT now(), attempts integer NOT NULL DEFAULT 0,
+  added_at timestamptz NOT NULL, seen_at timestamptz, missing_at timestamptz, managed_at timestamptz,
+  confirmed_at timestamptz, hold_ids uuid[] NOT NULL DEFAULT '{}', held_at timestamptz, retry_at timestamptz NOT NULL DEFAULT now(), attempts integer NOT NULL DEFAULT 0,
   PRIMARY KEY (account_id, item_id),
-  CHECK (held_at IS NULL OR hold_id IS NOT NULL)
+  CHECK (held_at IS NULL OR cardinality(hold_ids)>0)
 )`,
       `CREATE INDEX IF NOT EXISTS channels_ebay_card_origins_binding_idx ON channels_ebay_card_origins(binding_id)`,
       `CREATE INDEX IF NOT EXISTS channels_ebay_card_origins_hold_idx ON channels_ebay_card_origins(retry_at)
-  WHERE missing_at IS NOT NULL OR hold_id IS NOT NULL`,
+  WHERE ${watchedSql}`,
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS channels_ebay_sale_links_item_idx
   ON channels_ebay_sale_links(account_id,inventory_item_id)`,
       `${addedSql} ON CONFLICT DO NOTHING`,
@@ -49,14 +52,25 @@ const settledSql = `(origin.confirmed_at IS NOT NULL OR ${managedSql})`;
 
 /** Whether a listing check can still say what became of the eBay listing. */
 const reachableSql = `(origin.external_listing_id IS NOT NULL AND EXISTS (SELECT 1 FROM channels_ebay_seller_bindings binding
-  JOIN channels_connection_facts connection ON connection.connection_id=binding.current_connection_id
-    AND connection.status<>'disconnected'
-  WHERE binding.binding_id=origin.binding_id))`;
+  WHERE binding.binding_id=origin.binding_id AND binding.current_connection_id IS NOT NULL))`;
+
+/**
+ * The card may have sold on eBay without a sale being counted here, so it may not stay on sale. Sales of a managed one
+ * were counted until eBay was disconnected, so it stays on sale while the seller is asked.
+ */
+const goneSql = `(origin.missing_at IS NOT NULL OR (origin.managed_at IS NULL AND NOT ${reachableSql}))`;
 
 export async function rememberAddedCards(db: PgQueryable, accountId?: string) {
   await db.query(`${addedSql} AND ($1::text IS NULL OR stock.account_id=$1) ON CONFLICT DO NOTHING`, [
     accountId ?? null,
   ]);
+}
+
+/** Notes which cards are managed, because a disconnect forgets that. */
+export async function rememberManagedCards(db: PgQueryable) {
+  await db.query(
+    `UPDATE channels_ebay_card_origins origin SET managed_at=now() WHERE origin.managed_at IS NULL AND ${managedSql}`,
+  );
 }
 
 /** False for a card whose eBay listing may still sell it, or may have sold it. */
@@ -84,13 +98,38 @@ export async function recordOriginReading(
   await db.query(
     `UPDATE channels_ebay_card_origins origin SET
        seen_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN $4 ELSE seen_at END,
-       missing_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN NULL
+       missing_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN CASE WHEN missing_at>=$4 THEN missing_at END
          WHEN ${managedSql} THEN missing_at ELSE coalesce(missing_at,$4) END,
+       managed_at=CASE WHEN ${managedSql} THEN coalesce(managed_at,$4) END,
        confirmed_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN NULL ELSE confirmed_at END,
        retry_at=now(),attempts=0
      WHERE binding_id=$1 AND external_listing_id<>ALL($3::text[]) AND added_at<$4
        AND (confirmed_at IS NULL OR confirmed_at<$4)`,
     [bindingId, reading.live, reading.unclear, startedAt],
+  );
+}
+
+/** How long eBay's listing search may still show a listing that sold. */
+const searchLagSeconds = 60 * 60;
+
+/**
+ * Orders eBay reports for these listings. They say at once that an unmanaged card sold, unless the seller answered or a
+ * check saw the listing for sale since.
+ */
+export async function recordOriginSales(
+  db: PgQueryable,
+  bindingId: string,
+  sales: readonly Readonly<{ listingId: string; soldAt: string }>[],
+) {
+  if (!sales.length) return;
+  await db.query(
+    `UPDATE channels_ebay_card_origins origin SET missing_at=now(),confirmed_at=NULL,retry_at=now(),attempts=0
+     FROM (SELECT listing_id,max(sold_at) AS sold_at FROM unnest($2::text[],$3::timestamptz[]) line(listing_id,sold_at)
+       GROUP BY listing_id) sale
+     WHERE origin.binding_id=$1 AND origin.external_listing_id=sale.listing_id AND origin.missing_at IS NULL
+       AND NOT ${managedSql} AND (origin.confirmed_at IS NULL OR origin.confirmed_at<sale.sold_at)
+       AND (origin.seen_at IS NULL OR origin.seen_at-make_interval(secs => $4)<sale.sold_at)`,
+    [bindingId, sales.map((sale) => sale.listingId), sales.map((sale) => sale.soldAt), searchLagSeconds],
   );
 }
 
@@ -107,6 +146,8 @@ export type MissingCard = Readonly<{
   listingId: string | null;
   /** What its listing here is, as far as Channels knows. Null without one. */
   listingStatus: "draft" | "active" | "paused" | null;
+  /** Its sales on eBay were counted here until eBay was disconnected, so nothing takes it off sale. */
+  staysOnSale: boolean;
 }>;
 
 export const shownMissingCards = 100;
@@ -118,7 +159,7 @@ export async function readMissingCards(db: PgQueryable, accountId: string) {
        here.graded_card->>'certificationNumber' AS certificate,origin.external_listing_id AS "externalListingId",
        CASE WHEN origin.missing_at IS NULL THEN 'unknown' ELSE 'ended' END AS state,origin.missing_at AS "missingAt",
        here.listing_id AS "listingId",here.listing_status AS "listingStatus",
-       count(*) OVER ()::int AS total
+       NOT ${goneSql} AS "staysOnSale",count(*) OVER ()::int AS total
      FROM channels_ebay_card_origins origin
      JOIN channels_inventory_item_facts item ON item.item_id=origin.item_id AND item.account_id=origin.account_id
        AND item.total_quantity>0
@@ -149,43 +190,45 @@ export type OriginHold = Readonly<{
   accountId: string;
   itemId: string;
   bindingId: string;
-  holdId: string;
+  /** The pauses to let go, or the ones made so far with the one to make now last. */
+  holdIds: readonly string[];
   /** The card may be sold here again, so its listings go back to what they were. */
   settled: boolean;
-  attempts: number;
   listingIds: readonly string[];
-  /** Whether one of them is for sale, as far as Channels knows. */
-  onSale: boolean;
 }>;
 
 const onSaleSql = `EXISTS (SELECT 1 FROM channels_listing_publication_facts listing
   WHERE listing.inventory_item_id=origin.item_id AND listing.account_id=origin.account_id
     AND listing.listing_status='active')`;
-/** The longest wait between two tries, and far longer than these facts take to show a pause. */
+/** The longest wait between two tries. */
 const slowestSeconds = 60 * 60;
-// On sale again although it was paused, by something that does not ask Channels.
-const backOnSaleSql = `(origin.held_at<now()-make_interval(secs => $2) AND ${onSaleSql})`;
+/** Normally enough for these facts to show a pause. A listing that is for sale after that was put back on sale. */
+const settleSeconds = 5 * 60;
 
-/** Takes one card whose listings here have to be paused or put back. It comes due again, later each time, until done. */
+/**
+ * Takes one card that is for sale here and may not be, however it came on sale, or one whose listings may go back. It
+ * comes due again, later each time, until done. Each time it was put back on sale it is paused under a new name, because
+ * a pause that something else ended is never Marketplace's to make again.
+ */
 export async function claimOriginHold(db: PgQueryable): Promise<OriginHold | null> {
   const { rows } = await db.query<OriginHold>(
     `WITH next AS (SELECT origin.account_id,origin.item_id,${settledSql} AS settled FROM channels_ebay_card_origins origin
-       WHERE origin.retry_at<=now() AND (origin.missing_at IS NOT NULL OR origin.hold_id IS NOT NULL)
-         AND CASE WHEN ${settledSql} THEN origin.hold_id IS NOT NULL
-         ELSE origin.missing_at IS NOT NULL AND (origin.held_at IS NULL OR ${backOnSaleSql}) END
+       WHERE origin.retry_at<=now() AND ${watchedSql}
+         AND CASE WHEN ${settledSql} THEN origin.hold_ids<>'{}' ELSE ${goneSql} AND ${onSaleSql}
+           AND (origin.held_at IS NULL OR origin.held_at<now()-make_interval(secs => $3)) END
        ORDER BY origin.retry_at,origin.item_id LIMIT 1 FOR UPDATE SKIP LOCKED)
      UPDATE channels_ebay_card_origins origin SET attempts=origin.attempts+1,
-       hold_id=CASE WHEN next.settled OR origin.held_at IS NULL THEN coalesce(origin.hold_id,$1) ELSE $1 END,
+       hold_ids=CASE WHEN next.settled OR (origin.held_at IS NULL AND origin.hold_ids<>'{}') THEN origin.hold_ids
+         ELSE origin.hold_ids||$1::uuid END,
        held_at=CASE WHEN next.settled THEN origin.held_at END,
        retry_at=now()+make_interval(secs => least(60*power(2,least(origin.attempts,10)),$2))
      FROM next WHERE origin.account_id=next.account_id AND origin.item_id=next.item_id
      RETURNING origin.account_id AS "accountId",origin.item_id AS "itemId",origin.binding_id AS "bindingId",
-       origin.hold_id AS "holdId",origin.attempts,next.settled,
-       ${onSaleSql} AS "onSale",
+       origin.hold_ids::text[] AS "holdIds",next.settled,
        ARRAY(SELECT listing.listing_id FROM channels_listing_publication_facts listing
          WHERE listing.inventory_item_id=origin.item_id AND listing.account_id=origin.account_id
          ORDER BY listing.listing_id) AS "listingIds"`,
-    [randomUUID(), slowestSeconds],
+    [randomUUID(), slowestSeconds, settleSeconds],
   );
   return rows[0] ?? null;
 }
@@ -193,9 +236,9 @@ export async function claimOriginHold(db: PgQueryable): Promise<OriginHold | nul
 export async function finishOriginHold(db: PgQueryable, hold: OriginHold) {
   await db.query(
     `UPDATE channels_ebay_card_origins SET held_at=CASE WHEN $4 THEN NULL ELSE now() END,
-       hold_id=CASE WHEN $4 THEN NULL ELSE hold_id END,retry_at=now(),attempts=0
-     WHERE account_id=$1 AND item_id=$2 AND hold_id=$3`,
-    [hold.accountId, hold.itemId, hold.holdId, hold.settled],
+       hold_ids=CASE WHEN $4 THEN '{}' ELSE hold_ids END,retry_at=now(),attempts=0
+     WHERE account_id=$1 AND item_id=$2 AND hold_ids=$3::uuid[]`,
+    [hold.accountId, hold.itemId, hold.holdIds, hold.settled],
   );
 }
 

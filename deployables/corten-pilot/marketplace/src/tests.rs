@@ -40185,7 +40185,7 @@ fn missing_cards(session: &str, body: &str) -> Response {
             "itemId": item, "title": title, "subtitle": title.map(|_| "Base Set #58"), "certificate": title.map(|_| "70000001"),
             "externalListingId": (state == "ended").then(|| format!("11000-{item}")), "state": state,
             "missingAt": (state == "ended").then_some("2026-12-30T10:00:00.000Z"), "listingId": title.map(|_| "lst_1"),
-            "listingStatus": listing,
+            "listingStatus": listing, "staysOnSale": state == "unknown",
         })
     };
     let cards = [

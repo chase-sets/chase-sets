@@ -8824,6 +8824,7 @@ export const englishTranslations = {
   "marketplace.features.listings.api.route.error.orderCapacityInvalid": "Enter a whole number from 1 to 2,147,483,647.",
   "marketplace.features.listings.api.route.error.photoMultipartRequired": "Upload listing photos using the photo form.",
   "marketplace.features.listings.api.route.error.photoReplacementRequired": "Choose a replacement photo.",
+  "marketplace.features.listings.api.route.error.outsideListingUnavailable": "We couldn't check whether this card can still sell on eBay, so it wasn't published. Try again in a few minutes.",
   "marketplace.features.listings.api.route.error.photosBusy": "Too many photos are being processed right now. Try again in a minute.",
   "marketplace.features.listings.api.route.error.photosTooSlow": "The photos took too long to process. Try again in a minute. If you added several, add fewer at once.",
   "marketplace.features.listings.api.route.error.photoViewGone": "One of these photos isn't on the listing any more, so nothing was saved. Look at the photos again.",

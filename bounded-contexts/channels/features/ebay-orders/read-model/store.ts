@@ -3,6 +3,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { CommittedExternalChannelSalePayload } from "@chase-sets/event-core/public-event-payloads";
 import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import { reconcileOrderAttention } from "../../connection-attention/read-model/order-contributions";
+import { recordOriginSales } from "../../ebay-card-origins/read-model/store";
 import { openEbayOrderSql } from "../../order-fulfillment-observations/read-model/schema";
 import {
   ebayOrderReading,
@@ -229,10 +230,18 @@ type LineRow = {
 const lineKey = (line: Readonly<{ orderId: string; lineItemId: string }>) =>
   JSON.stringify([line.orderId, line.lineItemId]);
 
-/** Applies what eBay reported. Only lines that sold managed stock are kept, with what their whole order came to. */
+/**
+ * Applies what eBay reported. Only lines that sold managed stock are kept, with what their whole order came to. A line
+ * of a listing that a card here was added from says that the card sold.
+ */
 export async function saveEbayOrders(db: PgQueryable, job: EbayOrderReadJob, orders: readonly EbayReadOrder[]) {
   await holdEbayOrderRead(db, job);
   const observed = orders.flatMap((order) => order.lines);
+  await recordOriginSales(
+    db,
+    job.bindingId,
+    observed.filter((line) => !line.cancelled),
+  );
   const links = (
     await db.query<{ listing_id: string; variation: string; counted_from: Date; sales_from: Date }>(
       `SELECT external_listing_id AS listing_id,variation,counted_from,sales_from FROM channels_ebay_sale_links
