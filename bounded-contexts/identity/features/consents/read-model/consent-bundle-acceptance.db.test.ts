@@ -386,6 +386,7 @@ describeDb("Consent Bundle acceptance against real PostgreSQL", () => {
 
     const acceptance = await resolveConsentBundleAcceptance(pools.identity, authority, {
       bundleKey: "registration",
+      accountId: "acc_shared",
       subjectId: "usr_holder",
     });
 

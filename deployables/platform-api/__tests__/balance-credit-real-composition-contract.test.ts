@@ -91,8 +91,8 @@ describe("Settlement balance credit production API binding", () => {
       buyerAccountId,
     ]);
     expect(identityQuery).toHaveBeenCalledWith(
-      expect.stringContaining("FROM identity_consent_current_states"),
-      expect.arrayContaining([buyerAccountId]),
+      expect.stringContaining("FROM identity_consents"),
+      ["terms-of-service", credit.buyerUserId, buyerAccountId],
     );
 
     // Independently probe hold authority: the projection has credit, but the wallet stream has none.

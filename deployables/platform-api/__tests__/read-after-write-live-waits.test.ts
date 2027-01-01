@@ -903,6 +903,53 @@ describe("critical exact read-after-write waits", () => {
     ]);
   });
 
+  it.each([
+    ["payments", "/api/marketplace/account/checkout/status", false],
+    ["payments", "/api/marketplace/account/checkout/preview-status", false],
+    ["payments", "/api/marketplace/account/checkout/recovery", false],
+    ["identity", "/api/identity/consents/terms-of-service", false],
+    ["identity", "/api/identity/consents/agreements", true],
+    ["identity", "/api/identity/consents", true],
+  ] as const)("waits for the right consent projection on %s %s", async (target, path, both) => {
+    for (const historyBehind of [true, false]) {
+      const app = new Hono();
+      const mounts = apiContextRegistry.flatMap((entry) =>
+        entry.module.apiMounts.map((mount) => ({ ...mount, contextName: entry.contextName as string })),
+      );
+      let elapsedMs = 0;
+      const groups = mountedProjectionGroups.map((group) => {
+        if (
+          group.targetContextName !== "identity" ||
+          !["identity-consent-projection", "identity-consent-current-state-projection"].includes(group.projectionName)
+        )
+          return group;
+        const behind = (group.projectionName === "identity-consent-projection") === historyBehind;
+        const refreshStatus = async () => {
+          elapsedMs += 1000;
+          return {
+            lastGlobalPosition: behind ? "11" : "12",
+            sourceHeadGlobalPosition: "12",
+            state: behind ? "behind" : "current",
+            lastError: null,
+          };
+        };
+        return { ...group, subscriptionRunners: [{ sourceContextName: "identity", refreshStatus }] };
+      });
+      attachReadConsistencyMiddleware(app, mounts, groups, { timeoutMs: 0, nowMs: () => elapsedMs });
+      app.get(path, (c) => c.json({ ok: true }));
+      const response = await app.request(path, {
+        headers: {
+          [CHASE_SETS_READ_TARGET_CONTEXT_HEADER]: target,
+          [CHASE_SETS_READ_AFTER_WRITE_HEADER]: encodeFreshWriteReceipt({
+            observedAtMs: Date.now(),
+            sources: [{ sourceContextName: "identity", maxGlobalPosition: "12", eventIds: ["accepted"] }],
+          }),
+        },
+      });
+      expect(response.status).toBe(historyBehind || both ? 503 : 200);
+    }
+  });
+
   it("admin waitlist receipted read waits only on the waitlist projection through composed mounts", async () => {
     const app = new Hono();
     const audits: ReadConsistencyAuditRecord[] = [];
