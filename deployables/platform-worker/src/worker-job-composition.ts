@@ -1,10 +1,10 @@
 import {
   composeWorkerJobs,
-  createProjectionReaderLagReader,
   type WorkerJobInput,
   type WorkerJobRegistry,
 } from "@chase-sets/platform-runtime/worker-jobs";
 import { workerContextRegistry } from "./context-registry";
+import { createProjectionReaderLagReader } from "./projection-reader-lag";
 import { createInfrastructureScheduledRunners } from "./scheduled-runners";
 import type { RevokeAgentGrantPaymentInstruments } from "@chase-sets/auth/server";
 import type { GoogleShoppingWorkerPorts } from "@chase-sets/discovery/server";

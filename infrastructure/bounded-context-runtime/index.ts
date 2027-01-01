@@ -91,6 +91,7 @@ export {
   hasProjectionAppliedEvent,
   loadSubscriptionCheckpoint,
   loadSubscriptionWriterReceipt,
+  readLastCommittedGlobalPosition,
   restoreZeroSubscriptionRecoveryMarker,
 } from "./subscription-store";
 export type {

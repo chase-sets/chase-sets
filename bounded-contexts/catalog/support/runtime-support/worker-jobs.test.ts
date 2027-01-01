@@ -505,7 +505,13 @@ describe("source observation bulk job lane", () => {
 
   it("gives every lane the one wait for the readers, made from what the host reads", async () => {
     const readCatalogPromotionReaderLag = vi.fn(async () => [
-      { targetContextName: "discovery", projectionName: "search", eventsBehind: 1_001n },
+      {
+        targetContextName: "discovery",
+        projectionName: "search",
+        eventsBehind: 1_001n,
+        checkpoint: "40",
+        rebuilding: false,
+      },
     ]);
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     const waits: unknown[] = [];

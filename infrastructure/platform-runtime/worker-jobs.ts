@@ -44,41 +44,6 @@ export function createDurableJobLaneRunners(input: {
   });
 }
 
-/**
- * How far readers of one source context are behind it, by position: each reader's stored
- * checkpoint against the source's head. A reader that has to be rebuilt counts from the start,
- * and one this process does not mount reads as null. The reads are small and take no part in a
- * projection pass: two on each reader's database and one of the head, shared with the passes.
- */
-export function createProjectionReaderLagReader(
-  runtime: Pick<WorkerHostRuntime, "projectionGroups">,
-  sourceContextName: string,
-  readers: readonly Readonly<{ targetContextName: string; projectionName: string }>[],
-): () => Promise<
-  readonly Readonly<{ targetContextName: string; projectionName: string; eventsBehind: bigint | null }>[]
-> {
-  return async () => {
-    const lag = [];
-    // One after another, so the check never holds more than one pooled connection.
-    for (const reader of readers) {
-      const runner = runtime.projectionGroups
-        .find(
-          (group) =>
-            group.targetContextName === reader.targetContextName && group.projectionName === reader.projectionName,
-        )
-        ?.subscriptionRunners.find((candidate) => candidate.sourceContextName === sourceContextName);
-      if (!runner?.readSharedSourceHead) {
-        lag.push({ ...reader, eventsBehind: null });
-        continue;
-      }
-      const { lastGlobalPosition } = await runner.refreshStatus({ sourceHead: false });
-      const behind = BigInt(await runner.readSharedSourceHead()) - BigInt(lastGlobalPosition);
-      lag.push({ ...reader, eventsBehind: behind > 0n ? behind : 0n });
-    }
-    return lag;
-  };
-}
-
 export type WorkerJobLogger = Readonly<{
   info: (message: string, fields?: Readonly<Record<string, unknown>>) => void;
   warn: (message: string, fields?: Readonly<Record<string, unknown>>) => void;

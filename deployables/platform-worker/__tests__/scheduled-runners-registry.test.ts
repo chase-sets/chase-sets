@@ -353,11 +353,11 @@ describe("static worker job registry", () => {
       targetContextName,
       projectionName,
       subscriptionRunners: [
-        { sourceContextName: "marketplace", refreshStatus: vi.fn(), readSharedSourceHead: vi.fn() },
+        { sourceContextName: "marketplace", refreshStatus: vi.fn(), getSourcePool: vi.fn() },
         {
           sourceContextName: "catalog",
           refreshStatus: vi.fn(async () => ({ lastGlobalPosition: checkpoint })),
-          readSharedSourceHead: vi.fn(async () => "9000"),
+          getSourcePool: () => ({ query: async () => ({ rows: [{ last: "9000" }] }) }),
         },
       ],
     });

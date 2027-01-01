@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createPromotionReaderWait,
-  PROMOTION_LONGEST_WAIT_MS,
   PROMOTION_READER_CHECK_MS,
+  PROMOTION_READER_STALLED_MS,
   PROMOTION_RESUME_AT_EVENTS,
   PROMOTION_WAIT_ABOVE_EVENTS,
   type PromotionReaderLag,
@@ -10,14 +10,27 @@ import {
 
 const readers = ["catalog.admin-items", "discovery.search", "discovery.item-pages"] as const;
 
+/** How far behind, or that with a checkpoint that stands still or a rebuild. */
+type Reading = bigint | null | Readonly<{ behind: bigint; stuck?: boolean; rebuilding?: boolean }>;
+
 function setup() {
   let at = 0;
-  let behind: readonly (bigint | null)[] | Error = [0n, 0n, 0n];
+  let reads = 0;
+  let behind: readonly Reading[] | Error = [0n, 0n, 0n];
   const readLag = vi.fn(async (): Promise<readonly PromotionReaderLag[]> => {
     if (behind instanceof Error) throw behind;
-    return behind.map((eventsBehind, index) => {
+    reads += 1;
+    return behind.map((reading, index) => {
       const [targetContextName, projectionName] = readers[index]!.split(".") as [string, string];
-      return { targetContextName, projectionName, eventsBehind };
+      const reader = { targetContextName, projectionName };
+      if (reading === null) return { ...reader, eventsBehind: null, checkpoint: null, rebuilding: false };
+      const {
+        behind: eventsBehind,
+        stuck = false,
+        rebuilding = false,
+      } = typeof reading === "bigint" ? { behind: reading } : reading;
+      // A reader moves between any two reads unless the case says it is stuck.
+      return { ...reader, eventsBehind, checkpoint: stuck ? "7" : String(100 + reads), rebuilding };
     });
   });
   const logger = { info: vi.fn(), warn: vi.fn() };
@@ -32,7 +45,7 @@ function setup() {
       at += ms;
     },
     /** The answer at the next check, with the worst reader this far behind. */
-    async holdsAt(worst: bigint | readonly (bigint | null)[] | Error): Promise<boolean> {
+    async holdsAt(worst: bigint | readonly Reading[] | Error): Promise<boolean> {
       behind = typeof worst === "bigint" ? [0n, worst, 0n] : worst;
       at += PROMOTION_READER_CHECK_MS;
       return wait.holds();
@@ -67,8 +80,8 @@ describe("bulk promotion waiting for its readers", () => {
     wait.claimed();
 
     expect(await holdsAt([1_001n, 0n, 0n])).toBe(true);
-    expect(await holdsAt([0n, 0n, 251n])).toBe(true);
-    expect(await holdsAt([250n, 250n, 250n])).toBe(false);
+    expect(await holdsAt([0n, 0n, PROMOTION_RESUME_AT_EVENTS + 1n])).toBe(true);
+    expect(await holdsAt([500n, 500n, 500n])).toBe(false);
   });
 
   it("goes on only at the lower limit, and then waits again only above the upper one", async () => {
@@ -99,7 +112,7 @@ describe("bulk promotion waiting for its readers", () => {
           { reader: "discovery.item-pages", eventsBehind: "0" },
         ],
         waitAboveEvents: "1000",
-        resumeAtEvents: "250",
+        resumeAtEvents: "500",
       },
     ]);
     expect(logger.info.mock.calls[1]![1]).toMatchObject({ waitedMs: 3 * PROMOTION_READER_CHECK_MS });
@@ -119,12 +132,17 @@ describe("bulk promotion waiting for its readers", () => {
   });
 
   it("keeps reading while it waits although no card is claimed, and stops a minute after the last card", async () => {
-    const { wait, readLag, holdsAt, pass } = setup();
+    const { wait, readLag, holdsAt, pass, logged } = setup();
     wait.claimed();
     expect(await holdsAt(2_000n)).toBe(true);
-    pass(5 * 60_000);
+    pass(30 * 60_000);
 
+    // However long it takes, as long as the reader moves.
     expect(await holdsAt(2_000n)).toBe(true);
+    expect(logged("info")).toEqual([
+      "catalog.promotion.reader_wait_started",
+      "catalog.promotion.reader_wait_continues",
+    ]);
     expect(await holdsAt(100n)).toBe(false);
     const reads = readLag.mock.calls.length;
     expect(await holdsAt(2_000n)).toBe(false);
@@ -141,12 +159,18 @@ describe("bulk promotion waiting for its readers", () => {
     expect(await holdsAt(2_000n)).toBe(true);
 
     const unread = new Error("connection refused");
-    for (let check = 0; check < 12; check += 1) expect(await holdsAt(unread)).toBe(false);
+    // Nothing is held, so the lanes go on claiming cards, and the readers stay watched.
+    for (let check = 0; check < 12; check += 1) {
+      wait.claimed();
+      expect(await holdsAt(unread)).toBe(false);
+    }
     expect(logged("warn")).toEqual(["catalog.promotion.reader_lag_unread"]);
     expect(logger.warn.mock.calls[0]![1]).toMatchObject({ error: unread });
     expect(await holdsAt(unread)).toBe(false);
     expect(logged("warn")).toHaveLength(2);
 
+    // The lanes claim cards again meanwhile, so the readers stay watched.
+    wait.claimed();
     expect(await holdsAt(2_000n)).toBe(true);
   });
 
@@ -169,42 +193,86 @@ describe("bulk promotion waiting for its readers", () => {
     expect(await second).toBe(false);
   });
 
-  it("goes on after the longest wait, and does not wait for that reader again until it is within the limit", async () => {
+  it("goes on without a reader that is behind and does not move, until it is within the limit again", async () => {
     const { wait, holdsAt, pass, logger, logged } = setup();
+    const stopped = [0n, { behind: 9_000n, stuck: true }, 0n] as const;
     wait.claimed();
-    expect(await holdsAt(9_000_000n)).toBe(true);
-    pass(PROMOTION_LONGEST_WAIT_MS - 2 * PROMOTION_READER_CHECK_MS);
-    expect(await holdsAt(8_000_000n)).toBe(true);
+    expect(await holdsAt(stopped)).toBe(true);
+    pass(PROMOTION_READER_STALLED_MS - 2 * PROMOTION_READER_CHECK_MS);
+    expect(await holdsAt(stopped)).toBe(true);
 
-    expect(await holdsAt(8_000_000n)).toBe(false);
-    expect(logged("warn")).toEqual(["catalog.promotion.reader_wait_given_up"]);
+    expect(await holdsAt(stopped)).toBe(false);
+    expect(logged("warn")).toEqual(["catalog.promotion.reader_stalled"]);
     expect(logger.warn.mock.calls[0]![1]).toMatchObject({
-      waitedMs: PROMOTION_LONGEST_WAIT_MS,
-      readers: expect.arrayContaining([{ reader: "discovery.search", eventsBehind: "8000000" }]),
+      reader: "discovery.search",
+      eventsBehind: "9000",
+      checkpoint: "7",
+      unmovedMs: PROMOTION_READER_STALLED_MS,
     });
-    for (let check = 0; check < 500; check += 1) {
+    expect(logged("info")).toEqual(["catalog.promotion.reader_wait_started", "catalog.promotion.reader_wait_ended"]);
+    // Nor when it moves again while it is still far behind: it would stop promotion at every step.
+    for (let check = 0; check < 200; check += 1) {
       wait.claimed();
-      expect(await holdsAt(8_000_000n)).toBe(false);
+      expect(await holdsAt(check % 2 === 0 ? stopped : 8_000n)).toBe(false);
     }
     expect(logged("warn")).toHaveLength(1);
 
-    // Rebuilt or repaired: from here on it is waited for like any other.
+    // Repaired: from here on it is waited for like any other.
     wait.claimed();
     expect(await holdsAt(1_000n)).toBe(false);
     expect(logged("info").at(-1)).toBe("catalog.promotion.reader_wait_rearmed");
     expect(await holdsAt(1_001n)).toBe(true);
   });
 
-  it("ends the longest wait although the readers can no longer be read", async () => {
+  it("still waits for a reader that moves while another one stands still", async () => {
     const { wait, holdsAt, pass, logged } = setup();
     wait.claimed();
-    expect(await holdsAt(5_000n)).toBe(true);
-    pass(PROMOTION_LONGEST_WAIT_MS);
+    expect(await holdsAt([2_000n, { behind: 9_000n, stuck: true }, 0n])).toBe(true);
+    pass(PROMOTION_READER_STALLED_MS);
 
-    expect(await holdsAt(new Error("gone"))).toBe(false);
-    expect(logged("warn")).toEqual(["catalog.promotion.reader_lag_unread", "catalog.promotion.reader_wait_given_up"]);
+    expect(await holdsAt([2_000n, { behind: 9_000n, stuck: true }, 0n])).toBe(true);
+    expect(logged("warn")).toEqual(["catalog.promotion.reader_stalled"]);
+    expect(await holdsAt([PROMOTION_RESUME_AT_EVENTS, { behind: 9_000n, stuck: true }, 0n])).toBe(false);
+  });
+
+  it("goes on without a reader that stopped between the limits while promotion waited for it", async () => {
+    const { wait, holdsAt, pass, logged } = setup();
     wait.claimed();
-    expect(await holdsAt(5_000n)).toBe(false);
+    expect(await holdsAt(1_200n)).toBe(true);
+    expect(await holdsAt([0n, { behind: 700n, stuck: true }, 0n])).toBe(true);
+    pass(PROMOTION_READER_STALLED_MS - PROMOTION_READER_CHECK_MS);
+
+    expect(await holdsAt([0n, { behind: 700n, stuck: true }, 0n])).toBe(false);
+    expect(logged("warn")).toEqual(["catalog.promotion.reader_stalled"]);
+  });
+
+  it("does not take a level reader's unmoved checkpoint for a stopped reader", async () => {
+    const { wait, holdsAt, pass } = setup();
+    wait.claimed();
+    expect(await holdsAt([0n, { behind: 900n, stuck: true }, 0n])).toBe(false);
+    pass(2 * PROMOTION_READER_STALLED_MS);
+    wait.claimed();
+
+    // Within the limit it never held anything up, so the time it stood still does not count against it.
+    expect(await holdsAt([0n, { behind: 900n, stuck: true }, 0n])).toBe(false);
+    expect(await holdsAt(1_001n)).toBe(true);
+  });
+
+  it("does not wait for a reader that is being rebuilt, and waits for it again afterwards", async () => {
+    const { wait, holdsAt, logger, logged } = setup();
+    const rebuilt = { behind: 250_000n, rebuilding: true } as const;
+    wait.claimed();
+
+    expect(await holdsAt([0n, rebuilt, 0n])).toBe(false);
+    expect(await holdsAt([0n, rebuilt, 0n])).toBe(false);
+    expect(logged("info")).toEqual(["catalog.promotion.reader_rebuilding"]);
+    expect(logger.info.mock.calls[0]![1]).toMatchObject({ reader: "discovery.search", eventsBehind: "250000" });
+    expect(await holdsAt([1_001n, rebuilt, 0n])).toBe(true);
+    expect(await holdsAt([0n, rebuilt, 0n])).toBe(false);
+
+    wait.claimed();
+    expect(await holdsAt([0n, 1_001n, 0n])).toBe(true);
+    expect(logged("info").filter((type) => type === "catalog.promotion.reader_wait_rearmed")).toHaveLength(1);
   });
 
   it("does not wait for a reader this worker does not mount, and says so once", async () => {
@@ -226,7 +294,15 @@ describe("bulk promotion waiting for its readers", () => {
   it("answers no when even the log fails", async () => {
     let at = 0;
     const wait = createPromotionReaderWait({
-      readLag: async () => [{ targetContextName: "discovery", projectionName: "search", eventsBehind: 5_000n }],
+      readLag: async () => [
+        {
+          targetContextName: "discovery",
+          projectionName: "search",
+          eventsBehind: 5_000n,
+          checkpoint: "1",
+          rebuilding: false,
+        },
+      ],
       logger: {
         info: () => {
           throw new Error("log sink closed");

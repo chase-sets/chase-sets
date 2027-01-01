@@ -40,7 +40,7 @@ import {
   type PromotionTargetExclusion,
   type PromotionTargetSession,
 } from "../api/promotion/promotion-target-exclusion";
-import { PROMOTION_LONGEST_WAIT_MS, PROMOTION_READER_CHECK_MS } from "../api/promotion/promotion-reader-wait";
+import { PROMOTION_READER_CHECK_MS, PROMOTION_READER_STALLED_MS } from "../api/promotion/promotion-reader-wait";
 import { sourceObservationTargetId } from "../api/promotion/promotion-target-identity";
 import {
   normalizeCatalogProviderSourceObservation,
@@ -733,6 +733,8 @@ describeDb("Catalog Merge Candidate scope bulk review jobs (db)", () => {
     const otherScopeRecordId = "scope_bulk_other_set";
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     let behind: bigint | Error;
+    let standsStill = false;
+    let reads = 0;
 
     beforeEach(() => {
       // Only the clock that the lanes and their wait read; the database driver keeps its timers.
@@ -740,6 +742,7 @@ describeDb("Catalog Merge Candidate scope bulk review jobs (db)", () => {
       logger.info.mockClear();
       logger.warn.mockClear();
       behind = 0n;
+      standsStill = false;
     });
 
     afterEach(() => {
@@ -766,6 +769,9 @@ describeDb("Catalog Merge Candidate scope bulk review jobs (db)", () => {
                   targetContextName: "discovery",
                   projectionName: "discovery-search-item-projection",
                   eventsBehind: behind,
+                  // A reader that works has moved at every read.
+                  checkpoint: String(standsStill ? 7 : (reads += 1)),
+                  rebuilding: false,
                 },
               ];
             },
@@ -839,7 +845,7 @@ describeDb("Catalog Merge Candidate scope bulk review jobs (db)", () => {
         progress: { completed: 1, total: 6 },
       });
 
-      atTheNextCheck(250n);
+      atTheNextCheck(500n);
       await drain();
       expect(await requireJob(runtime, promotion.jobId)).toMatchObject({
         status: "completed",
@@ -866,12 +872,13 @@ describeDb("Catalog Merge Candidate scope bulk review jobs (db)", () => {
       expect(logged("warn")).toEqual(["catalog.promotion.reader_lag_unread"]);
     });
 
-    it("goes on after the longest wait although a reader is still behind, also with the next set", async () => {
+    it("goes on without a reader that is behind and does not move, also with the next set", async () => {
       const promotion = await promoteSetOf(4);
       const { lanes, pass, drain } = twoLanes();
       behind = 5_000_000n;
+      standsStill = true;
       expect((await lanes[0]!.runOnce()).processed).toBe(1);
-      vi.advanceTimersByTime(PROMOTION_LONGEST_WAIT_MS - PROMOTION_READER_CHECK_MS);
+      vi.advanceTimersByTime(PROMOTION_READER_STALLED_MS - PROMOTION_READER_CHECK_MS);
       expect(await pass()).toBe(0);
 
       atTheNextCheck(5_000_000n);
@@ -880,7 +887,7 @@ describeDb("Catalog Merge Candidate scope bulk review jobs (db)", () => {
         status: "completed",
         progress: { completed: 4, total: 4 },
       });
-      expect(logged("warn")).toEqual(["catalog.promotion.reader_wait_given_up"]);
+      expect(logged("warn")).toEqual(["catalog.promotion.reader_stalled"]);
 
       const next = await runtime.enqueueCatalogMergeCandidateBulkJob({
         kind: "merge-candidate-promote",
