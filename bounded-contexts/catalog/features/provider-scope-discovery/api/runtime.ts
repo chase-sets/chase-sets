@@ -385,31 +385,33 @@ export function createProviderScopeDiscoveryRuntime(
       const observations = targets.flatMap((target) =>
         input.sets
           .filter((set) => set.active)
-          .map((set): ProviderScopeObservationInput => ({
-            providerKey: target.providerKey,
-            unitKey: target.ingestionUnitKey,
-            scopeKind: target.scopeKind,
-            sourceQueryKind: target.queryKind,
-            languageCode: target.languageCode,
-            externalId: set.cleanSetName,
-            label: set.name,
-            parents: [parent],
-            imageUrl: null,
-            metadata: {
-              productLineId: parent,
-              setNameId: String(set.setNameId),
-              categoryId: String(set.categoryId),
-              cleanSetName: set.cleanSetName,
-              urlName: set.urlName,
-              abbreviation: set.abbreviation,
-              releaseDate: set.releaseDate,
-              isSupplemental: String(set.isSupplemental),
-              active: String(set.active),
-              grantId: input.provenance.grantId,
-              creatorUserId: input.provenance.creatorUserId,
-              creatorMembershipId: input.provenance.creatorMembershipId,
-            },
-          })),
+          .map(
+            (set): ProviderScopeObservationInput => ({
+              providerKey: target.providerKey,
+              unitKey: target.ingestionUnitKey,
+              scopeKind: target.scopeKind,
+              sourceQueryKind: target.queryKind,
+              languageCode: target.languageCode,
+              externalId: set.cleanSetName,
+              label: set.name,
+              parents: [parent],
+              imageUrl: null,
+              metadata: {
+                productLineId: parent,
+                setNameId: String(set.setNameId),
+                categoryId: String(set.categoryId),
+                cleanSetName: set.cleanSetName,
+                urlName: set.urlName,
+                abbreviation: set.abbreviation,
+                releaseDate: set.releaseDate,
+                isSupplemental: String(set.isSupplemental),
+                active: String(set.active),
+                grantId: input.provenance.grantId,
+                creatorUserId: input.provenance.creatorUserId,
+                creatorMembershipId: input.provenance.creatorMembershipId,
+              },
+            }),
+          ),
       );
 
       async function write(transaction: PgQueryable, writePorts: ProviderScopeDiscoveryPorts) {
