@@ -18,7 +18,9 @@ use chase_sets_catalog_product_contents_runner::{
     self as runner, LOCK_SQL, RESOLVED, STREAM_PREFIX, Statement, UPSERT_SQL,
 };
 use chase_sets_catalog_product_selection::applicability;
-use chase_sets_event_store::{Param, Pool, Session, StoreError, Stored, Type, now, read_stream};
+use chase_sets_event_store::{
+    DbError, Param, Pool, Row as Event, Session, StoreError, Type, column, fold_stream, now,
+};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, sync::LazyLock};
@@ -32,6 +34,9 @@ pub const CONTAINED: &str = "/api/catalog/product-contents/contained/{id}";
 
 const REPLACED: &str = "catalog.product-contents.replaced";
 const REMOVED: &str = "catalog.product-contents.removed";
+/// A container's events from one on.
+const SINCE: &str = "SELECT stream_version, event_type, payload FROM event_store_events \
+    WHERE stream_id = $1 AND stream_version >= $2 ORDER BY stream_version";
 
 /// The text the read model gives for a column of time.
 macro_rules! iso {
@@ -210,6 +215,8 @@ struct Seen {
     options: Options,
     version: i64,
     retained: Option<Retained>,
+    /// Whether a fact after the retained one says of its options what nobody can read.
+    is_unread: bool,
 }
 
 /// The last fact about the same choice of options, and its version.
@@ -219,31 +226,41 @@ struct Retained {
 }
 
 impl Seen {
-    /// `readProductContentsAuthoringState`
-    fn of(container: String, options: Options, history: Vec<Stored>) -> Result<Self, StoreError> {
-        let version = history.last().map_or(0, |event| event.version);
-        let mut retained = None;
-        for event in history.into_iter().rev() {
-            if event.kind != RESOLVED {
-                continue;
-            }
-            let said = event.payload.get("containerSelectedOptions");
-            if retained_options(said).ok_or(StoreError::History)? == options
-                && let Value::Object(fact) = event.payload
-            {
-                retained = Some(Retained {
-                    fact,
-                    version: event.version,
-                });
-                break;
-            }
-        }
-        Ok(Self {
+    fn new(container: String, options: Options) -> Self {
+        Self {
             container,
             options,
-            version,
-            retained,
-        })
+            version: 0,
+            retained: None,
+            is_unread: false,
+        }
+    }
+
+    /// The next event of the container: `readProductContentsAuthoringState`.
+    fn take(&mut self, kind: &str, payload: &Value) {
+        self.version += 1;
+        if kind != RESOLVED {
+            return;
+        }
+        match retained_options(payload.get("containerSelectedOptions")) {
+            None => self.is_unread = true,
+            Some(options) if options == self.options => {
+                if let Value::Object(fact) = payload {
+                    let (fact, version) = (fact.clone(), self.version);
+                    self.retained = Some(Retained { fact, version });
+                    self.is_unread = false;
+                }
+            }
+            Some(_) => {}
+        }
+    }
+
+    /// What was seen, once the last event is `version`. None may be missing before it.
+    fn until(self, version: i64) -> Result<Self, StoreError> {
+        if self.is_unread || self.version != version {
+            return Err(StoreError::History);
+        }
+        Ok(self)
     }
 
     fn snapshot(&self) -> Value {
@@ -275,8 +292,14 @@ async fn look(db: &Pool, container: &str, options: Options) -> Result<Seen, Stop
         "Product Contents require a container Catalog Item.",
     )?;
     let stream = format!("{STREAM_PREFIX}{container}");
-    let history = read_stream(&mut db.session().await?, &stream, usize::MAX).await?;
-    Ok(Seen::of(container.to_owned(), options, history)?)
+    let mut seen = Seen::new(container.to_owned(), options);
+    let mut db = db.session().await?;
+    let version = fold_stream(&mut db, &stream, |kind, payload| {
+        seen.take(kind, payload);
+        Ok::<_, StoreError>(())
+    });
+    let version = version.await??;
+    Ok(seen.until(version)?)
 }
 
 /// What a caller wants a container to hold.
@@ -466,13 +489,17 @@ async fn rewrite(
 ) -> Result<(), Stop> {
     let target = runner::target(fact).map_err(|_| StoreError::History)?;
     db.query(LOCK_SQL, &[(&target.lock, Type::TEXT)]).await?;
-    let history = read_stream(db, &target.stream, usize::MAX).await?;
-    let history = history.into_iter().map(|event| runner::Stored {
-        version: event.version,
-        kind: event.kind,
-        payload: event.payload,
-    });
-    let history: Vec<_> = history.collect();
+    // The fact was stored at `version`, so none before it can be the last about these options.
+    let params: [Param<'_>; 2] = [(&target.stream, Type::TEXT), (&version, Type::INT8)];
+    let history = db.query(SINCE, &params).await?;
+    let event = |row: &Event| -> Result<_, DbError> {
+        Ok(runner::Stored {
+            version: column(row, 0)?,
+            kind: column(row, 1)?,
+            payload: column(row, 2)?,
+        })
+    };
+    let history: Vec<_> = history.iter().map(event).collect::<Result<_, _>>()?;
     if !runner::writes(&target, &history, version).map_err(|_| StoreError::History)? {
         return Ok(());
     }
@@ -492,19 +519,6 @@ async fn rewrite(
 mod tests {
     use super::*;
 
-    fn event(version: i64, kind: &str, payload: Value) -> Stored {
-        Stored {
-            id: String::new(),
-            version,
-            position: version,
-            kind: kind.into(),
-            payload,
-            metadata: json!({}),
-            performed_by_user_id: String::new(),
-            for_account_id: String::new(),
-        }
-    }
-
     fn options(entries: &[(&str, &str)]) -> Value {
         let entries = entries.iter();
         let entries = entries
@@ -512,9 +526,13 @@ mod tests {
         entries.collect()
     }
 
-    fn seen(asked: Value, history: &[Stored]) -> Result<Seen, StoreError> {
+    fn seen(asked: Value, history: &[(&str, Value)]) -> Result<Seen, StoreError> {
         let options = retained_options(Some(&asked)).unwrap();
-        Seen::of("cat_1".into(), options, history.to_vec())
+        let mut seen = Seen::new("cat_1".into(), options);
+        for (kind, payload) in history {
+            seen.take(kind, payload);
+        }
+        seen.until(history.len() as i64)
     }
 
     #[test]
@@ -523,10 +541,10 @@ mod tests {
         let same = options(&[("dim_a", " chc_2 "), ("dim_b", "chc_1"), ("dim_c", " ")]);
         let fact = |options: &Value, line: &str| json!({ "containerSelectedOptions": options, "lines": [line] });
         let history = [
-            event(1, REPLACED, json!({})),
-            event(2, RESOLVED, fact(&pack, "a")),
-            event(3, REPLACED, json!({})),
-            event(4, RESOLVED, fact(&Value::Null, "b")),
+            (REPLACED, json!({})),
+            (RESOLVED, fact(&pack, "a")),
+            (REPLACED, json!({})),
+            (RESOLVED, fact(&Value::Null, "b")),
         ];
         for (asked, line, version) in [(same.clone(), "a", 2), (Value::Null, "b", 4)] {
             let seen = seen(asked, &history).unwrap();
@@ -543,9 +561,12 @@ mod tests {
         );
         // A fact that cannot be read matters only to who has to look past it.
         let mut history = history.to_vec();
-        history.insert(2, event(3, RESOLVED, fact(&json!([{}]), "c")));
+        history.insert(2, (RESOLVED, fact(&json!([{}]), "c")));
         assert!(seen(Value::Null, &history).is_ok());
         assert_eq!(seen(same, &history).err(), Some(StoreError::History));
+        // Nor is a history whole that is shorter than its last event says.
+        let seen = Seen::new("cat_1".into(), None);
+        assert_eq!(seen.until(1).err(), Some(StoreError::History));
     }
 
     #[test]
