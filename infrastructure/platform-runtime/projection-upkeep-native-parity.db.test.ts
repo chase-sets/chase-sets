@@ -115,7 +115,12 @@ it.skipIf(!config)(
             sourceContextName: source,
             lastFanOutPosition: BigInt(position),
             lastRequiredCursor: `${source}:${position}`,
-            lease: { leaseName: lease, ownerId: owner, fencingToken: String(token) },
+            lease: {
+              leaseName: lease,
+              ownerId: owner,
+              fencingToken: String(token),
+              expiresAt: new Date().toISOString(),
+            },
             metadata: { reason: "native-schedule" },
           }),
         ),

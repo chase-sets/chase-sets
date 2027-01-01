@@ -904,7 +904,7 @@ Crash recovery of the unlogged search tables (see "Rebuild" above) needs no hand
 
 `/usr/local/bin/chase-sets-discovery-projections --check`, run in the worker's image with the worker's environment, says what would stop that worker from running without Node. It starts nothing and writes nothing. It opens one session at a time, one for each database and one for each pool, and asks only who it is logged in as and where. It prints one line for each thing in the way, as `<part>: <reason>`, and fails; with nothing in the way it prints nothing and succeeds. It names only variables and parts that it knows, and never repeats what a variable holds.
 
-It covers the settings, the groups, the jobs and the databases. What starts all of it without Node is the next section. Most of its metrics are not built yet, and the check does not say so. Nor does it try the addresses at which the worker listens for commits (`WORKER_LISTENER_DATABASE_URL_*`), since the worker does without them.
+It covers the settings, the groups, the jobs and the databases. What starts all of it without Node is the next section. Most of its metrics are not built yet, and the check does not say so. Nor does it try the addresses at which the worker listens for commits (`WORKER_LISTENER_DATABASE_URL_*`), since the worker does without them. With a `CHASE_SETS_PUBLIC_ORIGIN` that is no origin the TypeScript worker does not start; this one starts, and only the waitlist emails stall.
 
 | Reason | What it means |
 | --- | --- |

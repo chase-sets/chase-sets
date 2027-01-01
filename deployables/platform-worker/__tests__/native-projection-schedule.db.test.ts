@@ -2012,7 +2012,7 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       await pace("waitlist", 0);
       const ended = await until("the rebuild to end", 400_000, async () => {
         const operation = await controlPlane.getProjectionOperation(operationId);
-        return operation && !["queued", "running"].includes(operation.state) && operation;
+        return operation !== null && !["queued", "running"].includes(operation.state) && operation;
       });
       note("the rebuild ended ms after its worker died: " + Math.round(performance.now() - began));
       note("the rebuild: " + JSON.stringify(await told()));
