@@ -236,13 +236,14 @@ function wavesTried(launch: Row) {
   ];
 }
 /**
- * Whether a wave or the launch is on a day that JavaScript makes up of a text that is no ISO timestamp. The native host
+ * The first wave, or the launch, that is on a day JavaScript makes up of a text that is no ISO timestamp. The native host
  * sets none of them.
  */
-function isOnDayMadeUp(value: unknown) {
+function onDayMadeUp(value: unknown) {
   const { waves, publicLaunchAt } = (value ?? {}) as Row;
-  const days = [publicLaunchAt, ...(Array.isArray(waves) ? waves.map((wave) => (wave as Row | null)?.opensAt) : [])];
-  return days.some((day) => typeof day === "string" && /\d/u.test(day) && !/^\d{4}-/u.test(day));
+  const opens = Array.isArray(waves) ? waves.map((wave) => (wave as Row | null)?.opensAt) : [];
+  const days = [...opens.map((day, n) => [`Wave ${n + 1} opensAt`, day] as const), ["Public launch", publicLaunchAt]];
+  return days.find(([, day]) => typeof day === "string" && /\d/u.test(day) && !/^\d{4}-/u.test(day))?.[0];
 }
 /** Names a policy does not know. JavaScript walks those that are a place in a list before the others. */
 function named(launch: Row) {
@@ -268,10 +269,10 @@ export async function refusals(bench: Bench) {
     const further = othersTried[key]?.(launch) ?? [];
     for (const [n, value] of [...oddities, launch, others[key]!(launch), ...bent(launch), ...further].entries()) {
       const ask = post(bench, key, { value, ...never });
-      if (key === "public-presence.beta-waves" && isOnDayMadeUp(value)) {
-        const { error } = (await compare.alone(`${key}: day ${n}`, "native", ask, "front", 400)).json<{ error: Row }>();
-        const isRight = /^(Wave [123] opensAt|Public launch) must be an ISO timestamp\.$/u.test(String(error.message));
-        compare.note(`${key}: day ${n}`, isRight ? null : String(error.message));
+      const madeUp = key === "public-presence.beta-waves" ? onDayMadeUp(value) : undefined;
+      if (madeUp) {
+        const answer = await compare.alone(`${key}: day ${n}`, "native", ask, "front", 400);
+        says(bench, `${key}: day ${n}`, answer, `${String(madeUp)} must be an ISO timestamp.`);
         continue;
       }
       const { native } = await compare.same(`${key}: value ${n}`, 400, ask);

@@ -137,7 +137,7 @@ fn is_after(later: Option<i64>, earlier: Option<i64>) -> bool {
         .is_none_or(|(later, earlier)| later > earlier)
 }
 
-/// A value as it is stored once somebody sets it. Its times have to be ones this host can read.
+/// A value as the TypeScript decodes it. Its times have to be ones this host can read.
 fn written(value: &Value) -> Result<Value, Refusal> {
     let policy = read(value, true)?;
     let time = |at: Option<i64>, name: &str| at.and_then(time::iso).ok_or_else(|| no_time(name));
