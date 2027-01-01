@@ -526,7 +526,7 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     looked at. A listing the account does not have is 404 `listing_not_found`, one made for a channel 400
     `listing_command_rejected`, and a price below the fee of any of its units 400 `listing_price_below_fee`. Where
     only the fee of now is more than the price and the listing has units, the answer is 200 with `basis_amount` and
-    `listing_units` alone.
+    `listing_units` alone. A listing with stored terms its price could not be changed by is 500.
 23. The first thing wrong with an offer, a price or a decline is told in the words of the TypeScript route, as
     400 `validation_failed`. No body names no fields, and one that is no JSON or no object is refused, as in the
     changes of point 12. So is an offer, a card or a product by an id nothing can be stored under, before anything
