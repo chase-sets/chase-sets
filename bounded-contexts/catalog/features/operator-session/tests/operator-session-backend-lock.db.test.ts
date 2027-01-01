@@ -294,44 +294,79 @@ describeDb("operator session backend lock on a transaction pool", () => {
     expect((await send("DELETE", "/grant", live)).status).toBe(200);
   }, 60_000);
 
-  it("reads a grant again once it has the lock", async () => {
-    const pool = await pooled(2);
+  it.each([
+    {
+      name: "refuses a grant that is ended while its request waits for the lock",
+      idleExpiresIn: "30 days",
+      meanwhile:
+        "UPDATE catalog_operator_session_grants SET revoked_at = clock_timestamp(), revoke_reason = 'disconnect'",
+      accepted: false,
+    },
+    {
+      // Its first read still sees the old idle time, because the renewal is not committed yet.
+      name: "accepts a grant that the request before it is renewing",
+      idleExpiresIn: "-1 second",
+      meanwhile: "UPDATE catalog_operator_session_grants SET idle_expires_at = clock_timestamp() + interval '30 days'",
+      accepted: true,
+    },
+    {
+      name: "refuses a grant whose idle time has run out",
+      idleExpiresIn: "-1 second",
+      meanwhile: "SELECT 1",
+      accepted: false,
+    },
+  ])("$name", async ({ idleExpiresIn, meanwhile, accepted }) => {
     await db().query(
       `INSERT INTO catalog_operator_session_grants
          (id, token_hash, creator_user_id, creator_membership_id, created_at, last_used_at, idle_expires_at)
-       VALUES ($1, $2, $3, $4, clock_timestamp(), clock_timestamp(), clock_timestamp() + interval '30 days')`,
+       VALUES ($1, $2, $3, $4, clock_timestamp(), clock_timestamp(), clock_timestamp() + $5::interval)`,
       [
         provenance.grantId,
         createHash("sha256").update(grantBearer, "ascii").digest(),
         provenance.creatorUserId,
         provenance.creatorMembershipId,
+        idleExpiresIn,
       ],
     );
-    const forGrantCreator = vi.fn(
-      async (): Promise<OperatorAuthorityDecision> => ({
-        kind: "granted",
-        membershipId: provenance.creatorMembershipId,
-        roleKey: "platform-admin",
-        rolePermissions: ["catalog.manage"],
-      }),
-    );
-    const grants = createOperatorSessionGrants(pool, { forActor: forGrantCreator, forGrantCreator });
+    const pool = await pooled(2);
+    let firstReadDone = () => {};
+    const firstRead = new Promise<void>((resolve) => (firstReadDone = resolve));
+    const watched: PgTransactionalPool = {
+      connect: pool.connect,
+      async query<Row>(text: string, values?: readonly unknown[]) {
+        const result = await pool.query<Row>(text, values);
+        firstReadDone();
+        return result;
+      },
+    };
+    const granted: OperatorAuthorityDecision = {
+      kind: "granted",
+      membershipId: provenance.creatorMembershipId,
+      roleKey: "platform-admin",
+      rolePermissions: ["catalog.manage"],
+    };
+    const grants = createOperatorSessionGrants(watched, {
+      forActor: async () => granted,
+      forGrantCreator: async () => granted,
+    });
     const other = await db().connect();
-    await other.query("SELECT pg_advisory_lock($1::bigint)", [grantLockId]);
     try {
-      const authorized = grants.authorizeObservationGrant(
-        new Request("https://extension.example/observation", { headers: { authorization: `Bearer ${grantBearer}` } }),
-      );
-      const refused = expect(authorized).rejects.toMatchObject({ code: "grant-invalid", status: 401 });
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      await other.query(
-        "UPDATE catalog_operator_session_grants SET revoked_at = clock_timestamp(), revoke_reason = 'disconnect'",
-      );
-      await other.query("SELECT pg_advisory_unlock($1::bigint)", [grantLockId]);
-      await refused;
-      expect(forGrantCreator).not.toHaveBeenCalled();
+      await other.query("BEGIN");
+      await other.query("SELECT pg_advisory_xact_lock($1::bigint)", [grantLockId]);
+      await other.query(meanwhile);
+      const outcome = grants
+        .authorizeObservationGrant(
+          new Request("https://extension.example/observation", { headers: { authorization: `Bearer ${grantBearer}` } }),
+        )
+        .then(
+          (grant) => grant.grantId,
+          (error: { code?: string }) => error.code,
+        );
+      await firstRead;
+      await other.query("COMMIT");
+      expect(await outcome).toBe(accepted ? provenance.grantId : "grant-invalid");
     } finally {
-      await other.query("SELECT pg_advisory_unlock_all()");
+      await other.query("ROLLBACK");
       other.release();
     }
   });
