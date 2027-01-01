@@ -1,14 +1,15 @@
-//! What agents change of single Categories, Blueprints and items at `/mcp`, after the `mcp.ts` of each. A tool
-//! ends in the command of its route, which gets the tool's arguments as its body. Before it, a tool refuses in its
-//! own order and words. The host keeps the keys.
+//! What agents change of single Categories, Blueprints, Reference Records and items at `/mcp`, after the `mcp.ts`
+//! of each. A tool ends in the command of its route, which gets the tool's arguments as its body. Before it, a tool
+//! refuses in its own order and words. The host keeps the keys.
 
-use super::{listed, refusal, told, unsafe_int};
+use super::{listed, refusal, required, told, unsafe_int};
 use crate::{
     NAME, Stop, authored, blueprints,
     categories::{self, Category},
     command::Commands,
     items,
     publishing::{self, Wanted},
+    references::{ReferenceRecord, records},
     sent, text,
 };
 use chase_sets_api_mounts::{
@@ -21,6 +22,7 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 const NEW_CATEGORY: &str = "catalog.create-category";
+const PUBLISH_RECORD: &str = "catalog.publish-reference-record";
 const NEW_ITEM: &str = "catalog.create-item";
 const REVISE_ITEM: &str = "catalog.revise-item-metadata";
 
@@ -63,6 +65,8 @@ pub static TOOLS: Tools = Tools {
         tool("catalog.publish-blueprint", POST, blueprints::PUBLISH),
         tool("catalog.deprecate-blueprint", POST, blueprints::DEPRECATE),
         tool("catalog.archive-blueprint", POST, blueprints::ARCHIVE),
+        tool("catalog.create-reference-record", POST, records::ALL),
+        tool(PUBLISH_RECORD, POST, records::PUBLISH),
         tool(NEW_ITEM, POST, items::ALL),
         tool(REVISE_ITEM, PUT, items::METADATA),
         tool("catalog.assign-blueprint", POST, items::BLUEPRINT),
@@ -174,6 +178,9 @@ impl Changes {
         } else if rule.1.starts_with(blueprints::ALL) {
             let done = blueprints::command(commands, rule, params, body).await;
             done.map_err(refusal)?
+        } else if rule.1.starts_with(records::ALL) {
+            let done = authored::command::<ReferenceRecord>(commands, rule, params, body).await;
+            done.map_err(refusal)?
         } else {
             let done = items::command(commands, rule, params, body).await;
             done.map_err(refusal)?
@@ -253,6 +260,12 @@ fn named(call: &ToolCall) -> Result<String, Stopped> {
         issues.extend(no_texts(sent, "name"));
         issues.extend(no_texts(sent, "description"));
         call.id("blueprintId", "bpr")?
+    } else if path.starts_with(records::ALL) {
+        const ID: &str = "referenceRecordId";
+        if call.tool.name == PUBLISH_RECORD {
+            required(call, ID)?;
+        }
+        call.id(ID, "ref")?
     } else {
         let id = call.id("catalogItemId", "cat")?;
         of("blueprintId", "bpr", sent.get("blueprintId"))?;
@@ -417,6 +430,13 @@ mod tests {
         let words = "parentCategoryId must start with ctg_.";
         assert_eq!(refused("catalog.revise-category", category.clone()), words);
         assert!(refused(NEW_CATEGORY, category).starts_with('['));
+        // That a Reference Record is named is asked only where one is published.
+        let unnamed = json!({ "referenceRecordId": " " });
+        let words = "referenceRecordId must start with ref_.";
+        let create = "catalog.create-reference-record";
+        assert_eq!(refused(create, unnamed.clone()), words);
+        let words = "referenceRecordId is required.";
+        assert_eq!(refused(PUBLISH_RECORD, unnamed), words);
         // Of a Blueprint, what it is changed to is read first.
         let both = json!({ "blueprintId": "x", "componentId": "y" });
         let words = "componentId must start with cmp_.";

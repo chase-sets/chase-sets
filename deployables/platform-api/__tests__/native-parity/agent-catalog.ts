@@ -435,7 +435,7 @@ export async function settings(bench: Bench) {
   const { compare, fixture, restart } = bench;
   const { headers } = fixture.callers.owner;
   const relay = { relayed: true };
-  for (const tool of ["catalog.run-provider-refresh", "catalog.create-reference-record", "discovery.get-item-detail"])
+  for (const tool of ["catalog.run-provider-refresh", "catalog.preview-scope-sync-batch", "discovery.get-item-detail"])
     await same(compare, tool, 200, call(tool, {}, headers), relay);
   const [one, all] = ["catalog.get-item", "catalog.search-items"] as const;
   for (const [name, setting, isLeft] of [

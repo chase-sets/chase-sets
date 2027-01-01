@@ -299,7 +299,7 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `tools/call` of `identity.get-account`, and for operators of the ten other tools of Identity that read | What Identity's routes for them tell |
 | `POST /mcp`: `tools/call` of 21 tools of Identity that change something, for operators | What came of the change |
 | `POST /mcp`: `tools/call` of the 24 tools of the Catalog that need `catalog.view`, for operators | What the Catalog's routes for them tell |
-| `POST /mcp`: `tools/call` of 33 tools of the Catalog that change one Category, Blueprint or item, for operators | The record as it is after the change |
+| `POST /mcp`: `tools/call` of 35 tools of the Catalog that change one Category, Blueprint, Reference Record or item, for operators | The record as it is after the change |
 | `POST /mcp`: `tools/call` of ten tools of the Catalog that preview or confirm a change of many Categories, Blueprints or items, for operators | What would come of it, or the job that was added |
 | `POST /mcp`: `tools/call` of 13 tools of the Catalog on shipping measures, contents of products, refreshes, mappings of sets, and batches and jobs that are stopped or repeated, for operators | What the Catalog's routes for them tell |
 | `POST /mcp`: `resources/read` of an item, of a cart, of an account and of the three widgets | The item, the cart, the account, or the page that shows an answer in a chat |

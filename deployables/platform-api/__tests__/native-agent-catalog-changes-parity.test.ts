@@ -3,13 +3,14 @@ import { describeParity } from "./native-parity/spec";
 const changes = () => import("./native-parity/agent-catalog-changes");
 
 describeParity(
-  "the native host lets agents change Categories, Blueprints and items as the TypeScript API does",
+  "the native host lets agents change Categories, Blueprints, Reference Records and items as the TypeScript API does",
   async () => (await import("./native-parity/agent-catalog-subject")).agentCatalog,
   {
     "every caller": async () => (await changes()).everybody,
     "calls that do not fit": async () => (await changes()).misfits,
     categories: async () => (await changes()).categories,
     blueprints: async () => (await changes()).blueprints,
+    "Reference Records": async () => (await changes()).records,
     items: async () => (await changes()).items,
     "items that are published": async () => (await changes()).publishing,
     "what rests on a category": async () => (await changes()).decided,
