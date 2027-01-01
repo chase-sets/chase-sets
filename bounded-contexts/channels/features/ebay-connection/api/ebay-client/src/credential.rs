@@ -1,11 +1,14 @@
 //! A stored credential: what its row says of it, and the tokens sealed in it
 //! (`credentials/domain/codecs.ts`).
 use chase_sets_projection_runner::time::{self, Parsed};
-use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::json;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, value::RawValue};
+use std::collections::HashMap;
 use zeroize::Zeroizing;
 
-const FORMAT: &str = "ChannelOAuthTokenSet/v1";
+pub(crate) const FORMAT: &str = "ChannelOAuthTokenSet/v1";
+pub(crate) const VERSION: &str = "ChannelCredentialEnvelope/v1";
+pub(crate) const KIND: &str = "oauth-token-set";
 /// The most bytes a token set may take.
 pub(crate) const LARGEST: usize = 32768;
 /// The most bytes one token may take.
@@ -34,9 +37,9 @@ impl Envelope {
     /// other row, account, Connection or generation.
     pub(crate) fn aad(&self) -> String {
         json!([
-            "ChannelCredentialEnvelope/v1",
+            VERSION,
             self.row_id,
-            "oauth-token-set",
+            KIND,
             self.provider,
             self.environment,
             self.account,
@@ -80,23 +83,46 @@ pub enum Refresh {
     },
 }
 
-/// eBay's answer to a refresh. The last two fields come together, when it gives a
-/// refresh token to use from then on, or not at all.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+/// eBay's answer to a refresh or to a seller who signed in. The last two fields come
+/// together, when it gives a refresh token to use from then on, or not at all.
 struct Answer {
     access_token: Zeroizing<String>,
     expires_in: f64,
     token_type: String,
-    #[serde(default, deserialize_with = "given")]
     refresh_token: Option<Zeroizing<String>>,
-    #[serde(default, deserialize_with = "given")]
     refresh_token_expires_in: Option<f64>,
 }
 
-/// A field that is there, which null does not stand in for.
-fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(field: D) -> Result<Option<T>, D::Error> {
-    T::deserialize(field).map(Some)
+impl Answer {
+    /// None for one that has other members than these.
+    fn read(answer: &[u8]) -> Option<Self> {
+        let mut members = members(answer)?;
+        let read = Self {
+            access_token: member(members.remove("access_token")?)?,
+            expires_in: member(members.remove("expires_in")?)?,
+            token_type: member(members.remove("token_type")?)?,
+            // Null does not stand in for one that is left out.
+            refresh_token: match members.remove("refresh_token") {
+                Some(token) => Some(member(token)?),
+                None => None,
+            },
+            refresh_token_expires_in: match members.remove("refresh_token_expires_in") {
+                Some(lasts) => Some(member(lasts)?),
+                None => None,
+            },
+        };
+        members.is_empty().then_some(read)
+    }
+}
+
+/// The members of an object, unread and not copied. As JSON.parse has it, one that is
+/// given again is what it was given as last.
+pub(crate) fn members(object: &[u8]) -> Option<HashMap<String, &RawValue>> {
+    serde_json::from_slice(object).ok()
+}
+
+pub(crate) fn member<'a, T: Deserialize<'a>>(value: &'a RawValue) -> Option<T> {
+    serde_json::from_str(value.get()).ok()
 }
 
 impl TokenSet {
@@ -104,18 +130,24 @@ impl TokenSet {
     /// at `now`, in milliseconds (`parseRefreshResponse`). None for one that is refused
     /// or could not be stored.
     pub(crate) fn renewed(&self, answer: &[u8], now: i64) -> Option<Self> {
-        // serde would take a list of the values as well.
-        if answer.trim_ascii_start().first() != Some(&b'{') {
-            return None;
-        }
-        let answer: Answer = serde_json::from_slice(answer).ok()?;
+        Self::given(answer, now, Some(&self.refresh))
+    }
+
+    /// What eBay gives a seller who signed in (`parseTokenResponse`), which has a refresh
+    /// token of its own.
+    pub(crate) fn first(answer: &[u8], now: i64) -> Option<Self> {
+        Self::given(answer, now, None)
+    }
+
+    fn given(answer: &[u8], now: i64, kept: Option<&Refresh>) -> Option<Self> {
+        let answer = Answer::read(answer)?;
         let until = |seconds: f64| {
             let whole = seconds.fract() == 0.0 && (1.0..=315_360_000.0).contains(&seconds);
             whole.then(|| time::iso(now + seconds as i64 * 1000))?
         };
         let sent = |token: &str| usable(token) && !token.contains(|c| c < ' ');
         let refresh = match (answer.refresh_token, answer.refresh_token_expires_in) {
-            (None, None) => self.refresh.clone(),
+            (None, None) => kept?.clone(),
             (Some(token), Some(lasts)) if sent(&token) => Refresh::Present {
                 token,
                 expires_at: Some(until(lasts)?),
