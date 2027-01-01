@@ -198,6 +198,7 @@ pub enum Step {
         why: String,
         again: bool,
         support: bool,
+        review: bool,
         posted: bool,
     },
 }
@@ -230,7 +231,7 @@ fn closed(p: Pilot, code: Option<&str>, posted: bool) -> Step {
         Some("funding_balance_limit_exceeded") => (p.add_funds_full(), false, false),
         _ => (p.add_funds_unchecked(), true, false),
     };
-    Step::Closed { why: why.to_owned(), again, support, posted }
+    Step::Closed { why: why.to_owned(), again, support, review: code == Some("funding_payments_terms_required"), posted }
 }
 
 fn limits(availability: &FundingAvailability) -> Option<Limits> {

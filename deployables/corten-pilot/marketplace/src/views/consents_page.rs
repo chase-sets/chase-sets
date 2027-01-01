@@ -3,9 +3,10 @@
 //! Withdraw (a dialog that asks first) while the agreement is the one in force.
 use corten::prelude::*;
 use platform::{
-    buttons::outline,
+    buttons::{outline, primary},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        checkbox::Checkbox,
         empty_state::EmptyState,
     },
 };
@@ -18,7 +19,7 @@ use super::{
 };
 use crate::{
     addresses::Said,
-    api::{AccountAction, Consent},
+    api::{AccountAction, Agreement, Consent},
     app::url,
     auth::Viewer,
     clock::Clock,
@@ -63,15 +64,67 @@ pub fn ConsentsPage<'a>(t: ConsentsMsg, p: Pilot, clock: Clock, viewer: &'a View
             again={again}
             pending={screen.pending.then(|| p.account_pages_agreements_pending())}
         />
-        if screen.consents.is_empty() {
+        if screen.agreements.iter().any(|item| !item.accepted) {
+            <RecordList id="review-agreements" title={p.account_pages_agreements_review()} about={None}>
+                for item in screen.agreements.iter().filter(|item| !item.accepted) {
+                    <Review t={t} p={p} item={item} back={screen.back.as_deref()} />
+                }
+            </RecordList>
+        }
+        if screen.consents.is_empty() && screen.agreements.is_empty() && !screen.pending {
             <EmptyState title={p.account_pages_agreements_none()}>{()}</EmptyState>
-        } else {
+        } else if !screen.consents.is_empty() {
             <RecordList id="agreements" title={p.account_pages_agreements_list()} about={None}>
                 for consent in &screen.consents {
                     <AgreementCard t={t} p={p} clock={clock} consent={consent} said={&screen.said} />
                 }
             </RecordList>
         }
+    }
+}
+
+#[component]
+fn Review<'a>(t: ConsentsMsg, p: Pilot, item: &'a Agreement, back: Option<&'a str>) -> impl Render {
+    let f = ConsentInput::FIELDS;
+    let (name, href) = policy(t, p, &item.policy_key);
+    let confirm = p.account_pages_agreements_confirm(&name).to_string();
+    let about = match Policy::of(&item.policy_key) {
+        Some(Policy::Terms) => p.account_pages_agreements_terms(),
+        Some(Policy::Privacy) => p.account_pages_agreements_privacy(),
+        Some(Policy::SellerAgreement) => p.account_pages_agreements_seller(),
+        Some(Policy::PaymentsTerms) => p.account_pages_agreements_payments(),
+        None => p.account_pages_agreements_unknown(),
+    };
+    html! {
+        <RecordCard name={&name} retired={false} badges={&item.version}>
+            <p>{about}</p>
+            if item.other_account {
+                <p>{p.account_pages_agreements_other_account()}</p>
+            }
+            if let Some(href) = &href {
+                <p><a class={outline()} href={href}>{p.account_pages_agreements_open(&name)}</a></p>
+                if item.can_accept {
+                    <form method="post" action={url::Consents::default()}>
+                        <input type="hidden" name={f.intent} value="agree">
+                        <input type="hidden" name={f.policy_key} value={&item.policy_key}>
+                        <input type="hidden" name={f.version} value={&item.version}>
+                        <input type="hidden" name={f.fingerprint} value={&item.content_fingerprint}>
+                        <input type="hidden" name={f.revision} value={&item.revision}>
+                        if let Some(back) = back {
+                            <input type="hidden" name={f.back} value={back}>
+                        }
+                        <RecordActions>
+                            <Checkbox label={&confirm}>
+                                <input type="checkbox" name={f.agree} value="yes" required>
+                            </Checkbox>
+                            <button class={primary()} type="submit">{p.account_pages_agreements_save()}</button>
+                        </RecordActions>
+                    </form>
+                } else {
+                    <p>{p.account_pages_agreements_owner()}</p>
+                }
+            }
+        </RecordCard>
     }
 }
 

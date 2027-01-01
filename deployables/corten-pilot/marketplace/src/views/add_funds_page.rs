@@ -161,13 +161,18 @@ pub fn AddFundsPage<'a>(p: Pilot, clock: Clock, screen: &'a AddFundsScreen) -> i
                     <Amount p={p} place={place} limits={limits} typed={typed} errors={&screen.errors} bank={bank} />
                 }
                 Step::Review { choices, changed } => { <Agree p={p} place={place} choices={choices} changed={*changed} /> }
-                Step::Closed { why, again, support, posted } => {
+                Step::Closed { why, again, support, review, posted } => {
                     <div class={Callout::WARNING} role="alert">
                         <strong>{p.add_funds_unavailable_title()}</strong>
                         <p>{why}</p>
                         if *posted { <p>{p.add_funds_not_charged()}</p> }
-                        if *again || *support {
+                        if *again || *support || *review {
                             <p class={Row}>
+                                if *review {
+                                    <a class={outline()} href={crate::consents::review("funds")}>
+                                        {p.account_pages_agreements_link()}
+                                    </a>
+                                }
                                 if *again {
                                     <a class={outline()} href={url::AddFunds { place: place.clone() }}>
                                         {p.add_funds_try_again()}
