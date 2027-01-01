@@ -143,18 +143,27 @@ export type StockRow = Readonly<{
   status: StockStatus;
   reason: StockRefusal | null;
   itemId: string | null;
+  /** See `stockDraftSql`. */
   draftId: string | null;
   /** When the seller confirmed it. */
   askedAt: Date;
 }>;
 
+/**
+ * The listing here of an added card: the only open one of its inventory item, whoever made it, or else the draft the
+ * card was given. Marketplace makes that draft later and may not make it, and then a seller can list the item themselves.
+ */
+export const stockDraftSql = `CASE WHEN stock.status='added' THEN coalesce((SELECT max(here.listing_id)
+  FROM channels_listing_publication_facts here WHERE here.inventory_item_id=stock.item_id
+    AND here.account_id=stock.account_id AND here.listing_status<>'withdrawn' HAVING count(*)=1),stock.draft_id) END`;
+
 /** The listings confirmed last come first, in the order the seller saw them. */
 export async function readStockRows(db: PgQueryable, target: Target): Promise<readonly StockRow[]> {
   const { rows } = await db.query<StockRow>(
     `SELECT listing_id AS "listingId",listing,catalog_item_id AS "catalogItemId",grade_id AS "gradeId",
-       storage_location_id AS "storageLocationId",status,reason,item_id AS "itemId",draft_id AS "draftId",
-       asked_at AS "askedAt"
-     FROM channels_ebay_listing_stock WHERE connection_id=$1 AND account_id=$2
+       storage_location_id AS "storageLocationId",status,reason,item_id AS "itemId",
+       ${stockDraftSql} AS "draftId",asked_at AS "askedAt"
+     FROM channels_ebay_listing_stock stock WHERE connection_id=$1 AND account_id=$2
      ORDER BY asked_at DESC,position,listing_id`,
     [target.connectionId, target.accountId],
   );

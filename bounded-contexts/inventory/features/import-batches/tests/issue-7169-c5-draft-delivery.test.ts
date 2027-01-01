@@ -168,6 +168,20 @@ describe("issue-7169 C5 draft handoff", () => {
     expect((await refusedAt(8, rejected)).outcome).toBe("failed");
   });
 
+  it("keeps trying for months while the product has no shipping measure, and soon after a short wait", async () => {
+    const unmeasured = { code: "inventory-draft-unavailable", diagnostic: "shipping-measure-pending" };
+    let waitedMs = 0;
+    for (let attempt = 1; attempt < 100; attempt += 1) {
+      const refused = await refusedAt(attempt, unmeasured);
+      expect(refused.outcome).toBe("requeued");
+      // Never much longer than it has waited already, and never longer than a day.
+      expect(refused.waitMs).toBeLessThanOrEqual(Math.min(waitedMs + 1_000, 24 * 60 * 60 * 1_000));
+      waitedMs += refused.waitMs;
+    }
+    expect(waitedMs).toBeGreaterThan(80 * 24 * 60 * 60 * 1_000);
+    expect((await refusedAt(100, unmeasured)).outcome).toBe("failed");
+  });
+
   it("stops at once when the message contradicts what Marketplace has", async () => {
     expect((await refusedAt(1, { code: "inventory-draft-conflict" })).outcome).toBe("failed");
   });
