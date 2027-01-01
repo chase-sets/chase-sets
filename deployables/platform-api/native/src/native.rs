@@ -16,7 +16,7 @@ use chase_sets_api_mounts::{
 use chase_sets_auth_request_actor::{Actor, Actors, Credentials, Unresolved};
 use chase_sets_event_store::{
     Pool, Trace,
-    room::{self, Full, Held, Kept, Room, SIZES, holds, takes_files, takes_in},
+    room::{self, Full, Held, Kept, Room, holds, takes_files, takes_in},
 };
 use corten::{
     Answer, AnyAnswer, Params, Signal,
@@ -40,6 +40,8 @@ use tracing::Instrument;
 /// them whole.
 const TURNS: usize = 4;
 const TURN_WAIT: Duration = Duration::from_secs(5);
+/// How long a context may take at the start. A container that does not listen for a minute is ended without a word.
+const TO_BEGIN: Duration = Duration::from_secs(20);
 
 struct Shared {
     /// Each context's handlers, by the name of its mount.
@@ -125,9 +127,19 @@ impl Native {
             patience: config.patience,
             freshness: Freshness::for_service(),
             streams,
-            room: Room::new(SIZES, config.databases.limits.wait),
+            room: Room::new(config.room, config.databases.limits.wait),
             turns: Arc::new(Semaphore::new(TURNS)),
         }))
+    }
+
+    /// What the contexts do before the first request. The host does not start where one of them fails or takes long.
+    pub async fn begin(&self) -> Result<(), String> {
+        for (name, answers) in &self.0.contexts {
+            let begun = tokio::time::timeout(TO_BEGIN, answers.clone().begin()).await;
+            let begun = begun.map_err(|_| format!("{name} could not begin within {TO_BEGIN:?}"))?;
+            begun.map_err(|failed| format!("{name} could not begin: {failed}"))?;
+        }
+        Ok(())
     }
 
     pub fn streams(&self) -> Option<Streams> {

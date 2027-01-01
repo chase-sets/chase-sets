@@ -185,6 +185,11 @@ impl Streams {
         self.admit(&self.requests, key, limits).await
     }
 
+    /// The platform's own database, for what a request has to know or to keep before it goes on.
+    pub fn database(&self) -> &Pool {
+        &self.places.0
+    }
+
     /// Stores something in the platform's own database after its caller has been answered. The host waits
     /// for it before it stops.
     pub fn store<F>(&self, store: impl FnOnce(Pool) -> F + Send + 'static) -> Result<(), Uncounted>
@@ -200,7 +205,12 @@ impl Streams {
     pub async fn open(&self, context: &str, feed: Feed, reader: Reader) -> Response {
         let grant = match self.admit(&self.tasks, feed.key, self.limits).await {
             Ok(Some(held)) => held.grant,
-            Ok(None) => return errors::response(feed.full),
+            Ok(None) => {
+                if let Some(tell) = feed.on_full {
+                    tell();
+                }
+                return errors::response(feed.full);
+            }
             Err(Uncounted) => return errors::response(feed.uncounted),
         };
         let reading = Reading {

@@ -262,6 +262,7 @@ async fn histories(
             kind: at(&row, 2)?,
             payload: at(&row, 3)?,
             corrects: corrected.as_deref().map(Correction::of),
+            at: None,
         });
     }
     Ok(histories)

@@ -9,6 +9,7 @@ import { CHASE_SETS_TRUST_FORWARDED_HEADERS_ENV } from "@chase-sets/platform-run
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import {
+  AFFIRMED_REGISTRATION_CONSENT_SUBMISSION,
   SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION,
   withRegistrationConsentResolution,
 } from "./registration-consent-test-support";
@@ -42,6 +43,7 @@ const {
   mockInsertRegisteredAuthIdentityUserMirror,
   mockLockPendingMagicLinkRegistration,
   mockRecordPendingRegistrationAdmission,
+  mockRestoreMagicLinkToken,
   mockStartInteractiveAuth,
   mockStartOrResumeReservedAuth,
 } = vi.hoisted(() => ({
@@ -57,6 +59,7 @@ const {
   mockInsertRegisteredAuthIdentityUserMirror: vi.fn(),
   mockLockPendingMagicLinkRegistration: vi.fn(),
   mockRecordPendingRegistrationAdmission: vi.fn(),
+  mockRestoreMagicLinkToken: vi.fn(),
   mockStartInteractiveAuth: vi.fn(),
   mockStartOrResumeReservedAuth: vi.fn(),
 }));
@@ -74,6 +77,7 @@ vi.mock("../auth-support/store", async () => ({
   insertPasswordCredentialIfAbsent: mockInsertPasswordCredentialIfAbsent,
   lockPendingMagicLinkRegistration: mockLockPendingMagicLinkRegistration,
   recordPendingRegistrationAdmission: mockRecordPendingRegistrationAdmission,
+  restoreMagicLinkToken: mockRestoreMagicLinkToken,
 }));
 
 vi.mock("../auth-support/identity-projection", async () => ({
@@ -241,7 +245,13 @@ describe("magic link auth routes", () => {
     return Object.assign(new Error("synthetic Identity failure"), { status, body });
   }
 
-  async function requestWithIdentityError(status: number, body: unknown) {
+  async function requestWithIdentityError(
+    status: number,
+    body: unknown,
+    registrationConsent?: unknown,
+    keptFor?: string,
+  ) {
+    mockRestoreMagicLinkToken.mockReset();
     contractRequestId += 1;
     const token = `magic_token_contract_${contractRequestId}`;
     const services = createServices();
@@ -256,7 +266,11 @@ describe("magic link auth routes", () => {
       consumed_at: null,
     });
     mockCreateIdentityAuthRequestClient.mockReturnValue({
-      createPersonalIdentity: vi.fn(async () => {
+      createPersonalIdentity: vi.fn(async (params: { registrationConsent: unknown }) => {
+        expect(params.registrationConsent).toEqual(
+          (keptFor && keptFor !== "cmd_contract" ? undefined : registrationConsent) ??
+            SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION,
+        );
         throw identityError(status, body);
       }),
       readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
@@ -268,9 +282,33 @@ describe("magic link auth routes", () => {
         "Content-Type": "application/json",
         "x-forwarded-for": `203.0.117.${contractRequestId}`,
       },
-      body: JSON.stringify({ token }),
+      body: JSON.stringify({ token, registrationConsent, registrationConsentTokenId: keptFor }),
     });
   }
+
+  it.each(["cmd_contract", "cmd_someone_else"])(
+    "a shared browser's agreement belongs only to its link (%s)",
+    async (id) => {
+      const response = await requestWithIdentityError(
+        400,
+        { error: consentRejections[1] },
+        AFFIRMED_REGISTRATION_CONSENT_SUBMISSION,
+        id,
+      );
+      expect(response.status).toBe(400);
+      expect(mockRestoreMagicLinkToken).toHaveBeenCalledExactlyOnceWith(expect.anything(), "cmd_contract");
+    },
+  );
+
+  it("hands on the answer the page brought, and keeps the link usable when Identity wants another", async () => {
+    const error = consentRejections[1];
+    const response = await requestWithIdentityError(400, { error }, AFFIRMED_REGISTRATION_CONSENT_SUBMISSION);
+    expect(response.status).toBe(400);
+    expect(mockRestoreMagicLinkToken).toHaveBeenCalledExactlyOnceWith(expect.anything(), "cmd_contract");
+
+    await requestWithIdentityError(409, { error: conflicts[0] }, AFFIRMED_REGISTRATION_CONSENT_SUBMISSION);
+    expect(mockRestoreMagicLinkToken).not.toHaveBeenCalled();
+  });
 
   it.each(consentRejections)("relays the recognized $code rejection body unchanged", async (rejection) => {
     const response = await requestWithIdentityError(400, { error: rejection });

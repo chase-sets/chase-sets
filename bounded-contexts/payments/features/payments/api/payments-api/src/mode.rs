@@ -1,7 +1,6 @@
 //! How this process is set up with Stripe, which anybody may ask: `createPaymentProviderModeRoutes`. It
 //! tells of settings only. Stripe is not asked, and nothing stored is read.
 
-use crate::setups::FAILED;
 use chase_sets_api_mounts::Answer;
 use chase_sets_event_store::now;
 use chase_sets_stripe::Stripe;
@@ -18,6 +17,7 @@ pub(crate) const ENVIRONMENTS: [&str; 7] = [
     "local",
     "remote-dev",
 ];
+pub(crate) const FAILED: &str = "Request failed.";
 pub(crate) const UNAVAILABLE: &str = "payment_provider_mode_observation_unavailable";
 
 /// Whether this process does all that the platform does at Stripe, and so may say how that is set up. While

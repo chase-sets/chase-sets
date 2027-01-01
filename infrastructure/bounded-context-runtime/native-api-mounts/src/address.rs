@@ -1,11 +1,15 @@
-//! The address a stream without a caller is counted by: `resolveClientAddress` of
-//! `infrastructure/platform-runtime/http.ts`.
+//! The nearest address outside our own networks that a request came from: `resolveClientAddress` of
+//! `infrastructure/platform-runtime/http.ts`. A stream without a caller is counted by it, and what one context
+//! asks of another for a caller.
 
-use chase_sets_api_mounts::Call;
+use crate::Call;
 use chase_sets_projection_runner::js;
 
+/// The setting that says whether the headers of the proxy in front are believed.
+pub const TRUSTED: &str = "CHASE_SETS_TRUST_FORWARDED_HEADERS";
+
 /// None where the headers of the proxy in front are not believed, or name none.
-pub fn of(call: &Call, is_trusted: bool) -> Option<String> {
+pub fn nearest_address(call: &Call, is_trusted: bool) -> Option<String> {
     if !is_trusted {
         return None;
     }
@@ -59,8 +63,8 @@ fn is_near(address: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Body, Commits, Params, Query};
-    use corten::http::{HeaderMap, HeaderValue};
+    use crate::{Body, Commits, Params, Query};
+    use http::{HeaderMap, HeaderValue};
 
     fn call(headers: &[(&'static str, &str)]) -> Call {
         let mut all = HeaderMap::new();
@@ -94,11 +98,12 @@ mod tests {
             ("2001:DB8::7", "2001:db8::7"),
         ] {
             let call = call(&[("x-forwarded-for", forwarded), ("x-real-ip", "192.0.2.4")]);
-            assert_eq!(of(&call, true).as_deref(), Some(address), "{forwarded}");
-            assert_eq!(of(&call, false), None);
+            let nearest = nearest_address(&call, true);
+            assert_eq!(nearest.as_deref(), Some(address), "{forwarded}");
+            assert_eq!(nearest_address(&call, false), None);
         }
         let real = call(&[("x-forwarded-for", " , "), ("x-real-ip", " 192.0.2.4 ")]);
-        assert_eq!(of(&real, true).as_deref(), Some("192.0.2.4"));
-        assert_eq!(of(&call(&[]), true), None);
+        assert_eq!(nearest_address(&real, true).as_deref(), Some("192.0.2.4"));
+        assert_eq!(nearest_address(&call(&[]), true), None);
     }
 }

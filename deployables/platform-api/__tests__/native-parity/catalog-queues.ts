@@ -41,9 +41,9 @@ export const scope = {
   many: id("csr", 11),
   missing: id("csr", 999),
 } as const;
-const recordOf = (n: number) => id("ref", 700 + n);
+export const recordOf = (n: number) => id("ref", 700 + n);
 
-const scopes: readonly Row[] = (
+export const scopes: readonly Row[] = (
   [
     [1, "pokemon", "product-line", "Cards", ["en"], {}],
     [
@@ -408,6 +408,109 @@ export async function sets(bench: Bench) {
     await compare.same(`journey: ${one}, later`, 200, at(`/scope-records/${one}/journey`, admin));
 }
 
+const mapping = (n: number, set: string, confidence: string, more: Row = {}): Row => ({
+  mapping_id: `psm_${n}`,
+  scope_record_id: set,
+  provider_key: `provider-${n}`,
+  unit_key: "cards",
+  confidence,
+  review_status: "proposed",
+  policy_version: "v1",
+  proposed_at: after(n),
+  updated_at: after(n),
+  ...more,
+});
+/** What providers call the sets above. */
+export const mappings: readonly Row[] = [
+  mapping(1, scope.set, "exact", {
+    product_line_id: "3",
+    series_id: "base",
+    set_id: "base1",
+    set_name: "Base",
+    language_coordinates: {
+      languageCode: " ja ",
+      providerLanguageCode: "",
+      providerLanguageId: 7,
+      providerLocale: " ",
+      providerLanguageName: "\u65e5\u672c",
+    },
+    provenance: {
+      source: "discovery",
+      sourceId: "a",
+      sourceProfileKey: null,
+      sourceProfileVersion: "v1",
+      mappingFingerprint: " ",
+      other: 1,
+    },
+    evidence: { score: 1.0, large: 12345678901234567890n.toString(), deep: { b: 1, a: [null, 1e21, 0.1] } },
+    last_actor: "usr_somebody",
+    last_reason: words,
+    reviewed_at: after(90),
+  }),
+  mapping(2, scope.line, "manual", { language_coordinates: [], provenance: written("x"), evidence: [1] }),
+  mapping(3, scope.set, "candidate", { disposition: "no-equivalent", disposition_reason: "None" }),
+  mapping(4, scope.odd, "high"),
+  mapping(5, scope.bare, "high"),
+  mapping(6, scope.set, "high", { provenance: { source: 7 } }),
+  mapping(7, scope.set, "exact", { review_status: "accepted" }),
+  mapping(8, scope.missing, "exact"),
+  mapping(9, scope.archived, "generated"),
+];
+/** What providers offer. */
+export const offers: readonly Row[] = (
+  [
+    ["tcgdex", "cards", "language", {}],
+    ["tcgdex", "cards", "set", { image_url: "https://pictures.example/set.png", parents: ["base", "3"] }],
+    ["tcgdex", "sealed", "series", { metadata: { count: 102, half: 0.5, list: [1, null], huge: 1e21 } }],
+    ["scryfall", "cards", "expansion", { parents: [] }],
+    ["scryfall", "cards", "product-line", { label: "50%" }],
+    ["TCGdex", "Cards", "set", {}],
+  ] as const
+).map(([provider, unit, kind, more], n) => ({
+  provider_key: provider,
+  unit_key: unit,
+  scope_kind: kind,
+  source_query_kind: "list",
+  language_code: "en",
+  external_id: `e-${n}`,
+  label: "Base",
+  observation_hash: "h",
+  scan_id: "scan",
+  scanned_at: after(n + 100),
+  first_observed_at: after(n),
+  ...more,
+}));
+/** The sets proposed from it. */
+export const proposals: readonly Row[] = (
+  [
+    [
+      "Surging Sparks",
+      "pokemon",
+      "set",
+      {
+        official_set_code: "SSP",
+        release_date: "2024-11-08",
+        language_editions: ["en"],
+        parent_external_ids: ["sv"],
+      },
+    ],
+    ["surging sparks", "pokemon", "expansion", { review_status: "accepted", accepted_scope_record_id: scope.set }],
+    ["100%_a\\b", "magic", "set", { review_status: "rejected", evidence: { n: 1.5, of: words } }],
+    ["\u00c9toile", "lorcana", "series", { release_date: "0001-01-01" }],
+    ["One Two Three Four Five Six Seven Eight Nine", "yugioh", "product-line", {}],
+  ] as const
+).map(([name, domain, kind, more], n) => ({
+  proposal_id: `csp_${n}`,
+  scope_record_id: `csr_proposed_${n}`,
+  product_domain: domain,
+  scope_kind: kind,
+  name,
+  normalized_name: name.toLowerCase(),
+  first_proposed_at: after(n),
+  updated_at: after(n + 50),
+  ...more,
+}));
+
 /** What providers call a set, what they offer, and the sets proposed from it. */
 export async function offered(bench: Bench) {
   const { compare, at } = bench;
@@ -418,53 +521,7 @@ export async function offered(bench: Bench) {
     "/provider-scope-discovery/canonical-scope-record-proposals",
   ];
   for (const path of [inbox, seen, proposed]) await ask(path);
-  const mapping = (n: number, set: string, confidence: string, more: Row = {}): Row => ({
-    mapping_id: `psm_${n}`,
-    scope_record_id: set,
-    provider_key: `provider-${n}`,
-    unit_key: "cards",
-    confidence,
-    review_status: "proposed",
-    policy_version: "v1",
-    proposed_at: after(n),
-    updated_at: after(n),
-    ...more,
-  });
-  await addTo(bench, "catalog_provider_scope_mappings", [
-    mapping(1, scope.set, "exact", {
-      product_line_id: "3",
-      series_id: "base",
-      set_id: "base1",
-      set_name: "Base",
-      language_coordinates: {
-        languageCode: " ja ",
-        providerLanguageCode: "",
-        providerLanguageId: 7,
-        providerLocale: " ",
-        providerLanguageName: "\u65e5\u672c",
-      },
-      provenance: {
-        source: "discovery",
-        sourceId: "a",
-        sourceProfileKey: null,
-        sourceProfileVersion: "v1",
-        mappingFingerprint: " ",
-        other: 1,
-      },
-      evidence: { score: 1.0, large: 12345678901234567890n.toString(), deep: { b: 1, a: [null, 1e21, 0.1] } },
-      last_actor: "usr_somebody",
-      last_reason: words,
-      reviewed_at: after(90),
-    }),
-    mapping(2, scope.line, "manual", { language_coordinates: [], provenance: written("x"), evidence: [1] }),
-    mapping(3, scope.set, "candidate", { disposition: "no-equivalent", disposition_reason: "None" }),
-    mapping(4, scope.odd, "high"),
-    mapping(5, scope.bare, "high"),
-    mapping(6, scope.set, "high", { provenance: { source: 7 } }),
-    mapping(7, scope.set, "exact", { review_status: "accepted" }),
-    mapping(8, scope.missing, "exact"),
-    mapping(9, scope.archived, "generated"),
-  ]);
+  await addTo(bench, "catalog_provider_scope_mappings", mappings);
   for (const query of [
     "",
     "?limit=2",
@@ -484,33 +541,7 @@ export async function offered(bench: Bench) {
   ])
     await ask(`${inbox}${query}`);
 
-  await addTo(
-    bench,
-    "catalog_provider_scope_observations",
-    (
-      [
-        ["tcgdex", "cards", "language", {}],
-        ["tcgdex", "cards", "set", { image_url: "https://pictures.example/set.png", parents: ["base", "3"] }],
-        ["tcgdex", "sealed", "series", { metadata: { count: 102, half: 0.5, list: [1, null], huge: 1e21 } }],
-        ["scryfall", "cards", "expansion", { parents: [] }],
-        ["scryfall", "cards", "product-line", { label: "50%" }],
-        ["TCGdex", "Cards", "set", {}],
-      ] as const
-    ).map(([provider, unit, kind, more], n) => ({
-      provider_key: provider,
-      unit_key: unit,
-      scope_kind: kind,
-      source_query_kind: "list",
-      language_code: "en",
-      external_id: `e-${n}`,
-      label: "Base",
-      observation_hash: "h",
-      scan_id: "scan",
-      scanned_at: after(n + 100),
-      first_observed_at: after(n),
-      ...more,
-    })),
-  );
+  await addTo(bench, "catalog_provider_scope_observations", offers);
   for (const query of [
     "?limit=2",
     "?limit=0",
@@ -532,39 +563,7 @@ export async function offered(bench: Bench) {
   ])
     await ask(`${seen}${query}`);
 
-  await addTo(
-    bench,
-    "catalog_scope_record_proposals",
-    (
-      [
-        [
-          "Surging Sparks",
-          "pokemon",
-          "set",
-          {
-            official_set_code: "SSP",
-            release_date: "2024-11-08",
-            language_editions: ["en"],
-            parent_external_ids: ["sv"],
-          },
-        ],
-        ["surging sparks", "pokemon", "expansion", { review_status: "accepted", accepted_scope_record_id: scope.set }],
-        ["100%_a\\b", "magic", "set", { review_status: "rejected", evidence: { n: 1.5, of: words } }],
-        ["\u00c9toile", "lorcana", "series", { release_date: "0001-01-01" }],
-        ["One Two Three Four Five Six Seven Eight Nine", "yugioh", "product-line", {}],
-      ] as const
-    ).map(([name, domain, kind, more], n) => ({
-      proposal_id: `csp_${n}`,
-      scope_record_id: `csr_proposed_${n}`,
-      product_domain: domain,
-      scope_kind: kind,
-      name,
-      normalized_name: name.toLowerCase(),
-      first_proposed_at: after(n),
-      updated_at: after(n + 50),
-      ...more,
-    })),
-  );
+  await addTo(bench, "catalog_scope_record_proposals", proposals);
   for (const query of [
     "?limit=2",
     "?limit=2&offset=1",

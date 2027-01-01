@@ -2,10 +2,13 @@
 //! streams go nowhere, and the worker sees only its replies and its exit code. The lines
 //! say why it ended and what a pass that did not finish ran into, by fixed names. None
 //! carries an error's text, which may quote a statement, a row or an address.
-use chase_sets_projection_runner::postgres::Error;
+use chase_sets_projection_runner::postgres::{Error, holds};
 use std::{
     panic::PanicHookInfo,
-    sync::mpsc::{RecvTimeoutError, channel},
+    sync::{
+        OnceLock,
+        mpsc::{RecvTimeoutError, channel},
+    },
     thread,
     time::Duration,
 };
@@ -23,6 +26,7 @@ pub struct Exporting(Option<chase_sets_observability::Telemetry>);
 /// asynchronous runtime. What a linked crate logs of its own is left out.
 pub fn start(build: &str) -> Exporting {
     std::panic::set_hook(Box::new(panicked));
+    holds::watch(held);
     Exporting(chase_sets_observability::init_only(
         SERVICE,
         build,
@@ -54,6 +58,24 @@ fn panicked(info: &PanicHookInfo<'_>) {
         file = place.map_or("", |place| place.file()),
         line = place.map_or(0, |place| place.line()),
         "The native host panicked."
+    );
+}
+
+/// The incumbent worker's histogram of how long a transaction held its context's append lock.
+fn held(hold: holds::Hold) {
+    static HELD: OnceLock<chase_sets_observability::Histogram<f64>> = OnceLock::new();
+    chase_sets_observability::duration(
+        &HELD,
+        "chase_sets_event_store_append_advisory_lock_hold_duration_ms",
+        hold.took,
+        &[
+            ("outcome", hold.outcome),
+            ("holder_kind", hold.holder),
+            ("target_context", hold.target),
+            ("source_context", hold.source),
+            ("projection", hold.projection),
+            ("subscription", hold.subscription),
+        ],
     );
 }
 
@@ -93,6 +115,21 @@ pub fn unfinished(asker: &str, error: &Error, took: Duration) {
         error = name(error),
         durationMs = u64::try_from(took.as_millis()).unwrap_or(u64::MAX),
         "A native pass did not finish."
+    );
+}
+
+/// A job's pass whose reply the worker would have refused as its runner counted it, so it
+/// was changed: what the runner counted, how many failed items got another name or code,
+/// and how many amounts were left out.
+pub fn reworded((due, ran, acted): (u64, u64, u64), renamed: usize, left_out: usize) {
+    tracing::warn!(
+        r#type = "native-host.reworded",
+        due,
+        ran,
+        acted,
+        renamed,
+        leftOut = left_out,
+        "A native job's reply was changed to one the worker accepts."
     );
 }
 

@@ -5,7 +5,8 @@
 use crate::{
     CONTEXT, alerts, decisions, flows, moderation, operators, participants, parties,
     policies::{self, Policy},
-    queue, remedies, remedy_policy, remedy_rules, remedy_terms, reported, saying, steps,
+    policy_console, queue, remedies, remedy_policy, remedy_rules, remedy_terms, reported, saying,
+    steps,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use chase_sets_policy_documents::{Definition, reads::Policy as _};
@@ -14,6 +15,7 @@ use serde_json::Value;
 
 mod attachments;
 mod cases;
+mod console;
 mod evidence;
 mod opening;
 
@@ -67,8 +69,10 @@ const LIMITS: &str = feature!("rate-limit-policy/api/rate-limit-policy-route.ts"
 const LIMIT_VALUES: &str = feature!("rate-limit-policy/domain/rate-limit-policy.ts");
 const DEADLINES: &str = feature!("support-requests/api/deadline-policy-route.ts");
 const DEADLINE_VALUES: &str = feature!("support-requests/domain/support-deadline-policy.ts");
+const CONSOLE: &str = feature!("policy-console/api/policy-console-route.ts");
 const FLOWS: &str = feature!("support-requests/domain/flow-catalog.ts");
 const CASES: &str = feature!("support-requests/api/route.ts");
+const CASE_AGENTS: &str = feature!("support-requests/api/mcp.ts");
 const CASE_ROWS: &str = feature!("support-requests/read-model/queries.ts");
 const CASE_SERVICES: &str = feature!("support-requests/api/runtime.ts");
 const CASE_ANSWERS: &str = feature!("support-requests/api/support-flow-projection.ts");
@@ -122,6 +126,12 @@ const FUNCTION: &str = "\n}\n";
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CASE_AGENTS,
+            "function readRequiredString(",
+            "",
+            0xca1c_ba22_9078_1fcc,
+        ),
         (
             EXPERIENCE,
             "function requireActor(",
@@ -1346,12 +1356,7 @@ const PARTS: [(&str, &str, &str, &str); 14] = [
         "createSupportDeadlinePolicyRoutes",
         DEADLINES,
     ),
-    (
-        "/api/platform",
-        API,
-        "createPolicyConsoleRoutes",
-        feature!("policy-console/api/policy-console-route.ts"),
-    ),
+    ("/api/platform", API, "createPolicyConsoleRoutes", CONSOLE),
     (
         "/api/platform",
         API,
@@ -1410,11 +1415,8 @@ const PARTS: [(&str, &str, &str, &str); 14] = [
 ];
 
 /// The reads that are left to the TypeScript. The README says why, and what is said of the changes.
-const LEFT: [&str; 5] = [
+const LEFT: [&str; 2] = [
     "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
-    "/api/platform/policy-console",
-    "/api/platform/policy-console/{policyKey}",
-    "/api/platform/policy-console/{policyKey}/documents/{documentId}",
     "/api/platform/provider-connections",
 ];
 
@@ -1488,7 +1490,8 @@ fn every_read_is_here_or_left_on_purpose() {
     }
     assert_eq!(mounted, PARTS.map(|(_, _, name, _)| name));
     offered.sort_unstable();
-    let rules = CONTEXT.mount.rules.iter();
+    let console = policy_console::MOUNT.rules;
+    let rules = CONTEXT.mount.rules.iter().chain(console);
     let here = rules.filter(|rule| rule.method == Method::GET);
     let here = here.map(|rule| rule.path);
     let mut known: Vec<&str> = here.chain(LEFT).chain(ELSEWHERE).collect();

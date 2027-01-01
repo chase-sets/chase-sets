@@ -11,11 +11,14 @@ mod files;
 mod freshness;
 #[cfg(test)]
 mod incumbent_tests;
+mod local_files;
 mod native;
 mod observe;
 pub mod ownership;
+pub mod policy_console;
 mod realtime;
 pub mod relay;
+pub mod schema_look;
 pub mod streams;
 pub mod wakes;
 
@@ -47,6 +50,7 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_fulfillment_api::CONTEXT,
     &chase_sets_identity_api::CONTEXT,
     &chase_sets_inventory_api::CONTEXT,
+    &local_files::CONTEXT,
     &chase_sets_marketplace_api::CONTEXT,
     &chase_sets_notifications_api::CONTEXT,
     &chase_sets_notifications_api::webhooks::CONTEXT,
@@ -56,6 +60,7 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_platform_control_api::CONTEXT,
     &chase_sets_platform_control_api::health::CONTEXT,
     &chase_sets_platform_operations_api::CONTEXT,
+    &policy_console::CONTEXT,
     &chase_sets_pricing_api::CONTEXT,
     &chase_sets_public_presence_api::CONTEXT,
     &realtime::CONTEXT,
@@ -63,22 +68,38 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_settlement_api::CONTEXT,
 ];
 
-/// Serves the app until the process is told to stop, and then until all that it holds is given back.
-pub async fn serve(listeners: Vec<TcpListener>, config: config::Config) -> io::Result<()> {
-    let (app, streams) = built(config);
-    let served = corten::serve_wrapped(listeners, caller::caller, app).await;
-    if let Some(streams) = streams {
-        streams.finish().await;
+/// The app once each context has done what it does at a start, and not served yet.
+pub struct Started {
+    app: App,
+    streams: Option<Streams>,
+}
+
+/// Starts each context. Where one of them cannot, nothing is served.
+pub async fn started(config: config::Config) -> Result<Started, String> {
+    let native = Native::new(&config);
+    native.begin().await?;
+    let (app, streams) = built(config, native);
+    Ok(Started { app, streams })
+}
+
+impl Started {
+    /// Serves the app until the process is told to stop, and then until all that it holds is given back.
+    pub async fn serve(self, listeners: Vec<TcpListener>) -> io::Result<()> {
+        let served = corten::serve_wrapped(listeners, caller::caller, self.app).await;
+        if let Some(streams) = self.streams {
+            streams.finish().await;
+        }
+        served
     }
-    served
 }
 
-/// The app with the relay outside everything else it does.
+/// The app with the relay outside everything else it does. For tests: it leaves out what the contexts do at a start.
 pub fn app(config: config::Config) -> App {
-    built(config).0
+    let native = Native::new(&config);
+    built(config, native).0
 }
 
-fn built(config: config::Config) -> (App, Option<Streams>) {
+fn built(config: config::Config, native: Native) -> (App, Option<Streams>) {
     for (route, reason) in &config.handed_back {
         tracing::warn!(
             r#type = "platform-api.native.handed-back",
@@ -88,7 +109,6 @@ fn built(config: config::Config) -> (App, Option<Streams>) {
         );
     }
     chase_sets_event_store::watch(observe::stored);
-    let native = Native::new(&config);
     if let Some(stripe) = config.stripe {
         chase_sets_stripe::keep(stripe);
     }

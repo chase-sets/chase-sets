@@ -509,14 +509,18 @@ it.skipIf(!config)(
         images?: readonly Image[] | null;
         /** Whose draft it is, if not the seller's. Null when Marketplace has none. */
         draft?: string | null;
+        /** The listing its seller made instead of the draft. */
+        own?: string;
         /** What happened to the draft since it was made. */
         since?: readonly string[];
       }>;
+      const ownListings = new Map<string, string>();
+      const listingOf = (seller: string, card: string) => ownListings.get(seller + "/" + card) ?? draftOf(seller, card);
       /** A seller who asked for the photos of these cards, all of them in inventory. */
       const selling = async (seller: string, listed: Readonly<Record<string, Card>>) => {
         await connected(seller);
         const { accountId, connectionId } = targetOf(seller);
-        for (const [card, { images = [photo(), photo()], draft, since = [] }] of Object.entries(listed)) {
+        for (const [card, { images = [photo(), photo()], draft, own, since = [] }] of Object.entries(listed)) {
           const listingId = String(120_000_000_000 + cards.size);
           cards.set(seller + "/" + card, listingId);
           if (images) ebay.listed.set(listingId, images);
@@ -541,8 +545,10 @@ it.skipIf(!config)(
             [connectionId, listingId, accountId, JSON.stringify({ tenantId: "tnt_test", userId: "usr_test" })],
           );
           if (draft === null) continue;
-          await append(inc, draftId, "created", created(draftId, draft ?? accountId));
-          for (const what of since) await append(inc, draftId, what, what === "paused" ? { reason: "seller" } : {});
+          if (own) ownListings.set(seller + "/" + card, own);
+          const made = own ?? draftId;
+          await append(inc, made, "created", created(made, draft ?? accountId));
+          for (const what of since) await append(inc, made, what, what === "paused" ? { reason: "seller" } : {});
         }
         await passed(inc, 0, seller);
         await copy();
@@ -563,13 +569,13 @@ it.skipIf(!config)(
           connectionId,
         ]);
         const names = [...cards.keys()].filter((key) => key.startsWith(seller + "/")).map((key) => key.split("/")[1]!);
-        const listingIds = names.map((card) => draftOf(seller, card));
+        const listingIds = names.map((card) => listingOf(seller, card));
         const drafts = await draftsOf(side, pictures).readDrafts({ accountId, listingIds });
         const same = new Map<string, string[]>();
         for (const card of names) {
           const row = rows.find(({ listing_id: listingId }) => listingId === numberOf(seller, card));
           const [came, lacks] = [row?.brought, row?.missed] as [readonly BroughtPhoto[], readonly MissedPhoto[]];
-          const draft = drafts.get(draftOf(seller, card));
+          const draft = drafts.get(listingOf(seller, card));
           const is = [
             row
               ? parts(
@@ -874,8 +880,8 @@ it.skipIf(!config)(
           await copy();
         };
         for (const [seller, count] of [
-          ["d-one-left", 19],
-          ["d-seller-daily", 20],
+          ["d-one-left", 79],
+          ["d-seller-daily", 80],
         ] as const) {
           await selling(seller, { card: {} });
           const [binding] = await all(
@@ -1208,6 +1214,12 @@ it.skipIf(!config)(
         await pass("j-none", "j-none");
         await slabs("j-no-list", { card: {} }, false);
         await pass("j-no-list", "j-no-list");
+        // Marketplace made no draft of these, and the seller listed the first one's item themselves.
+        await slabs("j-own", {
+          one: { card: { own: "lst_own" }, row: "added", here: [{ id: "lst_own" }] },
+          two: { card: { draft: null }, row: "added", here: [{ id: "lst_first" }, { id: "lst_second" }] },
+        });
+        await pass("j-own", "j-own");
         console.info("j: slabs that name a draft");
       });
       expect(said).toEqual(RECEIPTS);
@@ -1260,8 +1272,8 @@ const RECEIPTS: readonly string[] = [
   "d-spoiled=ran 1 1 0 | interval completed | asked 1 and for 0 pictures | processed 1 | card: waiting with damaged notes tried 1 due in 60 s, draft of 0 | calls 1 of 1",
   "d-no-census=ran 1 1 0 | interval completed | asked 0 and for 0 pictures | processed 1 | card: failed access, draft of 0",
   "d-damaged=ran 1 1 0 | interval completed | asked 0 and for 0 pictures | processed 1 | card: failed access, draft of 0",
-  "d-one-left=ran 1 1 1 | interval completed | asked 1 and for 2 pictures | processed 1 | card: done with 1+2, draft of 2 | reads 20",
-  "d-seller-daily=ran 1 1 0 | interval completed | asked 0 and for 0 pictures | processed 1 | card: failed seller-daily, draft of 0 | reads 20",
+  "d-one-left=ran 1 1 1 | interval completed | asked 1 and for 2 pictures | processed 1 | card: done with 1+2, draft of 2 | reads 80",
+  "d-seller-daily=ran 1 1 0 | interval completed | asked 0 and for 0 pictures | processed 1 | card: failed seller-daily, draft of 0 | reads 80",
   "d-app-daily=ran 1 1 0 | interval completed | asked 0 and for 0 pictures | processed 1 | card: failed app-daily, draft of 0",
   "d-paused=ran 0 0 0 | interval completed | asked 0 and for 0 pictures | processed 0 | card: waiting tried 0 due, draft of 0",
   "d-production=ran 0 0 0 | interval completed | asked 0 and for 0 pictures | processed 0 | card: waiting tried 0 due, draft of 0",
@@ -1316,4 +1328,5 @@ const RECEIPTS: readonly string[] = [
   "j-found-later=ran 1 1 1 | interval completed | asked 1 and for 2 pictures | processed 9 | 7 cards: done with 1+2, draft of 2 | 8 cards: waiting tried 2 due in 300 s, draft of 0 | closed: failed closed, draft of 0 | calls 1 of 1+1 of 1",
   "j-none=ran 1 1 0 | interval completed | asked 0 and for 0 pictures | processed 1 | card: waiting tried 1 due in 60 s, draft of 0",
   "j-no-list=ran 1 1 0 | interval completed | asked 0 and for 0 pictures | processed 1 | card: waiting tried 1 due in 60 s, draft of 0",
+  "j-own=ran 1 1 1 | interval completed | asked 1 and for 2 pictures | processed 2 | one: done with 1+2, draft of 2 | two: waiting tried 1 due in 60 s, no draft | calls 1 of 1",
 ];

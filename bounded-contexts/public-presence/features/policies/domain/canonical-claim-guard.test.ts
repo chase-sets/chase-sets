@@ -1316,7 +1316,8 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned for citing the Terms' minimum age by name in the children section instead of by line.
   // Repinned for Privacy Policy v2: the owner-approved text replaces the draft, so every section, manifest and citation
   // changed. The registration ref is now productTruthRefs[4]. C1-C7 normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "bac33040601c66c2fbc0d957af404462c81debf88bb7d1f1c54c74ad7401fe5a",
+  // The review manifest records the missing sign-up cookie disclosure. The approved v2 text is unchanged.
+  [citationFencePaths.privacyPolicy]: "a7c61d42d7c96116aa98d432dccb478601e9599deb8f3f6d6f1c3ba52e06a763",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
@@ -1637,7 +1638,7 @@ describe("canonical claim consistency guard", () => {
     // The Terms keep the same settled claim but swap one canonical citation for
     // an adjacent range that still resolves and still contains a required
     // keyword, so only the provenance-identity rule can catch it.
-    const adjacentRef = "infrastructure/stripe-payments/index.ts:1589-1627";
+    const adjacentRef = "infrastructure/stripe-payments/index.ts:1612-1650";
     expect(canonicalRefs).not.toContain(adjacentRef);
     const drifted = publicPolicyRegistry.map((entry) =>
       entry.artifact.metadata.policyKey === "terms-of-service"
