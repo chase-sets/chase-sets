@@ -15,6 +15,7 @@ describeParity(
     "cards that came back": async () => (await changes()).cameBack,
     "databases that fail": async () => (await changes()).failures,
     "somebody who was first": async () => (await changes()).heldUp,
+    "a COMMIT without an answer": async () => (await changes()).unanswered,
     "everything stored": async () => (await changes()).stored,
     "many at once, and a host that dies": async () => (await changes()).crowds,
     settings: async () => (await changes()).settings,
