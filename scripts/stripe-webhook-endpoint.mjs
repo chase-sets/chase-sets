@@ -97,7 +97,13 @@ async function requestJson(url, init, fetchImpl) {
       `${init.method ?? "GET"} ${new URL(url).pathname} returned ${response.status}: ${supportSafeDetail}`,
     );
   }
-  return text ? JSON.parse(text) : {};
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    // The parser's own message quotes the text, which can hold a signing secret.
+    throw new Error(`${init.method ?? "GET"} ${new URL(url).pathname} did not answer with JSON.`);
+  }
 }
 
 async function listWebhookEndpoints(input, fetchImpl) {
@@ -174,31 +180,50 @@ export async function verifyStripePaymentsWebhookEndpoint(input, dependencies = 
   return evaluateEndpoints(input.environment, config, endpoints);
 }
 
+const EVENT_DESTINATIONS_PATH = "/v2/core/event_destinations";
+
+// Its messages are fixed text, so nothing Stripe or fetch says can reach the output through them.
+class EventDestinationsUnreadError extends Error {}
+
+async function readEventDestinationsPage(url, input, fetchImpl) {
+  const { Authorization, "Stripe-Version": version } = stripeHeaders(input.stripeApiKey);
+  let response;
+  try {
+    response = await fetchImpl(url, { headers: { Authorization, "Stripe-Version": version }, redirect: "error" });
+  } catch {
+    throw new EventDestinationsUnreadError("the request for Stripe's event destinations failed");
+  }
+  if (!response.ok) {
+    throw new EventDestinationsUnreadError(`Stripe answered ${Number(response.status)} for its event destinations`);
+  }
+  const page = await response.json().catch(() => null);
+  const next = page?.next_page_url;
+  if (!Array.isArray(page?.data) || (next !== null && typeof next !== "string")) {
+    throw new EventDestinationsUnreadError("Stripe's list of event destinations was not readable");
+  }
+  return { data: page.data, next };
+}
+
 // /v1/webhook_endpoints does not say whose events an endpoint receives; only the v2 event destination does.
 async function listEventDestinations(input, fetchImpl) {
-  const base = input.stripeApiBase ?? "https://api.stripe.com";
+  const first = new URL(EVENT_DESTINATIONS_PATH, input.stripeApiBase ?? "https://api.stripe.com");
+  first.search = "include[0]=webhook_endpoint.url";
   const destinations = [];
-  let path = "/v2/core/event_destinations?include[0]=webhook_endpoint.url";
-  for (let page = 0; path && page < 10; page += 1) {
-    const url = new URL(path, base);
-    if (url.origin !== new URL(base).origin) {
-      throw new Error("Stripe returned a next page on another host");
+  let url = first;
+  for (let pages = 0; pages < 10; pages += 1) {
+    const { data, next } = await readEventDestinationsPage(url.toString(), input, fetchImpl);
+    destinations.push(...data);
+    if (next === null) return destinations;
+    url = URL.canParse(next, first) ? new URL(next, first) : null;
+    if (url?.origin !== first.origin || url.pathname !== first.pathname || url.username || url.password) {
+      throw new EventDestinationsUnreadError("Stripe's next page of event destinations has another address");
     }
-    const { Authorization, "Stripe-Version": version } = stripeHeaders(input.stripeApiKey);
-    const result = await requestJson(
-      url.toString(),
-      { headers: { Authorization, "Stripe-Version": version } },
-      fetchImpl,
-    );
-    destinations.push(...(result.data ?? []));
-    path = result.next_page_url;
   }
-  if (path) throw new Error("Stripe returned more than ten pages of event destinations");
-  return destinations;
+  throw new EventDestinationsUnreadError("Stripe has more than ten pages of event destinations");
 }
 
 function listensToConnectedAccounts(endpoint, destinations) {
-  const snapshots = destinations.filter((destination) => destination.event_payload !== "thin");
+  const snapshots = destinations.filter((destination) => destination?.event_payload === "snapshot");
   const exact = snapshots.filter((destination) => destination.id === endpoint.id);
   const matches = exact.length > 0 ? exact : snapshots.filter((item) => item.webhook_endpoint?.url === endpoint.url);
   const answers = new Set(
@@ -244,9 +269,7 @@ function evaluateConnectEndpoints(config, endpoints, { destinations, unread }) {
       errors.push("The Connect endpoint does not receive events from connected accounts.");
     }
     if (endpoint.listensToConnectedAccounts === "unknown") {
-      errors.push(
-        `Could not tell whether the Connect endpoint receives events from connected accounts: ${unread}.`,
-      );
+      errors.push(`Could not tell whether the Connect endpoint receives events from connected accounts: ${unread}.`);
     }
   }
   return { accountsApi: "v1", addresses, ok: errors.length === 0, errors, endpoints: found };
@@ -261,7 +284,10 @@ export async function verifyStripeWebhookEndpoints(input, dependencies = {}) {
   if (!config.connectBaseUrls) return payments;
   const sources = await listEventDestinations(input, fetchImpl).then(
     (destinations) => ({ destinations, unread: "Stripe's event destinations give no clear match" }),
-    (error) => ({ destinations: [], unread: error.message }),
+    (error) => {
+      if (!(error instanceof EventDestinationsUnreadError)) throw error;
+      return { destinations: [], unread: error.message };
+    },
   );
   const connect = evaluateConnectEndpoints(config, endpoints, sources);
   return { ...payments, ok: payments.ok && connect.ok, errors: [...payments.errors, ...connect.errors], connect };

@@ -315,9 +315,7 @@ describe("Stripe Connect webhook endpoint verification", () => {
       stripe([payments, connect({ enabled_events: ["payout.paid"] })], [destination()]),
     );
     expect(result.ok).toBe(false);
-    expect(result.errors).toEqual([
-      "The Connect endpoint is missing required events: account.updated, payout.failed.",
-    ]);
+    expect(result.errors).toEqual(["The Connect endpoint is missing required events: account.updated, payout.failed."]);
   });
 
   it("reads a subscription to every event as complete", async () => {
@@ -370,6 +368,7 @@ describe("Stripe Connect webhook endpoint verification", () => {
   it.each([
     ["nothing matches", []],
     ["only a thin destination matches", [destination({ event_payload: "thin" })]],
+    ["the destination does not say what it sends", [destination({ event_payload: undefined })]],
     ["the field is missing", [destination({ events_from: undefined })]],
     [
       "two destinations at the address disagree",
@@ -388,16 +387,46 @@ describe("Stripe Connect webhook endpoint verification", () => {
       missingRequiredEvents: [],
       listensToConnectedAccounts: "unknown",
     });
-    expect(result.errors).toEqual([expect.stringContaining("returned 403")]);
+    expect(result.errors).toEqual([expect.stringContaining("Stripe answered 403")]);
     expect(JSON.stringify(result)).not.toContain("sk_live_leaked_fixture");
   });
 
-  it("follows pages on Stripe's host and never sends the key to another", async () => {
+  const key = "sk_live_leaked_fixture";
+  it.each([
+    ["the request fails", () => Promise.reject(new Error(`cannot fetch https://${key}@stripe.test`))],
+    ["the answer is not JSON", () => new Response(`${key} is not JSON`)],
+    ["the answer is empty", () => new Response("")],
+    ["the answer has no list", () => response({})],
+    ["the list does not say whether it goes on", () => response({ data: [destination()] })],
+  ])("answers unknown, in fixed words, when %s on any page", async (_name, broken) => {
+    for (const brokenPage of [1, 2]) {
+      const result = await verifyStripeWebhookEndpoints(input, {
+        fetch: async (url) => {
+          if (url.includes("/v1/")) return response({ data: [payments, connect()], has_more: false });
+          if (brokenPage === 1 || url.includes("page=2")) return broken();
+          return response({ data: [destination()], next_page_url: "/v2/core/event_destinations?page=2" });
+        },
+      });
+      expect(result.connect.endpoints[0].listensToConnectedAccounts).toBe("unknown");
+      expect(result.ok).toBe(false);
+      expect(JSON.stringify(result)).not.toContain(key);
+    }
+  });
+
+  it("does not quote an endpoint list that is not JSON", async () => {
+    const fetch = async () => new Response("whsec_leaked_fixture");
+    await expect(verifyStripeWebhookEndpoints(input, { fetch })).rejects.toThrow(
+      /^GET \/v1\/webhook_endpoints did not answer with JSON\.$/,
+    );
+  });
+
+  it("follows pages of the same list and never sends the key to another address", async () => {
     const calls = [];
     const paged = (next) => ({
-      fetch: async (url) => {
+      fetch: async (url, init) => {
         calls.push(url);
         if (url.includes("/v1/")) return response({ data: [payments, connect()], has_more: false });
+        expect(init.redirect).toBe("error");
         return url.includes("page=2")
           ? response({ data: [destination()], next_page_url: null })
           : response({ data: [], next_page_url: next });
@@ -405,9 +434,18 @@ describe("Stripe Connect webhook endpoint verification", () => {
     });
     const followed = await verifyStripeWebhookEndpoints(input, paged("/v2/core/event_destinations?page=2"));
     expect(followed.ok).toBe(true);
-    const elsewhere = await verifyStripeWebhookEndpoints(input, paged("https://elsewhere.test/v2?page=2"));
-    expect(elsewhere.connect.endpoints[0].listensToConnectedAccounts).toBe("unknown");
-    expect(calls.some((url) => url.includes("elsewhere.test"))).toBe(false);
+    for (const next of [
+      "https://elsewhere.test/v2/core/event_destinations?page=2",
+      `https://${key}@api.stripe.com/v2/core/event_destinations?page=2`,
+      `/v2/core/${key}?page=2`,
+      "https://[",
+    ]) {
+      calls.length = 0;
+      const result = await verifyStripeWebhookEndpoints(input, paged(next));
+      expect(result.connect.endpoints[0].listensToConnectedAccounts).toBe("unknown");
+      expect(calls).toHaveLength(2);
+      expect(JSON.stringify(result)).not.toContain(key);
+    }
   });
 });
 
