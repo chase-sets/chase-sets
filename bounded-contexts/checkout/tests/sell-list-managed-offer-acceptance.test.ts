@@ -444,6 +444,37 @@ describe("Sell List acceptance of a managed Offer", () => {
     });
   });
 
+  it.each([
+    [
+      "offer_order_admission_unavailable",
+      "We can't accept offers right now. Try again in a few minutes.",
+      { status: "not-attempted", detail: "We can't accept offers right now. Try again in a few minutes." },
+    ],
+    [
+      "unavailable",
+      "The service is unavailable.",
+      {
+        status: "ambiguous",
+        detail: "We couldn't finish this item. Check what happened to it before you try again.",
+      },
+    ],
+  ])("tells the seller what Marketplace's own 503 %s means for the line", async (code, message, line) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const marketplace = createMarketplaceApiClient({
+        baseUrl: "http://localhost/api/marketplace",
+        fetch: async () => Response.json({ error: { code, message } }, { status: 503 }),
+      });
+      await expect(
+        performMarketplaceHandoff(marketplace, "slc_chk_1", [
+          reviewedSelectedOffer("managed:off_managed@2:lst_seller"),
+        ]),
+      ).rejects.toMatchObject({ message: line.detail, lines: [{ lineId: "sll_selected", ...line }] });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("keeps a selected Offer unavailable when Marketplace cannot quote its acceptance", async () => {
     const marketplace = createManagedMarketplace();
     marketplace.previewOfferAcceptanceTerms.mockRejectedValueOnce(new Error("Offer not found."));

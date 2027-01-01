@@ -16,6 +16,8 @@ chase-sets-fulfillment-postage-operation-runner = { path = "../postage-operation
 chase-sets-fulfillment-return-label-runner = { path = "../../../return-shipments/api/return-label-runner" }
 chase-sets-object-storage = { path = "../../../../../../infrastructure/object-storage/native" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# A label's image as a PDF shows it, and what a PDF holds compressed.
+flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 hmac = "0.13"
@@ -25,10 +27,11 @@ icu_collator = "=2.4.0"
 icu_locale_core = "2.4"
 # The tables of the same release that name an address.
 icu_normalizer = "2.4"
+png = "0.18"
 serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 tracing = "0.1"
 
 [dev-dependencies]

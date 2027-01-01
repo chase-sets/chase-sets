@@ -6,7 +6,7 @@ import { readable, type Answer, type Ask } from "./compare";
 const personal = /(?:^|_)(?:name|email|contact_methods)$/u;
 
 /** An answer to compare, with a digest in place of what is personal, so that no failure prints it. */
-function faceless(text: string): string {
+export function faceless(text: string): string {
   const hide = (key: string, value: unknown) =>
     personal.test(key) && value !== null && !(Array.isArray(value) && value.length === 0)
       ? `hidden ${createHash("sha256").update(JSON.stringify(value)).digest("base64url").slice(0, 12)}`

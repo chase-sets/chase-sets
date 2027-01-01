@@ -123,6 +123,7 @@ const cases = [
     { projectionWakeControls: hotEnabled, projectionWakeIntentBreakdown: [hot()], loops: [loop("scheduled")] },
   ],
   ["background saturation alone needs more evidence", "background-work-pressure", { loops: [loop("inventory-jobs")] }],
+  ["the listing senders are background work", "background-work-pressure", { loops: [loop("outbound-jobs")] }],
   [
     "missing pool counters explain low-confidence queueing; future age clamps to zero",
     "hot-lane-queueing",
