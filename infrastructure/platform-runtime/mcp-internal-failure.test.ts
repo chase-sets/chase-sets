@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
+import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { ResolvedActor } from "./auth";
-import { IDEMPOTENCY_OUTCOME_UNKNOWN } from "./idempotency";
+import { createMemoryPlatformIdempotencyStore, IDEMPOTENCY_OUTCOME_UNKNOWN } from "./idempotency";
 import { createMcpRoutes, type McpAuditRecord, type McpToolHandler } from "./mcp";
 
 const GENERAL = "Internal server error.";
@@ -97,6 +98,30 @@ describe("MCP answers to a failure", () => {
     expect(audits[0]).toMatchObject({ outcome: "failed", reason: "internal-error" });
     expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls[0]?.[0]).toContain(TOOL);
+  });
+
+  it("keeps the key of a change whose COMMIT got no answer, and does not run it again", async () => {
+    const pool = {
+      connect: async () => ({
+        query: async (sql: string) => {
+          if (sql === "COMMIT") throw coded("participation query timed out", "concurrency_conflict");
+          return { rows: [] };
+        },
+        release: () => undefined,
+      }),
+    } as unknown as PgTransactionalPool;
+    const handler = vi.fn(() => withPgTransaction(pool, async () => undefined));
+    const idempotencyStore = createMemoryPlatformIdempotencyStore();
+    const complete = vi.spyOn(idempotencyStore, "complete");
+    const { call } = appWith({ toolHandlers: { [TOOL]: handler }, idempotencyStore });
+
+    expect((await call("tools/call", payout)).result).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: `${GENERAL} ${IDEMPOTENCY_OUTCOME_UNKNOWN}` }],
+    });
+    await call("tools/call", payout);
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(complete).not.toHaveBeenCalled();
   });
 
   it.each(internal)("answers a refused admission in general words and logs it: %s", async (_name, error) => {
