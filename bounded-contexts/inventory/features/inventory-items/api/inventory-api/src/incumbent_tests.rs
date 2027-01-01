@@ -11,7 +11,9 @@ use crate::{
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
 use chase_sets_inventory_import_batch_jobs_runner::{
-    commit::EVIDENCE, conflicts::Conflict, csv::Unread,
+    commit::EVIDENCE,
+    conflicts::Conflict,
+    csv::{Quote, Unread},
 };
 use http::Method;
 use serde_json::Value;
@@ -78,6 +80,9 @@ const WAITING_IMPORTS: &str =
 const REVIEW: &str = include_str!("../../../../import-batches/domain/import-batch-review.ts");
 const PROFILES: &str = include_str!("../../../../import-batches/domain/import-source-profiles.ts");
 const IMPORT_CSV: &str = include_str!("../../../../import-batches/domain/csv.ts");
+const ADAPTERS: &str = include_str!("../../../../import-batches/domain/import-source-adapters.ts");
+const EBAY_CONFLICTS: &str =
+    include_str!("../../../../import-batches/domain/ebay-import-conflicts.ts");
 const HELD: &str = include_str!("../../../../import-batches/domain/row-held-reason.ts");
 const FIXES: &str = include_str!("../../../../import-batches/domain/row-resolve-conflict.ts");
 const SHADOW: &str = include_str!("../../../../import-batches/api/connector-shadow.ts");
@@ -272,6 +277,24 @@ fn the_typescript_is_the_one_this_follows() {
             "function rejectDryRun(",
             "\n}\n",
             0xf98a_e759_f6e5_4a24,
+        ),
+        (
+            IMPORT_AGENTS,
+            "function parseQuantityMode(",
+            "\nfunction rejectDryRun(",
+            0xe1cb_d743_64f4_c542,
+        ),
+        (
+            IMPORT_AGENTS,
+            "async function resolveDefaultStorageLocationId(",
+            "\nfunction importBatchUriParts(",
+            0x9a5f_9a3e_8bb1_7639,
+        ),
+        (
+            IMPORT_AGENTS,
+            "  const createImportBatch: McpToolHandler",
+            "\n  const getImportBatch: McpToolHandler",
+            0xd203_6a6e_c633_9fbb,
         ),
         (
             IMPORT_AGENTS,
@@ -2345,6 +2368,9 @@ fn an_agent_is_refused_in_the_same_words() {
         (ITEM_AGENTS, agent_changes::NO_DRY_ITEM),
         (INTAKE_AGENTS, agent_changes::NO_DRY_STOCK),
         (IMPORT_AGENTS, agent_changes::NO_DRY_IMPORT),
+        (IMPORT_AGENTS, agent_changes::NO_MORE),
+        (IMPORT_AGENTS, agent_changes::NO_ROW),
+        (IMPORT_AGENTS, agent_changes::NO_TEXT),
         (ITEM_AGENTS, stock_intake::NOT_CLOSED),
         (ITEM_AGENTS, agent_changes::NO_DELTA),
         (ITEM_AGENTS, agent_changes::NOT_BOUGHT),
@@ -2355,6 +2381,26 @@ fn an_agent_is_refused_in_the_same_words() {
     ] {
         let thrown = format!("throw new Error(\"{words}\");");
         assert!(source.contains(&thrown), "{words}");
+    }
+}
+
+/// What an agent is told of a file, where a seller is told more at the route.
+#[test]
+fn an_agent_is_told_the_same_of_a_file() {
+    for (source, words) in [
+        (SNAPSHOTS, agent_changes::INVALID),
+        (SNAPSHOTS, agent_changes::EMPTY),
+        (SNAPSHOTS, agent_changes::LIVE),
+        (ADAPTERS, agent_changes::NO_SOURCE),
+        (EBAY_CONFLICTS, agent_changes::CONFLICTS),
+        (IMPORT_CSV, agent_changes::ENCODING),
+        (IMPORT_CSV, agent_changes::HEADERS),
+        (IMPORT_CSV, agent_changes::COLUMNS),
+        (IMPORT_CSV, agent_changes::WITHIN),
+        (IMPORT_CSV, agent_changes::BEFORE),
+        (IMPORT_CSV, agent_changes::OPEN),
+    ] {
+        assert!(source.contains(&format!("\"{words}\"")), "{words}");
     }
 }
 
@@ -2650,7 +2696,7 @@ fn a_file_is_refused_in_the_incumbent_words() {
         ("csv.encoding", unread(Unread::Encoding)),
         ("csv.headers", unread(Unread::Headers(7))),
         ("csv.columns", unread(Unread::Columns(7))),
-        ("csv.quotes", unread(Unread::Quotes(7))),
+        ("csv.quotes", unread(Unread::Quotes(7, Quote::Open))),
         ("csv.empty", import_creates::EMPTY.into()),
         ("ebay.parent", import_creates::problem(Parent(7))),
         ("ebay.notation", import_creates::problem(Notation(7))),

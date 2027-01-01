@@ -820,6 +820,11 @@ mod tests {
         /// What asks for all that it tells of, as its catalog says, and not for the permission of its route's
         /// context, which no agent can be granted.
         const ASKS_OTHERWISE: [&str; 1] = ["channels.get-sale-earnings"];
+        /// What a change looks up for itself, for whoever may make it, by a route for those who may only look.
+        const LOOKS_UP: [(&str, &str); 1] = [(
+            "inventory.create-import-batch",
+            "/api/inventory/storage-locations",
+        )];
         let nowhere = std::path::Path::new("nowhere");
         let catalog = Catalog::new(nowhere, Some(&|_| true));
         let mut names = Vec::new();
@@ -860,9 +865,10 @@ mod tests {
                     let read = rules.find(|it| it.method == Method::GET && it.path == *path);
                     let read = read.unwrap_or_else(|| panic!("{path} is no route"));
                     assert!(!answers.stores(read), "{path} stores");
-                    assert!(
+                    assert_ne!(
                         is_as_strict(read),
-                        "{} asks for less than {path}",
+                        LOOKS_UP.contains(&(tool.name, *path)),
+                        "{} asks for less than {path}, or for no less",
                         tool.name
                     );
                 }
