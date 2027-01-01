@@ -132,7 +132,7 @@ struct Deletions {
     /// None where no notices are taken.
     told: Option<settings::Told>,
     /// None where eBay's keys cannot be asked for.
-    keys: Option<Keys>,
+    keys: Option<Arc<Keys>>,
     keyring: Option<Keyring>,
 }
 
@@ -145,7 +145,7 @@ impl Deletions {
         Self {
             db: hosted.database(CHANNELS),
             told: settings.told,
-            keys: settings.application.map(Keys::new),
+            keys: settings.application.map(|it| Arc::new(Keys::new(it))),
             keyring: settings.keyring,
         }
     }
