@@ -688,7 +688,11 @@ Delete local Secret snapshots and kubeconfig files when evidence capture is comp
 
 #### Item Shipping Measures
 
-Production finished writing `catalog_item_product_measures`, one row per Catalog Item, at 2027-01-01 08:29:53 UTC. A database restored to an earlier time can lack some of these rows. Postage finds no measures for those items, but projection readiness still passes, because the restored checkpoint is already past the events that hold the measures. No release adds the rows by itself.
+There are two cases.
+
+**An old image was deployed again.** `catalog_resolved_product_measures` is no longer written. The bootstrap of a release that still had `catalog.item-product-measures-fill` deletes the measures of every item without rows in that table, which is every item first measured since. Do not redeploy such an image, by a revert or by hand, without rebuilding the measures group afterwards as in step 2 below; the count does not find these items. A plain Helm rollback is safe if its target reads `catalog_item_product_measures`, because bootstrap hooks run only on install and upgrade.
+
+**The database was restored to a time before 2027-01-01 08:30 UTC.** Production finished writing `catalog_item_product_measures`, one row per Catalog Item, at 2027-01-01 08:29:53 UTC. A database restored to an earlier time can lack some of these rows. Postage finds no measures for those items, but projection readiness still passes, because the restored checkpoint is already past the events that hold the measures. No release adds the rows by itself.
 
 Once the workloads run on the restored database, count the items that lack their row. This reads only the Catalog database:
 

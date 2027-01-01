@@ -54,7 +54,7 @@ ALTER TABLE catalog_product_measure_profiles
 CREATE INDEX IF NOT EXISTS catalog_product_measure_profiles_status_idx
   ON catalog_product_measure_profiles (status, precedence, key);
 
--- No release writes or reads this table any more. It is dropped once no release that does can run.
+-- This release neither writes nor reads this table. It is dropped once no release that does can still run.
 CREATE TABLE IF NOT EXISTS catalog_resolved_product_measures (
   product_id text PRIMARY KEY,
   catalog_item_id text NOT NULL REFERENCES catalog_items(catalog_item_id) ON DELETE CASCADE,
