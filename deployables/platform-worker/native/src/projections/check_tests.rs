@@ -32,15 +32,10 @@ fn told(held: Vec<Refused>) -> BTreeSet<(String, &'static str)> {
 }
 
 /// What is named whatever the settings say, until it has a native runner.
-const ALWAYS: [(&str, &str); 4] = [
-    (
-        "job:catalog.source-observation-integration-jobs.lane-1",
-        "typescript-only",
-    ),
-    ("projection-generation-retention", "typescript-only"),
-    ("projection-ledger-compaction", "typescript-only"),
-    ("waiting-refunds", "typescript-only"),
-];
+const ALWAYS: [(&str, &str); 1] = [(
+    "job:catalog.source-observation-integration-jobs.lane-1",
+    "typescript-only",
+)];
 
 fn expected(parts: &[(&str, &'static str)]) -> BTreeSet<(String, &'static str)> {
     let parts = parts.iter().chain(&ALWAYS);

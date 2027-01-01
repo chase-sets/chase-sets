@@ -2,7 +2,10 @@
 //! streams go nowhere, and the worker sees only its replies and its exit code. The lines
 //! say why it ended and what a pass that did not finish ran into, by fixed names. None
 //! carries an error's text, which may quote a statement, a row or an address.
+use crate::heard::{Of, Outcome, Said, host};
 use chase_sets_projection_runner::postgres::{Error, holds};
+use chase_sets_projection_schedule::{Cause, operations::Worked};
+use chase_sets_worker_front::server;
 use std::{
     panic::PanicHookInfo,
     sync::{
@@ -23,15 +26,16 @@ pub struct Exporting(Option<chase_sets_observability::Telemetry>);
 
 /// Exports as the environment says, which the worker fills in only when it is to
 /// (`WORKER_NATIVE_TELEMETRY`). Without that nothing is said anywhere. Call it outside of an
-/// asynchronous runtime. What a linked crate logs of its own is left out.
-pub fn start(build: &str) -> Exporting {
+/// asynchronous runtime. What a linked crate logs of its own is left out. A worker that runs `alone`
+/// prints its lines where it has no collector: then nobody else speaks for it.
+pub fn start(build: &str, alone: bool) -> Exporting {
     std::panic::set_hook(Box::new(panicked));
     holds::watch(held);
-    Exporting(chase_sets_observability::init_only(
-        SERVICE,
-        build,
-        module_path!(),
-    ))
+    let telemetry = chase_sets_observability::init_only(SERVICE, build, module_path!());
+    if telemetry.is_none() && alone {
+        chase_sets_observability::print_only(module_path!());
+    }
+    Exporting(telemetry)
 }
 
 impl Drop for Exporting {
@@ -143,6 +147,277 @@ pub fn refused(asker: &str, error: &Error) {
     );
 }
 
+/// What keeps a worker without Node from starting: names of parts and variables.
+pub fn missing(lines: &[String]) {
+    tracing::error!(
+        r#type = "platform-worker.refused",
+        missing = lines.join("; "),
+        "The platform worker cannot run without Node with these settings."
+    );
+}
+
+pub fn left_out(job: &str) {
+    tracing::warn!(
+        r#type = "native-job-host.not_composed",
+        job,
+        "Native job not started; this worker does not run the job."
+    );
+}
+
+pub fn no_port(port: u16) {
+    tracing::error!(
+        r#type = "platform-worker.listen_failed",
+        port,
+        "The platform worker could not listen."
+    );
+}
+
+pub fn started(port: u16, worker_id: &str, profile: &str) {
+    tracing::info!(
+        r#type = "platform-worker.started",
+        port,
+        workerId = worker_id,
+        runtimeProfile = profile,
+        workerKind = "platform-worker",
+        runtime = "native",
+        "Platform worker listening."
+    );
+}
+
+pub fn no_heartbeat(cause: Cause) {
+    tracing::error!(
+        r#type = "platform-worker.heartbeat.failed",
+        cause = cause.word(),
+        "Platform worker heartbeat failed."
+    );
+}
+
+pub fn refunds_unread(cause: Cause) {
+    tracing::warn!(
+        r#type = "platform-worker.waiting-refunds.unread",
+        cause = cause.word(),
+        "Waiting refunds could not be read."
+    );
+}
+
+/// The end of the worker's front.
+pub fn front(told: server::Told) {
+    match told {
+        server::Told::DrainStarted { requests } => tracing::info!(
+            r#type = "process.draining_started",
+            requests,
+            "Process graceful shutdown started."
+        ),
+        server::Told::TimedOut { requests } => tracing::warn!(
+            r#type = "process.shutdown.timeout",
+            requests,
+            "Process graceful shutdown timed out."
+        ),
+        server::Told::Stopped { after } => tracing::info!(
+            r#type = "process.shutdown.completed",
+            durationMs = u64::try_from(after.as_millis()).unwrap_or(u64::MAX),
+            "Process graceful shutdown completed."
+        ),
+    }
+}
+
+/// The schedule took none of the groups: `group` is the one it does not run as it was named.
+pub fn refused_group(group: &str) {
+    tracing::error!(
+        r#type = "native-schedule.refused_groups",
+        group,
+        "The native host refused the schedule; no group is polled until it takes it."
+    );
+}
+
+pub fn refused_job(job: &str) {
+    tracing::error!(
+        r#type = "native-job-schedule.refused_jobs",
+        job,
+        "The native host refused the schedule of its jobs; none of them runs until it takes it."
+    );
+}
+
+/// What came of an operation that an operator asked for.
+pub fn worked(runner: &str, worked: &Worked) {
+    match worked {
+        Worked::Nothing => {}
+        Worked::Succeeded => tracing::info!(
+            r#type = "platform-worker.operation.succeeded",
+            runner,
+            "An operator's operation is done."
+        ),
+        Worked::Cancelled => tracing::info!(
+            r#type = "platform-worker.operation.cancelled",
+            runner,
+            "An operator's operation was cancelled."
+        ),
+        Worked::Failed { words, queued } => tracing::error!(
+            r#type = "platform-worker.runner.failed",
+            runnerGroup = "operations",
+            runner,
+            runnerKind = "job",
+            reason = words,
+            queued,
+            "Platform worker runner failed."
+        ),
+    }
+}
+
+/// What the host's schedules told, under the types the TypeScript worker logs it with.
+pub fn said(said: &Said) {
+    match said {
+        Said::Started(Of::Groups) => tracing::info!(
+            r#type = "native-schedule.started",
+            "The native schedule started."
+        ),
+        Said::Started(Of::Jobs) => tracing::info!(
+            r#type = "native-job-schedule.started",
+            "The native schedule of jobs started."
+        ),
+        Said::Refused { contexts, misfits } => tracing::error!(
+            r#type = "native-schedule.refused",
+            contexts = contexts.join(","),
+            misconfigured = misfits.join(","),
+            "Databases refuse the native host; the groups and jobs that use them wait until they answer."
+        ),
+        Said::RefusedNoMore => tracing::info!(
+            r#type = "native-schedule.refused_ended",
+            "Every database answers the native host again."
+        ),
+        Said::Unread { contexts } => tracing::warn!(
+            r#type = "native-schedule.unread",
+            contexts = contexts.join(","),
+            "The native schedule left contexts unread; the groups that use them wait."
+        ),
+        Said::UnreadNoMore => tracing::info!(
+            r#type = "native-schedule.unread_ended",
+            "The native schedule reads every context again."
+        ),
+        Said::Due(true) => tracing::info!(
+            r#type = "native-jobs.due_unread_ended",
+            "Which native jobs are due is read again."
+        ),
+        Said::Due(false) => tracing::warn!(
+            r#type = "native-jobs.due_unread",
+            "Which native jobs are due could not be read; none begins until it can."
+        ),
+        Said::Unconfirmed {
+            group,
+            stage,
+            cause,
+            code,
+        } => tracing::warn!(
+            r#type = format!("{}.pass_unconfirmed", host(group)),
+            stage,
+            cause,
+            code,
+            "Native group host pass was not confirmed."
+        ),
+        Said::Slow {
+            group,
+            outcome,
+            ms,
+            processed,
+        } => tracing::warn!(
+            r#type = format!("{}.pass_timing", host(group)),
+            outcome,
+            runMs = ms,
+            processed,
+            "A native host pass was slow or did not apply."
+        ),
+        Said::Recovery {
+            group,
+            outcome,
+            reason,
+        } => recovery(
+            &format!("{}.recovery_{}", host(group), outcome.word()),
+            *outcome,
+            reason.as_deref(),
+        ),
+        Said::JobRan {
+            job,
+            counts: [due, ran, acted],
+            ms,
+            amounts,
+            alarms,
+        } => {
+            const DONE: &str = "Native scheduled job completed.";
+            let kind = job.as_str();
+            match alarms {
+                true => tracing::warn!(
+                    r#type = kind,
+                    runtime = "native",
+                    due,
+                    ran,
+                    acted,
+                    runMs = ms,
+                    amounts,
+                    "{DONE}"
+                ),
+                false => tracing::info!(
+                    r#type = kind,
+                    runtime = "native",
+                    due,
+                    ran,
+                    acted,
+                    runMs = ms,
+                    amounts,
+                    "{DONE}"
+                ),
+            }
+        }
+        Said::JobWarns {
+            kind,
+            words,
+            amounts,
+        } => tracing::warn!(r#type = kind, runtime = "native", amounts, "{words}"),
+        Said::JobItemFailed { job, item, code } => tracing::error!(
+            r#type = job.as_str(),
+            runtime = "native",
+            item,
+            errorCode = code,
+            "Native scheduled job item failed; the job runs again when it is next due."
+        ),
+        Said::JobFailed { job, words } => tracing::error!(
+            r#type = "platform-worker.runner.failed",
+            runnerGroup = "native-jobs",
+            runner = job,
+            runnerKind = "job",
+            reason = words,
+            "Platform worker runner failed."
+        ),
+        Said::JobLeaseLost { job } => tracing::warn!(
+            r#type = "platform-worker.runner.lease_lost",
+            runnerGroup = "native-jobs",
+            runner = job,
+            runnerKind = "job",
+            "A native job's lease was lost while it ran."
+        ),
+    }
+}
+
+fn recovery(kind: &str, outcome: Outcome, reason: Option<&str>) {
+    match outcome {
+        Outcome::Failed => tracing::error!(
+            r#type = kind,
+            reason,
+            "Native projection group recovery did not finish; it retries with backoff."
+        ),
+        Outcome::Blocked => tracing::warn!(
+            r#type = kind,
+            reason,
+            "Native projection group rebuild waits for a blocked stream; its other streams stay current."
+        ),
+        Outcome::Recovered => {
+            tracing::warn!(r#type = kind, "Native projection group recovered.");
+        }
+        Outcome::Contended => tracing::info!(
+            r#type = kind,
+            "Native projection group recovery is waiting for the group lease."
+        ),
+    }
+}
 fn name(error: &Error) -> &'static str {
     match error {
         Error::Identity => "identity",

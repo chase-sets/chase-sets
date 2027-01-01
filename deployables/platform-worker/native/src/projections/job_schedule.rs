@@ -182,6 +182,10 @@ impl<'a> JobSchedule<'a> {
         self.running.get()
     }
 
+    pub fn names(&self) -> impl Iterator<Item = &'static str> {
+        self.jobs.iter().map(|job| job.name)
+    }
+
     /// Whether the turn a job has been given must be left unused: the schedule that asked
     /// for it ended while it waited.
     pub fn called_off(&self, name: &str) -> bool {

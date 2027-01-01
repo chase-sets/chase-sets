@@ -1,0 +1,106 @@
+import {
+  cleanupRuntimeProjectionGenerations,
+  compactRuntimeSubscriptionLedgers,
+  eventSubscriptionSchemaSql,
+} from "@chase-sets/bounded-context-runtime";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestPools,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { expect, it } from "vitest";
+import { createSchemaRoles, parityFixture, schemaPool, withNativeProgram } from "./native-program-parity.test-support";
+
+/** Each role has the schema of its name. */
+const roles = ["upkeep_incumbent", "upkeep_native"] as const;
+const asked = ["long", "edge", "young", "new"];
+
+/** `long` needs several batches, and not one event of `edge` but the first is old enough. */
+const seed = `INSERT INTO event_subscription_checkpoints
+    (checkpoint_key, projection_name, source_context_name, subscription_version, last_global_position, updated_at)
+  SELECT key, key, 'catalog', 1, position, now()
+  FROM (VALUES ('long', 35000), ('edge', 10001), ('young', 10000), ('unasked', 35000)) AS at (key, position);
+  INSERT INTO event_subscription_applications
+    (projection_key, event_id, stream_id, stream_version, global_position, event_type, status, started_at, updated_at)
+  SELECT key, 'evt_' || position, 'catalog.item-1', position + 1, position, 'catalog.item.created',
+    CASE position % 5000 WHEN 7 THEN 'poison' WHEN 8 THEN 'transient' WHEN 9 THEN 'started' ELSE 'applied' END,
+    now(), now()
+  FROM (VALUES ('long', 35000), ('edge', 40), ('young', 40), ('new', 40), ('unasked', 40)) AS of (key, last)
+  CROSS JOIN LATERAL generate_series(0, last) AS position;
+  INSERT INTO event_projection_group_generations
+    (target_context_name, projection_name, active_generation, previous_generation, previous_generation_retain_until, state, updated_at)
+  SELECT 'catalog', name, 3, previous, now() + until, 'active', now() - interval '1 day'
+  FROM (VALUES ('over', 2, interval '-1 s'), ('kept', 2, interval '1 day'), ('only', NULL, NULL)) AS of (name, previous, until)`;
+
+async function left(db: PgTransactionalPool) {
+  const ledger = await db.query(
+    `SELECT projection_key, status, count(*)::int AS count, min(global_position)::int AS first, max(global_position)::int AS last
+     FROM event_subscription_applications GROUP BY 1, 2 ORDER BY 1, 2`,
+  );
+  const generations = await db.query(
+    `SELECT projection_name, previous_generation, previous_generation_retain_until IS NULL AS over,
+       updated_at > now() - interval '1 hour' AS written
+     FROM event_projection_group_generations ORDER BY 1`,
+  );
+  return { ledger: ledger.rows, generations: generations.rows };
+}
+
+const config = parityFixture("PROJECTION_UPKEEP", "projection_upkeep_parity");
+it.skipIf(!config)(
+  "looks after the projections' tables as the TypeScript worker does",
+  async () => {
+    if (!config) throw new Error("missing projection upkeep fixture");
+    const pools = createMultiContextTestPools({ admin: config.url.href });
+    try {
+      const passwords = await createSchemaRoles(pools.admin, config, roles);
+      const [incumbent, native] = roles.map((role) => schemaPool(pools.admin, role)) as [
+        PgTransactionalPool,
+        PgTransactionalPool,
+      ];
+      for (const [i, db] of [incumbent, native].entries()) {
+        await db.query(eventSubscriptionSchemaSql);
+        await db.query(seed);
+        await db.query(`GRANT SELECT, DELETE ON event_subscription_applications TO ${roles[i]};
+        GRANT SELECT ON event_subscription_checkpoints TO ${roles[i]};
+        GRANT SELECT, UPDATE ON event_projection_group_generations TO ${roles[i]}`);
+      }
+      const mountedContexts = [{ contextName: "catalog", pool: incumbent }] as never;
+      await compactRuntimeSubscriptionLedgers({
+        mountedContexts,
+        subscriptionRunners: asked.map((checkpointKey) => ({ checkpointKey, targetContextName: "catalog" })) as never,
+      });
+      expect(
+        await cleanupRuntimeProjectionGenerations({
+          mountedContexts,
+          projectionGroups: [{ targetContextName: "catalog" }],
+        }),
+      ).toBe(1);
+
+      await withNativeProgram(config, roles, passwords, async ({ tell, next }, urls) => {
+        const at = { role: "upkeep_native", url: urls[1] };
+        for (const question of [{ ...at, checkpoints: asked }, at]) {
+          tell(JSON.stringify(question));
+          expect(await next()).toEqual({ answer: true });
+        }
+      });
+      const expected = await left(incumbent);
+      expect(await left(native)).toEqual(expected);
+      const rows = expected.ledger.filter(({ status }) => status === "applied");
+      expect(rows.map(({ projection_key, first }) => [projection_key, first])).toEqual([
+        ["edge", 2],
+        ["long", 25_001],
+        ["new", 0],
+        ["unasked", 0],
+        ["young", 0],
+      ]);
+      expect(expected.generations.map(({ over, written }) => [over, written])).toEqual([
+        [false, false],
+        [true, false],
+        [true, true],
+      ]);
+    } finally {
+      await closeMultiContextTestPools(pools);
+    }
+  },
+  120_000,
+);

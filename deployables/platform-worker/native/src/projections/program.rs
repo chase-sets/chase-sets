@@ -1,0 +1,441 @@
+//! The worker without Node: this program alone, with the worker's own settings. It starts the host in
+//! its own process and does around it what the TypeScript worker does: it starts the two schedules,
+//! works off what operators ask for, looks after the projections' tables, and shows itself through
+//! the front (see the crate `chase-sets-worker-front`). Where a part that the settings ask for has
+//! no native runner, or is not among those handed to it, it does not start and says which.
+use crate::{
+    care, check,
+    config::Config,
+    heard::{self, Heard, Of, Said},
+    known,
+    leased::{Leased, Pace},
+    operator::Requests,
+    operator_runs::Runners,
+    schedule::Scheduler,
+    telemetry, wait_stop,
+    worker::{Start, Worker},
+};
+use chase_sets_projection_runner::postgres::append;
+use chase_sets_projection_schedule::{
+    Cause, Failure,
+    operations::Limits,
+    postgres::{operations::Operations, upkeep::Upkeep},
+    schedule::Scheduled,
+};
+use chase_sets_worker_front::{
+    Unverified,
+    heartbeat::{self, Identity},
+    postgres::Postgres,
+    server::Server,
+};
+use chase_sets_worker_settings::{Profile, Settings, Turns};
+use serde_json::{Map, Value, json};
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::{net::TcpListener, sync::watch, time::sleep};
+
+const KIND: &str = "platform-worker";
+/// How long requests that are still open may take once the work has ended.
+const GRACE: Duration = Duration::from_secs(30);
+/// Between two tries to write the first heartbeat.
+const AGAIN: Duration = Duration::from_secs(1);
+
+pub struct Program {
+    settings: Settings,
+    /// Its name among the workers, by which its leases are its own.
+    owner: String,
+    /// What its host is started with.
+    given: BTreeMap<String, String>,
+    left_out: Vec<&'static str>,
+    heard: RefCell<Heard>,
+}
+
+impl Program {
+    /// What these variables say, or one line for each thing that keeps the worker from starting. No
+    /// line holds a value. `sockets` is the host's directory.
+    pub fn read(
+        env: &dyn Fn(&str) -> Option<String>,
+        sockets: &str,
+        has_file: &dyn Fn(&str) -> bool,
+    ) -> Result<Self, Vec<String>> {
+        let settings = Settings::read(env).map_err(|why| vec![format!("settings: {why}")])?;
+        let owner = settings.worker_id.clone().unwrap_or_else(named);
+        let worker = Worker {
+            settings: &settings,
+            env,
+            owner: &owner,
+            sockets,
+            has_file,
+        };
+        let mut missing = check::held(&worker);
+        let start = match worker.start() {
+            Ok(start) if missing.is_empty() => start,
+            Ok(_) => return Err(check::lines(missing)),
+            Err(refused) => {
+                missing.extend(refused);
+                return Err(check::lines(missing));
+            }
+        };
+        Ok(Self::new(settings, owner, start))
+    }
+
+    fn new(settings: Settings, owner: String, start: Start) -> Self {
+        Self {
+            owner,
+            given: start.given,
+            left_out: start.left_out,
+            heard: RefCell::default(),
+            settings,
+        }
+    }
+
+    fn config(&self) -> Option<Config> {
+        Config::load(|name| self.given.get(name).cloned())
+    }
+
+    /// Runs `host` with its settings behind the worker's front, until it ends or `asked` to.
+    pub async fn run(
+        &self,
+        asked: watch::Receiver<bool>,
+        host: impl AsyncFnOnce(Config, watch::Receiver<bool>) -> Result<(), ()>,
+    ) -> Result<(), ()> {
+        for job in &self.left_out {
+            telemetry::left_out(job);
+        }
+        let (own, hosts) = (self.config().ok_or(())?, self.config().ok_or(())?);
+        let contexts = own.schedule_contexts().ok_or(())?;
+        let board = Postgres::new(own.schedule_control().ok_or(())?, &contexts);
+        let port = self.settings.port;
+        let listener = TcpListener::bind(("0.0.0.0", port)).await;
+        let listener = listener.map_err(|_| telemetry::no_port(port))?;
+        telemetry::started(port, &self.owner, profile(self.settings.profile));
+
+        let who = Identity {
+            worker_id: &self.owner,
+            worker_kind: KIND,
+        };
+        let ended = watch::Sender::new(false);
+        let over = || {
+            let (asked, ended) = (asked.clone(), ended.subscribe());
+            async {
+                tokio::select! {
+                    () = wait_stop(asked) => {}
+                    () = wait_stop(ended) => {}
+                }
+            }
+        };
+        let working = async {
+            // Until its first line is there, nobody counts on what this worker can read.
+            while let Err(failure) = heartbeat::beat(&board, who, self).await {
+                telemetry::no_heartbeat(failure.cause);
+                tokio::select! {
+                    () = sleep(AGAIN) => {}
+                    () = wait_stop(asked.clone()) => {}
+                }
+                if *asked.borrow() {
+                    ended.send_replace(true);
+                    return Ok(());
+                }
+            }
+            let hosting = async {
+                let done = host(hosts, asked.clone()).await;
+                ended.send_replace(true);
+                done
+            };
+            let lease = self.settings.pace.lease;
+            let every = heartbeat::every(Duration::from_millis(whole(lease)));
+            let failed = |failure: Failure| telemetry::no_heartbeat(failure.cause);
+            let beating = heartbeat::keep(&board, who, self, every, over(), failed);
+            tokio::join!(hosting, beating).0
+        };
+        let server = Server {
+            worker: self,
+            board: &board,
+            grace: GRACE,
+        };
+        let drained = wait_stop(ended.subscribe());
+        let serving = server.run(listener, over(), drained, telemetry::front);
+        tokio::join!(working, serving).0
+    }
+
+    /// What the TypeScript worker asks of the host from outside. Ends once all of it has ended after
+    /// `stop`, which it says itself when a schedule ends before: nobody else would start it again.
+    pub async fn work(
+        &self,
+        scheduler: &Scheduler<'_>,
+        config: &Config,
+        stop: &watch::Sender<bool>,
+    ) -> Result<(), ()> {
+        let pace = self.settings.pace;
+        let turns = match self.settings.turns {
+            Turns::One => "one",
+            Turns::Small => "small",
+        };
+        let names = scheduler.names();
+        let lines = known::schedule(&names, whole(pace.poll), turns);
+        let lines = lines.map_err(telemetry::refused_group)?;
+        let lines = lines.join("\n") + "\n";
+        let groups = scheduler.groups(&lines).await.ok_or(())?;
+
+        let targets = groups.iter();
+        let targets = targets.map(|(i, scheduled)| scheduler.target(*i, &scheduled.group));
+        let requests = Requests::new(targets.collect(), scheduler.databases());
+        let control = config.schedule_control().ok_or(())?;
+        let contexts = config.schedule_contexts().ok_or(())?;
+        let limits = self.limits();
+        let store = Operations::new(control, &self.owner, limits);
+        let leased = || Leased {
+            board: scheduler.databases().control,
+            owner: &self.owner,
+            pace: Pace {
+                poll: Duration::from_millis(whole(pace.poll)),
+                ttl_ms: whole(pace.lease),
+                renew_ms: whole(pace.renewal),
+            },
+        };
+        let runners = Runners {
+            leased: leased(),
+            store: &store,
+            groups: &requests,
+            limits,
+        };
+        let care = leased();
+
+        let driven = async |verb: &str, lines: &str, told: &dyn Fn(&str)| {
+            scheduler.driven(verb, lines, stop.subscribe(), told).await;
+            match stop.send_replace(true) {
+                true => Ok(()),
+                false => Err(()),
+            }
+        };
+        let hear_groups = |line: &str| self.hear_group(line);
+        let hear_jobs = |line: &str| hear_job(line, config);
+        let jobs = self.jobs(scheduler.jobs.names());
+        let compact = async || {
+            for (context, address) in &contexts {
+                let checkpoints = checkpoints(&groups, context);
+                if !checkpoints.is_empty() {
+                    let tables = Upkeep::new(*address).ok_or(Cause::Refused)?;
+                    tables.compact(&checkpoints).await?;
+                }
+            }
+            Ok(())
+        };
+        let forget = async || {
+            for (context, address) in &contexts {
+                if !checkpoints(&groups, context).is_empty() {
+                    let tables = Upkeep::new(*address).ok_or(Cause::Refused)?;
+                    tables.forget().await?;
+                }
+            }
+            Ok(())
+        };
+        let refunds = async {
+            let payments = contexts.iter().find(|(context, _)| *context == "payments");
+            if let Some(payments) = payments.and_then(|(_, address)| Upkeep::new(*address)) {
+                let environment = self.settings.deployment.name();
+                let unread = telemetry::refunds_unread;
+                care::refunds(&payments, environment, stop.subscribe(), unread).await;
+            }
+        };
+        let count = self.settings.operations.runners;
+        let (groups_ended, jobs_ended, (), (), ()) = tokio::join!(
+            driven("schedule.run", &lines, &hear_groups),
+            driven("jobs.run", &jobs, &hear_jobs),
+            runners.serve(
+                usize::try_from(whole(count)).unwrap_or(1),
+                stop.subscribe(),
+                &telemetry::worked
+            ),
+            care::upkeep(&care, stop.subscribe(), compact, forget),
+            refunds,
+        );
+        groups_ended.and(jobs_ended)
+    }
+
+    fn limits(&self) -> Limits {
+        let of = |ms: f64| Duration::from_millis(whole(ms));
+        let (pace, set) = (self.settings.pace, self.settings.operations);
+        Limits {
+            claim: of(pace.lease) * 4,
+            renew: of(pace.renewal),
+            retry: of(set.limit),
+            rebuild: of(set.rebuild_limit),
+            attempts: i32::try_from(whole(set.attempts)).unwrap_or(i32::MAX),
+            first_wait: of(set.backoff),
+            longest_wait: of(set.backoff_at_most),
+            patience: of(set.lease_wait),
+        }
+    }
+
+    /// The lines that start the schedule of these jobs.
+    fn jobs(&self, names: impl Iterator<Item = &'static str>) -> String {
+        let pace = self.settings.pace;
+        let start = json!({ "start": {
+            "pollMs": whole(pace.poll),
+            "leaseTtlMs": whole(pace.lease),
+            "leaseRenewMs": whole(pace.renewal),
+        } });
+        let jobs = names.map(|name| json!({ "job": name }));
+        jobs.chain([start])
+            .map(|line| format!("{line}\n"))
+            .collect()
+    }
+
+    fn hear_group(&self, line: &str) {
+        let said = match line {
+            "started" => Some(Said::Started(Of::Groups)),
+            line => {
+                let now = || append::now().unwrap_or_default();
+                match self.heard.borrow_mut().group(line, now) {
+                    Some(said) => said,
+                    None => return telemetry::refused_group(line),
+                }
+            }
+        };
+        said.iter().for_each(telemetry::said);
+    }
+}
+
+fn hear_job(line: &str, config: &Config) {
+    if line == "started" {
+        return telemetry::said(&Said::Started(Of::Jobs));
+    }
+    let interval = |name: &str| {
+        let job = config.jobs.iter().find(|job| job.job.name() == name)?;
+        Some(job.interval_ms)
+    };
+    match heard::job(line, interval) {
+        Some(said) => said.iter().for_each(telemetry::said),
+        None => telemetry::refused_job(line),
+    }
+}
+
+/// Those of the groups that write a context.
+fn checkpoints<'g>(groups: &'g [(usize, Scheduled)], context: &str) -> Vec<&'g str> {
+    let groups = groups.iter().map(|(_, scheduled)| &scheduled.group);
+    let members = groups.filter(|group| group.context == context);
+    let members = members.flat_map(|group| &group.members);
+    members.map(|member| member.checkpoint).collect()
+}
+
+impl chase_sets_worker_front::Worker for Program {
+    fn unverified(&self) -> Option<Unverified> {
+        self.heard.borrow().unverified()
+    }
+
+    fn status(&self) -> Map<String, Value> {
+        let native = |names: &[String]| -> Value {
+            let names = names.iter();
+            names
+                .map(|name| (name.clone(), json!({ "mode": "native" })))
+                .collect()
+        };
+        Map::from_iter([
+            (
+                "runtimeProfile".into(),
+                profile(self.settings.profile).into(),
+            ),
+            ("workerKind".into(), KIND.into()),
+            ("runtime".into(), "native".into()),
+            (
+                "nativeProjectionGroups".into(),
+                native(&self.settings.groups),
+            ),
+            ("nativeJobs".into(), native(&self.settings.jobs)),
+            (
+                "nativeProjectionRecovery".into(),
+                self.heard.borrow().health(),
+            ),
+        ])
+    }
+
+    fn heartbeat(&self) -> Map<String, Value> {
+        Map::from_iter([
+            (
+                "runtimeProfile".into(),
+                profile(self.settings.profile).into(),
+            ),
+            ("runtime".into(), "native".into()),
+            ("consumedEventTypes".into(), known::consumed().clone()),
+        ])
+    }
+}
+
+fn profile(profile: Profile) -> &'static str {
+    match profile {
+        Profile::Landing => "landing",
+        Profile::Proof => "proof",
+        Profile::Public => "public",
+    }
+}
+
+/// The whole milliseconds or the count in a setting, which is above zero.
+fn whole(number: f64) -> u64 {
+    (number as u64).max(1)
+}
+
+/// As the TypeScript worker names itself: no two that live at once have one name.
+fn named() -> String {
+    format!("{KIND}-{}-{}", std::process::id(), base36(since_epoch()))
+}
+
+fn since_epoch() -> u128 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| since.as_millis())
+}
+
+fn base36(mut number: u128) -> String {
+    let mut digits = Vec::new();
+    loop {
+        digits.push(b"0123456789abcdefghijklmnopqrstuvwxyz"[(number % 36) as usize]);
+        number /= 36;
+        if number == 0 {
+            break;
+        }
+    }
+    digits
+        .iter()
+        .rev()
+        .map(|digit| char::from(*digit))
+        .collect()
+}
+
+/// A directory for the host's sockets that only this process's user can open. It goes with this.
+pub struct Sockets(PathBuf);
+
+impl Sockets {
+    pub fn new() -> io::Result<Self> {
+        let name = format!(
+            "chase-sets-{}-{}",
+            std::process::id(),
+            base36(since_epoch())
+        );
+        let path = std::env::temp_dir().join(name);
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&path)?;
+        Ok(Self(path))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Sockets {
+    fn drop(&mut self) {
+        // The host has removed what it put there. What another one left is not this one's.
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
+#[cfg(all(test, unix))]
+#[path = "program_tests.rs"]
+mod tests;

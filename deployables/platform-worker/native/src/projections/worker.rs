@@ -59,13 +59,6 @@ pub struct Start {
     pub given: Given,
     /// The listed jobs that run in no worker with these settings, as in the TypeScript one: for a switch
     /// that is off, an interval that is none, or an account there is no need for.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "For the log of a worker without Node, which is not built yet."
-        )
-    )]
     pub left_out: Vec<&'static str>,
 }
 

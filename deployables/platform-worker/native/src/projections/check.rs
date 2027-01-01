@@ -29,14 +29,6 @@ const UNPORTED: [(&str, Runs); 2] = [
     }),
 ];
 
-/// What else a worker with groups runs, and only in TypeScript: two runners of the projections' own
-/// tables, and what an alert on refunds that wait reads.
-const UNPORTED_CARE: [&str; 3] = [
-    "projection-ledger-compaction",
-    "projection-generation-retention",
-    "waiting-refunds",
-];
-
 /// The durable work whose number of lanes each variable says.
 const LANES: [(&str, &str); 10] = [
     (
@@ -117,10 +109,15 @@ pub async fn check(env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
             found.push(of("databases", "not-asked"));
         }
     }
+    lines(found)
+}
+
+/// One line for each of them, in order.
+pub fn lines(mut found: Vec<Refused>) -> Vec<String> {
     found.sort();
     found.dedup();
-    let lines = found.iter();
-    lines
+    let found = found.iter();
+    found
         .map(|Refused { part, reason }| format!("{part}: {reason}"))
         .collect()
 }
@@ -131,7 +128,7 @@ fn of(part: impl Into<String>, reason: &'static str) -> Refused {
 }
 
 /// What would run in Node with these settings, and what of them only Node heeds.
-fn held(worker: &Worker<'_>) -> Vec<Refused> {
+pub fn held(worker: &Worker<'_>) -> Vec<Refused> {
     let settings = worker.settings;
     if settings.profile == Profile::Landing {
         return Vec::new();
@@ -151,7 +148,6 @@ fn held(worker: &Worker<'_>) -> Vec<Refused> {
         };
         held.push(of(job, reason));
     }
-    held.extend(UNPORTED_CARE.map(|name| of(name, "typescript-only")));
     let ignored = projections().filter(|name| settings.wakes_ignored_for.contains(name));
     held.extend(ignored.map(|projection| of(projection, "ignored-wakes")));
     held

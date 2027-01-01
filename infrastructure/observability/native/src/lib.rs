@@ -176,6 +176,19 @@ pub fn init_only(
     init_from(service_name, service_version, Some(module))
 }
 
+/// Where [`init_only`] found no collector: stdout lines alone, of this module.
+pub fn print_only(module: &'static str) {
+    let stdout = tracing_subscriber::fmt::layer()
+        .with_target(false)
+        .with_ansi(false);
+    // Another subscriber is there already where this fails, and prints what it prints.
+    let _ = tracing_subscriber::registry()
+        .with(LevelFilter::INFO)
+        .with(filter_fn(move |meta| is_of(Some(module), meta)))
+        .with(stdout)
+        .try_init();
+}
+
 fn init_from(
     service_name: &str,
     service_version: &str,
@@ -481,6 +494,23 @@ pub fn inject() -> Vec<(&'static str, String)> {
 /// meter provider.
 pub fn counter(cell: &'static OnceLock<Counter<u64>>, name: &'static str) -> &'static Counter<u64> {
     cell.get_or_init(|| global::meter(SCOPE).u64_counter(name).build())
+}
+
+/// A value that is read at each export, for each set of labels, in the TypeScript hosts' scope. Call it
+/// once, after [`init`].
+pub fn gauge<const N: usize>(
+    name: &'static str,
+    read: impl Fn() -> [(f64, Vec<KeyValue>); N] + Send + Sync + 'static,
+) {
+    let gauge = global::meter(SCOPE).f64_observable_gauge(name);
+    // The provider keeps the callback; what is returned only names it.
+    let _ = gauge
+        .with_callback(move |observer| {
+            for (value, labels) in read() {
+                observer.observe(value, &labels);
+            }
+        })
+        .build();
 }
 
 /// How long something took, in the TypeScript hosts' scope, under the name and the labels they record it by.

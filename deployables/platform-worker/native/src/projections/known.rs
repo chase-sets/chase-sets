@@ -13,14 +13,13 @@ pub fn consumed() -> &'static Value {
 
 /// The lines that name these groups to the schedule, in the order of their first turns, and the one
 /// that starts it. Else the first group that is not among the known ones.
-pub fn schedule<'n>(
-    groups: &[&'n str],
-    poll_ms: u64,
-    turns: &str,
-) -> Result<Vec<String>, &'n str> {
+pub fn schedule<'n>(groups: &[&'n str], poll_ms: u64, turns: &str) -> Result<Vec<String>, &'n str> {
     let known = || FILE["groups"].as_array().into_iter().flatten();
     let is = |line: &Value, name: &str| line["group"] == name;
-    if let Some(unknown) = groups.iter().find(|name| !known().any(|line| is(line, name))) {
+    if let Some(unknown) = groups
+        .iter()
+        .find(|name| !known().any(|line| is(line, name)))
+    {
         return Err(unknown);
     }
     let named = known().filter(|line| groups.iter().any(|name| is(line, name)));
@@ -65,7 +64,10 @@ mod tests {
         let all: Vec<&str> = own.chain(shared).chain(several).collect();
         let lines = schedule(&all, 1_000, "one").expect("known groups");
         assert!(lines.iter().all(|line| asked(line).is_some()));
-        assert_eq!(lines.len(), FILE["groups"].as_array().map_or(0, Vec::len) + 1);
+        assert_eq!(
+            lines.len(),
+            FILE["groups"].as_array().map_or(0, Vec::len) + 1
+        );
     }
 
     #[test]
@@ -79,6 +81,10 @@ mod tests {
     #[test]
     fn a_worker_reads_events() {
         let consumed = consumed().as_array().expect("a list");
-        assert!(consumed.iter().any(|name| name == "catalog.category.created"));
+        assert!(
+            consumed
+                .iter()
+                .any(|name| name == "catalog.category.created")
+        );
     }
 }

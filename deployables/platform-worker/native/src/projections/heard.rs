@@ -306,7 +306,9 @@ fn said(job: String, ran: Ran<'_>, interval: i32, ms: u64) -> Vec<Said> {
         });
     }
     let is_some = |amount: &&str| {
-        let value = amount.split_once(':').and_then(|(_, value)| value.parse().ok());
+        let value = amount
+            .split_once(':')
+            .and_then(|(_, value)| value.parse().ok());
         value.is_some_and(|value: f64| value > 0.0)
     };
     if let Some((kind, words)) = warning

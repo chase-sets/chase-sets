@@ -37,8 +37,14 @@ fn a_database_counts_as_reached_once_it_has_answered_passes_and_looks() {
     let steps = [
         (refused(&["auth", "ordering"], &["auth"]), None),
         (unread(&["pricing"]), None),
-        (looked(), unverified(&["auth", "ordering", "pricing"], &["auth"])),
-        (refused(&["auth"], &["auth"]), unverified(&["auth", "pricing"], &["auth"])),
+        (
+            looked(),
+            unverified(&["auth", "ordering", "pricing"], &["auth"]),
+        ),
+        (
+            refused(&["auth"], &["auth"]),
+            unverified(&["auth", "pricing"], &["auth"]),
+        ),
         (unread(&[]), unverified(&["auth"], &["auth"])),
         (refused(&[], &[]), unverified(&[], &[])),
         // One that answered before does not count again.
@@ -68,9 +74,14 @@ fn what_refuses_or_stays_unread_is_said_until_it_ends() {
     assert_eq!(
         said,
         [
-            Said::Unread { contexts: contexts() },
+            Said::Unread {
+                contexts: contexts()
+            },
             Said::UnreadNoMore,
-            Said::Refused { contexts: contexts(), misfits },
+            Said::Refused {
+                contexts: contexts(),
+                misfits
+            },
             Said::RefusedNoMore,
         ]
     );
@@ -81,9 +92,7 @@ fn a_group_is_degraded_until_it_has_recovered() {
     let failed = json!({
         "event": "failed", "group": "cart", "stage": "run", "cause": "database", "code": "40001",
     });
-    let recovery = |outcome: &str, reason: Value| {
-        json!({ "event": "recovery", "group": "cart", "outcome": outcome, "reason": reason })
-    };
+    let recovery = |outcome: &str, reason: Value| json!({ "event": "recovery", "group": "cart", "outcome": outcome, "reason": reason });
     let (known, said) = heard(&[failed.clone(), recovery("contended", Value::Null)]);
     assert_eq!(
         said[0],
@@ -106,19 +115,30 @@ fn a_group_is_degraded_until_it_has_recovered() {
     assert_eq!(known.health()["status"], "healthy");
     let outcome = Outcome::Recovered;
     let (group, reason) = ("cart".into(), None);
-    assert_eq!(said, [Said::Recovery { group, outcome, reason }]);
+    assert_eq!(
+        said,
+        [Said::Recovery {
+            group,
+            outcome,
+            reason
+        }]
+    );
 }
 
 #[test]
 fn only_a_pass_that_is_slow_or_failed_is_said() {
-    let ran = |outcome: &str, ms: u64| {
-        json!({ "event": "ran", "group": "cart", "outcome": outcome, "runMs": ms, "processed": 3 })
-    };
-    let (_, said) = heard(&[ran("applied", 9_999), ran("applied", 10_000), ran("failed", 5)]);
+    let ran = |outcome: &str, ms: u64| json!({ "event": "ran", "group": "cart", "outcome": outcome, "runMs": ms, "processed": 3 });
+    let (_, said) = heard(&[
+        ran("applied", 9_999),
+        ran("applied", 10_000),
+        ran("failed", 5),
+    ]);
     let times: Vec<u64> = said
         .iter()
         .map(|said| match said {
-            Said::Slow { ms, processed: 3, .. } => *ms,
+            Said::Slow {
+                ms, processed: 3, ..
+            } => *ms,
             other => panic!("{other:?}"),
         })
         .collect();
@@ -128,7 +148,13 @@ fn only_a_pass_that_is_slow_or_failed_is_said() {
 #[test]
 fn a_line_nobody_knows_is_none() {
     let now = String::new;
-    for line in ["", "[]", "{}", r#"{"event":"other"}"#, r#"{"event":"failed","group":"cart"}"#] {
+    for line in [
+        "",
+        "[]",
+        "{}",
+        r#"{"event":"other"}"#,
+        r#"{"event":"failed","group":"cart"}"#,
+    ] {
         assert!(Heard::default().group(line, now).is_none(), "{line}");
         assert!(job(line, |_| None).is_none(), "{line}");
     }
@@ -136,7 +162,10 @@ fn a_line_nobody_knows_is_none() {
 
 fn ended(name: &str, reply: &str) -> Vec<Said> {
     let line = json!({ "event": "ended", "job": name, "token": "7", "reply": reply, "runMs": 12 });
-    let is_lane = |name: &str| JOBS.iter().any(|job| job.name() == name && job.schedule.is_lane());
+    let is_lane = |name: &str| {
+        JOBS.iter()
+            .any(|job| job.name() == name && job.schedule.is_lane())
+    };
     let interval = |name: &str| Some(if is_lane(name) { 1_000 } else { 60_000 });
     job(&line.to_string(), interval).expect("a known line")
 }
@@ -164,14 +193,20 @@ fn a_job_says_what_it_did_and_what_failed() {
     };
     assert_eq!(
         ended(lane, "ran 3 1 1 a.1=40001 b=-"),
-        [item("a.1", Some("40001")), item("b", None), ran(lane, [3, 1, 1], "", false)]
+        [
+            item("a.1", Some("40001")),
+            item("b", None),
+            ran(lane, [3, 1, 1], "", false)
+        ]
     );
 }
 
 #[test]
 fn a_job_that_found_trouble_says_so() {
-    let (liability, payouts) =
-        ("settlement.liability-reconciliation", "settlement.payout-reconciliation");
+    let (liability, payouts) = (
+        "settlement.liability-reconciliation",
+        "settlement.payout-reconciliation",
+    );
     let alarms = |said: &[Said]| matches!(said, [Said::JobRan { alarms: true, .. }]);
     assert!(alarms(&ended(liability, "ran 1 1 1 shortfallAmount:3.00")));
     assert!(!alarms(&ended(liability, "ran 1 1 0")));
@@ -185,7 +220,10 @@ fn a_job_that_found_trouble_says_so() {
     assert_eq!(warns("ran 2 2 1 waitingAmount:0.00"), None);
     let kind = "settlement.payout-review-attention";
     let amounts = "waitingAmount:2.00 otherAmount:0.00";
-    assert_eq!(warns(&format!("ran 2 2 1 {amounts}")), Some((kind, amounts.into())));
+    assert_eq!(
+        warns(&format!("ran 2 2 1 {amounts}")),
+        Some((kind, amounts.into()))
+    );
 }
 
 #[test]
@@ -193,8 +231,14 @@ fn the_jobs_schedule_is_read_whole() {
     let said = |line: Value| job(&line.to_string(), |_| None).expect("a known line");
     assert_eq!(said(looked()), []);
     assert_eq!(said(json!({ "event": "began", "job": "a" })), []);
-    assert_eq!(said(json!({ "event": "due", "read": false })), [Said::Due(false)]);
-    assert_eq!(said(json!({ "event": "lost", "job": "a" })), [Said::JobLeaseLost { job: "a".into() }]);
+    assert_eq!(
+        said(json!({ "event": "due", "read": false })),
+        [Said::Due(false)]
+    );
+    assert_eq!(
+        said(json!({ "event": "lost", "job": "a" })),
+        [Said::JobLeaseLost { job: "a".into() }]
+    );
     let failed = json!({ "event": "failed", "job": "a", "token": null, "message": "It failed." });
     let (job, words) = ("a".into(), "It failed.".into());
     assert_eq!(said(failed), [Said::JobFailed { job, words }]);
