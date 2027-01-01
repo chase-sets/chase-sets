@@ -79,6 +79,12 @@ pub trait SubscriptionBatchTarget<T>: SubscriptionPageTarget<T> {
     fn owes_next(&self) -> bool {
         false
     }
+    /// Whether a write failed that a handler had left to be sent together with others, asked
+    /// once for each transaction. The fact it belongs to is not known, so each fact of the
+    /// page then has a transaction of its own, where the failure is that fact's.
+    fn must_part(&mut self) -> bool {
+        false
+    }
     /// Run only the handler. With a cascade controller, also report whether
     /// it visited a site. Cleanup/ledger errors are not handler failures.
     /// `shared_page` is true when other events share the transaction, so an
@@ -349,6 +355,7 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
         Ok(done) => return Ok(done),
         Err(cause) => cause,
     };
+    let part = db.must_part();
     if let Err(error) = db.rollback().await {
         return Err(ApplySubscriptionPageError::PageTransaction(Rollback {
             cause: Box::new(cause),
@@ -373,6 +380,7 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
             }
             None
         }
+        Handler { .. } | Streams(_) | Defer(_) | Ledger(ApplicationError::Query(_)) if part => None,
         Handler { index, error } => {
             let retained = match classify(&error).kind {
                 SubscriptionHandlerFailureKind::Permanent => {
