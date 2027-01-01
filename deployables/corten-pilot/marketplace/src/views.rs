@@ -389,7 +389,7 @@ pub const SECURITY: &[Component] =
 /// forms are in. Each dialog opens with `command="show-modal"`, which needs no script.
 pub const TEAM: &[Component] = &[platform::ui::select::Select, platform::ui::dialog::Dialog, RecordCard, Fold, TeamPage];
 /// The user's agreements (`/account/consents`), a card each.
-pub const CONSENTS: &[Component] = &[platform::ui::dialog::Dialog, RecordCard];
+pub const CONSENTS: &[Component] = &[platform::ui::dialog::Dialog, platform::ui::checkbox::Checkbox, RecordCard];
 /// The account's reviews (`/account/reviews`, `/received`, `/written` and a review's own page):
 /// their stylesheet, what a review is drawn with, and corten-ui's handler that makes a refused Report
 /// review's dialog modal.

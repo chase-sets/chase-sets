@@ -6,6 +6,7 @@ use platform::{
     buttons::{outline, primary},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        checkbox::Checkbox,
         empty_state::EmptyState,
     },
 };
@@ -86,6 +87,7 @@ pub fn ConsentsPage<'a>(t: ConsentsMsg, p: Pilot, clock: Clock, viewer: &'a View
 fn Review<'a>(t: ConsentsMsg, p: Pilot, item: &'a Agreement, back: Option<&'a str>) -> impl Render {
     let f = ConsentInput::FIELDS;
     let (name, href) = policy(t, p, &item.policy_key);
+    let confirm = p.account_pages_agreements_confirm(&name).to_string();
     let about = match Policy::of(&item.policy_key) {
         Some(Policy::Terms) => p.account_pages_agreements_terms(),
         Some(Policy::Privacy) => p.account_pages_agreements_privacy(),
@@ -100,7 +102,7 @@ fn Review<'a>(t: ConsentsMsg, p: Pilot, item: &'a Agreement, back: Option<&'a st
                 <p>{p.account_pages_agreements_other_account()}</p>
             }
             if let Some(href) = &href {
-                <p><a href={href}>{p.account_pages_agreements_open(&name)}</a></p>
+                <p><a class={outline()} href={href}>{p.account_pages_agreements_open(&name)}</a></p>
                 if item.can_accept {
                     <form method="post" action={url::Consents::default()}>
                         <input type="hidden" name={f.intent} value="agree">
@@ -112,10 +114,9 @@ fn Review<'a>(t: ConsentsMsg, p: Pilot, item: &'a Agreement, back: Option<&'a st
                             <input type="hidden" name={f.back} value={back}>
                         }
                         <RecordActions>
-                            <label>
+                            <Checkbox label={&confirm}>
                                 <input type="checkbox" name={f.agree} value="yes" required>
-                                " "{p.account_pages_agreements_confirm(&name)}
-                            </label>
+                            </Checkbox>
                             <button class={primary()} type="submit">{p.account_pages_agreements_save()}</button>
                         </RecordActions>
                     </form>
