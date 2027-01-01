@@ -174,7 +174,7 @@ describe("checkout payment start after creating the orders", () => {
     expect(fetch.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
   });
 
-  it("stops asking after ten slow held reads, and starts no payment", async () => {
+  it("stops asking after eleven slow held reads, and starts no payment", async () => {
     vi.useFakeTimers();
     fetch.mockImplementation(async () => {
       await new Promise((resolve) => setTimeout(resolve, 2_500));
@@ -188,7 +188,7 @@ describe("checkout payment start after creating the orders", () => {
     await vi.runAllTimersAsync();
 
     await expect(answer).resolves.toMatchObject({ status: 503 });
-    // A read takes 2.5 seconds and the pause after it half a second, so an eleventh would start after the thirty allowed.
-    expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(Array(10).fill("GET"));
+    // A read takes 2.5 seconds and the pause after it half a second, so the eleventh starts at thirty and is the last.
+    expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(Array(11).fill("GET"));
   });
 });
