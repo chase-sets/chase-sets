@@ -168,6 +168,12 @@ pub(crate) const DESCRIBED: &str = "SELECT
      LEFT JOIN marketplace_catalog_items AS catalog_item
        ON catalog_item.catalog_item_id = item.catalog_catalog_item_id
      WHERE item.item_id = $1";
+/// Whether one of these listings is there and was not removed.
+pub(crate) const LISTED: &str = "SELECT EXISTS (SELECT 1 FROM unnest($1::text[]) AS other(stream_id)
+     WHERE EXISTS (SELECT 1 FROM event_store_events AS event
+         WHERE event.stream_id = other.stream_id AND event.event_type = 'marketplace.listing.created')
+       AND NOT EXISTS (SELECT 1 FROM event_store_events AS event
+         WHERE event.stream_id = other.stream_id AND event.event_type = 'marketplace.listing.withdrawn'))";
 /// An account's history, as Identity's own repository loads it.
 const HISTORY: &str = "SELECT event_type, payload FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version";
 
@@ -342,10 +348,13 @@ async fn create(
     let account = &message.authority.account_id;
     let recorded = Recorded::read(recorded.ok_or(Refused::Failed)?)?;
     supply(handler, message, &recorded).await?;
+    if draft::made(snapshot) {
+        unlisted(handler, message, capacity).await?;
+    }
     let row = supplied(handler, message).await?;
     let described = describe(handler, &snapshot.inventory_item_id).await?;
     if !matches!(described.measure, Value::Object(_) | Value::Array(_)) {
-        return Err(Refused::Rejected.into());
+        return Err(Refused::Unmeasured.into());
     }
 
     let resolved = now()?;
@@ -522,6 +531,27 @@ pub async fn identified(handler: &Handler<'_>, account: &str) -> Result<Option<A
         })
         .await?;
     Ok(draft::seller(&history).unwrap_or_default())
+}
+
+/// `assertItemUnlisted`: the draft of an item its own row made can come late, and its seller
+/// may have listed the item meanwhile. Every listing of such an item is in its registry.
+async fn unlisted(handler: &Handler<'_>, message: &Message, capacity: &str) -> Result<(), Fault> {
+    let history = handler.target_stream(capacity).await?;
+    let known = listing::registry(&history, &message.snapshot.inventory_item_id);
+    let mut others = known.map_err(|_| Refused::Failed)?;
+    others.retain(|id| *id != message.listing);
+    if others.is_empty() {
+        return Ok(());
+    }
+    let streams: Vec<_> = others
+        .iter()
+        .map(|id| format!("{}{id}", listing::STREAM))
+        .collect();
+    let listed = rows(handler, LISTED, &[&streams]).await?;
+    if column::<bool>(listed.first().ok_or(Error::State)?, 0)? {
+        return Err(Refused::Rejected.into());
+    }
+    Ok(())
 }
 
 /// The version of the item's registry and the listings it has to be told of,

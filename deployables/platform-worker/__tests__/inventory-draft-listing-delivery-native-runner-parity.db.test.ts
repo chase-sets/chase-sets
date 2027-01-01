@@ -1020,6 +1020,24 @@ it.skipIf(!config)(
         await deliver("g-waits");
         await due("g-bare");
         await deliver("g-measured");
+        // The seller listed the item themselves before its draft came.
+        await committed("g-taken");
+        const own = { listingId: "lst_g-own", inventoryItemId: "inv_g-taken" };
+        await wrote("marketplace", "marketplace.listing-lst_g-own", [
+          ["marketplace.listing.created", { ...(await draft("b-plain")), ...own }],
+        ]);
+        await wrote("marketplace", "marketplace.inventory-listing-capacity-inv_g-taken", [
+          [
+            "marketplace.inventory-listings.registered",
+            { inventoryItemId: own.inventoryItemId, listingIds: [own.listingId] },
+          ],
+        ]);
+        await news();
+        await deliver("g-taken");
+        await wrote("marketplace", "marketplace.listing-lst_g-own", [["marketplace.listing.withdrawn", {}]]);
+        await news();
+        await due("g-taken");
+        await deliver("g-untaken");
         await committed("g-unlisted", { catalogItemId: "cat_none", productId: "cat_none::" });
         await deliver("g-unlisted");
         await enqueue(message("g-unrecorded"));
@@ -1526,10 +1544,12 @@ const RECEIPTS: string[] = [
   "f-carded=ran 1 0 0 failed.imr_f-carded.1=inventory-draft-conflict | 1 | ",
   "f-other-user=ran 1 0 0 failed.imr_f-other-user.1=inventory-draft-conflict | 1 | ",
   "f-moved=ran 1 0 0 failed.imr_f-moved.1=inventory-draft-conflict | 1 | ",
-  "g-unmeasured=ran 1 0 0 requeued.imr_g-bare.1=listing-rejected | 1 | ",
+  "g-unmeasured=ran 1 0 0 requeued.imr_g-bare.1=shipping-measure-pending | 1 | ",
   "g-waits=ran 0 0 0 | 0 | ",
   "g-measured=ran 1 1 1 | 1 | g-bare+inventory-listings.registered lst_g-bare+listing.created",
-  "g-unlisted=ran 1 0 0 requeued.imr_g-unlisted.1=listing-rejected | 1 | ",
+  "g-taken=ran 1 0 0 requeued.imr_g-taken.1=listing-rejected | 1 | ",
+  "g-untaken=ran 1 1 1 | 1 | g-taken+inventory-listings.registered lst_g-taken+listing.created",
+  "g-unlisted=ran 1 0 0 requeued.imr_g-unlisted.1=shipping-measure-pending | 1 | ",
   "g-unrecorded=ran 1 0 0 requeued.imr_g-unrecorded.1=unexpected-failure | 1 | ",
   "g-theirs=ran 1 0 0 requeued.imr_g-theirs.1=unexpected-failure | 1 | ",
   "g-supplied=ran 1 0 0 requeued.imr_g-supplied.1=unexpected-failure | 1 | ",

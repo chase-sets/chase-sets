@@ -1500,6 +1500,17 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     if (availableQuantity < 1) throw new MarketplaceListingDomainError("out-of-stock", "Nothing is left to sell.");
   }
 
+  /**
+   * The draft of an item its own row made can come late, and its seller may have listed the item meanwhile. Every
+   * Listing of such an item is in its registry.
+   */
+  async function assertItemUnlisted(inventoryItemId: string, draftId: string) {
+    const { state } = await inventoryListingCapacityRepository.load(inventoryListingCapacityStreamId(inventoryItemId));
+    const others = await loadInventoryListings(state.listingIds.filter((registered) => registered !== draftId));
+    if (others.some((other) => other.state.listingId !== null && other.state.status !== "withdrawn"))
+      throw new MarketplaceListingDomainError("already-listed", "This stock already has a Listing.");
+  }
+
   async function raiseListingFollowingStock(listingId: string) {
     const { state: listing } = await repository.load(`marketplace.listing-${listingId}`);
     if (listing.status !== "active" || !listing.followsStock || !listing.accountId) return;
@@ -2742,6 +2753,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         shipFromCode: params.shipFromCode,
         shipFromAddress: params.shipFromAddress,
       });
+      const newItem = params.inventoryItemId === inventoryItemIdForDraftRow(params.importRowId);
+      if (newItem) await assertItemUnlisted(params.inventoryItemId, params.listingIdOverride);
       const result = await createListingWithSource(
         {
           idempotencyKey: createHash("sha256")
@@ -2758,10 +2771,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         },
         context,
         {
-          creationSource:
-            params.inventoryItemId === inventoryItemIdForDraftRow(params.importRowId)
-              ? "inventory-new-item-draft"
-              : "inventory-import-draft",
+          creationSource: newItem ? "inventory-new-item-draft" : "inventory-import-draft",
         },
       );
       assert(result.feeQuoteFingerprint, "Listing fee quote fingerprint is missing.");
