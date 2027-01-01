@@ -1,10 +1,11 @@
 //! Money an account added by card, which its wallet keeps apart from what it
 //! earned (`domain/prepaid.ts`): a lot for each funding, what holds and refunds
 //! set aside in it, and what a lost card dispute takes back.
-use super::{Event, Posting, Wallet, amount, format_cents, member, optional, signed_cents};
+use super::{Event, Hold, Posting, Wallet, amount, format_cents, member, optional, signed_cents};
 use crate::Stop;
+use chase_sets_projection_runner::time::{self, Parsed};
 use serde_json::{Map, Value, json};
-use std::iter::once;
+use std::{collections::BTreeMap, iter::once};
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -31,6 +32,93 @@ pub enum Prepaid {
     /// A credit that gives back what this entry spent of it
     /// (`refundOfLedgerEntryId`).
     Returns(String),
+}
+
+/// When the money of each lot can first be spent, as Payments answered it for one decision
+/// (`PrepaidSpendRule`). A lot it does not name waits, and so does everything under the default
+/// one, which is for when nobody can say. The wait is of new spending only.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rule {
+    /// The time it decides for.
+    at: Option<i64>,
+    spendable: BTreeMap<String, String>,
+}
+
+impl Rule {
+    /// `at`, and by funding when its money can be spent.
+    pub fn new(at: &str, spendable: impl IntoIterator<Item = (String, String)>) -> Self {
+        Self {
+            at: moment(at),
+            spendable: spendable.into_iter().collect(),
+        }
+    }
+
+    /// `isWaiting`. A time that cannot be read waits.
+    fn waits(&self, funding: &str) -> bool {
+        let from = self.spendable.get(funding).and_then(|from| moment(from));
+        !from.zip(self.at).is_some_and(|(from, at)| from <= at)
+    }
+}
+
+fn moment(text: &str) -> Option<i64> {
+    match time::parse(text) {
+        Parsed::Ms(at) => Some(at),
+        _ => None,
+    }
+}
+
+/// What one lot adds to what can be spent once its wait is over (`WalletWaitingPrepaid`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    pub funding: String,
+    /// Its amount, as money is written.
+    pub amount: String,
+    /// None when nobody could say.
+    pub spendable: Option<String>,
+}
+
+/// A funding that Payments is asked about, and when it was credited.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Funding {
+    pub id: String,
+    pub captured: String,
+}
+
+/// Where a spend takes money added by card from, for `drawPrepaidPortions`.
+pub(super) struct Source<'a> {
+    /// What its hold set aside, which pays first.
+    pub(super) reserved: &'a [Portion],
+    /// Whether that hold is still active in the wallet that is drawn from.
+    pub(super) is_held: bool,
+    /// The most it takes of what nothing set aside.
+    pub(super) fresh: i64,
+    pub(super) rule: &'a Rule,
+    /// What the spend can use of available balance. What it needs past that it takes from
+    /// the lots that wait, so that no account owes while it has the money. None never takes
+    /// from those.
+    pub(super) available: Option<i64>,
+}
+
+/// The lots a spend draws from: each with what nothing sets aside in it, and what the spend
+/// takes.
+struct Drawing<'a> {
+    need: i64,
+    lots: Vec<(&'a Lot, i64, i64)>,
+}
+
+impl Drawing<'_> {
+    /// Takes up to `limit` of a lot, and says how much that was.
+    fn take(&mut self, at: usize, limit: i64, is_held: bool) -> i64 {
+        let (_, free, cents) = &mut self.lots[at];
+        let limit = if is_held { limit } else { limit.min(*free) };
+        let part = limit.min(self.need).max(0);
+        if !is_held {
+            *free -= part;
+        }
+        *cents += part;
+        self.need -= part;
+        part
+    }
 }
 
 /// The part of an amount that one lot pays for.
@@ -272,24 +360,76 @@ impl Wallet {
         (lot.left - self.set_aside(&lot.funding)).max(0)
     }
 
-    /// `prepaidSpendableAmount`: what nothing set aside in the open lots.
-    pub(super) fn open_lots(&self) -> i64 {
+    /// What nothing set aside in the lots no dispute has closed.
+    fn open_lots(&self, can_spend: impl Fn(&Lot) -> bool) -> i64 {
         let lots = self.added.lots.iter();
-        let open = lots.filter(|lot| !self.added.closed(&lot.funding));
+        let open = lots.filter(|lot| !self.added.closed(&lot.funding) && can_spend(lot));
         open.map(|lot| self.unreserved(lot)).sum()
     }
 
-    /// `prepaidRefundableAmount`: what can go back to a card, less what the account owes.
+    /// `prepaidRefundableAmount`: what can go back to a card, less what the account owes. Money
+    /// that waits can.
     pub(super) fn refundable(&self) -> i64 {
         let owed = (self.held - self.available).max(0);
-        (self.open_lots() - owed).max(0)
+        (self.open_lots(|_| true) - owed).max(0)
     }
 
-    /// `walletSpendableBalanceAmount`: what a purchase can take. It is what nothing
-    /// set aside in the open lots, and available balance less what holds reserve of
-    /// it, which money owed lowers.
-    pub fn spendable(&self) -> String {
-        format_cents((self.open_lots() + self.available - self.held).max(0))
+    /// `walletSpendableBalanceAmount` in cents: what a purchase can take. It is what nothing
+    /// set aside in the open lots that do not wait, and available balance less what holds
+    /// reserve of it, which money owed lowers.
+    pub(super) fn spendable_cents(&self, rule: &Rule) -> i64 {
+        let added = self.open_lots(|lot| !rule.waits(&lot.funding));
+        (added + self.available - self.held).max(0)
+    }
+
+    pub fn spendable(&self, rule: &Rule) -> String {
+        format_cents(self.spendable_cents(rule))
+    }
+
+    /// `waitingPrepaidLots`: what each open lot that waits would add, the oldest first.
+    pub fn waiting(&self, rule: &Rule) -> Vec<Waiting> {
+        let lots = self.added.lots.iter();
+        let waiting =
+            lots.filter(|lot| !self.added.closed(&lot.funding) && rule.waits(&lot.funding));
+        let told = waiting.map(|lot| (lot, self.unreserved(lot)));
+        told.filter(|(_, cents)| *cents > 0)
+            .map(|(lot, cents)| Waiting {
+                funding: lot.funding.clone(),
+                amount: format_cents(cents),
+                spendable: rule.spendable.get(&lot.funding).cloned(),
+            })
+            .collect()
+    }
+
+    /// The fundings a rule has to answer for (`prepaidSpendRuleFor`): those with money left.
+    pub fn fundings(&self) -> Vec<Funding> {
+        let left = self.added.lots.iter().filter(|lot| lot.left > 0);
+        left.map(|lot| Funding {
+            id: lot.funding.clone(),
+            captured: lot.charged[2].as_str().unwrap_or_default().to_owned(),
+        })
+        .collect()
+    }
+
+    /// The same for a purchase that has happened (`settledSpendRule`): none when its active
+    /// hold covers the amount, because that decided what pays.
+    pub fn fundings_past(&self, hold: Option<&str>, cents: i64) -> Result<Vec<Funding>, Stop> {
+        let mut holds = self.holds.iter().filter(|own| own.active);
+        if let Some(own) = hold.and_then(|id| holds.find(|own| own.id == id))
+            && cents <= signed_cents(&own.amount).ok_or(Stop::Poison)?
+        {
+            return Ok(Vec::new());
+        }
+        Ok(self.fundings())
+    }
+
+    /// The same for an entry, which asks about none when it is no spend.
+    pub fn fundings_of(&self, posting: &Posting<'_>) -> Result<Vec<Funding>, Stop> {
+        match &posting.prepaid {
+            Prepaid::Spends => self.fundings_past(None, posting.cents),
+            Prepaid::Hold(id) => self.fundings_past(Some(id), posting.cents),
+            Prepaid::Untouched | Prepaid::Returns(_) => Ok(Vec::new()),
+        }
     }
 
     /// The portions an entry moves, and what they are of. The rest of its amount is
@@ -297,21 +437,17 @@ impl Wallet {
     pub(super) fn portions<'a>(
         &self,
         posting: &'a Posting<'_>,
+        rule: &Rule,
     ) -> Result<(Vec<Portion>, Origin<'a>), Stop> {
         let cents = posting.cents;
         Ok(match (&posting.prepaid, posting.credit) {
             _ if posting.pending => (Vec::new(), None),
-            (Prepaid::Spends, false) => (self.draw(cents, &[], cents), None),
+            (Prepaid::Spends, false) => (self.draw_for(cents, None, true, rule)?, None),
             (Prepaid::Hold(id), false) => {
                 let mut holds = self.holds.iter();
-                match holds.find(|hold| hold.active && hold.id == id.as_str()) {
-                    None => (self.draw(cents, &[], cents), None),
-                    Some(hold) => {
-                        let held = signed_cents(&hold.amount).ok_or(Stop::Poison)?;
-                        let portions = self.draw(cents, &hold.portions, cents - held);
-                        (portions, Some(("spendHoldId", id)))
-                    }
-                }
+                let hold = holds.find(|hold| hold.active && hold.id == id.as_str());
+                let origin = hold.map(|_| ("spendHoldId", id.as_str()));
+                (self.draw_for(cents, hold, true, rule)?, origin)
             }
             (Prepaid::Returns(id), true) => (
                 self.returned(id, cents),
@@ -321,61 +457,64 @@ impl Wallet {
         })
     }
 
-    /// `drawPrepaidPortions` for a spend of `amount`: what its hold reserved, even
-    /// in a lot a dispute has closed since, and then up to `fresh` that nothing
-    /// set aside in an open lot. The oldest lot is first in both.
-    pub(super) fn draw(&self, amount: i64, reserved: &[Portion], fresh: i64) -> Vec<Portion> {
-        let mut need = amount;
-        let mut drawn: Vec<_> = self.added.lots.iter().map(|lot| (lot, 0)).collect();
-        for portion in reserved {
-            let mut lots = drawn.iter_mut();
-            if let Some((_, cents)) = lots.find(|(lot, _)| lot.funding == portion.funding) {
-                let part = portion.cents.min(need);
-                *cents += part;
-                need -= part;
-            }
-        }
-        let mut fresh = fresh.clamp(0, need);
-        for (lot, cents) in &mut drawn {
-            if !self.added.closed(&lot.funding) {
-                let part = self.unreserved(lot).min(fresh);
-                *cents += part;
-                fresh -= part;
-            }
-        }
-        let drawn = drawn.into_iter().filter(|(_, cents)| *cents > 0);
-        let portion = |(lot, cents): (&Lot, i64)| Portion {
-            funding: lot.funding.clone(),
+    /// What a spend that has happened takes of the lots, with the hold placed for it
+    /// (`heldSpend`). One that is not held any more ended in the same command: what it set
+    /// aside still pays, and is among what nothing sets aside now.
+    pub(super) fn draw_for(
+        &self,
+        cents: i64,
+        hold: Option<&Hold>,
+        is_held: bool,
+        rule: &Rule,
+    ) -> Result<Vec<Portion>, Stop> {
+        let of_hold = |hold: &Hold| signed_cents(&hold.amount).ok_or(Stop::Poison);
+        let held = hold.map(of_hold).transpose()?;
+        let own = hold.and_then(|hold| hold.available).or(held);
+        let own = own.filter(|_| is_held).unwrap_or(0);
+        Ok(self.draw(
             cents,
-        };
-        drawn.map(portion).collect()
+            &Source {
+                reserved: hold.map_or(&[], |hold| &hold.portions),
+                is_held,
+                fresh: held.map_or(cents, |held| cents - held),
+                rule,
+                // `availableForSpend`: what no other hold reserves.
+                available: Some(self.available - self.held + own),
+            },
+        ))
     }
 
-    /// `drawPrepaidPortions` for a spend whose hold has ended (`reservedStillHeld` is
-    /// false): what the hold reserved is among what nothing sets aside now, so neither
-    /// part takes more of a lot than that.
-    pub(super) fn draw_released(&self, amount: i64, reserved: &[Portion]) -> Vec<Portion> {
-        let mut need = amount;
+    /// `drawPrepaidPortions` for a spend of `amount`: what its hold reserved, even in a lot a
+    /// dispute has closed since, and then up to `fresh` that nothing set aside in an open lot.
+    /// The oldest lot is first in both.
+    pub(super) fn draw(&self, amount: i64, source: &Source<'_>) -> Vec<Portion> {
         let lots = self.added.lots.iter();
-        let mut drawn: Vec<_> = lots.map(|lot| (lot, self.unreserved(lot), 0)).collect();
-        let mut take = |(_, left, cents): &mut (&Lot, i64, i64), limit: i64| {
-            let part = limit.min(*left).min(need);
-            *left -= part;
-            *cents += part;
-            need -= part;
+        let mut drawing = Drawing {
+            need: amount,
+            lots: lots.map(|lot| (lot, self.unreserved(lot), 0)).collect(),
         };
-        for portion in reserved {
-            let mut lots = drawn.iter_mut();
-            if let Some(lot) = lots.find(|(lot, ..)| lot.funding == portion.funding) {
-                take(lot, portion.cents);
+        for portion in source.reserved {
+            let mut lots = self.added.lots.iter();
+            if let Some(at) = lots.position(|lot| lot.funding == portion.funding) {
+                drawing.take(at, portion.cents, source.is_held);
             }
         }
-        for lot in &mut drawn {
-            if !self.added.closed(&lot.0.funding) {
-                take(lot, i64::MAX);
+        let mut fresh = source.fresh.max(0);
+        // What the spend's own hold set aside in available balance is paid from there.
+        let from_available = drawing.need - fresh;
+        let mut take_fresh = |fresh: &mut i64, waits: bool| {
+            for (at, lot) in self.added.lots.iter().enumerate() {
+                if !self.added.closed(&lot.funding) && source.rule.waits(&lot.funding) == waits {
+                    *fresh -= drawing.take(at, *fresh, false);
+                }
             }
+        };
+        take_fresh(&mut fresh, false);
+        if let Some(available) = source.available {
+            fresh -= (available - from_available).max(0);
+            take_fresh(&mut fresh, true);
         }
-        let drawn = drawn.into_iter().filter(|(.., cents)| *cents > 0);
+        let drawn = drawing.lots.into_iter().filter(|(.., cents)| *cents > 0);
         let portion = |(lot, _, cents): (&Lot, i64, i64)| Portion {
             funding: lot.funding.clone(),
             cents,
@@ -477,20 +616,23 @@ impl Wallet {
                 if cents == 0 {
                     continue;
                 }
-                let debit = next.decide(&Posting {
-                    account: account.clone(),
-                    entry,
-                    kind,
-                    credit: false,
-                    cents,
-                    pending: false,
-                    order: None,
-                    payment: None,
-                    description: format!("{what} added funds {}", dispute.funding),
-                    overdraw: true,
-                    prepaid: Prepaid::Untouched,
-                    at: Some(&at),
-                })?;
+                let debit = next.decide(
+                    &Posting {
+                        account: account.clone(),
+                        entry,
+                        kind,
+                        credit: false,
+                        cents,
+                        pending: false,
+                        order: None,
+                        payment: None,
+                        description: format!("{what} added funds {}", dispute.funding),
+                        overdraw: true,
+                        prepaid: Prepaid::Untouched,
+                        at: Some(&at),
+                    },
+                    &Rule::default(),
+                )?;
                 next.record(&debit)?;
                 applied.extend(debit);
             }

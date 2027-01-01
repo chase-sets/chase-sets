@@ -1,4 +1,4 @@
-use super::wallet::{Capture, Proceeds, Standing, Wallet, amount, signed_cents};
+use super::wallet::{Capture, Proceeds, Rule, Standing, Wallet, amount, signed_cents};
 use super::*;
 use serde_json::json;
 
@@ -1025,7 +1025,10 @@ fn a_posting_opens_the_wallet_and_moves_its_standing() {
     }
     // Posted already, it is left alone if it is the same entry.
     let same = fold(&[opened("usd"), (wallet::POSTED, posted.clone())]).unwrap();
-    assert_eq!(same.post_exactly_once(&posting), Ok(vec![]));
+    assert_eq!(
+        same.post_exactly_once(&posting, &Rule::default()),
+        Ok(vec![])
+    );
     for other in [
         json!({ "kind": "sale" }),
         json!({ "direction": "credit" }),
@@ -1037,7 +1040,10 @@ fn a_posting_opens_the_wallet_and_moves_its_standing() {
     ] {
         let held = [opened("usd"), (wallet::POSTED, with(posted.clone(), other))];
         let held = fold(&held).unwrap();
-        assert_eq!(held.post_exactly_once(&posting), Err(Stop::Poison));
+        assert_eq!(
+            held.post_exactly_once(&posting, &Rule::default()),
+            Err(Stop::Poison)
+        );
         assert_eq!(held.post(&posting), Ok(vec![]));
     }
     // Another currency, a total past the largest amount and a time that is none.
