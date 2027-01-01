@@ -8,7 +8,9 @@ exports that are due, and settles what a stopped worker or extension left open.
 
 The smaller `runs` feature has only how the changes for a sync run are taken and how the run
 and its operations end, without eBay's client. Channels' API composes and ends a seller's own
-run with it.
+run with it, and settles what a seller's extension reports of work that is of no run
+(`postgres/reports.rs`). That happens on the API's transaction, which holds the connection, and a
+report that is not taken whole is rolled back there.
 
 This crate selects nothing. The worker's native host runs the lane when `WORKER_NATIVE_JOBS`
 lists it, which is empty by default. The host calls `chase_sets_channels_ebay::keep` with the

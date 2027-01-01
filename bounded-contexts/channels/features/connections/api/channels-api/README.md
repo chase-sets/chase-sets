@@ -228,6 +228,7 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
 | `GET /channel-connector/oauth/tcgplayer-staged-import-dispatch-policy` | `connector/policy.rs` and `connector/basis.rs` |
 | `POST /channel-connector/oauth/connections/{id}/claim`, without work | `connector/claims.rs` |
 | `POST /channel-connector/oauth/connections/{id}/ingest`, up to 1 MiB | `connector/ingest.rs`, `connector/skus.rs`, `connector/history.rs` and `connector/evidence.rs` |
+| `POST /channel-connector/oauth/connections/{id}/report`, without a run | `connector/report.rs` |
 
 What the extension relies on, and so what a change here must keep:
 
@@ -306,6 +307,25 @@ What the extension relies on, and so what a change here must keep:
 21. A body of more than 1 MiB or of a length that is not said goes on as it came, before the connection is held. So
     does one that would need more memory than one request may have, one that only JavaScript reads as JSON, an order that was sold on the last day of the year 9999, and a
     sale before the year 1000. A card whose newest remembered sale is that old is 503 here.
+22. A report says what became of everything that one reservation gave it: listings, an export and orders that were to be
+    marked shipped. It is settled whole in one transaction or not at all, and is 200 `{}`, with the time in
+    `X-Channel-Server-Time` where that header asks for it. The same outcomes in the same order may be sent again, also
+    to the other runtime, and change nothing.
+23. What is not as agreed is 400 `{"code":"report-refused","reason":"invalid-input"}`. A report of other work than the
+    reservation holds, and one that says something else than before, is 409 with the reason
+    `reservation-membership-mismatch`. All of it held for too long is `reservation-expired`, and a listing that
+    something else has stopped meanwhile `stale-fence`. No good access is 403 `{"code":"authorization-refused"}`, for
+    which nothing is read.
+24. A listing that was changed or refused is told to its link, and any end but a change stops its lane. One that
+    nothing was sent for waits again, or is dropped where a newer change waits. Where TCGplayer's Staged inventory was
+    the reason it comes again after 5 minutes, and later each time the reason is the same: an hour for what is not
+    linked or already there, a day for a full file, within six hours, or a week for that file. Such a reason holds for all
+    listings of a report. It is forgotten where the seller signed in again while the extension had them.
+25. An export ends with any report of it. An order that was not tried waits again behind the others, and any other end
+    is told to Fulfillment by `channels.tracking-writeback.reported`.
+26. A report that begins, moves or ends a run, and one about an order pull, goes on as it came. So does one for a
+    reservation that holds either, one about an export or an order that is not stored as it was made, one with a time
+    that not every year has, and one that point 21 would hand on.
 
 A pairing goes through both runtimes as it likes, since neither keeps anything of it in memory:
 
@@ -320,7 +340,7 @@ A pairing goes through both runtimes as it likes, since neither keeps anything o
    `channels.connector-pairing-{pairingId}`.
 5. Each request is one row of `channel_connector_audit`, with the connection and the pairing it turned out to be
    about. Where that row cannot be stored the answer is 500, whatever came of the request, and 503 for a claim, for
-   what is brought and for the pace of uploads. What was brought is kept even then. A request that is handed on is noted by the TypeScript API alone.
+   what is brought, for a report and for the pace of uploads. What was brought or reported is kept even then. A request that is handed on is noted by the TypeScript API alone.
 
 Where it differs from the TypeScript:
 
@@ -329,8 +349,8 @@ Where it differs from the TypeScript:
 2. `HEAD` on `authorize` is handed on.
 3. Whether the person who paired is still a member is not asked in an exchange, because nothing depends on it there.
 4. A body that holds half a surrogate pair is 400 `invalid-request`, and a claim with one is handed on.
-5. A claim and what is brought read the policy each time, and are 503 while they cannot.
-6. A connection whose history cannot be read is 503 for a claim and for what is brought.
+5. A claim, what is brought and a report read the policy each time, and are 503 while they cannot.
+6. A connection whose history cannot be read is 503 for a claim, for what is brought and for a report.
 
 It needs `DATABASE_URL_CHANNELS`, `DATABASE_URL_AUTH` and `DATABASE_URL_INVENTORY`, and the TypeScript API's settings
 `UCP_OAUTH_ACCESS_TOKEN_TTL_MS`, `UCP_OAUTH_REFRESH_TOKEN_TTL_MS` and `UCP_OAUTH_AUTHORIZATION_CODE_TTL_MS`. While
@@ -354,7 +374,12 @@ one of them is out of its bounds no tokens and no code of a grant are given, and
    `channel_tcgplayer_seller_binding_accounts`, `SELECT` and `INSERT` on `channel_order_history_revisions` and
    `channel_order_observations`, and `SELECT` on `channel_order_absorption`. For the prices of the market it needs
    `SELECT` and `UPDATE` on `channel_seller_market_evidence_requests`, and `SELECT`, `INSERT` and `UPDATE` on
-   `channel_seller_market_evidence_subjects` and `channel_seller_market_evidence_products`.
+   `channel_seller_market_evidence_subjects` and `channel_seller_market_evidence_products`. For reports it needs
+   `SELECT` and `INSERT` on `channel_outbound_reservation_settlements`, `UPDATE` on
+   `channel_live_export_operations` and `channel_tracking_writeback_operations`, `DELETE` on
+   `channel_outbound_operations`, `SELECT` and `UPDATE` on `channel_outbound_lanes`, and what the
+   [runner](../../../outbound-sync/api/outbound-operations-runner/README.md) needs to tell a listing's link how its
+   change ended.
 2. In Auth, `SELECT` and `INSERT` on `auth_connector_clients`, `SELECT`, `INSERT` and `UPDATE` on
    `auth_connector_grants`, and `SELECT` on `auth_first_contact_proofs`. While Channels' locks are held these
    statements have no limit of their own. The transaction in Channels is ended when it has been idle for
