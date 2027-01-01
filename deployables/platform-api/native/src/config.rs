@@ -25,6 +25,7 @@ use chase_sets_event_store::{
 };
 use chase_sets_notifications_api::webhooks;
 use chase_sets_operator_session_api::NAME as OPERATOR_SESSION;
+use chase_sets_platform_operations_api::policy_console::NAME as POLICY_CONSOLE;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
 use chase_sets_seller_desk_api::NAME as SELLER_DESK;
 use chase_sets_stripe::{
@@ -112,7 +113,7 @@ pub(crate) fn database_setting(name: &str) -> String {
 }
 
 /// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 11] = [
+const NO_DATABASE: [&str; 12] = [
     AGENT_AUTHORIZATIONS,
     AGENT_COMMERCE,
     AGENT_DOCUMENTS,
@@ -120,6 +121,7 @@ const NO_DATABASE: [&str; 11] = [
     CATALOG_PROMOTIONS,
     CATALOG_PROVIDERS,
     OPERATOR_SESSION,
+    POLICY_CONSOLE,
     SELLER_DESK,
     local_files::NAME,
     realtime::NAME,
@@ -456,6 +458,14 @@ impl Config {
                 None
             }
         };
+        // Who holds the streams tells of them.
+        let is_held = |path| ownership.answered().any(|rule| rule.path == path);
+        if ![realtime::ACCOUNT, realtime::PUBLIC]
+            .into_iter()
+            .all(is_held)
+        {
+            ownership.hand_back(&Method::GET, realtime::STATUS);
+        }
 
         let mut urls = BTreeMap::new();
         if !ownership.contexts().is_empty() {
@@ -989,9 +999,36 @@ mod tests {
             [
                 (CATALOG_PROVIDERS, "catalog"),
                 (chase_sets_platform_control_api::NAME, PLATFORM_OPERATIONS),
+                (POLICY_CONSOLE, PLATFORM_OPERATIONS),
                 (SELLER_DESK, "marketplace"),
             ]
         );
+    }
+
+    #[test]
+    fn the_policy_console_needs_the_database_of_every_context_with_policies() {
+        let owners = crate::policy_console::CONTEXT.reads;
+        let config = |without: Option<&str>| {
+            let asked = |setting: &str| {
+                let own = |context: &&str| database_setting(context) == setting;
+                let told = match setting {
+                    CONTEXTS => POLICY_CONSOLE,
+                    "DATABASE_URL" => return None,
+                    _ if without.is_some_and(|context| own(&context)) => return None,
+                    _ if owners.iter().any(own) => "postgresql://api@own:5432/one",
+                    "DATABASE_URL_AUTH" => "postgresql://api@own:5432/one",
+                    _ => NATIVE.iter().find(|(key, _)| *key == setting)?.1,
+                };
+                Some(told.to_owned())
+            };
+            Config::from(asked, crate::CONTEXTS)
+        };
+        // With Auth's.
+        let urls = config(None).unwrap().databases.urls;
+        assert_eq!(urls.len(), owners.len() + 1);
+        for context in owners {
+            assert!(config(Some(context)).is_err(), "{context}");
+        }
     }
 
     #[test]
@@ -1034,7 +1071,7 @@ mod tests {
     #[test]
     fn streams_are_native_only_where_they_can_be_counted() {
         let told = |more: &[(&str, &str)]| {
-            let all = "catalog,discovery,inventory,pricing,realtime,settlement";
+            let all = "catalog,discovery,inventory,platform-control,pricing,realtime,settlement";
             let set = [
                 (CONTEXTS, all),
                 ("CHASE_SETS_TRUST_FORWARDED_HEADERS", "true"),
@@ -1047,6 +1084,15 @@ mod tests {
             };
             Config::from(var, crate::CONTEXTS)
         };
+        for left in [
+            "GET /api/realtime/account/events",
+            "GET /api/realtime/public/events",
+        ] {
+            let one_is_left = told(&[(CONTROL, URL), (EXCEPT, left)]).unwrap().ownership;
+            let none = HeaderMap::new();
+            let status = one_is_left.route(&Method::GET, realtime::STATUS, None, &none);
+            assert!(status.is_none(), "{left}");
+        }
         for (more, is_native) in [
             (&[][..], false),
             (&[(CONTROL, " ")], false),
@@ -1057,7 +1103,8 @@ mod tests {
         ] {
             let config = told(more).unwrap();
             assert_eq!(config.streams.is_some(), is_native, "{more:?}");
-            for route in streams::ROUTES {
+            // Who holds the streams tells of them.
+            for route in streams::ROUTES.iter().chain([&realtime::STATUS]) {
                 let path = route.replace(['{', '}'], "");
                 let none = HeaderMap::new();
                 let owned = config.ownership.route(&Method::GET, &path, None, &none);
@@ -1066,12 +1113,13 @@ mod tests {
         }
         let signed = told(&[(CONTROL, URL), (CURSOR_SECRET, "hidden")]).unwrap();
         assert!(!format!("{signed:?}").contains("hidden"));
-        for route in streams::ROUTES {
+        for route in streams::ROUTES.iter().chain([&realtime::STATUS]) {
             let path = route.replace(['{', '}'], "");
             let owned = signed
                 .ownership
                 .route(&Method::GET, &path, None, &HeaderMap::new());
-            let is_realtime = [realtime::ACCOUNT, realtime::PUBLIC].contains(&route);
+            let is_realtime =
+                [realtime::ACCOUNT, realtime::PUBLIC, realtime::STATUS].contains(route);
             assert_eq!(owned.is_some(), !is_realtime, "{path}");
         }
         let usual = told(&[(CONTROL, URL)]).unwrap();

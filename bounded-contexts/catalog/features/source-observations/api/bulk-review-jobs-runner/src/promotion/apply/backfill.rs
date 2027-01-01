@@ -742,12 +742,15 @@ impl Past<'_> {
         all
     }
 
+    fn is_told_by_tcgdex(&self) -> bool {
+        let mut members = list(self.snapshot, "membership").iter();
+        members.any(|of| text(of, "providerKey").is_some_and(|key| same(key, "tcgdex")))
+    }
+
     /// `correctableFinishFieldId`: the field that holds a TCGdex card's finish, unless a reviewer
     /// settled it.
     fn finish(&self) -> Option<String> {
-        let mut members = list(self.snapshot, "membership").iter();
-        let is_told =
-            members.any(|of| text(of, "providerKey").is_some_and(|key| same(key, "tcgdex")));
+        let is_told = self.is_told_by_tcgdex();
         let path = Value::from(finish::PATH);
         // There are none in the plan of a linked Item.
         let mut fields = self.fields().iter().filter(|_| is_told);

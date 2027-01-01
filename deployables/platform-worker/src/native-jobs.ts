@@ -10,6 +10,7 @@ import {
   type ChannelCredentialKeyring,
   type EbayOAuthConfiguration,
 } from "@chase-sets/channels/server";
+import { searchEmbeddingWaitingSql } from "@chase-sets/discovery/server";
 import { normalizePrivateKey, readServiceAccountCredentials } from "@chase-sets/google-merchant/auth";
 import { loadGoogleMerchantConfig } from "@chase-sets/google-merchant/config";
 import type { MobileMessagingConfig, NotificationEmailConfig } from "@chase-sets/notifications/server";
@@ -509,9 +510,7 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "discovery",
     intervalKey: "discoverySearchEmbeddings.intervalMs",
     // Its parameter is the model the worker embeds with.
-    pendingSql:
-      "SELECT 1 FROM discovery_search_items AS item WHERE item.status = 'active'" +
-      " AND (item.embedding_updated_at IS NULL OR item.embedding_model IS DISTINCT FROM $1) LIMIT 1",
+    pendingSql: searchEmbeddingWaitingSql,
     asksVoyage: true,
   }),
   // Discovery: queues a sync of the listings Google still has and should not, and of those it will soon forget.

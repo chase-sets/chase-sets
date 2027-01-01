@@ -38,7 +38,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0xa9dc_ba4d_9b04_3062
+            0x0175_bf6c_0a6a_50e0
         ),
         whole!("promotion/", "operator-picture.ts", 0xb408_1734_a3fb_dd5f),
         whole!(
@@ -84,7 +84,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-material-guards.ts",
-            0x3837_6082_ccd2_0675
+            0x3c36_38e6_6f2b_d456
         ),
         whole!(
             "promotion/",
@@ -109,7 +109,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-target-exclusion.ts",
-            0xf22f_3fb8_7363_5149
+            0x6233_1319_40d3_7bea
         ),
         whole!(
             "promotion/",
@@ -134,7 +134,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "source-observation-target-exclusion.ts",
-            0xf1ec_947f_49d2_14c7
+            0x93e9_516a_5beb_8b33
         ),
         whole!(
             "",
@@ -205,7 +205,7 @@ fn the_rules_are_the_incumbent_text() {
             REVIEWS,
             "async function promoteAliasesForObservation(",
             "  // What a review will say of an observation",
-            0x8a99_8582_85a6_0ebc,
+            0xfe21_dbb3_c1cc_308b,
         ),
         (
             READINESS,
@@ -223,7 +223,7 @@ fn the_rules_are_the_incumbent_text() {
             EXECUTION,
             "function createCatalogDraftFromObservation(",
             "export function requireSourceObservationMappingContract(",
-            0x09f6_b16c_50eb_8452,
+            0x2a61_d7e0_9d3d_9b14,
         ),
         (
             DOMAIN,
@@ -235,7 +235,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "function requirePromotable(",
             "function requireReviewable(",
-            0xc7b4_ef3b_ea4f_fccd,
+            0x437a_a993_fe18_c167,
         ),
         (
             REVIEWS,

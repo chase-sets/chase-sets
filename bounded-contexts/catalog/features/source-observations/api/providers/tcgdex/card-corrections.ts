@@ -30,6 +30,78 @@ const aceSpecCardNumbers: ReadonlyMap<string, ReadonlySet<number>> = new Map([
 ]);
 
 /**
+ * The rarity of Japanese cards TCGdex has none for, by set and card number, in the words TCGdex uses for the
+ * same printed mark. It only fills a gap: a rarity TCGdex states always stands.
+ *
+ * Source: the mark the shop https://yuyu-tei.jp lists each card under: AR, SR, SAR, UR, HR, CHR, CSR, RRR, K
+ * (Radiant) and ACE. https://limitlesstcg.com agrees on every card its lists show; they leave out the ACE SPEC
+ * cards and `SV4K` 95 and `SV4M` 95.
+ */
+const japaneseRarities: ReadonlyMap<string, ReadonlyMap<number, string>> = new Map(
+  (
+    [
+      [
+        "S9",
+        { "Triple Rare": "13 15 50 84", "Ultra Rare": "101-116", "Hyper rare": "117-124", "Secret Rare": "125-127" },
+      ],
+      [
+        "S9a",
+        {
+          "Radiant Rare": "11 26 43",
+          "Triple Rare": "29 45 53",
+          "Character Rare": "68-73",
+          "Ultra Rare": "74-82",
+          "Character Super Rare": "83-84",
+          "Hyper rare": "85-90",
+          "Secret Rare": "91-93",
+        },
+      ],
+      [
+        "S12",
+        { "Triple Rare": "34 36 77 80", "Ultra Rare": "99-114", "Hyper rare": "115-122", "Secret Rare": "123-125" },
+      ],
+      ["SV1S", modernSecrets("79-90", "91-100", "101-105", "106-108")],
+      ["SV1a", modernSecrets("74-85", "86-95", "96-100", "101-103")],
+      ["SV2D", modernSecrets("72-83", "84-91", "92-96", "97-99")],
+      ["SV2P", modernSecrets("72-83", "84-91", "92-96", "97-99")],
+      ["SV3", modernSecrets("109-120", "121-132", "133-138", "139-141")],
+      ["SV3a", modernSecrets("63-74", "75-84", "85-89", "90-92")],
+      ["SV4K", modernSecrets("67-78", "79-87", "88-92", "93-95")],
+      ["SV4M", modernSecrets("67-78", "79-87", "88-92", "93-95")],
+      ["SV5a", { ...modernSecrets("67-78", "79-88", "89-93", "94-96"), "ACE SPEC Rare": "53 55 59" }],
+      ["SV7", { ...modernSecrets("103-114", "115-126", "127-132", "133-135"), "ACE SPEC Rare": "94 96 101" }],
+      ["SV7a", { ...modernSecrets("65-76", "77-86", "87-91", "92-94"), "ACE SPEC Rare": "52 56 64" }],
+      ["SV8", { "ACE SPEC Rare": "95" }],
+      [
+        "SV8a",
+        { ...modernSecrets("", "188-199", "200-232", "233-237"), "ACE SPEC Rare": "142 146 148 149 152 159 184 187" },
+      ],
+    ] as const
+  ).map(([setId, rarities]) => [
+    setId,
+    new Map(
+      Object.entries(rarities).flatMap(([rarity, numbers]) => numbersIn(numbers).map((number) => [number, rarity])),
+    ),
+  ]),
+);
+
+/** The rarities of a Scarlet & Violet set's secret cards, printed AR, SR, SAR and UR. */
+function modernSecrets(ar: string, sr: string, sar: string, ur: string) {
+  return { "Illustration rare": ar, "Ultra Rare": sr, "Special illustration rare": sar, "Hyper rare": ur };
+}
+
+/** The numbers in a list such as `13 15 101-116`. */
+function numbersIn(list: string): readonly number[] {
+  return list
+    .split(" ")
+    .filter(Boolean)
+    .flatMap((part) => {
+      const [first, last = first] = part.split("-").map(Number) as [number, number?];
+      return Array.from({ length: last - first + 1 }, (_, index) => first + index);
+    });
+}
+
+/**
  * Expansions printed without reverse foils. TCGdex marks one on two Jungle cards, in every language
  * it has, and details the ordinary print as that reverse foil.
  */
@@ -146,6 +218,9 @@ export function correctTcgdexCard<Card extends CorrectableCard>(
   } as Card;
   const printed = correctPrintings(corrected, setId, languageCode, setPrintedCount);
   if (blackStarPromoSetIds.has(setId)) return { ...printed, rarity: "Promo" };
+  if (printed.rarity && printed.rarity !== "None") return printed;
+  const listed = languageCode.toLowerCase() === "ja" ? japaneseRarities.get(setId)?.get(cardNumber(card)) : undefined;
+  if (listed) return { ...printed, rarity: listed };
   if (printed.rarity !== "None") return printed;
   if (isPrintedWithoutRarityMark(card, setId)) return { ...printed, rarity: noRarityMark };
   const { rarity: _unknown, ...unrated } = printed;

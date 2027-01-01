@@ -1,6 +1,9 @@
 //! Which draft a slab's certificate finds, as `slab-drafts.ts` has it.
 use super::{SLABS_TS, flat};
-use crate::postgres::slabs::{Choice, HERE, Here, matched};
+use crate::postgres::{
+    slabs::{Choice, HERE, Here, ROWS, matched},
+    store::stock_draft,
+};
 use serde_json::json;
 use std::collections::HashSet;
 
@@ -11,10 +14,18 @@ const ROWS_TS: &str = include_str!("../../../../../ebay-listing-stock/read-model
 fn listings_here_are_read_with_the_incumbents_statements() {
     // A backslash is written twice in the incumbent's text.
     assert!(flat(SLABS_TS).contains(&flat(&HERE.replace('\\', "\\\\"))));
-    for table in ["channels_ebay_stock_runs", "channels_ebay_listing_stock"] {
+    for table in [
+        "channels_ebay_stock_runs",
+        "channels_ebay_listing_stock stock",
+    ] {
         let of = format!("FROM {table} WHERE connection_id=$1 AND account_id=$2");
         assert!(flat(ROWS_TS).contains(&of), "{of}");
     }
+    let draft = flat(stock_draft!());
+    let defined = format!("export const stockDraftSql = `{draft}`;");
+    assert!(flat(ROWS_TS).contains(&defined), "{defined}");
+    assert!(flat(ROWS_TS).contains("${stockDraftSql} AS \"draftId\""));
+    assert!(flat(ROWS).contains(&format!("{draft} AS draft_id")));
     assert!(flat(STOCK_TS).contains(
         "export const slabIdentity = (company: string, certificate: string) => \
          JSON.stringify([company.trim().toUpperCase(), ebayCertificate(certificate)]);"
