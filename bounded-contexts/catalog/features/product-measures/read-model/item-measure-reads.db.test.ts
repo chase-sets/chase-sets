@@ -495,7 +495,7 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
     const byProduct = (rows: readonly { product_id: string }[]) =>
       [...rows].sort((left, right) => (left.product_id < right.product_id ? -1 : 1));
     expect(byProduct(await listResolvedProductMeasuresByProductIds(db, ids))).toEqual(none);
-    expect(byProduct((await pool.query(before.measuresByProduct, [ids])).rows)).toEqual(none);
+    expect(byProduct((await pool.query<{ product_id: string }>(before.measuresByProduct, [ids])).rows)).toEqual(none);
 
     // The item rows: no measure, so the item is unmeasured and the seed resolves its measures again.
     expect(await loadRepresentativeCatalogUsageCandidatesByIds(db, ["ci_none"])).toEqual([]);
@@ -514,6 +514,7 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
     ]);
     expect((await pool.query(before.unmeasuredItems, [50])).rows).toEqual([{ catalog_item_id: "ci_emptied" }]);
   });
+
   it("picks a Product of an item, and a channel's SKU of it, as the product rows do", async () => {
     const { db, statements } = compared(pool);
     const asked = everyProduct.flatMap((one, place) => [
