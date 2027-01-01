@@ -35,8 +35,8 @@ const SET_NAMES: [(&str, &str, u32); 5] = [
 ];
 /// The games whose sealed products the extension names.
 const SEALED: [&str; 3] = ["mtg", "pokemon", "lorcana"];
-/// The games whose cards it names, because their own source has no marketplace product id.
-const CARDS: [&str; 2] = ["yugioh", "one-piece"];
+/// The games whose cards it names, because their own source has no marketplace product id for all of them.
+const CARDS: [&str; 3] = ["yugioh", "one-piece", "pokemon"];
 
 /// A Catalog game by any of its names.
 pub fn domain(value: &str) -> Option<&'static str> {
