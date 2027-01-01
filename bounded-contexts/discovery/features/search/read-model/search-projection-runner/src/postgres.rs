@@ -82,6 +82,7 @@ pub async fn retry_fenced(
 type Answer<T> = oneshot::Sender<Result<T, Error>>;
 enum Request {
     Query(&'static str, Vec<Value>, Answer<Reply>),
+    Write(&'static str, Vec<Value>, Answer<()>),
     Load(Answer<Cursor>),
     Save(Cursor, u32, Answer<()>),
 }
@@ -103,6 +104,9 @@ impl Transaction for Port {
     type Error = Error;
     fn query(&mut self, sql: &'static str, binds: &[Value]) -> Result<Reply, Error> {
         self.call(|tx| Request::Query(sql, binds.to_owned(), tx))
+    }
+    fn write(&mut self, sql: &'static str, binds: &[Value]) -> Result<(), Error> {
+        self.call(|tx| Request::Write(sql, binds.to_owned(), tx))
     }
     fn load_cursor(&mut self) -> Result<Cursor, Error> {
         self.call(Request::Load)
@@ -156,6 +160,10 @@ async fn drive<T: Send + 'static>(
         match request {
             Request::Query(sql, values, reply) => {
                 let result = statements::query(handler, &mut prepared, sql, &values).await;
+                reply.send(result).map_err(|_| Error::State)?;
+            }
+            Request::Write(sql, values, reply) => {
+                let result = statements::write(handler, &mut prepared, sql, &values).await;
                 reply.send(result).map_err(|_| Error::State)?;
             }
             Request::Load(reply) => {

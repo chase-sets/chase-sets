@@ -9,6 +9,7 @@ import {
   buildPlatformHelmProductionValues,
   buildPlatformHelmStagingValues,
   nativeApiContexts,
+  nativeApiPreviewContexts,
   nativeApiPreviewHost,
   nativeApiProductionContexts,
   nativeApiProductionExcept,
@@ -158,7 +159,7 @@ describe("the platform API's native host in its pod", () => {
 
   it.each([
     ["staging", buildPlatformHelmStagingValues, nativeApiContexts, "managed-postgres"],
-    ["preview", buildPlatformHelmPreviewValues, nativeApiContexts, "preview-postgres"],
+    ["preview", buildPlatformHelmPreviewValues, nativeApiPreviewContexts, "preview-postgres"],
   ])("answers its contexts in %s with the TypeScript API's own settings", (environment, build, contexts, authority) => {
     const values = build();
     const hosts = [
@@ -233,6 +234,13 @@ describe("the platform API's native host in its pod", () => {
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
 
+  it("signs people in and registers them in previews only", () => {
+    const { auth, ...others } = nativeApiPreviewContexts;
+    expect(auth).toBeDefined();
+    expect(others).toEqual(nativeApiContexts);
+    expect(nativeApiProductionContexts).not.toHaveProperty("auth");
+  });
+
   it("answers its contexts in production with the TypeScript API's own settings and no others", () => {
     const values = buildPlatformHelmProductionValues();
     const envOverrides = { ...values.global?.envOverrides, DEPLOYMENT_ENVIRONMENT: "production" };
@@ -253,9 +261,14 @@ describe("the platform API's native host in its pod", () => {
       PORT: { value: "8080" },
       PLATFORM_API_UPSTREAM: { value: "http://127.0.0.1:8081" },
       HOSTS: { value: `${service.metadata.name},api.example.test` },
-      PLATFORM_API_NATIVE_CONTEXTS: { value: "collections,notifications,ordering,payments,settlement" },
+      PLATFORM_API_NATIVE_CONTEXTS: {
+        value: "checkout,collections,notifications,ordering,payments,platform-operations,settlement",
+      },
       PLATFORM_API_NATIVE_EXCEPT: {
-        value: "collections:writes,notifications:writes,ordering:writes,payments:writes,settlement:writes",
+        value: [
+          ...["checkout:writes", "collections:writes", "notifications:writes", "ordering:writes", "payments:writes"],
+          ...["platform-operations:writes", "settlement:writes"],
+        ].join(","),
       },
       DATABASE_POOL_MAX: { value: "3" },
       ...Object.fromEntries(componentEnv.map((name) => [name, api[name]])),
@@ -277,7 +290,7 @@ describe("the platform API's native host in its pod", () => {
   it.each([
     ["staging", nativeApiContexts, nativeApiStagingHost],
     ["production", nativeApiProductionContexts, nativeApiProductionHost],
-    ["preview", nativeApiContexts, nativeApiPreviewHost],
+    ["preview", nativeApiPreviewContexts, nativeApiPreviewHost],
   ])("has the memory that what it answers takes in %s", (_environment, answered, { nativeHost }) => {
     // Auth compares one password at a time, which takes 32 MiB beside everything else the host has room for.
     const least = "auth" in answered ? 160 : 128;
@@ -288,7 +301,7 @@ describe("the platform API's native host in its pod", () => {
   it.each([
     ["staging", nativeApiContexts, nativeApiStagingHost],
     ["production", nativeApiProductionContexts, nativeApiProductionHost],
-    ["preview", nativeApiContexts, nativeApiPreviewHost],
+    ["preview", nativeApiPreviewContexts, nativeApiPreviewHost],
   ])("is given the database of every context it reads in %s", (_environment, answered, { nativeHost }) => {
     for (const [context, reads] of Object.entries(answered)) {
       const files = globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs"));
@@ -315,7 +328,7 @@ describe("the platform API's native host in its pod", () => {
   it.each([
     ["staging", nativeApiContexts, nativeApiStagingHost],
     ["production", nativeApiProductionContexts, nativeApiProductionHost],
-    ["preview", nativeApiContexts, nativeApiPreviewHost],
+    ["preview", nativeApiPreviewContexts, nativeApiPreviewHost],
   ])(
     "is given the database of every context whose changes its reads wait for in %s",
     (_environment, answered, host) => {
@@ -350,7 +363,7 @@ describe("the platform API's native host in its pod", () => {
   it.each([
     ["staging", nativeApiContexts, buildPlatformHelmStagingValues, ofSomeContexts],
     ["production", nativeApiProductionContexts, buildPlatformHelmProductionValues, ofOrders],
-    ["preview", nativeApiContexts, buildPlatformHelmPreviewValues, ofSomeContexts],
+    ["preview", nativeApiPreviewContexts, buildPlatformHelmPreviewValues, ofSomeContexts],
   ])("is given every setting it reads that the TypeScript API has in %s", (_environment, answered, build, some) => {
     const gallery = "bounded-contexts/marketplace/features/listings/domain/native-public-gallery";
     const usesGallery = (context) =>

@@ -129,12 +129,13 @@ fn decode(row: Row) -> Result<Value, Error> {
     Ok(Value::Object(fields))
 }
 
-pub(super) async fn query(
+/// The statement, prepared once for each fact, and its values as it takes them.
+async fn bound<'p, 'v>(
     handler: &Handler<'_>,
-    prepared: &mut HashMap<&'static str, Statement>,
+    prepared: &'p mut HashMap<&'static str, Statement>,
     sql: &'static str,
-    values: &[Value],
-) -> Result<Reply, Error> {
+    values: &'v [Value],
+) -> Result<(&'p Statement, Vec<Param<'v>>), Error> {
     let statement = match prepared.entry(sql) {
         std::collections::hash_map::Entry::Vacant(slot) => slot.insert(handler.prepare(sql).await?),
         std::collections::hash_map::Entry::Occupied(slot) => slot.into_mut(),
@@ -147,6 +148,27 @@ pub(super) async fn query(
         .zip(statement.params())
         .map(|(v, t)| bind(v, t))
         .collect::<Result<Vec<_>, _>>()?;
+    Ok((statement, owned))
+}
+
+pub(super) async fn write(
+    handler: &Handler<'_>,
+    prepared: &mut HashMap<&'static str, Statement>,
+    sql: &'static str,
+    values: &[Value],
+) -> Result<(), Error> {
+    let (statement, owned) = bound(handler, prepared, sql, values).await?;
+    let params: Vec<_> = owned.iter().map(Box::as_ref).collect();
+    handler.write(statement, &params).await
+}
+
+pub(super) async fn query(
+    handler: &Handler<'_>,
+    prepared: &mut HashMap<&'static str, Statement>,
+    sql: &'static str,
+    values: &[Value],
+) -> Result<Reply, Error> {
+    let (statement, owned) = bound(handler, prepared, sql, values).await?;
     let params: Vec<_> = owned.iter().map(Box::as_ref).collect();
     if statement.columns().is_empty() {
         let count = handler.execute(statement, &params).await?;
