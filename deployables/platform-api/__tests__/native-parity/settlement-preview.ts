@@ -71,12 +71,13 @@ export async function tell(
   streamId: string,
   events: readonly (readonly [string, JsonObject])[],
   of: PlatformApiContextName = "settlement",
+  to: readonly Side[] = sides,
 ) {
   const context = {
     tenantId: "tnt_identity",
     audit: { performedByUserId: id("usr", 9), forAccountId: account },
   } as unknown as EventStoreContext;
-  for (const side of sides) {
+  for (const side of to) {
     const db = bench.databases.on(side, of);
     const { rows } = await db.query<{ version: number }>(
       "SELECT count(*)::int AS version FROM event_store_events WHERE stream_id = $1",

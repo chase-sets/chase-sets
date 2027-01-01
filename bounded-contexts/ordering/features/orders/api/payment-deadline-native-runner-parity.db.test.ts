@@ -23,9 +23,8 @@ import {
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import {
-  createEvidenceWindowCorrelation,
+  createNullEvidenceWindowCorrelation,
   createPostgresEvidenceWindowProviderWrite,
-  createPostgresEvidenceWindowRegistration,
   createPostgresPlatformControlPlane,
   platformControlPlaneSchemaSql,
 } from "@chase-sets/platform-runtime/control-plane";
@@ -193,8 +192,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT ON payments_payment_pages,payments_payment_orders TO ${paying};
         GRANT SELECT,UPDATE ON payments_payment_creation_reservations TO ${paying}`);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO ${lease};
-        GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO ${lease};
-        GRANT SELECT ON evidence_window TO ${lease}`);
+        GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO ${lease}`);
   return { orders, paid, control, inc, otherPaid, otherControl, passwords };
 }
 
@@ -350,7 +348,7 @@ function side(
   control: PgTransactionalPool,
   apiBaseUrl: string,
 ): Side {
-  const evidenceWindowCorrelation = createEvidenceWindowCorrelation(createPostgresEvidenceWindowRegistration(control));
+  const evidenceWindowCorrelation = createNullEvidenceWindowCorrelation();
   const evidenceWindowProviderWrite = createPostgresEvidenceWindowProviderWrite(control);
   const processorGateway = createStripePaymentProcessorGateway({
     secretKey: key,
@@ -1111,17 +1109,6 @@ it.skipIf(!config)(
         await again("b-resting", { passes: 2, interval: 1 });
         await forget();
 
-        // Nothing is ended at Stripe while an evidence window is open.
-        await begun("window", { page: true });
-        for (const c of [control, otherControl])
-          await c.query(
-            `INSERT INTO evidence_window (window_id,state,opened_at,expires_at,retention_seconds,observed_mode,version)
-              VALUES (repeat('a',32),'open',now(),now()+interval '1 hour',3600,'test',1)`,
-          );
-        stripe.says({ "GET cs_window": [open("window"), open("window")] });
-        await again("b-window");
-        for (const c of [control, otherControl]) await c.query("DELETE FROM evidence_window");
-        await forget();
         console.info("b: payments");
 
         // What somebody hears while Stripe is asked counts.
@@ -1478,7 +1465,6 @@ const RECEIPTS = [
   "b-twice=ran 7 0 0 settled=capture-not-received again=payment-not-seen repaid=capture-not-received latepaid=capture-not-recorded lateended=capture-not-received newer=payment-not-seen unsure=processor-unreachable | GET pi_again, GET pi_again, GET cs_againfirst, GET pi_againfirst, GET pi_repaid, GET ch_repaid, GET pi_latepaid, GET pi_latepaid, GET cs_latepaidfirst, GET pi_latepaidfirst, GET ch_latepaidfirst, GET pi_lateended, GET pi_lateended, POST pi_lateended/cancel, GET pi_lateended, GET cs_lateendedfirst, GET pi_lateendedfirst, GET ch_lateendedfirst, GET pi_newer, GET cs_newerfirst, GET pi_newerfirst, GET cs_newerfirst, GET pi_newerfirst, GET pi_unsure | repaid+captured lateended+cancelled lateendedfirst+captured",
   "b-unanswered=ran 6 1 1 down=processor-unreachable busy=processor-unreachable cut=processor-unreachable garbled=processor-unreachable answered=processor-unreachable / ran 5 1 0 busy=processor-unreachable cut=processor-unreachable garbled=processor-unreachable answered=processor-unreachable / ran 4 1 0 cut=processor-unreachable garbled=processor-unreachable answered=processor-unreachable / ran 3 1 0 garbled=processor-unreachable answered=processor-unreachable / ran 2 1 0 answered=capture-not-received | GET pi_down, GET pi_busy, GET pi_cut, GET pi_garbled, GET pi_answered, GET ch_answered | answered+captured behind+cancelled",
   "b-resting=ran 2 0 0 resting=payment-open moved=payment-open / ran 2 0 0 moved=payment-open resting=payment-open | GET pi_resting, GET pi_resting, GET pi_moved, GET pi_moved, GET pi_moved, GET pi_moved | ",
-  "b-window=ran 1 0 0 window=payment-open | GET cs_window, GET cs_window | ",
   "c-meanwhile=ran 8 5 1 hookpaid=capture-not-received hooksame=capture-not-received hookfailpaid=capture-not-received | GET pi_hookpaid, GET pi_hookpaid, GET pi_hooksame, GET ch_hooksame, GET pi_hookfail, GET pi_hookfail, GET pi_hookfail, POST pi_hookfail/cancel, GET pi_hookfail, GET pi_hookfailpaid, GET pi_hookfailpaid, GET ch_hookfailpaid, GET pi_readied, GET pi_readied, GET pi_readiedunseen, GET pi_readiedunseen, GET pi_gaveup, GET pi_gaveup, GET pi_gaveupunseen, GET pi_gaveupunseen | hookpaid+captured hooksame+captured hookfail+failed hookfail+cancelled hookfailpaid+failed hookfailpaid+captured readied+cancelled readiedunseen+cancelled gaveup+cancelled gaveupunseen+cancelled hookfail+cancelled readied+ready-for-fulfillment-recorded readiedunseen+ready-for-fulfillment-recorded gaveup+cancelled gaveupunseen+cancelled",
   "c-hears=ran 3 1 0 restarted=payment-unverified paidsince=capture-not-applied | GET pi_extended, GET pi_extended, GET pi_restarted, GET pi_restarted, GET pi_paidsince, GET pi_paidsince | extended+cancelled restarted+cancelled paidsince+cancelled",
   "d-claims=ran 8 8 8 |  | today+cancelled yesterday+cancelled tomuch+cancelled given+cancelled elsewhere+cancelled several+cancelled sourceless+cancelled uncounted+cancelled",

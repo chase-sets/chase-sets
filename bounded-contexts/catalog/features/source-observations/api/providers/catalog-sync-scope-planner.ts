@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { ProviderSendStoppedError } from "./provider-send-admission";
-import { mapCountCaptureUnits } from "./count-capture-transport";
 import { t } from "../../ui/localization/translator";
 import type { CatalogIntegrationUnitKey } from "../governance/integration-unit";
 import type { ProviderAdapterRegistry } from "../provider-adapters/registry";
@@ -352,18 +351,20 @@ export async function previewCatalogSyncProviderParticipation(input: {
     }
   }
 
-  const units = await mapCountCaptureUnits(matchingCandidates, ({ version, unitKey }) =>
-    planProviderUnit({
-      scope,
-      version,
-      unitKey,
-      mapping: acceptedMappingFor(acceptedScopeMappings, version.providerKey, unitKey, scope.languageCode),
-      registry: input.providerAdapterRegistry,
-      rolloutControlPolicy: input.rolloutControlPolicy,
-      includeOperationalGates: input.includeOperationalGates ?? false,
-      required: requiredDefaults.has(unitKey),
-      explicitlySelected: selectedUnitKeys.has(unitKey),
-    }),
+  const units = await Promise.all(
+    matchingCandidates.map(({ version, unitKey }) =>
+      planProviderUnit({
+        scope,
+        version,
+        unitKey,
+        mapping: acceptedMappingFor(acceptedScopeMappings, version.providerKey, unitKey, scope.languageCode),
+        registry: input.providerAdapterRegistry,
+        rolloutControlPolicy: input.rolloutControlPolicy,
+        includeOperationalGates: input.includeOperationalGates ?? false,
+        required: requiredDefaults.has(unitKey),
+        explicitlySelected: selectedUnitKeys.has(unitKey),
+      }),
+    ),
   );
   const blockers = units.flatMap((unit) =>
     unit.requirement === "required" ? unit.blockers.filter((blocker) => blocker.severity === "error") : [],

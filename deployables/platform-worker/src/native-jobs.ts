@@ -286,6 +286,13 @@ export const NATIVE_JOBS = Object.freeze({
     fromKey: "lostDisputeCancellationFrom",
     long: true,
   }),
+  // Ordering: cancels the orders that were refunded in full, as Payments says, before anybody packed them.
+  "ordering.refunded-order-cancellation": Object.freeze({
+    targetContextName: "ordering",
+    furtherContextNames: Object.freeze(["payments"] as const),
+    intervalMs: 60_000,
+    long: true,
+  }),
   // Payments: decides the refunds that had to wait until Payments had read their order or payment.
   "payments.refund-decisions": Object.freeze({
     targetContextName: "payments",

@@ -63,6 +63,10 @@ would take them. Where Fulfillment is enabled and has the route, it answers.
 1. A preview reads what the lines can be bought from, the buyer's use of purchase limits, the checkout's own
    holds from Checkout's events, the postage policy and rates in force, and what an authenticity check costs.
    It sorts out the lines that cannot be sold and finds a plan for the others. It stores nothing.
+   When what a line can be bought from cannot be read, only the lines that need it are left out. They say
+   that they could not be checked, and the log says why. The first connection that is lost is replaced, and the
+   same is read again. Without another, or when that one is lost too, the whole preview fails, where the
+   TypeScript leaves out the line.
 2. `checkout/search.rs` looks for the plan. Up to 10,000 allocations are priced in every way, and the best one
    wins. Past that it starts from the cheapest copies and from each of 12 sellers, and changes one product at
    a time while that helps. Ways to meet one product are looked for in up to 20,000 steps. When those end

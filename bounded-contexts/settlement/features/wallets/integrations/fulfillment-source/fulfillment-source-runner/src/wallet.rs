@@ -3,9 +3,10 @@
 //! `OpenWallet`, `PostLedgerEntry`, `CreditSellerCapture`,
 //! `MarkLedgerEntryAvailable`, `RefundBalanceCredit`, `ReleaseSpendHold`,
 //! `RetireSpendHold`, `SetSpendHoldExpiry` and `EvaluateNegativeBalanceCollections`
-//! branches of `decideWallet`. `refund` has the ones of a refund to the card, and
-//! `funding` the ones of money the account adds by card, which `shown` tells. `placed` has
-//! `PlaceSpendHold` as a purchase with no other funding asks for it.
+//! branches of `decideWallet`. `refund` has the ones of a refund to the card, `outside`
+//! the one of refunds made elsewhere, and `funding` the ones of money the account adds
+//! by card, which `shown` tells. `placed` has `PlaceSpendHold` as a purchase with no
+//! other funding asks for it.
 //! Every command also takes back the lost card disputes that nothing waits on.
 use crate::{PURCHASE, Stop};
 use chase_sets_projection_runner::{
@@ -19,6 +20,7 @@ use sha2::{Digest, Sha256};
 pub use prepaid::Prepaid;
 
 pub mod funding;
+pub mod outside;
 pub mod placed;
 pub mod prepaid;
 pub mod refund;

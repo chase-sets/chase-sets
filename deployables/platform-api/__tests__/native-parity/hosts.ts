@@ -19,9 +19,12 @@ import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import { parseCapabilityAdministrationAuthority } from "@chase-sets/identity/server";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
+import {
+  createNullEvidenceWindowCorrelation,
+  createPostgresPlatformControlPlane,
+} from "@chase-sets/platform-runtime/control-plane";
 import { createTwilioMessagingWebhookGateway } from "@chase-sets/twilio-messaging";
 import { createPostgresAgentGrantConsentDirectory } from "@chase-sets/platform-runtime/agent-guardrails";
-import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresMcpAuditLog } from "@chase-sets/platform-runtime/mcp-audit-log";
 import type { RealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
 import { resolvePlatformInternalAuthSecret } from "@chase-sets/platform-runtime/http";
@@ -159,8 +162,10 @@ export function composeTypeScriptApi(
   const controlPlane = controlPool && createPostgresPlatformControlPlane(controlPool);
   const workSignalStore = controlPool && createPostgresWorkSignalStore(controlPool);
   const runtimeLifecycle = createRuntimeLifecycleRegistry();
+  const evidenceWindowCorrelation = createNullEvidenceWindowCorrelation();
   const processorGateway = stripe
     ? createStripePaymentProcessorGateway({
+        evidenceWindowCorrelation,
         secretKey: keys.secret,
         publishableKey: keys.publishable,
         webhookSecret: keys.webhook,
@@ -169,7 +174,6 @@ export function composeTypeScriptApi(
       })
     : createFakePaymentProcessorGateway();
   const delivery = { baseUrl: photos, allowLocal: false };
-  const noFiles = () => Promise.reject(new Error("photos are not kept here"));
   const runtime = createPlatformApiHost({
     pools,
     runtimeLifecycle,
@@ -186,10 +190,18 @@ export function composeTypeScriptApi(
           implementationSha: process.env.CHASE_SETS_IMPLEMENTATION_SHA,
         },
       ),
+      evidenceWindowCorrelation,
       processorGateway,
       paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),
+      providerModeObservation: {
+        mode: stripe ? "test" : "unconfigured",
+        paymentProcessorKind: stripe ? "stripe" : "fake",
+        moneyMovementKind: stripe ? "stripe" : "fake",
+        deploymentEnvironment: "test",
+      },
       moneyMovementGateway: stripe
         ? createStripeConnectMoneyMovementGateway({
+            evidenceWindowCorrelation,
             secretKey: keys.secret,
             webhookSecret: keys.webhook,
             previousWebhookSecrets: [keys.webhookBefore],
@@ -198,7 +210,7 @@ export function composeTypeScriptApi(
           })
         : createFakeMoneyMovementGateway(),
       listingPhotoDelivery: delivery,
-      listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
+      listingPhotoStorage: { ...pictureStorage(photos), publicDelivery: delivery },
       returnIntakeEvidenceStorage: pictureStorage(),
       ...createDiscoverySearchHostPorts({ apiKey: embeddingKey, queryTimeoutMs: embeddingWaitMs }),
       socialLoginProviders: [
@@ -252,7 +264,7 @@ export async function startTypeScriptApi(
   logins?: Logins,
   carrier?: CarrierPorts,
 ) {
-  const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
+  const { runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
     control,
     embeddingKey,
