@@ -408,6 +408,12 @@ const gemMint = [
   { dimensionId: gradingCompany.dimensionId, optionId: gradingCompany.optionIds.psa },
   { dimensionId: grade.dimensionId, optionId: grade.optionIds.gemMint10 },
 ];
+/** A slab of a company that gives its grades as numbers. */
+const nineOf = (company: "rcg" | "ags" | "fcg") => [
+  { dimensionId: form.dimensionId, optionId: form.optionIds.graded },
+  { dimensionId: gradingCompany.dimensionId, optionId: gradingCompany.optionIds[company] },
+  { dimensionId: grade.dimensionId, optionId: grade.optionIds.number9 },
+];
 const secrets = /access-for-|refresh-|throwaway-app|Bearer/u;
 
 const config = readFixture("CHANNELS_EBAY_LISTING_LABELS", name);
@@ -504,16 +510,17 @@ it.skipIf(!config)(
         total?: number;
         /** Another card that is the same product. */
         like?: string;
-        /** The certificate of a PSA 10. */
+        /** The certificate of a PSA 10, or of this company's 9. */
         slab?: string;
+        grader?: "rcg" | "ags" | "fcg";
       }>;
       /** A card that the seller has for sale here. */
       const stocks = async (seller: string, card: string, given: Stocks = {}) => {
         const { accountId } = targetOf(seller);
-        const { epid, total = 1, like = card, slab } = given;
+        const { epid, total = 1, like = card, slab, grader } = given;
         const { channels: db } = inc;
         const catalog = "cat_" + seller + "_" + like;
-        const options = slab ? gemMint : nearMint;
+        const options = grader ? nineOf(grader) : slab ? gemMint : nearMint;
         const key = deriveChannelSelectedOptionKey(options);
         await db.query(
           `INSERT INTO channels_inventory_item_facts
@@ -861,13 +868,13 @@ it.skipIf(!config)(
         console.info("a: the schedule");
 
         // The seller is shown which listings can get a label and why others cannot, and confirms some.
-        const slabbed = (certificate: string) => ({
+        const slabbed = (certificate: string, title = "slab on eBay", company = "275010", points = "275020") => ({
           sellerProduct: {
-            title: "slab on eBay",
+            title,
             itemCondition: {
               conditionDescriptors: [
-                ["27501", "275010", null],
-                ["27502", "275020", null],
+                ["27501", company, null],
+                ["27502", points, null],
                 ["27503", null, certificate],
               ].map(([id, value, additionalInformation]) => ({
                 conditionDescriptor: { conditionDescriptorId: id },
@@ -920,6 +927,20 @@ it.skipIf(!config)(
         await lists("b-list-after", "b");
         await selling("b-empty", {});
         await lists("b-empty", "b-empty");
+        // eBay calls AGS and FCG "Other", so a label needs a title that names the slab's company.
+        const graded = (grader: "rcg" | "ags" | "fcg", certificate: string, title: string, company = "2750123") => ({
+          stock: { slab: certificate, grader, epid: undefined },
+          made: { epid: null },
+          changes: slabbed(certificate, title, company, "275022"),
+        });
+        await selling("b-other", {
+          ags: graded("ags", "90000001", "Dragonite AGS 9"),
+          fcg: graded("fcg", "90000002", "Dragonite Forensic Card Grading 9"),
+          wrong: graded("ags", "90000003", "Dragonite FCG 9"),
+          open: graded("ags", "90000004", "Dragonite 9"),
+          rcg: graded("rcg", "90000005", "Dragonite", "2750117"),
+        });
+        await lists("b-other", "b-other");
         console.info("b: from a list to a label");
 
         // A list that cannot be read is tried again, and then the seller hears why.

@@ -503,6 +503,22 @@ it.skipIf(!config)(
         await pass("b-nothing-left", "b");
         await selling("b-empty", {});
         await lists("b-empty", "b-empty");
+        // eBay calls AGS and FCG "Other", and each company has grades of its own.
+        const other = (certificate: string, points = "275022") => ({ card: slab(certificate, points, "2750123") });
+        await selling("b-other", {
+          ags: other("90000001"),
+          "fcg9.5": other("90000002", "275021"),
+          "ags or fcg": other("90000003"),
+          bags: other("90000004"),
+          rcg: { card: slab("90000005", "275020", "2750117") },
+          bccg: { card: slab("90000006", "275022", "275011") },
+          // Two companies' slabs have one number, and one listing that could be either of two.
+          "ags twin": other("90000007"),
+          "fcg twin": other("90000007"),
+          "ags again": other("90000008"),
+          again: other("90000008"),
+        });
+        await lists("b-other", "b-other");
         console.info("b: what can become inventory");
 
         // A list that cannot be read is tried again, and then the seller hears why.

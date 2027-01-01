@@ -724,6 +724,12 @@ const gemMint = [
   { dimensionId: gradingCompany.dimensionId, optionId: gradingCompany.optionIds.psa },
   { dimensionId: grade.dimensionId, optionId: grade.optionIds.gemMint10 },
 ];
+/** A slab of a company that gives its grades as numbers. */
+const nineOf = (company: "rcg" | "ags" | "fcg") => [
+  { dimensionId: form.dimensionId, optionId: form.optionIds.graded },
+  { dimensionId: gradingCompany.dimensionId, optionId: gradingCompany.optionIds[company] },
+  { dimensionId: grade.dimensionId, optionId: grade.optionIds.number9 },
+];
 const secrets = /access-for-/u;
 
 const config = configuration();
@@ -874,19 +880,20 @@ it.skipIf(!config)(
         photo?: false;
         /** Another card whose stock this listing sells too. */
         of?: string;
-        /** The certificate of a PSA 10. */
+        /** The certificate of a PSA 10, or of this company's 9. */
         slab?: string;
+        grader?: "rcg" | "ags" | "fcg";
         /** The categories Catalog files it under. */
         filed?: readonly string[];
       }>;
       /** A card that the seller has for sale here. */
       const stocks = async (seller: string, card: string, given: Stocks = {}) => {
         const { accountId } = targetOf(seller);
-        const { epid, total = 1, price = "15.00", photo, of = card, slab } = given;
+        const { epid, total = 1, price = "15.00", photo, of = card, slab, grader } = given;
         const { filed = [catalogSeedIds.categories.singles] } = given;
         const { channels: db } = inc;
         const catalog = "cat_" + seller + "_" + of;
-        const options = slab ? gemMint : nearMint;
+        const options = grader ? nineOf(grader) : slab ? gemMint : nearMint;
         const key = deriveChannelSelectedOptionKey(options);
         if (of === card) {
           await db.query(
@@ -1388,11 +1395,11 @@ it.skipIf(!config)(
         lists("b", "dearer", { epid: "2002" });
         lists("b", "fewer", { epid: "2003" });
         lists("b", "twin", { epid: "2004" });
-        const slabbed = (certificate: string) => ({
+        const slabbed = (certificate: string, company = "275010", points = "275020") => ({
           condition: "LIKE_NEW",
           conditionDescriptors: [
-            { name: "27501", values: ["275010"] },
-            { name: "27502", values: ["275020"] },
+            { name: "27501", values: [company] },
+            { name: "27502", values: [points] },
             { name: "27503", additionalInfo: certificate },
           ],
         });
@@ -1725,6 +1732,27 @@ it.skipIf(!config)(
         // What the seller confirmed stays theirs to update, whatever the search has of it later.
         ebay.has("c-bare", () => ({ elsewhere: [] }));
         await scans("c-bare-unsearched", "c-bare");
+
+        // eBay calls AGS and FCG "Other", so the title, or the search's where there is none, says which.
+        await connected("c-other");
+        type Graded = readonly [grader: "rcg" | "ags" | "fcg", company?: string, title?: string];
+        const others: Readonly<Record<string, Graded>> = {
+          ags: ["ags"],
+          fcg: ["ags"],
+          open: ["fcg"],
+          rcg: ["rcg", "2750117"],
+          found: ["fcg", undefined, "found FCG 9"],
+          lost: ["fcg", undefined, "lost AGS 9"],
+        };
+        for (const [at, [name, [grader, company = "2750123", title]]] of Object.entries(others).entries()) {
+          const certificate = String(74_000_001 + at);
+          await stocks("c-other", name, { slab: certificate, grader });
+          const unnamed = title === undefined ? {} : { product: {} };
+          lists("c-other", name, { item: { ...slabbed(certificate, company, "275022"), ...unnamed } });
+          const sku = skuIn("c-other", name);
+          if (title) listsElsewhere("c-other", elsewhere("listing-" + sku, title, { sku }));
+        }
+        await scans("c-other", "c-other");
 
         // A quantity that the Inventory API leaves out is the search's only when that shows exactly one.
         await connected("c-count");
