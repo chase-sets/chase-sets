@@ -9,6 +9,7 @@ import {
   markProjectionInterestIndexStale,
   ProjectionInterestIndexStaleError,
 } from "./projection-interest-index";
+import { createScheduledWakes } from "./projection-schedule-wakes";
 import {
   fanOutEventStoreWakeNotification,
   type ProjectionInterestIndexLookupCompletedEvent,
@@ -1270,6 +1271,159 @@ describe("projection wake relay active runtime", () => {
         leaseRenewIntervalMs: 10_000,
       }),
     ).rejects.toThrow("cursor advance was rejected");
+  });
+
+  describe("beside the native host's schedule", () => {
+    const CHECKPOINT = "checkout-session-pages:checkout:v1";
+
+    // The relay session over a source with one scheduled group, until `end`.
+    function relaying(options: { wakes: ReturnType<typeof createScheduledWakes>; failOnEnqueue?: boolean }) {
+      const abortController = new AbortController();
+      const listener = new FakeRelayListenerClient();
+      const events = eventStoreWithRows([storedEvent({ position: "101", eventType: "CheckoutSessionCreated" })]);
+      const signals = { failOnEnqueue: options.failOnEnqueue ?? false };
+      const { store, inputs } = recordingWorkSignalStore(signals);
+      const controlPlane = recordingRelayControlPlane();
+      const skipped: string[] = [];
+      const index = checkoutProjectionIndex({ eventTypes: ["CheckoutSessionCreated"] });
+      const session = runProjectionWakeRelayActiveSession({
+        workerId: "worker-a",
+        controlPlane,
+        projectionInterestIndex: index,
+        workSignalStore: store,
+        sources: [
+          { sourceContextName: "checkout", eventStore: events, listenerPool: listenerPoolFromClients([listener]) },
+        ],
+        relayConfigs: checkoutRelayConfigs(),
+        leaseTtlMs: 30_000,
+        leaseRenewIntervalMs: 10_000,
+        reconnectBackoffMs: 100,
+        scheduledWakes: options.wakes.relay,
+        signal: abortController.signal,
+        observer: { fanOutSkipped: (event) => void skipped.push(event.reason) },
+      });
+      return {
+        signals,
+        skipped,
+        controlPlane,
+        stored: () =>
+          inputs.map(({ checkpointKey, requiredPosition, metadata }) => [
+            checkpointKey,
+            String(requiredPosition),
+            metadata?.projectionWakeRelayCatchUpReason,
+          ]),
+        commit: (position: string) => {
+          events.rows.push(storedEvent({ position, eventType: "CheckoutSessionCreated" }));
+          listener.emit("platform_event_store_commits", "{}");
+        },
+        cursor: async () => (await controlPlane.getProjectionWakeRelayCursor("checkout"))?.lastFanOutPosition,
+        end: async () => {
+          abortController.abort();
+          return session;
+        },
+      };
+    }
+
+    function scheduled(told: boolean) {
+      const sent: string[] = [];
+      const turns: unknown[] = [];
+      const wakes = createScheduledWakes({
+        told,
+        send: (source) => void sent.push(source),
+        onTurn: (turn) => void turns.push(turn),
+        now: () => Date.parse("2026-06-10T12:00:00.250Z"),
+      });
+      const at = (lastGlobalPosition: string) =>
+        ({ subscriptions: [{ checkpointKey: CHECKPOINT, lastGlobalPosition }] }) as unknown as Parameters<
+          typeof wakes.add
+        >[0];
+      wakes.add(at("0"));
+      return { wakes, sent, turns, at };
+    }
+
+    it("tells it of an event and stores no wake while it looks for itself", async () => {
+      const { wakes, sent, turns, at } = scheduled(true);
+      wakes.looked();
+      const relay = relaying({ wakes });
+      await vi.waitFor(async () => expect(await relay.cursor()).toBe(101n));
+      relay.commit("102");
+      await vi.waitFor(async () => expect(await relay.cursor()).toBe(102n));
+      wakes.observed(at("102"));
+      await relay.end();
+      expect([relay.stored(), relay.skipped, sent]).toEqual([[], ["scheduled", "scheduled"], ["checkout"]]);
+      expect(turns).toEqual([{ wake: "told", durationMs: 250 }]);
+    });
+
+    it("stores every wake as ever without the setting, and only measures", async () => {
+      const { wakes, sent, turns, at } = scheduled(false);
+      wakes.looked();
+      const relay = relaying({ wakes });
+      await vi.waitFor(async () => expect(await relay.cursor()).toBe(101n));
+      relay.commit("102");
+      await vi.waitFor(async () => expect(await relay.cursor()).toBe(102n));
+      wakes.observed(at("102"));
+      wakes.down();
+      await settleTimers();
+      await relay.end();
+      expect(relay.stored()).toEqual([
+        [CHECKPOINT, "101", "startup"],
+        [CHECKPOINT, "102", "notification"],
+      ]);
+      expect([sent, turns]).toEqual([[], [{ wake: "stored", durationMs: 250 }]]);
+    });
+
+    it("stores one wake at its cursor once the schedule ends, though no further event comes", async () => {
+      const { wakes } = scheduled(true);
+      wakes.looked();
+      const relay = relaying({ wakes, failOnEnqueue: true });
+      await vi.waitFor(async () => expect(await relay.cursor()).toBe(101n));
+      relay.commit("102");
+      await vi.waitFor(async () => expect(await relay.cursor()).toBe(102n));
+      expect(relay.stored()).toEqual([]);
+
+      // The store fails first, and is asked again without anything else happening.
+      wakes.down();
+      await vi.waitFor(() => expect(relay.stored()).toHaveLength(1));
+      relay.signals.failOnEnqueue = false;
+      await vi.waitFor(() => expect(relay.stored()).toHaveLength(2));
+      // From here on each event has its own wake, until the schedule looks again.
+      relay.commit("103");
+      await vi.waitFor(async () => expect(await relay.cursor()).toBe(103n));
+      wakes.looked();
+      relay.commit("104");
+      await vi.waitFor(async () => expect(await relay.cursor()).toBe(104n));
+      await relay.end();
+      const owed = [CHECKPOINT, "102", "schedule-ended"];
+      expect(relay.stored()).toEqual([owed, owed, [CHECKPOINT, "103", "notification"]]);
+    });
+
+    it("stores that wake too when it takes the relay over while its own schedule is down", async () => {
+      const { wakes } = scheduled(true);
+      wakes.down();
+      const relay = relaying({ wakes });
+      // What another worker's relay had passed by.
+      await relay.controlPlane.advanceProjectionWakeRelayCursor({
+        sourceContextName: "checkout",
+        lastFanOutPosition: "101",
+        lease: (await relay.controlPlane.acquireLease())!,
+      });
+      await vi.waitFor(() => expect(relay.stored().length).toBeGreaterThan(0));
+      await relay.end();
+      expect(relay.stored().at(-1)).toEqual([CHECKPOINT, "101", "startup"]);
+    });
+
+    it("owes nothing to a schedule that looks again before the store answers", async () => {
+      const { wakes } = scheduled(true);
+      wakes.looked();
+      const relay = relaying({ wakes, failOnEnqueue: true });
+      await vi.waitFor(async () => expect(await relay.cursor()).toBe(101n));
+      wakes.down();
+      await vi.waitFor(() => expect(relay.stored()).toHaveLength(1));
+      wakes.looked();
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      await relay.end();
+      expect(relay.stored()).toHaveLength(1);
+    });
   });
 
   it("does not acquire the active lease when no enabled source runtime is configured", async () => {

@@ -299,6 +299,10 @@ async fn a_schedule_runs_once_and_until_its_worker_ends_it() {
             let hold = "schedule.hold search fingerprint fixture\n";
             let told = open(path).await.asked(hold).await;
             assert_eq!(told.as_deref(), Some("busy"), "its databases are unread");
+            // It may tell of an event, in a source of these groups or any other, and goes on.
+            worker.send("look catalog\nlook elsewhere\nlook \n").await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(open(path).await.asked(RUN).await.as_deref(), Some("busy"));
             worker.send("stop\n").await;
             while worker.next().await.is_some() {}
             // Without a schedule nobody looks, so nothing is known against it.
