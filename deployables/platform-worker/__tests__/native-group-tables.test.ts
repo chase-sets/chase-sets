@@ -43,7 +43,7 @@ const NAMED_ONLY: Readonly<Partial<Record<NativeSharedGroupName, readonly string
     "marketplace_seller_metrics_payment_disputes",
     "ordering_order_payment_disputes",
   ],
-  "funding-source": ["payments_wallet_funding_pages"],
+  "funding-source": ["payments_wallet_funding_creation_reservations", "payments_wallet_funding_pages"],
   "listing-page": ["inventory_holds"],
   "metrics-disputes": [
     "fulfillment_payment_dispute_holds",
@@ -68,12 +68,15 @@ const NAMED_ONLY: Readonly<Partial<Record<NativeSharedGroupName, readonly string
   offer: ["inventory_holds"],
   "offer-accept": ["catalog_items"],
   "offer-batch-end": ["catalog_items"],
+  // Read on the session of its source, Payments. The Payments API and its job write it, no group does.
+  "payment-source": ["payments_wallet_funding_creation_reservations"],
   "sold-quantity": ["commercial_terms_account_pages"],
   "support-refund": [
     "settlement_marketplace_label_postage",
     "settlement_marketplace_label_postage_activation",
     "settlement_order_fulfillment_sources",
   ],
+  wallets: ["payments_wallet_funding_creation_reservations"],
 };
 
 /**

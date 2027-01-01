@@ -5,9 +5,9 @@
 use crate::{
     CONTEXT, agents, authored_text::Rejection, authoring, batch_changes, batch_prepare, batches,
     batches::sha256, commands, consent, drafts, evidence_policy, evidence_steps, gate, listing,
-    listing_changes, listing_photo_files, listing_reports, listings, offer_acceptance,
-    offer_changes, offers, policy_changes, previews, public, reports, reviews, routes,
-    seller_settings, time_away, unlisted, unlisted_changes,
+    listing_changes, listing_photo_changes, listing_photo_files, listing_reports, listings,
+    offer_acceptance, offer_changes, offers, policy_changes, previews, public, reports, reviews,
+    routes, seller_settings, time_away, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -42,6 +42,7 @@ const VALUES: &str = include_str!("../../../domain/public-values.ts");
 const GALLERY: &str = include_str!("../../../domain/evidence-gallery.ts");
 const DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const SOLD: &str = include_str!("../../../domain/evidence-snapshot.ts");
+const PHOTO_VIEWS: &str = include_str!("../../../domain/photo-views.ts");
 const SHOWN: &str = include_str!("../../../domain/active-listing-photos.ts");
 const AWAY: &str = include_str!("../../../domain/seller-listing-availability.ts");
 const CAPACITY: &str = include_str!("../../../domain/seller-order-capacity.ts");
@@ -120,6 +121,7 @@ const REPORTS: &str = include_str!("../../../../reports/api/runtime.ts");
 const REPORT: &str = include_str!("../../../../reports/domain/domain.ts");
 const REPORT_POLICY: &str =
     include_str!("../../../../reports/domain/listing-report-auto-unlist-policy.ts");
+const PACE_POLICY: &str = include_str!("../../../domain/bulk-price-update-policy.ts");
 const REPORT_FACT: &str = include_str!("../../../../reports/api/attempt-result.ts");
 const REPORTER: &str = include_str!("../../../../reports/api/reporter.ts");
 const REVIEW_WORDS: &str =
@@ -1971,6 +1973,18 @@ fn the_typescript_is_the_one_this_follows() {
             0x0fec_adc9_d8d1_0e3e,
         ),
         (
+            PACE_POLICY,
+            "/** The launch values",
+            "",
+            0x86c9_15af_87aa_b333,
+        ),
+        (
+            METRICS_POLICY,
+            "export const MARKETPLACE_SELLER_BEHAVIORAL_METRICS_LAUNCH_POLICY_VALUE",
+            "",
+            0xefdb_1457_3285_5b84,
+        ),
+        (
             REPORT_FACT,
             "export const listingReportAttemptResultSchema",
             "",
@@ -2812,6 +2826,25 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ROUTES,
+            "app.post(\"/listings/:id/photos/views\", async (c) => {",
+            "\n  });\n",
+            0x61fd_3f83_f13a_fb8a,
+        ),
+        (
+            ROUTES,
+            "function photoViews(",
+            "\n}\n",
+            0x13a7_8597_cd3b_7b06,
+        ),
+        (PHOTO_VIEWS, "", "", 0x7256_7053_ca48_53e5),
+        (
+            RUNTIME,
+            "    classifyListingPhotos: (",
+            "\n      }),\n",
+            0x1b16_6572_93a5_3bc1,
+        ),
+        (
+            ROUTES,
             "function orderedPhotoIds(",
             "\n}\n",
             0x497d_4a77_23ed_64bc,
@@ -3465,10 +3498,9 @@ const BASE: &str = "/api/marketplace";
 const LEFT: [&str; 1] = ["GET /account/seller-attention-queue"];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 3] = [
+const LEFT_CHANGES: [&str; 2] = [
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
-    "POST /account/listings/{id}/photos/views",
 ];
 
 /// Each mount of the context, the function that builds it, and the file that has it.
@@ -3882,7 +3914,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 55);
+    assert_eq!(count, 56);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.
@@ -4029,6 +4061,7 @@ fn a_setting_is_refused_in_the_same_words() {
     let refusals = settings
         .chain(commands::told())
         .chain(listing_changes::told())
+        .chain(listing_photo_changes::refusals())
         .chain(listing_photo_files::refusals());
     for (refused, answer) in refusals {
         let text = |name: &str| answer.body["error"][name].as_str().unwrap();

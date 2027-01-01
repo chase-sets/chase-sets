@@ -16,6 +16,7 @@ const AGREEMENT_ROUTES: &str = include_str!("../../../../agreements/api/route.ts
 const AGREEMENTS: &str = include_str!("../../../../agreements/read-model/queries.ts");
 const RESOLUTION_ROUTES: &str = include_str!("../../../../resolutions/api/route.ts");
 const CHECKOUT_ROUTES: &str = include_str!("../../../../checkout-processing-fee/api/route.ts");
+const SEED: &str = include_str!("../../../../../support/runtime-support/seed.ts");
 const CHECKOUT: &str = include_str!("../../../../checkout-processing-fee/domain/policy.ts");
 const AUTHENTICITY_ROUTES: &str = include_str!("../../../../authenticity-fee/api/route.ts");
 const AUTHENTICITY: &str = include_str!("../../../../authenticity-fee/domain/policy.ts");
@@ -74,6 +75,24 @@ const FUNCTION: &str = "\n}\n";
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            SEED,
+            "function createSeedContext() {",
+            "\n}\n",
+            0x8f55_3908_18f5_12fe,
+        ),
+        (
+            SEED,
+            "async function reconcileCriticalCommercialTermsPolicies(",
+            "\n}\n",
+            0x9f7c_d42a_625e_f847,
+        ),
+        (
+            PUBLISHED,
+            "export const marketplaceSalesFeeSchedulePolicy:",
+            "\n);\n",
+            0xc602_ffcc_5928_4195,
+        ),
         (
             HOME_ROUTES,
             "function viewAccessRefusal(",

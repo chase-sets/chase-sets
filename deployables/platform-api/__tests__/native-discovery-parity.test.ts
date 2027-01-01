@@ -25,6 +25,7 @@ describeParity(
     "what somebody types": async () => (await search()).suggestions,
     "what a search puts in a cart": async () => (await search()).previews,
     "the printings of items": async () => (await search()).variants,
+    "the sets of cards": async () => (await import("./native-parity/discovery-card-sets")).cardSets,
     "items like another": async () => (await search()).similar,
     sets: async () => (await search()).sets,
     "how a search is answered": async () => (await items()).modes,

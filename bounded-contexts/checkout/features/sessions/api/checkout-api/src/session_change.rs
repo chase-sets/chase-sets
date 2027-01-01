@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 /// The code of what is refused without one of its own.
 pub(crate) const INVALID: &str = "validation_failed";
 pub(crate) const NO_SUCH_OPTION: &str = "shipping_option_unavailable";
-const OVERTAKEN: &str = "concurrency_conflict";
+pub(crate) const OVERTAKEN: &str = "concurrency_conflict";
 pub(crate) const TOO_LARGE: &str = "cart_too_large";
 
 pub(crate) const NOT_OFFERED: &str = "Choose an available shipping method before continuing.";

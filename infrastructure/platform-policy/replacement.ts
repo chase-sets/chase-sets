@@ -2,7 +2,12 @@ import { createHash } from "node:crypto";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { EventStore } from "@chase-sets/event-core/event-store";
-import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
+import {
+  EVENT_STORE_READ_PAGE_SIZE_MAX,
+  type AppendToStreamInput,
+  type EventStoreContext,
+  type GlobalPosition,
+} from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import {
@@ -21,7 +26,7 @@ import {
   type PolicyDocumentState,
   type PolicyDocumentStatus,
 } from "./domain";
-import { policyDocumentStreamId } from "./policy-document-stream";
+import { policyDocumentStreamId, POLICY_DOCUMENT_STREAM_PREFIX } from "./policy-document-stream";
 
 export type ReplacePolicyDocumentParams<Value> = Omit<CreatePolicyDocumentParams<Value>, "documentId"> &
   Readonly<{
@@ -262,23 +267,55 @@ async function appendTogether(deps: ReplacePolicyDocumentDeps, inputs: readonly 
   );
 }
 
-/** For seeding: another pass may have stored the policy already, which the read model does not show yet. */
-export async function createPolicyDocumentUnlessStored<Value>(
-  policies: Readonly<{
-    createPolicyDocument: <V>(
-      definition: PolicyDefinition<V>,
-      params: Omit<CreatePolicyDocumentParams<V>, "documentId">,
-      context: EventStoreContext,
-    ) => Promise<unknown>;
-  }>,
+export type FirstPolicyDocumentParams<Value> = Omit<CreatePolicyDocumentParams<Value>, "documentId" | "status">;
+
+/**
+ * For bootstrap: puts a policy's first document in force, unless the policy has had a document before, in force or not.
+ *
+ * Only the stored events decide. The read model can be empty while it is rebuilt, and a document stored by an earlier
+ * release has a random id that no derived one runs into. A document stored after the events were read was the policy's
+ * first, so it took the first id of its kind: the append proves that both are still free.
+ */
+export async function createFirstPolicyDocument<Value>(
+  deps: ReplacePolicyDocumentDeps,
   definition: PolicyDefinition<Value>,
-  params: Omit<CreatePolicyDocumentParams<Value>, "documentId">,
+  params: FirstPolicyDocumentParams<Value>,
   context: EventStoreContext,
 ): Promise<void> {
+  if (!deps.eventStore.appendToStreams) throw new PlatformPolicyDomainError("Atomic policy writes are unavailable.");
+  if (await hasStoredPolicyDocument(deps.eventStore, definition.policyKey)) return;
+
+  const documentId = deriveDocumentId(definition.policyKey, "active", 0);
+  const events = decidePolicyDocument(
+    initialPolicyDocumentState,
+    buildCreatePolicyDocumentCommand(definition, { ...params, status: "active", documentId }),
+  );
   try {
-    await policies.createPolicyDocument(definition, params, context);
+    await appendTogether(deps, [
+      streamInput(deps, context, documentId, "no_stream", events),
+      streamInput(deps, context, deriveDocumentId(definition.policyKey, "inactive", 0), "no_stream", []),
+    ]);
   } catch (error) {
-    if (!(error instanceof PlatformPolicyDomainError && error.message === POLICY_CHANGED_MESSAGE)) throw error;
+    if (!isPolicyConcurrencyConflict(error)) throw error;
+    // The store reports a lock timeout or a cancelled statement the same way, and then nobody stored a document.
+    if (!(await hasStoredPolicyDocument(deps.eventStore, definition.policyKey))) throw error;
+  }
+}
+
+/** Every document starts with a created event, so those alone answer it. */
+async function hasStoredPolicyDocument(eventStore: EventStore, policyKey: string): Promise<boolean> {
+  let afterGlobalPosition: GlobalPosition | undefined;
+  for (;;) {
+    const created = await eventStore.readAll({
+      ...(afterGlobalPosition === undefined ? {} : { afterGlobalPosition }),
+      eventTypes: ["platform-policy.document.created"],
+      streamPrefixes: [POLICY_DOCUMENT_STREAM_PREFIX],
+      limit: EVENT_STORE_READ_PAGE_SIZE_MAX,
+    });
+    if (created.some(({ payload }) => (payload as Readonly<{ policyKey?: unknown }>).policyKey === policyKey))
+      return true;
+    if (created.length < EVENT_STORE_READ_PAGE_SIZE_MAX) return false;
+    afterGlobalPosition = created.at(-1)!.globalPosition;
   }
 }
 

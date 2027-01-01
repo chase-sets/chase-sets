@@ -589,7 +589,6 @@ describe("MCP runtime routes", () => {
       "payments.get-payment",
       "payments.get-refund-status",
       "payments.start-payment-method-setup",
-      "platform-operations.get-seller-insight-summary",
       "platform-operations.get-support-request",
       "platform-operations.list-support-requests",
       "pricing.explain-signals",
@@ -913,13 +912,6 @@ describe("MCP runtime routes", () => {
           annotations: expect.objectContaining({
             availability: "available",
             requiredPermissions: ["payouts.view"],
-          }),
-        }),
-        expect.objectContaining({
-          uriTemplate: "chase-sets://platform-operations/{accountId}/insights/summary",
-          annotations: expect.objectContaining({
-            availability: "available",
-            requiredPermissions: ["accounts.view"],
           }),
         }),
         expect.objectContaining({

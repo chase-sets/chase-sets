@@ -112,7 +112,10 @@ impl<'a> Host<'a> {
             sessions,
         });
         let places = self.admission.places();
-        places.share(name, share.as_ref());
+        // A job asks for itself.
+        if !name.starts_with("job:") {
+            places.asks(name, share.as_ref());
+        }
         let work = async {
             let began = self.plane.at();
             self.running.set(self.running.get() + 1);
@@ -278,6 +281,23 @@ async fn none_begins_beside_another_while_a_worker_waits_or_the_lease_is_unread(
         // The other worker had its chance in between.
         assert_eq!(plane.log.borrow()[..2], [("taken", 0), ("back", 20)]);
     }
+}
+
+/// Those that are due before it may need its databases, and then ask only after its turn.
+#[tokio::test(start_paused = true)]
+async fn one_that_may_not_come_in_beside_another_begins_as_soon_as_that_has_ended() {
+    let (plane, stop) = (Plane::new(), watch::Sender::new(false));
+    let host = Host::new(&plane, &stop);
+    let places = host.admission.places();
+    places.due("a");
+    places.due("c");
+    places.due("b");
+    plane.waiting.set(true);
+    tokio::join!(
+        host.pass("a", Some(("x", 3)), 0, 20),
+        host.pass("b", Some(("y", 3)), 1, 4),
+    );
+    assert_eq!(host.began("b"), 20);
 }
 
 /// Two that take turns beside each other could keep the lease for good.

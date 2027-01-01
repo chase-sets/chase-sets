@@ -3,6 +3,7 @@ import { describeParity } from "./native-parity/spec";
 const reads = () => import("./native-parity/settlement-reads");
 const changes = () => import("./native-parity/settlement-changes");
 const policies = () => import("./native-parity/settlement-policies");
+const waiting = () => import("./native-parity/settlement-waits");
 const prepaid = () => import("./native-parity/settlement-prepaid");
 const attention = () => import("./native-parity/settlement-attention");
 const collections = () => import("./native-parity/settlement-collections");
@@ -25,6 +26,7 @@ describeParity(
     "payout setup": async () => (await changes()).setup,
     "quick amounts": async () => (await changes()).quickAmounts,
     "money added by card": async () => (await changes()).addedFunds,
+    "money added by card that waits": async () => (await waiting()).waits,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "the policies as they are set": async () => (await policies()).told,
     "every caller who reads a policy": async () => (await policies()).readers,

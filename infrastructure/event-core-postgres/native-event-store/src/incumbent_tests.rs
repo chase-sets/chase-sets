@@ -114,7 +114,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "    appendToStreamInTransaction: async (",
                 "\n    appendToStreamsIndependently:",
             ),
-            0x5411_792e_db78_37f6,
+            0xf01b_f52a_9161_4322,
         ),
         (
             part(

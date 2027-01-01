@@ -23,7 +23,6 @@ import { identitySeedIds } from "@chase-sets/identity-seed";
 import { paymentsReservedSeedIds } from "@chase-sets/payments/seed-support/ids";
 import { settlementReservedSeedIds } from "@chase-sets/settlement/seed-support/ids";
 import type { PolicyDefinition } from "@chase-sets/platform-policy/define-policy";
-import { createPolicyDocumentUnlessStored } from "@chase-sets/platform-policy/replacement";
 import { normalizeCurrencyCode } from "./common";
 import { createSettlementServices, type SettlementServices } from "./services";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
@@ -593,21 +592,21 @@ async function reconcileCriticalSettlementPolicies(
   services: ReturnType<typeof createSettlementServices>,
   context: EventStoreContext,
 ) {
-  await seedSettlementPolicyDocumentIfMissing(
+  await seedFirstSettlementPolicyDocument(
     services,
     context,
     settlementClearancePolicy,
     SETTLEMENT_CLEARANCE_LAUNCH_POLICY_VALUE,
     "2026-01-01T00:00:00.000Z",
   );
-  await seedSettlementPolicyDocumentIfMissing(
+  await seedFirstSettlementPolicyDocument(
     services,
     context,
     settlementPayoutBoundsPolicy,
     payoutAmountPolicy,
     "2026-01-01T00:00:00.000Z",
   );
-  await seedSettlementPolicyDocumentIfMissing(
+  await seedFirstSettlementPolicyDocument(
     services,
     context,
     settlementPayoutFeePolicy,
@@ -627,45 +626,19 @@ function profileEnabled(options: BcSeedOptions | undefined, profile: "critical-b
 }
 
 /**
- * Seeds a platform-policy document with the launch value so behavior is
- * byte-identical at cutover: the compiled fallback and this seeded document
- * agree on every value. A policy document's id is assigned by the
- * platform-policy machinery itself (not pre-registered), so idempotency is
- * checked against the policy key rather than a fixed seed id.
+ * Puts a policy's launch value in force when the policy never had a document.
+ * The launch value is the compiled fallback, so nothing changes by it.
  */
-async function seedSettlementPolicyDocumentIfMissing<Value>(
+async function seedFirstSettlementPolicyDocument<Value>(
   services: ReturnType<typeof createSettlementServices>,
   context: EventStoreContext,
   definition: PolicyDefinition<Value>,
   value: Value,
   effectiveFrom: string,
 ) {
-  if (await policyDocumentExists(services.db, definition.policyKey)) {
-    return;
-  }
-
-  await createPolicyDocumentUnlessStored(
-    services.policies,
+  await services.policies.createFirstPolicyDocument(
     definition,
-    {
-      value,
-      status: "active",
-      effectiveFrom,
-      effectiveUntil: null,
-      actorUserId: identitySeedIds.demo.userId,
-    },
+    { value, effectiveFrom, effectiveUntil: null, actorUserId: identitySeedIds.demo.userId },
     context,
   );
-}
-
-async function policyDocumentExists(db: Pick<PgTransactionalPool, "query">, policyKey: string): Promise<boolean> {
-  try {
-    const existing = await db.query(
-      "SELECT 1 FROM platform_policy_documents WHERE policy_key = $1 AND status = 'active' LIMIT 1",
-      [policyKey],
-    );
-    return existing.rows.length > 0;
-  } catch {
-    return false;
-  }
 }

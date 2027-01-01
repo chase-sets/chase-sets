@@ -7741,42 +7741,6 @@ export const mcpToolCatalog = [
     ],
   },
   {
-    name: "platform-operations.get-seller-insight-summary",
-    title: "Get Seller Insight Summary",
-    description: "Read seller dashboard KPIs currently exposed by Platform Operations insights dashboards.",
-    availability: "available",
-    serviceId: "platform-operations",
-    risk: "read",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      required: ["accountId"],
-      properties: {
-        accountId: {
-          type: "string",
-          description: "Authenticated account scope.",
-        },
-      },
-    },
-    permissionBoundary: {
-      scope: "account",
-      requiredPermissions: ["accounts.view"],
-      requiredScopes: ["account:read"],
-      accountScoped: true,
-      auditPrincipal: "actor",
-    },
-    guardrails: {
-      confirmation: {
-        required: false,
-      },
-      idempotencyKey: "not-applicable",
-      idempotencyAuthority: "platform",
-      dryRunSupported: false,
-      notes: ["Return only account-scoped data that the actor can already view."],
-    },
-    expectedUsage: ["Use for non-mutating seller performance analysis."],
-  },
-  {
     name: "platform-operations.get-support-request",
     title: "Get Support Request",
     description: "Read support request status, pending offers, resolution, and evidence visible to the actor.",
