@@ -8,10 +8,12 @@ import { computeCheckoutCommandAttemptRequestHash } from "../../command-attempts
 import { checkoutOrderCartCleanupAttemptId } from "../../command-attempts/api/attempt-history";
 import { CheckoutDomainError, type CartLineId } from "../../../support/runtime-support/common";
 import {
+  orderedCartCopies,
   retainedOrderCartCleanup,
   type CheckoutSessionCommand,
   type CheckoutSessionEvent,
   type CheckoutSessionState,
+  type OrderCartCleanupPlan,
 } from "../domain/domain";
 import type { CheckoutSessionMutationResult, CheckoutSessionServices } from "./runtime";
 import { commitMetadataFromStoredEvents } from "./session-entry";
@@ -66,23 +68,34 @@ export function createCheckoutSessionCleanupService(
   }
   async function applyOrderCartCleanupAttempt(
     sessionId: string,
-    ownerKey: string,
-    target: CartLineId | "checkout",
+    plan: OrderCartCleanupPlan,
+    target: CartLineId,
+    quantity: number,
     context: EventStoreContext,
   ) {
-    const commands: CheckoutCartLineCommandInput[] =
-      target === "checkout" ? [{ type: "checkout" }] : [{ type: "remove", lineId: target }];
-    const { result } = await deps.cart.executeCartAttempt(
-      {
-        ownerKey,
-        attemptId: checkoutOrderCartCleanupAttemptId(sessionId, ownerKey, target),
-        kind: "cart.session-cleanup",
-        target,
-        requestHash: await computeCheckoutCommandAttemptRequestHash({ commands }),
-        commands,
-      },
-      context,
-    );
+    const ownerKey = plan.buyerAccountId;
+    const commands: CheckoutCartLineCommandInput[] = [
+      { type: "remove", lineId: target, quantity, sourceOwnerKeys: plan.sourceOwnerKeys },
+    ];
+    const requestHash = await computeCheckoutCommandAttemptRequestHash({ commands });
+    const attempt = (retry: number) =>
+      deps.cart.executeCartAttempt(
+        {
+          ownerKey,
+          attemptId: checkoutOrderCartCleanupAttemptId(sessionId, ownerKey, target, retry),
+          kind: "cart.session-cleanup",
+          target,
+          requestHash,
+          commands,
+        },
+        context,
+      );
+    // An attempt that lost to other cart changes is recorded as such for good and changed no cart. Each later pass goes
+    // on to the next id, so the copies still leave the cart once.
+    let retry = 0;
+    let outcome = await attempt(retry);
+    while (outcome.replayed && outcome.result.ownerStatus === "failed-safe") outcome = await attempt(++retry);
+    const { result } = outcome;
     const line = result.ownerStatus === "committed" ? result.vector![0] : undefined;
     if (!line || line.outcome !== "succeeded")
       throw new CheckoutDomainError(line?.message ?? "Order cart cleanup could not be confirmed.");
@@ -96,20 +109,10 @@ export function createCheckoutSessionCleanupService(
       metadata = await cleanupCommitMetadata(params.sessionId, state);
       if (!cleanup || cleanup.status === "complete")
         return { sessionId: params.sessionId, session: deps.stateToCheckoutSessionRow(state), ...metadata };
-      // The retained plan is unchanged: the same durable Account and anonymous
-      // sources, the same line ids, one lifecycle. What the sweep adds is reach.
-      // Removing as the buyer Account is already line-id-total across every key
-      // that Account has claimed, so a retained source it now owns is covered by
-      // that pass -- and must be dropped from this loop, because acting as a
-      // claimed anonymous key is exactly what the claimed stream refuses.
-      // A source claimed by some other Account stays in the loop and its
-      // refusal propagates, rather than being skipped as if it were clean.
-      const claimedOwnerKeys = new Set(await deps.cart.listClaimedOwnerKeys(cleanup.plan.buyerAccountId));
-      for (const ownerKey of cleanup.plan.sourceOwnerKeys) {
-        if (claimedOwnerKeys.has(ownerKey)) continue;
-        for (const lineId of cleanup.plan.lineIds) {
-          await applyOrderCartCleanupAttempt(params.sessionId, ownerKey, lineId as CartLineId, context);
-        }
+      // Each line leaves the Account's cart, every cart that Account has claimed and the retained anonymous source in one
+      // append. A source claimed by some other Account refuses, and the refusal propagates instead of counting as clean.
+      for (const { lineId, quantity } of orderedCartCopies(state, cleanup.plan)) {
+        await applyOrderCartCleanupAttempt(params.sessionId, cleanup.plan, lineId as CartLineId, quantity, context);
       }
       const completed = await deps.applySessionCommandForBuyer(
         { ...params, command: { type: "CompleteOrderCartCleanup", completedAt: new Date().toISOString() } },
@@ -137,15 +140,14 @@ export function createCheckoutSessionCleanupService(
     await assertCurrentCartReadinessForUncommittedSession(state, params.accountId, deps.cart);
     assertOrderableSessionFulfillmentAssigned(state);
     assertBuyerDeliveryAddressServiceable(state.shippingAddress);
-    let result: CheckoutSessionMutationResult;
     try {
-      result = await deps.applySessionCommandForBuyer(
+      await deps.applySessionCommandForBuyer(
         {
           ...params,
           command: {
             type: "RecordOrdersCreated",
             orderIds: params.orderIds as OrderId[],
-            fulfilledLineKeys: params.fulfilledLineKeys,
+            orderedLines: params.orderedLines,
             orderWriteCommitPositions: params.orderWriteCommitPositions,
             orderHash: params.orderHash,
             fulfillmentPreviewRevision: params.fulfillmentPreviewRevision,
@@ -165,15 +167,6 @@ export function createCheckoutSessionCleanupService(
         /* Retry reloads durable intent when the store is unavailable. */
       }
       throw new OrderCartCleanupError(metadata);
-    }
-    if (
-      result.session.source_type === "cart" &&
-      !result.session.lines.some((line) => line.cartLineId) &&
-      (params.fulfilledLineKeys?.length ?? 0) === 0 &&
-      result.commitEventIds?.length
-    ) {
-      await applyOrderCartCleanupAttempt(params.sessionId, state.buyerAccountId!, "checkout", context);
-      return result;
     }
     return resumeOrderCartCleanup(params, context);
   };

@@ -201,7 +201,7 @@ describe("the platform API's native host in its pod", () => {
     const own = [
       ...["HOST", "PORT", "PLATFORM_API_UPSTREAM", "PLATFORM_API_NATIVE_CONTEXTS", "HOSTS"],
       ...(except.length > 0 ? ["PLATFORM_API_NATIVE_EXCEPT"] : []),
-      // Staging keeps the fewer connections that production does.
+      // Staging keeps fewer connections than the TypeScript API, as production does.
       ...(environment === "staging" ? ["DATABASE_POOL_MAX"] : []),
       "REALTIME_STREAM_LIMITER",
     ];
@@ -221,7 +221,14 @@ describe("the platform API's native host in its pod", () => {
   });
 
   it("makes the changes of these contexts alone in staging, and of all it answers in a preview", () => {
-    const changed = ["channels", "collections", "marketplace", "notifications"];
+    const changed = [
+      "channels",
+      "collections",
+      "commercial-terms",
+      "customer-feedback",
+      "marketplace",
+      "notifications",
+    ];
     const others = Object.keys(nativeApiContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);
     // The item search is a read that asks Voyage, so it is tried in previews first too.
@@ -355,7 +362,10 @@ describe("the platform API's native host in its pod", () => {
     // Nobody has told us how many clients production's PgBouncer takes. Raise this only with a reason for it, and
     // with docs/architecture/push-wake-connection-budget.md.
     expect(databases.length * Number(env.DATABASE_POOL_MAX) * 2).toBeLessThanOrEqual(96);
-    expect(nativeApiStagingHost.nativeHost.env.DATABASE_POOL_MAX).toBe(env.DATABASE_POOL_MAX);
+    // Staging never has more of them than production, or it would not show that production has enough.
+    const staging = Number(nativeApiStagingHost.nativeHost.env.DATABASE_POOL_MAX);
+    expect(staging).toBeGreaterThan(0);
+    expect(staging).toBeLessThanOrEqual(Number(env.DATABASE_POOL_MAX));
   });
 
   const ofOrders = ["CATALOG_ASSET_PUBLIC_BASE_URL", "STRIPE_PUBLISHABLE_KEY"];

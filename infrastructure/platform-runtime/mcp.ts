@@ -58,6 +58,7 @@ import {
 } from "./idempotency";
 import { agentGrantIdFromActor, type AgentGrantRateLimiter } from "./agent-guardrails";
 import { resolveClientAddress, resolvePublicRequestOrigin } from "./http";
+import { isProviderFailure, loggableProviderFailure } from "./provider-failure";
 import { isInternalFailure, loggableFailure } from "./internal-failure";
 import { createMcpHttpOriginPolicyMiddleware, type McpHttpOriginPolicyOptions } from "./mcp-http";
 import { mcpWidgetResourceContent, type McpWidgetResourceProvider } from "./mcp-widget-resources";
@@ -1543,12 +1544,24 @@ async function callTool(
   }
 }
 
-/** What the caller reads and what the audit keeps. An internal failure is logged and told in general words. */
+/**
+ * What the caller reads and what the audit keeps. An internal failure and a provider's are logged and told in general
+ * words. A tool with better words for a provider's failure throws them with that failure as the `cause`.
+ */
 function describeMcpFailure(
   subject: string,
   error: unknown,
   unknownReason = String(error),
 ): Readonly<{ answer: string; reason: string }> {
+  const providerFailure = error instanceof Error && isProviderFailure(error.cause) ? error.cause : error;
+  if (isProviderFailure(providerFailure)) {
+    console.error(`MCP ${subject} failed at a provider:`, loggableProviderFailure(providerFailure));
+    const answer =
+      providerFailure === error
+        ? "An outside provider couldn't complete this request. Try again later."
+        : (error as Error).message;
+    return { answer, reason: "provider-error" };
+  }
   if (isInternalFailure(error)) {
     console.error(`MCP ${subject} failed:`, loggableFailure(error));
     return { answer: internalErrorResponse().error.message, reason: "internal-error" };

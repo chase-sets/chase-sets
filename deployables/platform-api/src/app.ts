@@ -238,6 +238,7 @@ import {
   createUcpRestRoutes,
   type CreateUcpRoutesOptions,
 } from "@chase-sets/platform-runtime/ucp";
+import { createAgentAnswerMiddleware } from "@chase-sets/platform-runtime/agent-answers";
 import type { AgentGrantConsentDirectory, AgentGrantSpendPolicy } from "@chase-sets/platform-runtime/agent-guardrails";
 import type { AgentGrantActivityDirectory } from "@chase-sets/platform-runtime/mcp-audit-log";
 import {
@@ -876,6 +877,7 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
 
   app.onError(errorHandler);
   app.use("*", createHonoObservabilityMiddleware(matchedRoutes));
+  app.use("*", createAgentAnswerMiddleware());
   app.use("/api/channels/staff/*", createReceiptLookupActorMiddleware(options.receiptLookupActor));
   const connectorChannels = runtime.services.channels;
   if (isChannelsServices(connectorChannels)) app.use("/api/channels/*", connectorAuditMiddleware(connectorChannels.db));

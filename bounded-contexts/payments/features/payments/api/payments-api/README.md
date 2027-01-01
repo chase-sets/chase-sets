@@ -47,7 +47,9 @@ has a key for it, [what asks Stripe](#what-asks-stripe).
    `guest-checkout.manage`.
 2. Everything is of the session's account, except the fee policy, which is the same for everyone.
    Another account's payment is not found.
-3. What confirms a payment with the provider is told only while the payment can be confirmed.
+3. What confirms a payment with the provider is told only while the payment can be confirmed, and never to an agent.
+   An agent is not told either where the provider goes on with a payment (`processor_redirect_url`, and the address in
+   `buyer_action`). The host takes both out of [every answer to an agent](../../../../../../deployables/platform-api/native/README.md#what-a-caller-sees).
 4. The provider's references for a saved method are never told. Checkout is offered only the methods it
    can use, without what the page that manages them shows besides.
 5. Changing the saved methods needs `orders.manage`, also for an agent. To choose or remove one, or to set
@@ -102,8 +104,9 @@ succeed. A payment is a stream of its own, `payments.payment-<id>`. The worker's
    is 409 `payment_creation_in_progress`, or `payment_start_ambiguous` for a new card. The payment stays on record as it
    is, and its orders stay reserved.
 9. No part is paid from a balance: see [what it refuses](#what-it-refuses-and-what-it-keeps).
-10. What fails without a rule of its own is 500, or 409 `payment_start_ambiguous` with a new card, and why is only
-    logged. No log has a card, a token or what Stripe said.
+10. When Stripe fails before it is asked for the payment, which is while it makes the buyer's customer, the answer is
+    400 `validation_failed`, and the orders are free. What else fails without a rule of its own is 500. With a new card
+    both are 409 `payment_start_ambiguous`. Why is only logged. No log has a card, a token or what Stripe said.
 
 ## Changes of saved methods
 
@@ -127,7 +130,9 @@ succeed. A payment is a stream of its own, `payments.payment-<id>`. The worker's
    the request came to. Stripe is not told of it, because the account stays on our page.
 7. What came of a setup is asked by its name at Stripe or by ours. One of another account is `null`, like one
    that saved nothing. The method is saved with what its owner agreed to, in one transaction with what is told
-   of it. What fails without a rule of its own is 500, and why is only logged.
+   of it. When Stripe fails, whether it answers with an error or not at all, that is 400 `validation_failed` in our own
+   words. What else fails without a rule of its own is 500. Why is only logged, without what Stripe said. The
+   TypeScript, here and where a payment is started, answers 500 when Stripe's answer ends early or is no JSON.
 8. A refresh asks Stripe for every method that is not removed, up to eight at once. The TypeScript asks for all
    of them at once. Each is stored in a transaction that reads it again, so one that was removed meanwhile stays
    removed. When Stripe does not answer for one, the others are stored and the request is 500.

@@ -7471,6 +7471,11 @@ export const mcpToolCatalog = [
               type: "string",
               description: "Total refunded amount.",
             },
+            payment_page_url: {
+              type: "string",
+              description:
+                "Chase Sets page where the signed-in buyer completes the payment. Present while the payment waits for confirmation.",
+            },
           },
         },
         moneyTimeline: {
@@ -7533,7 +7538,10 @@ export const mcpToolCatalog = [
       dryRunSupported: false,
       notes: ["Return only account-scoped data that the actor can already view."],
     },
-    expectedUsage: ["Use before refund, support, or order readiness actions."],
+    expectedUsage: [
+      "Use before refund, support, or order readiness actions.",
+      "While the payment waits for confirmation, give the buyer payment_page_url. No payment provider address or client secret is returned.",
+    ],
   },
   {
     name: "payments.get-refund-status",

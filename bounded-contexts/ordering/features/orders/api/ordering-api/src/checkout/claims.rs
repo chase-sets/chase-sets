@@ -12,7 +12,7 @@ use crate::{
     changes::{Maker, Stop, history, together, unknown},
 };
 use chase_sets_api_mounts::{Failed, rows::unread};
-use chase_sets_event_store::{NewEvent, Param, Session, Stored, Type, column, create_id};
+use chase_sets_event_store::{NewEvent, Param, Row, Session, Stored, Type, column, create_id};
 use chase_sets_ordering_offer_acceptance_runner::{
     UNITS_CLAIM_MINUTES,
     order::Units,
@@ -33,7 +33,7 @@ const INTERRUPTED_SECONDS: f64 = 60.0;
 
 /// `getOrderSourceClaim`
 const CLAIM: &str = "\
-SELECT source_type, source_reference_id, buyer_account_id, order_ids, status
+SELECT source_type, source_reference_id, buyer_account_id, order_ids, status, ordered_lines
 FROM ordering_order_source_claims
 WHERE source_type = $1
   AND source_reference_id = $2";
@@ -59,6 +59,11 @@ const LOCK_PENDING: &str = owned!(
     "SELECT source_type FROM ordering_order_source_claims",
     "status = 'pending' FOR UPDATE"
 );
+/// `renewOrderSourceClaim`
+const RENEW: &str = "\
+UPDATE ordering_order_source_claims
+SET updated_at = clock_timestamp()
+WHERE source_type = $1 AND source_reference_id = $2";
 /// Left alone while its owner writes behind its lock.
 const LOCK_INTERRUPTED: &str = owned!(
     "SELECT source_type FROM ordering_order_source_claims",
@@ -83,11 +88,13 @@ const COMPLETE: &str = "\
 UPDATE ordering_order_source_claims
 SET order_ids = $4::text::jsonb,
     status = 'created',
+    ordered_lines = $5::text::jsonb,
     updated_at = now()
 WHERE source_type = $1
   AND source_reference_id = $2
   AND buyer_account_id = $3
-  AND status = 'pending'";
+  AND status = 'pending'
+RETURNING source_type, source_reference_id, buyer_account_id, order_ids, status, ordered_lines";
 
 const RELEASE_CAPACITY: &str = "\
 UPDATE ordering_seller_open_order_claims
@@ -170,11 +177,20 @@ pub struct Claim {
     pub orders: Vec<String>,
 }
 
+/// The orders a checkout became: `CheckoutOrders`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Made {
+    pub orders: Vec<String>,
+    /// The checkout's lines they hold, as the claim has them. None where nobody recorded them.
+    pub lines: Option<Value>,
+}
+
 /// A claim that is stored.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Found {
     claim: Claim,
     status: String,
+    lines: Option<Value>,
 }
 
 impl Source {
@@ -188,9 +204,11 @@ impl Source {
 
     async fn claimed(&self, session: &mut Session) -> Result<Option<Found>, Stop> {
         let rows = session.query(CLAIM, &self.of()[..2]).await?;
-        let Some(row) = rows.first() else {
-            return Ok(None);
-        };
+        rows.first().map(|row| self.found(row)).transpose()
+    }
+
+    /// `mapOrderSourceClaim`
+    fn found(&self, row: &Row) -> Result<Found, Stop> {
         let row = Value::Object(node_row(row).map_err(|_| unread())?);
         let orders = ids(&row["order_ids"]).ok_or_else(|| Stop::threw(NO_ORDERS))?;
         let text = |name: &str| row[name].as_str().map(str::to_owned).ok_or_else(unread);
@@ -201,8 +219,11 @@ impl Source {
             },
             orders: orders.into_iter().map(str::to_owned).collect(),
         };
-        let status = text("status")?;
-        Ok(Some(Found { claim, status }))
+        Ok(Found {
+            claim,
+            status: text("status")?,
+            lines: Some(row["ordered_lines"].clone()).filter(Value::is_array),
+        })
     }
 }
 
@@ -231,6 +252,12 @@ impl Claim {
         } else {
             Err(Stop::refused(IN_PROGRESS))
         }
+    }
+
+    /// Says that this confirm is getting on, so that nobody takes it for one that stopped. Asked behind [`Self::hold`].
+    async fn renew(&self, session: &mut Session) -> Result<(), Stop> {
+        session.execute(RENEW, &self.source.of()[..2]).await?;
+        Ok(())
     }
 
     /// `claimedOrderStreamStatus`: how many of its orders there are, and how many of those are its own.
@@ -267,16 +294,37 @@ impl Claim {
 }
 
 impl Found {
-    /// `completedOrderSourceResult`: whether all of its orders were made, which is then recorded.
-    async fn is_complete(&self, session: &mut Session) -> Result<bool, Stop> {
+    fn made(self) -> Made {
+        Made {
+            orders: self.claim.orders,
+            lines: self.lines,
+        }
+    }
+
+    /// `claimWithOrders`: the claim, once all of its orders were made.
+    async fn with_orders(&self, session: &mut Session) -> Result<Option<Self>, Stop> {
         if self.status != "pending" {
-            return Ok(self.status == "created");
+            return Ok((self.status == "created").then(|| self.clone()));
         }
         let is_made = self.claim.is_made(session).await?;
-        if is_made {
-            complete(session, &self.claim).await?;
-        }
-        Ok(is_made)
+        // Whoever made the orders can have committed since the claim was read. What it stored then counts.
+        let source = &self.claim.source;
+        let stored = source.claimed(session).await?;
+        let stored = stored.filter(|it| it.status == "created" && it.claim.source == *source);
+        Ok(stored.or_else(|| is_made.then(|| self.clone())))
+    }
+
+    /// `completedOrderSourceResult`: the orders, once all of them were made, which is then recorded.
+    async fn completed(&self, session: &mut Session) -> Result<Option<Made>, Stop> {
+        let Some(found) = self.with_orders(session).await? else {
+            return Ok(None);
+        };
+        let found = if found.status == "pending" {
+            complete(session, &found.claim, None).await?
+        } else {
+            found
+        };
+        Ok(Some(found.made()))
     }
 
     fn refuse_another(&self, buyer: &str) -> Result<(), Stop> {
@@ -296,14 +344,13 @@ fn ids(orders: &Value) -> Option<Vec<&str>> {
         .filter(|ids| !ids.is_empty())
 }
 
-/// `findCheckoutOrderIds`: the orders this buyer has of the checkout.
-pub async fn orders(session: &mut Session, source: &Source) -> Result<Vec<String>, Stop> {
-    let Some(Found { claim, status }) = source.claimed(session).await? else {
-        return Ok(Vec::new());
+/// `findCheckoutOrders`: the orders this buyer has of the checkout.
+pub async fn orders(session: &mut Session, source: &Source) -> Result<Option<Made>, Stop> {
+    let found = source.claimed(session).await?;
+    let Some(found) = found.filter(|found| found.claim.source == *source) else {
+        return Ok(None);
     };
-    let is_made = claim.source == *source
-        && (status == "created" || status == "pending" && claim.is_made(session).await?);
-    Ok(if is_made { claim.orders } else { Vec::new() })
+    Ok(found.with_orders(session).await?.map(Found::made))
 }
 
 /// The orders an earlier confirm of this checkout made. One that was interrupted before it made any is
@@ -312,9 +359,9 @@ pub async fn earlier(
     session: &mut Session,
     source: &Source,
     maker: &Maker,
-) -> Result<Option<Vec<String>>, Stop> {
+) -> Result<Option<Made>, Stop> {
     let mut found = source.claimed(session).await?;
-    if let Some(Found { claim, status }) = &found
+    if let Some(Found { claim, status, .. }) = &found
         && status == "compensating"
         && claim.source == *source
     {
@@ -326,8 +373,8 @@ pub async fn earlier(
         return Ok(None);
     };
     found.refuse_another(&source.buyer)?;
-    if found.is_complete(session).await? {
-        return Ok(Some(found.claim.orders));
+    if let Some(made) = found.completed(session).await? {
+        return Ok(Some(made));
     }
     let given = give_up(session, &found.claim, Some(INTERRUPTED_SECONDS), maker).await;
     given.map_err(|stop| still_claimed(stop, None))?;
@@ -338,7 +385,7 @@ pub async fn earlier(
 }
 
 /// `claimOrderSource`: the orders of a confirm that was first, where one was.
-pub async fn claim(session: &mut Session, claim: &Claim) -> Result<Option<Vec<String>>, Stop> {
+pub async fn claim(session: &mut Session, claim: &Claim) -> Result<Option<Made>, Stop> {
     let source = &claim.source;
     let first = together(session, async |session| {
         if claim.run(session, INSERT, None).await? {
@@ -350,31 +397,43 @@ pub async fn claim(session: &mut Session, claim: &Claim) -> Result<Option<Vec<St
         first.refuse_another(&source.buyer)?;
         Ok(Some(first))
     });
-    match first.await? {
-        None => Ok(None),
-        Some(first) if first.is_complete(session).await? => Ok(Some(first.claim.orders)),
-        Some(_) => Err(Stop::refused(IN_PROGRESS)),
-    }
+    let Some(first) = first.await? else {
+        return Ok(None);
+    };
+    let made = first.completed(session).await?;
+    made.map(Some).ok_or_else(|| Stop::refused(IN_PROGRESS))
 }
 
-/// `completeOrderSourceClaim`: `made` has the orders there are.
-async fn complete(session: &mut Session, made: &Claim) -> Result<(), Stop> {
-    if made.run(session, COMPLETE, None).await? {
-        return Ok(());
+/// `completeOrderSourceClaim`: `made` has the orders there are, and `lines` what they hold of the checkout.
+/// Answers the claim as it is stored now.
+async fn complete(
+    session: &mut Session,
+    made: &Claim,
+    lines: Option<&Value>,
+) -> Result<Found, Stop> {
+    let orders = json!(made.orders).to_string();
+    let lines = lines.map(Value::to_string);
+    let mut of = made.source.of().to_vec();
+    of.push((&orders, Type::TEXT));
+    of.push((&lines, Type::TEXT));
+    let completed = session.query(COMPLETE, &of).await?;
+    if let Some(row) = completed.first() {
+        return made.source.found(row);
     }
     // Another confirm may have been first with the same.
-    match made.source.claimed(session).await? {
-        Some(found) if found.status == "created" && found.claim == *made => Ok(()),
-        _ => Err(Stop::threw("Order source claim could not be completed.")),
-    }
+    let found = made.source.claimed(session).await?;
+    let found = found.filter(|found| found.status == "created" && found.claim == *made);
+    found.ok_or_else(|| Stop::threw("Order source claim could not be completed."))
 }
 
-/// Stores the orders with their completed claim, all or none. What its buyer took of the listings that are
-/// left out, and the units of the orders that are not made, are given back with that.
+/// Stores the orders with their completed claim, which says what they hold of the checkout, all or none. What
+/// its buyer took of the listings that are left out, and the units of the orders that are not made, are given
+/// back with that.
 pub async fn store(
     session: &mut Session,
     claim: &Claim,
     orders: &[(String, [NewEvent; 2])],
+    lines: &Value,
     left_out: &[String],
     maker: &Maker,
 ) -> Result<Vec<Stored>, Stop> {
@@ -408,7 +467,7 @@ pub async fn store(
             session.execute(DELETE_UNITS, &orders).await?;
         }
         let stored = maker.append_all(session, &next).await?;
-        complete(session, &made).await?;
+        complete(session, &made, Some(lines)).await?;
         Ok(stored)
     });
     let stored = stored.await?;
@@ -531,6 +590,7 @@ pub async fn capacity(
     let is_capped = cap.flatten().is_some();
     let fits = together(session, async |session| {
         claim.hold(session).await?;
+        claim.renew(session).await?;
         // A seller without a limit is not locked. One set later counts these orders too.
         let cap = if is_capped {
             left::lock_limit(session, seller).await?
@@ -606,7 +666,8 @@ pub async fn limits(
         for (listing, units) in units {
             limit(session, &claim.source, listing, *units, holds).await?;
         }
-        Ok(())
+        // Last, because many listings take a while.
+        claim.renew(session).await
     });
     claimed.await
 }
