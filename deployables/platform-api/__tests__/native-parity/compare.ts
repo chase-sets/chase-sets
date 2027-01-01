@@ -101,7 +101,7 @@ const parts = new RegExp(String.raw`(?<id>\bconsent_[0-9A-HJKMNP-TV-Z]{26}\b)|${
  * and keeps stock for 15 minutes and then for 5 more, a sync by hand is its seller's for half an hour, and somebody
  * is signed in for two weeks and has ten minutes to choose an account or to let an agent in, whose token lasts an
  * hour, and fifteen to use a link. An agent may hand a buyer over for six hours. A founder is one for
- * sixty days. A time that only one side puts ahead still differs, because the two may not be `apart`.
+ * sixty days. Money from a bank account can be paid back for 180. A time that only one side puts ahead still differs, because the two may not be `apart`.
  */
 const ahead = [
   0,
@@ -121,6 +121,7 @@ const ahead = [
   14 * day,
   month,
   2 * month,
+  6 * month,
 ];
 /** The two sides are asked at the same time. */
 const apart = 20_000;

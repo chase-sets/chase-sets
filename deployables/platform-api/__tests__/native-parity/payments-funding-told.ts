@@ -1,3 +1,4 @@
+import { taking } from "./added-money";
 import { atOnce, type Bench, type Subject } from "./bench";
 import { accounts } from "./callers";
 import { sides, type Side } from "./databases";
@@ -209,6 +210,7 @@ export async function course(bench: Bench) {
 /** Every report of a debit. One that failed is closed at Stripe once that is on record. */
 export async function debits(bench: Bench) {
   await ready(bench);
+  await taking(bench, ["card", "bank-account"]);
   const quote = await debitOf(bench);
   let n = 7_600;
   const byHand = { payment_method_category: "bank-account" };
@@ -311,6 +313,7 @@ export async function debits(bench: Bench) {
     );
     bench.compare.note(name, rows[0]!.lost === 1 ? null : `it is lost ${rows[0]!.lost} times`);
   }
+  await taking(bench, null);
 }
 
 const warned = (n: number, change: Row = {}) =>
