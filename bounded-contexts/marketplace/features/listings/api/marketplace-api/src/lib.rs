@@ -83,7 +83,7 @@ use http::StatusCode;
 use serde_json::{Map, Value, json};
 
 /// The context, as events, databases and counters name it.
-const NAME: &str = "marketplace";
+pub const NAME: &str = "marketplace";
 /// Who says what a seller is charged.
 const TERMS: &str = "commercial-terms";
 /// Who has the accounts that Commercial Terms does not have yet.
