@@ -173,13 +173,16 @@ describe("which matches accept themselves", () => {
   });
 
   it("accepts a shared code when the provider's own id names our set", async () => {
-    const original = { ...observation("Base", "BS"), externalId: "bs1" };
-    expect(
-      await statusOf(
-        [["Base Set", "bs1"]],
-        [original, { ...observation("Base Set Shadowless", "BS"), changed: false }],
-      ),
-    ).toContainEqual(["Base", "auto-accepted"]);
+    const shared = { ...observation("Base Set Shadowless", "BS"), changed: false };
+    const statuses = await statusOf(
+      [["Base Set", "bs1"]],
+      [{ ...observation("Base", "BS"), externalId: "bs1" }, shared],
+    );
+    expect(statuses.map(([, status]) => status)).toEqual(["auto-accepted"]);
+  });
+
+  it("does not take a set's name for the provider's own id", async () => {
+    expect(await statusOf([["Team Rocket Returns", "TR"]], [observation("TR", null)])).toEqual([["TR", "proposed"]]);
   });
 
   it("only proposes a set whose name lacks a word of ours", async () => {

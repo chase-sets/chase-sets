@@ -106,6 +106,8 @@ export async function matchScopeObservationsToScopeRecords(
   input: Readonly<{
     target: ProviderScopeDiscoveryTarget;
     observations: readonly ProviderScopeObservationRecord[];
+    /** Every set the scan read for this unit, when `observations` is only a part of them. */
+    scanned?: readonly ProviderScopeObservationRecord[];
     scanId: string;
   }>,
 ): Promise<readonly ScopeObservationMappingCandidate[]> {
@@ -164,6 +166,8 @@ export async function matchScopeObservationsToScopeRecords(
   // new proposal takes the provider id as its code.
   const matchesByName = isUnqualifiedLanguage(input.target.languageCode);
 
+  const scanned = [...currentObservations, ...(input.scanned ?? [])];
+
   const candidates: ScopeObservationMappingCandidate[] = [];
   for (const observation of observations) {
     const scopeKind = observation.scopeKind as CatalogScopeRecordKind;
@@ -184,7 +188,7 @@ export async function matchScopeObservationsToScopeRecords(
             record.proposalStatus === null &&
             !match.wasAmbiguous &&
             (match.matchedBy !== "exact-id-or-code" ||
-              isSafeIdentityMatch(observation, record, currentObservations, productDomain, matchesByName))
+              isSafeIdentityMatch(observation, record, scanned, productDomain, matchesByName))
               ? "auto-accepted"
               : "proposed",
         });
@@ -376,7 +380,11 @@ function isSafeIdentityMatch(
   productDomain: CatalogScopeProductDomain,
   comparesNames: boolean,
 ): boolean {
-  const isNameAsId = record.matchNames.includes(normalizeScopeMatchKey(observation.externalId));
+  const ownNames = [observation.label, observation.metadata.cleanSetName, observation.metadata.setName];
+  const isNameAsId = ownNames.some(
+    (name) =>
+      typeof name === "string" && normalizeScopeMatchKey(name) === normalizeScopeMatchKey(observation.externalId),
+  );
   const own = isNameAsId ? [] : normalizedIdentifierKeys(observation.externalId);
   if (own.some((key) => key && record.identityKeys.includes(key))) return true;
   const codes = new Set(observationSetCodes(observation).flatMap(normalizedIdentifierKeys));

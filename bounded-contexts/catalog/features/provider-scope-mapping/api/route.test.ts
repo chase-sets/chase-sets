@@ -388,6 +388,23 @@ describe("Provider Scope Mapping review route", () => {
     expect(countItemsWithProductId).not.toHaveBeenCalled();
   });
 
+  it.each(["false", {}, 1])("refuses %j as autoAccept instead of reading it as yes", async (autoAccept) => {
+    const commandHandler = commandHandlerStub("accepted");
+    const response = await buildApp(servicesStub({ commandHandler })).request("/provider-scope-mappings/propose", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        scopeRecordId: "ref_set",
+        providerKey: "tcgplayer",
+        unitKey: "cards",
+        coordinates: { setName: "OP01" },
+        autoAccept,
+      }),
+    });
+    expect(response.ok).toBe(false);
+    expect(commandHandler).not.toHaveBeenCalled();
+  });
+
   it("rejects a manual proposal missing required fields", async () => {
     const commandHandler = commandHandlerStub("proposed");
     const app = buildApp(servicesStub({ commandHandler }));

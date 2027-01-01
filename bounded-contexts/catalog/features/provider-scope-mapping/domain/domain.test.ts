@@ -320,14 +320,14 @@ describe("Provider Scope Mapping lifecycle", () => {
 });
 
 describe("an operator's own mapping", () => {
-  const correct = (setName: string, accept = true) =>
+  const correct = (setName: string | null, accept = true, setId: string | null = null) =>
     ({
       type: "CorrectProviderScopeMapping",
       candidate: buildProviderScopeMappingCandidate({
         scopeRecordId: "ref_expansion_paldean_fates",
         providerKey: "tcgdex",
         unitKey: "pokemon-card-import",
-        coordinates: { setName },
+        coordinates: { setId, setName },
         confidence: "manual",
         provenance: { source: "operator-manual-mapping" },
       }),
@@ -362,8 +362,8 @@ describe("an operator's own mapping", () => {
   });
 
   it.each(["accepted", "auto-accepted"] as const)("writes nothing when one %s already says the same", (status) => {
-    expect(decideProviderScopeMapping(decided[status](), correct("Paldean Fates"))).toEqual([]);
-    expect(decideProviderScopeMapping(decided[status](), correct("Paldean Fates", false))).toEqual([]);
+    expect(decideProviderScopeMapping(decided[status](), correct("Paldean Fates", true, "sv4-5"))).toEqual([]);
+    expect(decideProviderScopeMapping(decided[status](), correct("Paldean Fates", false, "sv4-5"))).toEqual([]);
   });
 
   it.each(["accepted", "auto-accepted"] as const)("does not take one %s out of use for a mere proposal", (status) => {
@@ -373,13 +373,51 @@ describe("an operator's own mapping", () => {
   });
 
   it("accepts a revoked one again without proposing the same name twice, and can only propose it", () => {
-    expect(apply(decided.revoked(), correct("Paldean Fates")).events.map((event) => event.type)).toEqual([
-      "catalog.provider-scope-mapping.accepted",
-    ]);
+    expect(apply(decided.revoked(), correct("Paldean Fates", true, "sv4-5")).events.map((event) => event.type)).toEqual(
+      ["catalog.provider-scope-mapping.accepted"],
+    );
     expect(apply(decided.revoked(), correct("SV: Paldean Fates", false)).state).toMatchObject({
       reviewStatus: "proposed",
       coordinates: { setName: "SV: Paldean Fates" },
     });
+  });
+
+  it.each(Object.entries(decided))(
+    "asks for the half of a set that one %s has and the operator left out",
+    (_status, state) => {
+      expect(() => decideProviderScopeMapping(state(), correct("Paldean Fates"))).toThrow("set id 'sv4-5'");
+      expect(() => decideProviderScopeMapping(state(), correct(null, true, "sv4-5"))).toThrow(
+        "set name 'Paldean Fates'",
+      );
+      expect(apply(state(), correct("Paldean Fates", true, "sv4.5")).state.coordinates).toMatchObject({
+        setId: "sv4.5",
+        setName: "Paldean Fates",
+      });
+    },
+  );
+
+  it("keeps the product line and language, also of one that only waits for review", () => {
+    for (const state of [proposed(), decided.accepted(), decided.revoked()])
+      expect(apply(state, correct("SV: Paldean Fates")).state.coordinates).toMatchObject({
+        productLineId: "pokemon",
+        seriesId: null,
+        language: { languageCode: "en" },
+      });
+  });
+
+  it("refuses a Scope Record that is only proposed", () => {
+    const command = correct("SV: Paldean Fates");
+    const candidate = buildProviderScopeMappingCandidate({
+      scopeRecordId: "proposed-scope-1",
+      providerKey: "tcgdex",
+      unitKey: "pokemon-card-import",
+      coordinates: { setName: "SV: Paldean Fates" },
+      confidence: "manual",
+      provenance: { source: "operator-manual-mapping" },
+    });
+    expect(() => decideProviderScopeMapping(initialProviderScopeMappingState, { ...command, candidate })).toThrow(
+      "only proposed",
+    );
   });
 
   it("proposes and accepts a first one, and keeps a later provider refresh from changing it", () => {

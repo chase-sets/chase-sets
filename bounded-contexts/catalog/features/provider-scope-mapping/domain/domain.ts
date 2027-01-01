@@ -242,35 +242,63 @@ export const decideProviderScopeMapping: AggregateDecider<
 
 function correctProviderScopeMapping(
   state: ProviderScopeMappingState,
-  { candidate, actor, accept, reason }: CorrectProviderScopeMappingCommand,
+  { candidate: given, actor, accept, reason }: CorrectProviderScopeMappingCommand,
 ): readonly ProviderScopeMappingEvent[] {
   assert(actor.trim().length > 0, "Correcting a Provider Scope Mapping requires an actor.");
-  assert(candidate.mappingId === computeProviderScopeMappingId(candidate), "Provider Scope Mapping id is invalid.");
+  assert(given.mappingId === computeProviderScopeMappingId(given), "Provider Scope Mapping id is invalid.");
+  assert(
+    !given.scopeRecordId.startsWith("proposed-scope-"),
+    "This Scope Record is only proposed. Accept its proposal first, then map the Scope Record.",
+  );
+  const candidate = withUnitCoordinates(given, state);
   const accepted = accept ? [acceptedEvent(actor, reason)] : [];
   if (state.reviewStatus === null || state.reviewStatus === "proposed") {
-    const proposed = { ...candidate, reviewStatus: "proposed" } as const;
-    return [...(isIdenticalProposal(state, proposed) ? [] : [proposedEvent(proposed, actor)]), ...accepted];
+    return [...(isIdenticalProposal(state, candidate) ? [] : [proposedEvent(candidate, actor)]), ...accepted];
   }
   const inUse = isProviderScopeMappingAccepted(state.reviewStatus);
   if (saysTheSame(state, candidate) && (inUse || accept)) return inUse ? [] : accepted;
+  refuseHalfASet(state, candidate);
   assert(
     accept || !inUse,
     "This provider unit has a mapping that is already accepted. Accept the new one at once to replace it.",
   );
-  return [proposedEvent(withUnitCoordinates(candidate, state), actor), ...accepted];
+  return [proposedEvent(candidate, actor), ...accepted];
 }
 
-/** Whether a decided mapping already holds every value the operator gave. */
+/** Whether a decided mapping already names the operator's set. A series that was not given is not compared. */
 function saysTheSame(state: ProviderScopeMappingState, candidate: ProviderScopeMappingCandidate): boolean {
-  const held = state.coordinates;
   if (state.disposition !== candidate.disposition || state.dispositionReason !== candidate.dispositionReason)
     return false;
-  return (["productLineId", "seriesId", "setId", "setName"] as const).every(
-    (key) => candidate.coordinates[key] === null || candidate.coordinates[key] === held?.[key],
+  if (candidate.disposition !== null) return true;
+  const [held, given] = [state.coordinates, candidate.coordinates];
+  return (
+    held !== null &&
+    held.productLineId === given.productLineId &&
+    held.setId === given.setId &&
+    held.setName === given.setName &&
+    (given.seriesId === null || given.seriesId === held.seriesId) &&
+    stableJsonStringify(held.language) === stableJsonStringify(given.language)
   );
 }
 
-/** The product line and language belong to the provider unit, so a corrected set keeps them. */
+/**
+ * A mapping can hold a set's id and name. When an operator gives only the one it already has, the other may be
+ * what is wrong, and providers go by the id first. So it is asked for, and neither kept nor dropped silently.
+ */
+function refuseHalfASet({ coordinates: held }: ProviderScopeMappingState, candidate: ProviderScopeMappingCandidate) {
+  const given = candidate.coordinates;
+  if (!held || candidate.disposition !== null) return;
+  assert(
+    given.setId !== null || held.setId === null || given.setName === null || given.setName !== held.setName,
+    `The mapping has this set name with the set id '${held.setId}'. Enter the set id too.`,
+  );
+  assert(
+    given.setName !== null || held.setName === null || given.setId === null || given.setId !== held.setId,
+    `The mapping has this set id with the set name '${held.setName}'. Enter the set name too.`,
+  );
+}
+
+/** The product line and language belong to the provider unit, so an operator's own mapping keeps them. */
 function withUnitCoordinates(
   candidate: ProviderScopeMappingCandidate,
   { coordinates: held }: ProviderScopeMappingState,

@@ -198,6 +198,7 @@ export function createProviderScopeDiscoveryRuntime(
   async function writeObservations(input: {
     target: ProviderScopeDiscoveryTarget;
     observations: readonly ProviderScopeObservationInput[];
+    scanned: readonly ProviderScopeObservationRecord[];
     scanId: string;
     scannedAt: Date;
     context: EventStoreContext;
@@ -216,6 +217,7 @@ export function createProviderScopeDiscoveryRuntime(
           ports: writePorts,
           target: input.target,
           written,
+          scanned: input.scanned,
           scanId: input.scanId,
           context: input.context,
         }),
@@ -340,6 +342,7 @@ export function createProviderScopeDiscoveryRuntime(
           const written = await writeObservations({
             target: pending.target,
             observations,
+            scanned: currentScanObservations.get(currentScanKey(pending.target, pending.target.providerScope)) ?? [],
             scanId: input.scanId,
             scannedAt: input.now,
             context: input.context,
@@ -382,33 +385,31 @@ export function createProviderScopeDiscoveryRuntime(
       const observations = targets.flatMap((target) =>
         input.sets
           .filter((set) => set.active)
-          .map(
-            (set): ProviderScopeObservationInput => ({
-              providerKey: target.providerKey,
-              unitKey: target.ingestionUnitKey,
-              scopeKind: target.scopeKind,
-              sourceQueryKind: target.queryKind,
-              languageCode: target.languageCode,
-              externalId: set.cleanSetName,
-              label: set.name,
-              parents: [parent],
-              imageUrl: null,
-              metadata: {
-                productLineId: parent,
-                setNameId: String(set.setNameId),
-                categoryId: String(set.categoryId),
-                cleanSetName: set.cleanSetName,
-                urlName: set.urlName,
-                abbreviation: set.abbreviation,
-                releaseDate: set.releaseDate,
-                isSupplemental: String(set.isSupplemental),
-                active: String(set.active),
-                grantId: input.provenance.grantId,
-                creatorUserId: input.provenance.creatorUserId,
-                creatorMembershipId: input.provenance.creatorMembershipId,
-              },
-            }),
-          ),
+          .map((set): ProviderScopeObservationInput => ({
+            providerKey: target.providerKey,
+            unitKey: target.ingestionUnitKey,
+            scopeKind: target.scopeKind,
+            sourceQueryKind: target.queryKind,
+            languageCode: target.languageCode,
+            externalId: set.cleanSetName,
+            label: set.name,
+            parents: [parent],
+            imageUrl: null,
+            metadata: {
+              productLineId: parent,
+              setNameId: String(set.setNameId),
+              categoryId: String(set.categoryId),
+              cleanSetName: set.cleanSetName,
+              urlName: set.urlName,
+              abbreviation: set.abbreviation,
+              releaseDate: set.releaseDate,
+              isSupplemental: String(set.isSupplemental),
+              active: String(set.active),
+              grantId: input.provenance.grantId,
+              creatorUserId: input.provenance.creatorUserId,
+              creatorMembershipId: input.provenance.creatorMembershipId,
+            },
+          })),
       );
 
       async function write(transaction: PgQueryable, writePorts: ProviderScopeDiscoveryPorts) {
@@ -758,6 +759,7 @@ async function proposeMappingsForTarget(input: {
   ports: ProviderScopeDiscoveryPorts;
   target: ProviderScopeDiscoveryTarget;
   written: readonly ProviderScopeObservationRecord[];
+  scanned?: readonly ProviderScopeObservationRecord[];
   scanId: string;
   context: EventStoreContext;
   actor?: string;
@@ -765,6 +767,7 @@ async function proposeMappingsForTarget(input: {
   const candidates = await matchScopeObservationsToScopeRecords(input.db, {
     target: input.target,
     observations: input.written,
+    scanned: input.scanned,
     scanId: input.scanId,
   });
 

@@ -1,6 +1,7 @@
 import { t } from "../ui/localization/translator";
 import { Hono } from "hono";
 import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api";
+import { CatalogDomainError } from "../../../support/runtime-support/common";
 import { requireCatalogIntegrationControlPlanePermission } from "../../source-observations/api/admin-control-plane-rbac";
 import { CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX } from "../domain/domain";
 import { buildProviderScopeMappingCandidate, type ProviderScopeMappingConfidenceTier } from "../domain/mapping";
@@ -117,6 +118,10 @@ export async function proposeProviderScopeMapping(
   const coordinates = isRecord(body.coordinates) ? body.coordinates : {};
   const disposition = body.disposition === "no-equivalent" ? "no-equivalent" : null;
   const dispositionReason = typeof body.dispositionReason === "string" ? body.dispositionReason.trim() : null;
+  const { autoAccept = false } = body;
+  if (typeof autoAccept !== "boolean" && autoAccept !== null) {
+    throw new CatalogDomainError("autoAccept must be true or false.");
+  }
   if (!scopeRecordId || !providerKey || !unitKey) throw new Error("provider_scope_mapping_missing_fields");
   const actor = context.audit.performedByUserId;
   const candidate = buildProviderScopeMappingCandidate({
@@ -141,7 +146,7 @@ export async function proposeProviderScopeMapping(
       type: "CorrectProviderScopeMapping",
       candidate,
       actor,
-      accept: Boolean(body.autoAccept),
+      accept: autoAccept === true,
       reason: typeof body.reason === "string" ? body.reason : null,
     },
     context,
