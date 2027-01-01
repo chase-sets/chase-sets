@@ -106,6 +106,7 @@ fn node(id: &str, type_key: &str, name: &str, edges: &[&str]) -> (String, Refere
             reference_record_id: id.into(),
             type_key: type_key.into(),
             name: name.into(),
+            attributes: json!({}),
             relationships: Value::Array(
                 edges.iter().map(|id| json!({"referenceId": id})).collect(),
             ),

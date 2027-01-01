@@ -2,7 +2,7 @@
 //! Catalog option key each means (`option-vocabulary.ts` and `sku-facts.ts` of
 //! contracts/tcgplayer-market-observations). A test holds these lists to those.
 use chase_sets_projection_runner::js;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// An option key and the names TCGplayer gives it.
 pub type Synonym = (&'static str, &'static [&'static str]);
@@ -148,6 +148,17 @@ pub struct Facts {
 }
 
 impl Facts {
+    /// As they are stored, and read again.
+    pub fn stored(&self) -> Value {
+        json!({
+            "skuId": self.sku,
+            "productId": self.product,
+            "condition": self.condition,
+            "printing": self.printing,
+            "language": self.language,
+        })
+    }
+
     /// `readTcgplayerSkuFacts`: a closed record of plain values, or nothing.
     pub fn read(value: &Value) -> Option<Self> {
         let record = value.as_object().filter(|record| record.len() == 5)?;

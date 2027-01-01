@@ -700,7 +700,7 @@ export const nativeApiContexts = {
   "commercial-terms": [],
   "customer-feedback": [],
   discovery: [],
-  fulfillment: ["catalog", "channels", "identity", "inventory", "ordering", "settlement"],
+  fulfillment: ["catalog", "channels", "identity", "inventory", "ordering", "payments", "settlement"],
   identity: ["marketplace", "settlement"],
   inventory: ["marketplace", "pricing", "checkout"],
   marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "control"],
@@ -770,17 +770,15 @@ export const nativeApiStagingExcept = [
   "POST /api/channels/connections/{id}/disconnect",
   // Orders and pays for a checkout. Tried in previews first.
   "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm",
+  // Keeps stock for a checkout. It stays with the TypeScript API for now; extending and releasing it are native.
+  "POST /api/inventory/checkout-reservations",
   "catalog:writes",
   "checkout:writes",
-  "discovery:writes",
   "fulfillment:writes",
   "identity:writes",
-  "inventory:writes",
   "ordering:writes",
   "payments:writes",
   "platform-operations:writes",
-  "pricing:writes",
-  "public-presence:writes",
   "settlement:writes",
 ];
 

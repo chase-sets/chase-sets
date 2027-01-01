@@ -641,9 +641,12 @@ dependencies = [
  "chase-sets-channels-drift-runner",
  "chase-sets-channels-ebay",
  "chase-sets-channels-live-export-snapshot-runner",
+ "chase-sets-channels-observation-retry-runner",
  "chase-sets-channels-outbound-operations-runner",
  "chase-sets-channels-sync-run-runner",
+ "chase-sets-channels-tcgplayer-order-runner",
  "chase-sets-event-store",
+ "chase-sets-inventory-channel-sku-rematch-runner",
  "chase-sets-marketplace-inbound-clamp-releaser",
  "chase-sets-owner-writes",
  "chase-sets-policy-documents",
@@ -1088,6 +1091,7 @@ dependencies = [
  "chase-sets-fulfillment-postage-operation-runner",
  "chase-sets-fulfillment-return-label-runner",
  "chase-sets-object-storage",
+ "chase-sets-payments-account-limits",
  "chase-sets-projection-runner",
  "flate2",
  "futures-util",
@@ -1250,6 +1254,8 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]
@@ -1729,6 +1735,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-payments-account-limits"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-payments-api"
 version = "0.1.0"
 dependencies = [
@@ -1736,6 +1751,7 @@ dependencies = [
  "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
  "chase-sets-marketplace-public-gallery",
+ "chase-sets-payments-account-limits",
  "chase-sets-payments-payment-outcome-runner",
  "chase-sets-payments-refund-effect-runner",
  "chase-sets-payments-wallet-funding-outcome-runner",
@@ -1857,6 +1873,7 @@ name = "chase-sets-platform-control-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-catalog-providers-api",
  "chase-sets-event-store",
  "chase-sets-platform-operations-api",
  "chase-sets-projection-runner",
@@ -2046,6 +2063,7 @@ dependencies = [
  "chase-sets-native-fresh-policy-window",
  "chase-sets-platform-public-rate-limit-window",
  "chase-sets-platform-support-deadline-window",
+ "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "chase-sets-public-policy-values",
  "chase-sets-settlement-clearance-window",
@@ -2110,6 +2128,7 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
  "chase-sets-identity-api",
+ "chase-sets-payments-account-limits",
  "chase-sets-payments-api",
  "chase-sets-platform-runtime",
  "chase-sets-policy-documents",
@@ -2143,6 +2162,7 @@ dependencies = [
 name = "chase-sets-settlement-fulfillment-source-runner"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-payments-account-limits",
  "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",

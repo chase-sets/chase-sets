@@ -33,6 +33,8 @@ const READ_REFERENCE_BATCH: &str =
      FROM discovery_search_catalog_reference_records
      WHERE reference_record_id = ANY($1)";
 const MAX_REFERENCE_EXPANSION_DEPTH: usize = 4;
+/// The types of reference that are a set.
+pub const SET_TYPES: [&str; 2] = ["set", "expansion"];
 const GRID_LIMIT: usize = 60;
 
 #[derive(Debug)]
@@ -46,7 +48,7 @@ impl SetLookup<'_> {
     }
 
     pub const fn type_keys(&self) -> &'static [&'static str] {
-        &["set", "expansion"]
+        &SET_TYPES
     }
 }
 
@@ -89,7 +91,86 @@ pub struct ReferenceRecord {
     pub reference_record_id: String,
     pub type_key: String,
     pub name: String,
+    pub attributes: Value,
     pub relationships: Value,
+}
+
+/// A relationship that is null, which no reference may have.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NullRelationship;
+
+/// References, and what they lead to in up to four steps. Whoever reads it asks for what is `missing` and
+/// adds what there is of that, until nothing is.
+#[derive(Debug, Default)]
+pub struct ReferenceGraph {
+    records: HashMap<String, ReferenceRecord>,
+    frontier: Vec<String>,
+    steps: usize,
+}
+
+impl ReferenceGraph {
+    /// Each root is named once.
+    pub fn from_roots(roots: Vec<String>) -> Self {
+        Self {
+            frontier: roots,
+            ..Self::default()
+        }
+    }
+
+    pub fn missing(&self) -> Option<ReferenceBatch<'_>> {
+        let ids = &self.frontier;
+        (self.steps <= MAX_REFERENCE_EXPANSION_DEPTH && !ids.is_empty())
+            .then_some(ReferenceBatch { ids })
+    }
+
+    pub fn add(&mut self, rows: Vec<ReferenceRecord>) -> Result<(), NullRelationship> {
+        if rows.iter().any(|row| {
+            row.relationships
+                .as_array()
+                .is_some_and(|edges| edges.iter().any(Value::is_null))
+        }) {
+            return Err(NullRelationship);
+        }
+        let mut seen = HashSet::new();
+        self.frontier = rows
+            .iter()
+            .flat_map(related_ids)
+            .filter(|id| seen.insert(*id))
+            .map(str::to_owned)
+            .collect();
+        self.records.extend(
+            rows.into_iter()
+                .map(|row| (row.reference_record_id.clone(), row)),
+        );
+        self.frontier.retain(|id| !self.records.contains_key(id));
+        self.steps += 1;
+        Ok(())
+    }
+
+    pub fn get(&self, id: &str) -> Option<&ReferenceRecord> {
+        self.records.get(id)
+    }
+
+    /// The nearest of a type that a reference leads to, which is never the reference itself.
+    pub fn nearest(&self, root: &str, type_key: &str) -> Option<&ReferenceRecord> {
+        let record = self.get(root)?;
+        let mut queue = VecDeque::from([(record, 0)]);
+        let mut visited = HashSet::from([record.reference_record_id.as_str()]);
+        while let Some((node, depth)) = queue.pop_front() {
+            if depth == MAX_REFERENCE_EXPANSION_DEPTH {
+                continue;
+            }
+            for child in related_ids(node).filter_map(|id| self.get(id)) {
+                if visited.insert(child.reference_record_id.as_str()) {
+                    if child.type_key == type_key {
+                        return Some(child);
+                    }
+                    queue.push_back((child, depth + 1));
+                }
+            }
+        }
+        None
+    }
 }
 
 pub struct GridResult<Item> {
@@ -159,37 +240,16 @@ pub async fn browse_set<S: SetBrowseReads>(
         return Ok(None);
     }
 
-    let mut frontier = vec![set.reference_record_id.clone()];
-    let mut graph = HashMap::<String, ReferenceRecord>::new();
-    for _ in 0..=MAX_REFERENCE_EXPANSION_DEPTH {
-        if frontier.is_empty() {
-            break;
-        }
-        let rows = reads
-            .reference_batch(ReferenceBatch { ids: &frontier })
-            .await
-            .map_err(SetBrowseError::Read)?;
-        if rows.iter().any(|row| {
-            row.relationships
-                .as_array()
-                .is_some_and(|edges| edges.iter().any(Value::is_null))
-        }) {
-            return Err(SetBrowseError::NullRelationship);
-        }
-        let mut seen = HashSet::new();
-        frontier = rows
-            .iter()
-            .flat_map(related_ids)
-            .filter(|id| seen.insert(*id))
-            .map(str::to_owned)
-            .collect();
-        graph.extend(
-            rows.into_iter()
-                .map(|row| (row.reference_record_id.clone(), row)),
-        );
-        frontier.retain(|id| !graph.contains_key(id));
+    let mut graph = ReferenceGraph::from_roots(vec![set.reference_record_id.clone()]);
+    while let Some(missing) = graph.missing() {
+        let rows = reads.reference_batch(missing).await;
+        let rows = rows.map_err(SetBrowseError::Read)?;
+        graph
+            .add(rows)
+            .map_err(|NullRelationship| SetBrowseError::NullRelationship)?;
     }
-    let game = nearest_game(&graph, &set.reference_record_id).map(str::to_owned);
+    let game = graph.nearest(&set.reference_record_id, "product-line");
+    let game = game.map(|game| game.name.clone());
     let GridResult { total, items } = reads
         .search_grid(SetGrid {
             reference_id: &set.reference_record_id,
@@ -229,27 +289,8 @@ fn related_ids(record: &ReferenceRecord) -> impl Iterator<Item = &str> {
         .filter_map(|edge| edge.get("referenceId").and_then(Value::as_str))
 }
 
-fn nearest_game<'a>(graph: &'a HashMap<String, ReferenceRecord>, root: &str) -> Option<&'a str> {
-    let record = graph.get(root)?;
-    let mut queue = VecDeque::from([(record, 0)]);
-    let mut visited = HashSet::from([record.reference_record_id.as_str()]);
-    while let Some((node, depth)) = queue.pop_front() {
-        if depth == MAX_REFERENCE_EXPANSION_DEPTH {
-            continue;
-        }
-        for child in related_ids(node).filter_map(|id| graph.get(id)) {
-            if visited.insert(child.reference_record_id.as_str()) {
-                if child.type_key == "product-line" {
-                    return Some(&child.name);
-                }
-                queue.push_back((child, depth + 1));
-            }
-        }
-    }
-    None
-}
-
-fn set_code(attributes: &Value) -> Option<&str> {
+/// The code printed for a set, by whichever of its attributes holds one first.
+pub fn set_code(attributes: &Value) -> Option<&str> {
     // PostgreSQL's JSON object field order reaches Object.entries on the
     // incumbent. serde_json's preserve_order keeps competing code keys in order.
     attributes.as_object()?.iter().find_map(|(key, value)| {

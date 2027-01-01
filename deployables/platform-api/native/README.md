@@ -207,7 +207,7 @@ a context taken out takes its exceptions with it.
    `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's,
    `policy-console`, which reads those of the ten contexts with policies,
    `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
-   Payments, and `channel-connector`, which has those of Channels and Auth, are no contexts either, nor is
+   Payments, and `channel-connector`, which has those of Channels, Auth and Inventory, are no contexts either, nor is
    [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
    reads those of eight contexts. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
    `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
@@ -228,6 +228,9 @@ a context taken out takes its exceptions with it.
    `GET /api/marketplace/items/suggest` stays with the TypeScript API, which asks that service.
    `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` likewise: unless it is `false` or unset, the four routes that
    queue a review of many Source Observations or merge candidates stay with the TypeScript API.
+   `NATIVE_SCRYDEX_CREDENTIALS`: whether the TypeScript API has a key for Scrydex. With `catalog-providers` it decides
+   who tells how the connections to providers stand
+   ([when this host does](../../../bounded-contexts/catalog/support/authoring-support/catalog-providers-api/README.md#the-connections-to-providers)).
 8. `PLATFORM_CONTROL_DATABASE_URL`, `REALTIME_STREAM_LIMITER`, `REALTIME_MAX_ACTIVE_STREAMS`,
    `REALTIME_MAX_ACTIVE_STREAMS_PER_CONNECTION_KEY`, `REALTIME_STREAM_LEASE_TTL_MS` and
    `REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS`: the TypeScript API's settings of the same names. Without the
@@ -469,9 +472,34 @@ rules for fetching one are held by `src/agent_commerce/profiles/tests.rs`, with 
 changes nothing and ends, with 1 when there is a problem. The bootstrap Job runs it. See
 [the native schema bootstrap](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only).
 
+## What every bootstrap makes sure of
+
+`chase-sets-platform-api seed` is no host either. It does these parts of the TypeScript bootstrap, in this order, and
+ends, with 1 when a step fails. Nothing runs it yet.
+
+1. It makes the policies that Commercial Terms (2), Settlement (3) and Public Presence (1) begin with, each where no event
+   of that policy is stored. What its pages show does not count: they can be behind. One that was taken out of force,
+   or was only drafted, stays out. It does not ask `PLATFORM_DATA_PROFILES`, by which the TypeScript bootstrap leaves the policies out of
+   some environments. Commercial Terms' three schedules of an earlier release stay as they are: the TypeScript
+   bootstrap takes them out of force.
+2. It makes the account, the user and the membership that `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_DISPLAY_NAME` and
+   `PLATFORM_ADMIN_ACCOUNT_NAME` describe, where they are missing. Without an address and a password there is nothing to
+   make; one without the other is a problem.
+3. It stores `PLATFORM_ADMIN_PASSWORD` for them, with each run.
+
+It needs the `DATABASE_URL_` of Identity, Auth, Marketplace, Commercial Terms, Settlement and Public Presence, and changes
+nothing when one is missing. A run that is cut off is finished by the next one. Its lines never tell what a setting says.
+What the Catalog begins with, its integration profiles and the profiles of product measures, is still made by the
+TypeScript bootstrap alone.
+`native-seed-parity.test.ts` compares it with TypeScript, each going on with what the other made.
+
 ## Before the TypeScript API goes
 
-Besides the routes that are left to it, this host needs the rest of `/mcp` first, as [above](#what-agents-find).
+Besides the routes that are left to it, this host needs first:
+
+1. The rest of `/mcp`, as [above](#what-agents-find).
+2. What the bootstrap makes sure of in the Catalog (`seedCatalogDatabase` under `catalog-integration-bootstrap`): its
+   integration profiles and the profiles of product measures. A new environment has none without it.
 
 ## Database access
 

@@ -1241,7 +1241,7 @@ fn the_typescript_is_the_one_this_follows() {
             CANCELLATION,
             "export async function cancelCheckout(",
             "",
-            0xccf8_faed_e977_b974,
+            0x64fb_52c3_8fdc_c5ae,
         ),
         (
             CONFIRMING,
@@ -2093,9 +2093,6 @@ fn a_cart_and_a_list_are_told_in_the_same_words() {
 
 const BASE: &str = "/api/marketplace";
 
-/// This still answers from the TypeScript.
-const NOT_HERE: [&str; 1] = ["/api/marketplace/guest/sell-list/offer-reviews"];
-
 /// The paths a function registers for a method under a mount, with its parameters as a rule writes
 /// them.
 fn paths(method: &str, under: &str, code: &str) -> Vec<String> {
@@ -2116,9 +2113,9 @@ fn paths(method: &str, under: &str, code: &str) -> Vec<String> {
         .collect()
 }
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+/// A read the TypeScript gains must be moved here.
 #[test]
-fn every_read_of_a_buyer_or_a_seller_is_here_or_left_on_purpose() {
+fn every_read_of_a_buyer_or_a_seller_is_here() {
     let mounts = part(API, "export function buildCheckoutApi(", "\n}\n");
     let mounts: String = mounts.split_whitespace().collect();
     let mounted: Vec<(&str, &str)> = mounts
@@ -2163,7 +2160,7 @@ fn every_read_of_a_buyer_or_a_seller_is_here_or_left_on_purpose() {
         let rules = CONTEXT.mount.rules.iter();
         rules.filter_map(move |rule| (rule.method == method).then_some(rule.path))
     };
-    let mut here: Vec<&str> = of(Method::GET).chain(NOT_HERE).collect();
+    let mut here: Vec<&str> = of(Method::GET).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
     let mut offered = Vec::new();
