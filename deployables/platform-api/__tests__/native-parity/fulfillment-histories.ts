@@ -240,7 +240,7 @@ const support = (prepaid: string, later: string) => ({
   "prepaid-label": prepaid,
   "seller-label-later": later,
 });
-const asked = {
+export const asked = {
   origin: {
     name: ` ${addressWords} `,
     line1: "2 Side St",
@@ -252,15 +252,15 @@ const asked = {
   },
   labelPreference: "seller-label-later",
 };
-const kept = {
+export const kept = {
   origin: { ...asked.origin, name: addressWords, line2: null, country: "US" },
   labelPreference: asked.labelPreference,
   shipFromLocationId: "sfl_parity",
 };
 type Owner = Readonly<{ kind: "account"; accountId: string } | { kind: "anonymous"; anonymousSellListId: string }>;
-const guest = (name: string): Owner => ({ kind: "anonymous", anonymousSellListId: `anon_${name}` });
-const seller = (accountId: string): Owner => ({ kind: "account", accountId });
-const streamOf = (owner: Owner) =>
+export const guest = (name: string): Owner => ({ kind: "anonymous", anonymousSellListId: `anon_${name}` });
+export const seller = (accountId: string): Owner => ({ kind: "account", accountId });
+export const streamOf = (owner: Owner) =>
   `fulfillment.seller-shipping-${owner.kind === "account" ? `account:${owner.accountId}` : `anonymous:${owner.anonymousSellListId}`}`;
 
 const both = support("enabled", "enabled");
@@ -273,7 +273,7 @@ const stateOf = (owner: Owner, revision: number, change: Data = {}) => ({
   mergedIntoAccountId: null,
   ...change,
 });
-const setUp = (owner: Owner, revision: number, change: Data = {}): Stored => [
+export const setUp = (owner: Owner, revision: number, change: Data = {}): Stored => [
   "fulfillment.seller-shipping.setup-recorded.v1",
   {
     state: stateOf(owner, revision, { setup: kept, ...change }),
@@ -299,7 +299,7 @@ const supported = (owner: Owner, revision: number, setup: Data | null, before: D
     },
   ];
 };
-const left = (owner: Owner, revision: number): Stored => [
+export const left = (owner: Owner, revision: number): Stored => [
   "fulfillment.seller-shipping.anonymous-invalidated.v1",
   {
     state: stateOf(owner, revision, { setup: kept, support: less, mergedIntoAccountId: accounts.owner }),
@@ -309,7 +309,7 @@ const left = (owner: Owner, revision: number): Stored => [
 ];
 
 /** How a setup came to be, up to each status it can have. */
-const course = (owner: Owner) => [
+export const course = (owner: Owner) => [
   supported(owner, 1, null, null),
   setUp(owner, 2, { support: both }),
   supported(owner, 3, kept, both),

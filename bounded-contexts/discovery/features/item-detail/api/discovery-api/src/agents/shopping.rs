@@ -151,6 +151,7 @@ mod tests {
                 caller: None,
                 acting: None,
                 is_operators: false,
+                is_repeat: false,
                 origin: String::new(),
                 trace: None,
             })

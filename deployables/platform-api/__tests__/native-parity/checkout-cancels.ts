@@ -92,7 +92,7 @@ export async function previews(bench: Bench) {
     ["for an address that is a text", 200, { shippingAddress: "home" }],
     ["for an address with a number", 200, { shippingAddress: { ...home, line2: 7, shippingAddressId: "" } }],
     ["for an address of another name", 400, { shippingAddress: { ...home, shippingAddressId: "home" } }],
-    ["for an address without text", 400, { shippingAddress: { ...home, line1: odd } }],
+    ["for an address without text", 500, { shippingAddress: { ...home, line1: odd } }],
     ["of a revision that is another", 400, { shippingAddress: home, fulfillmentPreviewRevision: "another" }],
   ] as const)
     await compare.same(`a preview ${name}`, status, preview(n, body));

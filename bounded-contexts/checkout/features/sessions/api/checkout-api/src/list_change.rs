@@ -243,7 +243,7 @@ fn is_done(result: &Value) -> bool {
 }
 
 /// `commandReceiptFromStoredEvent`
-fn receipt_of(receipt: &Value) -> Value {
+pub(crate) fn receipt_of(receipt: &Value) -> Value {
     let (event, position) = (&receipt["eventId"], &receipt["globalPosition"]);
     json!({
         "mode": "eventual",

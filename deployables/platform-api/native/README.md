@@ -40,7 +40,8 @@ Here, for a route this host owns (`src/native.rs`):
    native. An escape is native in a parameter only, and only as `encodeURIComponent` writes it.
 2. Logging, metrics and the trace context.
 3. Corten: a host name that is not in `HOSTS`, `localhost` or an IP address is refused (421), so is
-   a write from another site (403), and an answer takes at most 30 seconds.
+   a write from another site (403), and an answer takes at most 30 seconds, or 60 where its context says that it is
+   slow (`Answers::is_slow`).
 4. The caller (`chase-sets-auth-request-actor`), then the route's permission. Any failure to look
    the caller up is 500, never a caller without a session. A route open to everyone looks up nobody.
 5. The wait for the projections a read names, for `HEAD` as for `GET`. It is counted under the names and labels of
@@ -54,10 +55,11 @@ Here, for a route this host owns (`src/native.rs`):
    `GET` whose context says that it stores something (`Answers::stores`).
    A handler may leave a `GET` to the TypeScript API after it has read the database
    (`Answer::relayed`). The request is then sent on as it came, and that API answers and counts it.
-   A write may only if it has stored nothing, has read its body and said that it changes only databases.
+   A write may only if it has stored nothing and said that it changes only databases. Its body goes with it, whether
+   the handler has read it or not.
    What it reads counts towards the memory all answers may hold at once (see below).
 7. The commit headers of everything but a `GET`, on an error too if something was committed before
-   it. The wake relay has already been told of the commit, by the append itself.
+   it. A `GET` that tells what became of an earlier change names the commit of that itself. The wake relay has already been told of the commit, by the append itself.
 
 ## How much answers may hold
 
@@ -107,6 +109,10 @@ only a write that has to wait may take some of those. A small answer therefore d
    A body over 10 MiB never has room. A route that takes larger ones either stays with the TypeScript API, as Pricing's
    `POST /api/marketplace/account/bulk-reprice` of up to 34 MiB does, or leaves only those to it (`Asked::Larger`), as
    Inventory's `POST /api/inventory/import-batches` does above 8 MiB.
+   Files a handler looks at where they are, such as photos, have 64 MiB of their own (`Body::read_files`). They come on
+   top of the container's half, and so do the pictures made of them: the program that makes them took up to 387 MiB for
+   one photo of 24 megapixels. So a host of 128 MiB must not be given the settings of listing photos. Without them it
+   leaves those requests to the TypeScript API, unread.
 7. A task that a handler starts by itself is not counted, and neither are the answers of `Session::batch`.
    A handler that makes much more of its rows than they are says so before (`room::makes`), as Channels'
    sale earnings do for the labels they ask for. A row counts once it is there, so a statement that makes
@@ -186,10 +192,11 @@ a context taken out takes its exceptions with it.
    and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). The mounts
    `platform-control` and `platform-health`, which are no contexts, have `PLATFORM_CONTROL_DATABASE_URL`
    in its place, and so has a context that reads the platform's own database, `control`. The mounts
-   `operator-session` and `catalog-promotions`, which read the Catalog's, and `agent-authorizations`,
-   which has the platform's besides those of Auth, Identity, Marketplace and Payments, are no contexts either.
-   Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
-   uses in plaintext is reached over TLS, with the authority the chart mounts for that release.
+   `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's, and
+   `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
+   Payments, are no contexts either. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
+   `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
+   chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
    value that is not a positive number stops the start, or for
    `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED` one that is not a boolean. Without
@@ -240,7 +247,9 @@ a context taken out takes its exceptions with it.
    `STRIPE_CONNECT_WEBHOOK_SECRET`: what Stripe signs its reports of payouts and payout accounts with. Without it
    they stay with the TypeScript API. `STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS`: the secrets before it, with commas
    between them, for as long as Stripe still signs with one of them. `STRIPE_WEBHOOK_SECRET` and
-   `STRIPE_WEBHOOK_SECRET_PREVIOUS`: the same of its reports of payments and saved methods.
+   `STRIPE_WEBHOOK_SECRET_PREVIOUS`: the same of its reports of payments and saved methods. Only with the key and both
+   secrets, and with a `DEPLOYMENT_ENVIRONMENT` the TypeScript API knows, does this host say how the platform is set up
+   with Stripe (`GET /api/marketplace/payment-provider-mode`).
 13. `VOYAGE_API_KEY`, a secret, with `VOYAGE_EMBEDDING_MODEL`, `DISCOVERY_SEARCH_EMBEDDINGS`,
     `DISCOVERY_SEARCH_RESCUE` and `DISCOVERY_QUERY_EMBEDDING_*`: the TypeScript API's settings of the same
     names. `GET /api/marketplace/items` stays with the TypeScript API while searches by meaning are not
@@ -326,6 +335,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    call never came to an answer, they are told that and nothing is done again. For two minutes such a call counts as
    under way. The same key with other arguments is refused. A call that found no place gives its key back. A failure
    here may have come after the change, so its caller is told that the outcome is unknown, and the key stays used.
+   An answer that is good only once, such as a link to a hosted page (`Tool::answers_once`), is not kept. A repetition
+   runs the tool again, which makes the answer anew and changes nothing else.
 8. **Places** are counted in the platform's own database, with those of the TypeScript API and under the same names: one
    for all calls and one for each caller. A place is given back before the caller is answered. Reading a resource
    takes none. Without that database, or with `REALTIME_STREAM_LIMITER=memory`, no call is answered here.
@@ -580,7 +591,7 @@ For the routes this host owns:
 
 1. Answers carry `Cache-Control: private, no-cache`, unless the route says otherwise of its own, and Corten's
    security headers.
-2. A request over 30 seconds is ended with 408 or 503. A write that was already running goes on, so
+2. A request over 30 seconds, or 60 for a slow route, is ended with 408 or 503. A write that was already running goes on, so
    it may still take effect. A read ends there, as it does when its caller leaves, but a statement the
    database is working on keeps its connection until it is done. A host that is told to stop does not
    wait for it.

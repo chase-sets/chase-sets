@@ -49,6 +49,7 @@ async fn look_up(url: &str, stripe: &Stripe, goes_on: &dyn Fn() -> bool) -> Resu
     }
     let ear = Ear {
         db: &db,
+        settlement: None,
         stripe,
         declines: DECLINES,
         commits: &Commits::default(),

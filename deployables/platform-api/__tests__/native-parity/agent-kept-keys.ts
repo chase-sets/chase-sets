@@ -231,6 +231,22 @@ export async function repeated(bench: Bench) {
   const theirs = await same(compare, "by another", 200, call(maintenance, own, fixture.callers.viewer.headers));
   expected(bench, "by another", theirs, unavailable);
 
+  // A request too long for this host is carried out by the TypeScript API, under the same key.
+  for (const isLongFirst of [true, false]) {
+    const short = asks(bench, maintenance, { limit: 4 });
+    const long = { ...short, body: { ...(short.body as Row), beside: "x".repeat(70_000) } };
+    const before = await count(bench, jobs);
+    const told: (string | undefined)[] = [];
+    for (const isLong of [isLongFirst, !isLongFirst]) {
+      const its = `a ${isLong ? "long" : "short"} request${isLong === isLongFirst ? "" : ", again"}`;
+      const answers = await same(compare, its, 200, isLong ? long : short, { relayed: isLong });
+      expected(bench, its, answers, null);
+      told.push(jobOf(answers));
+    }
+    found(bench, "the job of a long request", told[0], told[1]);
+    found(bench, "the jobs of a long request", await count(bench, jobs), before + 1);
+  }
+
   // Nothing goes to Google, so nothing is due. That is what the key stands for then, whatever is due later.
   const everywhere = async (sql: string) => {
     for (const side of sides) await bench.databases.on(side, "discovery").query(sql);
@@ -247,7 +263,7 @@ export async function repeated(bench: Bench) {
   }
   await everywhere("DROP TABLE parity_feed_rows");
   await sameKept(bench, "what was kept of repetitions", 40);
-  await sameKeys(bench, "the keys of repetitions", 12);
+  await sameKeys(bench, "the keys of repetitions", 14);
 }
 
 /** What a key stands for that was used before, as the row under it says. */

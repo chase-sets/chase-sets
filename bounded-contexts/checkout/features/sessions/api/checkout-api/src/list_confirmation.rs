@@ -74,7 +74,6 @@ fn is_untouched(data: &Row) -> bool {
     if !says(data.get("requestHash")) {
         return true;
     }
-    let is_hash = |text: &str| text.len() == 64 && text.bytes().all(|byte| HEX.contains(&byte));
     let mut without = data.clone();
     let stored = without.remove("resultHash");
     data["requestHash"].as_str().is_some_and(is_hash)
@@ -82,6 +81,10 @@ fn is_untouched(data: &Row) -> bool {
 }
 
 const HEX: &[u8] = b"0123456789abcdef";
+
+pub(crate) fn is_hash(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|byte| HEX.contains(&byte))
+}
 
 /// Whether `ConfirmSellListCheckout` would have made just this event of the list as it was before. None
 /// for what it would have refused.
@@ -154,7 +157,7 @@ fn is_ready(evidence: &Value) -> Option<bool> {
 }
 
 /// `realTimestamp`: a time of the calendar in UTC, to the millisecond at most.
-fn is_time(text: &str) -> bool {
+pub(crate) fn is_time(text: &str) -> bool {
     let bytes = text.as_bytes();
     let shape = b"0000-00-00T00:00:00";
     let is_shaped = bytes.len() > shape.len()

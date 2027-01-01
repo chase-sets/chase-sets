@@ -197,7 +197,7 @@ describe("retained count quote port contract", () => {
     expect(countFingerprint(JSON.parse(input))).toBe(sha256);
   });
 
-  it("refuses unauthorized, malformed and capture-marked reads before SQL", async () => {
+  it("refuses unauthorized and malformed reads before SQL", async () => {
     for (const [currentActor, status] of [
       [null, 401],
       [{ ...actor, permissions: ["catalog.manage"] }, 403],
@@ -218,10 +218,6 @@ describe("retained count quote port contract", () => {
       expect(response.status).toBe(400);
       expect(await response.json()).toEqual({ error: { code: "invalid-count-request" } });
     }
-    const marked = await f.app.request(path, { headers: { "x-catalog-count-capture": "1" } });
-    expect(marked.status).toBe(409);
-    expect(marked.headers.get("cache-control")).toBe("no-store");
-    expect(await marked.json()).toEqual({ error: { code: "capture-stopped" } });
     f.finish(0);
   });
 

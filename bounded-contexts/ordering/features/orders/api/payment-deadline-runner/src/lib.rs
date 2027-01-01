@@ -1,6 +1,7 @@
-//! Two of Ordering's jobs that end an order over its payment. `ordering.payment-deadline-sweep`
-//! ends one that nobody paid in time, and `ordering.payment-dispute-lost` one whose whole
-//! payment the bank gave back before it shipped. What became of the payment is Payments' to
+//! Three of Ordering's jobs that end an order over its payment. `ordering.payment-deadline-sweep`
+//! ends one that nobody paid in time, `ordering.payment-dispute-lost` one whose whole payment
+//! the bank gave back before it shipped, and `ordering.refunded-order-cancellation` one that
+//! was refunded in full before anybody packed it. What became of the payment is Payments' to
 //! find out. See the README.
 pub use chase_sets_ordering_support_cancellation_runner::CANCELLED;
 use chase_sets_ordering_support_cancellation_runner::order::Order;
@@ -15,6 +16,8 @@ mod tests;
 /// Why each job cancels an order.
 pub const REASON: &str = "payment-deadline";
 pub const DISPUTE_LOST: &str = "payment-dispute-lost";
+/// As a support case that ends with the cancellation of its order does.
+pub const REFUNDED: &str = "support-cancel-order";
 
 /// The facts of an order make none.
 #[derive(Debug, PartialEq, Eq)]
@@ -53,4 +56,16 @@ pub fn cancel_lost(
         payload["packingStartedAt"] = packing.into();
     }
     Ok(Some(payload))
+}
+
+/// What `CancelOrder` decides at `at` about an order that was refunded in full, after its
+/// complete `history`. `None` for one that is cancelled already.
+pub fn cancel_refunded(history: &[Fact], at: &str) -> Result<Option<Value>, Refused> {
+    let order = Order::fold(history).filter(|order| order.known);
+    let order = order.ok_or(Refused)?;
+    if order.status == Some("cancelled") {
+        return Ok(None);
+    }
+    let payload = order.cancelled(at, REFUNDED, &order.requests);
+    payload.map(Some).ok_or(Refused)
 }

@@ -58,6 +58,8 @@ mod adjustments;
 mod asking;
 mod attention;
 mod collections;
+pub mod for_checkout;
+mod fundings;
 mod health;
 mod holds;
 #[cfg(test)]
@@ -88,7 +90,7 @@ mod support_holds;
 mod wallet;
 mod webhook;
 
-pub use routes::{ASKING_STRIPE, CONTEXT, SESSIONS, WEBHOOK};
+pub use routes::{ASKING_STRIPE, CONTEXT, WEBHOOK};
 
 use chase_sets_api_mounts::{Answer, Failed};
 use chase_sets_event_store::{DbError, Param, Row, Session, column};

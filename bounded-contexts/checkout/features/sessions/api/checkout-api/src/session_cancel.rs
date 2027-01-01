@@ -20,8 +20,7 @@ pub(crate) const PAID: &str = "Checkout sessions cannot be cancelled after payme
 pub(crate) const ORDERED: &str = "Checkout sessions cannot be cancelled after orders are created.";
 pub(crate) const OFFERED: &str =
     "Checkout sessions cannot be cancelled after purchase intent is placed.";
-pub(crate) const UNCERTAIN: &str =
-    "Inventory reservation result is uncertain; check the original attempt before continuing.";
+pub(crate) const UNCERTAIN: &str = "We couldn't hold the stock for this checkout just now. Nothing was ordered. Try again in a moment.";
 
 /// A session that is cancelled now.
 pub(crate) struct Ended {
