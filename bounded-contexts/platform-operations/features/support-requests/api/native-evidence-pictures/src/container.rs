@@ -249,7 +249,7 @@ fn indexed(header: &[u8]) -> Option<Vec<Indexed>> {
     if end > header.len() {
         return None;
     }
-    let mut tags = Vec::new();
+    let mut tags: Vec<(u16, u16, u32, u32)> = Vec::new();
     for entry in (0..entries).map(|at| start + 2 + 12 * at) {
         let tag = short(entry)?;
         if tags.iter().any(|(known, ..)| *known == tag) {
