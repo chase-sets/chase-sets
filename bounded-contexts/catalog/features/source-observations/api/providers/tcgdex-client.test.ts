@@ -724,7 +724,7 @@ describe("TCGdex client", () => {
 
     it.each([
       ["SV8a", "188", { official: 187, total: 237 }, "Standard Set Foil"],
-      ["SV8a", "100", { official: 187, total: 237 }, "Standard Set"],
+      ["SV8a", "101", { official: 187, total: 237 }, "Standard Set"],
       ["MF", "41", { official: 40, total: 49 }, "Unclassified Variant - Unknown Finish"],
       // The total counts the cards above the printed count too, so it says nothing about them.
       ["MF", "41", { total: 40 }, "Standard Set"],

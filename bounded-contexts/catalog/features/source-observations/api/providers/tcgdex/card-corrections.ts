@@ -199,6 +199,19 @@ function correctPrintings<Card extends CorrectableCard>(
   }
 
   const sold = soldPrintings(card.pricing);
+  if (
+    !sold &&
+    variants?.normal &&
+    !variants.holo &&
+    languageCode.toLowerCase() === "ja" &&
+    japaneseHoloNumbers.get(setId)?.has(cardNumber(card))
+  ) {
+    return {
+      ...card,
+      variants: { ...variants, normal: false, holo: true },
+      variants_detailed: details?.map((detail) => (detail.type === "normal" ? { ...detail, type: "holo" } : detail)),
+    };
+  }
   const asianPrint =
     sold || !variants?.normal || variants.holo
       ? null
@@ -285,6 +298,27 @@ function printedFinishes(card: CorrectableCard, setId: string): Readonly<Record<
   if (foilRarities.has(card.rarity ?? "")) return foilPrint;
   return card.rarity === "Common" || card.rarity === "Uncommon" ? ordinaryPrint : unknownPrint;
 }
+
+/**
+ * Japanese cards whose ordinary print is a holo though TCGdex marks it as normal. A reverse foil they also
+ * have stays. Most are in sets whose plain cards carry no rarity mark, so nothing in TCGdex's record tells.
+ * Source: the finish the shop https://yuyu-tei.jp lists per card, which agrees with TCGdex in all 42 cases of
+ * `SV4a`, where TCGdex knows it. For `E1`: the cards Bulbapedia lists as Rare Holo.
+ */
+const japaneseHoloNumbers: ReadonlyMap<string, ReadonlySet<number>> = new Map(
+  [
+    ["E1", "101 103 112 117 126"],
+    ["SM8b", "9 14 17 21 30 34 37 38 48 50 56 57 62 68 73 74 75 80 81 83 85 89 93 94 97 101 102 109 110"],
+    ["SM12a", "6 14 15 20 22 31 34 35 43 44 50 54 55 57 64 66 69 71 74 75 76 79 80 81 88 90 93 112"],
+    ["S8b", "3 6 13 14 17 26 31 35 38 40 42 48 50 53 63 68 69 79 87 103 106 108 111 113 114 124 126 129 154 158"],
+    ["S12a", "8 18 31 32 44 48 49 52 59 60 63 70 73 77 79 83 91 96 99 106 114 117 119 122 123 146 149 155 159 161"],
+    [
+      "SV8a",
+      "5 12 15 18 21 24 25 30 34 38 48 51 53 55 59 66 70 72 75 76 77 79 80 84 85 89 90 97 98 99 100 111 113 115 122 123 128 130 135",
+    ],
+    ["M2a", "10 14 16 19 20 26 34 43 54 55 59 66 74 78 81 86 97 103 104 118 120 127 128 129 136 138 142 144"],
+  ].map(([setId, numbers]) => [setId!, new Set(numbers!.split(" ").map(Number))] as const),
+);
 
 /** The Asian Scarlet & Violet and Mega Evolution sets. The English ones are written in small letters. */
 const asianModernSetId = /^(?:SV|M)[\dA-Z-]/;
