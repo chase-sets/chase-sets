@@ -23,6 +23,8 @@ pub struct Matches {
     pub total: Option<usize>,
     pub reason: Option<String>,
     pub confirmation_failed: bool,
+    /// While confirmed listings go to eBay. Absent from a Channels that moves them in one go.
+    pub moving: Option<Moving>,
     pub summary: bool,
     pub proof: String,
     pub held: bool,
@@ -50,6 +52,25 @@ pub struct Matches {
     pub management_available: bool,
     /// Why a move confirmed now would not start. Absent from a Channels that only says so once asked.
     pub move_refused: Option<Refused>,
+}
+
+#[derive(Deserialize)]
+pub struct Moving {
+    /// How many listings eBay has answered for.
+    pub done: usize,
+    pub of: usize,
+}
+
+impl Matches {
+    /// A confirmation that failed, beside the list it was about.
+    pub fn kept(&self) -> bool {
+        self.state == "failed" && self.legacy.is_some()
+    }
+
+    /// The seller can confirm something on this list. A kept one may be out of date.
+    pub fn confirmable(&self) -> bool {
+        self.state.is_empty() || (self.kept() && !self.proof.is_empty())
+    }
 }
 
 #[derive(Deserialize)]
@@ -94,6 +115,16 @@ pub struct LegacyListing {
 pub struct Adoption {
     pub moved: usize,
     pub refused: Vec<Refusal>,
+    /// Confirmed listings that eBay was never asked to move. Absent from a Channels that
+    /// does not read eBay again after a move, whose list is out of date then.
+    pub left: Option<Vec<Named>>,
+    /// Those eBay may have moved.
+    pub unclear: Vec<Named>,
+}
+
+#[derive(Deserialize)]
+pub struct Named {
+    pub title: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -146,7 +177,7 @@ impl LegacyListing {
 }
 
 /// The most listings one confirmation moves, as Channels accepts them.
-pub const MOST_MOVED: usize = 25;
+pub const MOST_MOVED: usize = 50;
 
 /// A move the seller confirmed that did not start.
 pub struct Unmoved {
@@ -306,7 +337,7 @@ async fn render(
         if compact {
             return action.patch_with_status(
                 status,
-                html! { <EbayCheckPanel t={t} clock={clock} id={id} screen={screen.as_ref()} reason={reason} /> },
+                html! { <EbayCheckPanel t={t} p={p} clock={clock} id={id} screen={screen.as_ref()} reason={reason} /> },
             );
         }
         return action.patch_with_status(

@@ -124,6 +124,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chase-sets-api-mounts",
+ "chase-sets-auth-request-actor",
  "chase-sets-auth-revocation-recovery-runner",
  "chase-sets-auth-webhook-dispatch-runner",
  "chase-sets-event-store",
@@ -152,6 +153,28 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+]
+
+[[package]]
+name = "chase-sets-auth-identity-membership-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-auth-request-actor"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-auth-identity-membership-runner",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "getrandom 0.4.4",
+ "http",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -273,6 +296,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-payments-account-limits"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-platform-runtime"
 version = "0.1.0"
 dependencies = [
@@ -319,6 +350,7 @@ dependencies = [
 name = "chase-sets-settlement-fulfillment-source-runner"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-payments-account-limits",
  "chase-sets-projection-runner",
  "serde_json",
  "sha2",

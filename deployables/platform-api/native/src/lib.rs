@@ -19,6 +19,7 @@ pub mod policy_console;
 mod realtime;
 pub mod relay;
 pub mod schema_look;
+pub mod seed;
 pub mod streams;
 pub mod wakes;
 
@@ -45,6 +46,7 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_catalog_api::CONTEXT,
     &chase_sets_catalog_promotions_api::CONTEXT,
     &chase_sets_catalog_providers_api::CONTEXT,
+    &chase_sets_channels_api::connector::CONTEXT,
     &chase_sets_channels_api::CONTEXT,
     &chase_sets_checkout_api::CONTEXT,
     &chase_sets_collections_api::CONTEXT,
@@ -141,6 +143,7 @@ fn built(config: config::Config, native: Native) -> (App, Option<Streams>) {
         .api(|api| native::agents::api(api).errors(errors::shape))
         .api(|api| native::agent_access::api(api).errors(errors::shape))
         .api(|api| native::agent_shop::api(api).errors(errors::shape))
+        .api(|api| native::extension::api(api).errors(errors::shape))
         .api(|api| {
             let slow = native::slow::api(api).errors(errors::shape);
             slow.deadline(native::SLOWLY)

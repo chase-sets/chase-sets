@@ -83,7 +83,11 @@ function writeError(c: Context<CheckoutApiEnv>, error: unknown) {
   const code = error instanceof CheckoutDomainError ? error.code : "validation_failed";
   return c.json(
     { error: { code, message: errorMessage(error) } },
-    code === "checkout_attempt_conflict" || code === "checkout_confirmation_changed" ? 409 : 400,
+    code === "checkout_attempt_conflict" ||
+      code === "checkout_confirmation_changed" ||
+      code === "checkout_sell_list_sale_open"
+      ? 409
+      : 400,
   );
 }
 
@@ -541,15 +545,6 @@ export function createGuestSellListRoutes(
 
   app.get("/sell-list/composite-review", async (c) => {
     return c.json(await services.loadGuestCompositeReview(requireAnonymousSellListId(c)));
-  });
-
-  app.get("/sell-list/offer-reviews", async (c) => {
-    const ownerId = requireAnonymousSellListId(c);
-    if (!ownerId) {
-      return c.json({ offerReviews: [] });
-    }
-
-    return c.json({ offerReviews: await services.loadGuestOfferReviews(ownerId) });
   });
 
   app.post("/sell-list/readiness", async (c) => {

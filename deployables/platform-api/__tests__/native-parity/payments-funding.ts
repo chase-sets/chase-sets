@@ -1,4 +1,5 @@
 import type { JsonObject } from "@chase-sets/primitives/json";
+import { allowing, knownSince } from "./added-money";
 import type { Bench, Subject } from "./bench";
 import { accounts, id, refusal as refusedBy, type CallerName } from "./callers";
 import type { Answer, Ask } from "./compare";
@@ -204,10 +205,12 @@ const standing = async (bench: Bench, status: string) => {
       [accounts.owner, status],
     );
 };
-/** The account may add money. */
+/** The account may add money. It is no new one, and may hold more than anything here adds up to. */
 export async function ready(bench: Bench) {
   await standing(bench, "active");
   await forget(bench);
+  await knownSince(bench, accounts.owner, ago(60 * day));
+  await allowing(bench, { maximumBalanceAmount: "99999999.99" });
 }
 
 /** Who may do any of it, and what is refused before anything is stored or Stripe is asked. */

@@ -294,6 +294,13 @@ export const NATIVE_JOBS = Object.freeze({
     intervalMs: 60_000,
     long: true,
   }),
+  // Ordering: gives back what a confirm had claimed that stopped before it made orders, where its buyer never
+  // asked again.
+  "ordering.interrupted-order-release": Object.freeze({
+    targetContextName: "ordering",
+    intervalMs: 60_000,
+    long: true,
+  }),
   // Payments: decides the refunds that had to wait until Payments had read their order or payment.
   "payments.refund-decisions": Object.freeze({
     targetContextName: "payments",
@@ -478,7 +485,7 @@ export const NATIVE_JOBS = Object.freeze({
   // charges the seller's wallet for a label the carrier sold. It buys none.
   "fulfillment.channel-label-purchase-reconciliation": Object.freeze({
     targetContextName: "fulfillment",
-    furtherContextNames: Object.freeze(["settlement"] as const),
+    furtherContextNames: Object.freeze(["settlement", "payments", "identity"] as const),
     intervalMs: 300_000,
     asksEasyPost: true,
   }),

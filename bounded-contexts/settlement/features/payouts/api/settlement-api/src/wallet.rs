@@ -3,9 +3,10 @@
 
 use crate::{Stop, count, list, not_found, objects, one};
 use chase_sets_api_mounts::{Failed, Page, money};
-use chase_sets_event_store::{DbError, Session, StoreError, Type, fold_stream};
+use chase_sets_event_store::{DbError, Pool, Session, StoreError, Type, fold_stream, now};
+use chase_sets_payments_account_limits::Pools;
 use chase_sets_projection_runner::js;
-use chase_sets_settlement_fulfillment_source_runner::wallet::{Wallet, stream};
+use chase_sets_settlement_fulfillment_source_runner::wallet::{Rule, Waiting, Wallet, stream};
 use serde_json::{Value, json};
 
 /// A wallet as it is stored: `walletSelect`.
@@ -116,22 +117,66 @@ pub async fn read(db: &mut Session, account: &str) -> Result<Value, DbError> {
     }))
 }
 
-/// `GET /wallet`: the wallet, and the one figure a page can offer for a purchase.
-pub async fn own(db: &mut Session, account: &str) -> Result<Value, Stop> {
-    let mut wallet = read(db, account).await?;
-    wallet["spendable_balance_amount"] = spendable(db, &wallet).await?.into();
+/// `GET /wallet`: the wallet, the one figure a page can offer for a purchase, and the money that is not in it yet.
+pub async fn own(db: &Pool, waits: Pools<'_>, account: &str) -> Result<Value, Stop> {
+    let mut wallet = read(&mut db.session().await?, account).await?;
+    let spendable = spendable(db, waits, &wallet).await?;
+    wallet["spendable_balance_amount"] = spendable.amount.as_str().into();
+    spendable.tell_waiting(&mut wallet)?;
     Ok(wallet)
 }
 
-/// `getSpendableBalanceAmount`: only a wallet that holds money added by card sets some of it aside,
-/// and its stream says what.
-pub async fn spendable(db: &mut Session, wallet: &Value) -> Result<String, Stop> {
+/// What a purchase can take.
+pub struct Spendable {
+    pub amount: String,
+    /// What is left of the money added by card that no purchase can take yet. None for a wallet without such money.
+    pub waiting: Option<Vec<Waiting>>,
+}
+
+impl Spendable {
+    /// `waitingBalanceFields`. A wallet that holds added money always has them, so a reader can tell that nothing
+    /// waits from an answer that does not say.
+    pub fn tell_waiting(&self, told: &mut Value) -> Result<(), DbError> {
+        let Some(waiting) = &self.waiting else {
+            return Ok(());
+        };
+        let amounts = waiting.iter().map(|lot| money::stored(&lot.amount));
+        let total: i64 = amounts.sum::<Result<_, _>>()?;
+        told["prepaid_waiting_amount"] = money::amount(total).into();
+        let of = |lot: &Waiting| {
+            json!({
+                "funding_id": lot.funding,
+                "amount": lot.amount,
+                "available_at": lot.spendable,
+            })
+        };
+        told["prepaid_waiting"] = waiting.iter().map(of).collect();
+        Ok(())
+    }
+}
+
+/// `getWalletSpendable`: only a wallet that holds money added by card sets some of it aside, and its stream says
+/// what. Payments and Identity say when the money stops waiting; where they cannot, all of it waits.
+pub async fn spendable(db: &Pool, mut waits: Pools<'_>, wallet: &Value) -> Result<Spendable, Stop> {
     let text = |name: &str| wallet[name].as_str().unwrap_or_default();
     if money::stored(text("prepaid_balance_amount"))? <= 0 {
-        return Ok(text("available_balance_amount").to_owned());
+        return Ok(Spendable {
+            amount: text("available_balance_amount").to_owned(),
+            waiting: None,
+        });
     }
-    let (wallet, _) = folded(db, text("account_id")).await.map_err(Failed::from)?;
-    Ok(wallet.spendable())
+    let account = text("account_id");
+    let at = now();
+    let mut session = db.session().await?;
+    let folded = folded(&mut session, account).await;
+    drop(session);
+    let (wallet, _) = folded.map_err(Failed::from)?;
+    let warn = |line: &str| tracing::warn!("{line}");
+    let rule = Rule::asked(&mut waits, account, &at, &wallet.fundings(), warn).await;
+    Ok(Spendable {
+        amount: wallet.spendable(&rule),
+        waiting: Some(wallet.waiting(&rule)),
+    })
 }
 
 /// `loadWalletState`: a wallet as its own stream has it, with the version of its last event. Nobody has opened

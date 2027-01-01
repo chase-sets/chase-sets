@@ -18,7 +18,7 @@ const RULES: [(&str, &str, &str); 4] = [
     (
         "api/runtime.ts",
         RUNTIME_TS,
-        "44618791140aea61075c7f6a95f346ab12cfedb021f38af0ce91e57fca402952",
+        "ecae8e1d70d5b215312c4125093d8904e5d6b0cf41bff084958ca4629e850ec6",
     ),
     (
         "api/feed.ts",

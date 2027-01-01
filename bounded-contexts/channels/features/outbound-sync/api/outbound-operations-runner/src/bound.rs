@@ -237,6 +237,53 @@ fn lapses(run: &Run, submitted: bool, clock: i64) -> bool {
     !live && (!connector || !submitted || expired)
 }
 
+/// How many members a readback told of, and whether it found what was wanted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Found {
+    pub is_applied: bool,
+    pub members: i64,
+}
+
+/// `assertConnectorReadbackSettlement`: whether an extension's run may end as `to` on what it found in the Staged
+/// inventory or, after its one move, on sale. Without a readback it may only end unknown, once its lease is over.
+pub fn proves(
+    run: &Run,
+    to: &str,
+    staged: Option<Found>,
+    live: Option<Found>,
+    has_lapsed: bool,
+) -> bool {
+    let counted = |counts: fn(&str) -> bool| {
+        let members = run.members.iter();
+        members.filter(|member| counts(&member.kind)).count() as i64
+    };
+    let lapses = has_lapsed && to == "application-unknown";
+    let ends = |found: Found, applied: &str, members: i64| {
+        let is = if found.is_applied {
+            applied
+        } else {
+            "application-unknown"
+        };
+        found.members == members && to == is
+    };
+    let is_theirs = run.basis == "connector-readback"
+        && run.claimant.kind == "connector"
+        && run.uploaded.is_some()
+        && run.whole;
+    is_theirs
+        && match (run.state.as_str(), staged, live) {
+            ("awaiting-verification", None, None) => lapses,
+            ("awaiting-verification", Some(staged), None) => {
+                ends(staged, "staged-applied", counted(|kind| kind == "composed"))
+            }
+            ("awaiting-live-verification", None, live) if run.moved && run.live.is_none() => live
+                .map_or(lapses, |live| {
+                    ends(live, "applied", counted(|kind| kind != "refused"))
+                }),
+            _ => false,
+        }
+}
+
 /// `raiseRecheckReason`: its run was refused for a higher quantity that has to wait.
 pub const RECHECK: &str = "staged-raise-recheck";
 /// `heldRaiseReason`: a higher quantity waits, and nothing is sent for it.

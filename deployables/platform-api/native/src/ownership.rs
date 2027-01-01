@@ -143,6 +143,15 @@ impl Ownership {
         self.relayed.retain(|one| *one != taken);
     }
 
+    /// Whether any change of this context is made here. A route that is not a `GET` counts as one, as in
+    /// `<context>:writes`.
+    pub fn makes_changes(&self, context: &str) -> bool {
+        self.routes.iter().any(|route| {
+            let Owned { mount, rule } = route.owned;
+            !route.handed_back && mount.name == context && rule.method != Method::GET
+        })
+    }
+
     /// Whether a context is enabled.
     pub fn has(&self, name: &str) -> bool {
         self.contexts.iter().any(|one| one.mount.name == name)
@@ -178,6 +187,13 @@ impl Ownership {
     ) -> Option<Owned> {
         let segments = path.strip_prefix('/')?;
         if !segments.split('/').all(is_plain) {
+            return None;
+        }
+        // What a context relays of `HEAD` alone it answers when it is a `GET`.
+        let is_head_relayed = |one: &&Relayed| {
+            one.method == *method && *method == Method::HEAD && matches(one.path, path)
+        };
+        if self.relayed.iter().any(is_head_relayed) {
             return None;
         }
         let method = if method == Method::HEAD {
@@ -543,13 +559,15 @@ mod tests {
                 asked,
             } in *relayed
             {
-                let mut same = rules.iter().filter(|rule| rule.method == *method);
+                let is_head = *method == Method::HEAD;
+                let of = if is_head { &Method::GET } else { method };
+                let mut same = rules.iter().filter(|rule| rule.method == *of);
                 assert!(
                     same.clone().any(|rule| matches(rule.path, path)),
                     "{method} {path}"
                 );
                 assert!(
-                    asked.is_some() || same.all(|rule| rule.path != *path),
+                    is_head || asked.is_some() || same.all(|rule| rule.path != *path),
                     "{method} {path}"
                 );
                 if let Some(Asked::Header(name) | Asked::NoHeader(name)) = asked {

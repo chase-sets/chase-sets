@@ -366,6 +366,8 @@ export async function crowds(bench: Bench) {
   }
 }
 
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 /** Takes the lock everyone waits for, on both sides. */
 async function held({ databases }: Bench, during: () => Promise<void>) {
   const clients = await Promise.all(sides.map((side) => databases.on(side, "catalog").connect()));
@@ -380,18 +382,55 @@ async function held({ databases }: Bench, during: () => Promise<void>) {
   }
 }
 
+const unknown = () => randomBytes(32).toString("base64url");
+
+/** What nobody has or what was ended needs no turn. What ran out does, because it may be renewed just then. */
+async function renewing(bench: Bench) {
+  const { compare, databases } = bench;
+  const ended = await make(bench, "a grant that is replaced");
+  const grants = await make(bench, "a grant that is being renewed");
+  const expire = `UPDATE ${table} SET idle_expires_at = clock_timestamp() - interval '1 second' WHERE revoked_at IS NULL`;
+  const renew = `UPDATE ${table} SET idle_expires_at = clock_timestamp() + interval '30 days' WHERE revoked_at IS NULL`;
+  const clients = await Promise.all(sides.map((side) => databases.on(side, "catalog").connect()));
+  const all = async (sql: string) => {
+    for (const client of clients) await client.query(sql);
+  };
+  try {
+    await all(expire);
+    await all("BEGIN");
+    await all("SELECT pg_advisory_xact_lock(84518450)");
+    await all(renew);
+    const began = Date.now();
+    await compare.same("the end of a grant nobody made, without a turn", 401, unpair(unknown()));
+    await compare.same("the end of one that was replaced, without a turn", 401, (side) => unpair(ended[side]));
+    compare.note("how long these wait", Date.now() - began < 4_000 ? null : `${Date.now() - began} ms`);
+    let isAnswered = false;
+    const end = compare
+      .same("the end of one that is renewed meanwhile", 200, (side) => unpair(grants[side]))
+      .finally(() => (isAnswered = true));
+    await pause(1_000);
+    compare.note("the end of one that is renewed meanwhile", isAnswered ? "did not wait" : null);
+    await all("COMMIT");
+    await end;
+  } finally {
+    await all("ROLLBACK");
+    for (const client of clients) client.release();
+  }
+}
+
 export async function waits(bench: Bench) {
   const { compare } = bench;
   await anew(bench);
-  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   let four: Promise<Answers>[] = [];
   await held(bench, async () => {
     four = [0, 1, 2, 3].map(() => compare.same("one that waits", 200, status(bench)));
     await pause(1_000);
     await compare.same("a fifth at once", 429, status(bench));
-    await compare.same("a fifth that has no grant", 429, unpair(undefined));
+    await compare.same("a fifth that has no grant", 401, unpair(undefined));
+    await compare.same("a fifth whose grant nobody made", 401, unpair(unknown()));
   });
   await Promise.all(four);
+  await renewing(bench);
   await held(bench, async () => {
     const began = Date.now();
     await compare.same("one that waits for too long", 503, mint(bench));
@@ -408,7 +447,13 @@ const adding: Caught = { table, on: `BEFORE INSERT ON ${table}`, when: "true" };
 export async function failures(bench: Bench) {
   const { compare, databases } = bench;
   await anew(bench);
-  await make(bench, "a grant whose end fails");
+  const unread = await make(bench, "a grant whose end fails");
+  const rename = async (from: string, to: string) => {
+    for (const side of sides) await databases.on(side, "catalog").query(`ALTER TABLE ${from} RENAME TO ${to}`);
+  };
+  await rename(table, `${table}_away`);
+  await compare.same("the end of a grant that cannot be looked up", 503, (side) => unpair(unread[side]));
+  await rename(`${table}_away`, table);
   for (const [name, write] of [
     ["the end of the last one", ending],
     ["the new one", adding],
@@ -449,13 +494,24 @@ export async function limits(bench: Bench) {
   await compare.same("another request", 200, status(bench));
 
   await anew(bench);
-  for (let n = 1; n <= 119; n += 1) await compare.ask(n % 2 ? unpair(undefined) : status(bench));
+  for (let n = 1; n <= 119; n += 1) await compare.ask(status(bench));
   await compare.same("the last one of a minute", 200, status(bench));
   await compare.same("one too many", 429, status(bench));
-  await compare.same("one too many without a grant", 429, unpair(undefined));
+  await compare.same("one too many with the grant", 429, (side) => unpair(grants[side]));
   // These are refused before they count.
+  await compare.same("one without a grant", 401, unpair(undefined));
+  await compare.same("one with a grant nobody made", 401, unpair(unknown()));
   await compare.same("one from another site", 403, mint(bench, {}));
   await compare.same("one by nobody", 401, status(bench, "nobody"));
+
+  await anew(bench);
+  const last = await make(bench, "a grant that ends after many that are none");
+  for (let n = 1; n <= 130; n += 1) {
+    const answers = await compare.ask((side) => unpair(n % 2 ? unknown() : grants[side]));
+    for (const side of sides)
+      compare.note(`one of many, ${side}`, answers[side].status === 401 ? null : `is ${answers[side].status}`);
+  }
+  await compare.same("the end of the live one after them", 200, (side) => unpair(last[side]));
   await anew(bench);
 }
 
