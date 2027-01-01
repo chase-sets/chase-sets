@@ -401,6 +401,7 @@ export const marketplaceListingCallerPartition = new Map([
     "typed-owner-fixture",
   ],
   ["bounded-contexts/marketplace/features/listings/tests/catalog-replay.db.test.ts", "typed-owner-fixture"],
+  ["bounded-contexts/marketplace/features/listings/tests/issue-7169-c4-receipt.db.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/features/listings/tests/listing-attempt.db.test.ts", "typed-owner-fixture"],
   [
     "bounded-contexts/marketplace/features/listings/tests/listing-moderation-reaction.db.test.ts",
