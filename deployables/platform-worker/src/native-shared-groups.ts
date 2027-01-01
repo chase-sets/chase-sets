@@ -494,18 +494,22 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     furtherContextNames: Object.freeze(["ordering", "catalog", "inventory"] as const),
     signals: true,
   }),
-  // Signals: a marketplace label's postage is debited from its seller's wallet and credited back.
+  // Signals: a marketplace label's postage is debited from its seller's wallet and credited back. Payments and
+  // Identity say when money added by card can be spent.
   "label-postage": Object.freeze({
     targetContextName: "settlement",
     projectionName: "settlement-fulfillment-source-projection",
     sourceContextName: "fulfillment",
+    furtherContextNames: Object.freeze(["payments", "identity"] as const),
     signals: true,
   }),
-  // Signals: a payment, its refunds and its disputes move money in its buyer's and sellers' wallets.
+  // Signals: a payment, its refunds and its disputes move money in its buyer's and sellers' wallets. Identity
+  // says when an account was created, and with it when money added by card can be spent.
   "payment-source": Object.freeze({
     targetContextName: "settlement",
     projectionName: "settlement-payment-input-projection",
     sourceContextName: "payments",
+    furtherContextNames: Object.freeze(["identity"] as const),
     signals: true,
   }),
   // Signals: money added by card becomes Prepaid Balance on the account's wallet.

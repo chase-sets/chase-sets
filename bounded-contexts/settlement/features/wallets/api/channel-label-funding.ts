@@ -8,7 +8,8 @@ import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-s
 import { centsToMoneyAmount, moneyToCents } from "@chase-sets/primitives/money";
 import type { AccountId, LedgerEntryId } from "@chase-sets/primitives/typed-ids";
 import { normalizeCurrencyCode } from "../../../support/runtime-support/common";
-import { walletSpendableBalanceAmount, type WalletState } from "../domain/domain";
+import type { WalletState } from "../domain/domain";
+import type { PrepaidSpendWaitPort } from "./prepaid-spend-wait";
 import { createWalletRuntime, type WalletServices } from "./runtime";
 
 /**
@@ -53,17 +54,22 @@ const activeHoldOf = (state: WalletState, purchase: LabelPurchase) =>
 export function createChannelLabelFunding(
   wallets: Pick<
     WalletServices,
-    "loadWalletState" | "reserveSpendHold" | "chargeSpendHold" | "releaseSpendHold" | "postEntry"
+    | "loadWalletState"
+    | "getSpendableBalance"
+    | "reserveSpendHold"
+    | "chargeSpendHold"
+    | "releaseSpendHold"
+    | "postEntry"
   >,
   now: () => Date = () => new Date(),
 ) {
   return {
     async source(sellerAccountId: string) {
-      const state = await wallets.loadWalletState(sellerAccountId as AccountId);
+      const spendable = await wallets.getSpendableBalance(sellerAccountId as AccountId, now().toISOString());
       return {
         kind: "wallet" as const,
-        availableCents: Number(moneyToCents(walletSpendableBalanceAmount(state))),
-        currency: (state.currencyCode ?? "usd").toUpperCase(),
+        availableCents: Number(moneyToCents(spendable.spendableAmount)),
+        currency: spendable.currencyCode.toUpperCase(),
       };
     },
     /**
@@ -192,12 +198,20 @@ function ledgerDescription(what: string, orderReferences: readonly string[]): st
 }
 
 /** The seller-wallet funding Fulfillment buys channel labels with, over Settlement's own wallet streams. */
-export function createSettlementChannelLabelFunding(pool: PgTransactionalPool) {
+export function createSettlementChannelLabelFunding(
+  pool: PgTransactionalPool,
+  prepaidSpendWait: PrepaidSpendWaitPort | undefined,
+) {
   const eventStore = createPostgresEventStore({
     pool,
     wakeNotifications: createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName: "settlement" }),
   });
   return createChannelLabelFunding(
-    createWalletRuntime({ eventStore, checkpointStore: createPostgresProjectionStore({ db: pool }), db: pool }),
+    createWalletRuntime({
+      eventStore,
+      checkpointStore: createPostgresProjectionStore({ db: pool }),
+      db: pool,
+      prepaidSpendWait,
+    }),
   );
 }

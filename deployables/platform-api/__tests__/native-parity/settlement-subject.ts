@@ -32,7 +32,11 @@ export const settlement: Subject = {
       `SELECT ON event_projection_blocked_streams, event_projection_poison_events,
         event_projection_recovery_markers, event_subscription_checkpoints`,
     ],
-    payments: ["SELECT ON payments_wallet_funding_pages, payments_wallet_funding_creation_reservations"],
+    // What the second and the third say is when added money can be spent.
+    payments: [
+      `SELECT ON payments_wallet_funding_pages, payments_wallet_funding_creation_reservations,
+        platform_policy_documents`,
+    ],
   },
   seed: seedSettlement,
   hasStreams: true,

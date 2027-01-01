@@ -9,6 +9,7 @@ import type { ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { NotificationOutbox } from "@chase-sets/outbound-messaging";
 import { createPostgresNotificationOutbox } from "@chase-sets/notification-outbox";
 import { createPolicyRuntime, type PolicyRuntime } from "@chase-sets/platform-policy/runtime";
+import type { PrepaidSpendWaitPort } from "../../features/wallets/api/prepaid-spend-wait";
 import { createWalletRuntime } from "../../features/wallets/api/runtime";
 import type { NegativeBalancePolicy } from "../../features/wallets/api/runtime";
 import { createWalletAdjustmentRequestCommit } from "../../features/wallets/api/wallet-adjustment-request-commit";
@@ -57,6 +58,8 @@ export type SettlementHostPorts = Readonly<{
    * Unbound, a refund failure fact waits and credits nothing.
    */
   walletFundingRefundAttention?: WalletFundingRefundAttentionPort;
+  /** Payments' answer to when added money can first be spent. Unbound, a wallet spends none of it. */
+  prepaidSpendWait?: PrepaidSpendWaitPort;
   /** Identity's closed accounts, for Money Health's list of those whose wallet is not empty. Unbound, it says so. */
   closedAccounts?: ClosedAccountsPort;
   /**
@@ -145,6 +148,7 @@ export function createSettlementServices(
     db,
     policies,
     notificationOutbox,
+    prepaidSpendWait: ports.prepaidSpendWait,
     ...(ports.negativeBalancePolicy ? { negativeBalancePolicy: ports.negativeBalancePolicy } : {}),
   });
   const walletAdjustments = createWalletAdjustmentRuntime({

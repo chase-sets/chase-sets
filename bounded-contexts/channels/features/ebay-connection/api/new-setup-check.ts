@@ -12,11 +12,11 @@ import { readEbayMatchState } from "./listing-matches";
 export async function checkNewSetup(
   target: SetupTarget,
   db: PgQueryable,
-  envelope: Readonly<{ rowId: string; tokenGeneration: number }>,
+  envelope: Readonly<{ rowId: string }>,
   { tenantId, audit }: EventStoreContext,
   limits: CensusLimits = censusLimits,
 ) {
-  const { scope, census, fence } = await readEbayMatchState(target, db, envelope.rowId, envelope.tokenGeneration);
+  const { scope, census, fence } = await readEbayMatchState(target, db, envelope.rowId);
   if (!(await mayCheckAgain(db, target, scope.bindingId))) return;
   // With no eBay calls left today nothing starts, and the seller is asked to check later.
   await listingCheck(

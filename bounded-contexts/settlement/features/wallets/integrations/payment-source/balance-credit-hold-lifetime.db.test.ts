@@ -56,7 +56,7 @@ describeDb("wallet balance held for a payment", () => {
 
   function harness() {
     const { wallets } = settlementModule.createServices(pool, {});
-    const resolver = createSettlementCheckoutBalanceCreditResolver(pool, undefined);
+    const resolver = createSettlementCheckoutBalanceCreditResolver(pool, undefined, undefined);
     const payments = buildSettlementPaymentInputProjectionHandlers(pool, wallets);
     const walletPages = buildWalletProjectionHandlers(pool);
     const eventStore = createPostgresEventStore({ pool });

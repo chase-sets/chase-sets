@@ -160,9 +160,6 @@ export async function settings(bench: Bench) {
     request: call(getRequest, { ...its, supportRequestId: placed.quiet }, headers),
     address: read(requestAt(owner, placed.quiet), headers),
   };
-  const relay = { relayed: true };
-  const insights = call("platform-operations.get-seller-insight-summary", its, headers);
-  await same(bench.compare, "how a seller is doing", 200, insights, relay);
   const requests = "GET /api/marketplace/support-requests";
   const except = (route: string) => ({ PLATFORM_API_NATIVE_EXCEPT: route });
   await underSettings(bench, asks, [
@@ -172,7 +169,7 @@ export async function settings(bench: Bench) {
     ["with one request left", except(`${requests}/{id}`), ["request", "address"]],
     ["with every change left", except("platform-operations:writes"), []],
   ]);
-  await sameKept(bench, "what was kept under every setting", 15);
+  await sameKept(bench, "what was kept under every setting", 14);
 }
 
 /** Where they cannot be read, the caller is told no more than that. */

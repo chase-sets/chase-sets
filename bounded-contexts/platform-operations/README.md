@@ -11,7 +11,7 @@ Platform Operations owns internal operator workflows for cross-context platform 
 - Platform operation admin route modules
 - Platform operation API clients
 - Platform operation workflow tests
-- Cross-context analytical KPI dashboard-read-model contracts and dashboard query language (`features/insights-dashboards`)
+- Platform-wide ops dashboard reads and GMV reconciliation runs (`features/insights-dashboards`)
 - Platform feedback submission, prompt dismissal, review queue status, reporting read models, and internal admin review surfaces (`features/platform-feedback`)
 - Public Help Article policy-revision review queue, visible aging, and confirmation workflow inside Policy Console (`features/public-doc-reviews`)
 - Reported content moderation queue read models and internal Trust & Safety surfaces (`features/reported-content`)
@@ -40,11 +40,11 @@ Platform Operations terminology is defined in [GLOSSARY.md](./GLOSSARY.md).
 
 ## Incoming Dependencies
 
-- Marketplace for report, listing, and review facts that feed the reported-content moderation queue and insights dashboards.
-- Identity for account-creation facts that feed insights dashboards and risk alerts, and for Account Profile Report facts that feed the reported-content moderation queue.
-- Payments for payment and dispute facts that feed insights dashboards and risk alerts.
-- Ordering for order lifecycle facts that feed insights dashboards and guide support-request flows.
-- Fulfillment for shipment lifecycle facts that feed insights dashboards and guide support-request flows.
+- Marketplace for report, listing, and review facts that feed the reported-content moderation queue.
+- Identity for account-creation facts that feed risk alerts, and for Account Profile Report facts that feed the reported-content moderation queue.
+- Payments for payment and dispute facts that feed risk alerts.
+- Ordering for order lifecycle facts that guide support-request flows.
+- Fulfillment for shipment lifecycle facts that guide support-request flows.
 - Commercial Terms for shared `platform-policy.document.revised` facts that reopen reviews for articles citing those policies. The source is optional and consumed only when Commercial Terms is mounted.
 - Commercial Terms for shared policy-document created and revised facts that surface upcoming schedules and expiring account overrides in the operations attention queue. The source is optional and consumed only when Commercial Terms is mounted.
 - The generated `@chase-sets/public-docs` citation contract published from Public Presence frontmatter; Platform Operations never imports Public Presence behavior.
