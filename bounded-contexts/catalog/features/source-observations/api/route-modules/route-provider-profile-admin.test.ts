@@ -336,7 +336,7 @@ describe("source observation routes: integration discovery and profile administr
       const { services, recordProviderOptionQuery } = optionQueryServices(fetch);
       const response = await buildApp(services).request(path);
 
-      expect(fetch).toHaveBeenCalledExactlyOnceWith(seriesUrl, undefined);
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(seriesUrl);
       expect(response.status).toBe(503);
       const body = await response.text();
       expect(JSON.parse(body)).toMatchObject({ error: { code: "catalog_provider_option_query_unavailable" } });
@@ -362,7 +362,7 @@ describe("source observation routes: integration discovery and profile administr
       const { services } = optionQueryServices(fetch);
       const response = await buildApp(services).request(path);
 
-      expect(fetch).toHaveBeenCalledWith(seriesUrl, undefined);
+      expect(fetch).toHaveBeenCalledWith(seriesUrl);
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toMatchObject({
         items: [{ value: "fixture-set", label: "Fixture set", parentValue: "sv" }],
@@ -400,7 +400,7 @@ describe("source observation routes: integration discovery and profile administr
       const { services } = optionQueryServices(fetch, { query });
       const response = await buildApp(services).request(path);
 
-      expect(fetch).toHaveBeenCalledExactlyOnceWith(seriesUrl, undefined);
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(seriesUrl);
       expect(query).toHaveBeenCalledTimes(1);
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toMatchObject({
@@ -429,7 +429,7 @@ describe("source observation routes: integration discovery and profile administr
       const { services } = optionQueryServices(fetch);
       const response = await buildApp(services).request(path);
 
-      expect(fetch).toHaveBeenCalledExactlyOnceWith(seriesUrl, undefined);
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(seriesUrl);
       expect(response.status).toBe(500);
       await expect(response.text()).resolves.toBe("Internal Server Error");
     });
