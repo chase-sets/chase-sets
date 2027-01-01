@@ -451,7 +451,10 @@ it.skipIf(!config)(
 
         // A database that refuses ends the pass and not the scope.
         await given([native], "hindered", [whole]);
-        await native.query(`REVOKE UPDATE ON ${BATCHES} FROM ${roles[0]}`);
+        // One column is enough to lock the batch, which comes before the scope is taken.
+        await native.query(
+          `REVOKE UPDATE ON ${BATCHES} FROM ${roles[0]};GRANT UPDATE(batch_id) ON ${BATCHES} TO ${roles[0]}`,
+        );
         note("d-refused", await pass());
         note("d-refused-says", await said(native, "hindered"));
         await native.query(
@@ -831,8 +834,8 @@ it.skipIf(!config)(
       "$-tried-again-tried=failed ended told | scope_op failed job#3 2 This import takes 2 Scrydex requests. The batch may make 3 and has used 2. ended",
       "$-went-on=ran 1 0 wakes 2 | job#1 completed: scrydex single-card asked job#2",
       "$-went-on-went=running told | scope_op running job#1 1",
-      "$-asked-before=ran 1 1 wakes 1 | job#1 failed This run already asked Scrydex for the set. Retry the set.: scrydex single-card refused This run already asked Scrydex for the set. Retry the set.",
-      "$-asked-before-went=failed ended told | scope_op failed job#1 1 This run already asked Scrydex for the set. Retry the set. ended",
+      "$-left-open=ran 1 0 wakes 0 | job#1 queued: none",
+      "$-left-open-went=running told | scope_op running job#1 1",
       "$-refused=ran 1 1 wakes 1 | job#1 failed This import takes 2 Scrydex requests. The batch may make 1 and has used 0.: scrydex single-card refused This import takes 2 Scrydex requests. The batch may make 1 and has used 0.",
       "$-refused-guarded=queued told | scope_op failed job#1 1 This import takes 2 Scrydex requests. The batch may make 1 and has used 0. ended, scope_oq queued 0",
       "$-refused-next=ran 1 0 wakes 2 | job#2 completed: scrydex single-card asked job#3",
