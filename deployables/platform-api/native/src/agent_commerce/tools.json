@@ -1,0 +1,694 @@
+{
+  "widgets": {
+    "ui://chase-sets/product-cards/v2.html": "product-cards.html",
+    "ui://chase-sets/cart-review/v2.html": "cart-review.html",
+    "ui://chase-sets/checkout-handoff/v2.html": "checkout-handoff.html"
+  },
+  "tools": [
+    {
+      "name": "search_catalog",
+      "title": "Search Catalog",
+      "description": "Use this when a ChatGPT user wants to find public Chase Sets marketplace products by query or simple filters. This only reads public marketplace discovery data.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "catalog": {
+            "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/catalog_search.json#/$defs/search_request"
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "ucp-agent": { "type": "object" }, "idempotency-key": { "type": "string" } }
+          }
+        },
+        "required": ["catalog"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "anyOf": [
+          {
+            "type": "object",
+            "required": ["ucp", "products"],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "success" } }
+              },
+              "products": { "type": "array" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["ucp", "messages"],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version", "status"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "error" } }
+              },
+              "messages": { "type": "array", "minItems": 1, "items": { "type": "object" } },
+              "continue_url": { "type": "string" }
+            }
+          }
+        ]
+      },
+      "securitySchemes": [{ "type": "noauth" }],
+      "annotations": {
+        "capability": "dev.ucp.shopping.catalog.search",
+        "idempotencyKeyRequired": false,
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "idempotentHint": true
+      },
+      "_meta": {
+        "securitySchemes": [{ "type": "noauth" }],
+        "openai/toolInvocation/invoking": "Searching marketplace products",
+        "openai/toolInvocation/invoked": "Marketplace products found",
+        "ui": { "resourceUri": "ui://chase-sets/product-cards/v2.html" },
+        "openai/outputTemplate": "ui://chase-sets/product-cards/v2.html"
+      }
+    },
+    {
+      "name": "lookup_catalog",
+      "title": "Lookup Catalog",
+      "description": "Use this when a ChatGPT user already has one or more Chase Sets product or catalog item identifiers and needs public marketplace product details.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "catalog": {
+            "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/catalog_lookup.json#/$defs/lookup_request"
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "ucp-agent": { "type": "object" }, "idempotency-key": { "type": "string" } }
+          }
+        },
+        "required": ["catalog"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "anyOf": [
+          {
+            "type": "object",
+            "required": ["ucp", "products"],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "success" } }
+              },
+              "products": { "type": "array" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["ucp", "messages"],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version", "status"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "error" } }
+              },
+              "messages": { "type": "array", "minItems": 1, "items": { "type": "object" } },
+              "continue_url": { "type": "string" }
+            }
+          }
+        ]
+      },
+      "securitySchemes": [{ "type": "noauth" }],
+      "annotations": {
+        "capability": "dev.ucp.shopping.catalog.lookup",
+        "idempotencyKeyRequired": false,
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "idempotentHint": true
+      },
+      "_meta": {
+        "securitySchemes": [{ "type": "noauth" }],
+        "openai/toolInvocation/invoking": "Looking up marketplace products",
+        "openai/toolInvocation/invoked": "Marketplace products resolved",
+        "ui": { "resourceUri": "ui://chase-sets/product-cards/v2.html" },
+        "openai/outputTemplate": "ui://chase-sets/product-cards/v2.html"
+      }
+    },
+    {
+      "name": "get_product",
+      "title": "Get Product",
+      "description": "Use this when a ChatGPT user needs one public marketplace product detail, variants, account availability, and option-selection context.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "catalog": {
+            "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/catalog_lookup.json#/$defs/get_product_request"
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "ucp-agent": { "type": "object" }, "idempotency-key": { "type": "string" } }
+          }
+        },
+        "required": ["catalog"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "anyOf": [
+          {
+            "type": "object",
+            "required": ["ucp", "product"],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "success" } }
+              },
+              "product": { "type": "object" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["ucp", "messages"],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version", "status"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "error" } }
+              },
+              "messages": { "type": "array", "minItems": 1, "items": { "type": "object" } },
+              "continue_url": { "type": "string" }
+            }
+          }
+        ]
+      },
+      "securitySchemes": [{ "type": "noauth" }],
+      "annotations": {
+        "capability": "dev.ucp.shopping.catalog.lookup",
+        "idempotencyKeyRequired": false,
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "idempotentHint": true
+      },
+      "_meta": {
+        "securitySchemes": [{ "type": "noauth" }],
+        "openai/toolInvocation/invoking": "Loading product detail",
+        "openai/toolInvocation/invoked": "Product detail loaded",
+        "ui": { "resourceUri": "ui://chase-sets/product-cards/v2.html" },
+        "openai/outputTemplate": "ui://chase-sets/product-cards/v2.html"
+      }
+    },
+    {
+      "name": "create_checkout",
+      "title": "Create Checkout",
+      "description": "Use this after the user chooses marketplace items to create a Chase Sets checkout session. This requires a linked buyer account and does not move money.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "checkout": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "line_items": {
+                "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json#/properties/line_items"
+              },
+              "buyer": { "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json#/properties/buyer" },
+              "context": { "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json#/properties/context" },
+              "signals": { "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json#/properties/signals" },
+              "attribution": {
+                "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json#/properties/attribution"
+              },
+              "payment": { "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json#/properties/payment" }
+            },
+            "required": ["line_items"]
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "ucp-agent": { "type": "object" }, "idempotency-key": { "type": "string" } }
+          }
+        },
+        "required": ["checkout"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "anyOf": [
+          {
+            "type": "object",
+            "required": ["ucp", "id", "status", "currency", "line_items", "totals", "links"],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "success" } }
+              },
+              "id": { "type": "string" },
+              "status": { "type": "string" },
+              "currency": { "type": "string" },
+              "line_items": { "type": "array" },
+              "totals": { "type": "array" },
+              "links": { "type": "array" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["ucp", "messages"],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version", "status"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "error" } }
+              },
+              "messages": { "type": "array", "minItems": 1, "items": { "type": "object" } },
+              "continue_url": { "type": "string" }
+            }
+          }
+        ]
+      },
+      "securitySchemes": [{ "type": "oauth2", "scopes": ["dev.ucp.shopping.checkout:manage"] }],
+      "annotations": {
+        "capability": "dev.ucp.shopping.checkout",
+        "idempotencyKeyRequired": false,
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "securitySchemes": [{ "type": "oauth2", "scopes": ["dev.ucp.shopping.checkout:manage"] }],
+        "openai/toolInvocation/invoking": "Creating checkout session",
+        "openai/toolInvocation/invoked": "Checkout session created",
+        "ui": { "resourceUri": "ui://chase-sets/cart-review/v2.html" },
+        "openai/outputTemplate": "ui://chase-sets/cart-review/v2.html"
+      }
+    },
+    {
+      "name": "get_checkout",
+      "title": "Get Checkout",
+      "description": "Use this to read a checkout session for the linked buyer account. Do not use it for public product discovery.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "ucp-agent": { "type": "object" }, "idempotency-key": { "type": "string" } }
+          }
+        },
+        "required": ["id"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "anyOf": [
+          {
+            "type": "object",
+            "required": ["ucp", "id", "status", "currency", "line_items", "totals", "links"],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "success" } }
+              },
+              "id": { "type": "string" },
+              "status": { "type": "string" },
+              "currency": { "type": "string" },
+              "line_items": { "type": "array" },
+              "totals": { "type": "array" },
+              "links": { "type": "array" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["ucp", "messages"],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version", "status"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "error" } }
+              },
+              "messages": { "type": "array", "minItems": 1, "items": { "type": "object" } },
+              "continue_url": { "type": "string" }
+            }
+          }
+        ]
+      },
+      "securitySchemes": [{ "type": "oauth2", "scopes": ["dev.ucp.shopping.checkout:manage"] }],
+      "annotations": {
+        "capability": "dev.ucp.shopping.checkout",
+        "idempotencyKeyRequired": false,
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "idempotentHint": true
+      },
+      "_meta": {
+        "securitySchemes": [{ "type": "oauth2", "scopes": ["dev.ucp.shopping.checkout:manage"] }],
+        "openai/toolInvocation/invoking": "Reading checkout session",
+        "openai/toolInvocation/invoked": "Checkout session loaded",
+        "ui": { "resourceUri": "ui://chase-sets/cart-review/v2.html" },
+        "openai/outputTemplate": "ui://chase-sets/cart-review/v2.html"
+      }
+    },
+    {
+      "name": "update_checkout",
+      "title": "Update Checkout",
+      "description": "Use this to submit unchanged line items on an existing checkout session. Line changes are not supported. This does not move money.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "checkout": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "line_items": {
+                "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json#/properties/line_items"
+              },
+              "buyer": { "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json#/properties/buyer" },
+              "context": { "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json#/properties/context" },
+              "signals": { "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json#/properties/signals" },
+              "attribution": {
+                "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json#/properties/attribution"
+              },
+              "payment": { "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json#/properties/payment" }
+            },
+            "required": ["line_items"]
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "ucp-agent": { "type": "object" }, "idempotency-key": { "type": "string" } }
+          }
+        },
+        "required": ["id", "checkout"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "anyOf": [
+          {
+            "type": "object",
+            "required": ["ucp", "id", "status", "currency", "line_items", "totals", "links"],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "success" } }
+              },
+              "id": { "type": "string" },
+              "status": { "type": "string" },
+              "currency": { "type": "string" },
+              "line_items": { "type": "array" },
+              "totals": { "type": "array" },
+              "links": { "type": "array" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["ucp", "messages"],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version", "status"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "error" } }
+              },
+              "messages": { "type": "array", "minItems": 1, "items": { "type": "object" } },
+              "continue_url": { "type": "string" }
+            }
+          }
+        ]
+      },
+      "securitySchemes": [{ "type": "oauth2", "scopes": ["dev.ucp.shopping.checkout:manage"] }],
+      "annotations": {
+        "capability": "dev.ucp.shopping.checkout",
+        "idempotencyKeyRequired": false,
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "securitySchemes": [{ "type": "oauth2", "scopes": ["dev.ucp.shopping.checkout:manage"] }],
+        "openai/toolInvocation/invoking": "Updating checkout session",
+        "openai/toolInvocation/invoked": "Checkout session updated",
+        "ui": { "resourceUri": "ui://chase-sets/cart-review/v2.html" },
+        "openai/outputTemplate": "ui://chase-sets/cart-review/v2.html"
+      }
+    },
+    {
+      "name": "complete_checkout",
+      "title": "Complete Checkout",
+      "description": "Use this after the user asks to place the order to prepare a trusted buyer handoff. The returned continue_url opens Chase Sets checkout; this never creates orders or moves money.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "checkout": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "signals": { "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json#/properties/signals" },
+              "attribution": {
+                "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json#/properties/attribution"
+              },
+              "payment": { "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json#/properties/payment" }
+            },
+            "required": ["payment"]
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "ucp-agent": { "type": "object" }, "idempotency-key": { "type": "string" } }
+          }
+        },
+        "required": ["id"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "anyOf": [
+          {
+            "type": "object",
+            "required": ["ucp", "id", "status", "currency", "line_items", "totals", "links"],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "success" } }
+              },
+              "id": { "type": "string" },
+              "status": { "type": "string" },
+              "currency": { "type": "string" },
+              "line_items": { "type": "array" },
+              "totals": { "type": "array" },
+              "links": { "type": "array" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["ucp", "messages"],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version", "status"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "error" } }
+              },
+              "messages": { "type": "array", "minItems": 1, "items": { "type": "object" } },
+              "continue_url": { "type": "string" }
+            }
+          }
+        ]
+      },
+      "securitySchemes": [{ "type": "oauth2", "scopes": ["dev.ucp.shopping.checkout:manage"] }],
+      "annotations": {
+        "capability": "dev.ucp.shopping.checkout",
+        "idempotencyKeyRequired": true,
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true
+      },
+      "_meta": {
+        "securitySchemes": [{ "type": "oauth2", "scopes": ["dev.ucp.shopping.checkout:manage"] }],
+        "openai/toolInvocation/invoking": "Preparing trusted checkout handoff",
+        "openai/toolInvocation/invoked": "Checkout handoff ready",
+        "ui": { "resourceUri": "ui://chase-sets/checkout-handoff/v2.html" },
+        "openai/outputTemplate": "ui://chase-sets/checkout-handoff/v2.html"
+      }
+    },
+    {
+      "name": "cancel_checkout",
+      "title": "Cancel Checkout",
+      "description": "Use this only when the user asks to cancel or abandon checkout. An unsigned OAuth call is read-only; a signed buyer call cancels the session and releases active checkout reservations.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "ucp-agent": { "type": "object" }, "idempotency-key": { "type": "string" } }
+          }
+        },
+        "required": ["id"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "anyOf": [
+          {
+            "type": "object",
+            "required": ["ucp", "id", "status", "currency", "line_items", "totals", "links"],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "success" } }
+              },
+              "id": { "type": "string" },
+              "status": { "type": "string" },
+              "currency": { "type": "string" },
+              "line_items": { "type": "array" },
+              "totals": { "type": "array" },
+              "links": { "type": "array" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["ucp", "messages"],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version", "status"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "error" } }
+              },
+              "messages": { "type": "array", "minItems": 1, "items": { "type": "object" } },
+              "continue_url": { "type": "string" }
+            }
+          }
+        ]
+      },
+      "securitySchemes": [{ "type": "oauth2", "scopes": ["dev.ucp.shopping.checkout:manage"] }],
+      "annotations": {
+        "capability": "dev.ucp.shopping.checkout",
+        "idempotencyKeyRequired": true,
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "idempotentHint": true
+      },
+      "_meta": {
+        "securitySchemes": [{ "type": "oauth2", "scopes": ["dev.ucp.shopping.checkout:manage"] }],
+        "openai/toolInvocation/invoking": "Cancelling checkout session",
+        "openai/toolInvocation/invoked": "Checkout session cancelled",
+        "ui": { "resourceUri": "ui://chase-sets/cart-review/v2.html" },
+        "openai/outputTemplate": "ui://chase-sets/cart-review/v2.html"
+      }
+    },
+    {
+      "name": "get_order",
+      "title": "Get Order",
+      "description": "Use this to retrieve a purchase or sale order for the linked buyer or seller account.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "ucp-agent": { "type": "object" }, "idempotency-key": { "type": "string" } }
+          }
+        },
+        "required": ["id"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "ucp",
+              "id",
+              "checkout_id",
+              "permalink_url",
+              "currency",
+              "line_items",
+              "totals",
+              "fulfillment"
+            ],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "success" } }
+              },
+              "id": { "type": "string" },
+              "checkout_id": { "type": "string" },
+              "permalink_url": { "type": "string" },
+              "currency": { "type": "string" },
+              "line_items": { "type": "array" },
+              "totals": { "type": "array" },
+              "fulfillment": { "type": "object" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["ucp", "messages"],
+            "properties": {
+              "ucp": {
+                "type": "object",
+                "required": ["version", "status"],
+                "properties": { "version": { "type": "string" }, "status": { "const": "error" } }
+              },
+              "messages": { "type": "array", "minItems": 1, "items": { "type": "object" } },
+              "continue_url": { "type": "string" }
+            }
+          }
+        ]
+      },
+      "securitySchemes": [{ "type": "oauth2", "scopes": ["dev.ucp.shopping.order:read"] }],
+      "annotations": {
+        "capability": "dev.ucp.shopping.order",
+        "idempotencyKeyRequired": false,
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "idempotentHint": true
+      },
+      "_meta": {
+        "securitySchemes": [{ "type": "oauth2", "scopes": ["dev.ucp.shopping.order:read"] }],
+        "openai/toolInvocation/invoking": "Reading marketplace order",
+        "openai/toolInvocation/invoked": "Marketplace order loaded"
+      }
+    }
+  ],
+  "resources": [
+    {
+      "uri": "ui://chase-sets/product-cards/v2.html",
+      "name": "product_cards",
+      "title": "Product Cards",
+      "description": "Renders Chase Sets marketplace products, price signals, availability, and product actions.",
+      "mimeType": "text/html;profile=mcp-app"
+    },
+    {
+      "uri": "ui://chase-sets/cart-review/v2.html",
+      "name": "cart_review",
+      "title": "Cart Review",
+      "description": "Renders checkout session lines, server totals, and checkout messages.",
+      "mimeType": "text/html;profile=mcp-app"
+    },
+    {
+      "uri": "ui://chase-sets/checkout-handoff/v2.html",
+      "name": "checkout_handoff",
+      "title": "Checkout Handoff",
+      "description": "Renders trusted checkout handoff state for final order and payment actions.",
+      "mimeType": "text/html;profile=mcp-app"
+    }
+  ]
+}

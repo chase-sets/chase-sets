@@ -172,6 +172,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-policy-documents"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "http",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "chase-sets-pricing-api"
 version = "0.1.0"
 dependencies = [
@@ -179,6 +191,7 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-owner-writes",
  "chase-sets-platform-runtime",
+ "chase-sets-policy-documents",
  "chase-sets-pricing-economics-override-runner",
  "chase-sets-pricing-economics-resolver",
  "chase-sets-pricing-js-math",

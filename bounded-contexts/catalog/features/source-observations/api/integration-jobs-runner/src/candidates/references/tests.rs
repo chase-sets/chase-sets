@@ -1,5 +1,5 @@
 use super::*;
-use chase_sets_catalog_bulk_review_jobs_runner::promotion::Correction;
+use chase_sets_catalog_bulk_review_jobs_runner::promotion::{By, Correction};
 use serde_json::json;
 
 const FOIL: &str = "Standard Set Foil";
@@ -42,7 +42,7 @@ fn entry(kind: &str, payload: Value, by: Option<&str>) -> Entry {
     Entry {
         kind: kind.into(),
         payload,
-        corrects: by.map(Correction::of),
+        by: by.map(Correction::of).map(By::Candidate),
         at: None,
     }
 }

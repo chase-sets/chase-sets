@@ -131,6 +131,8 @@ const RETURN_QUERIES: &str = include_str!("../../../../return-shipments/read-mod
 const RETURN_EVENTS: &str = include_str!("../../../../return-shipments/domain/domain.ts");
 const INTAKE: &str = include_str!("../../../../return-shipments/domain/facility-intake.ts");
 const UNNAMED: &str = include_str!("../../../../return-shipments/domain/unidentified-package.ts");
+const UNNAMED_STORE: &str =
+    include_str!("../../../../return-shipments/api/unidentified-package-event-store.ts");
 const EVIDENCE: &str = include_str!("../../../../return-shipments/api/evidence.ts");
 const RETURN_RULES: &str = include_str!("../../../../return-shipments/domain/common.ts");
 const COMMAND_KEY: &str = include_str!("../../../../../../../contracts/primitives/command-key.ts");
@@ -832,7 +834,13 @@ fn the_typescript_is_the_one_this_follows() {
             RETURN_RUNTIME,
             "  const { commandHandler, repository } = createAggregateCommandHandler(",
             "\n  const labelPurchase",
-            0xddc2_65d6_5816_b3e0,
+            0xa2da_71a2_2510_03d0,
+        ),
+        (
+            UNNAMED_STORE,
+            "import type { EventStore }",
+            "",
+            0xaa5b_4a3e_a848_ae36,
         ),
         (
             RETURN_QUERIES,
@@ -1317,7 +1325,7 @@ fn the_typescript_is_the_one_this_follows() {
             PRODUCTS,
             "const conditionCodes =",
             "",
-            0x0cb1_1bd6_3e42_b9f8,
+            0x1f78_f17b_25f7_927b,
         ),
         (
             ALIASES,
@@ -2038,7 +2046,7 @@ fn the_typescript_is_the_one_this_follows() {
             KNOWN_MEASURES,
             "export async function listResolvedProductMeasuresByProductIds(",
             "\n}\n",
-            0x7ef5_d3ff_c138_638b,
+            0x4ad0_7cbe_181a_04a1,
         ),
         (
             PLANNED_FROM,
@@ -3331,4 +3339,14 @@ fn a_bucket_is_named_as_the_typescript_names_it() {
     assert!(made.contains("createS3ObjectStorage({ ...storageConfig,"));
     let given = "createReturnIntakeEvidenceStorage(config.listingPhotoStorage)";
     assert_eq!(HOST_START.matches(given).count(), 1);
+}
+
+/// Both hosts have to take the same lock for a custody identifier, and to look for it in the same place.
+#[test]
+fn a_custody_identifier_is_asked_for_as_the_typescript_asks() {
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    for statement in [crate::taking::CUSTODY, crate::taking::HOLDER] {
+        let statement = words(statement);
+        assert!(words(UNNAMED_STORE).contains(&statement), "{statement}");
+    }
 }
