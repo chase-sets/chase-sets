@@ -1369,7 +1369,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       crash?: CrashPoint;
       rollout?: Parameters<typeof createCatalogIntegrationRolloutControlPolicyFromEnv>[0];
       assetStorage?: CatalogRuntimeDeps["assetStorage"];
-      /** What others do once this worker chose the Item, right before it writes it, or right after. */
+      /** What another writer does once this worker chose the Item, right before it writes it, or right after. */
       chosen?: () => Promise<unknown>;
       beforeItem?: () => Promise<unknown>;
       afterItem?: () => Promise<unknown>;
@@ -2134,7 +2134,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       await expectOneEnding(job.jobId, 2);
     });
 
-    it("bring two cards to one new item when the second came while the first was making it", async () => {
+    it("bring two cards to one new item when each was about to make its own", async () => {
       const candidateIds: string[] = [];
       for (const [id, localId] of [
         ["obs_shared_c", "224"],
@@ -2152,26 +2152,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
         );
       }
       const job = await submit();
-      /** Waits until the other card was refused once and given back. */
-      const otherRefused = () =>
-        vi.waitFor(
-          async () => {
-            const given = await pool.query(
-              `SELECT 1 FROM catalog_source_observation_bulk_review_work_units
-               WHERE job_id = $1 AND state <> 'running' AND attempt_count > 0`,
-              [job.jobId],
-            );
-            expect(given.rows).toHaveLength(1);
-          },
-          { timeout: 20_000, interval: 20 },
-        );
-      let first = true;
-      const chosen = async () => {
-        if (!first) return;
-        first = false;
-        await otherRefused();
-      };
-      await workInTwoLanes(runtimeWith({ chosen }), [job.jobId]);
+      await workInTwoLanes(runtimeWith({ beforeItem: meeting() }), [job.jobId]);
 
       const { outcomes } = (await requireJob(services.sourceObservations, job.jobId)).result!;
       expect(outcomes.map((outcome) => outcome.reason ?? outcome.status)).toEqual(["promoted", "promoted"]);
