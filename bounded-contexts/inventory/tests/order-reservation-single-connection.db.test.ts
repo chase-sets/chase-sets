@@ -280,7 +280,7 @@ describeDb("Inventory order reservation on a single-connection pool", () => {
       {
         orderId: "ord_first",
         cancelledAt: "2026-12-14T13:00:00.000Z",
-        reason: "buyer-cancelled",
+        reason: "support-cancel-order",
         reservationRequests: [{ ...request("ord_first"), holdId, status: "confirmed" }],
       },
       1,
@@ -295,6 +295,21 @@ describeDb("Inventory order reservation on a single-connection pool", () => {
       status: "confirmed",
       holdId: orderReservationHoldId("rsv_ord_second"),
     });
+    // The same cancellation told again gives nothing back a second time.
+    await deliverOrderEvent(
+      services,
+      "ord_first",
+      "ordering.order.cancelled",
+      {
+        orderId: "ord_first",
+        cancelledAt: "2026-12-14T13:00:00.000Z",
+        reason: "support-cancel-order",
+        reservationRequests: [{ ...request("ord_first"), holdId, status: "confirmed" }],
+      },
+      2,
+    );
+    await order("ord_too_many");
+    expect(await reservationStatus("ord_too_many")).not.toBe("confirmed");
 
     // Another line's rejection can cancel an order before it records this confirmation. It still names the hold
     // it asked for.

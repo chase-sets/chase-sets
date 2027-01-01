@@ -49,6 +49,34 @@ export const renewing = Object.fromEntries(
   Object.keys(renewed).map((name) => [name, `ucp_rt_${randomBytes(18).toString("hex")}`]),
 ) as Readonly<Record<Renewed, string>>;
 
+/** At what a host dies while it ends a grant, in the order they come. */
+export const steps = ["admitted", "terminal", "cleaned", "paid", "untold", "excluded", "completed"] as const;
+const endings = [
+  "early",
+  "earlyPerson",
+  "access",
+  "refresh",
+  "form",
+  "keyed",
+  "person",
+  "personKeyed",
+  "relied",
+  "reliedPerson",
+  "unpaid",
+  "unpaidPerson",
+  "unsent",
+  "unsentPerson",
+  "raced",
+  "racedPerson",
+  ...steps.flatMap((step) => [`${step}Lost`, `${step}Kept`] as const),
+] as const;
+type Ending = (typeof endings)[number];
+const minted = (prefix: string) => `${prefix}_${randomBytes(18).toString("hex")}`;
+/** Grants that are ended, each with its tokens, a way to pay and an order update that waits. */
+export const ending = Object.fromEntries(
+  endings.map((name, n) => [name, { id: id("upa", 70 + n), access: minted("ucp_at"), refresh: minted("ucp_rt") }]),
+) as Readonly<Record<Ending, Readonly<{ id: string; access: string; refresh: string }>>>;
+
 /** Tokens nobody signs in with. */
 export const token = Object.fromEntries(
   ["access", "refresh", "late", "lateRefresh", "ended", "endless"].map((name) => [
@@ -87,6 +115,8 @@ const reasons: readonly (readonly [outcome: string, reason: string | null])[] = 
     "Too many MCP tool calls are already running. Retry shortly.",
     "This agent grant is sending writes too quickly. Retry after the rate-limit window.",
     "MCP tool call limiter is unavailable.",
+    "The outcome of the call with this idempotency key is unknown. Look up whether it took effect. The key will not run it again.",
+    "This idempotency key was used before and its answer is no longer kept. Look up what that call did. The key will not run it again.",
     "Missing required OAuth scope: listings:write",
     "Missing required permission: listings.manage",
     "Confirmation is required for this tool.",
@@ -233,6 +263,70 @@ async function seedAsking(auth: NonNullable<Pools["auth"]>, identity: NonNullabl
     });
 }
 
+async function seedEndings({ auth, identity, payments }: Pools) {
+  const other = ending.racedPerson.id;
+  for (const [n, [name, one]] of Object.entries(ending).entries()) {
+    await insert(identity!, "identity_linked_platform_authorizations", {
+      authorization_id: one.id,
+      platform_profile_url: "https://agent.example.test/profile",
+      client_id: asking.plain,
+      user_id: id("usr", 1),
+      account_id: accounts.owner,
+      scopes: ["dev.ucp.shopping.order:read", "checkout:write"],
+      status: "active",
+      access_token_hash: hashed(one.access),
+      access_token_expires_at: ago(name === "refresh" ? 1 : -24),
+      refresh_token_hash: hashed(one.refresh),
+      refresh_token_expires_at: ago(name === "refresh" ? 1 : -48),
+      granted_at: "2026-11-29T00:00:00Z",
+      updated_at: "2026-11-29T00:00:00Z",
+    });
+    for (const [kind, readiness] of [
+      ["card", "ready"],
+      ["bank-account", "setup-required"],
+      ["platform-credit", "removed"],
+    ] as const)
+      await insert(payments!, "payments_saved_checkout_instruments", {
+        instrument_id: `method-${kind}-${n}`,
+        account_id: accounts.owner,
+        agent_grant_id: one.id,
+        payment_method_category: kind,
+        provider: "stripe",
+        provider_customer_reference: "cus_parity",
+        provider_reference: `pm_parity_${kind}_${n}`,
+        display_label: `Method ${n}`,
+        confirmation_experience: "off-session-token",
+        readiness,
+        removed_at: readiness === "removed" ? ago(30) : null,
+        created_at: ago(40),
+        updated_at: ago(40),
+      });
+    // One for this grant alone, and one another of the client's may still be told.
+    for (const [which, grant_ids] of [
+      ["own", [one.id]],
+      ["both", [one.id, other]],
+    ] as const)
+      await insert(auth!, "identity_agent_webhook_deliveries", {
+        delivery_id: `ending-${which}-${n}`,
+        idempotency_key: `ending-${which}-${n}`,
+        client_id: asking.plain,
+        account_id: accounts.owner,
+        callback_url: address,
+        source_event_id: id("evt", 1_000 + n),
+        event_type: "order.updated",
+        order_id: id("ord", 1_000 + n),
+        order_status: "shipped",
+        payload_json: "{}",
+        status: "pending",
+        attempt_count: 0,
+        next_attempt_at: ago(1),
+        created_at: ago(n + 1),
+        updated_at: ago(n + 1),
+        grant_ids,
+      });
+  }
+}
+
 /** What came of deliveries, the newest first: to which address, how it is, and what its last try said. */
 const sent: readonly (readonly [to: string, status: string, error: string | null, response: number | null])[] = [
   ["https://elsewhere.example.test/", "failed", "callback_destination_refused", null],
@@ -342,27 +436,41 @@ const closing = [
 export const agentAuthorizations: Subject = {
   context: "platform-operations",
   control: "agent-authorizations",
-  // It is asked to stop before a grant's tokens change.
-  others: ["marketplace"],
+  // Marketplace is asked to stop before a grant's tokens change or it ends. Payments has what was saved under it.
+  others: ["marketplace", "payments"],
   grants: {
     auth: [
       `SELECT ON auth_first_contact_proofs, identity_agent_webhook_deliveries, identity_ucp_oauth_clients,
         identity_ucp_oauth_consent_requests`,
       `INSERT ON identity_ucp_oauth_authorization_codes, identity_ucp_oauth_clients,
         identity_ucp_oauth_consent_requests`,
-      "UPDATE (consumed_at) ON identity_ucp_oauth_consent_requests",
+      "SELECT ON identity_ucp_oauth_authorization_codes",
+      "UPDATE (consumed_at) ON identity_ucp_oauth_authorization_codes, identity_ucp_oauth_consent_requests",
       "SELECT, INSERT, UPDATE, DELETE ON auth_attempt_counts",
       `UPDATE (webhook_callback_url, webhook_signing_secret, webhook_signing_secret_created_at)
         ON identity_ucp_oauth_clients`,
+      "UPDATE (status, last_error, updated_at) ON identity_agent_webhook_deliveries",
     ],
     identity: [
-      "SELECT ON event_store_events, event_store_streams",
-      // To hold a grant as it is, and to renew its tokens.
+      "SELECT, INSERT ON event_store_events",
+      "SELECT, INSERT, UPDATE ON event_store_streams",
+      "USAGE ON SEQUENCE event_store_events_global_position_seq, identity_agent_grant_revocation_work_position_seq",
+      "SELECT, INSERT, UPDATE (completed) ON identity_agent_grant_revocation_work",
+      "INSERT ON identity_linked_platform_authorizations",
+      // To hold a grant as it is, to renew its tokens and to end it.
       `UPDATE (access_token_expires_at, access_token_hash, last_refreshed_at, refresh_token_expires_at,
-        refresh_token_hash, refresh_token_rotated_at, updated_at) ON identity_linked_platform_authorizations`,
+        refresh_token_hash, refresh_token_rotated_at, revocation_reason, revoked_at, status, updated_at)
+        ON identity_linked_platform_authorizations`,
       ...closing,
     ],
     marketplace: closing,
+    payments: [
+      "SELECT, INSERT ON event_store_events, payments_saved_checkout_instrument_audit",
+      "SELECT, INSERT, UPDATE ON event_store_streams, payments_revoked_agent_grants",
+      "SELECT, UPDATE ON payments_saved_checkout_instruments",
+      "SELECT ON payments_saved_checkout_setup_sessions",
+      "USAGE ON SEQUENCE event_store_events_global_position_seq",
+    ],
     "platform-operations": [
       "SELECT ON platform_agent_grant_spend_authorizations, platform_mcp_audit_log",
       "SELECT, INSERT, UPDATE ON platform_agent_grant_spending_mandates",
@@ -377,8 +485,11 @@ export const agentAuthorizations: Subject = {
       await seedGrants(pools.auth!, pools.identity!);
       await seedAsking(pools.auth!, pools.identity!);
       await seedDeliveries(pools.auth!);
+      await seedEndings(pools);
       await seedControl(pools["platform-operations"]!);
-      return { callers, secrets: [...tokens, ...Object.values(token), ...Object.values(renewing), secret] };
+      const ended = Object.values(ending).flatMap(({ access, refresh }) => [access, refresh]);
+      const secrets = [...tokens, ...Object.values(token), ...Object.values(renewing), ...ended, secret];
+      return { callers, secrets };
     } finally {
       await close();
     }

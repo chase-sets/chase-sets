@@ -7,6 +7,7 @@ import {
   requiredAgentConnectorTermsSubjectIds,
   type AgentConnectorTermsSubjectId,
 } from "./agent-connector-terms";
+import { readCitedSourceSlice } from "../integrations/privacy-product-truth-inventory.mjs";
 import { evaluateCanonicalClaimConsistency } from "./canonical-claim-guard";
 import {
   evaluatePublicPolicyPublicationReadiness,
@@ -22,15 +23,12 @@ const responsibilityClaimId = "authorized-agent-principal-responsibility-and-lia
 const sanctionClaimId = "agent-access-and-agent-caused-account-sanction-boundary";
 
 const expectedSubjects = [
-  "scope-and-definitions",
   "account-attribution-and-principal-liability",
-  "authentication-and-authorized-surfaces",
   "permitted-purposes-and-rate-limits",
   "market-data-use",
-  "agent-transactions",
+  "changes-and-versioning",
   "suspension-and-revocation",
   "disclaimers-and-liability",
-  "changes-and-versioning",
 ] as const;
 
 const declaredForbiddenLiterals = [
@@ -52,65 +50,66 @@ const subjectContract: Readonly<
     Readonly<{ propositionFragments: readonly string[]; questionFragments: readonly string[] }>
   >
 > = {
-  "scope-and-definitions": {
-    propositionFragments: ["`/mcp`", "`/.well-known/ucp`", "`/ucp/mcp`", "not an executable connector"],
-    questionFragments: ["parties", "covered automation", "document precedence"],
-  },
   "account-attribution-and-principal-liability": {
-    propositionFragments: ["authorized credential", "attributable to", "OAuth scopes", "Account-scoped actor"],
-    questionFragments: ["Account holder", "responsible or liable", "qualified counsel"],
-  },
-  "authentication-and-authorized-surfaces": {
-    propositionFragments: ["well-known metadata", "Authorization Code with PKCE", "refuses tool calls"],
-    questionFragments: ["credential-protection duties", "unauthorized access", "broader surface"],
+    propositionFragments: [
+      "until you remove that access, counts as done by you",
+      "It does not include what an agent does outside that access or because our system failed",
+      "An agent cannot pay for an order or add money to your wallet.",
+      "They do not limit offers, postage or payouts today.",
+    ],
+    questionFragments: ["account holder answers", "No lawyer has reviewed it", "counsel's confirmation", "Connector"],
   },
   "permitted-purposes-and-rate-limits": {
-    propositionFragments: ["Rate-Limit Policy", "refuse writes", "Numeric limits remain live"],
-    questionFragments: ["permitted", "scraping", "rate-limit bypass", "universal prevention"],
+    propositionFragments: ["only our published interfaces", "stay within our limits", "confirmation step"],
+    questionFragments: ["does not claim that breaking them is technically prevented", "deletion duties"],
   },
   "market-data-use": {
-    propositionFragments: ["advertised as available", "read-only marketplace discovery", "do not establish terms"],
-    questionFragments: ["redistribution", "model training", "competitive use", "technical prevention"],
+    propositionFragments: [
+      "republish a substantial part",
+      "competing catalog",
+      "train an artificial intelligence model",
+    ],
+    questionFragments: ["No code prevents these uses", "enforceable"],
   },
-  "agent-transactions": {
-    propositionFragments: ["exact confirmation", "write idempotency", "trusted UI handoff", "mandate"],
-    questionFragments: ["legal effect", "mistakes", "end-to-end"],
+  "changes-and-versioning": {
+    propositionFragments: ["We try to give notice", "urgent changes may come without it"],
+    questionFragments: ["No notice list for builders exists"],
   },
   "suspension-and-revocation": {
     propositionFragments: [
-      "lists and revokes Linked Platform Authorizations",
-      "revoke platform consent",
-      "do not establish a contractual ground",
+      "We may limit or stop an agent or a program",
+      "We tell the account holder.",
+      "only for the reasons and in the way that section 16 of the Terms describes",
     ],
-    questionFragments: ["grounds", "process and notice", "Account separately", "qualified counsel"],
+    questionFragments: ["the grounds, notice and effect on the account", "no operator action"],
   },
   "disclaimers-and-liability": {
-    propositionFragments: ["bounded Chase Sets services", "qualified counsel review", "no numeric cap"],
-    questionFragments: ["warranties", "disclaimers", "liability cap", "enforceable"],
-  },
-  "changes-and-versioning": {
-    propositionFragments: ["version `v1`", "`counsel-review-required`", "non-activatable"],
-    questionFragments: ["notice", "transition", "re-acceptance", "product wiring"],
+    propositionFragments: [
+      "you are responsible for it",
+      "except to the extent that we caused the problem",
+      "section 21",
+    ],
+    questionFragments: ["duty to reimburse", "section 20 of the Terms"],
   },
 };
 
 const assertionToSourceMatrix = [
   {
     id: "native-mcp",
-    subjectId: "scope-and-definitions",
+    subjectId: "account-attribution-and-principal-liability",
     ref: "docs/architecture/ucp-agent-commerce.md:5-21,59-63",
     fragments: ["`/mcp`", "first-party automation", "controls the agent host"],
   },
   {
     id: "external-ucp",
-    subjectId: "scope-and-definitions",
+    subjectId: "account-attribution-and-principal-liability",
     ref: "docs/architecture/ucp-agent-commerce.md:5-21,59-63",
     fragments: ["`/.well-known/ucp`", "`/ucp/mcp`", "External agent commerce"],
   },
   {
     id: "developer-portal-discovery",
-    subjectId: "scope-and-definitions",
-    ref: "bounded-contexts/public-presence/GLOSSARY.md:27-38",
+    subjectId: "disclaimers-and-liability",
+    ref: "bounded-contexts/public-presence/GLOSSARY.md:27-38,40-55",
     fragments: ["Developer Portal", "`/developers` route family", "agent-readable manifest"],
   },
   {
@@ -127,7 +126,7 @@ const assertionToSourceMatrix = [
   },
   {
     id: "documented-authentication",
-    subjectId: "authentication-and-authorized-surfaces",
+    subjectId: "permitted-purposes-and-rate-limits",
     ref: "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md:24-60",
     fragments: ["Authorization Code with PKCE", "well-known metadata", "granted scopes"],
   },
@@ -151,13 +150,13 @@ const assertionToSourceMatrix = [
   },
   {
     id: "transaction-handoff",
-    subjectId: "agent-transactions",
+    subjectId: "account-attribution-and-principal-liability",
     ref: "docs/architecture/ucp-agent-commerce.md:17-21,48-75,83-89",
     fragments: ["confirmation", "idempotency", "trusted UI", "mandate"],
   },
   {
     id: "transaction-spend-guardrails",
-    subjectId: "agent-transactions",
+    subjectId: "account-attribution-and-principal-liability",
     ref: "infrastructure/platform-runtime/agent-guardrails.ts:208-319",
     fragments: ["humanPresentRequired", "per-order limit", "daily-cap", "monthly-cap"],
   },
@@ -174,15 +173,15 @@ const assertionToSourceMatrix = [
     fragments: ["allowed: false", "Missing required permission", "Confirmation is required"],
   },
   {
-    id: "artifact-v1-posture",
+    id: "artifact-v2-posture",
     subjectId: "changes-and-versioning",
-    ref: "bounded-contexts/public-presence/features/policies/domain/agent-connector-terms.ts:30-40",
-    fragments: ['version: "v1"', 'publicationStatus: "counsel-review-required"', "effectiveAt: null"],
+    ref: "bounded-contexts/public-presence/features/policies/domain/agent-connector-terms.ts#publication-metadata",
+    fragments: ['version: "v2"', 'publicationStatus: "approved-not-in-effect"', "effectiveAt: null"],
   },
   {
     id: "counsel-gated-version",
     subjectId: "changes-and-versioning",
-    ref: "bounded-contexts/public-presence/features/policies/domain/policy-artifact.ts:390-468",
+    ref: "bounded-contexts/public-presence/features/policies/domain/policy-artifact.ts#publication-readiness",
     fragments: ["publication status must be published", "counsel approval reference", "isConsentActivatable"],
   },
 ] as const satisfies readonly {
@@ -193,6 +192,11 @@ const assertionToSourceMatrix = [
 }[];
 
 function readCitedText(ref: string): string {
+  if (ref.includes("#")) {
+    const { text, error } = readCitedSourceSlice(repoRoot, ref);
+    if (text === undefined) throw new Error(`${ref}: ${error}`);
+    return text;
+  }
   const separator = ref.lastIndexOf(":");
   const path = ref.slice(0, separator);
   const lines = readFileSync(resolve(repoRoot, path), "utf8").split(/\r?\n/);
@@ -273,18 +277,18 @@ function sourceEntailmentErrors(artifact: PublicPolicyArtifact): readonly string
 function candidateContractErrors(artifact: PublicPolicyArtifact): readonly string[] {
   const errors = [...validatePublicPolicyArtifactStructure(artifact), ...sourceEntailmentErrors(artifact)];
   const ids = artifact.sections.map((section) => section.id);
-  if (JSON.stringify(ids) !== JSON.stringify(expectedSubjects)) errors.push("ordered nine-subject partition drifted");
+  if (JSON.stringify(ids) !== JSON.stringify(expectedSubjects)) errors.push("ordered six-subject partition drifted");
   if (ids.includes("agent-connector-terms-scope")) errors.push("superseded stub predecessor remains");
 
   if (
-    artifact.metadata.version !== "v1" ||
-    artifact.metadata.publicationStatus !== "counsel-review-required" ||
+    artifact.metadata.version !== "v2" ||
+    artifact.metadata.publicationStatus !== "approved-not-in-effect" ||
+    artifact.metadata.ownerApprovalReference !== "todd-ruling-4388-6115402920" ||
     artifact.metadata.effectiveAt !== null ||
     artifact.metadata.counselApprovalReference !== null ||
-    artifact.metadata.rolloutJurisdictionsOrProductLimits.length !== 0 ||
     artifact.metadata.launchRequired !== true
   ) {
-    errors.push("counsel-pending v1 publication posture drifted");
+    errors.push("owner-approved v2 publication posture drifted");
   }
 
   const seenTitles = new Set<string>();
@@ -295,7 +299,7 @@ function candidateContractErrors(artifact: PublicPolicyArtifact): readonly strin
       continue;
     }
     if (!section.draftText.trim()) errors.push(`${subjectId}: blank draftText`);
-    if (section.reviewStatus !== "counsel-required") errors.push(`${subjectId}: review status drifted`);
+    if (section.reviewStatus !== "owner-approved") errors.push(`${subjectId}: review status drifted`);
     if (!section.title.trim() || section.title === section.id || !/^[A-Z]/.test(section.title)) {
       errors.push(`${subjectId}: title must be non-empty sentence case and distinct from id`);
     }
@@ -319,8 +323,6 @@ function candidateContractErrors(artifact: PublicPolicyArtifact): readonly strin
         errors.push(`${subjectId}: missing counsel question '${fragment}'`);
       }
     }
-    if (!("canonicalClaims" in section.reviewManifest)) errors.push(`${subjectId}: canonicalClaims must be explicit`);
-    if (!("claimDisclosures" in section)) errors.push(`${subjectId}: claimDisclosures must be explicit`);
   }
 
   const expectedClaims = new Map<string, string>([
@@ -334,17 +336,18 @@ function candidateContractErrors(artifact: PublicPolicyArtifact): readonly strin
     const expected = expectedClaim ? [expectedClaim] : [];
     if (JSON.stringify(manifestClaims) !== JSON.stringify(expected))
       errors.push(`${section.id}: canonical claim enrollment drifted`);
-    if (JSON.stringify(disclosures) !== JSON.stringify(expected))
-      errors.push(`${section.id}: claim disclosure enrollment drifted`);
+    // The owner decided both claims, so no section may still print the "unresolved" disclosure.
+    if (disclosures.length > 0) errors.push(`${section.id}: claim disclosure enrollment drifted`);
     for (const claim of section.reviewManifest.canonicalClaims ?? []) {
-      if (claim.productTruthRefs.length !== 0) errors.push(`${section.id}: unresolved claim locally overridden`);
+      if (claim.productTruthRefs.length !== 0) errors.push(`${section.id}: owner-decided claim given product evidence`);
     }
   }
 
   const completeDraft = artifact.sections.map(({ draftText }) => draftText).join("\n");
   for (const pattern of [
     /account holder (?:bears|accepts|has) (?:the )?(?:responsibility|liability|consequences)/i,
-    /Chase Sets (?:may|can) (?:suspend|disable|revoke).*?(?:agent|Account)/i,
+    /(?:Chase Sets|we) (?:may|can) (?:suspend|disable|revoke|close)[^.]*(?:agent|account)/i,
+    /you are responsible for (?:everything|anything|all|every)/i,
     /planned tools? (?:are|is) (?:available|callable|shipped)/i,
     /Chase Sets controls the external (?:UCP )?agent host/i,
     /Developer Portal is an executable connector/i,
@@ -355,40 +358,33 @@ function candidateContractErrors(artifact: PublicPolicyArtifact): readonly strin
   return errors;
 }
 
-describe("agent connector terms: complete candidate", () => {
-  it("contains exactly the nine candidate-independent subjects with complete counsel manifests", () => {
+describe("agent connector terms: complete text", () => {
+  it("contains exactly the six subjects with complete counsel manifests", () => {
     expect(requiredAgentConnectorTermsSubjectIds).toEqual(expectedSubjects);
     expect(agentConnectorTermsPolicyArtifact.sections.map(({ id }) => id)).toEqual(expectedSubjects);
     expect(candidateContractErrors(agentConnectorTermsPolicyArtifact)).toEqual([]);
   });
 
-  it.each(expectedSubjects)("keeps '%s' non-blank, counsel-required, and closed-schema valid", (subjectId) => {
+  it.each(expectedSubjects)("keeps '%s' non-blank, owner-approved, and closed-schema valid", (subjectId) => {
     const section = sectionOf(agentConnectorTermsPolicyArtifact, subjectId);
     expect(section.draftText.trim().length, subjectId).toBeGreaterThan(0);
-    expect(section.reviewStatus).toBe("counsel-required");
-    expect(Object.keys(section.reviewManifest)).toEqual([
-      "scopeNote",
-      "decisionRefs",
-      "productTruthRefs",
-      "openQuestions",
-      "assumptions",
-      "canonicalClaims",
-    ]);
+    expect(section.reviewStatus).toBe("owner-approved");
     expect(
       candidateContractErrors(agentConnectorTermsPolicyArtifact).filter((error) => error.includes(subjectId)),
     ).toEqual([]);
   });
 
-  it("stays v1, counsel-pending, launch-required, and non-activatable", () => {
+  it("is v2, approved by the owner, launch-required, and non-activatable", () => {
     expect(agentConnectorTermsPolicyArtifact.metadata).toEqual({
       policyKey: "agent-connector-terms",
-      version: "v1",
+      version: "v2",
       locale: "en",
       href: "/agent-terms",
-      publicationStatus: "counsel-review-required",
+      publicationStatus: "approved-not-in-effect",
       effectiveAt: null,
       counselApprovalReference: null,
-      rolloutJurisdictionsOrProductLimits: [],
+      ownerApprovalReference: "todd-ruling-4388-6115402920",
+      rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
       launchRequired: true,
     });
     expect(isConsentActivatable(agentConnectorTermsPolicyArtifact, expectedSubjects)).toBe(false);
@@ -504,7 +500,7 @@ describe("agent connector terms: product truth and counsel boundary", () => {
     const adjacent = "docs/architecture/ucp-agent-commerce.md:23-33";
     const adjacentText = readCitedText(adjacent);
     expect(adjacentText).not.toContain("controls the agent host");
-    const mutant = withSection("scope-and-definitions", (section) => ({
+    const mutant = withSection("account-attribution-and-principal-liability", (section) => ({
       ...section,
       reviewManifest: {
         ...section.reviewManifest,
@@ -513,30 +509,30 @@ describe("agent connector terms: product truth and counsel boundary", () => {
         ),
       },
     }));
-    expect(sectionOf(mutant, "scope-and-definitions").reviewManifest.productTruthRefs).not.toContain(
-      assertionToSourceMatrix[0].ref,
-    );
+    expect(
+      sectionOf(mutant, "account-attribution-and-principal-liability").reviewManifest.productTruthRefs,
+    ).not.toContain(assertionToSourceMatrix[0].ref);
     expect(sourceEntailmentErrors(mutant).join("\n")).toContain("native-mcp: missing exact supporting citation");
   });
 
   it.each([
     {
       name: "future-as-shipped",
-      subjectId: "scope-and-definitions" as const,
+      subjectId: "market-data-use" as const,
       sentence: "planned tools are callable today",
     },
     {
       name: "native-authority-applied-to-external-ucp",
-      subjectId: "scope-and-definitions" as const,
+      subjectId: "market-data-use" as const,
       sentence: "Chase Sets controls the external UCP agent host",
     },
     {
       name: "portal-as-executable",
-      subjectId: "scope-and-definitions" as const,
+      subjectId: "market-data-use" as const,
       sentence: "The Developer Portal is an executable connector",
     },
     {
-      name: "draft-contradicts-own-open-question",
+      name: "holder-answers-for-everything",
       subjectId: "account-attribution-and-principal-liability" as const,
       sentence: "The Account holder bears responsibility for every action and consequence of an authorized agent.",
     },
@@ -552,7 +548,7 @@ describe("agent connector terms: product truth and counsel boundary", () => {
 });
 
 describe("agent connector terms: #6817 canonical claim consumption", () => {
-  it("enrolls the two exact claims once in matching manifest and disclosure shapes", () => {
+  it("declares the two exact claims once, each in the section that states it", () => {
     expect(
       agentConnectorTermsPolicyArtifact.sections.flatMap((section) =>
         (section.reviewManifest.canonicalClaims ?? []).map((claim) => ({
@@ -567,13 +563,13 @@ describe("agent connector terms: #6817 canonical claim consumption", () => {
         sectionId: "account-attribution-and-principal-liability",
         claimId: responsibilityClaimId,
         productTruthRefs: [],
-        disclosures: [{ claimId: responsibilityClaimId }],
+        disclosures: undefined,
       },
       {
         sectionId: "suspension-and-revocation",
         claimId: sanctionClaimId,
         productTruthRefs: [],
-        disclosures: [{ claimId: sanctionClaimId }],
+        disclosures: undefined,
       },
     ]);
     expect(evaluateCanonicalClaimConsistency(publicPolicyRegistry, repoRoot)).toEqual([]);
@@ -581,7 +577,7 @@ describe("agent connector terms: #6817 canonical claim consumption", () => {
 
   it("negative control: moving an enrollment fails both exact subjects", () => {
     const account = sectionOf(agentConnectorTermsPolicyArtifact, "account-attribution-and-principal-liability");
-    const scope = sectionOf(agentConnectorTermsPolicyArtifact, "scope-and-definitions");
+    const other = sectionOf(agentConnectorTermsPolicyArtifact, "market-data-use");
     const mutant: PublicPolicyArtifact = {
       ...agentConnectorTermsPolicyArtifact,
       sections: agentConnectorTermsPolicyArtifact.sections.map((section) => {
@@ -589,14 +585,12 @@ describe("agent connector terms: #6817 canonical claim consumption", () => {
           return {
             ...section,
             reviewManifest: { ...section.reviewManifest, canonicalClaims: [] },
-            claimDisclosures: [],
           };
         }
-        if (section.id === scope.id) {
+        if (section.id === other.id) {
           return {
             ...section,
             reviewManifest: { ...section.reviewManifest, canonicalClaims: account.reviewManifest.canonicalClaims },
-            claimDisclosures: account.claimDisclosures,
           };
         }
         return section;
@@ -604,22 +598,32 @@ describe("agent connector terms: #6817 canonical claim consumption", () => {
     };
     const errors = candidateContractErrors(mutant).join("\n");
     expect(errors).toContain("account-attribution-and-principal-liability: canonical claim enrollment drifted");
-    expect(errors).toContain("scope-and-definitions: canonical claim enrollment drifted");
+    expect(errors).toContain("market-data-use: canonical claim enrollment drifted");
   });
 
-  it("negative control: dropping one disclosure fails the landed whole-corpus consistency guard", () => {
-    const mutant = withSection("account-attribution-and-principal-liability", (section) => ({
-      ...section,
-      claimDisclosures: [],
-    }));
-    const violations = evaluateCanonicalClaimConsistency(withAgentArtifact(mutant), repoRoot);
-    expect(violations).toContainEqual(
-      expect.objectContaining({
-        policyKey: "agent-connector-terms",
-        sectionId: "account-attribution-and-principal-liability",
-        claimId: responsibilityClaimId,
+  it("negative control: an undeclared or reworded claim fails the whole-corpus consistency guard", () => {
+    for (const change of [
+      (section: PublicPolicySection) => ({
+        ...section,
+        reviewManifest: { ...section.reviewManifest, canonicalClaims: [] },
       }),
-    );
+      (section: PublicPolicySection) => ({
+        ...section,
+        draftText: section.draftText.replace(
+          "It does not include what an agent does outside that access or because our system failed, and it",
+          "It",
+        ),
+      }),
+    ]) {
+      const mutant = withSection("account-attribution-and-principal-liability", change);
+      expect(evaluateCanonicalClaimConsistency(withAgentArtifact(mutant), repoRoot)).toContainEqual(
+        expect.objectContaining({
+          policyKey: "agent-connector-terms",
+          sectionId: "account-attribution-and-principal-liability",
+          claimId: responsibilityClaimId,
+        }),
+      );
+    }
   });
 
   it("negative control: a local unresolved-status override is rejected by the closed schema", () => {
@@ -635,7 +639,7 @@ describe("agent connector terms: #6817 canonical claim consumption", () => {
 
   it("negative control: every declared forbidden literal is red in an Agent title even though the corpus guard scans draftText", () => {
     for (const literal of declaredForbiddenLiterals) {
-      const mutant = withSection("scope-and-definitions", (section) => ({
+      const mutant = withSection("market-data-use", (section) => ({
         ...section,
         title: `Probe: ${literal}`,
       }));
@@ -644,15 +648,11 @@ describe("agent connector terms: #6817 canonical claim consumption", () => {
   });
 });
 
-/** The scope subject's draft text, byte-identical to its text before the Connector question was added. */
-const scopeDraftFixture =
-  "These Agent Connector Terms address automated access through the documented Chase Sets connector surfaces. The native `/mcp` bridge is a separate first-party and operator automation surface where Chase Sets controls the agent host and binds requests to a platform session or operator principal. External agent commerce uses the distinct `/.well-known/ucp` discovery profile and `/ucp/mcp` transport. The Developer Portal documents and links these surfaces; it is not an executable connector and does not imply that every API, tool, or resource is available.";
-
 const connectorGlossaryRef = "bounded-contexts/channels/GLOSSARY.md:21-32";
 
 function connectorPairingQuestionErrors(section: PublicPolicySection): readonly string[] {
   const errors: string[] = [];
-  if (section.draftText !== scopeDraftFixture) errors.push("scope draft text changed");
+  if (/\bConnectors?\b|pairing/.test(section.draftText)) errors.push("the text describes Connectors");
   const questions = section.reviewManifest.openQuestions.filter((question) => question.includes("Connector Pairing"));
   if (questions.length !== 1) return [...errors, `expected one Connector Pairing question, found ${questions.length}`];
   const question = questions[0]!;
@@ -675,7 +675,7 @@ function connectorPairingQuestionErrors(section: PublicPolicySection): readonly 
 
 describe("agent connector terms: Connector Pairing manifest question", () => {
   it("connector pairing manifest question preserves connector distinction", () => {
-    const section = sectionOf(agentConnectorTermsPolicyArtifact, "scope-and-definitions");
+    const section = sectionOf(agentConnectorTermsPolicyArtifact, "account-attribution-and-principal-liability");
     expect(connectorPairingQuestionErrors(section)).toEqual([]);
     const glossary = readCitedText(connectorGlossaryRef);
     expect(glossary).toContain("## Connector\n");
@@ -704,6 +704,6 @@ describe("agent connector terms: Connector Pairing manifest question", () => {
     };
     expect(connectorPairingQuestionErrors(misclassified)).toEqual(["Connector classified as an agent or seller"]);
     const draftChanged = { ...section, draftText: `${section.draftText} Connectors pair through Channels.` };
-    expect(connectorPairingQuestionErrors(draftChanged)).toEqual(["scope draft text changed"]);
+    expect(connectorPairingQuestionErrors(draftChanged)).toEqual(["the text describes Connectors"]);
   });
 });

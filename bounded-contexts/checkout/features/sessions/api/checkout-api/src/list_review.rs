@@ -3,7 +3,8 @@
 
 use crate::{
     Row,
-    list_screen::{self, Review, SELECTED, Viewer, cents},
+    list_readiness::Line,
+    list_screen::{self, Reviewed, SELECTED, Viewer, cents},
     listed_options, offer_match,
     readiness::collated,
     sell_list, text, whole,
@@ -161,27 +162,8 @@ pub async fn guest(reviewer: &Reviewer<'_>, owner: Option<&str>) -> Result<Answe
         Some(owner) => sell_list::lines(reviewer.db, owner).await?.0,
         None => Vec::new(),
     };
-    let priced = |line: &&Row| {
-        let is_told = |column| optional(line, column).is_some();
-        line["line_type"] == SELECTED
-            && is_told("offer_price_amount")
-            && is_told("offer_price_currency_code")
-    };
-    let priced: Vec<&Row> = lines.iter().filter(priced).collect();
-    let standards = reviewer.standards(&priced).await?;
-    let offers = priced.iter().map(|line| {
-        let terms = standard(&standards, line);
-        Ok(json!({
-            "lineId": text(line, "line_id")?,
-            "status": if terms.is_some() { "ready" } else { "unavailable" },
-            "terms": terms,
-            "comparison": null,
-            "message": terms.is_none().then_some(NO_STANDARD),
-            "evidence": null,
-        }))
-    });
-    let review = Review {
-        offers: offers.collect::<Result<_, Failed>>()?,
+    let review = Reviewed {
+        offers: reviewer.standard_offers(&lines).await?,
         products: Vec::new(),
         stock: Vec::new(),
     };
@@ -216,12 +198,62 @@ async fn each<T>(asks: Vec<impl Future<Output = Result<T, Failed>>>) -> Result<V
 }
 
 impl Reviewer<'_> {
-    async fn reviewed(
+    /// `loadCheckoutGuestSellListOfferReviews`: what each Offer would pay a guest, by the standard terms.
+    pub async fn standard_offers(&self, lines: &[Row]) -> Result<Vec<Value>, Failed> {
+        let priced = |line: &&Row| {
+            let is_told = |column| optional(line, column).is_some();
+            line["line_type"] == SELECTED
+                && is_told("offer_price_amount")
+                && is_told("offer_price_currency_code")
+        };
+        let priced: Vec<&Row> = lines.iter().filter(priced).collect();
+        let standards = self.standards(&priced).await?;
+        let offers = priced.iter().map(|line| {
+            let terms = standard(&standards, line);
+            Ok(json!({
+                "lineId": text(line, "line_id")?,
+                "status": if terms.is_some() { "ready" } else { "unavailable" },
+                "terms": terms,
+                "comparison": null,
+                "message": terms.is_none().then_some(NO_STANDARD),
+                "evidence": null,
+            }))
+        });
+        offers.collect()
+    }
+
+    /// `listSellListReadinessLines`: each line with what is known of the photos of the listing it is sold from.
+    pub async fn lines(&self, seller: &str) -> Result<Vec<Line>, Failed> {
+        let (rows, _) = sell_list::lines(self.db, seller).await?;
+        let asks = rows.into_iter().map(|row| async move {
+            let listing = optional(&row, "listing_id").filter(|_| row["line_type"] == SELECTED);
+            let evidence = match listing {
+                Some(listing) => complete(&self.evidence(listing).await?),
+                None => Value::Null,
+            };
+            Ok(Line { row, evidence })
+        });
+        each(asks.collect()).await
+    }
+
+    /// Puts what is known now of the photos of each listing in reviews of products that were kept.
+    pub async fn look_again(&self, products: &mut [Value]) -> Result<(), Failed> {
+        for product in products {
+            for target in product["offers"].as_array_mut().ok_or_else(unread)? {
+                let listing = target["offer"]["listing_id"].as_str();
+                let listing = listing.ok_or_else(unread)?.to_owned();
+                target["evidence"] = self.evidence(&listing).await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn reviewed(
         &self,
         seller: &str,
         lines: &[Row],
         compares: bool,
-    ) -> Result<Review, Failed> {
+    ) -> Result<Reviewed, Failed> {
         let is_offer = |line: &&Row| line["line_type"] == SELECTED;
         let selected = lines.iter().filter(is_offer);
         let selected = selected.filter(|line| optional(line, "offer_id").is_some());
@@ -249,7 +281,7 @@ impl Reviewer<'_> {
         let asks = products
             .iter()
             .map(|line| self.product(seller, line, &matches));
-        Ok(Review {
+        Ok(Reviewed {
             offers,
             products: each(asks.collect()).await?,
             stock: self.stock(seller, &distinct(wanted.into_iter())).await?,
@@ -547,6 +579,28 @@ fn compared(terms: &Value, standard: Option<&Value>) -> Value {
         "status": if changed.is_empty() { "same" } else { "changed" },
         "standardPreview": standard,
         "changedFields": changed,
+    })
+}
+
+/// `toSellListLineEvidenceReadiness`
+fn complete(proved: &Value) -> Value {
+    if proved.is_null() {
+        return Value::Null;
+    }
+    let of = |name: &str| proved[name].clone();
+    let coverage = &proved["coverage"];
+    let slots = coverage["slots"].as_array();
+    let satisfied = slots.into_iter().flatten();
+    let satisfied = satisfied.filter(|slot| slot["satisfied"] == true).count();
+    json!({
+        "listingId": of("listingId"),
+        "ready": coverage["complete"],
+        "policyHash": of("policyHash"),
+        "policyVersion": of("policyVersion"),
+        "unmetCodes": coverage["unmetCodes"],
+        "requiredSlotCount": slots.map_or(0, Vec::len),
+        "satisfiedSlotCount": satisfied,
+        "updatedAt": of("updatedAt"),
     })
 }
 

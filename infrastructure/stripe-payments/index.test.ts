@@ -3279,12 +3279,34 @@ describe("Stripe payment processor gateway", () => {
             amount,
             currencyCode,
             disputeFeeAmount: feeAmount,
+            disputeFundsWithdrawn: object.balance_transactions.length > 0,
             disputeLifecycleState: lifecycleState,
           });
         }
       } finally {
         vi.unstubAllGlobals();
       }
+    });
+    it.each([
+      ["nothing was", [], false],
+      ["only a fee was", [{ amount: 0, fee: 1500, currency: "usd" }], false],
+      ["the money was", [{ amount: -1061, fee: 1500, currency: "usd" }], true],
+      ["the money was, and came back", [{ amount: -1061 }, { amount: 1061 }], true],
+      ["something without an amount was", [{ fee: 1500, currency: "usd" }], true],
+      ["it does not say what was", null, undefined],
+    ])("reports of a dispute that %s withdrawn", async (_case, balanceTransactions, withdrawn) => {
+      const timestamp = Math.floor(Date.now() / 1000);
+      const rawBody = JSON.stringify({
+        id: "evt_withdrawal",
+        type: "charge.dispute.updated",
+        created: timestamp,
+        data: { object: dispute("dp_withdrawal", "needs_response", { balance_transactions: balanceTransactions }) },
+      });
+      const report = await webhookGateway().parseWebhook({
+        rawBody,
+        signatureHeader: signature(rawBody, "whsec_test", timestamp),
+      });
+      expect(report?.disputeFundsWithdrawn).toBe(withdrawn);
     });
     it("does not guess where a dispute stands whose status it does not know", async () => {
       const { gateway } = gatewayAnswering(

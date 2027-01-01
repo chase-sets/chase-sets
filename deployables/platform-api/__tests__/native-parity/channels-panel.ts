@@ -211,7 +211,7 @@ export async function paired(
 }
 
 /** What both sides have of every pairing, and of the grants. */
-async function alike({ compare, databases }: Bench, when: string) {
+export async function alike({ compare, databases }: Bench, when: string) {
   for (const [name, table, key] of [
     [context, "channel_connector_pairings", "created_sequence"],
     [context, "channel_connector_liveness_authority", "connection_id"],

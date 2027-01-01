@@ -103,6 +103,9 @@ pub struct Scheduled {
     pub interval_ms: i32,
     pub wakes: Vec<&'static str>,
     pub recipients: Option<Vec<String>>,
+    /// What its question about waiting rows compares them with, if it has such a one.
+    pub compared: Option<String>,
+    pub from: Option<String>,
 }
 
 /// The idle check's private socket, and how it reaches each context the hosted groups
@@ -115,11 +118,13 @@ pub struct Idle {
 
 /// The schedule's private socket and what it needs besides the idle check's addresses: the
 /// control plane at its pooler, the worker's own lease owner id, under which the host
-/// admits its passes, and the jobs that take the worker's other admission instead.
+/// admits its passes, the jobs that take another admission than the groups, and those among
+/// them that deliver and take a third.
 pub struct Scheduling {
     pub socket: String,
     pub owner: String,
     pub apart: Vec<&'static str>,
+    pub deliveries: Vec<&'static str>,
     control: Pooled,
 }
 
@@ -444,6 +449,18 @@ fn ebay_custody(asked: bool, get: impl Fn(&str) -> Option<String>) -> Option<Opt
     Some(Some(Custody { ebay, keyring }))
 }
 
+/// What a job's question about waiting rows compares them with: the model a search text has a
+/// vector of, or whether sellers may ask for what it does.
+fn compared(job: &str, get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let may_ask = |variable: &str| get(variable).map(|may| (may == "on").to_string());
+    let asked = jobs::ON_REQUEST.iter().find(|asked| asked.job == job);
+    match job {
+        jobs::EMBEDDING => get(jobs::VOYAGE[1]),
+        jobs::PHOTOGRAPHING => may_ask(jobs::BRINGS_PHOTOS),
+        _ => may_ask(asked?.variable),
+    }
+}
+
 /// Where pictures are made and kept, as the worker names it.
 struct Pictures {
     values: [String; 7],
@@ -685,11 +702,13 @@ impl Config {
         let mut jobs: Vec<Scheduled> = Vec::new();
         for job in JOBS {
             let setting = |setting: &str| get(&jobs::variable(job.name(), setting));
-            let recipients = setting("RECIPIENTS");
+            let (recipients, from) = (setting("RECIPIENTS"), setting("FROM"));
             match (setting("SOCKET"), setting("INTERVAL_MS"), setting("WAKES")) {
-                (None, None, None) if recipients.is_none() => {}
+                (None, None, None) if recipients.is_none() && from.is_none() => {}
                 (Some(socket), Some(interval), Some(wakes))
-                    if recipients.is_some() == (job.name() == jobs::ADDRESSED) =>
+                    if recipients.is_some() == (job.name() == jobs::ADDRESSED)
+                        && from.is_some() == (job.name() == jobs::SINCE)
+                        && from.as_deref().is_none_or(jobs::is_utc_time) =>
                 {
                     jobs.push(Scheduled {
                         job,
@@ -700,6 +719,8 @@ impl Config {
                             Some(text) => Some(jobs::recipients(&text)?),
                             None => None,
                         },
+                        compared: compared(job.name(), &get),
+                        from,
                     })
                 }
                 _ => return None,
@@ -946,25 +967,30 @@ impl Config {
             schedule_socket,
             get("DISCOVERY_SCHEDULE_OWNER"),
             get("DISCOVERY_SCHEDULE_APART"),
+            get("DISCOVERY_SCHEDULE_DELIVERIES"),
         ) {
-            (None, None, None) => {
+            (None, None, None, None) => {
                 unread.push("control");
                 None
             }
-            (Some(socket), Some(owner), Some(apart))
+            (Some(socket), Some(owner), Some(apart), Some(deliveries))
                 if idle_socket.is_some() && owner_name(&owner) =>
             {
-                let apart = apart
-                    .split(',')
-                    .filter(|name| !name.is_empty())
-                    .map(|name| {
-                        let job = jobs.iter().find(|j| j.job.name() == name)?;
-                        Some(job.job.name())
-                    });
+                let named = |listed: &str| {
+                    let names = listed.split(',').filter(|name| !name.is_empty());
+                    let hosted = |name| jobs.iter().find(|j| j.job.name() == name);
+                    let names = names.map(|name| Some(hosted(name)?.job.name()));
+                    names.collect::<Option<Vec<_>>>()
+                };
+                let (apart, deliveries) = (named(&apart)?, named(&deliveries)?);
+                if !deliveries.iter().all(|name| apart.contains(name)) {
+                    return None;
+                }
                 Some(Scheduling {
                     socket,
                     owner,
-                    apart: apart.collect::<Option<_>>()?,
+                    apart,
+                    deliveries,
                     control: Pooled::new(get(&pooled_variable("control"))?, &targets[2])?,
                 })
             }

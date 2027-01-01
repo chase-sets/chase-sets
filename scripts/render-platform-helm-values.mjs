@@ -112,9 +112,10 @@ const secretEnvFallbacks = new Set([
 const databasePoolMaxByComponent = {
   "platform-api": "6",
   // Must cover every worker runner group summed by the worker's startup
-  // capacity assertion: 1 projection + 1 operations + 1 job
-  // + 1 inventory-import + 1 dispatch + 1 scheduled + 2 wake = 8.
-  "platform-worker": "8",
+  // capacity assertion: 1 projection + 1 operations + 1 job + 1 inventory-import
+  // + 1 outbound + 1 dispatch + 1 scheduled + 2 wake = 9. One more is spare, so
+  // that the job group can take a second slot.
+  "platform-worker": "10",
   "platform-bootstrap": "4",
 };
 
@@ -126,14 +127,12 @@ export const doksStagingWorkerEnvOverrides = {
   // pass-after-pass and 26 small groups (auth, identity, checkout, ordering,
   // settlement, ...) made zero progress. Groups are independent (own lease +
   // checkpoint), so concurrent runners are safe by design. Runner budget:
-  // 4 projection + 1 operations + 1 job + 1 inventory-import + 1 dispatch +
-  // 1 scheduled + 3 wake = 12. Each projection runner holds ~1 connection
-  // during its transaction, so DATABASE_POOL_MAX rises from 9 to 12 one-for-one
-  // with the +3 projection slots. DOKS staging query traffic uses managed
-  // transaction pools, so this client-side increase does not add cluster
-  // backends; direct relay, waiter, and bootstrap connections remain separately
+  // 4 projection + 1 operations + 1 job + 1 inventory-import + 1 outbound +
+  // 1 dispatch + 1 scheduled + 3 wake = 13, and one spare as in the baseline.
+  // DOKS staging query traffic uses managed transaction pools, so these
+  // client-side connections do not add cluster backends; direct relay, waiter, and bootstrap connections remain separately
   // budgeted (see docs/architecture/push-wake-connection-budget.md).
-  DATABASE_POOL_MAX: "12",
+  DATABASE_POOL_MAX: "14",
   WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS: "4",
   WORKER_WAKE_MAX_CONCURRENT_RUNNERS: "3",
   WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT: "2",
@@ -464,6 +463,11 @@ export const doksProductionNativeProjectionGroups = [
   "observe-retry",
   "order-webhook",
   "account-closure",
+  // What a buyer paid for an order, and what a sale takes from the quantity a seller typed. `sold-quantity` waits for
+  // `inventory-supply`.
+  "refund-basis",
+  "sold-quantity",
+  "quantity-claims",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -501,7 +505,6 @@ export const doksStagingNativeProjectionGroups = [
   "magic-link-email",
   // Refunds, the holds a support case ends, what payments and added funds do to a wallet, and protection coverage.
   // The coverage groups decide on what `payment-source` keeps.
-  "refund-basis",
   "cancel-refund",
   "support-refund",
   "hold-release",
@@ -509,9 +512,6 @@ export const doksStagingNativeProjectionGroups = [
   "funding-source",
   "coverage-reserve",
   "coverage-recover",
-  // What a sale takes from the quantity a seller typed. `sold-quantity` waits for `inventory-supply`.
-  "sold-quantity",
-  "quantity-claims",
   // What each channel should show of a listing. It waits for the four groups that write down what it decides on.
   "desired-state",
   // The stock an order asks for, and Pricing's own copy of the platform policies.
@@ -521,6 +521,10 @@ export const doksStagingNativeProjectionGroups = [
   "channel-sold",
   "label-postage",
   "case-delivery",
+  // What buyers, sellers and operators are told of eight other contexts' facts. It opens ten sessions, the most of all.
+  "notice-facts",
+  // What takes an order's units out of the seller's stock once its shipment has left.
+  "order-dispatch",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [
@@ -554,10 +558,14 @@ export const doksProductionNativeJobs = [
   "pricing.evaluated-decision-recovery",
   "durable-jobs.retention",
   "work-signals.cleanup",
+  // Publishes, retires, edits or removes the Catalog records an operator chose. No such job may be open while a
+  // release lists it or hands it back: the other runtime starts a retiring or editing job over.
+  "job:catalog.authoring-bulk-jobs.lane-1",
 ];
 // Staging also hands the host the lane that previews repricing policies, the dispatchers that send each context's
 // email, the work that sellers and operators start, the check of what sellers' channels show, sellers' import files,
-// their Live exports, and the hourly sweep of rows that no context keeps.
+// their Live exports, the hourly sweep of rows that no context keeps, and
+// four that finish what a request or a provider's message left open.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs.flatMap((job) =>
     job === "pricing.market-rollups-closer" ? [job, "job:pricing.repricing-dry-run-jobs.lane-1"] : job,
@@ -575,12 +583,15 @@ export const doksStagingNativeJobs = [
   "job:pricing.recommendation-jobs.lane-1",
   "job:pricing.repricing-evaluation-jobs.lane-1",
   "job:pricing.bulk-reprice-jobs.lane-1",
-  "job:catalog.authoring-bulk-jobs.lane-1",
   "marketplace.unlisted-stock-work",
   "channels-drift-reconciliation",
   "job:inventory.import-batch-jobs.lane-1",
   "channels-live-export-snapshots",
   "retention-sweeps",
+  "inventory.checkout-hold-expiry",
+  "catalog.product-measure-sweep",
+  "auth.session-closure-recovery",
+  "fulfillment.carrier-event-retry",
 ];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
@@ -588,7 +599,7 @@ export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK",
 export const doksWorkerNativeSchedulerEnv = [{ name: "WORKER_NATIVE_SCHEDULER", value: "native" }];
 // That schedule may pass a group with little to do beside a long pass over other databases. The two open no more
 // sessions than the widest group does alone, so the connection envelope stays.
-export const doksStagingWorkerNativeTurnsEnv = [{ name: "WORKER_NATIVE_TURNS", value: "small" }];
+export const doksWorkerNativeTurnsEnv = [{ name: "WORKER_NATIVE_TURNS", value: "small" }];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
@@ -598,7 +609,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
   ...doksWorkerNativeIdleCheckEnv,
   ...doksWorkerNativeSchedulerEnv,
-  ...doksStagingWorkerNativeTurnsEnv,
+  ...doksWorkerNativeTurnsEnv,
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
@@ -659,12 +670,12 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 export const nativeApiContexts = {
   catalog: ["marketplace"],
   channels: ["auth", "fulfillment", "inventory", "marketplace", "ordering", "settlement"],
-  checkout: ["ordering", "commercial-terms", "inventory", "marketplace", "identity"],
+  checkout: ["ordering", "commercial-terms", "inventory", "marketplace", "identity", "fulfillment", "settlement"],
   collections: ["catalog", "pricing"],
   "commercial-terms": [],
   "customer-feedback": [],
   discovery: [],
-  fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
+  fulfillment: ["catalog", "channels", "identity", "inventory", "ordering", "settlement"],
   identity: ["marketplace", "settlement"],
   inventory: ["marketplace", "pricing", "checkout"],
   marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "control"],
@@ -677,7 +688,7 @@ export const nativeApiContexts = {
     ...["fulfillment", "catalog", "payments", "settlement"],
   ],
   payments: ["commercial-terms", "settlement", "identity", "ordering", "fulfillment"],
-  "platform-operations": [],
+  "platform-operations": ["identity", "settlement"],
   pricing: ["catalog", "marketplace", "commercial-terms", "authenticity"],
   "public-presence": ["commercial-terms", "settlement", "platform-operations"],
   settlement: ["identity", "payments", "marketplace", "inventory"],
@@ -708,7 +719,15 @@ export const manualSyncRoutes = [
 ].map((route) => route.replace(" ", " /api/channels/connections/{connectionId}/manual-sync"));
 export const nativeApiStagingExcept = [
   "GET /api/marketplace/items",
+  // The photos of a listing. Making one takes more memory than this host has, so they wait for a larger limit.
+  "POST /api/marketplace/account/listings/{id}/photos",
+  "POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace",
+  "GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg",
   ...manualSyncRoutes,
+  // From which places a new connection sells. Tried in previews first.
+  "POST /api/channels/connections/{id}/activate",
+  // Ends a connection for good, with its extension's grant in Auth. Tried in previews first.
+  "POST /api/channels/connections/{id}/disconnect",
   "catalog:writes",
   "checkout:writes",
   "commercial-terms:writes",
@@ -781,7 +800,7 @@ const nativeApiContextSettings = {
   notifications: ["SES_EVENT_TOPIC_ARN"],
   marketplace: ["CHASE_SETS_OFFER_LIFECYCLE_OPEN", ...listingPhotoSettings],
   ordering: ["CHASE_SETS_CHECKOUT_CLOSED", "TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
-  payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
+  payments: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
 
 /** The setting that says where a context's database is, or the platform's own. */
@@ -1105,6 +1124,7 @@ export function buildPlatformHelmValues(options = {}) {
             { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
             ...doksWorkerNativeIdleCheckEnv,
             ...doksWorkerNativeSchedulerEnv,
+            ...doksWorkerNativeTurnsEnv,
           ]
         : []),
     ];
@@ -1290,9 +1310,11 @@ const productionAppComponentRequests = {
 // little room. Node sizes its heap by the limit: 560 MiB at 1 GiB and 864 MiB here.
 // The API's node had 1120 MiB available beside that worker, so one that grows to this limit still leaves it some; at
 // 2 GiB it would not. The request stays: a larger one would keep the Corten apps from fitting on one remaining node.
+// At a limit of 1 CPU the worker was throttled in 108 of 200 periods during a promotion on 2026-12-31, while 0.85 of its
+// node's 2 CPUs were idle. The API requests more than the worker, so it still gets its share when both are busy.
 const productionAppComponentLimits = {
   "platform-api": { cpu: "1", memory: "1Gi" },
-  "platform-worker": { cpu: "1", memory: "1536Mi" },
+  "platform-worker": { cpu: "1500m", memory: "1536Mi" },
 };
 
 // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.

@@ -9,19 +9,23 @@ use crate::{
     owners::{self, Kind},
     shapes::instant_ms,
 };
+use chase_sets_easypost::choice::Decision;
 use chase_sets_event_store::{Recorded, create_id};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 pub const RECEIPT: &str = "identity.account-management-mutation-attempt.committed";
+/// Whether an address is to be the usual one, and which one is wanted of two ways to write it.
+pub const IS_USUAL: &str = "makeDefault";
+pub const DECISION: &str = "addressVerificationDecision";
 /// The longest text a request may hold, and the longest id.
 const LONGEST: usize = 1_000;
 const LONGEST_ID: usize = 100;
 /// More events than any history is read for.
 pub const MOST: usize = 10_000;
 
-/// A change this host makes. The TypeScript API makes the others, and looks up what came of them.
+/// A change somebody can ask after: `MutationAction`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     UpdateUser,
@@ -29,6 +33,8 @@ pub enum Action {
     ResendInvitation,
     CancelInvitation,
     UpdateProfile,
+    CreateAddress,
+    UpdateAddress,
     /// Makes an address the usual one.
     UseAddress,
     ArchiveAddress,
@@ -46,12 +52,14 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::UpdateUser,
         Self::CreateInvitation,
         Self::ResendInvitation,
         Self::CancelInvitation,
         Self::UpdateProfile,
+        Self::CreateAddress,
+        Self::UpdateAddress,
         Self::UseAddress,
         Self::ArchiveAddress,
         Self::Withdraw,
@@ -70,6 +78,8 @@ impl Action {
             Self::ResendInvitation => "resend-invitation",
             Self::CancelInvitation => "cancel-invitation",
             Self::UpdateProfile => "update-profile",
+            Self::CreateAddress => "create",
+            Self::UpdateAddress => "update",
             Self::UseAddress => "default",
             Self::ArchiveAddress => "archive",
             Self::Withdraw => "withdraw",
@@ -110,10 +120,12 @@ impl Action {
     pub fn of(self) -> Option<(&'static str, &'static str)> {
         match self {
             Self::UpdateUser => Some(("usr", "userId")),
-            Self::CreateInvitation | Self::CreateApiKey => None,
+            Self::CreateInvitation | Self::CreateAddress | Self::CreateApiKey => None,
             Self::ResendInvitation | Self::CancelInvitation => Some(("ivt", "invitationId")),
             Self::UpdateProfile => Some(("acc", "accountId")),
-            Self::UseAddress | Self::ArchiveAddress => Some(("adr", "shippingAddressId")),
+            Self::UpdateAddress | Self::UseAddress | Self::ArchiveAddress => {
+                Some(("adr", "shippingAddressId"))
+            }
             Self::Withdraw => Some(("cns", "consentId")),
             Self::ChangeRole | Self::Revoke | Self::Reinstate => Some(("mbr", "membershipId")),
             Self::RotateApiKey | Self::RevokeApiKey => Some(("key", "apiKeyId")),
@@ -123,10 +135,10 @@ impl Action {
     /// `generatedId`: of what an attempt makes, so that the same attempt makes the same.
     pub fn made(self, stream: &str) -> String {
         const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-        let prefix = if self == Self::CreateApiKey {
-            "key"
-        } else {
-            "ivt"
+        let prefix = match self {
+            Self::CreateApiKey => "key",
+            Self::CreateAddress => "adr",
+            _ => "ivt",
         };
         let digest = digest(&json!({ "selector": stream, "prefix": prefix }));
         let number = u128::from_str_radix(&digest[..32], 16).unwrap_or_default();
@@ -143,7 +155,9 @@ impl Action {
                 Kind::Invitation
             }
             Self::UpdateProfile => Kind::Account,
-            Self::UseAddress | Self::ArchiveAddress => Kind::Book,
+            Self::CreateAddress | Self::UpdateAddress | Self::UseAddress | Self::ArchiveAddress => {
+                Kind::Book
+            }
             Self::Withdraw => Kind::Consent,
             Self::ChangeRole | Self::Revoke | Self::Reinstate => Kind::Membership,
             Self::CreateApiKey | Self::RotateApiKey | Self::RevokeApiKey => Kind::ApiKey,
@@ -159,6 +173,21 @@ impl Action {
             }
             Self::ResendInvitation => &["expiresAt"],
             Self::UpdateProfile => &["name", "displayName"],
+            Self::CreateAddress | Self::UpdateAddress => &[
+                "label",
+                "name",
+                "company",
+                "line1",
+                "line2",
+                "city",
+                "state",
+                "postalCode",
+                "country",
+                "phone",
+                "email",
+                "makeDefault",
+                "addressVerificationDecision",
+            ],
             Self::ChangeRole => &["roleKey"],
             Self::CreateApiKey => &["userId", "name"],
             Self::CancelInvitation
@@ -180,6 +209,8 @@ impl Action {
             Self::ResendInvitation => &[owners::RESENT],
             Self::CancelInvitation => &[owners::CANCELLED],
             Self::UpdateProfile => &[owners::PROFILED],
+            Self::CreateAddress => &[owners::PLACED],
+            Self::UpdateAddress => &[owners::REPLACED],
             Self::UseAddress => &[owners::USUAL],
             Self::ArchiveAddress => &[owners::ARCHIVED],
             Self::Withdraw => &[owners::WITHDRAWN],
@@ -197,6 +228,11 @@ impl Action {
         matches!(self, Self::CreateInvitation | Self::UpdateProfile)
     }
 
+    /// Whether it says where something is sent, which the carrier is asked about first.
+    pub fn says_where(self) -> bool {
+        matches!(self, Self::CreateAddress | Self::UpdateAddress)
+    }
+
     /// Whether it makes what a program signs in with, which is told once: to the request that made it.
     pub fn makes_a_secret(self) -> bool {
         matches!(self, Self::CreateApiKey | Self::RotateApiKey)
@@ -204,7 +240,10 @@ impl Action {
 
     /// Whether it never leaves things as they are.
     fn always_changes(self) -> bool {
-        matches!(self, Self::CreateInvitation | Self::ResendInvitation) || self.makes_a_secret()
+        matches!(
+            self,
+            Self::CreateInvitation | Self::ResendInvitation | Self::CreateAddress
+        ) || self.makes_a_secret()
     }
 }
 
@@ -291,10 +330,13 @@ impl Request {
         for name in action.fields() {
             let value = match given.get(*name) {
                 None => continue,
+                Some(Value::Bool(is)) if *name == IS_USUAL => (*is).into(),
+                Some(_) if *name == IS_USUAL => return None,
                 Some(Value::String(text)) if js::length(text) <= LONGEST => {
                     let text = js::trim(text);
                     match *name {
                         "email" => text.to_lowercase().into(),
+                        "state" | "country" => text.to_uppercase().into(),
                         _ => text.into(),
                     }
                 }
@@ -313,7 +355,9 @@ impl Request {
             && is("expiresAt", is_until, is_expiry)
             && is("accountId", false, |id| is_bounded(id, "acc"))
             && is("userId", false, |id| is_bounded(id, "usr"))
-            && is("roleKey", false, owners::is_grantable);
+            && is("roleKey", false, owners::is_grantable)
+            && (fields.get(DECISION).is_none_or(Value::is_null)
+                || is(DECISION, false, |text| Decision::named(text).is_some()));
         // Asking again later is the same request: what is made has its id from the attempt.
         let mut told = fields.clone();
         told.retain(|name, _| !["invitationId", "expiresAt"].contains(&name.as_str()));

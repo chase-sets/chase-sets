@@ -17,11 +17,12 @@ use crate::{
     wallet::SETTLEMENT,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Asked, Call, Caller, Commits, Context, Failed,
-    Hosted, Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits, coerce,
+    Access, Acting, Answer, Answering, Answers, Call, Caller, Commits, Context, Failed, Hosted,
+    Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
     origin::{TRUST_FORWARDED, trusts_forwarded},
 };
-use chase_sets_event_store::{Pool, Trace};
+use chase_sets_easypost::{EasyPost, Mode};
+use chase_sets_event_store::{Pool, Trace, room::changes_only_databases};
 use http::{Method, StatusCode};
 use serde_json::json;
 use std::sync::Arc;
@@ -30,8 +31,8 @@ const DISPLAY: &str = "/api/identity/current-actor-display";
 const PREFERENCES: &str = "/api/identity/preferences";
 const CONSENTS: &str = "/api/identity/consents";
 const WITHDRAW: &str = "/api/identity/consents/{id}/withdraw";
-const ACCOUNTS: &str = "/api/identity/accounts";
-const ACCOUNT: &str = "/api/identity/accounts/{id}";
+pub(crate) const ACCOUNTS: &str = "/api/identity/accounts";
+pub(crate) const ACCOUNT: &str = "/api/identity/accounts/{id}";
 const SUSPEND: &str = "/api/identity/accounts/{id}/suspend";
 const REACTIVATE: &str = "/api/identity/accounts/{id}/reactivate";
 const CLOSE: &str = "/api/identity/accounts/{id}/close";
@@ -39,11 +40,12 @@ const BADGES: &str = "/api/identity/accounts/{id}/badges";
 const BADGE: &str = "/api/identity/accounts/{id}/badges/{badgeKey}";
 const REPORTS: &str = "/api/identity/accounts/{accountId}/profile-reports";
 const ADDRESSES: &str = "/api/identity/accounts/{accountId}/shipping-addresses";
+const PLACE: &str = "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}";
 const USE: &str =
     "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/default";
 const ARCHIVE: &str =
     "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/archive";
-const USERS: &str = "/api/identity/users";
+pub(crate) const USERS: &str = "/api/identity/users";
 const USER: &str = "/api/identity/users/{id}";
 const CONTACTS: &str = "/api/identity/users/{id}/contact-methods";
 const VERIFY: &str = "/api/identity/users/{id}/contact-methods/{contactMethodId}/verify";
@@ -51,23 +53,23 @@ const WAYS: &str = "/api/identity/users/{id}/auth-methods";
 const WAY: &str = "/api/identity/users/{id}/auth-methods/{authMethod}";
 const SUSPEND_USER: &str = "/api/identity/users/{id}/suspend";
 const REACTIVATE_USER: &str = "/api/identity/users/{id}/reactivate";
-const MEMBERSHIPS: &str = "/api/identity/memberships";
-const MEMBERSHIP: &str = "/api/identity/memberships/{id}";
+pub(crate) const MEMBERSHIPS: &str = "/api/identity/memberships";
+pub(crate) const MEMBERSHIP: &str = "/api/identity/memberships/{id}";
 const ROLE: &str = "/api/identity/memberships/{id}/role";
 const REVOKE: &str = "/api/identity/memberships/{id}/revoke";
 const REINSTATE: &str = "/api/identity/memberships/{id}/reinstate";
-const INVITATIONS: &str = "/api/identity/invitations";
-const INVITATION: &str = "/api/identity/invitations/{id}";
+pub(crate) const INVITATIONS: &str = "/api/identity/invitations";
+pub(crate) const INVITATION: &str = "/api/identity/invitations/{id}";
 const RESEND: &str = "/api/identity/invitations/{id}/resend";
 const CANCEL: &str = "/api/identity/invitations/{id}/cancel";
 const DECLINE: &str = "/api/identity/invitations/{id}/decline";
-const KEYS: &str = "/api/identity/api-keys";
-const KEY: &str = "/api/identity/api-keys/{id}";
+pub(crate) const KEYS: &str = "/api/identity/api-keys";
+pub(crate) const KEY: &str = "/api/identity/api-keys/{id}";
 const ROTATE_KEY: &str = "/api/identity/api-keys/{id}/rotate";
 const REVOKE_KEY: &str = "/api/identity/api-keys/{id}/revoke";
 const HUB: &str = "/api/identity/access-hub";
-const HUB_ACCOUNT: &str = "/api/identity/access-hub/accounts/{accountId}";
-const HUB_USER: &str = "/api/identity/access-hub/users/{userId}/account";
+pub(crate) const HUB_ACCOUNT: &str = "/api/identity/access-hub/accounts/{accountId}";
+pub(crate) const HUB_USER: &str = "/api/identity/access-hub/users/{userId}/account";
 const COHORT: &str = "/api/public/identity/founders-cohort";
 const ATTEMPTS: &str = "/api/identity/account-management/attempts";
 const TERMS: &str = "/api/identity/consents/terms-of-service";
@@ -100,15 +102,6 @@ const fn rule(method: Method, path: &'static str, access: Access, waits: Waits) 
             forbidden: Some(FORBIDDEN),
         },
         waits,
-    }
-}
-
-/// What came of a change that the TypeScript API makes.
-const fn look(action: &'static str) -> Relayed {
-    Relayed {
-        method: Method::GET,
-        path: ATTEMPTS,
-        asked: Some(Asked::Query("action", action)),
     }
 }
 
@@ -206,6 +199,8 @@ pub static CONTEXT: Context = Context {
             command(Method::POST, REVOKE, INVITE),
             command(Method::POST, REINSTATE, INVITE),
             command(Method::PUT, ACCOUNT, MANAGE),
+            command(Method::POST, ADDRESSES, MANAGE),
+            command(Method::PUT, PLACE, MANAGE),
             command(Method::POST, USE, MANAGE),
             command(Method::POST, ARCHIVE, MANAGE),
             command(Method::POST, WITHDRAW, Access::SignedIn),
@@ -235,7 +230,7 @@ pub static CONTEXT: Context = Context {
             command(Method::POST, GRANT, Access::SignedIn),
             command(Method::POST, TAKE_AWAY, Access::SignedIn),
         ],
-        relayed: &[look("create"), look("update")],
+        relayed: &[],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "identity-account-projection": "identity" "v1";
@@ -261,14 +256,37 @@ pub static CONTEXT: Context = Context {
         setting(DEPLOYMENT),
         setting(NODE),
         setting(TRUST_FORWARDED),
+        EASYPOST_KEY,
+        EASYPOST_MODE,
+        EASYPOST_BASE,
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
+
+/// The secret key of the account that addresses are checked with. Nothing says it, in an answer or a log.
+const EASYPOST_KEY: Setting = optional("EASYPOST_API_KEY");
+const EASYPOST_MODE: Setting = optional("EASYPOST_MODE");
+const EASYPOST_BASE: Setting = optional("EASYPOST_API_BASE_URL");
+
+const fn optional(name: &'static str) -> Setting {
+    Setting {
+        name,
+        is_needed: false,
+    }
+}
+
+/// The account the environment names, or None where it names none that can be used.
+fn account<'a>(setting: impl Fn(Setting) -> Option<&'a str>) -> Option<EasyPost> {
+    let mode = Mode::named(setting(EASYPOST_MODE).unwrap_or("test"))?;
+    EasyPost::new(setting(EASYPOST_KEY)?, setting(EASYPOST_BASE), mode)
+}
 
 struct Routes {
     db: Pool,
     marketplace: Pool,
     settlement: Pool,
+    /// Who knows whether mail can be delivered to an address, where this host may ask.
+    easypost: Option<EasyPost>,
     /// Who may say what an account may do beyond its role. None where nobody may.
     authority: Option<Authority>,
     trusts_forwarded: bool,
@@ -280,6 +298,7 @@ impl Routes {
             db: hosted.database(NAME),
             marketplace: hosted.database(MARKETPLACE),
             settlement: hosted.database(SETTLEMENT),
+            easypost: account(|setting| hosted.setting(setting.name)),
             authority: Authority::of(|name| hosted.setting(name)),
             trusts_forwarded: trusts_forwarded(|name| hosted.setting(name)),
         }
@@ -327,6 +346,11 @@ impl Routes {
             return self.administer(rule.path, call, &acting).await;
         }
         if rule.method != Method::GET {
+            // The TypeScript API may take the request as long as nothing is stored. That it then asks about the
+            // address again does no harm.
+            if [ADDRESSES, PLACE].contains(&rule.path) {
+                changes_only_databases();
+            }
             let action = takes_a_key(rule.path).filter(|_| call.headers.contains_key(KEYED));
             if let Some(action) = action {
                 return self.change(action, call, &acting).await;
@@ -420,6 +444,10 @@ impl Routes {
                 Ok(body) => body,
                 Err(refused) => return Ok(refused),
             };
+            // Where nobody can be asked about an address, the TypeScript API takes the request.
+            if action.says_where() && self.easypost.is_none() {
+                return Ok(Answer::relayed());
+            }
             coerce::parse(&body).ok_or_else(|| Failed("a body that is not JSON".into()))?
         };
         let target = match target {
@@ -499,6 +527,19 @@ impl Routes {
                 allowed(is_admin || caller.account_id == id)?;
                 account_commands::rename(&commands, id, &body).await
             }
+            ADDRESSES | PLACE => {
+                let id = crate::id(params.get("accountId"), "acc", "accountId")?;
+                allowed(is_admin || caller.account_id == id)?;
+                let body = body.read().await?;
+                let Some(easypost) = &self.easypost else {
+                    return Ok(Answer::relayed());
+                };
+                let body = coerce::parse(&body);
+                let body = body.ok_or_else(|| Failed("a body that is not JSON".into()))?;
+                let address = (path == PLACE).then(|| params.get("shippingAddressId"));
+                let address = address.map(|address| crate::id(address, "adr", "shippingAddressId"));
+                addresses::keep(&commands, easypost, id, address.transpose()?, &body).await
+            }
             USE | ARCHIVE => {
                 let id = crate::id(params.get("accountId"), "acc", "accountId")?;
                 allowed(is_admin || caller.account_id == id)?;
@@ -515,7 +556,7 @@ impl Routes {
             VERIFY => {
                 let id = user()?;
                 let contact = params.get("contactMethodId");
-                let contact = crate::id(contact, "ctm", "contactMethodId")?;
+                let contact = user_commands::contact(contact, id)?;
                 for_admin()?;
                 user_commands::verify(&commands, id, contact, changes::now() as i64).await
             }
@@ -625,7 +666,8 @@ impl Routes {
         acting: Option<&'a Acting>,
         trace: Option<Trace>,
     ) -> Changes<'a> {
-        Changes::by(&self.db, &self.marketplace, caller, acting, trace)
+        let easypost = self.easypost.as_ref();
+        Changes::by(&self.db, &self.marketplace, easypost, caller, acting, trace)
     }
 
     fn commands<'a>(
@@ -654,6 +696,8 @@ fn takes_a_key(path: &str) -> Option<Action> {
         REVOKE => Action::Revoke,
         REINSTATE => Action::Reinstate,
         ACCOUNT => Action::UpdateProfile,
+        ADDRESSES => Action::CreateAddress,
+        PLACE => Action::UpdateAddress,
         USE => Action::UseAddress,
         ARCHIVE => Action::ArchiveAddress,
         KEYS => Action::CreateApiKey,
@@ -678,7 +722,7 @@ fn target<'a>(
     if action.kind() == Kind::Book {
         let account = crate::id(params.get("accountId"), "acc", "accountId")?;
         return if account == caller.account_id {
-            Ok(Some(params.get("shippingAddressId")))
+            Ok(action.of().map(|_| params.get("shippingAddressId")))
         } else {
             Err(crate::forbidden())
         };
@@ -1457,6 +1501,22 @@ mod tests {
             ),
             (
                 "POST",
+                "users/usr_1/contact-methods/usr_2-primary-email/verify",
+                PLATFORM_ADMIN,
+                UNREAD,
+                400,
+                "contactMethodId must",
+            ),
+            (
+                "POST",
+                "users/usr_1/contact-methods/usr_1-primary-email/verify",
+                "owner",
+                UNREAD,
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "POST",
                 "users/usr_1/contact-methods/ctm_1/verify",
                 "owner",
                 UNREAD,
@@ -1695,6 +1755,12 @@ mod tests {
             (
                 "POST",
                 "users/usr_2/contact-methods/ctm_1/verify",
+                PLATFORM_ADMIN,
+                "",
+            ),
+            (
+                "POST",
+                "users/usr_2/contact-methods/usr_2-primary-email/verify",
                 PLATFORM_ADMIN,
                 "",
             ),

@@ -1,7 +1,8 @@
 //! What an operator is shown of the stops: every control the settings lead to, and what each unit may
 //! do under them. `catalogIntegrationRolloutEvidence`.
 //!
-//! No signoff reference and no words of a control are told, only whether one is recorded.
+//! It tells no signoff reference and no words of a control, only whether one is recorded. The readiness of the
+//! providers tells both, as the incumbent does: Controls::snapshot.
 use super::*;
 use serde_json::{Value, json};
 
@@ -69,6 +70,7 @@ struct Control {
     capabilities: &'static [&'static str],
     providers: Vec<String>,
     units: Vec<String>,
+    says: String,
 }
 
 impl Control {
@@ -76,6 +78,7 @@ impl Control {
         id: &'static str,
         (status, severity): (&'static str, &'static str),
         capabilities: &'static [&'static str],
+        says: impl Into<String>,
     ) -> Self {
         Self {
             id,
@@ -84,7 +87,24 @@ impl Control {
             capabilities,
             providers: Vec::new(),
             units: Vec::new(),
+            says: says.into(),
         }
+    }
+
+    /// One that stops the providers or units a setting lists, if it lists any.
+    fn on(
+        id: &'static str,
+        capabilities: &'static [&'static str],
+        keys: &[String],
+        says: &str,
+    ) -> Self {
+        let is_listed = !keys.is_empty();
+        let says = if is_listed {
+            says.to_owned()
+        } else {
+            format!("{says} Default state is open.")
+        };
+        Self::new(id, when(is_listed), capabilities, says)
     }
 
     fn stops(&self, capability: &str, provider: &str, unit: &str) -> bool {
@@ -92,6 +112,19 @@ impl Control {
             && self.capabilities.contains(&capability)
             && holds(&self.providers, Some(provider))
             && holds(&self.units, Some(unit))
+    }
+
+    /// What both documents tell of it.
+    fn facts(&self) -> Value {
+        json!({
+            "controlId": self.id,
+            "status": self.status,
+            "severity": self.severity,
+            "capabilities": self.capabilities,
+            "providerKeys": self.providers,
+            "profileKeys": [],
+            "unitKeys": self.units,
+        })
     }
 }
 
@@ -104,12 +137,73 @@ const fn when(is_blocked: bool) -> (&'static str, &'static str) {
     if is_blocked { BLOCKED } else { OPEN }
 }
 
+const NO_OPTIONS_SAY: [&str; 2] = [
+    "Provider option queries are disabled for the configured provider scope.",
+    "Provider option queries are disabled for the configured ingestion-unit scope.",
+];
+const STORED_OPTIONS_SAY: [&str; 2] = [
+    "Provider option queries are restricted to cache-only mode for the configured provider scope.",
+    "Provider option queries are restricted to cache-only mode for the configured ingestion-unit scope.",
+];
+
+/// A control that stops a unit from doing something.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Stopping<'a> {
+    pub id: &'static str,
+    pub severity: &'static str,
+    pub says: &'a str,
+}
+
+/// Every control that the settings of a process lead to.
+pub struct Controls(Vec<Control>);
+
+impl Controls {
+    /// An error names a setting the incumbent refuses too.
+    pub fn read(setting: impl Fn(&str) -> Option<String>) -> Result<Self, &'static str> {
+        controls(&setting).map(Self)
+    }
+
+    /// With the words of each, for who manages the providers. A signoff that is recorded is named there.
+    /// `since` is when the process read its settings. `rolloutObservation`.
+    pub fn snapshot(&self, since: &str) -> Value {
+        let controls = self.0.iter().map(|one| {
+            let is_denied = one.status == "blocked";
+            let mut told = one.facts();
+            told["defaultState"] = "open".into();
+            told["message"] = one.says.as_str().into();
+            told["auditEventName"] = if is_denied {
+                "rollout-control-denied"
+            } else {
+                "rollout-control-evaluated"
+            }
+            .into();
+            told["metricKey"] =
+                format!("catalog.integration.rollout.{}", one.id.replace('-', "_")).into();
+            told
+        });
+        json!({ "generatedAt": since, "controls": controls.collect::<Vec<_>>() })
+    }
+
+    /// Nothing where the unit may do it. `decideCatalogIntegrationRollout`.
+    pub fn stopping(&self, capability: &str, provider: &str, unit: &str) -> Vec<Stopping<'_>> {
+        let (provider, unit) = (profile::small(provider), profile::small(unit));
+        let stopping = self.0.iter();
+        let stopping = stopping.filter(|one| one.stops(capability, &provider, &unit));
+        let told = stopping.map(|one| Stopping {
+            id: one.id,
+            severity: one.severity,
+            says: &one.says,
+        });
+        told.collect()
+    }
+}
+
 /// `since` is when the process read its settings. An error names a setting the incumbent refuses too.
 pub fn evidence(
     setting: impl Fn(&str) -> Option<String>,
     since: &str,
 ) -> Result<Value, &'static str> {
-    let controls = controls(&|name| profile::small(&setting(name).unwrap_or_default()))?;
+    let controls = Controls::read(setting)?;
     let mut known = BTreeSet::new();
     let units = registry().iter().filter_map(|of| {
         let said = |member| text(of, member).unwrap_or_default();
@@ -117,27 +211,15 @@ pub fn evidence(
         if !known.insert((provider, unit)) {
             return None;
         }
-        let keys = (profile::small(provider), profile::small(unit));
         let decisions = DECIDED.map(|capability| {
-            let mut controls = controls.iter();
-            let is_stopped = controls.any(|one| one.stops(capability, &keys.0, &keys.1));
-            (capability.to_owned(), Value::Bool(!is_stopped))
+            let is_open = controls.stopping(capability, provider, unit).is_empty();
+            (capability.to_owned(), Value::Bool(is_open))
         });
         let decisions: serde_json::Map<_, _> = decisions.into_iter().collect();
         Some(json!({ "providerKey": provider, "unitKey": unit, "decisions": decisions }))
     });
     let units: Vec<Value> = units.collect();
-    let controls = controls.iter().map(|one| {
-        json!({
-            "controlId": one.id,
-            "status": one.status,
-            "severity": one.severity,
-            "capabilities": one.capabilities,
-            "providerKeys": one.providers,
-            "profileKeys": [],
-            "unitKeys": one.units,
-        })
-    });
+    let controls = controls.0.iter().map(Control::facts);
     Ok(json!({
         "schemaVersion": "catalog-rollout-evidence/v1",
         "policyGeneratedAt": since,
@@ -147,103 +229,181 @@ pub fn evidence(
 }
 
 /// `buildCatalogIntegrationRolloutControlSnapshot`
-fn controls(small: &dyn Fn(&str) -> String) -> Result<Vec<Control>, &'static str> {
+fn controls(setting: &dyn Fn(&str) -> Option<String>) -> Result<Vec<Control>, &'static str> {
+    let small = &|name: &str| profile::small(&setting(name).unwrap_or_default());
     let is_production = is_production(small);
     let mut controls = Vec::new();
 
-    let (id, state) = match small(MODE).as_str() {
-        "" if is_production => ("dry-run-only", BLOCKED),
-        "" | "open" | "false" | "none" => ("control-plane-read-only", OPEN),
-        "read-only" => ("control-plane-read-only", BLOCKED),
-        "dry-run-only" => ("dry-run-only", BLOCKED),
-        "rollback-ready" => ("rollback-ready-release-mode", DEGRADED),
+    let (id, state, says) = match small(MODE).as_str() {
+        "" if is_production => ("dry-run-only", BLOCKED, DRY_RUN),
+        "" | "open" | "false" | "none" => (
+            "control-plane-read-only",
+            OPEN,
+            "Catalog Integration Control Plane write workflows are open.",
+        ),
+        "read-only" => ("control-plane-read-only", BLOCKED, READ_ONLY),
+        "dry-run-only" => ("dry-run-only", BLOCKED, DRY_RUN),
+        "rollback-ready" => (
+            "rollback-ready-release-mode",
+            DEGRADED,
+            "Catalog Integration Control Plane rollback-ready release mode is active.",
+        ),
         _ => return Err(MODE),
     };
-    controls.push(Control::new(id, state, CHANGES));
+    controls.push(Control::new(id, state, CHANGES, says));
 
-    let pair = |id, capabilities, settings: [&'static str; 2], guards_magic: bool| {
+    let pair = |id, capabilities, settings: [&'static str; 2], says: [&str; 2], guards_magic| {
         let providers = providers_of(small, settings[0], is_production && guards_magic)?;
         let units = units_of(small, settings[1])?;
         let on_providers = Control {
             providers: distinct(&providers),
-            ..Control::new(id, when(!providers.is_empty()), capabilities)
+            ..Control::on(id, capabilities, &providers, says[0])
         };
         let on_units = Control {
             units: distinct(&units),
-            ..Control::new(id, when(!units.is_empty()), capabilities)
+            ..Control::on(id, capabilities, &units, says[1])
         };
         Ok::<_, &'static str>([on_providers, on_units])
     };
-    controls.extend(pair("provider-adapter-disabled", ASKED, ADAPTERS, false)?);
-    controls.extend(pair(
+    // The lanes are stopped by the same pairs, in the same words.
+    let stop = |id, capabilities, work: Work, settings: [&'static str; 2]| {
+        let known = work.pairs().into_iter();
+        let mut known = known.filter(|pair| pair.settings == settings);
+        let known = known.next().ok_or(settings[0])?;
+        pair(id, capabilities, settings, known.says, known.guards_magic)
+    };
+    controls.extend(stop(
+        "provider-adapter-disabled",
+        ASKED,
+        Work::Transport,
+        ADAPTERS,
+    )?);
+    controls.extend(stop(
         "provider-api-emergency-stop",
         ASKED,
+        Work::Transport,
         EMERGENCY,
-        false,
     )?);
     let no_options = "provider-option-queries-disabled";
     let stored_options = "provider-option-queries-cache-only";
-    let (id, state) = match small(OPTION_QUERIES).as_str() {
-        "" | "open" | "false" | "none" => (no_options, OPEN),
-        "disabled" => (no_options, BLOCKED),
-        "cache-only" => (stored_options, GUARDED),
+    let (id, state, says) = match small(OPTION_QUERIES).as_str() {
+        "" | "open" | "false" | "none" => (no_options, OPEN, "Provider option queries are open."),
+        "disabled" => (no_options, BLOCKED, "Provider option queries are disabled."),
+        "cache-only" => (
+            stored_options,
+            GUARDED,
+            "Provider option queries are restricted to cache-only mode.",
+        ),
         _ => return Err(OPTION_QUERIES),
     };
-    controls.push(Control::new(id, state, OPTIONS));
-    controls.extend(pair(no_options, OPTIONS, NO_OPTIONS, false)?);
-    controls.extend(pair(stored_options, OPTIONS, STORED_OPTIONS, false)?);
-    controls.extend(pair("imports-disabled", IMPORT, IMPORTS, true)?);
-    controls.extend(pair("promotion-disabled", PROMOTION, PROMOTIONS, true)?);
-    controls.extend(pair("reapply-disabled", REAPPLY, REAPPLIES, true)?);
+    controls.push(Control::new(id, state, OPTIONS, says));
+    controls.extend(pair(
+        no_options,
+        OPTIONS,
+        NO_OPTIONS,
+        NO_OPTIONS_SAY,
+        false,
+    )?);
+    controls.extend(pair(
+        stored_options,
+        OPTIONS,
+        STORED_OPTIONS,
+        STORED_OPTIONS_SAY,
+        false,
+    )?);
+    controls.extend(stop("imports-disabled", IMPORT, Work::Import, IMPORTS)?);
+    controls.extend(stop(
+        "promotion-disabled",
+        PROMOTION,
+        Work::Promotion,
+        PROMOTIONS,
+    )?);
+    controls.extend(stop("reapply-disabled", REAPPLY, Work::Reapply, REAPPLIES)?);
 
-    let for_tests = ("activation-test-profiles-only", GUARDED);
-    let (id, state) = match small(ACTIVATION).as_str() {
+    let for_tests = ("activation-test-profiles-only", GUARDED, FOR_TESTS);
+    let (id, state, says) = match small(ACTIVATION).as_str() {
         "" if is_production => for_tests,
-        "" | "open" | "false" | "none" => ("activation-disabled", OPEN),
-        "disabled" => ("activation-disabled", BLOCKED),
+        "" | "open" | "false" | "none" => (
+            "activation-disabled",
+            OPEN,
+            "Catalog provider profile activation is open.",
+        ),
+        "disabled" => ("activation-disabled", BLOCKED, NO_ACTIVATION),
         "test-profiles-only" => for_tests,
         _ => return Err(ACTIVATION),
     };
-    controls.push(Control::new(id, state, ACTIVATE));
+    controls.push(Control::new(id, state, ACTIVATE, says));
 
     if is_production {
-        let signoff = |id, setting| Control::new(id, when(!is_signed(small, setting)), CHANGES);
+        let signoff = |id, name: &str, game: &str, missing: &str| {
+            let is_signed = is_signed(small, name);
+            let says = if is_signed {
+                let reference = setting(name).unwrap_or_default();
+                let reference = js::trim(&reference);
+                format!("{game} production signoff reference recorded: {reference}.")
+            } else {
+                missing.to_owned()
+            };
+            Control::new(id, when(!is_signed), CHANGES, says)
+        };
         controls.push(Control {
             providers: MAGIC.map(str::to_owned).to_vec(),
-            ..signoff("magic-production-signoff-required", MAGIC_SIGNOFF)
+            ..signoff(
+                "magic-production-signoff-required",
+                MAGIC_SIGNOFF,
+                "Magic",
+                MAGIC_UNSIGNED,
+            )
         });
         controls.push(Control {
             providers: ONE_PIECE.map(str::to_owned).to_vec(),
             units: ONE_PIECE_UNITS.map(str::to_owned).to_vec(),
-            ..signoff("one-piece-production-signoff-required", ONE_PIECE_SIGNOFF)
+            ..signoff(
+                "one-piece-production-signoff-required",
+                ONE_PIECE_SIGNOFF,
+                "One Piece",
+                ONE_PIECE_UNSIGNED,
+            )
         });
-        let ids = [
-            "pokemon-production-signoff-required",
-            "yugioh-production-signoff-required",
-            "lorcana-production-signoff-required",
+        let named = [
+            ("pokemon-production-signoff-required", "Pokemon"),
+            ("yugioh-production-signoff-required", "Yu-Gi-Oh!"),
+            ("lorcana-production-signoff-required", "Lorcana"),
         ];
-        for ((game, setting, _), id) in GAMES.into_iter().zip(ids) {
+        for ((game, setting, missing), (id, name)) in GAMES.into_iter().zip(named) {
             let (units, providers) = signoff_scope(game);
             controls.push(Control {
                 units,
-                ..signoff(id, setting)
+                ..signoff(id, setting, name, missing)
             });
             if !providers.is_empty() {
                 controls.push(Control {
                     providers,
-                    ..signoff(id, setting)
+                    ..signoff(id, setting, name, missing)
                 });
             }
         }
     }
 
-    let (id, state) = match small(WORKER_MODE).as_str() {
-        "" | "open" | "false" | "none" => ("worker-processing-disabled", OPEN),
-        "disabled" => ("worker-processing-disabled", BLOCKED),
-        "lane-limited" => ("worker-lane-limited", DEGRADED),
+    let (id, state, says) = match small(WORKER_MODE).as_str() {
+        "" | "open" | "false" | "none" => (
+            "worker-processing-disabled",
+            OPEN,
+            "Catalog integration worker job processing is open.",
+        ),
+        "disabled" => (
+            "worker-processing-disabled",
+            BLOCKED,
+            "Catalog integration worker job processing is disabled.",
+        ),
+        "lane-limited" => (
+            "worker-lane-limited",
+            DEGRADED,
+            "Catalog integration worker job processing is lane-limited.",
+        ),
         _ => return Err(WORKER_MODE),
     };
-    controls.push(Control::new(id, state, WORK));
+    controls.push(Control::new(id, state, WORK, says));
     Ok(controls)
 }
 
@@ -375,5 +535,70 @@ mod tests {
         for name in [MODE, OPTION_QUERIES, ACTIVATION, WORKER_MODE, ADAPTERS[0]] {
             assert_eq!(told(&[(name, "closed")]).unwrap_err(), name);
         }
+    }
+
+    #[test]
+    fn who_manages_the_providers_reads_why_each_is_stopped() {
+        let settings = [
+            (ENVIRONMENT, "production"),
+            (MODE, "rollback-ready"),
+            (IMPORTS[0], "tcgdex"),
+            (NO_OPTIONS[1], CARD),
+            (GAMES[0].1, " Signoff-1 "),
+        ];
+        let setting = |name: &str| {
+            let found = settings.iter().find(|(known, _)| *known == name);
+            found.map(|(_, value)| (*value).to_owned())
+        };
+        let controls = Controls::read(setting).unwrap();
+        let stopping = controls.stopping("import", "TCGdex", CARD);
+        assert_eq!(
+            stopping,
+            [Stopping {
+                id: "imports-disabled",
+                severity: "error",
+                says: "Catalog integration imports are disabled for the configured provider scope.",
+            }]
+        );
+        assert_eq!(controls.stopping("provider-transport", "tcgdex", CARD), []);
+        assert_eq!(
+            controls
+                .stopping("provider-option-query", "tcgdex", CARD)
+                .len(),
+            1
+        );
+
+        let told = controls.snapshot("2027-01-05T10:00:00.000Z");
+        let of = |id: &str| {
+            let mut told = told["controls"].as_array().unwrap().iter();
+            told.find(|one| one["controlId"] == id).unwrap().clone()
+        };
+        let mode = of("rollback-ready-release-mode");
+        assert_eq!(mode["auditEventName"], "rollout-control-evaluated");
+        assert_eq!(
+            mode["metricKey"],
+            "catalog.integration.rollout.rollback_ready_release_mode"
+        );
+        assert_eq!(
+            of("imports-disabled")["auditEventName"],
+            "rollout-control-denied"
+        );
+        let open = of("promotion-disabled")["message"].clone();
+        assert!(open.as_str().unwrap().ends_with("provider scope."));
+        let open = of("reapply-disabled")["message"].clone();
+        assert!(
+            open.as_str()
+                .unwrap()
+                .starts_with("Catalog integration reapply")
+        );
+        let signed = of("pokemon-production-signoff-required");
+        assert_eq!(
+            signed["message"],
+            "Pokemon production signoff reference recorded: Signoff-1."
+        );
+        assert_eq!(
+            of("magic-production-signoff-required")["message"],
+            MAGIC_UNSIGNED
+        );
     }
 }

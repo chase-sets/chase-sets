@@ -575,9 +575,8 @@ impl Journey<'_> {
     /// The link proves the address. A password that comes with it answers for one that a first proof set aside.
     async fn prove(&self, person: &Person, email: &str) -> Result<Stands, Stop> {
         let email = Sort::Email.told(email);
-        let of = (person.id.as_str(), person.is_verified);
         let contact = (Sort::Email, email.as_str());
-        let proof = reached::proved(self.changes, self.with.reached, of, contact).await?;
+        let proof = reached::proved(self.changes, self.with.reached, &person.id, contact).await?;
         let proof = proof.ok_or(Stop::Unavailable)?;
         if let Some(password) = self.input.password() {
             let (passwords, user) = (self.with.passwords, person.id.as_str());

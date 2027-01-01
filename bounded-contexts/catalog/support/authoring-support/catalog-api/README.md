@@ -1,6 +1,6 @@
 # Catalog API
 
-The 187 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 188 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, read what waits for them and
 what providers said in, put aside what can wait with, decide about that, other names, mappings and proposed sets with, follow, stop
 and repeat imports of one set and of many with, give products their sizes with, and keep the versions of how each provider is
@@ -93,17 +93,22 @@ so requests may be split between them.
 | `GET /bulk-authoring-jobs/{jobId}/events` | `jobs.rs` |
 | `POST /attention-queue/commands` | `attention.rs` |
 | `GET /scope-sync-batches/{batchId}`, `POST /scope-sync-batches/{batchId}/cancel` and `/resume`, and `POST /scope-sync-batches/{batchId}/units/{scopeRecordId}/retry` | `batches.rs` |
+| `POST /scope-sync-batches/resolve-held-sets` | `held.rs` |
 
-[The crate of the routes that decide what a promotion decides](../catalog-promotions-api/README.md) answers
-these under a name of its own: taking references from an item, promoting many observations and what that
-would do, promoting again what was promoted, activating a profile version, and what the settings let run.
+Two other crates answer under names of their own:
+
+1. [The crate of the routes that decide what a promotion decides](../catalog-promotions-api/README.md): taking
+   references from an item, promoting many observations and what that would do, promoting again what was
+   promoted, activating a profile version, what the settings let run, and the options of a provider that are kept.
+2. [The crate of the routes that ask a provider](../catalog-providers-api/README.md): the attention queue
+   itself, how the providers stand, and the pages of the workbench.
 
 The host relays everything else under `/api/catalog`, but for `/operator-session`, which has
 [a mount of its own](../../../features/operator-session/api/operator-session-api/README.md). That includes
-the creation of many proposed sets at once, a provider that is read at once, the attention queue itself,
-which tells how ready each provider is, and whatever plans, starts or counts a batch of sets.
-Of source observations it includes the promotion of one, the start of an import or of a sync, the
-generation of merge candidates, the options of providers and the pages of the workbench.
+the creation of many proposed sets at once, a provider that is read at once, and whatever plans, starts or
+counts a batch of sets. Of source observations it includes the promotion of one, how far the promotion of a set
+is, the start of an import or of a sync, the generation of merge candidates and what an import would bring, on
+the daily page of the workbench.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -534,9 +539,8 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     not keep the batch from it. Resuming queues the sets that were cancelled, and a retry queues one that
     failed or was cancelled. A batch or a set that is in another state is told as it is. The body is not
     read.
-84. Planning, confirming and counting stay with TypeScript, and so does every request about a batch with
-    the header `x-catalog-count-capture`. `counts` and `count-capture` are the ids of no batch, so they are
-    404 here.
+84. Planning, confirming and counting stay with TypeScript. `counts` is the id of no batch, so it is 404
+    here.
 85. What providers have of a set is told by provider. One it is to be read from is there even when nothing
     of it was ever proposed: one whose active profile imports sayings, promotes them to items and serves
     the set's game and kind, unless an operator said for that unit that the provider has no such set. A
@@ -571,6 +575,16 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
 93. How far a set is says what each provider's last import left behind, and is empty for a set nobody asked
     for. Its scope needs a `reference` with a `kind` and a `scopeRecordId`, and a `productDomain`.
 94. In rules 90 and 93 a body of `null` is one that names nothing, where the TypeScript API answers 500.
+95. A file of the sets somebody holds is a form with that one file in it, whose header says nothing but its
+    name, its field and its kind. Its rows are read by the columns `Product Line` and `Set Name`, each of
+    which it has once, and an empty line is a row too. A file of another form, one that is no UTF-8 or no CSV
+    and one of more than 100,000 rows are 400, with what is wrong with it. Nothing of a file is stored or
+    logged.
+96. The host leaves a body over 8 MiB to the TypeScript API, which takes files of up to 16 MiB, and so it does
+    with a file that names more than 10,000 sets or has more than 2 MiB of their names.
+97. A set of a file is looked for by its name among the English sets and expansions that were listed for its game,
+    without regard to capitals and blanks. It is one of ours when exactly one of them has the name and exactly
+    one of our sets was accepted for that. Every other is told with the reason why it is not.
 
 ## Proof
 

@@ -3,10 +3,11 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, authored_text::Rejection, authoring, batch_changes, batch_prepare, batches, commands,
-    consent, drafts, evidence_policy, gate, listing, listing_changes, listing_reports, listings,
-    offer_acceptance, offer_changes, offers, policy_changes, previews, public, reports, reviews,
-    routes, seller_settings, time_away, unlisted, unlisted_changes,
+    CONTEXT, authored_text::Rejection, authoring, batch_changes, batch_prepare, batches,
+    batches::sha256, commands, consent, drafts, evidence_policy, evidence_steps, gate, listing,
+    listing_changes, listing_photo_files, listing_reports, listings, offer_acceptance,
+    offer_changes, offers, policy_changes, previews, public, reports, reviews, routes,
+    seller_settings, time_away, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -19,6 +20,8 @@ const ROUTES: &str = include_str!("../../route.ts");
 const PAGES: &str = include_str!("../../page-query.ts");
 const ERRORS: &str = include_str!("../../listing-errors.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
+const PHOTO_LINE: &str = include_str!("../../listing-photo-line.ts");
+const PHOTO_BUDGET: &str = include_str!("../../../domain/evidence-governance.ts");
 const REQUESTS: &str = include_str!("../../listing-request-error.ts");
 const SHIPS_FROM: &str = include_str!("../../../domain/ship-from-address.ts");
 const FEE_QUOTES: &str = include_str!("../../../../../support/runtime-support/fee-quotes.ts");
@@ -143,8 +146,10 @@ const CONSENT: &str = include_str!(
     "../../../../../../../infrastructure/platform-policy/consent-activation-authority.ts"
 );
 const CONSENT_IN_FORCE: &str = include_str!("../../../../offer-payment-consent/api/enforcement.ts");
+const CONSENT_POLICY: &str = include_str!("../../../../offer-payment-consent/domain/policy.ts");
 const CONSENT_TEXT: &str = include_str!("../../../../offer-payment-consent/domain/consent-text.ts");
 const HISTORY: &str = include_str!("../../../../mutation-recovery/domain/history.ts");
+const LOOKUP: &str = include_str!("../../../../mutation-recovery/api/lookup.ts");
 const LOADER: &str = include_str!("../../../../mutation-recovery/api/repository.ts");
 const PRIMITIVE_IDS: &str = include_str!("../../../../../../../contracts/primitives/typed-ids.ts");
 const MONEY: &str = include_str!("../../../../../../../contracts/primitives/money.ts");
@@ -184,6 +189,115 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            ROUTES,
+            "async function fileToPhotoUpload(",
+            "\n}\n",
+            0xaf5a_c22c_3d64_5b0e,
+        ),
+        (
+            ROUTES,
+            "async function parseListingPhotoUploads(",
+            "\n}\n",
+            0xde43_274f_3c9a_0df5,
+        ),
+        (
+            ROUTES,
+            "\nfunction formValue(",
+            "\n}\n",
+            0x0d4d_26df_2060_4b2f,
+        ),
+        (
+            ROUTES,
+            "const jpegRateLimiter = ",
+            "\n  });\n",
+            0xf963_6f81_fce6_cf90,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/photos\", ",
+            "\n  });\n",
+            0x7a1a_90a2_ef0d_76ef,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/photos/:photoId/replace\", ",
+            "\n  });\n",
+            0x96c9_16b6_72b7_d7fc,
+        ),
+        (
+            RUNTIME,
+            "async function normalizePhotoUploads(",
+            "\n  }\n",
+            0xa29d_86cc_72ec_59b0,
+        ),
+        (
+            RUNTIME,
+            "  async function addListingPhotos(",
+            "\n  }\n",
+            0xbba0_360c_5ca3_9cf3,
+        ),
+        (
+            RUNTIME,
+            "    getListingPhotoJpeg: async (params) => {",
+            "\n    },\n",
+            0x3961_8a9f_c578_22ce,
+        ),
+        (
+            RUNTIME,
+            "    replaceListingPhoto: async (params, context) => {",
+            "\n    },\n",
+            0x0f43_9e13_1721_9520,
+        ),
+        (PHOTO_LINE, "", "", 0x6f73_9960_e114_c95b),
+        (
+            DOMAIN,
+            "case \"AddListingPhotos\":",
+            "\n    case \"",
+            0xa2c9_ad6e_7d4b_3904,
+        ),
+        (
+            DOMAIN,
+            "case \"ReplaceListingPhoto\": {",
+            "\n    case \"",
+            0xdf2b_447b_b6f4_46c0,
+        ),
+        (
+            DOMAIN,
+            "function normalizeCaptureTime(",
+            "\n}\n",
+            0x49ba_b79f_4e11_77b7,
+        ),
+        (
+            DOMAIN,
+            "function normalizeListingPhotos(",
+            "\n}\n",
+            0xd2b2_7f19_8f3e_735f,
+        ),
+        (
+            DOMAIN,
+            "function assertSafeNewPhotoAltTexts(",
+            "\n}\n",
+            0xc5da_8ac8_591c_56db,
+        ),
+        (
+            DOMAIN,
+            "function mergeListingPhotos(",
+            "\n}\n",
+            0xbe38_2c47_395b_0ec8,
+        ),
+        (
+            PHOTO_BUDGET,
+            "export function assertEvidenceCountAndBytesWithinBudget(",
+            "\n}\n",
+            0x5c1b_8f92_c2dc_564b,
+        ),
+        (
+            PRIMITIVE_IDS,
+            "export function parseStrictTypedUlid<",
+            "\n}\n",
+            0x2f6a_782b_0c36_c850,
+        ),
         (PAGES, "function parsePage(", "\n}\n", 0xff76_d7e6_3e0e_2290),
         (ROUTES, "const momentSchema", "\n}\n", 0x1ec9_4e57_370c_8632),
         (
@@ -928,10 +1042,34 @@ fn the_typescript_is_the_one_this_follows() {
             0xd49b_6934_3edf_8a3b,
         ),
         (
-            CONSENT_TEXT,
-            "export const offerPaymentConsentPublications",
+            CONSENT_ROUTES,
+            "function isActivationInput(",
+            "\nexport type OfferPaymentConsentActivationRouteOptions",
+            0xefbf_42f2_ad0d_49b3,
+        ),
+        (
+            CONSENT_ROUTES,
+            "  const allowsPending =",
             "",
-            0x7827_dbe4_4170_beaf,
+            0x94ed_da52_6fa7_0bbd,
+        ),
+        (
+            CONSENT_POLICY,
+            "export const marketplaceOfferPaymentConsentPolicy =",
+            "",
+            0x30dc_2d7d_0424_5ec6,
+        ),
+        (
+            CONSENT_TEXT,
+            "export function isOfferPaymentConsentVersion(",
+            "\n}\n",
+            0x55a3_7e26_7076_25c8,
+        ),
+        (
+            CONSENT_TEXT,
+            "\nconst automaticChargeV1:",
+            "",
+            0xcf7b_7dab_0acf_2237,
         ),
         (
             HISTORY,
@@ -1217,6 +1355,114 @@ fn the_typescript_is_the_one_this_follows() {
             0x8421_1f18_9569_c227,
         ),
         (
+            POLICIES,
+            "function stableStringify(",
+            "\n}\n",
+            0x7cb7_3bae_3018_17d2,
+        ),
+        (
+            POLICIES,
+            "function contentHash(",
+            "\n}\n",
+            0x730c_d481_2553_0bb4,
+        ),
+        (
+            POLICIES,
+            "async function existingIds(",
+            "\n}\n",
+            0xe90c_4fc7_cdcc_3574,
+        ),
+        (
+            POLICIES,
+            "async function validateReferences(",
+            "\n}\n",
+            0x69fe_050a_a4c7_72f5,
+        ),
+        (
+            POLICIES,
+            "function semanticDiff(",
+            "\n}\n",
+            0x1406_2635_c1f7_b473,
+        ),
+        (
+            POLICIES,
+            "function asStringList(",
+            "\n}\n",
+            0x7dc6_009c_fc26_2aec,
+        ),
+        (
+            POLICIES,
+            "function factsFromRow(",
+            "\n}\n",
+            0xc007_d9be_883f_cb6e,
+        ),
+        (
+            POLICIES,
+            "function evaluationSignature(",
+            "\n}\n",
+            0x2d66_c606_17b7_8535,
+        ),
+        (
+            POLICIES,
+            "async function impactPreview(",
+            "\n}\n",
+            0x678d_fcde_f4fd_1ee6,
+        ),
+        (
+            POLICIES,
+            "  async function getDraft(",
+            "\n  }\n",
+            0x0af9_2d82_f47f_7f3a,
+        ),
+        (
+            POLICIES,
+            "  async function reviseDraft(",
+            "\n  }\n",
+            0x4048_a60b_17bc_2848,
+        ),
+        (
+            POLICIES,
+            "  async function validateValue(",
+            "\n  }\n",
+            0x4a8e_ae6b_979e_8ea9,
+        ),
+        (
+            POLICIES,
+            "    async validateDraft(",
+            "\n    },\n",
+            0xc703_2677_00f9_4519,
+        ),
+        (
+            POLICIES,
+            "    async rejectDraft(",
+            "\n    },\n",
+            0x01fb_a9e4_e9bb_1f95,
+        ),
+        (
+            POLICIES,
+            "    async activateDraft(",
+            "\n    },\n",
+            0xbb73_c6e3_70ab_1e34,
+        ),
+        (
+            EVIDENCE_POLICY_ROUTES,
+            "  app.post(\"/drafts/:id/validate\", async (c) => {",
+            "\n  });\n",
+            0x7096_a42d_36e5_ee55,
+        ),
+        (
+            EVIDENCE_POLICY_ROUTES,
+            "  app.post(\"/drafts/:id/reject\", async (c) => {",
+            "\n  });\n",
+            0x0b0b_158f_136e_339e,
+        ),
+        (
+            EVIDENCE_POLICY_ROUTES,
+            "  app.post(\"/drafts/:id/activate\", async (c) => {",
+            "\n  });\n",
+            0x3234_5e6a_ed6d_0eaf,
+        ),
+        (
             EVIDENCE_POLICY_ROUTES,
             "function requireAccess(",
             "\n}\n",
@@ -1491,6 +1737,42 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function validateReviewReportOutcome(",
             "",
             0xf7b0_f13b_cc8b_a16c,
+        ),
+        (
+            ATTEMPT_ROUTES,
+            "app.get(\"/mutation-attempts/:attemptId\", async (c) => {",
+            "\n  });\n",
+            0x6a2b_d61b_67d3_68e6,
+        ),
+        (
+            LOOKUP,
+            "export function createMarketplaceMutationLookup(",
+            "",
+            0xa6da_a403_1142_2865,
+        ),
+        (
+            ATTEMPT_CONTRACTS,
+            "export const marketplaceListingMutationKinds",
+            "\nexport type MarketplaceMutationKind ",
+            0x4924_30ea_a22c_3785,
+        ),
+        (
+            OFFER_ACCESS,
+            "export function refuseOfferAttemptAccess(",
+            "",
+            0x2cee_a8b1_fce0_7c61,
+        ),
+        (
+            ATTEMPT,
+            "export function completedMarketplaceAttemptSchema<",
+            "\nexport function hashMarketplaceRequest(",
+            0x037f_af50_2fc9_d716,
+        ),
+        (
+            RECEIPT,
+            "export function marketplaceReceiptHeaders(",
+            "\nexport function withMarketplaceAttemptReceipt<",
+            0x654d_825f_6ff6_5056,
         ),
         (
             RECEIPT,
@@ -3043,25 +3325,14 @@ fn a_listing_is_read_with_the_same_columns() {
 
 const BASE: &str = "/api/marketplace";
 
-/// A photo from the file store and the seller's desk, which ask other contexts, and what became of an attempt,
-/// which goes with the last of the writes that take one.
-const LEFT: [&str; 3] = [
-    "GET /account/listings/{id}/photos/{photoId}/jpeg",
-    "GET /account/seller-attention-queue",
-    "GET /mutation-attempts/{attemptId}",
-];
+/// The seller's desk, which has a crate of its own.
+const LEFT: [&str; 1] = ["GET /account/seller-attention-queue"];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 9] = [
+const LEFT_CHANGES: [&str; 3] = [
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
-    "POST /account/listings/{id}/photos",
     "POST /account/listings/{id}/photos/views",
-    "POST /account/listings/{id}/photos/{photoId}/replace",
-    "POST /listing-evidence-policy/drafts/{id}/validate",
-    "POST /listing-evidence-policy/drafts/{id}/reject",
-    "POST /listing-evidence-policy/drafts/{id}/activate",
-    "POST /policies/offer-payment-consent/activate",
 ];
 
 /// Each mount of the context, the function that builds it, and the file that has it.
@@ -3250,6 +3521,7 @@ fn a_read_asks_for_what_its_handler_asks_for() {
             ("/listing-gate-policy", "/", GATE_ROUTES),
             ("/listing-evidence-policy/", "/", EVIDENCE_POLICY_ROUTES),
             ("/listing-evidence-policy", "/", EVIDENCE_POLICY_ROUTES),
+            ("/mutation-attempts/", "/mutation-attempts/", ATTEMPT_ROUTES),
         ];
         let mut parts = parts.iter().filter_map(|(under, own, source)| {
             let rest = path.strip_prefix(under)?;
@@ -3285,6 +3557,12 @@ fn a_read_asks_for_what_its_handler_asks_for() {
         let mut asked = asked.iter().filter(|(asks, _)| handler.contains(asks));
         let wanted = match asked.next() {
             Some((_, permission)) => Access::Permission(permission),
+            None if handler.contains(
+                "if (!actor) return c.json({ error: { code: \"authentication_required\" } }, 401);",
+            ) =>
+            {
+                Access::SignedIn
+            }
             // It tells more to the account it is of.
             None if handler.contains("const actor = c.get(\"actor\");") => Access::Optional,
             None => Access::Open,
@@ -3317,7 +3595,11 @@ fn a_change_asks_for_what_its_handler_asks_for() {
                 None => (
                     path.strip_prefix("/listing-evidence-policy").unwrap(),
                     EVIDENCE_POLICY_ROUTES,
-                    "listing-evidence-policy.draft",
+                    match path.rsplit('/').next() {
+                        Some("validate") => "listing-evidence-policy.validate",
+                        Some("activate") => "listing-evidence-policy.activate",
+                        _ => "listing-evidence-policy.draft",
+                    },
                 ),
             };
             let own = if own.is_empty() { "/" } else { own };
@@ -3329,6 +3611,23 @@ fn a_change_asks_for_what_its_handler_asks_for() {
             let root = format!("{BASE}/{}", path.split('/').nth(1).unwrap());
             let read = reads().find(|read| read.path == root);
             assert_eq!(rule.refusals, read.unwrap().refusals, "{path}");
+            continue;
+        }
+        if path == "/policies/offer-payment-consent/activate" {
+            // It says a code of its own to each caller it turns away, and so does `consent::activate`.
+            let handler = part(
+                CONSENT_ROUTES,
+                &format!("app.post(\"{path}\", "),
+                "\n  });\n",
+            );
+            let asks = "if (!hasPermission(actor, \"platform-policy.manage\"))";
+            assert_eq!(handler.matches(asks).count(), 1);
+            assert_eq!(rule.access, Access::SignedIn);
+            let refusals = Refusals {
+                signed_out: None,
+                forbidden: None,
+            };
+            assert_eq!(rule.refusals, refusals);
             continue;
         }
         if path == "/reviews/:id/report" {
@@ -3447,7 +3746,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 49);
+    assert_eq!(count, 55);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.
@@ -3466,6 +3765,14 @@ fn the_policies_are_declared_in_the_same_words() {
     for (told, times) in [
         (evidence_policy::MISSING, 2),
         (evidence_policy::NOT_ACTIVE, 1),
+        (evidence_steps::NOT_A_DRAFT, 1),
+        (evidence_steps::NOT_REJECTED, 1),
+        (evidence_steps::NO_BEGINNING, 1),
+        (evidence_steps::NO_END, 1),
+        (evidence_steps::ACTIVATED, 1),
+        (evidence_steps::NOT_VALIDATED, 1),
+        (evidence_steps::OUTDATED, 1),
+        (evidence_steps::NOT_ACKNOWLEDGED, 1),
     ] {
         assert_eq!(
             POLICIES.matches(&format!("\"{told}\"")).count(),
@@ -3566,7 +3873,8 @@ fn a_setting_is_refused_in_the_same_words() {
     let settings = seller_settings::told().into_iter();
     let refusals = settings
         .chain(commands::told())
-        .chain(listing_changes::told());
+        .chain(listing_changes::told())
+        .chain(listing_photo_files::refusals());
     for (refused, answer) in refusals {
         let text = |name: &str| answer.body["error"][name].as_str().unwrap();
         let (status, code, told) = (answer.status.as_u16(), text("code"), text("message"));
@@ -3658,6 +3966,24 @@ fn offers_stock_and_a_consent_are_named_in_the_same_words() {
     ] {
         let line = format!("export const {name} = \"{value}\";");
         assert_eq!(source.matches(&line).count(), 1, "{name}");
+    }
+}
+
+/// A version is put in force by the words of it that were published.
+#[test]
+fn a_consent_is_published_in_these_words() {
+    let words = WORDS.replace('\r', "");
+    let name = "  \"marketplace.offerPaymentConsent.automaticChargeV1\":\n    ";
+    let (_, words) = words.split_once(name).unwrap();
+    let words = words.lines().next().unwrap().trim_end_matches(',');
+    let words: String = serde_json::from_str(words).unwrap();
+    assert_eq!(consent::FINGERPRINT, format!("sha256:{}", sha256(&words)));
+    let policy = consent::POLICY;
+    for line in [
+        format!("  contextName: \"{}\",", policy.context),
+        format!("  schemaSummary: \"{}\",", policy.schema),
+    ] {
+        assert_eq!(CONSENT_POLICY.matches(&line).count(), 1, "{line}");
     }
 }
 

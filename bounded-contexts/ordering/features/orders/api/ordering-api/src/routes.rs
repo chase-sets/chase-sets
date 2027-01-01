@@ -127,7 +127,7 @@ const fn windowed(header: &'static str) -> Relayed {
     }
 }
 
-const fn optional(name: &'static str) -> Setting {
+pub(crate) const fn optional(name: &'static str) -> Setting {
     Setting {
         name,
         is_needed: false,
@@ -366,7 +366,11 @@ impl Routes {
                 }
                 CANCEL_PURCHASE => cancel::cancel(db, Side::Buyer, id, maker).await,
                 CANCEL_SALE => cancel::cancel(db, Side::Seller, id, maker).await,
-                PREVIEW => checkout::preview(&self.sources, &body.await?, maker.account()).await,
+                PREVIEW => {
+                    let body = body.await?;
+                    let preview = checkout::preview(&self.sources, &body, maker.account());
+                    preview.await.map(Answer::ok)
+                }
                 CONFIRM => {
                     let may = |permission| caller.permissions.contains(&permission);
                     let is_guest = !may("orders.manage") && may("guest-checkout.manage");
@@ -381,7 +385,11 @@ impl Routes {
                 _ => Err(unhandled().into()),
             }
         };
-        made.await.or_else(Stop::answer)
+        let told = match rule.path {
+            CANCEL_PURCHASE | CANCEL_SALE | PREVIEW | CONFIRM => Stop::answer,
+            _ => Stop::answer_as_it_is,
+        };
+        made.await.or_else(told)
     }
 }
 

@@ -28,7 +28,7 @@ impl Policy {
         match self {
             Self::Marketplace => json!({
                 "label": "Standard seller terms",
-                "marketplaceSalesFeePercentageBps": 500,
+                "marketplaceSalesFeePercentageBps": 299,
                 "marketplaceSalesFeeFixedAmount": "0.00",
                 "marketplaceSalesFeeCapAmount": "25.00",
                 "shippingAllowancePercentageBps": SHIPPING_ALLOWANCE_BPS

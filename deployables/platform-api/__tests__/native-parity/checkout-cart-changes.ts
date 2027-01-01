@@ -237,18 +237,22 @@ const ofCart = (owner: string) => `stream_id = 'checkout.cart-${owner}'`;
 export const expected = ({ compare }: Bench, name: string, found: unknown, right: unknown) =>
   compare.note(name, found === right ? null : `${String(found)}, not ${String(right)}`);
 
+/** The table says the owner has claimed these, and their events do not. Only a fixture says that. */
+export async function forgetOddClaims({ databases }: Bench) {
+  for (const side of sides)
+    await databases
+      .on(side, "checkout")
+      .query("DELETE FROM checkout_cart_claims WHERE source_owner_key = ANY ($1)", [
+        [carts.ofAnother, carts.onlyNoted],
+      ]);
+}
+
 /** Every kind of caller on every change. */
 export async function writers(bench: Bench) {
   await stock(bench);
   const removal = post(bench, `${cart}/${lineId(999)}/remove`, { attemptId: another() });
   await bench.compare.same("a line removed beside a cart of another", 400, removal);
-  // The table says the owner has claimed these, and their events do not. Only a fixture says that.
-  for (const side of sides)
-    await bench.databases
-      .on(side, "checkout")
-      .query("DELETE FROM checkout_cart_claims WHERE source_owner_key = ANY ($1)", [
-        [carts.ofAnother, carts.onlyNoted],
-      ]);
+  await forgetOddClaims(bench);
   const line = lineId(999);
   const one = { ...toAdd, attemptId: attempt("callers") };
   // A guest changes no cart of an account.
@@ -470,6 +474,88 @@ export async function changed(bench: Bench) {
   await compare.same("commands of every kind", 200, mixed);
   await sync();
   await compare.same("the cart that was changed", 200, bench.at(guestCart, "nobody", { headers: by(owner) }), { told });
+  await wholeLines(bench);
+}
+
+/** The quantity and the choice of a line, which are changed together or not at all. */
+async function wholeLines(bench: Bench) {
+  const { compare, sync } = bench;
+  const owner = "anon_whole-lines";
+  const add = (change: Row = {}) => ({ type: "add", ...toAdd, ...change });
+  const counted = (lineId: string, quantity: unknown) => ({ type: "quantity", lineId, quantity });
+  const choose = (lineId: string, change: Row = seen()) => ({ type: "fulfillment", lineId, ...change });
+  const made = await compare.same(
+    "lines to change as a whole",
+    200,
+    guests(bench, owner, "/commands", { attemptId: another(), commands: [add(), add(mint)] }),
+  );
+  const [one, two] = [lineOf(made), lineOf(made, 1)];
+  const most = 2_147_483_647;
+  type Vector = Readonly<{
+    attempt: Readonly<{ vector: readonly Readonly<{ outcome: string; status: string | null }>[] }>;
+  }>;
+  let stored = 2;
+  for (const [name, commands, right, events] of [
+    [
+      "both",
+      (side) => [counted(one(side), 2), choose(two(side)), counted(two(side), 3)],
+      "quantity-updated fulfillment-updated quantity-updated",
+      3,
+    ],
+    [
+      "the refused one first, and another line",
+      (side) => [counted(two(side), 0), choose(two(side), {}), counted(one(side), 4)],
+      "error error quantity-updated",
+      1,
+    ],
+    [
+      "two lines at once",
+      (side) => [
+        choose(one(side)),
+        counted(two(side), 5),
+        counted(one(side), "x"),
+        choose(two(side), { fulfillmentMode: "locked-listing" }),
+      ],
+      "error error error error",
+      0,
+    ],
+    [
+      "one more that is like the line as it was",
+      (side) => [choose(one(side)), add(), counted(one(side), 0)],
+      "error merged error",
+      1,
+    ],
+    ["as many as there may be", (side) => [counted(one(side), most)], "quantity-updated", 1],
+    [
+      "one more than there may be of the line as it was",
+      (side) => [counted(one(side), 1), add(), choose(one(side), refusedWishes[2]![1])],
+      "error error error",
+      0,
+    ],
+    [
+      "a line that is removed between",
+      (side) => [counted(one(side), 1), { type: "remove", lineId: one(side) }, choose(one(side))],
+      "conflict removed conflict",
+      1,
+    ],
+  ] as readonly (readonly [string, (side: Side) => readonly Row[], string, number])[]) {
+    const attemptId = another();
+    const ask = (side: Side) => guests(bench, owner, "/commands", { attemptId, commands: commands(side) });
+    for (const door of ["front", "back"] as const) {
+      const { native } = await compare.same(`changes of ${name}, by ${door}`, 200, ask, { door });
+      const { vector } = native.json<Vector>().attempt;
+      expected(
+        bench,
+        `changes of ${name}, by ${door}`,
+        vector.map(({ status, outcome }) => status ?? outcome).join(" "),
+        right,
+      );
+    }
+    stored += events;
+    expected(bench, `changes of ${name}: the events`, await count(bench, ofCart(owner)), stored);
+  }
+  await sync();
+  await compare.same("the cart with whole lines", 200, bench.at(guestCart, "nobody", { headers: by(owner) }), { told });
 }
 
 /** An account changes the carts it has claimed with its own, and nobody else does. */

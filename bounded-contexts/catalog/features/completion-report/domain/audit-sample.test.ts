@@ -100,6 +100,7 @@ describe("catalogAuditSampleForm", () => {
     ["single", "singles"],
     ["card", "singles"],
     ["booster-box", "sealed"],
+    ["collector-booster-box", "sealed"],
     ["elite-trainer-box", "sealed"],
     ["starter-deck", "sealed"],
     ["commander-deck", "sealed"],

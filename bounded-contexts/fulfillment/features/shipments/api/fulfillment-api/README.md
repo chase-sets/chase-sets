@@ -1,17 +1,21 @@
 # Fulfillment API
 
 Sixteen reads of the shipments an account is sent and sends, of what it picks, of how it ships, of what
-comes back to a facility, and of what an operator asks about a seller, and twenty-one changes: eight of a
-shipment, two of the lists a seller picks from, three of the packages of a label batch, three of how one
-ships, what an operator lets a seller do, and four of what a facility takes in, under `/api/marketplace`, for the
+comes back to a facility, and of what an operator asks about a seller, and forty changes: ten of a
+shipment, two of the lists a seller picks from, nine of a seller's label batches, six of the labels that bring
+an order back, two of where a channel's order ships, three of the packages of a batch, three of how a seller ships,
+what an operator lets a seller do, and four of what a facility takes in, under `/api/marketplace`, and what
+EasyPost reports of parcels and refunds, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
-hands routes back: `fulfillment:writes` all twenty-one changes, or a single one by its name, such as
+hands routes back: `fulfillment:writes` all forty-one changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
-Nothing here asks a carrier, keeps a file, or buys, prices or voids postage. Where the TypeScript API
-writes while it reads, this leaves the request to it (points 9 and 15 of what it refuses).
+Ten changes ask EasyPost: a shipment's label is bought or voided, and the labels of a batch and those of a return
+are priced, bought, checked and voided. A sheet of labels is made of the files EasyPost keeps, and nothing here
+keeps one. Where the TypeScript API writes while it reads, this leaves the request to it (points 9 and 15 of what
+it refuses).
 
 | Route | Handler |
 | --- | --- |
@@ -33,7 +37,8 @@ writes while it reads, this leaves the request to it (points 9 and 15 of what it
 | `GET /operations/accounts/{accountId}/unshipped-orders` | `unshipped.rs` |
 
 The changes of a shipment are below `/account/sales/shipments/{id}`. Their handler is `changes.rs`, and
-`packing.rs` decides them.
+`packing.rs` decides them. The two of its label have `labels.rs`, with `label_request.rs` for what is asked
+for and `label_operations.rs` for the row that says who may ask the carrier.
 
 | Route | What it asks for |
 | --- | --- |
@@ -45,6 +50,8 @@ The changes of a shipment are below `/account/sales/shipments/{id}`. Their handl
 | `POST /return` | It came back, with a `reason` |
 | `POST /exception` | It is held up: an `exceptionType` with `notes` |
 | `POST /cancel` | It is not sent, because its order was cancelled |
+| `POST /label/purchase` | Its label is bought, by the shipment's plan or by the `serviceLevel`, addresses and package sizes in the body |
+| `POST /label/void` | Its label is voided, and its refund asked for |
 
 The other changes are these.
 
@@ -52,6 +59,23 @@ The other changes are these.
 | --- | --- | --- |
 | `POST /account/sales/channel-picks/preview` | What a list of these orders would be. It stores nothing | `pick_session.rs`, `pick_list.rs` |
 | `POST /account/sales/channel-picks/session` | A list is opened where it was left, or what was counted of it is saved | `pick_session.rs`, `pick_list.rs` |
+| `POST /account/sales/channel-postage/ready` | The orders to choose from for labels, and the batches that are not finished. It ends a purchase that waited for its package | `postage.rs`, `pick_queue.rs`, `channel_labels.rs` |
+| `POST /account/sales/channel-postage/preview` | The labels of a selection with their prices, before any is bought. It keeps the prices, and the selection when the wallet cannot pay for all | `label_review.rs`, `review_words.rs`, `label_orders.rs` |
+| `POST /account/sales/channel-postage/buy` | The labels of a review its seller confirmed are bought, as many as one request can. Sent again, it goes on with the rest | `label_purchase.rs`, `label_operations.rs`, `channel_labels.rs` |
+| `POST /account/sales/channel-postage/check` | It is found out what came of a label nobody has the answer for | `label_check.rs`, `label_purchase.rs` |
+| `POST /account/sales/channel-postage/void` | A label that was bought goes back to the carrier | `label_void.rs`, `label_check.rs` |
+| `POST /account/sales/channel-postage/batch` | How a batch stands. It stores nothing | `postage.rs`, `label_words.rs` |
+| `POST /account/sales/channel-postage/documents` | The packing slips of a batch, and which packages its sheets of labels have. It may keep a corrected address longer | `label_slips.rs`, `label_plan.rs` |
+| `POST /account/sales/channel-postage/labels` | The labels of a batch of one size and mode as one PDF, by `part`. It stores nothing | `label_sheets.rs` |
+| `POST /account/sales/channel-postage/drop` | Another label for an order is given up before it is bought | `postage.rs`, `channel_labels.rs` |
+| `POST /account/sales/channel-postage/ship-to` | Where a channel's order ships, and whether the seller may correct it. It may keep a correction longer | `ship_to.rs`, `pick_sources.rs` |
+| `POST /account/sales/channel-postage/ship-to/correct` | The address of such an order is corrected, or the marketplace's is used again | `ship_to.rs` |
+| `POST /account/sales/channel-postage/return-label` | An order's return labels, and whether another can be bought. It stores nothing | `return_labels.rs`, `return_words.rs` |
+| `POST` to `/find` below it | The seller's shipped orders with one number. It stores nothing | `return_labels.rs` |
+| `POST` to `/review` below it | What one return label costs from the buyer's address the seller typed. It stores nothing | `return_labels.rs` |
+| `POST` to `/buy` below it | The return label reviewed is bought | `return_labels.rs`, `label_sale.rs` |
+| `POST` to `/check` below it | It is found out what came of one nobody has the answer for | `return_labels.rs`, `label_check.rs` |
+| `POST` to `/void` below it | One that was bought goes back to the carrier | `return_labels.rs`, `label_void.rs` |
 | `POST /account/sales/channel-postage/packages/{packageId}/pack` | A package with a label is packed: all of it, or its lines by `counts` | `packages.rs`, `package.rs` |
 | `POST` to `/ship` below `/account/sales/channel-postage/packages` | These packages left | `packages.rs`, `package.rs` |
 | `POST /account/sales/channel-postage/packages/{packageId}/write-back/{recordId}/retry` | A channel that refused what it was told of a parcel is told again | `packages.rs`, `package.rs` |
@@ -64,10 +88,21 @@ The other changes are these.
 | `POST /operations/return-intake/{returnShipmentId}/corrections` | What was written down wrong about a parcel that was taken in | `intake.rs` |
 | `POST /operations/return-intake/unidentified/{unidentifiedPackageId}/reconcile` | Which return a parcel without a name belongs to | `intake.rs` |
 
-The host relays the rest: the other changes, the carrier's webhook, and
+`POST /api/fulfillment/provider/postage/webhooks` is where EasyPost reports. `webhook.rs` checks who sent a report and
+reads it, and `carrier_events.rs` stores it and does what it says, by the rules of the
+[worker's job](../carrier-event-retry-runner/README.md) that tries it again.
+
+The host relays the rest: the other changes, and
 `POST /operations/return-intake/evidence`, which draws a picture anew before it is kept.
 
 A test names every route that is relayed, and fails when the TypeScript gains one that is in neither list.
+
+`for_attention.rs` answers no route. It tells the [seller
+desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README.md) of Marketplace which
+shipments are not on their way, how many orders of other channels are ready for a label or wait for the
+seller first, and how many packages have a label and are not marked shipped. When an order has to be
+prepared before it can be counted, or without the carrier's account, it leaves the count to the
+TypeScript API.
 
 ## Who may read what
 
@@ -130,6 +165,57 @@ A test compares the columns kept from a buyer with those the TypeScript names.
 What other contexts do about a change follows from its event alone, so it does not depend on which host
 stored it.
 
+## How a label is bought and voided
+
+1. The host needs `EASYPOST_API_KEY`, and `EASYPOST_MODE` where the key is not a test key. `EASYPOST_API_BASE_URL` is for
+   tests. Without a key both routes are left to the TypeScript API. The key is only sent to EasyPost.
+2. The `Idempotency-Key` names one operation of the seller's, a row of `fulfillment_postage_label_operations`.
+   It is stored as `invoking` and committed before EasyPost is asked. When that commit is not certain, nothing is
+   asked.
+3. A label's place has one operation at a time: a purchase that is under way, or whose outcome is not known, keeps
+   every other key out. Its row says so in the database, whichever host or worker made it.
+4. EasyPost is asked once. An answer that is not known for certain, such as one that never came, leaves the
+   operation `ambiguous`. No request asks again: the [reconciliation](../postage-operation-runner/README.md) looks
+   up what became of it.
+5. Only a clear refusal before anything was sold ends the operation, and the seller may then buy with a new
+   key. The shipment records why.
+6. What was bought is stored first, and then recorded on the shipment in one transaction with the end of the
+   operation. When the second step does not happen, a repeat with the same key does it, or the reconciliation does.
+7. A label without the insurance its postage policy asks for is not used. Its operation is closed and its void
+   reserved in one statement, and the seller is told to buy again.
+8. A repeat with the same key is told what became of the first request, and asks nothing. The key with another
+   request is refused, and so is a key that made another step of the shipment.
+9. An address other than the shipment's own needs an `overrideReason`. The shipment records both addresses, the
+   reason, who asked and when. What the plan's postage policy does not allow is refused before the carrier is
+   asked.
+10. A label is voided with the account it was bought with. One of another account or mode is refused.
+11. What the seller pays for a shipment's label is not decided here. Its purchase and its void read and change no
+    balance.
+12. While a dispute of the payment holds the order, and once it was lost, no label is bought for it: 409
+    `payment_disputed`. That is looked at before the operation is stored, and again just before the carrier is asked.
+    An order held in between gets the same answer, and its operation ends as `payment-disputed` without a request to
+    the carrier. When something fails on our side before the carrier is asked, the operation ends as
+    `failed-before-carrier`, and the seller can start a new one. A repeat of an earlier purchase is still told what
+    became of it, and a label may still be voided.
+
+## How the carrier's reports are taken in
+
+1. The host needs `EASYPOST_WEBHOOK_SECRET` beside the account's key. Without either it relays every report. The secret
+   is in no answer and no log.
+2. A report is looked at only when it was signed with that secret, for this path, not more than a minute ago and not more
+   than 30 seconds ahead. What the signature says is compared in constant time. Nothing is stored of any other.
+3. A report is stored first, under its own id and with a hash of what it says. The same id again does nothing when the
+   report is done, and with another hash it never does anything.
+4. Then this request takes it for a minute, and does all that it says in one transaction with its end: what the shipment or
+   the return records, how the void ended, and the receipt of a return's scan. What another writer came before, or what the
+   database refused, is tried three times.
+5. A report that finds no shipment and no return stays `unmatched`, and one whose request failed stays as it was stored.
+   The worker's job tries both again, for two and a half days. EasyPost sends a report again too until it is answered
+   with 200.
+6. A report whose rows contradict each other is set aside as `quarantined`, as in the TypeScript.
+7. An event is stored for the seller of the shipment, or for the platform where it is a return's, by nobody's request, so
+   it has no trace.
+
 ## What a seller picks
 
 1. An order is ready to pick while its channel shows it as ready to ship, the stock it took is recorded, and
@@ -146,10 +232,213 @@ stored it.
    and `replace` in the request. Otherwise it is 409 `selection_in_use`.
 6. How somebody last sorted is theirs alone. Opening a list with another `sort` stores it.
 
+## How a seller's label batches are told
+
+1. A batch is what a seller confirmed once, named by its `attempt`. How each package stands is read from its purchase in `fulfillment_postage_label_operations`, so
+   a batch is told the same whichever host or worker bought it.
+2. A batch is read only by the seller who confirmed it, and only while each of its orders is still theirs.
+   All need `fulfillment.view`, and `drop` needs `fulfillment.manage` too. None asks
+   EasyPost for anything, but all are left to the TypeScript API while the host has no account there: which
+   labels count is a matter of the account's mode.
+3. `ready` tells the orders to pick without those that have a label or one that is being bought, and up to five
+   batches with something to buy, to check or to send, the newest first. An order whose label is bought for
+   another order's package has a purchase of its own that waits for that one. `ready` ends it once the other
+   was bought or was not.
+4. Only another label for an order that had one is dropped, and only while its purchase did not begin. When
+   nobody recorded the purchase yet, it is recorded first and then closed, so that a confirmation that arrives later
+   finds it dropped. A purchase that begins takes the same claim, so it is either bought or dropped.
+5. A purchase that is dropped is closed in three steps: why it closes, then the money held for it in the
+   seller's wallet is returned, then its end. When a step does not happen, the next request or the reconciliation
+   goes on from there, and the money is returned once. A test account holds none.
+6. A label that was confirmed more than 15 minutes ago and has no purchase is never bought. Dropping it stores
+   nothing.
+
+## How labels are reviewed before they are bought
+
+1. `preview` needs `fulfillment.view`. It plans a label for each order of the selection as it stands now, with the
+   seller's preferences and the postage policy in force, and says why an order gets none. Orders that go to the same
+   place share a package, unless one of them is to ship on its own.
+2. EasyPost is asked for the price of each package. That creates a shipment there and buys nothing. With an account
+   that is no test account it is only asked where `CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED` is on. Elsewhere the
+   review says that labels are not sold here, and asks nothing.
+3. Eight prices are asked for at a time, and none is begun after 20 seconds. Then the answer says how many there are,
+   in `quoting`, and the same request with its `attempt` goes on from there. Prices are kept in the events of the
+   review for 15 minutes, by a hash of all that is asked of the carrier. When they cannot be kept, there is no review.
+4. The `digest` names what the seller saw: the orders at their versions, the packages, their prices and which of them
+   the wallet pays for. `buy` compares it.
+5. The wallet is only read, and only with an account that is no test account. Nothing is held for a review. When the
+   wallet does not pay for every package, the selection is kept, and a request with nothing but the `attempt`
+   reviews it again.
+6. An `attempt` that was confirmed already is not used again: the review gets another.
+7. Another label for an order that has one is reviewed alone, as a `replacement` or as a `second-box`. An eBay order
+   gets no second box, because eBay keeps one tracking number for a line.
+8. The addresses are in no answer, event, error or log. What a review keeps names an address only by the hash.
+
+## How the labels of a batch are bought
+
+1. `buy` needs `fulfillment.manage`. It names a review by its `attempt` and `digest`, with the selection that was
+   reviewed. The selection is planned again first. When the digest is another by now, or not every price is known,
+   it is 409 `rates_changed` with the new review in `preview`, and nothing is stored or bought.
+2. A confirmation is stored once, before anything is bought. The same one sent again goes on with the same batch,
+   and another one with that `attempt` is refused. One with more than 100 orders or 60 KiB is stored in up to
+   16 parts, all in one transaction. When it is sent twice at once, the request whose own review is refused looks
+   for the batch of the other one, and goes on with that.
+3. A request buys four packages at a time and begins none after 8 seconds. The answer tells the batch as it stands,
+   and the same request goes on with the rest. Only the packages the wallet paid for in the review are bought.
+   The host answers 503 after 30 seconds. What the request began still goes on to its end, and the same request
+   sent again tells what came of it.
+4. Each package has one purchase, a row of `fulfillment_postage_label_operations`, whichever host or request came
+   first. Every other order of the package gets a row of its own that waits for that one, so that no other label
+   can be bought for it. Only who holds the claim of the purchase goes on with it.
+5. Once a purchase has its orders, everything is looked at again: that they are still to be shipped, unchanged since
+   the confirmation, at the addresses reviewed, with the same parcel and service, and that no other purchase has
+   them. A corrected address is compared under the lock a correction takes. Any difference ends the
+   purchase, and the seller reviews the order again.
+6. The price is held in the seller's wallet before the carrier is asked. A test account holds and charges nothing.
+   With an account that is no test account nothing is bought unless `CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED` is on.
+7. One shipment is made at the carrier for a purchase and recorded there. Every later request uses that one, and
+   the carrier sells a shipment one label at most.
+8. The purchase says `invoking`, and that is committed, before the label is asked for. When the commit is not
+   certain, nothing is asked. EasyPost is asked once. When its answer is not known for certain, the purchase is
+   `ambiguous`, and `buy` does not ask again: `check` or the [reconciliation](../postage-operation-runner/README.md)
+   finds out what became of it. A label that costs more than its review said is not bought.
+9. A label is stored first, and then charged and recorded on its orders. When the second step does not happen, the
+   next request or the reconciliation does it, and it is charged once.
+10. A label without the insurance that was asked for is not used and not charged. Its void is reserved in the
+    transaction that takes it from its purchase, and EasyPost is asked for the refund once nothing is held for it.
+11. When something cannot be read or stored, no other package begins in that request. When only the state of a
+    package's orders cannot be told now, that package waits, and the others go on. A purchase that did not say
+    `invoking` yet is let go of at once then, so the next request goes on with it. The TypeScript API lets
+    some of them wait until their claim lapses.
+12. Another label for an order that has one is only begun within 15 minutes of its confirmation. After that its
+    purchase ends.
+
+## How a label is checked and voided
+
+1. `check` and `void` name a batch by its `attempt` and a package by its first order's `recordId`. Both need
+   `fulfillment.manage`, and answer with the batch as it stands.
+2. `check` settles a purchase that is `ambiguous`, or that says `invoking` after its claim lapsed. EasyPost is asked
+   for the one shipment the purchase named. A label on it is stored and charged, and one without its insurance is
+   given back as when it is bought.
+3. A label EasyPost refunded already is not charged: its purchase closes and what was held goes back. While a refund
+   is undecided, nothing is charged and nothing closes.
+4. A shipment without a label is bought now, under the claim of its purchase, but only when its package can still be
+   bought exactly as reviewed and its price is held. Any other answer than a label leaves the purchase as it is, for
+   the next check or the reconciliation. No check makes a second shipment.
+5. A purchase whose label was stored and not charged is charged. In any other state `check` changes nothing.
+6. `void` takes a label that was bought with this account, in this mode, and whose package was not sent off. Its void
+   is stored under the lock of its purchase, which marking the package shipped takes too, and before EasyPost is
+   asked. There is one void for each label. Asked again, `void` goes on with that one. It is read under that lock
+   and only stored where there is none, so requests about one label at once never wait for each other in a circle.
+   A request that waited until the label was given up tells how its void stands.
+7. Once EasyPost takes the request, the purchase closes, with the places of the package's other orders, so that each
+   order can have a new label. The postage goes back to the wallet once, when EasyPost says that it is refunded.
+   Until then the void stays open for the [reconciliation](../postage-operation-runner/README.md).
+8. A label EasyPost refuses to refund stays bought and can be used. With `withoutRefund` its seller gives it up all
+   the same, and pays for it. The label of a test account is always given up.
+9. When EasyPost does not answer, the void is stored, the package says so, and the reconciliation asks again.
+
+## How a label brings an order back
+
+1. A return label goes from the buyer to the place the order shipped from. It is a purchase of its own kind: no
+   read that ships an order, counts its labels or tells a channel of a parcel finds it. All six routes need
+   `fulfillment.view`, and `buy`, `check` and `void` need `fulfillment.manage` too.
+2. The buyer's address is the one the seller types. It goes to EasyPost with the review and with the purchase, and
+   is told back by the review alone. It is in no table, event, error or log: the purchase keeps the hash of all that
+   was asked of the carrier.
+3. An order has room for one when it was sent, was planned as one package, and every line shipped from places with the
+   same whole address. With a test account, where nothing ships, its test label is enough. Each label it has had must be
+   given back: a label that is being bought, is not known yet, or can be used keeps the next one out.
+4. The parcel is of the order's planned size and weight, and no smaller than USPS takes. It has no insurance and no
+   signature.
+5. The `digest` of a review names the order, the hash of what is asked of the carrier, the price, and the return labels
+   the order had. A confirmation with any of them changed is 409 `cannot_buy`, and nothing is stored.
+6. A purchase holds the place of the next return label after those the order had. Of all that are confirmed at once one
+   is bought. The others are recorded as closed, and are told as not bought.
+7. It is bought by the same steps as a label of a batch (points 6 to 9 there): the price is held first, one shipment is
+   made and named, `invoking` is stored, and only then is that shipment bought. The same `attempt` sent again
+   goes on with the same purchase. One that did not begin within 15 minutes is closed.
+8. `check` settles it as a label of a batch is settled, and pays it as whoever confirmed it. Without a label on its
+   shipment the same shipment is bought. One that never began is closed.
+9. `void` stores one void for each label, under the lock of its purchase, before EasyPost is asked. The purchase stays
+   as it is, and the void says how the label stands. A label the carrier does not refund can still be used.
+
+## What the packing slips of a batch say
+
+1. `documents` tells one slip for each package, in the order of the batch, and which packages each sheet of
+   labels has. A sheet is of one size and one mode, for each hundred packages, so a part always names the
+   same packages. Nothing is bought.
+2. A package with an order that cannot be read any longer, or that was cancelled, has no slip and is counted in
+   `omittedCount`.
+3. A slip has the address its label was bought for. A correction cannot change while the label stands, so when the
+   marketplace gives another address since, the slip still has the corrected one.
+4. A slip names a sender only when it is the one the label was bought with: an address of the order or of its
+   place that has the hash the confirmation kept. A batch from before that hash is planned again, and its sender
+   told when all that was asked of the carrier is the same. Otherwise `shipFromMissing` says why there is none.
+5. What each card is comes from the same sources as the pick list. When they cannot be read, a line has only
+   what its order says, and `cardDetailsIncomplete` is set. The slip of a second box lists no cards.
+6. How a package was packed and sent, and what its channel made of it, is read from the package's own events.
+
+## How labels are put on a sheet
+
+1. `labels` answers one PDF with a page of the stock's size for each page of each label: 4 by 6 inches for a parcel,
+   7 by 3 for a letter. A label is turned when it lies the other way, scaled to fit and centred. It has the packages
+   that `documents` counts for that sheet. No label is left out: when one cannot be had, there is no sheet.
+2. A label is read only from the host that EasyPost keeps its files on, over HTTPS, without the key, and no redirect
+   is followed. It has 15 seconds and at most 5 MiB, and all of a sheet have 32 MiB and 250 pages. Four are asked
+   for at once and read together once there is room for all four. The next four follow when these are drawn.
+3. A label may be a PDF, a PNG or a JPEG, by its first bytes. A JPEG goes into the sheet as it is, and so does
+   the packed picture of a PNG in gray, in colors or of a palette, for a PDF knows how a PNG prepares its rows. A PNG
+   of 16 bits, with something seen through or stored in passes is decoded, row by row but for the last, and packed
+   again.
+4. An image has at most 40 million points. One that is larger or damaged is 503 `labels_unavailable`: a PNG has
+   every chunk up to its end, each that carries the picture with a right checksum, and unpacks to exactly its
+   points; a JPEG has a frame, a scan and an end mark. A whole PNG that takes more than three times its size and
+   256 KiB when it is packed again, or whose rows or palette are not what a PDF can show, is left to the
+   TypeScript API.
+5. What a PDF says is not believed. `label_sheets/document.rs` finds its objects where they stand, reads no table of
+   where they should be and looks up no length. They stay the bytes they are, and what a page refers to is copied
+   word by word. Limits hold for one document: 20,000 objects, those that are replaced later counted too, 2 MiB in
+   all its streams of objects, 2 MiB in the pages made of several streams, 64 MiB read again for what it refers to
+   more than once, 128 brackets in each other, 512 KiB for one object without its stream, and on the sheet twice
+   its own size and 256 KiB.
+6. A PDF with a password, and one that passes such a limit, is left to the TypeScript API with the whole request.
+   So is one whose page is made of several streams, or whose streams of objects are packed, in another way than
+   plain Flate, and one that lists a page twice. Nothing was stored by then.
+7. A sheet takes as much of the host's memory as it needs, and counts all of it before it is taken: the documents on
+   their way, one document's limits, and the sheet so far. It is kept and sent in parts, so there is never a second
+   copy of it, and its answer has no `Content-Length`. The most a request may have is the room for large answers,
+   32 MiB of a host with 128. A sheet that needs more is left to the TypeScript API. With a larger room the same code
+   makes larger sheets, up to the 32 MiB of labels.
+8. A label is drawn on a thread of its own, which nothing stops from outside. So it looks whether its caller has
+   left at each object, piece of a picture and row, and ends there. Until then it keeps the document, the sheet so
+   far and the picture it is at, although the request's room was given back. The longest step is a PNG stored in
+   passes, which is decoded in one piece of at most 32 MiB.
+
+## Where a channel's order ships
+
+1. Only the address of a TCGplayer order can be corrected here, and only before its label is bought. It is the one
+   the order's own record has, or that of the seller's latest accepted read of the order, which Channels keeps.
+   No channel is asked. Where the seller has no TCGplayer connection of that name, the TypeScript API asks
+   the channel, and gets the request whole. eBay keeps its addresses, so this only says so.
+2. A correction is one row beside the marketplace's address, which never changes. It names that address by a hash,
+   its `basis`. When the marketplace gives another address, neither is used until the seller chooses.
+3. A change names the revision and the basis its page showed. If either is another by now, it is 409
+   `address_stale` and nothing is saved. While a label is bought, being bought or not yet known it is 409
+   `address_locked`. Both have the address as it stands in `shipTo`. A change that is sent again with its
+   `attempt` is told as saved.
+4. The row and its event are stored in one transaction, which holds the same lock per order as a purchase of the
+   label. So a change is either seen by the purchase or refused because of it.
+5. A correction is deleted 90 days after the marketplace's address beside it was received. If that was a day ago or
+   longer and there is a later read of the same address, the correction is kept as long as that one. That is
+   the only thing `ship-to` and `documents` store. When a correction was deleted, its last event says so, and the
+   order ships nowhere until the seller chooses again.
+6. Names and addresses are in the answers and in the seller's own row. No event, error or log has one: the
+   event names only which parts changed.
+
 ## How a package is packed and sent
 
-1. A package is one label of a batch the seller confirmed, named by the `attempt` of that confirmation. Its
-   label is bought by the TypeScript. What it holds and what was done to it are read from the events of the
+1. A package is one label of a batch the seller confirmed, named by the `attempt` of that confirmation. What it holds and what was done to it are read from the events of the
    batch, of its orders and of its own, so nothing waits for a page to be up to date.
 2. A batch is read only by the seller who confirmed it, and only while each of its orders is still theirs.
 3. A package is packed, and a channel told again, at the version the caller saw. Otherwise it is 409
@@ -207,21 +496,38 @@ that API keeps the pictures in a folder, or in the bucket of `CATALOG_ASSET_STOR
 in production: give this host that bucket under the names above. No environment gives it a bucket today, so all
 three are still relayed.
 
+## What Checkout asks
+
+Before a Sell List is confirmed Checkout asks whether the seller ships as they saved it, and which labels they can make:
+`Setups::resolved`. Both answers are of one read, so of one revision of the setup. For an account that is active and
+saved its setup before Fulfillment knew that, shipping is turned on first, as it is when the account opens its settings.
+
+A guest's Sell List becomes that of an account when its seller signs in. Checkout's native route asks
+`for_checkout.rs` to end the guest's setup first, as the TypeScript does in its own process. It is one event of
+the setup, stored under the same lock as every other change of it. For the same account it is stored once, and
+another account is refused. Checkout asks here even where the environment does not name `fulfillment`. It needs
+`SELECT` on `fulfillment_account_pages`, `event_store_events` and `event_store_streams`, `INSERT` on the last
+two, `UPDATE` on `event_store_streams`, and `USAGE` on the sequence `event_store_events_global_position_seq`.
+
 ## Database access
 
 The host reads `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_CATALOG`, `DATABASE_URL_CHANNELS`,
-`DATABASE_URL_IDENTITY`, `DATABASE_URL_INVENTORY` and `DATABASE_URL_ORDERING`, besides what every context
-needs. Its login needs `SELECT` in the databases of the others on:
+`DATABASE_URL_IDENTITY`, `DATABASE_URL_INVENTORY`, `DATABASE_URL_ORDERING` and `DATABASE_URL_SETTLEMENT`,
+besides what every context needs. Its login needs `SELECT` in the databases of the others on:
 
 1. Ordering: `ordering_postage_policy_pages`.
 2. Identity: `event_store_events`.
 3. Channels: `channel_fulfillment_orders`, `channels_connection_facts`, `channel_order_lines` and
-   `channels_ebay_order_lines`.
+   `channels_ebay_order_lines`. For where an order ships also `channel_connections`,
+   `channel_fulfillment_observations` and `channel_connector_inbound_payloads`, which holds buyers' addresses.
 4. Inventory: `inventory_channel_sku_links` and `inventory_storage_locations`.
 5. Catalog: `catalog_items`, `catalog_resolved_product_measures`, `catalog_dimensions`,
    `catalog_dimension_options`, `catalog_external_product_references`,
    `catalog_external_catalog_item_references`, `catalog_source_observations`, `catalog_reference_records` and
    `catalog_reference_record_aliases`.
+6. Settlement: `event_store_events` and `event_store_streams`, for what the seller's wallet has. To hold the price of a label, charge it or return it, it needs
+   `INSERT` on both, `UPDATE` on the second, and `USAGE` on the sequence
+   `event_store_events_global_position_seq`.
 
 In Fulfillment's it needs `SELECT` on:
 
@@ -231,7 +537,7 @@ In Fulfillment's it needs `SELECT` on:
 2. `fulfillment_label_address_override_audit_pages`, `fulfillment_postage_label_operations`,
    `fulfillment_postage_provider_events` and `fulfillment_shipment_tenant_resolutions`.
 3. `fulfillment_return_shipment_operator_pages`, `fulfillment_unidentified_return_package_pages` and
-   `fulfillment_channel_fulfillment_record_tenant_resolutions`.
+   `fulfillment_channel_fulfillment_record_tenant_resolutions`, and `fulfillment_channel_package_pages`.
 4. `event_projection_blocked_streams`, `event_projection_group_generations`,
    `event_projection_group_revisions`, `event_projection_poison_events`,
    `event_projection_recovery_markers`, `event_store_events`, `event_store_streams` and
@@ -242,8 +548,10 @@ For the changes it needs besides:
 1. `SELECT` on `fulfillment_payment_fraud_review_holds`.
 2. `INSERT` on `event_store_events`, and `INSERT` and `UPDATE` on `event_store_streams`.
 3. `USAGE` on the sequence `event_store_events_global_position_seq`.
-4. `UPDATE` on `fulfillment_postage_label_operations`. Nothing here changes it: PostgreSQL asks for the right
-   to lock a row.
+4. `INSERT` and `UPDATE` on `fulfillment_postage_label_operations`.
+5. `SELECT`, `INSERT` and `UPDATE` on `fulfillment_channel_ship_to_corrections`.
+6. For what the carrier reports, `INSERT` and `UPDATE` on `fulfillment_postage_provider_events`, `SELECT`, `INSERT` and
+   `UPDATE` on `fulfillment_return_shipment_provider_events`, and `UPDATE` on `fulfillment_shipment_tenant_resolutions`.
 
 ## What it refuses and what it keeps
 
@@ -307,6 +615,34 @@ Of a change of a shipment:
    repeats the rule that was broken.
 5. A body of more than the host's limit is 413.
 
+Of a label:
+
+1. What a purchase is refused for is 400 `label_purchase_failed`, and what a void is refused for 400
+   `label_void_failed`. That holds for a failure on our side too, whose cause only the log has.
+2. JSON that only JavaScript reads is left to the TypeScript API, before anything is stored.
+3. After EasyPost answered, a step that meets a failing database or another writer is tried again for up to 20
+   seconds. The TypeScript tries once and leaves the rest to the reconciliation.
+4. The refund of a label without its insurance is asked for by the reconciliation. The TypeScript asks at
+   once too.
+5. Rates that name no shipment of the carrier's end the purchase before anything is bought. The TypeScript asks
+   for the label of a shipment called `null`.
+6. The end of an operation and what the shipment records of it are stored together. The TypeScript stores
+   one after the other.
+
+Of what the carrier reports:
+
+1. A report whose signature, or a header of it, is missing or wrong is 400 `postage_webhook_rejected`, which says why.
+   One that was signed for another path or at another time is 500 `postage_webhook_processing_failed`, and so is all that
+   fails on our side. Only the log has the cause.
+2. A report that is no JSON, or whose time or body only JavaScript reads, is left to the TypeScript API, before anything
+   is stored.
+3. What a shipment or a return refuses to record is 500 in general words. The TypeScript repeats the rule that was broken.
+4. When the void it is about moved while the report was taken in, the void is read again. The TypeScript sets the report
+   aside as `quarantined`.
+5. When the scan of a return is refused, nothing of it is kept but the report itself. The TypeScript keeps a receipt of
+   the scan that says nothing.
+6. When the worker took the report over meanwhile, the answer is 200 with `pending`.
+
 Of the others:
 
 1. Preferences that are no whole set, or that name no version, are 400 `validation_failed`. One outside the
@@ -334,15 +670,59 @@ Of the others:
 8. What is asked of packages and cannot be read is 400 `validation_failed`. What a package does not allow is 409,
    and the words for it are its `code`. A database that fails, or something stored that cannot be read, is 500.
    The TypeScript answers 409 to those too, except when packages are sent.
-9. The packages that were left are told in the order they were asked for. The TypeScript tells them as they
+9. What is asked of label batches and cannot be read is 400 `validation_failed`. A batch that is not the seller's
+   is 404 `not_found`. A cursor after an order that is not ready any more, and a drop of a batch that is no
+   other label, are 409 `selection_unavailable`. A drop that comes too late is 200 with the notice
+   `drop-refused` and the batch as it stands. A caller without a session is sent on for `ready`, as for the
+   orders to pick. A confirmation that misses a part is 500, and is left out of `ready`.
+10. The packages that were left are told in the order they were asked for. The TypeScript tells them as they
    come.
-10. A picture is named by an id and a digest of letters and digits, as the TypeScript API names it. One with
+11. A question about where an order ships that cannot be read is 400 `validation_failed`, and an address that no
+   label prints 400 `address_invalid`, with its wrong parts in `invalid`. A correction that only JavaScript
+   reads as JSON is left to the TypeScript API, because it may name such a part. An order that does not wait to be
+   shipped by this seller is 409 `selection_unavailable`. Where the marketplace's address or the correction
+   cannot be read, it is 503 `address_unavailable`.
+12. The marketplace's address and when it was received are read once for a correction. The TypeScript reads
+   them again before it saves, and refuses the change as stale if they are others by then. A read that arrives in
+   that moment is seen here by the next request, which tells the seller that the address changed.
+13. The slips of a batch with an order whose address only its channel has are left to the TypeScript API, before
+   anything is stored. Where Fulfillment's own corrections cannot be read, this is a 500. The TypeScript API
+   tells the slips then, without the addresses that may have been corrected.
+14. A review that cannot be read is 400 `validation_failed`, and an `attempt` of which nothing was kept is 404
+   `not_found`. When an order of the selection is not to be shipped by this seller any more, it is 409
+   `selection_unavailable`. When what a label is planned with cannot be read, it is 503 `sources_unavailable`. A
+   review with an order whose address only its channel has is left to the TypeScript API, before the carrier is asked
+   and before anything is stored.
+15. A confirmation that cannot be read is 400 `validation_failed`. One of an `attempt` that was confirmed with another
+   digest or selection is 409 `selection_unavailable`. A review that is not what was confirmed is 409 `rates_changed`, and one
+   that buys nothing 409 `cannot_buy`, both with the review as it is now in `preview`. A batch that does not fit 16
+   parts is 400 `too_many`. What a review is refused for, a confirmation is refused for too.
+16. A batch with a package to buy next whose address only its channel has is left to the TypeScript API, before
+   anything is stored. The first 40 packages that are not bought are looked at for that. When such an order comes
+   later in the batch, its package waits for the next request.
+17. Where the orders of a package cannot be read at the moment, the package waits. The TypeScript fails the request.
+18. A label that was bought is tried to be stored for up to 20 seconds. After that the reconciliation finds it on its
+   shipment.
+19. A check or a void that cannot be read is 400 `validation_failed`, and one of a batch that is not the seller's 404
+   `not_found`. A label that cannot be voided is 409 `not_voidable`. A check of a package that would have to be bought
+   now, and whose address only its channel has, is left to the TypeScript API before anything is stored.
+20. A picture is named by an id and a digest of letters and digits, as the TypeScript API names it. One with
     anything else in either, or for a facility without a name, is told as one that is not there.
-11. A picture that a page has without its type, or with one that is none of JPEG, PNG and WebP, is 500, and so
+21. A picture that a page has without its type, or with one that is none of JPEG, PNG and WebP, is 500, and so
     is one whose end is no time. The TypeScript API sends both. Nothing stores one. The policy a picture comes
     with is the one of every answer here, `default-src 'none'; frame-ancestors 'none'`, which allows nothing in it
     to run. The TypeScript API's says `sandbox` instead of the second half.
-12. The time of a picture without a zone, which nothing writes, is left to the TypeScript API.
+22. The time of a picture without a zone, which nothing writes, is left to the TypeScript API.
+23. Whatever is asked of return labels and cannot be read is 400 `validation_failed`, and an address no label prints
+   400 `address_invalid` with its wrong parts in `invalid`. An order or a label that is not the seller's is 409
+   `selection_unavailable`, an order that has no room for one 409 `return_blocked` with how it stands in `returns`,
+   and a label that cannot be given back 409 `not_voidable`. Without a price it is 503 `rates_unavailable`. A review or
+   a confirmation that only JavaScript reads as JSON is left to the TypeScript API, because it may name such a part.
+24. A page of a label's PDF whose sides do not begin at 0 is drawn from where they begin. A PNG that can go on
+   the sheet as it is packed does, where the TypeScript writes three colors of eight bits for each of its points. What
+   is printed is the same.
+25. A wallet that is not set up is a failure of this host's configuration, so a review never says that wallet payments
+   are off. The TypeScript API does.
 
 A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API, as the
 host's README says. One that finds no connection is told what its handler makes of a database that fails.
@@ -351,6 +731,15 @@ host's README says. One that finds no connection is told what its handler makes 
 
 `deployables/platform-api/__tests__/native-fulfillment-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
-compares the status, headers and body of each answer. It is run like the one for
+compares the status, headers and body of each answer. `native-fulfillment-labels-parity.test.ts` does it for a
+shipment's label, `native-fulfillment-postage-parity.test.ts` for label batches,
+`native-fulfillment-documents-parity.test.ts` for their packing slips,
+`native-fulfillment-previews-parity.test.ts` for the reviews before them,
+`native-fulfillment-purchases-parity.test.ts` for buying what was reviewed,
+`native-fulfillment-voids-parity.test.ts` for what becomes of a label after that, each with a `-paid-parity` test
+beside it for a wallet that pays, and
+`native-fulfillment-ship-to-parity.test.ts` for where an order ships, each side with a stand-in for EasyPost of
+its own, and `native-fulfillment-webhook-parity.test.ts` for what EasyPost reports, signed with a secret of the
+test's. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.

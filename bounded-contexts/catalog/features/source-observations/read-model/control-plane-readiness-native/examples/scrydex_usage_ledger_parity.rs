@@ -101,31 +101,9 @@ impl WireTransaction {
     }
 }
 
-impl CountLedgerWriteTransaction<io::Error> for WireTransaction {
+impl CountLedgerTransaction<io::Error> for WireTransaction {
     async fn lock_headroom(&mut self, statement: CountLedgerLock) -> io::Result<()> {
         self.ack(json!({"kind":"lock","sql":COUNT_LEDGER_LOCK_SQL,"params":[statement.binding()]}))
-    }
-
-    async fn read_quote_payload(
-        &mut self,
-        _: CountLedgerQuoteKey<'_>,
-    ) -> io::Result<Option<Box<RawValue>>> {
-        Err(invalid())
-    }
-
-    async fn has_approval(&mut self, _: CountLedgerQuoteKey<'_>) -> io::Result<bool> {
-        Err(invalid())
-    }
-
-    async fn has_result_debit(&mut self, _: CountResultDebitKey<'_>) -> io::Result<bool> {
-        Err(invalid())
-    }
-
-    async fn read_allocations(
-        &mut self,
-        _: CountLedgerQuoteKey<'_>,
-    ) -> io::Result<Vec<CountLedgerAllocationRow>> {
-        Err(invalid())
     }
 
     async fn append_count_event(&mut self, event: CountLedgerAppend<'_>) -> io::Result<()> {
@@ -199,58 +177,11 @@ impl UsageAuthorityReads<io::Error> for WireTransaction {
     }
 }
 
-impl CountLedgerAdmissionTransaction<io::Error> for WireTransaction {
-    async fn count_executions(&mut self, _: CountLedgerQuoteKey<'_>) -> io::Result<u64> {
-        Err(invalid())
-    }
-
-    async fn count_ordinary_debits(&mut self, _: CountLedgerQuoteKey<'_>) -> io::Result<u64> {
-        Err(invalid())
-    }
-
-    async fn has_sealed_approval(&mut self, _: CountSealedApproval<'_>) -> io::Result<bool> {
-        Err(invalid())
-    }
-
-    async fn read_claim_spend(
-        &mut self,
-        _: CountClaimSpendKey<'_>,
-    ) -> io::Result<Option<CountClaimSpend>> {
-        Err(invalid())
-    }
-
-    async fn read_claim_latest(
-        &mut self,
-        _: CountClaimLatestKey<'_>,
-    ) -> io::Result<Option<CountClaimLatestDebit>> {
-        Err(invalid())
-    }
-
+impl UsageLedgerTransaction<io::Error> for WireTransaction {
     async fn write_usage_authority(&mut self, write: UsageAuthorityWrite<'_>) -> io::Result<()> {
         self.ack(json!({
             "kind":"write-authority","sql":USAGE_AUTHORITY_UPSERT_SQL,"params":write.bindings()
         }))
-    }
-
-    async fn read_usage_totals(
-        &mut self,
-        _: UsageTotalsQuery<'_>,
-    ) -> io::Result<Option<UsageTotals>> {
-        Err(invalid())
-    }
-
-    async fn read_recent_allocations(
-        &mut self,
-        _: PreparationAllocationsQuery<'_>,
-    ) -> io::Result<Vec<AllocationRow>> {
-        Err(invalid())
-    }
-
-    async fn read_period_credits(
-        &mut self,
-        _: CountPeriodCreditsKey<'_>,
-    ) -> io::Result<Option<CountPeriodCredits>> {
-        Err(invalid())
     }
 }
 

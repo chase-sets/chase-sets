@@ -2,13 +2,14 @@
 
 The opt-in `native-postgres` feature runs one leased pass, the leased
 replay-only recovery and the operator's blocked-stream retry of each of the
-three Marketplace seller-metrics source groups (target Marketplace, revision 1):
+four Marketplace seller-metrics source groups (target Marketplace, revision 1):
 
 | Group | Source | Subscription version | Checkpoint |
 | --- | --- | --- | --- |
 | `marketplace-seller-metrics-order-source-projection` | Ordering | 1 | `...:ordering:v1` |
 | `marketplace-seller-metrics-shipment-source-projection` | Fulfillment | 1 | `...:fulfillment:v1` |
 | `marketplace-seller-metrics-support-source-projection` | Platform Operations | 2 | `...:platform-operations:v2` |
+| `marketplace-seller-metrics-payment-dispute-source-projection` | Payments | 1 | `...:payments:v1` |
 
 `Group` selects one. This crate has no worker selection, grant, readiness,
 wake or serving change.
@@ -27,14 +28,18 @@ binds, then `refreshSellerBehavioralMetrics` where the incumbent calls it:
 - `support.support-request.resolved` upserts the request source, keeping only
   a known responsibility, and refreshes the payload's seller at the
   resolution time.
+- `payments.payment-disputed` upserts a row for each order of the dispute, as
+  Payments' `dispute-report-runner` reads it, and refreshes the sellers of those
+  orders that have a summary already, in the order of their ids, at the time of the
+  report or of the summary, whichever is later.
 
 The refresh resolves `marketplace.seller-behavioral-metrics` from the active
 policy documents, reads the three counts and upserts the summary.
 `to_fixed_4` reproduces `toFixed(4)`, including its round-up on exact ties
 (1/32 is `0.0313`), and the double-count guard throws as the incumbent's does.
 
-The counts read `marketplace_seller_metrics_payment_disputes`, which a TypeScript group
-writes from Payments, so the login of each group needs SELECT on it. The time to send an
+The counts read `marketplace_seller_metrics_payment_disputes`, so the login of each group
+needs SELECT on it, and that of the dispute group INSERT and UPDATE as well. The time to send an
 order starts again when the last dispute before it left was won. A cancellation while a
 dispute held the order does not count against its seller.
 
@@ -69,13 +74,16 @@ summaries the last applied fact computed, as the incumbent's replay does.
 
 `seller-metrics-native-runner-parity.db.test.ts` runs the example binary
 against the incumbent on separate schemas of one disposable database over the
-same stored facts, applying the three groups in the same order on each side.
-It compares the four tables, the ledgers and quarantine through the launch
+same stored facts, applying the four groups in the same order on each side.
+It compares the five tables, the ledgers and quarantine through the launch
 policy, an active policy that coerces a boolean, missing rows, responsibility
 filtering, handback in both directions, replay in place (including the
 support group's version 2 key), operator rebuild, throws, rejections and an
 invalid policy window with their retries, and a replay that stops on blocked
 streams. A cutover needs the runbook's readiness fingerprint, a read-only
 census of the stored facts and policy documents against the stall cases
-above, and handback rehearsal like any other group. The three groups share
-the summary pages, so they should move together.
+above, and handback rehearsal like any other group. The groups share
+the summary pages. The host serves the first three as `metrics-orders`,
+`metrics-ships` and `metrics-support`, which production lists, and the last as
+`metrics-disputes`, which nothing lists. Each takes its own turn on the
+Marketplace database, so the last can follow by itself.

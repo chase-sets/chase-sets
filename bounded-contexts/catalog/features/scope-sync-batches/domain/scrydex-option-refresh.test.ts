@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import * as cacheCapture from "./scrydex-cache-capture";
 import * as period from "./scrydex-billing-period";
-import { guardDisabledMutant } from "../tests/count-capture-mutants";
+import { guardDisabledMutant } from "../tests/guard-disabled-mutant";
 import { periodAt, syntheticPeriod, periodReserve, periodGateForTest } from "../tests/scrydex-period-fixture";
 import {
   classifyScrydexOptionRefreshRequest,

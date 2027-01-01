@@ -4,9 +4,9 @@
 
 use crate::{
     CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state, list_change,
-    list_confirmation, list_lines, list_review, offer_match, payments, readiness, routes,
-    sell_list, session_cancel, session_change, session_preview, session_start, session_state,
-    sessions, support,
+    list_confirmation, list_lines, list_review, offer_match, others, payments, readiness, routes,
+    sell_list, session_address, session_cancel, session_change, session_preview, session_start,
+    session_state, sessions, support,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -14,12 +14,16 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 const API: &str = include_str!("../../../../../api.ts");
+const AGENTS: &str = include_str!("../../../../../support/ucp-support/checkout.ts");
+const CONFIRMATION: &str =
+    include_str!("../../../../../support/request-support/checkout-confirmation.ts");
 const COMMON: &str = include_str!("../../../../../support/runtime-support/common.ts");
 const GUARD: &str = include_str!("../../../../../support/request-support/checkout-route-guard.ts");
 const SESSION_ROUTES: &str = include_str!("../../route.ts");
 const SESSION_RUNTIME: &str = include_str!("../../runtime.ts");
 const SESSION_READ: &str = include_str!("../../session-read.ts");
 const SESSION_ENTRY: &str = include_str!("../../session-entry.ts");
+const SESSION_ADDRESS: &str = include_str!("../../address-verification.ts");
 const SESSION_DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const SESSION_QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const PREVIEW: &str = include_str!("../../../domain/fulfillment-preview.ts");
@@ -44,7 +48,14 @@ const TERMS_SOURCE: &str =
     include_str!("../../../../../../marketplace/features/offers/api/acceptance-terms-source.ts");
 const OWNER_READS: &str =
     include_str!("../../../../sell-list/read-model/seller-checkout-owner-reads.ts");
+const REVIEW_PLAN: &str = include_str!("../../../../sell-list/api/review-plan.ts");
+const REVIEW_PLANS: &str = include_str!("../../../../sell-list/api/review-plan-store.ts");
+const REVIEW_SELECTIONS: &str = include_str!("../../../../sell-list/api/review-plan-selections.ts");
+const PREPARATIONS: &str = include_str!("../../../../sell-list/api/handoff-preparation.ts");
+const SALE: &str = include_str!("../../../../sell-list/read-model/sale-estimate.ts");
+const LIST_READINESS: &str = include_str!("../../../../sell-list/domain/readiness.ts");
 const CART_ROUTES: &str = include_str!("../../../../cart/api/route.ts");
+const CART_AGENTS: &str = include_str!("../../../../cart/api/mcp.ts");
 const CART_RUNTIME: &str = include_str!("../../../../cart/api/runtime.ts");
 const CART_MERGE: &str = include_str!("../../../../cart/api/cart-merge.ts");
 const CART_CONTRACTS: &str = include_str!("../../../../cart/api/contracts.ts");
@@ -100,9 +111,44 @@ fn hash(text: &str) -> u64 {
     })
 }
 
+/// What an agent is told of its cart, in the words it is told them now.
+#[test]
+fn an_agent_is_told_of_its_cart_in_the_same_words() {
+    use crate::agents::tools;
+    for words in [
+        tools::UNSUPPORTED,
+        tools::NO_DRY_RUN,
+        tools::NOTHING,
+        tools::CONFLICT,
+        tools::CHANGED,
+        tools::AMBIGUOUS,
+        tools::FAILED,
+    ] {
+        assert!(CART_AGENTS.contains(&format!("\"{words}\"")), "{words}");
+    }
+}
+
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CART_AGENTS,
+            "function rejectDryRun(",
+            "\nfunction shippingAddressFromSavedAddress(",
+            0x96f2_2dbf_d260_ec09,
+        ),
+        (
+            CART_AGENTS,
+            "function cartUriParts(",
+            "\n  const selectSavedAddress: McpToolHandler",
+            0x175f_f249_70e2_9d73,
+        ),
+        (
+            CART_AGENTS,
+            "  const readCartResource: McpResourceHandler",
+            "",
+            0x691c_4e5f_2176_61a0,
+        ),
         (
             CART_ROUTES,
             "const requireCartAccess",
@@ -559,13 +605,13 @@ fn the_typescript_is_the_one_this_follows() {
             CART_ATTEMPTS,
             "async function decideBatch(",
             "\n  function baseResult(",
-            0xdbbe_6823_81e8_62ce,
+            0xba3b_ce24_9185_e5e3,
         ),
         (
             CART_ATTEMPTS,
             "function appendAll(",
             "\n  /**\n   * The owner lookup",
-            0x14cb_d249_6a65_8b97,
+            0x2025_eebe_b21a_83eb,
         ),
         (
             HISTORY,
@@ -613,25 +659,25 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "function errorBody(",
             "\nconst savedCheckoutInstrumentUnavailableCode",
-            0xb195_21b8_df58_9226,
+            0x4680_f51e_b6c6_6915,
         ),
         (
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/shipping-option\"",
             "\n  });\n",
-            0xb790_154f_d49e_61ec,
+            0xaa72_96d8_0523_8c80,
         ),
         (
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/authenticity-check-opt-in\"",
             "\n  });\n",
-            0xdeaf_5859_314f_65a6,
+            0x6249_0703_1882_d7ba,
         ),
         (
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/optimization-goal\"",
             "\n  });\n",
-            0xff30_d443_a672_54a8,
+            0xc50f_f8bb_fbbc_dafc,
         ),
         (
             SESSION_ROUTES,
@@ -734,6 +780,60 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function assertCurrentCartReadinessForUncommittedSession(",
             "\n}\n",
             0x4179_6197_10ad_9a40,
+        ),
+        (
+            SESSION_READ,
+            "    getLastRecordedQuote: async (",
+            "\n  };\n",
+            0xd507_ec99_b45a_7f44,
+        ),
+        (
+            CONFIRMATION,
+            "export async function previewBuyNowCheckoutSupplyThroughOrdering(",
+            "\n}\n",
+            0xe674_2ec5_2031_98ca,
+        ),
+        (
+            AGENTS,
+            "type CheckoutUcpPurchaseLookup =",
+            "\ntype CheckoutSessions =",
+            0xffd1_c678_faaf_acb3,
+        ),
+        (
+            AGENTS,
+            "  const loadSession = async (",
+            "\n  const expiredWrite:",
+            0x2fa8_956b_2c95_ecc0,
+        ),
+        (
+            AGENTS,
+            "  const payload = async (",
+            "\n  const closed = () =>",
+            0xc415_56e5_041a_7a28,
+        ),
+        (
+            AGENTS,
+            "    get_checkout: handler(",
+            "\n    update_checkout:",
+            0x4ebd_e42b_ecba_acbc,
+        ),
+        (
+            AGENTS,
+            "function checkoutContinueUrl(",
+            "\nfunction assertHandoffLive(",
+            0x9c04_a392_75a7_408c,
+        ),
+        (
+            AGENTS,
+            "export function checkoutUcpState(",
+            "\nfunction readObject(",
+            0x4941_a74d_4f87_29e0,
+        ),
+        (
+            AGENTS,
+            "function validationError(",
+            "",
+            0xab85_d06d_c910_9d28,
         ),
         (
             SESSION_READ,
@@ -1009,7 +1109,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions\", async (c) => {",
             "\n  });\n",
-            0x575c_1399_e8f2_2c2d,
+            0x7f78_1405_11a8_03e6,
         ),
         (
             SESSION_ROUTES,
@@ -1037,6 +1137,48 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             SESSION_ROUTES,
+            "function parseAddressVerificationDecision(",
+            "\nfunction normalizePreviewShippingOption(",
+            0x1fe9_619f_b2e8_0fbd,
+        ),
+        (
+            SESSION_ROUTES,
+            "  app.post(\"/checkout-sessions/:sessionId/shipping-address\",",
+            "\n  });\n",
+            0x2f89_1b1b_d328_4287,
+        ),
+        (
+            SESSION_RUNTIME,
+            "    setShippingAddress: async (params, context) => {",
+            "\n    },\n",
+            0x5536_34de_7a6e_0938,
+        ),
+        (
+            SESSION_ADDRESS,
+            "export type AddressVerificationDecision =",
+            "",
+            0x839f_5482_9175_c14b,
+        ),
+        (
+            SESSION_DOMAIN,
+            "function normalizeShippingAddress(",
+            "\n}\n\nfunction normalizeAddressVerification(",
+            0x6ea5_65c9_da6f_48a5,
+        ),
+        (
+            SESSION_DOMAIN,
+            "function normalizeAddressVerification(",
+            "\n}\n",
+            0x34fb_5f69_4823_d57f,
+        ),
+        (
+            SESSION_DOMAIN,
+            "    case \"SetShippingAddress\":",
+            "\n      ];\n",
+            0x3ac0_e695_1706_7c69,
+        ),
+        (
+            SESSION_ROUTES,
             "function normalizePreviewShippingOption(",
             "\n/** A confirm's authenticity choice",
             0xa58d_1cbe_bae2_f010,
@@ -1051,13 +1193,13 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/fulfillment-preview\"",
             "\n  });\n",
-            0x2728_1142_369b_37b8,
+            0xdd04_85fa_c7e1_984c,
         ),
         (
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/cancel\"",
             "\n  });\n",
-            0xc0e2_6faa_804d_eacd,
+            0xfd98_d774_6b96_36f7,
         ),
         (
             SESSION_ENTRY,
@@ -1087,7 +1229,7 @@ fn the_typescript_is_the_one_this_follows() {
             CONFIRMING,
             "async function recoverCheckoutInventoryWrite<",
             "\n}\n",
-            0xf18d_3921_3579_fc0b,
+            0x2480_da2f_cdfd_610b,
         ),
         (
             CONFIRMING,
@@ -1222,6 +1364,24 @@ fn the_typescript_is_the_one_this_follows() {
             0xd42d_c9ef_7212_cfc1,
         ),
         (
+            LIST_ROUTES,
+            "app.post(\"/sell-list/merge-to-account\"",
+            "\n  });\n",
+            0x4ad8_c6eb_194b_f04b,
+        ),
+        (
+            LIST_RUNTIME,
+            "mergeSellListIntoAccount: async (",
+            "\n    },\n",
+            0xbb6d_ec01_9a19_7503,
+        ),
+        (
+            LIST_RUNTIME,
+            "function isIdempotentMergeReplay(",
+            "\n}\n",
+            0x1c7d_aaaf_ba40_3cd9,
+        ),
+        (
             LIST_QUERIES,
             "export async function getCheckoutListingEvidenceCoverage(",
             "\n}\n",
@@ -1263,6 +1423,87 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0x970d_613c_a59d_b89e,
         ),
+        (
+            LIST_ROUTES,
+            "app.post(\"/sell-list/readiness\", async (c) => {\n    const access",
+            "\n  });\n",
+            0x209f_7b19_9c09_4562,
+        ),
+        (
+            LIST_ROUTES,
+            "app.post(\"/sell-list/readiness\", async (c) => {\n    const ownerId",
+            "\n  });\n",
+            0x7c35_a978_7933_71ab,
+        ),
+        (
+            LIST_RUNTIME,
+            "function reviewAnswer(",
+            "\n}\n",
+            0x7a92_4fde_2f65_953f,
+        ),
+        (
+            LIST_RUNTIME,
+            "function ownedLineFromProjection(",
+            "\n}\n",
+            0x0d33_e1ea_46af_46bf,
+        ),
+        (
+            LIST_RUNTIME,
+            "async function assessSeller(",
+            "\n  }\n",
+            0x7bfc_f0c6_b3bb_6a01,
+        ),
+        (
+            LIST_RUNTIME,
+            "createReviewReadiness: async (",
+            "\n    },\n",
+            0xbdbb_a2c9_30ba_f24c,
+        ),
+        (
+            LIST_RUNTIME,
+            "getReviewReadiness: async (",
+            "\n    },\n",
+            0xe84f_8ade_b689_21a9,
+        ),
+        (
+            LIST_RUNTIME,
+            "estimateGuestSale: async (",
+            "\n    },\n",
+            0x189f_e38e_aba6_054c,
+        ),
+        (
+            LIST_RUNTIME,
+            "createReadinessSnapshot: async (",
+            "\n    },\n",
+            0x118d_6cd9_8185_5a26,
+        ),
+        (
+            REVIEW_PLAN,
+            "const MAX_LINE_OFFERS =",
+            "",
+            0xe13c_b3d7_bfdf_4179,
+        ),
+        (
+            REVIEW_PLANS,
+            "export const staleSellListReview =",
+            "",
+            0xea16_532c_5609_d6f7,
+        ),
+        (
+            REVIEW_SELECTIONS,
+            "export function parseSellListReviewSelections(",
+            "",
+            0x2d58_c011_d40f_16b7,
+        ),
+        (PREPARATIONS, "const changed =", "", 0xca35_be57_6919_4def),
+        (SALE, "function estimate(", "", 0x238f_f753_12ee_607c),
+        (
+            LIST_READINESS,
+            "export function parseSellListReadinessDecisionInput(",
+            "\nexport function applySellListReadinessToLines<",
+            0x37b7_1437_976d_1f53,
+        ),
+        (OWNER_READS, "function object(", "", 0x5644_1dfc_086a_12f2),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1588,19 +1829,12 @@ const BASE: &str = "/api/marketplace";
 /// This still answers from the TypeScript.
 const NOT_HERE: [&str; 1] = ["/api/marketplace/guest/sell-list/offer-reviews"];
 
-/// A review, a confirmation and taking a guest's list over are decided from more than the lines of a list.
-const NOT_CHANGED_HERE: [&str; 4] = [
-    "/api/marketplace/account/sell-list/confirm",
-    "/api/marketplace/account/sell-list/readiness",
-    "/api/marketplace/guest/sell-list/merge-to-account",
-    "/api/marketplace/guest/sell-list/readiness",
-];
+/// A review and a confirmation are decided from more than the lines of a list.
+const NOT_CHANGED_HERE: [&str; 1] = ["/api/marketplace/account/sell-list/confirm"];
 
-/// What asks a provider of addresses or of payments.
-const NOT_CHOSEN_HERE: [&str; 2] = [
-    "/api/marketplace/account/checkout-sessions/{sessionId}/confirm",
-    "/api/marketplace/account/checkout-sessions/{sessionId}/shipping-address",
-];
+/// What asks the payment provider.
+const NOT_CHOSEN_HERE: [&str; 1] =
+    ["/api/marketplace/account/checkout-sessions/{sessionId}/confirm"];
 
 /// The paths a function registers for a method under a mount, with its parameters as a rule writes
 /// them.
@@ -1799,6 +2033,10 @@ fn a_caller_reads_the_same_words() {
         "sessions.api.route.authentication.required",
         routes::SIGNED_OUT,
     );
+    said(
+        "sessions.api.route.address.standardization.suggested",
+        session_address::SUGGESTED,
+    );
     said("cart.api.route.forbidden", routes::FORBIDDEN);
     said("cart.api.route.request.failed", attempts::INVALID);
     for (key, told) in [
@@ -1849,12 +2087,24 @@ fn a_caller_reads_the_same_words() {
         "sessions.api.route.checkout.session.not.found",
         session_state::NOT_FOUND,
     );
-    let key = "checkout.support.request.checkout.closed.until.public.launch";
-    let line = format!(
-        "\"{key}\": \"{}\",",
-        chase_sets_api_mounts::launch::NOT_OPEN
+    said("sessions.api.route.request.failed", others::WORDLESS);
+    said(
+        "sessions.api.route.changed.meanwhile",
+        session_change::CHANGED,
     );
-    assert_eq!(words.matches(&line).count(), 1);
+    for (key, told) in [
+        (
+            "request.checkout.closed.until.public.launch",
+            chase_sets_api_mounts::launch::NOT_OPEN,
+        ),
+        (
+            "requestSupport.checkoutConfirmation.stock.unconfirmed",
+            session_cancel::UNCERTAIN,
+        ),
+    ] {
+        let line = format!("\"checkout.support.{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
     for (source, word) in [
         (SESSION_READ, sessions::STALE),
         (SESSION_READ, sessions::REGROUPED),
@@ -1898,8 +2148,8 @@ fn a_caller_reads_the_same_words() {
         (SESSION_DOMAIN, session_start::NO_CURRENCY),
         (SESSION_DOMAIN, session_start::NO_PRICE),
         (SESSION_DOMAIN, session_start::REGROUPED),
+        (SESSION_DOMAIN, session_start::TWICE),
         (SESSION_RUNTIME, session_cancel::TOO_FAR),
-        (CONFIRMING, session_cancel::UNCERTAIN),
         (SESSION_DOMAIN, session_cancel::PAID),
         (SESSION_DOMAIN, session_cancel::ORDERED),
         (SESSION_DOMAIN, session_cancel::OFFERED),
@@ -1907,6 +2157,10 @@ fn a_caller_reads_the_same_words() {
         (SESSION_DOMAIN, session_preview::OFFERED),
         (SESSION_DOMAIN, session_preview::MISMATCHED),
         (SESSION_ROUTES, session_preview::NO_REVISION),
+        (SESSION_ADDRESS, session_address::UNDELIVERABLE),
+        (SESSION_ADDRESS, session_address::NOT_DELIVERED),
+        (SESSION_DOMAIN, session_address::ORDERED),
+        (SESSION_DOMAIN, session_address::OFFERED),
         (SESSION_ROUTES, routes::OFFERS),
         (COMMON, session_change::NOT_OFFERED),
         (SESSION_DOMAIN, session_change::STANDARD_ALONE),

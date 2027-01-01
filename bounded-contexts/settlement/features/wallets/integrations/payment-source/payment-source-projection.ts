@@ -1037,6 +1037,7 @@ async function postSellerDisputeLedgerEntries(
     disputeMessage: string | null;
     disputeLifecycleState?: string | null;
     disputedAt: string;
+    fundsWithdrawn?: false;
     sellerPayouts: readonly SellerPayoutComponent[];
   }>,
   event: TransportEvent,
@@ -1050,7 +1051,11 @@ async function postSellerDisputeLedgerEntries(
     audit: event.audit,
     trace: event.trace,
   };
-  const releaseHold = shouldReleaseDisputeHold(data.disputeLifecycleState, data.disputeStatus, data.disputeMessage);
+  // The payment was refunded in full before its inquiry became a dispute. The seller already paid for the refund and the
+  // processor took nothing more, so a debit from before the refund was reported goes back too.
+  const tookNothing = data.fundsWithdrawn === false;
+  const releaseHold =
+    tookNothing || shouldReleaseDisputeHold(data.disputeLifecycleState, data.disputeStatus, data.disputeMessage);
 
   const isInquiry = isDisputeInquiry(data.disputeMessage);
   if (isInquiry && !releaseHold) {
@@ -1070,7 +1075,7 @@ async function postSellerDisputeLedgerEntries(
         )
       : undefined;
     // A debit from after the inquiry closed was taken for the real dispute, which the late report does not end.
-    if (isInquiry && (!debit || Date.parse(debit.postedAt) > Date.parse(data.disputedAt))) {
+    if ((isInquiry || tookNothing) && (!debit || Date.parse(debit.postedAt) > Date.parse(data.disputedAt))) {
       continue;
     }
     const holdAmount = debit?.amount ?? holdAmounts[index] ?? "0.00";
@@ -1448,6 +1453,7 @@ export function buildSettlementPaymentInputProjectionHandlers(
         disputeMessage: string | null;
         disputeLifecycleState?: string | null;
         disputedAt: string;
+        fundsWithdrawn?: false;
       };
 
       const existing = await db.query<{
@@ -1495,6 +1501,7 @@ export function buildSettlementPaymentInputProjectionHandlers(
           disputeMessage: data.disputeMessage,
           disputeLifecycleState: data.disputeLifecycleState,
           disputedAt: data.disputedAt,
+          fundsWithdrawn: data.fundsWithdrawn,
           sellerPayouts,
         },
         event,

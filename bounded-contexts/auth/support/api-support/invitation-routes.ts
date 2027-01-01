@@ -39,7 +39,7 @@ import {
 } from "../auth-support/store";
 import { verifyPasskeyRegistration } from "../auth-support/webauthn";
 import { getSafeSameSitePath } from "../auth-support/same-site-path";
-import { isEmailVerified, startInteractiveAuth, type AuthServices } from "../runtime-support/services";
+import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
 import { isUserUnavailable, UserUnavailableError } from "../runtime-support/user-availability";
 import {
   createIdentityMutations,
@@ -450,7 +450,6 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
         ? await applyFirstProof(services, identityMutations, {
             userId,
             contact: { type: "email", value: services.identity.normalizeEmail(invitation.email) },
-            verified: existingUser ? isEmailVerified(existingUser, invitation.email) : false,
             actor: c.var.actor,
             context: getBootstrapContext(c),
           })

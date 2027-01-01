@@ -50,6 +50,9 @@ import {
 } from "./mcp-protocol";
 import {
   createMemoryPlatformIdempotencyStore,
+  IDEMPOTENCY_KEY_TOO_OLD,
+  IDEMPOTENCY_OUTCOME_UNKNOWN,
+  keepFinishedAnswer,
   type PlatformIdempotencyRecord,
   type PlatformIdempotencyStore,
 } from "./idempotency";
@@ -85,7 +88,14 @@ export type McpResourceHandlerInput = Readonly<{
 }>;
 
 export type McpToolHandler = ((input: McpToolHandlerInput) => Promise<unknown> | unknown) &
-  Readonly<{ admit?: (input: McpToolHandlerInput) => Promise<McpToolHandler> }>;
+  Readonly<{
+    admit?: (input: McpToolHandlerInput) => Promise<McpToolHandler>;
+    /**
+     * For a tool whose answer is good only once or for minutes, such as a link to a hosted page. That answer is
+     * not kept: a repeat of a call that succeeded runs this, which makes the answer anew and changes nothing else.
+     */
+    repeat?: (input: McpToolHandlerInput) => Promise<unknown> | unknown;
+  }>;
 
 export type McpResourceHandler = (input: McpResourceHandlerInput) => Promise<unknown> | unknown;
 
@@ -164,7 +174,6 @@ type McpResourceReadParams = Readonly<{
 }>;
 
 const JSON_RPC_VERSION = "2.0";
-const IDEMPOTENCY_PENDING_TTL_MS = 2 * 60 * 1000;
 const CANONICAL_OWNER_UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const MCP_OAUTH_PROTECTED_RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
 export const MCP_OAUTH_DEFAULT_SCOPES_SUPPORTED = AGENT_OAUTH_COMMERCE_SCOPES;
@@ -746,6 +755,16 @@ function mcpToolRequestHash(toolName: string, args: Readonly<Record<string, unkn
       }),
     )
     .digest("base64url");
+}
+
+/** What is kept in place of an answer that a repeat makes anew. */
+const ANSWER_NOT_KEPT =
+  "This request was already done, and its answer could be used only once. Send it again with a new idempotency key.";
+
+/** Whether a kept answer says that the call succeeded. A refusal is repeated as it was. */
+function saysItSucceeded(kept: ReturnType<typeof jsonRpcResult>) {
+  const { isError, content } = kept.result as Readonly<{ isError?: boolean; content?: readonly { text?: string }[] }>;
+  return !isError || content?.[0]?.text === ANSWER_NOT_KEPT;
 }
 
 function createMemoryMcpIdempotencyStore(): McpIdempotencyStore {
@@ -1374,16 +1393,17 @@ async function callTool(
         }
       : null;
   let reservedIdempotency: McpIdempotencyRecord | null = null;
+  let isRepeat = false;
   if (idempotency) {
-    const createdAt = new Date();
     const reservation = await options.idempotencyStore.reserve({
       key: idempotency.key,
       requestHash: idempotency.requestHash,
-      createdAt: createdAt.toISOString(),
-      expiresAt: new Date(createdAt.getTime() + IDEMPOTENCY_PENDING_TTL_MS).toISOString(),
+      createdAt: new Date().toISOString(),
     });
     if (reservation.outcome === "completed") {
-      if (reservation.record.response) {
+      const kept = reservation.record.response as ReturnType<typeof jsonRpcResult> | null;
+      isRepeat = handler?.repeat !== undefined && kept !== null && saysItSucceeded(kept);
+      if (kept && !isRepeat) {
         await auditBestEffort(options.audit, {
           outcome: "allowed",
           method: "tools/call",
@@ -1395,7 +1415,7 @@ async function callTool(
           sensitiveInputFields: tool.audit.sensitiveInputFields,
         });
 
-        return reservation.record.response as ReturnType<typeof jsonRpcResult>;
+        return kept;
       }
     }
 
@@ -1403,8 +1423,13 @@ async function callTool(
       return mcpToolErrorResult("A matching MCP tool call is already in progress. Retry later.");
     }
 
-    if (reservation.outcome === "conflict") {
-      const reason = "Idempotency key was already used with different MCP tool arguments.";
+    if (reservation.outcome !== "reserved" && !isRepeat) {
+      const reason =
+        reservation.outcome === "conflict"
+          ? "Idempotency key was already used with different MCP tool arguments."
+          : reservation.outcome === "expired"
+            ? IDEMPOTENCY_KEY_TOO_OLD
+            : IDEMPOTENCY_OUTCOME_UNKNOWN;
       await audit(options.audit, {
         outcome: "denied",
         method: "tools/call",
@@ -1419,7 +1444,7 @@ async function callTool(
       return mcpToolErrorResult(reason);
     }
 
-    reservedIdempotency = reservation.record;
+    if (!isRepeat) reservedIdempotency = reservation.record;
   }
 
   if (!handler) {
@@ -1464,7 +1489,7 @@ async function callTool(
   }
 
   try {
-    const result = await handler({
+    const result = await (isRepeat && handler.repeat ? handler.repeat : handler)({
       actor,
       tool,
       arguments: args,
@@ -1473,10 +1498,12 @@ async function callTool(
     });
     const response = mcpToolSuccessResult(result);
     if (reservedIdempotency) {
-      await options.idempotencyStore.complete({
-        ...reservedIdempotency,
-        response,
-      });
+      const kept = handler.repeat ? mcpToolErrorResult(ANSWER_NOT_KEPT) : response;
+      await keepFinishedAnswer(
+        options.idempotencyStore,
+        { ...reservedIdempotency, response: kept },
+        `MCP tool ${tool.name}`,
+      );
     }
 
     await auditBestEffort(options.audit, {
@@ -1493,14 +1520,11 @@ async function callTool(
   } catch (error) {
     const { answer, reason } = describeMcpFailure(`tool ${tool.name}`, error);
     const auditReason = tool.guardrails.idempotencyAuthority === "owner" ? "owner-command-failed" : reason;
-    const response = mcpToolErrorResult(answer);
-    if (reservedIdempotency) {
-      await options.idempotencyStore.complete({
-        ...reservedIdempotency,
-        response,
-      });
-    } else if (idempotency) {
-      await options.idempotencyStore.abandon(idempotency);
+    // A failure of ours can come after the change was made, so its key stays reserved.
+    const outcomeUnknown = reservedIdempotency !== null && isInternalFailure(error);
+    const response = mcpToolErrorResult(outcomeUnknown ? `${answer} ${IDEMPOTENCY_OUTCOME_UNKNOWN}` : answer);
+    if (reservedIdempotency && !outcomeUnknown) {
+      await keepFinishedAnswer(options.idempotencyStore, { ...reservedIdempotency, response }, `MCP tool ${tool.name}`);
     }
     await audit(options.audit, {
       outcome: "failed",

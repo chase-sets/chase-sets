@@ -54,7 +54,7 @@ impl Destination {
     fn served(&self) -> Result<&Value, &'static str> {
         match self {
             Self::Missing => Err(NO_DESTINATION),
-            Self::Saved(address) if is_served(address) => Ok(address),
+            Self::Saved(address) if unserved(address).is_none() => Ok(address),
             Self::Saved(_) | Self::Unknown => Err(UNSERVED),
         }
     }
@@ -528,16 +528,34 @@ pub(crate) const UNSERVED_REGIONS: [&str; 11] = [
     "AA", "AE", "AP", "AS", "FM", "GU", "MH", "MP", "PR", "PW", "VI",
 ];
 
-/// Whether `checkoutDeliveryServiceabilityIssue` finds nothing amiss.
-fn is_served(address: &Value) -> bool {
+/// Why nothing can be sent there: a code and its words.
+pub(crate) type Unserved = (&'static str, &'static str);
+pub(crate) const NO_ADDRESS: Unserved = (
+    "shipping_address_required",
+    "Confirm the shipping address before creating orders.",
+);
+pub(crate) const NOT_SERVED: Unserved = (
+    "shipping_address_unsupported",
+    "This delivery region is not supported for checkout yet. Use a supported US delivery address.",
+);
+pub(crate) const NO_STREET: Unserved = (
+    "shipping_address_restricted",
+    "This delivery address is not supported for the selected shipping service. Use a street address before paying.",
+);
+
+/// `checkoutDeliveryServiceabilityIssue`
+pub(crate) fn unserved(address: &Value) -> Option<Unserved> {
     let part = |name: &str| address[name].as_str().unwrap_or_default();
     let mut needed = ["name", "line1", "city", "state", "postalCode", "country"].into_iter();
     let upper = |name| js::trim(part(name)).to_uppercase();
     let street = format!("{} {}", part("line1"), part("line2"));
-    needed.all(|name| !js::trim(part(name)).is_empty())
-        && upper("country") == "US"
-        && !UNSERVED_REGIONS.contains(&upper("state").as_str())
-        && !has_post_office_box(&street)
+    if needed.any(|name| js::trim(part(name)).is_empty()) {
+        return Some(NO_ADDRESS);
+    }
+    if upper("country") != "US" || UNSERVED_REGIONS.contains(&upper("state").as_str()) {
+        return Some(NOT_SERVED);
+    }
+    has_post_office_box(&street).then_some(NO_STREET)
 }
 
 /// `/\bP(?:OST)?\.?\s*O(?:FFICE)?\.?\s*BOX\b/i`

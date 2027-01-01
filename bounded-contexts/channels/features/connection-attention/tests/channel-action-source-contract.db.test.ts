@@ -331,7 +331,7 @@ describeDb("channel-action-source-contract", () => {
       await new Promise((resolve) => setTimeout(resolve, 150));
       expect(sourceSettled).toBe(false);
       await observer.query("SELECT pg_advisory_unlock($1::bigint)", [gateKey]);
-      await expect(pending).rejects.toThrow("channel-action-unavailable");
+      await expect(pending).rejects.toThrow("synthetic-owner-unavailable");
       expect(sourceSettled).toBe(true);
     } finally {
       await observer.query("SELECT pg_advisory_unlock($1::bigint)", [gateKey]).catch(() => undefined);

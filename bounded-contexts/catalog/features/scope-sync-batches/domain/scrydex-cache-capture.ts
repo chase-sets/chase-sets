@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { catalogSyncAcceptedScopeMappingFromRow } from "../../source-observations/api/providers/catalog-sync-scope-planner";
-import { countCaptureFields } from "./count-capture-plan";
+import { receiptFields } from "./receipt-fields";
 
 // Hosted, cache-only capture of Scrydex option-cache membership for the One
 // Piece and Lorcana Scope Sync Batch preview rows. One signed-in
@@ -235,7 +235,7 @@ function isCanonicalScopeRecordSegment(segment: string): boolean {
 
 // --- Response decoders -----------------------------------------------------------
 
-const { id, instant, count, hash, sha } = countCaptureFields;
+const { id, instant, count, hash, sha } = receiptFields;
 const boundedText = z
   .string()
   .max(300)

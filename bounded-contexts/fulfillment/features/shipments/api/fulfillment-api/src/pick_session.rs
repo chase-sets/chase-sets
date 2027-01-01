@@ -83,7 +83,7 @@ const ROWS_CHANGED: &str =
 const IN_USE: &str = "Some of these orders are in another saved pick list.";
 const RESUME: &str = "Resume that list, or start this one over to replace it.";
 const STALE: &str = "One or more selected orders are no longer available to pick.";
-const REFRESH: &str = "Refresh the ready orders and select again.";
+pub const REFRESH: &str = "Refresh the ready orders and select again.";
 const COUNTS: &str = "The counts do not match the current pick list.";
 const CHECK_COUNTS: &str = "Review the picked and missing quantities.";
 /// Each word of a refusal, which `pick-route.ts` takes from the translations.
@@ -262,11 +262,13 @@ pub async fn ready(
         tenant: &caller.tenant_id,
         session,
     };
-    Ok(match pick_queue::read(db, sources, &asks, cursor).await? {
-        Queue::Ready(told) => Answer::ok(told),
-        Queue::Stale => Answer::error(StatusCode::CONFLICT, "selection_unavailable", REFRESH),
-        Queue::Unprepared => Answer::relayed(),
-    })
+    Ok(
+        match pick_queue::read(db, sources, &asks, cursor, None).await? {
+            Queue::Ready(told) => Answer::ok(told),
+            Queue::Stale => Answer::error(StatusCode::CONFLICT, "selection_unavailable", REFRESH),
+            Queue::Unprepared => Answer::relayed(),
+        },
+    )
 }
 
 /// A list as it would be with these counts. Nothing is saved.
@@ -733,7 +735,7 @@ impl Work<'_> {
 ///
 /// # Panics
 /// When the system has no source of randomness.
-fn uuid() -> String {
+pub fn uuid() -> String {
     let mut bits = [0_u8; 16];
     getrandom::fill(&mut bits).expect("a source of randomness");
     bits[6] = bits[6] & 0x0f | 0x40;

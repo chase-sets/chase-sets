@@ -139,7 +139,7 @@ export const policyOf = (n: number) => id("rpp", n);
 /** The start of today in UTC, and so long after it. */
 const today = (after = 0) => new Date(Math.floor(Date.now() / day) * day + after).toISOString();
 
-async function seedRepricing(db: PgTransactionalPool) {
+export async function seedRepricing(db: PgTransactionalPool) {
   for (const [n, seller] of [
     [1, accounts.owner],
     [2, accounts.owner],

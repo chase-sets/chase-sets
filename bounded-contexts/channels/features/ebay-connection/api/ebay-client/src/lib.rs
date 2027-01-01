@@ -22,6 +22,8 @@ pub mod closure;
 #[cfg(all(feature = "native-postgres", feature = "provider"))]
 pub mod disconnect;
 #[cfg(feature = "native-postgres")]
+pub mod evidence;
+#[cfg(feature = "native-postgres")]
 pub mod pairing;
 #[cfg(all(feature = "native-postgres", feature = "provider"))]
 pub mod postgres;

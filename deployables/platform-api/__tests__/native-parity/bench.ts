@@ -9,8 +9,9 @@ import { createPostgresRealtimeStreamLimiter } from "@chase-sets/platform-runtim
 import type { StripeConnectAccountsApi } from "@chase-sets/stripe-connect";
 import type { PlatformApiContextName } from "../../src/config";
 import { refusal, type Caller, type CallerName, type Needs } from "./callers";
+import { startCarrier, type Carrier, type Mode } from "./carrier";
 import { companies } from "./companies";
-import { Comparison, type Ask } from "./compare";
+import { Comparison, type Answer, type Ask, type Door } from "./compare";
 import type { ParityConfig } from "./config";
 import {
   control as platform,
@@ -21,6 +22,7 @@ import {
   type Databases,
   type Side,
 } from "./databases";
+import { openCallLogs } from "./agent-call-logs";
 import {
   nativeHosts,
   startTypeScriptApi,
@@ -64,6 +66,12 @@ export type Subject = Readonly<{
   seed: (urls: ContextUrls) => Promise<Fixture>;
   /** Whether some of its routes answer with a stream, which every host counts in the platform's own database. */
   hasStreams?: boolean;
+  /** Whether both hosts keep what agents call, which is in the platform's own database too. Needs `hasStreams`. */
+  keepsCalls?: boolean;
+  /** The mode of the hosts' account at the carrier, where some routes need one. Each side has a stand-in of its own. */
+  carrier?: Mode;
+  /** Labels for channel orders are sold with that account though it is no test account. */
+  sellsLive?: true;
   /** Whether both hosts have an account at a stand-in for Stripe. Without one the TypeScript API asks a fake. */
   asksStripe?: boolean;
 }>;
@@ -123,6 +131,8 @@ export type Bench = Readonly<{
   stripe: StripeStandIns | undefined;
   /** What stands in for the provider of embeddings, for every host. */
   voyage: Voyage;
+  /** Each side's carrier, for a subject that has one. */
+  carriers?: Readonly<Record<Side, Carrier>>;
   /** What stands in for the bucket with a facility's pictures, for every host. */
   pictures: Pictures;
   /** Where each side is asked now. */
@@ -161,7 +171,8 @@ export async function openBench(
   shared: Readonly<Record<string, string>> = {},
 ): Promise<Bench> {
   const { context, control, mount = context, prefix = context, others, projections, grants, seed } = subject;
-  const { native: owned = control ?? mount, hasStreams = false, asksStripe = false } = subject;
+  const { native: owned = control ?? mount, hasStreams = false, keepsCalls = false } = subject;
+  const { asksStripe = false, carrier, sellsLive } = subject;
   const controlled = control === undefined ? undefined : context;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
@@ -172,9 +183,16 @@ export async function openBench(
     const { handledEvents } = config;
     const stripe = asksStripe ? await startStripe() : undefined;
     if (stripe) opened.push(stripe.close);
+    let carriers: Readonly<Record<Side, Carrier>> | undefined;
+    if (carrier) {
+      const start = () => startCarrier(carrier, sellsLive);
+      carriers = { typescript: await start(), native: await start() };
+      for (const { close: end } of Object.values(carriers)) opened.push(end);
+    }
     const setting = (only: boolean) => ({
       ...shared,
       ...stripe?.settings,
+      ...carriers?.native.settings,
       READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only),
     });
     const contexts = [
@@ -214,6 +232,7 @@ export async function openBench(
       configureDefaultDurableJobStreamLimiter(createDurableJobStreamLimiterFromRealtime(places, limits));
       opened.push(async () => configureDefaultDurableJobStreamLimiter(undefined));
     }
+    const keeps = keepsCalls ? await openCallLogs(databases) : undefined;
     const { callers, secrets } = fixture!;
     const voyage = await startVoyage();
     opened.push(voyage.close);
@@ -240,6 +259,8 @@ export async function openBench(
         accounts,
         admission,
         logins,
+        keeps?.(side),
+        carriers?.[side].ports(),
       );
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
@@ -279,6 +300,7 @@ export async function openBench(
       hosts,
       stripe,
       voyage,
+      carriers,
       pictures,
       native: () => native,
       restart,
@@ -335,9 +357,14 @@ type Route = readonly [
 /**
  * Every kind of caller on every route. `status` is what one who may use the route is answered, and
  * `needs` is what opens a route that does not name anything else. A `POST` and a `PUT` carry an
- * empty object unless the route gives another body.
+ * empty object unless the route gives another body. `told` is what `Comparison.same` takes.
  */
-export async function everyCaller({ compare, fixture, at }: Bench, needs: Needs, routes: readonly Route[]) {
+export async function everyCaller(
+  { compare, fixture, at }: Bench,
+  needs: Needs,
+  routes: readonly Route[],
+  told?: (answer: Answer) => string,
+) {
   for (const [name, caller] of Object.entries(fixture.callers))
     for (const [method, path, status, own] of routes)
       for (const verb of method === "GET" ? ["GET", "HEAD"] : [method])
@@ -348,12 +375,19 @@ export async function everyCaller({ compare, fixture, at }: Bench, needs: Needs,
             method: verb,
             ...(verb === "POST" || verb === "PUT" ? { body: own?.body ?? {} } : {}),
           }),
+          { told },
         );
 }
 
-/** Asks for all of it at once, half at either host of the native side. */
-export async function atOnce({ compare }: Bench, name: string, allowed: readonly number[], asks: readonly Ask[]) {
-  const answers = await Promise.all(asks.map((ask, n) => compare.alone(name, "native", ask, n % 2 ? "back" : "front")));
+/** Asks for all of it at once, half at either host of the native side unless `doors` says otherwise. */
+export async function atOnce(
+  { compare }: Bench,
+  name: string,
+  allowed: readonly number[],
+  asks: readonly Ask[],
+  doors: readonly Door[] = ["front", "back"],
+) {
+  const answers = await Promise.all(asks.map((ask, n) => compare.alone(name, "native", ask, doors[n % doors.length])));
   const other = answers.filter(({ status }) => !allowed.includes(status));
   compare.note(name, other.length === 0 ? null : other.map(({ status, text }) => `${status} ${text}`).join(" | "));
   return answers;
