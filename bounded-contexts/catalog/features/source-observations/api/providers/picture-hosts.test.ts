@@ -9,6 +9,7 @@ const known: readonly (readonly [string, string])[] = [
   ["scrydex", "https://cdn.scrydex.com/lorcana/synthetic/large"],
   ["scryfall", "https://cards.scryfall.io/normal/front/synthetic.jpg?1790000000"],
   ["tcgdex", "https://assets.tcgdex.net/en/base/base1/43/high.webp"],
+  ["tcgdex", "https://images.pokemontcg.io/smp/SM170_hires.png"],
   ["ygojson", "https://ms.yugipedia.com//placeholder/synthetic.png"],
   ["ygoprodeck", "https://images.ygoprodeck.com/images/cards/1.jpg"],
 ];
