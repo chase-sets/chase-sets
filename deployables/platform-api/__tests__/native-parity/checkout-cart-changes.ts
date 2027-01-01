@@ -237,18 +237,22 @@ const ofCart = (owner: string) => `stream_id = 'checkout.cart-${owner}'`;
 export const expected = ({ compare }: Bench, name: string, found: unknown, right: unknown) =>
   compare.note(name, found === right ? null : `${String(found)}, not ${String(right)}`);
 
+/** The table says the owner has claimed these, and their events do not. Only a fixture says that. */
+export async function forgetOddClaims({ databases }: Bench) {
+  for (const side of sides)
+    await databases
+      .on(side, "checkout")
+      .query("DELETE FROM checkout_cart_claims WHERE source_owner_key = ANY ($1)", [
+        [carts.ofAnother, carts.onlyNoted],
+      ]);
+}
+
 /** Every kind of caller on every change. */
 export async function writers(bench: Bench) {
   await stock(bench);
   const removal = post(bench, `${cart}/${lineId(999)}/remove`, { attemptId: another() });
   await bench.compare.same("a line removed beside a cart of another", 400, removal);
-  // The table says the owner has claimed these, and their events do not. Only a fixture says that.
-  for (const side of sides)
-    await bench.databases
-      .on(side, "checkout")
-      .query("DELETE FROM checkout_cart_claims WHERE source_owner_key = ANY ($1)", [
-        [carts.ofAnother, carts.onlyNoted],
-      ]);
+  await forgetOddClaims(bench);
   const line = lineId(999);
   const one = { ...toAdd, attemptId: attempt("callers") };
   // A guest changes no cart of an account.

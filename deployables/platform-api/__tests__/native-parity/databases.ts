@@ -22,7 +22,7 @@ export type ContextUrls = Readonly<Record<PlatformApiContextName, string> & Part
 
 const contextNames = apiContextRegistry.map(({ contextName }) => contextName);
 /** The native host's only login. It owns nothing. */
-const role = "platform_api_native";
+export const role = "platform_api_native";
 /** The platform's own database, which both sides share. The streams of every host are counted there. */
 const controlName = "platform_control";
 

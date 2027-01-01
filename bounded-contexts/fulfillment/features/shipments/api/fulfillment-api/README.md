@@ -1,20 +1,21 @@
 # Fulfillment API
 
 Sixteen reads of the shipments an account is sent and sends, of what it picks, of how it ships, of what
-comes back to a facility, and of what an operator asks about a seller, and thirty-nine changes: ten of a
-shipment, two of the lists a seller picks from, eight of a seller's label batches, six of the labels that bring
+comes back to a facility, and of what an operator asks about a seller, and forty-one changes: ten of a
+shipment, two of the lists a seller picks from, nine of a seller's label batches, six of the labels that bring
 an order back, two of where a channel's order ships, three of the packages of a batch, three of how a seller ships,
-what an operator lets a seller do, and four of what a facility takes in, under `/api/marketplace`, and what
+what an operator lets a seller do, and five of what a facility takes in, under `/api/marketplace`, and what
 EasyPost reports of parcels and refunds, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
-hands routes back: `fulfillment:writes` all forty changes, or a single one by its name, such as
+hands routes back: `fulfillment:writes` all forty-two changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
 Ten changes ask EasyPost: a shipment's label is bought or voided, and the labels of a batch and those of a return
-are priced, bought, checked and voided. Nothing here keeps a file. Where the TypeScript API
-writes while it reads, this leaves the request to it (points 9 and 15 of what it refuses).
+are priced, bought, checked and voided. A sheet of labels is made of the files EasyPost keeps, and nothing here
+keeps one. The pictures a facility takes are kept in a bucket. Where the TypeScript API writes while it reads, this
+leaves the request to it (points 9 and 15 of what it refuses).
 
 | Route | Handler |
 | --- | --- |
@@ -65,6 +66,7 @@ The other changes are these.
 | `POST /account/sales/channel-postage/void` | A label that was bought goes back to the carrier | `label_void.rs`, `label_check.rs` |
 | `POST /account/sales/channel-postage/batch` | How a batch stands. It stores nothing | `postage.rs`, `label_words.rs` |
 | `POST /account/sales/channel-postage/documents` | The packing slips of a batch, and which packages its sheets of labels have. It may keep a corrected address longer | `label_slips.rs`, `label_plan.rs` |
+| `POST /account/sales/channel-postage/labels` | The labels of a batch of one size and mode as one PDF, by `part`. It stores nothing | `label_sheets.rs` |
 | `POST /account/sales/channel-postage/drop` | Another label for an order is given up before it is bought | `postage.rs`, `channel_labels.rs` |
 | `POST /account/sales/channel-postage/ship-to` | Where a channel's order ships, and whether the seller may correct it. It may keep a correction longer | `ship_to.rs`, `pick_sources.rs` |
 | `POST /account/sales/channel-postage/ship-to/correct` | The address of such an order is corrected, or the marketplace's is used again | `ship_to.rs` |
@@ -81,6 +83,7 @@ The other changes are these.
 | `PUT /account/seller-shipping-setup` | Where the account ships from, and how it makes labels | `setup.rs` |
 | `PUT /guest/seller-shipping-setup` | The same for the list a guest sells from | `setup.rs` |
 | `POST /operations/seller-shipping-support` | Which labels an operator lets a seller make | `setup.rs`, `operator.rs` |
+| `POST /operations/return-intake/evidence` | A picture of what arrived is drawn anew and kept, for the change that will name it | `evidence_upload.rs`, `evidence.rs` |
 | `POST /operations/return-intake/{returnShipmentId}/complete` | A parcel arrived that somebody waited for | `taking.rs`, `evidence.rs` |
 | `POST /operations/return-intake/unidentified` | A parcel arrived that nobody could name | `taking.rs`, `evidence.rs` |
 | `POST /operations/return-intake/{returnShipmentId}/corrections` | What was written down wrong about a parcel that was taken in | `intake.rs` |
@@ -90,10 +93,7 @@ The other changes are these.
 reads it, and `carrier_events.rs` stores it and does what it says, by the rules of the
 [worker's job](../carrier-event-retry-runner/README.md) that tries it again.
 
-The host relays the rest: the other changes, and
-`POST /operations/return-intake/evidence`, which draws a picture anew before it is kept.
-
-A test names every route that is relayed, and fails when the TypeScript gains one that is in neither list.
+Every route of the TypeScript is here. A test fails when it gains another.
 
 ## Who may read what
 
@@ -358,7 +358,7 @@ stored it.
 
 1. `documents` tells one slip for each package, in the order of the batch, and which packages each sheet of
    labels has. A sheet is of one size and one mode, for each hundred packages, so a part always names the
-   same packages. Nothing is bought, and the labels themselves are sent by the TypeScript.
+   same packages. Nothing is bought.
 2. A package with an order that cannot be read any longer, or that was cancelled, has no slip and is counted in
    `omittedCount`.
 3. A slip has the address its label was bought for. A correction cannot change while the label stands, so when the
@@ -369,6 +369,42 @@ stored it.
 5. What each card is comes from the same sources as the pick list. When they cannot be read, a line has only
    what its order says, and `cardDetailsIncomplete` is set. The slip of a second box lists no cards.
 6. How a package was packed and sent, and what its channel made of it, is read from the package's own events.
+
+## How labels are put on a sheet
+
+1. `labels` answers one PDF with a page of the stock's size for each page of each label: 4 by 6 inches for a parcel,
+   7 by 3 for a letter. A label is turned when it lies the other way, scaled to fit and centred. It has the packages
+   that `documents` counts for that sheet. No label is left out: when one cannot be had, there is no sheet.
+2. A label is read only from the host that EasyPost keeps its files on, over HTTPS, without the key, and no redirect
+   is followed. It has 15 seconds and at most 5 MiB, and all of a sheet have 32 MiB and 250 pages. Four are asked
+   for at once and read together once there is room for all four. The next four follow when these are drawn.
+3. A label may be a PDF, a PNG or a JPEG, by its first bytes. A JPEG goes into the sheet as it is, and so does
+   the packed picture of a PNG in gray, in colors or of a palette, for a PDF knows how a PNG prepares its rows. A PNG
+   of 16 bits, with something seen through or stored in passes is decoded, row by row but for the last, and packed
+   again.
+4. An image has at most 40 million points. One that is larger or damaged is 503 `labels_unavailable`: a PNG has
+   every chunk up to its end, each that carries the picture with a right checksum, and unpacks to exactly its
+   points; a JPEG has a frame, a scan and an end mark. A whole PNG that takes more than three times its size and
+   256 KiB when it is packed again, or whose rows or palette are not what a PDF can show, is left to the
+   TypeScript API.
+5. What a PDF says is not believed. `label_sheets/document.rs` finds its objects where they stand, reads no table of
+   where they should be and looks up no length. They stay the bytes they are, and what a page refers to is copied
+   word by word. Limits hold for one document: 20,000 objects, those that are replaced later counted too, 2 MiB in
+   all its streams of objects, 2 MiB in the pages made of several streams, 64 MiB read again for what it refers to
+   more than once, 128 brackets in each other, 512 KiB for one object without its stream, and on the sheet twice
+   its own size and 256 KiB.
+6. A PDF with a password, and one that passes such a limit, is left to the TypeScript API with the whole request.
+   So is one whose page is made of several streams, or whose streams of objects are packed, in another way than
+   plain Flate, and one that lists a page twice. Nothing was stored by then.
+7. A sheet takes as much of the host's memory as it needs, and counts all of it before it is taken: the documents on
+   their way, one document's limits, and the sheet so far. It is kept and sent in parts, so there is never a second
+   copy of it, and its answer has no `Content-Length`. The most a request may have is the room for large answers,
+   32 MiB of a host with 128. A sheet that needs more is left to the TypeScript API. With a larger room the same code
+   makes larger sheets, up to the 32 MiB of labels.
+8. A label is drawn on a thread of its own, which nothing stops from outside. So it looks whether its caller has
+   left at each object, piece of a picture and row, and ends there. Until then it keeps the document, the sheet so
+   far and the picture it is at, although the request's room was given back. The longest step is a PNG stored in
+   passes, which is decoded in one piece of at most 32 MiB.
 
 ## Where a channel's order ships
 
@@ -436,7 +472,12 @@ stored it.
    first. The others are looked at once more, and whoever is overtaken again is 409 `stale_intake`.
 10. One that was cancelled or expired is taken in for quarantine or for a manual review only, and that it came
    nevertheless is stored in the same transaction.
-11. A parcel without a name is recorded once under the id its form gives it. The same form again is told the
+11. A picture is taken in before the parcel it is of, as a form with `facilityId` and the file `evidence`: a JPEG,
+   PNG or WebP of at most 10 MiB. The [picture maker](../../../../../platform-operations/features/support-requests/api/native-evidence-pictures/README.md)
+   draws it anew, which leaves out what a camera wrote into it, and only that copy is kept. The answer says under
+   which name, with the digest, type and length the next change must repeat. Nothing else is stored, and a picture
+   no change names is never told to anybody. The same file sent twice is two pictures.
+12. A parcel without a name is recorded once under the id its form gives it. The same form again is told the
    version there is, and one with another facility or another custody is refused. Without an id it gets a new one.
 
 ## Settings
@@ -444,12 +485,17 @@ stored it.
 The pictures of a facility are in the bucket the TypeScript API is given for the photos of a listing, as private
 objects. This host uses it when `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND` is `s3` and
 `MARKETPLACE_LISTING_PHOTO_S3_BUCKET`, `_REGION`, `_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` are all set.
-`_ENDPOINT` and `_FORCE_PATH_STYLE` may be. It only reads: `s3:GetObject` on `return-intake/*` is enough.
+`_ENDPOINT` and `_FORCE_PATH_STYLE` may be. It needs `s3:GetObject` and `s3:PutObject` on `return-intake/*`.
 
-Without a bucket it can use, it leaves the three routes that need one to the TypeScript API. It does so too where
+A picture is drawn by a program of its own, which `NATIVE_LISTING_PICTURE_MAKER` and
+`NATIVE_LISTING_PICTURE_LIBRARY` name as they do for the photos of a listing. What it does and how much memory it
+may take is in the [README of evidence pictures](../../../../../platform-operations/features/support-requests/api/native-evidence-pictures/README.md).
+
+Without a bucket it can use, it leaves the four routes that need one to the TypeScript API, and without the program,
+or while that draws a sample otherwise than the TypeScript does, the one that takes a picture in. It does so too where
 that API keeps the pictures in a folder, or in the bucket of `CATALOG_ASSET_STORAGE_KIND`, which it falls back to
-in production: give this host that bucket under the names above. No environment gives it a bucket today, so all
-three are still relayed.
+in production: give this host that bucket under the names above. No environment gives it a bucket or the program
+today, so all four are still relayed.
 
 ## What Checkout asks
 
@@ -673,7 +719,16 @@ Of the others:
    `selection_unavailable`, an order that has no room for one 409 `return_blocked` with how it stands in `returns`,
    and a label that cannot be given back 409 `not_voidable`. Without a price it is 503 `rates_unavailable`. A review or
    a confirmation that only JavaScript reads as JSON is left to the TypeScript API, because it may name such a part.
-24. A wallet that is not set up is a failure of this host's configuration, so a review never says that wallet payments
+24. A page of a label's PDF whose sides do not begin at 0 is drawn from where they begin. A PNG that can go on
+   the sheet as it is packed does, where the TypeScript writes three colors of eight bits for each of its points. What
+   is printed is the same.
+25. A form with a picture that is larger than 11 MiB, that does not say how long it is, or that has more than 1 MiB
+   beside its picture is left to the TypeScript API. So is a picture the program has not drawn within 40 seconds. Nothing was kept by then.
+26. A form without a facility or without a file, or that cannot be read, is 400 `validation_failed`. Of a file, a type other than
+   JPEG, PNG or WebP is 400 `invalid-content-type`, none or more than 10 MiB 400 `too-large`, and one that is no such picture, or
+   is several, 400 `invalid-content`. When eleven others are being drawn or wait for it, it is 503
+   `storage-unavailable`. A bucket that fails is 500.
+27. A wallet that is not set up is a failure of this host's configuration, so a review never says that wallet payments
    are off. The TypeScript API does.
 
 A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API, as the

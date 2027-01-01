@@ -84,6 +84,36 @@ the confirmation of a checkout and of a Sell List, and where a checkout is sent 
 8. Support looks up a reference that a buyer or a seller reads out. That takes the role `platform-admin` and
    `support.manage`. The answer says how far the checkout came, and neither whose it is nor what was paid.
 
+## What an agent is told
+
+`GET /ucp/v1/checkout-sessions/{id}` is made in `agents.rs`, after `support/ucp-support/checkout.ts`. The host has that
+route, knows which agent asks and has Ordering's part of the answer
+([What agents that shop read](../../../../../../deployables/platform-api/native/README.md#what-agents-that-shop-read)).
+
+1. It takes `orders.view`, or `guest-checkout.manage`, and tells a checkout of the caller's own account only.
+2. Whatever is refused or cannot be read is 200 with the code of the refusal, or `validation_failed`, and the same
+   words. The reason of a failure goes to the log, as `checkout.agent.read-failed`.
+3. While nothing has come of a checkout, Ordering says each time whether its first line can still be bought. Its price
+   is that of the quote the checkout has, or else of that answer, or else of the last quote that was recorded. With
+   orders, the orders say what it came to. A line nobody has a price of makes the whole `validation_failed`, and a
+   checkout nobody has a quote of is `not_found`.
+4. While `CHASE_SETS_CHECKOUT_CLOSED` closes, a checkout that would have to be asked of Ordering is `validation_failed`.
+5. Photos, refunds and support cases of its orders are not read. The TypeScript reads them on the way, so a checkout
+   whose order has photos nobody can read is an error there and is told here.
+
+An agent also reads and changes a cart at `/mcp`. The four tools and the address of the cart are in `agents/tools.rs`,
+after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they are sure
+([What agents find](../../../../../../deployables/platform-api/native/README.md#what-agents-find)).
+
+1. Reading takes `orders.view` and changing `orders.manage`. The cart is always the one of the caller's account, with the
+   lines of the carts it has claimed.
+2. A change is an attempt like any other of the cart (rules 2 to 6 below). Its key is the attempt's, and what is hashed
+   are all the arguments but the key and the sentence that confirms them. An attempt with other details, a
+   cart that kept changing and a line that is refused are told in words, not by a status.
+3. A quantity and where a line is bought from are one attempt of two commands. If one is refused, neither
+   is stored and the caller is told why (rule 1 below). The events carry no trace, as in the TypeScript.
+4. `dryRun` is refused, as in the TypeScript.
+
 ## What a change stores
 
 1. A cart is a stream, `checkout.cart-{owner}`, and each command on a line is one event. A request
@@ -299,4 +329,5 @@ comes to and how a guest's is taken over `native-checkout-review-parity.test.ts`
 front of a second one, on two copies of the same databases. They compare the status, headers and body of
 each answer, and what is stored. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
-on a cluster of its own.
+on a cluster of its own. `native-agent-checkouts-parity.test.ts` and `native-agent-carts-parity.test.ts` do the
+same for what an agent is told and changes.

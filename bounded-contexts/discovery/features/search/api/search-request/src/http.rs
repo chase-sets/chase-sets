@@ -13,7 +13,10 @@ use chase_sets_discovery_search_paging::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::{DimensionFilter, FieldFilter, MarketActivity, ReferenceFilter, SearchRequest, Status};
+use crate::{
+    AgentSearch, DimensionFilter, FieldFilter, MarketActivity, ReferenceFilter, SearchRequest,
+    Status,
+};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,6 +45,16 @@ impl SearchResponse {
             cursor_restarted: (result.cursor_state == CursorState::Restarted).then_some(true),
             interpretation: result.interpretation,
         }
+    }
+
+    /// Where the next page begins, if there is one.
+    pub fn next_cursor(&self) -> Option<&str> {
+        self.page.lexical.next_cursor.as_deref()
+    }
+
+    /// How many items there are in all, where that was asked for.
+    pub fn total(&self) -> Option<f64> {
+        self.page.lexical.total
     }
 
     /// The items of the page, for who would rather move them than copy them. None are left.
@@ -75,7 +88,7 @@ pub struct ObservedSearch<E> {
     pub observation: Option<SearchObservation>,
 }
 
-/// One GET item search: what it asks for, and what it is known by.
+/// One item search: what it asks for, and what it is known by.
 pub struct ItemSearch {
     /// Retrieval must see the original cursor and offset to distinguish a
     /// restart from a fresh request. The identity hashes only the filters.
@@ -88,7 +101,15 @@ pub struct ItemSearch {
 
 impl ItemSearch {
     pub fn from_query(raw_query: &str) -> Self {
-        let request = SearchRequest::from_query(raw_query);
+        Self::of(SearchRequest::from_query(raw_query))
+    }
+
+    /// The same for an agent, whose search is no request of a page.
+    pub fn from_agent(asked: AgentSearch) -> Self {
+        Self::of(SearchRequest::from_agent(asked))
+    }
+
+    fn of(request: SearchRequest) -> Self {
         let identity = SearchIdentity::of(&request);
         let (filter_state, sort_order) = observation_dimensions(&request);
         let (request, interpreted) = request.into_raw_read();
@@ -200,14 +221,18 @@ where
 fn observation_dimensions(request: &SearchRequest) -> (String, &'static str) {
     let present = |field: &Option<String>| field.as_ref().is_some_and(|value| !value.is_empty());
     let filters = [
-        (present(&request.category), "category"),
+        (
+            !request.categories.is_empty() || present(&request.category),
+            "category",
+        ),
         (present(&request.tag), "tag"),
         (present(&request.blueprint_id), "blueprint"),
         (present(&request.language), "language"),
-        (true, "status"),
+        (request.status.is_some(), "status"),
         (request.market_activity.is_some(), "market-activity"),
         (present(&request.price_min), "price-min"),
         (present(&request.price_max), "price-max"),
+        (request.price_currency.is_some(), "price-currency"),
         (request.in_stock, "in-stock"),
         (!request.field_filters.is_empty(), "field"),
         (!request.reference_filters.is_empty(), "reference"),
@@ -218,6 +243,11 @@ fn observation_dimensions(request: &SearchRequest) -> (String, &'static str) {
         .filter_map(|(set, name)| set.then_some(name))
         .collect::<Vec<_>>()
         .join(",");
+    let filter_state = if filter_state.is_empty() {
+        "none".into()
+    } else {
+        filter_state
+    };
     let sort = [
         "relevance",
         "title_asc",
@@ -246,13 +276,17 @@ struct SearchIdentity {
 struct IdentityInput<'a> {
     search: &'a str,
     category: Option<&'a str>,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    categories: &'a [String],
     tag: Option<&'a str>,
     blueprint_id: Option<&'a str>,
     language: Option<&'a str>,
-    status: &'a Status,
+    status: Option<&'a Status>,
     market_activity: Option<&'a MarketActivity>,
     price_min: Option<&'a str>,
     price_max: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    price_currency: Option<&'a str>,
     in_stock: bool,
     field_filters: &'a [FieldFilter],
     reference_filters: &'a [ReferenceFilter],
@@ -268,13 +302,15 @@ impl SearchIdentity {
         let input = IdentityInput {
             search: &search,
             category: request.category.as_deref(),
+            categories: &request.categories,
             tag: request.tag.as_deref(),
             blueprint_id: request.blueprint_id.as_deref(),
             language: request.language.as_deref(),
-            status: &request.status,
+            status: request.status.as_ref(),
             market_activity: request.market_activity.as_ref(),
             price_min: request.price_min.as_deref(),
             price_max: request.price_max.as_deref(),
+            price_currency: request.price_currency.as_deref(),
             in_stock: request.in_stock,
             field_filters: &request.field_filters,
             reference_filters: &request.reference_filters,
@@ -335,6 +371,45 @@ mod tests {
                 "condition=LP&field.condition=NM"
             )),
             expected,
+        );
+    }
+
+    #[test]
+    fn an_agents_search_is_known_by_what_it_asked_for() {
+        // From the incumbent searchIdentity on Node, with the arguments of its catalog handler.
+        let asked = |asked| {
+            let request = SearchRequest::from_agent(asked);
+            let (filters, _) = observation_dimensions(&request);
+            (SearchIdentity::of(&request).result_set_key, filters)
+        };
+        let everything = AgentSearch {
+            search: Some("Mew!".into()),
+            categories: ["sealed", " cards ", "", "sealed"]
+                .map(str::to_owned)
+                .into(),
+            language: Some("ja".into()),
+            price_min: Some("1.50".into()),
+            price_currency: Some("USD".into()),
+            limit: 20.0,
+            ..AgentSearch::default()
+        };
+        assert_eq!(
+            asked(everything),
+            (
+                "c27556cba0120f7371c0184c4f4a90e7af86efb350581c6ca69d79dc9623dea2".into(),
+                "category,language,price-min,price-currency".into()
+            )
+        );
+        let nothing = AgentSearch {
+            limit: 20.0,
+            ..AgentSearch::default()
+        };
+        assert_eq!(
+            asked(nothing),
+            (
+                "8c4370c695ea7beb9301622defd089f81db9d4926a2659056f0ec14b36b54e9e".into(),
+                "none".into()
+            )
         );
     }
 
