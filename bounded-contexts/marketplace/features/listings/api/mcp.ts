@@ -8,7 +8,7 @@ import {
   type McpToolHandler,
 } from "@chase-sets/platform-runtime/mcp";
 import { parseListingId, type AccountId, type ListingId } from "@chase-sets/primitives/typed-ids";
-import type { MarketplaceListingPurchaseLimits } from "../domain/domain";
+import { LISTING_STATUSES, type ListingStatus, type MarketplaceListingPurchaseLimits } from "../domain/domain";
 import { ListingItemDetailsLoadingError } from "../domain/listing-error";
 import type { MarketplaceListingServices } from "./runtime";
 import { marketplaceAttemptIdSchema, recoveryHashSchema } from "../../mutation-recovery/domain/contracts";
@@ -79,6 +79,16 @@ function readOptionalNonNegativeInteger(args: Readonly<Record<string, unknown>>,
   }
 
   return value;
+}
+
+function readListingStatus(args: Readonly<Record<string, unknown>>): ListingStatus | undefined {
+  const raw = args.status;
+  if (raw === null || raw === undefined || raw === "" || raw === "all") return undefined;
+  const status = LISTING_STATUSES.find((known) => known === raw);
+  if (!status) {
+    throw new Error(`status must be one of ${LISTING_STATUSES.join(", ")} or all.`);
+  }
+  return status;
 }
 
 function readPositiveInteger(args: Readonly<Record<string, unknown>>, key: string) {
@@ -163,6 +173,7 @@ export function createMarketplaceListingMcpHandlers(
     const scopedActor = ensureMcpActorAccount(actor, accountId);
     const response = await services.listSellerListings({
       accountId: scopedActor.accountId,
+      status: readListingStatus(args),
       limit: readOptionalPositiveIntegerArgument(args, "limit", 50),
       offset: readOptionalNonNegativeInteger(args, "offset", 0),
     });
@@ -225,6 +236,7 @@ export function createMarketplaceListingMcpHandlers(
       "idempotencyKey",
       "requestHash",
       "confirmationText",
+      "confirmed",
       "dryRun",
     ]);
     rejectDryRun(args);
@@ -261,6 +273,7 @@ export function createMarketplaceListingMcpHandlers(
       "idempotencyKey",
       "requestHash",
       "confirmationText",
+      "confirmed",
       "dryRun",
     ]);
     rejectDryRun(args);
