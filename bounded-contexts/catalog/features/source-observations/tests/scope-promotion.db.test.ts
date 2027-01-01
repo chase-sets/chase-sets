@@ -322,6 +322,14 @@ describeDb("how far the promotion of a scope is", () => {
     );
   }
 
+  it.each(["import", "extension-sealed-products"])("waits for an open %s job of the set", async (kind) => {
+    await importOf("job_kind", "ref_set");
+    await pool.query(`UPDATE ${importJobs} SET job_kind = $1 WHERE job_id = 'job_kind'`, [kind]);
+    expect((await promoteSet("ref_set")).status).toBe(409);
+    await importBecomes("job_kind", "failed");
+    expect((await promoteSet("ref_set")).status).toBe(202);
+  });
+
   const importBecomes = (jobId: string, status: string) =>
     pool.query(`UPDATE ${importJobs} SET status = $2 WHERE job_id = $1`, [jobId, status]);
 
@@ -353,7 +361,7 @@ describeDb("how far the promotion of a scope is", () => {
         error: {
           code: "set_import_running",
           message:
-            "Nothing was promoted, because an import is still queued or running for: SM Black Star Promos. Promote when it has ended, or cancel the import first.",
+            "Nothing was promoted, because an import is still queued or running for: SM Black Star Promos. Promote when it has ended. If it no longer moves, cancel it; one in a batch is cancelled with its batch.",
         },
       });
       expect((await read("ref_set")).body.importing).toBe(true);
@@ -384,6 +392,15 @@ describeDb("how far the promotion of a scope is", () => {
     );
     for (const id of ["ref_waits", "ref_runs"]) expect((await promoteSet(id)).status, id).toBe(409);
     for (const id of ["ref_failed", "ref_ended"]) expect((await promoteSet(id)).status, id).toBe(202);
+    // Its sync was interrupted after it had queued the import: the unit stays running, and the import has ended.
+    await importOf("job_paid", "ref_runs", "running");
+    await pool.query(
+      "UPDATE catalog_scope_sync_batch_units SET sync_run_id = 'job_paid_run' WHERE scope_record_id = 'ref_runs'",
+    );
+    expect((await promoteSet("ref_runs")).status).toBe(409);
+    await importBecomes("job_paid", "completed");
+    expect((await promoteSet("ref_runs")).status).toBe(202);
+
     await pool.query("UPDATE catalog_scope_sync_batches SET status = 'cancelled'");
     await pool.query(
       "UPDATE catalog_scope_sync_batch_units SET state = 'cancelled' WHERE state IN ('queued', 'running')",

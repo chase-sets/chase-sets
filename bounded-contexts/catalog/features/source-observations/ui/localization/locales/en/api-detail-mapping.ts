@@ -19,7 +19,7 @@ export const catalogSourceObservationsApiDetailMappingEnglishTranslations = {
   "catalog.features.sourceObservations.api.route.merge.candidate.bulk.job.invalid":
     "Submit a JSON object with a supported candidate job kind and a scope record ID.",
   "catalog.features.sourceObservations.api.route.promotion.set.import.running":
-    "Nothing was promoted, because an import is still queued or running for: {sets}. Promote when it has ended, or cancel the import first.",
+    "Nothing was promoted, because an import is still queued or running for: {sets}. Promote when it has ended. If it no longer moves, cancel it; one in a batch is cancelled with its batch.",
   "catalog.features.sourceObservations.api.route.merge.candidate.bulk.job.already.ended":
     "This job already ended, so there was nothing to cancel.",
   "catalog.features.sourceObservations.api.route.merge.candidate.bulk.job.failed.scope.required":

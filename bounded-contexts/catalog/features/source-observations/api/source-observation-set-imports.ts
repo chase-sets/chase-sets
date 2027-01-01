@@ -1,22 +1,24 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 
 /**
- * The sets with an import that is queued or running: in a Scope Sync Batch, or as a provider's own import job. A job
- * names its set through the sync that started it; a later sync that found it open only links it, which the set's sync
- * state says. The sync's own row isn't asked: nothing ends one that was interrupted before it queued its imports.
+ * The sets with an import that is queued or running: one that waits in a Scope Sync Batch, or a provider's own import
+ * job, which the browser extension may answer. A job names its set through the sync that started it; a later sync that
+ * found it open only links it, which the set's sync state says.
  *
- * Every row read here ends by itself: a batch goes on to its next set, a worker takes over or fails an import whose
- * worker is gone, and a request to the browser extension has a deadline.
+ * Nothing ends a sync that was interrupted while it queued its imports, nor the batch unit linked to it. So neither is
+ * asked once the unit has its sync: only the jobs are, and those end by themselves. A unit that waits behind a stopped
+ * provider stays queued until an operator retries or cancels its batch.
  */
 const setsBeingImportedSql = `WITH import AS MATERIALIZED (
          SELECT job_id, payload->>'syncRunId' AS sync_run_id
            FROM catalog_source_observation_integration_durable_jobs
-          WHERE job_kind = 'import' AND status IN ('queued', 'running')
+          WHERE job_kind IN ('import', 'extension-sealed-products') AND status IN ('queued', 'running')
        ), importing AS (
          SELECT unit.scope_record_id
            FROM catalog_scope_sync_batch_units AS unit
            JOIN catalog_scope_sync_batches AS batch ON batch.batch_id = unit.batch_id
-          WHERE unit.state IN ('queued', 'running') AND batch.status IN ('queued', 'running')
+          WHERE (unit.state = 'queued' OR (unit.state = 'running' AND unit.sync_run_id IS NULL))
+            AND batch.status IN ('queued', 'running')
          UNION
          SELECT run.payload->'scope'->'reference'->>'scopeRecordId'
            FROM import
