@@ -142,6 +142,31 @@ describe("stored counts of an unfiltered search", () => {
     expect(store.row).toEqual(counts(1));
   });
 
+  it("answers a search although a failure cannot even be told", async () => {
+    const { db, store, writes } = storeDb(counts(1));
+    store.failReads = true;
+    store.failWrites = true;
+    const onFailure = vi.fn(() => {
+      throw new Error("no log");
+    });
+    const cache = answerUnfilteredCountsFromStore(createSearchFacetCache(), db, { onFailure });
+    const { load, answer } = count();
+    const waited = cache.read(ALL, load);
+    await vi.waitFor(() => expect(onFailure).toHaveBeenCalledTimes(1));
+    answer(counts(5));
+    expect(await waited).toEqual(counts(5));
+    await vi.waitFor(() => expect(writes()).toHaveLength(1));
+    await vi.waitFor(() => expect(onFailure).toHaveBeenCalledTimes(2));
+    store.failReads = false;
+
+    // A count that fails behind a stored answer is told too, and that cannot fail either.
+    const fresh = answerUnfilteredCountsFromStore(createSearchFacetCache(), db, { onFailure });
+    const failing = count();
+    expect(await fresh.read(ALL, failing.load)).toEqual(counts(1));
+    failing.fail(new Error("database gone"));
+    await vi.waitFor(() => expect(onFailure).toHaveBeenCalledTimes(3));
+  });
+
   it("answers from this process's own count while it is replaced, without reading the row", async () => {
     let time = 0;
     const { db, store, reads } = storeDb(counts(1));

@@ -42,6 +42,13 @@ export function answerUnfilteredCountsFromStore(
   options: Readonly<{ onFailure?: (error: unknown) => void; now?: () => number }> = {},
 ): SearchFacetCache {
   const { onFailure, now = () => performance.now() } = options;
+  const tell = (error: unknown) => {
+    try {
+      onFailure?.(error);
+    } catch {
+      // Telling of a failure must not become one.
+    }
+  };
   const told = new WeakSet<object>();
   // A count that fails behind an answer reaches no request, so it is told here, once.
   const tellOnce = (error: unknown) => {
@@ -49,7 +56,7 @@ export function answerUnfilteredCountsFromStore(
       if (told.has(error)) return;
       told.add(error);
     }
-    onFailure?.(error);
+    tell(error);
   };
 
   const stored = async (): Promise<SearchFacets | undefined> => {
@@ -60,7 +67,7 @@ export function answerUnfilteredCountsFromStore(
       ]);
       return readableCounts(result.rows[0]?.counts);
     } catch (error) {
-      onFailure?.(error);
+      tell(error);
       return undefined;
     }
   };
@@ -74,7 +81,7 @@ export function answerUnfilteredCountsFromStore(
         STORED_COUNTS_KEPT_FOR_SECONDS,
       ]);
     } catch (error) {
-      onFailure?.(error);
+      tell(error);
     }
   };
 
