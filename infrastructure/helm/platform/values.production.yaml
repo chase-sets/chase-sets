@@ -563,6 +563,7 @@ components:
         PLATFORM_API_NATIVE_CONTEXTS: "checkout,collections,notifications,ordering,payments,platform-operations,settlement"
         PLATFORM_API_NATIVE_EXCEPT: "checkout:writes,collections:writes,notifications:writes,ordering:writes,payments:writes,platform-operations:writes,settlement:writes"
         DATABASE_POOL_MAX: "3"
+        REALTIME_STREAM_LIMITER: "memory"
       componentEnv:
         - "DEPLOYMENT_ENVIRONMENT"
         - "NODE_ENV"
@@ -577,6 +578,7 @@ components:
         - "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
         - "CATALOG_ASSET_PUBLIC_BASE_URL"
         - "CHASE_SETS_CHECKOUT_CLOSED"
+        - "CHASE_SETS_OFFER_LIFECYCLE_OPEN"
         - "CHASE_SETS_RUNTIME_PROFILE"
         - "CHASE_SETS_TRUST_FORWARDED_HEADERS"
         - "SES_EVENT_TOPIC_ARN"
@@ -587,6 +589,7 @@ components:
         - "DATABASE_URL_CHECKOUT"
         - "DATABASE_URL_COLLECTIONS"
         - "DATABASE_URL_COMMERCIAL_TERMS"
+        - "PLATFORM_CONTROL_DATABASE_URL"
         - "DATABASE_URL_CUSTOMER_FEEDBACK"
         - "DATABASE_URL_FULFILLMENT"
         - "DATABASE_URL_IDENTITY"
