@@ -2131,11 +2131,16 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
         expect(fixture.item().id).toBeNull();
       });
 
-      it("is stored as WebP when pokemon-tcg-data has it, and left out when it doesn't", async () => {
+      it.each<[string, () => Promise<Response>]>([
+        ["has no file", async () => new Response(null, { status: 404 })],
+        ["is unavailable", async () => new Response(null, { status: 503 })],
+        ["is gone", () => Promise.reject(new TypeError("fetch failed"))],
+        ["sends a page as a PNG", async () => new Response("<p>", { headers: { "content-type": "image/png" } })],
+      ])("is left out when pokemon-tcg-data's host %s, and stored as WebP later", async (_what, answer) => {
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
         const elsewhere = "https://images.pokemontcg.io/smp/SM170_hires.png";
         const fixture = await arrange([recorded(elsewhere)]);
-        fixture.fetcher.mockResolvedValueOnce(new Response(null, { status: 404 }));
+        fixture.fetcher.mockImplementationOnce(answer);
         await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
         expect(fixture.item()).toMatchObject({ productAssetSets: [], imageUrls: [] });
 

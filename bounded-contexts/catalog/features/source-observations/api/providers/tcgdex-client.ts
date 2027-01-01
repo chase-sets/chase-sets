@@ -491,20 +491,13 @@ export async function normalizeTcgdexImageAsset(input: {
   imageProcessor?: CatalogImageProcessor;
 }): Promise<NonNullable<SourceObservationPokemonCardNormalized["productAssetSet"]>> {
   const connector = requireTcgdexConnector(input.profile);
-  const isElsewhere = isPokemonTcgDataPicture(input.imageBaseUrl);
-  const expectedType = isElsewhere ? "image/png" : "image/webp";
   const assetUrl = tcgdexPictureFile(input.imageBaseUrl, connector.highQualityAssetVariant);
-  const { response, body } = await fetchTcgdexPicture(assetUrl, input.fetcher);
-  const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() || expectedType;
-
-  if (contentType !== expectedType) {
-    throw new Error(`TCGdex high quality asset must be ${expectedType} for ${assetUrl}.`, {
-      cause: new BoundedHttpObjectError("response-invalid", response.status),
-    });
-  }
+  const sourceBody = isPokemonTcgDataPicture(input.imageBaseUrl)
+    ? await fetchPokemonTcgDataPicture(assetUrl, input.fetcher)
+    : await fetchTcgdexPicture(assetUrl, input.fetcher, "image/webp");
 
   return normalizeProductAssetSet({
-    sourceBody: isElsewhere ? await encodeWebp(body) : body,
+    sourceBody,
     shape: "pokemon-card",
     sourceContentType: "image/webp",
     sourceProviderKey: "tcgdex",
@@ -519,7 +512,11 @@ export async function normalizeTcgdexImageAsset(input: {
 const PICTURE_TIMEOUT_MS = 15_000;
 
 /** The cause of a failure says whether TCGdex has no picture there, sent something else or could not answer just now. */
-async function fetchTcgdexPicture(url: string, fetcher: typeof globalThis.fetch) {
+async function fetchTcgdexPicture(
+  url: string,
+  fetcher: typeof globalThis.fetch,
+  expectedType: string,
+): Promise<Uint8Array> {
   // One limit for the whole picture, its redirects and its body included.
   const signal = AbortSignal.timeout(PICTURE_TIMEOUT_MS);
   try {
@@ -529,8 +526,15 @@ async function fetchTcgdexPicture(url: string, fetcher: typeof globalThis.fetch)
       url,
       fetcher: (address, init) => fetcher(address, { ...init, signal }),
     });
-    if (response.ok) return { response, body: new Uint8Array(await response.arrayBuffer()) };
     const { status } = response;
+    if (response.ok) {
+      const body = new Uint8Array(await response.arrayBuffer());
+      const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() || expectedType;
+      if (contentType === expectedType) return body;
+      throw new Error(`TCGdex high quality asset must be ${expectedType} for ${url}.`, {
+        cause: new BoundedHttpObjectError("response-invalid", status),
+      });
+    }
     await response.body?.cancel();
     const passes = status >= 500 || status === 408 || status === 429;
     throw new Error(`TCGdex asset request failed with ${status} for ${url}.`, {
@@ -543,6 +547,24 @@ async function fetchTcgdexPicture(url: string, fetcher: typeof globalThis.fetch)
     // Fetch reports a refused or dropped connection as a TypeError, and the limit as the signal's own error.
     if (!(error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError"))) throw error;
     throw new Error(error.message, { cause: new BoundedHttpObjectError("transport-failed") });
+  }
+}
+
+/**
+ * The picture as WebP. Its host may be gone for good, so one that can't be fetched or read counts as no picture,
+ * and the card is promoted without it. The next promotion asks again.
+ */
+async function fetchPokemonTcgDataPicture(url: string, fetcher: typeof globalThis.fetch): Promise<Uint8Array> {
+  try {
+    const body = await fetchTcgdexPicture(url, fetcher, "image/png");
+    return await encodeWebp(body).catch(() => {
+      throw new Error(`Pokemon TCG Data picture cannot be read for ${url}.`, {
+        cause: new BoundedHttpObjectError("response-invalid"),
+      });
+    });
+  } catch (error) {
+    if (!(error instanceof Error && error.cause instanceof BoundedHttpObjectError)) throw error;
+    throw new Error(error.message, { cause: new BoundedHttpObjectError("response-invalid", error.cause.httpStatus) });
   }
 }
 
