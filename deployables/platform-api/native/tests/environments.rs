@@ -54,7 +54,6 @@ const CHANGES: &[&str] = &[
     "POST /api/inventory/channel-skus/tcgplayer/form",
     "POST /api/inventory/channel-skus/tcgplayer/{skuId}/answer",
     "POST /api/inventory/channel-skus/tcgplayer/{skuId}/ignore",
-    "POST /api/inventory/checkout-reservations",
     "POST /api/inventory/checkout-reservations/{id}/extend",
     "POST /api/inventory/checkout-reservations/{id}/release",
     "POST /api/inventory/holds/{id}/release",
