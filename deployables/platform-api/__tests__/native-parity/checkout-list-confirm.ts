@@ -348,7 +348,13 @@ export async function sellStopped(bench: Bench) {
   const silent = await start("silent", [offers[8]!]);
   await inOrdering(bench, "ALTER TABLE ordering_listing_quantities RENAME TO ordering_listing_quantities_gone");
   for (const door of ["front", "back"] as const)
-    await stopped(bench, `a sale that Ordering says nothing of, ${door}`, silent, `${interrupted}: not-attempted`, door);
+    await stopped(
+      bench,
+      `a sale that Ordering says nothing of, ${door}`,
+      silent,
+      `${interrupted}: not-attempted`,
+      door,
+    );
   await inOrdering(bench, "ALTER TABLE ordering_listing_quantities_gone RENAME TO ordering_listing_quantities");
   await sold(bench, "the same once it answers", silent);
   await sellStored(bench);
