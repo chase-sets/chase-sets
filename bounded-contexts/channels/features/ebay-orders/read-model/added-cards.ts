@@ -51,7 +51,8 @@ async function linkSoldCards(db: PgQueryable, job: EbayOrderReadJob, lines: read
 /**
  * The added cards whose open sales account for all the stock there is now, with when each card was added. A sale since
  * then is recorded without asking. With any other stock someone may have counted the sale already, so the seller is
- * asked. This is settled for each new sale, because a listing can sell again later.
+ * asked, and also while an earlier question about the card is open. This is settled for each new sale, because a listing
+ * can sell again later.
  */
 export async function findCountedCards(
   db: PgQueryable,
@@ -76,8 +77,10 @@ export async function findCountedCards(
      SELECT link.external_listing_id AS id,link.counted_from+${askBackSql} AS added_at FROM channels_ebay_sale_links link
      JOIN channels_inventory_item_facts item ON item.item_id=link.inventory_item_id AND item.account_id=link.account_id
      WHERE link.connection_id=$1 AND link.variation=$2 AND link.external_listing_id=ANY($3::text[])
-       AND item.total_quantity=(SELECT sum(open.quantity) FROM open WHERE open.listing_id=link.external_listing_id
-         AND open.sold_at>=link.counted_from+${askBackSql})`,
+       AND item.total_quantity=(SELECT CASE WHEN count(*)=count(open.quantity) THEN sum(open.quantity) END FROM open
+         WHERE open.listing_id=link.external_listing_id AND open.sold_at>=link.counted_from+${askBackSql})
+       AND NOT EXISTS (SELECT 1 FROM channels_ebay_order_lines asked WHERE asked.connection_id=$1
+         AND asked.external_listing_id=link.external_listing_id AND asked.state='in-check' AND asked.checked_at IS NULL)`,
     [
       job.connectionId,
       addedCardVariation,

@@ -745,10 +745,13 @@ describe("eBay sales", () => {
       };
       await shop.service.readDueOrders();
       expect(shop.recorder).toHaveBeenCalledTimes(1);
-      // None left, then more than the two open sales take. The seller answers both, and one copy is left for the last.
+      // None left. Then the stock fits, but the seller has not answered yet, and a new price does not answer for them.
       await sell(card("second", 40), 0);
-      await sell(card("third", 30), 3);
+      const line = { legacyItemId: "456", sku: undefined, lineItemCost: { value: "16.00", currency: "USD" } };
+      orders[1] = { ...card("second", 40, { line }), creationDate: orders[1]!.creationDate };
+      await sell(card("third", 30), 2);
       expect(shop.recorder).toHaveBeenCalledTimes(1);
+      // Both are answered, and the last copy sells.
       await shop.service.answerOrder(shop.target, answer("second", "handled"));
       await shop.service.answerOrder(shop.target, answer("third", "handled"));
       await sell(card("fourth", 20), 1);
