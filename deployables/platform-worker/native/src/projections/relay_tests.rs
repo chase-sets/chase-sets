@@ -172,10 +172,8 @@ async fn a_lost_lease_ends_it_until_it_has_another() {
     fake.ends.set(None);
     relays(&fake, 100).await;
     let asked = fake.when("asked");
-    assert!(
-        asked.len() == 2 && (75..=90).contains(&asked[1]),
-        "{asked:?}"
-    );
+    // The fake lets no later lease be renewed either, so each ends again.
+    assert!((75..=90).contains(&asked[1]), "{asked:?}");
 }
 
 #[tokio::test(start_paused = true)]

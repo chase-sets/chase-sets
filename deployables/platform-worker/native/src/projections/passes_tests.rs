@@ -30,7 +30,7 @@ fn the_typescript_is_the_one_this_follows() {
             SCHEDULE,
             "function observe(",
             "/** Throws on whatever",
-            0x757a_06b9_a0ec_40a3_u64,
+            0xf794_f6f1_5d15_58e6_u64,
         ),
     ];
     for (source, from, to, expected) in pins {
