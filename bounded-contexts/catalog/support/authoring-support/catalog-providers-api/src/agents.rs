@@ -44,7 +44,7 @@ pub static TOOLS: Tools = Tools {
 };
 
 /// None where the TypeScript API answers.
-struct Agents(Arc<Option<Asking>>);
+struct Agents(Option<Arc<Asking>>);
 
 impl Runs for Agents {
     fn answers(&self, _tool: &Tool) -> bool {
@@ -77,7 +77,7 @@ impl Runs for Agents {
 
 impl Agents {
     fn asking(&self) -> Result<&Asking, Stopped> {
-        (*self.0).as_ref().ok_or(Stopped::Left)
+        self.0.as_deref().ok_or(Stopped::Left)
     }
 
     async fn make(&self, call: &ToolCall) -> Result<Value, Stopped> {

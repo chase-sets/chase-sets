@@ -73,6 +73,7 @@ import {
   storedCarrierEvent,
   type CarrierEventRetryResult,
 } from "../read-model/carrier-event-retry";
+import { settleUndecidedLabelRefunds, type UndecidedLabelRefundResult } from "../read-model/undecided-label-refunds";
 import {
   buildFulfillmentTransactionalEmailProjectionHandlers,
   FULFILLMENT_TRANSACTIONAL_EMAIL_PROJECTION,
@@ -343,6 +344,11 @@ export type FulfillmentShipmentServices = Readonly<{
     params: Readonly<{ now?: Date; limit?: number }>,
     context: EventStoreContext,
   ) => Promise<CarrierEventRetryResult>;
+  /**
+   * Reads at the carrier how refunds stand that it accepted and has not decided, and applies a decision as
+   * the carrier's own message would. It never asks for a refund.
+   */
+  settleUndecidedLabelRefunds: (context: EventStoreContext) => Promise<UndecidedLabelRefundResult>;
   cancelShipmentForCancelledOrder: (params: {
     orderId: string;
     cancelledAt: string;
@@ -1552,7 +1558,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
   }
 
   /** Whether another provider or mode made this operation, so this one can neither finish nor look it up. */
-  function fromAnotherPostageAccount(operation: PostageOperationAuthority) {
+  function fromAnotherPostageAccount(operation: Pick<PostageOperationAuthority, "provider_name" | "provider_mode">) {
     return (
       operation.provider_name !== postageLabelProvider.providerName ||
       operation.provider_mode !== postageLabelProvider.providerMode
@@ -2051,6 +2057,26 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
     return true;
   }
 
+  /**
+   * Logs why the carrier's answer to a request is not known, and returns it to be stored: what kind of
+   * error, and the provider's status and code. Its text stays out of both, since it can repeat an address.
+   */
+  function unknownCarrierAnswer(operation: PostageOperationAuthority, error: unknown) {
+    const provider = error instanceof PostageLabelProviderError ? error : null;
+    const failure = {
+      error: error instanceof Error ? error.name : "unknown",
+      httpStatus: provider?.httpStatus ?? null,
+      providerCode: provider?.providerCode ?? null,
+    };
+    console.warn("The carrier's answer to a postage request is not known.", {
+      shipmentId: operation.subject_id,
+      operationId: operation.operation_id,
+      operationKind: operation.operation_kind,
+      ...failure,
+    });
+    return { failure };
+  }
+
   /** The error of a purchase that failed before anything was bought, or null when a label may exist. */
   function unboughtPurchaseError(error: unknown) {
     return error instanceof PostageLabelProviderError && error.nothingBought ? error : null;
@@ -2204,6 +2230,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         providerShipmentId: String(request.providerShipmentId),
       });
     } catch (error) {
+      unknownCarrierAnswer(claim, error);
       await releasePostageOperationClaim(deps.db, claim);
       throw error;
     }
@@ -2312,11 +2339,14 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       ) {
         return null;
       }
+      const unknown = unknownCarrierAnswer(operation, error);
       await transitionPostageOperation(deps.db, {
         claim,
         from: "invoking",
         to: "ambiguous",
         providerInvoked: true,
+        // A purchase keeps only a label here.
+        ...(operation.operation_kind === "void-label" ? { providerResult: unknown } : {}),
         closedReason: "invocation-outcome-unknown",
       });
       return null;
@@ -2534,6 +2564,37 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         (event, payloadHash) => settleReservedCarrierEvent(event, payloadHash, context),
         params,
       ),
+    settleUndecidedLabelRefunds: async (context) => {
+      const { readUspsShipmentRefund } = postageLabelProvider;
+      if (!readUspsShipmentRefund) return { checked: 0, settled: 0, waiting: 0, failed: 0, problems: [] };
+      return settleUndecidedLabelRefunds(deps.db, async (undecided) => {
+        // Another account knows nothing of it.
+        if (fromAnotherPostageAccount(undecided)) return { state: "waiting", why: "other-postage-account" };
+        const providerShipmentId = undecided.provider_shipment_id;
+        const refund = await readUspsShipmentRefund({ providerShipmentId });
+        if (!refund) return { state: "waiting", why: "no-refund-at-carrier" };
+        if (refund.status === "submitted") return { state: "waiting", why: "undecided" };
+        const decidedAt = new Date().toISOString();
+        const event: PostageProviderWebhookEvent = {
+          // The carrier's own events have ids of theirs. A look that stopped halfway is finished by the event retry.
+          providerEventId: `refund-check:${undecided.operation_id}:${decidedAt}`,
+          providerName: undecided.provider_name,
+          providerMode: postageLabelProvider.providerMode,
+          eventKind: "refund-status",
+          providerObjectReference: refund.refundReference ?? providerShipmentId,
+          providerShipmentId,
+          status: refund.status,
+          occurredAt: decidedAt,
+          payload: {},
+        };
+        const reservation = await reservePostageProviderEvent(deps.db, event);
+        const applied = await settleReservedCarrierEvent(event, reservation.payloadHash, context);
+        const processingResult = applied.processingResult ?? applied.status;
+        return processingResult.startsWith("refund-") || processingResult === "terminal-refund-status-ignored"
+          ? { state: "settled" }
+          : { state: "not-applied", detail: processingResult };
+      });
+    },
     createShipmentForReadyOrder: async (params) => {
       const sourceShipmentId = params.sourceIdentity
         ? deterministicShipmentId(params.sourceIdentity.eventId, params.orderId)
@@ -3055,6 +3116,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           if (uninsured && (await giveBackUninsuredLabel(claim, "invoking", uninsured, context))) {
             throw new FulfillmentDomainError(labelUninsuredMessage);
           }
+          unknownCarrierAnswer(claim, error);
           await transitionPostageOperation(deps.db, {
             claim,
             from: "invoking",
@@ -3407,12 +3469,13 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         let voidedLabel: Awaited<ReturnType<PostageLabelProvider["voidLabel"]>>;
         try {
           voidedLabel = await postageLabelProvider.voidLabel(request);
-        } catch {
+        } catch (error) {
           await transitionPostageOperation(deps.db, {
             claim,
             from: "invoking",
             to: "ambiguous",
             providerInvoked: true,
+            providerResult: unknownCarrierAnswer(claim, error),
             closedReason: "invocation-outcome-unknown",
           });
           throw new FulfillmentDomainError("Postage label void outcome is ambiguous; reconciliation is required.");

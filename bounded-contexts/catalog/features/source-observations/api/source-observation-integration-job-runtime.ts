@@ -13,6 +13,7 @@ import { stoppedByWorker } from "@chase-sets/platform-runtime/worker-stop";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
+import { isPaidImportCancelled } from "../../scope-sync-batches/read-model/import-credits";
 import { listSourceObservationIdsForReapply, type SourceObservationFilterScope } from "../read-model/queries";
 import { assertProductCoordinateImportAllowed } from "./providers/product-coordinate-import-guard";
 import {
@@ -1180,8 +1181,11 @@ export function createSourceObservationIntegrationJobRuntime({
           lastRecordRenewedAt = Date.now();
         }
       },
-      // A cancelled import asks for no further page.
+      // A cancelled import asks for no further page, nor does one whose batch was cancelled. The claim is renewed last:
+      // an import that was cancelled meanwhile no longer shows as one of its batch, and its claim is gone.
       beforeProviderRequest: async () => {
+        if (await isPaidImportCancelled(deps.db, input.job.jobId))
+          throw new Error("The batch of this import was cancelled.");
         throwIfJobRunCancelled(input.context);
         await jobContext.renew();
       },

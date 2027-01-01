@@ -14,6 +14,8 @@ const costUnknown =
   "How many Scrydex requests this import takes is not known. Count the set, then confirm a new batch.";
 const askedUnknown = "How many Scrydex requests this batch has made is not known.";
 const monthUnknown = "How many Scrydex credits are left this month is not known. Preview the batch again to read them.";
+export const notConfirmed =
+  "The set's sources changed after this batch was confirmed. Confirm a new batch to ask Scrydex.";
 
 /** Why the import may not be asked for, in words for the operator, or null when it may. */
 export function batchImportRefusal({ needs, limit, asked, left }: BatchImportCredits): string | null {
@@ -29,7 +31,9 @@ export function batchImportRefusal({ needs, limit, asked, left }: BatchImportCre
 const overLimit =
   /^This import takes \d+ Scrydex requests(?:\. The batch may make \d+ and has used \d+|, and \d+ are left this month)\.$/;
 
-/** Whether a stored reason is one of `batchImportRefusal`: the provider was not asked, so it did not fail either. */
+/** Whether a stored reason is one of `batchImportRefusal` or `notConfirmed`: the provider was not asked, so it did not fail either. */
 export function isBatchImportRefusal(reason: string | null | undefined): boolean {
-  return !!reason && ([costUnknown, askedUnknown, monthUnknown].includes(reason) || overLimit.test(reason));
+  return (
+    !!reason && ([costUnknown, askedUnknown, monthUnknown, notConfirmed].includes(reason) || overLimit.test(reason))
+  );
 }

@@ -2,17 +2,17 @@
 //! Every other call and read of a resource is left to the TypeScript API, which has the handlers.
 //! README.md says who sees what, and what is answered here.
 
-mod admission;
+pub(crate) mod admission;
 mod audit;
-mod calls;
-mod catalog;
+pub(crate) mod calls;
+pub(crate) mod catalog;
 mod confirmation;
-mod grants;
+pub(crate) mod grants;
 #[cfg(test)]
 mod incumbent_tests;
-mod kept;
-mod places;
-mod protocol;
+pub(crate) mod kept;
+pub(crate) mod places;
+pub(crate) mod protocol;
 mod schema;
 
 use admission::{Asker, NOBODY};
@@ -52,7 +52,7 @@ const RESOURCES: &str = "/mcp/resources";
 pub const LONGEST: usize = 64 * 1024;
 
 /// Where the image has the built widgets, from the directory both of the pod's servers start in.
-const WIDGETS: &str = "deployables/agent-apps/build";
+pub(crate) const WIDGETS: &str = "deployables/agent-apps/build";
 
 pub const fn optional(method: Method, path: &'static str) -> Rule {
     Rule {
@@ -120,7 +120,7 @@ pub static CONTEXT: Context = Context {
     answers: |hosted| Arc::new(AgentTools::new(hosted, Path::new(WIDGETS))),
 };
 
-const fn may(name: &'static str) -> Setting {
+pub(crate) const fn may(name: &'static str) -> Setting {
     Setting {
         name,
         is_needed: false,
@@ -364,7 +364,7 @@ fn challenged(mut told: Answer, origin: &str, scopes: &[&str]) -> Result<Answer,
 }
 
 /// An id as it is sent back. None for a number JavaScript may write another way, and for what holds one.
-fn echoed(id: &Value) -> Option<Value> {
+pub(crate) fn echoed(id: &Value) -> Option<Value> {
     const SAFE: i64 = (1 << 53) - 1;
     let is_plain = match id {
         Value::Null | Value::Bool(_) | Value::String(_) => true,

@@ -1,5 +1,5 @@
 //! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
-use chase_sets_projection_runner::postgres::append::commit_wakes;
+use chase_sets_projection_runner::postgres::{append::commit_wakes, contexts};
 use chase_sets_settlement_payment_source_runner::postgres::*;
 use serde_json::Value;
 use std::io::{self, Read, Write};
@@ -61,6 +61,17 @@ async fn probe(data: Value) -> Option<String> {
             )?,
         })
     };
+    // The worker names the context that says how old an account is before the first pass.
+    let identity = endpoint(
+        &data,
+        "identity",
+        "settlement_payment_source_identity",
+        "settlement_payment_source_identity_reader",
+        &comment,
+    )?;
+    if !contexts::keep([("identity", identity)]) {
+        return None;
+    }
     let owner = "settlement-payment-source-native";
     if data.get("wakes").and_then(Value::as_bool) == Some(true)
         && !commit_wakes(vec!["settlement".into()])

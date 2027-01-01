@@ -1,6 +1,6 @@
 //! What a shipment's postage operation asks EasyPost, and what it stores of the answer.
 use crate::{PROVIDER, operation::BEFORE_BUYING, shipment::Kind};
-use chase_sets_easypost::{Bought, EasyPost, Label, Order, Refusal, Sold, Unsold};
+use chase_sets_easypost::{Bought, EasyPost, Label, Order, Refusal, Sold, Unclear, Unsold};
 use serde_json::{Value, json};
 
 /// Why a purchase that bought nothing is closed.
@@ -18,8 +18,39 @@ pub enum Lost {
     Unbought(Closed),
     /// The label has not the insurance asked for.
     Uninsured(Bought),
-    /// A label may have been bought or voided all the same.
+    /// A label may have been bought all the same.
     Unknown(String),
+}
+
+/// What is known of a void whose answer is not.
+pub struct Unanswered {
+    /// For the log.
+    pub code: String,
+    /// What is stored with the operation until an answer replaces it.
+    pub result: Value,
+}
+
+impl Unanswered {
+    /// A stored request that does not name a label. Nobody was asked.
+    fn unasked() -> Self {
+        Self::new("request-unreadable".into(), None, None)
+    }
+
+    fn new(code: String, status: Option<u16>, provider: Option<String>) -> Self {
+        // For an answer of the carrier's, the name the incumbent has for it.
+        let error = status.map_or(&*code, |_| Refusal::PROVIDER);
+        let failure = json!({ "error": error, "httpStatus": status, "providerCode": provider });
+        Self {
+            result: json!({ "failure": failure }),
+            code,
+        }
+    }
+}
+
+impl From<Unclear> for Unanswered {
+    fn from(unclear: Unclear) -> Self {
+        Self::new(unclear.error.code(), unclear.status, unclear.code)
+    }
 }
 
 impl From<Refusal> for Lost {
@@ -115,15 +146,14 @@ pub fn voided(request: &Value) -> Option<[String; 3]> {
 }
 
 /// Asks for the money back of the label a stored request names, without looking at how that stands.
-pub async fn void(easypost: &EasyPost, request: &Value) -> Result<Answer, Lost> {
-    let ids = voided(request).ok_or_else(|| Lost::Unknown("request-unreadable".into()))?;
-    let voided = easypost.void(&ids[0]).await;
-    let voided = voided.map_err(|e| Lost::Unknown(e.code()))?;
+pub async fn void(easypost: &EasyPost, request: &Value) -> Result<Answer, Unanswered> {
+    let ids = voided(request).ok_or_else(Unanswered::unasked)?;
+    let voided = easypost.void(&ids[0]).await?;
     let result = json!({
         "providerName": PROVIDER,
         "providerMode": voided.mode.as_str(),
-        "refundReference": voided.reference,
-        "refundStatus": voided.status,
+        "refundReference": voided.refund.reference,
+        "refundStatus": voided.refund.status.as_str(),
     });
     Ok(Answer { ids, result })
 }

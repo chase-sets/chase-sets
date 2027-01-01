@@ -50,15 +50,15 @@ the same locks, so requests may be split between them. Nothing here asks a chann
 | `PUT /sale-earnings/stamp-cost` | `earnings/stamp.rs` |
 
 The host relays every other request under `/api/channels`. `LEFT` in `incumbent_tests.rs` names the
-context's reads among them, and these are the reasons:
+context's reads among them, but for how a connector is paired, which is a mount of its own and told of
+[below](#pairing-the-sellers-extension). These are the reasons:
 
 1. One connection to eBay tells how the TypeScript API is configured.
 2. The setup, listing labels, listing matches, listing stock and new listings of an eBay connection use its
    credential, and `/ebay/consent` is part of signing in.
-3. A read of how a connector is paired is written to the connector's audit.
-4. The count for staff reads the table that keeps the credentials.
+3. The count for staff reads the table that keeps the credentials.
 
-Every other change stays there too: pairing a connector, and everything of eBay but a pause and the answer to a
+Every other change stays there too: everything of eBay but a pause and the answer to a
 difference. A connection to eBay that is to sell, to sell again or to end is handed on by the route itself. Only the
 TypeScript API can say whether eBay still takes the seller's credential, and only it asks eBay to end it.
 
@@ -66,8 +66,8 @@ The channels there are to connect are handed on too, until this host is told whe
 `NATIVE_EBAY_ENVIRONMENT` is `sandbox` or `production` where the TypeScript API offers that sign-in, and `off` where
 it does not. Whoever may not connect a channel is told of none either way.
 
-A read the TypeScript gains fails that test until it is added here or there. The connector's own routes and
-what channels send have prefixes of their own and stay with the TypeScript API.
+A read the TypeScript gains fails that test until it is added here or there. What the seller's extension takes, reports
+and sends, and what channels send, have prefixes of their own and stay with the TypeScript API.
 
 The [seller desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README.md) of
 Marketplace asks `attention.rs` for all connections of an account that wait for something, with the
@@ -217,6 +217,234 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
     `channels.tcgplayer-manual-claim-lease` says, and the run keeps what that policy was, with its digest.
 26. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
     the TypeScript API.
+
+## Pairing the seller's extension
+
+`channel-connector` is a second mount of this crate and no context. The host answers it only where
+`PLATFORM_API_NATIVE_CONTEXTS` names it, whether or not that names `channels`.
+
+| Route | Handler |
+| --- | --- |
+| `GET /api/channels/connections/{id}/connector-pairing` | `connector/pairings.rs` |
+| `POST /api/channels/connections/{id}/connector-pairing/code` | `connector/pairings.rs` |
+| `POST /api/channels/connections/{id}/connector-pairing/unpair` | `connector/pairings.rs` |
+| `POST /channel-connector/oauth/register` | `connector/grants.rs` |
+| `GET /channel-connector/oauth/authorize` | `connector/pairings.rs` and `connector/grants.rs` |
+| `POST /channel-connector/oauth/token` | `connector/grants.rs` and `connector/pairings.rs` |
+| `POST /channel-connector/oauth/revoke` | `connector/pairings.rs` |
+| `GET /channel-connector/oauth/tcgplayer-staged-import-dispatch-policy` | `connector/policy.rs` and `connector/basis.rs` |
+| `POST /channel-connector/oauth/connections/{id}/claim`, without order pulls | `connector/claims.rs`, `connector/work.rs`, `connector/taken.rs`, and the `due.rs` of `history`, `evidence` and `skus` |
+| `POST /channel-connector/oauth/connections/{id}/ingest`, up to 1 MiB | `connector/ingest.rs`, `connector/skus.rs`, `connector/history.rs` and `connector/evidence.rs` |
+| `POST /channel-connector/oauth/connections/{id}/report`, without a run | `connector/report.rs` |
+
+What the extension relies on, and so what a change here must keep:
+
+1. It deletes its access when a revoke answers `{"error":"invalid-credential"}`. That is told only of a token that
+   has nothing to end: one nobody has, one that was replaced, and one whose grant has ended. Access that has expired
+   still ends its pairing, and does nothing else. A database that does not answer, a lock that is not given up and
+   a row that cannot be read are 503 `{"error":"unavailable"}`, and it asks again.
+2. It sends a refresh once. Without an answer in 30 seconds, or with any but new tokens, the seller has to pair again.
+   So an exchange is never handed on. One lock or statement is waited for up to 20 seconds, which does not bound the
+   request: several waits can add up to more, and a shortage of connections or memory after Auth has committed costs
+   the seller the pairing.
+3. New tokens are exactly `access_token`, `refresh_token`, `token_type`, `expires_in`, `scope` and
+   `connection_id`, with the three scopes in their order.
+4. The browser is sent back to the extension's own address with `code` and `state`, or with
+   `error=access_denied`, `state` and one of `authorization_refused`, `pairing_code_missing` and
+   `pairing_code_ambiguous`. A request that is not known to be the extension's is sent nowhere.
+5. Every answer of this mount is `no-store`, and an error is one word.
+6. Before it uploads it asks how long to wait between two requests to TCGplayer, for the changes it has taken. It
+   gets that only from a policy document that is in force, and uploads nothing while the answer is 503
+   `{"code":"staged-import-policy-unavailable"}`. A refusal is 400 `{"code":"invalid-input"}` or 403
+   `{"code":"authorization-refused"}`, and anything else that went wrong 503 `{"code":"unavailable"}`.
+7. With `basis` it is also told of each listing it took, and with `sparse-staged` how that stands in the seller's
+   last Live export. An export older than seven hours, one that a move of ours came after, and a row longer than the
+   12,288 bytes the extension reads are `stale`. With `staged-leftovers` it is told what our last eight uploads may
+   have left there. It knows only the fields of what it asks for, so none gets more.
+8. A claim says what the extension can take and read, or it is a whole `providerWindow`, with which the extension
+   begins or ends its turn to send something to TCGplayer. `{}` says only that it is there. One that is not as
+   agreed, and one that names `tcgplayer-order-pull`, go on as they came, before anything is looked up. Only access
+   that is no good is 401 `{"code":"invalid-credential"}`. A claim without any is that too, whatever else it says.
+9. A turn is given for something the same pairing has taken and may still send, to one at a time. It ends when the
+   extension says so, and the next one may begin ten seconds after that, or later if either end of it asked for more.
+   One that is never ended keeps the next from beginning for at least a minute longer than what it was for may be
+   sent. An answer without `X-Channel-Provider-Window` means that there is no turn.
+10. With `{}` it learns in `X-Channel-Connection-State` whether its connection works, and in
+    `X-Channel-Required-Lease-Ms` how long work lasts, if its access ends before that. `pollWindowSeconds` tells when
+    to come again. All of that follows the policy `channels.connector-transport`; while that cannot be read the answer
+    is 503.
+11. An order, how one is sent, and an export are kept once for each connection, kind and `externalReference`, as they
+    came. The answer is 202 `{}`, also for one that was brought before, whatever it says now. A worker reads them in
+    the order of `admitted_sequence`, so each of a kind waits for the one before it to be committed. They are taken in
+    a pause too, and after the person who paired has left the account. What is not whole is 400
+    `{"code":"invalid-input"}`, as is an export of a day there is none, and no good access is 403
+    `{"code":"authorization-refused"}`, for which nothing is read.
+12. What a SKU is (`sku-facts/v1`) it says only when asked, in work a claim gave it. Each question is answered once,
+    by the pairing and the grant it was given to, before its lease is over, and while the connection is active and
+    the person who paired is of the account. Answers of which none was asked for are 403
+    `{"code":"authorization-refused"}`. After an answer about any SKU the next turn may begin at once, after none in
+    ten seconds, and after TCGplayer asked for a wait when that is over, within an hour.
+13. Channels takes the answers first, in one transaction, and Inventory then keeps each in its own. Where that fails
+    the answer is 503, those before it are kept, and the others are asked for again once their lease is over. The
+    same answers sent again are 403.
+14. The history of the seller's orders (`order-history/v1`) it also reads only when asked, a page of the list or one
+    order for each lease. The answer ends the lease, and is 403 `{"code":"authorization-refused"}` where the lease
+    is over, was given to another pairing or asked for something else. What was read is stored in one transaction
+    with what follows from it, so after a 503 nothing of it is kept and the same answer may be sent again.
+15. A pass reads the list, 25 orders a page with a few of them twice, and then each order that looks otherwise than it
+    did. The next pass is due in an hour, and the orders that wait to ship have a list of their own in between. An
+    order that sold here and is on the list no more is asked for again once a day, 25 in a pass, for 120 days. A
+    page or an order that was not there three times, or that nobody can read, is passed by, and the pass ends with
+    `gaps`. Without an answer of TCGplayer's nothing is asked for in five minutes.
+16. The first read tells whose orders they are. Those of another seller are never kept, and the seller is told.
+17. An order becomes a sale where the seller wants that, by the time it was sold at, and is told again only once what
+    it sold is another. A sale that waits to ship is handed to packing whole, with its address, and how it stands
+    after that. A worker reads both afterwards. An order that cannot be packed here holds up no other.
+18. What cards sell for (`seller-market-evidence/v1`) it reads only when asked too, the sales and the listings of a few
+    cards for each request. The answer is one text that repeats what was asked, and is 400 where anything in it is
+    not as agreed, among that a status or a coverage that is no text. It is taken once, from the pairing and the grant
+    that were asked, within the 15 minutes the request lasts. The same answer sent again is 202 and changes nothing;
+    any other is 403. Of another seller's it is only kept that they were signed in, and the answer is 403.
+19. Pricing is told of it by `channels.seller-market-evidence.admitted`, under a name of the connection that only
+    Channels can resolve: in one event, or in as many as hold the cards whole. In the same transaction Channels
+    remembers the newest sale of each card. A read of the newest sales alone tells those from a day before that one
+    on. Where it does not reach back to it, and 90 days after the last full read, the card is read in full again.
+20. After a whole answer the next request waits 20 seconds for each page of sales, and 15 minutes after any other.
+21. A body of more than 1 MiB or of a length that is not said goes on as it came, before the connection is held. So
+    does one that would need more memory than one request may have, one that only JavaScript reads as JSON, an order
+    that was sold on the last day of the year 9999, and a sale before the year 1000.
+22. A report says what became of everything that one reservation gave it: listings, an export and orders that were to be
+    marked shipped. It is settled whole in one transaction or not at all, and is 200 `{}`, with the time in
+    `X-Channel-Server-Time` where that header asks for it. The same outcomes in the same order may be sent again, also
+    to the other runtime, and change nothing.
+23. What is not as agreed is 400 `{"code":"report-refused","reason":"invalid-input"}`. A report of other work than the
+    reservation holds, and one that says something else than before, is 409 with the reason
+    `reservation-membership-mismatch`. All of it held for too long is `reservation-expired`, and a listing that
+    something else has stopped meanwhile `stale-fence`. No good access is 403 `{"code":"authorization-refused"}`, for
+    which nothing is read.
+24. A listing that was changed or refused is told to its link, and any end but a change stops its lane. One that
+    nothing was sent for waits again, or is dropped where a newer change waits. Where TCGplayer's Staged inventory was
+    the reason it comes again after 5 minutes, and later each time the reason is the same: an hour for what is not
+    linked or already there, a day for a full file, within six hours, or a week for that file. Such a reason holds for all
+    listings of a report. It is forgotten where the seller signed in again while the extension had them.
+25. An export ends with any report of it. An order that was not tried waits again behind the others, and any other end
+    is told to Fulfillment by `channels.tracking-writeback.reported`.
+26. By the same route an extension says what it is about to upload, with how TCGplayer shows each listing and the digest
+    of it all, before it writes any of it. What is wanted of each listing is read here, and only where the file is
+    that, and every listing is still taken and linked as it was, a run is made that waits for its end. The same words
+    again change nothing. A connection has one such run at a time. Where the extension is signed in as another seller,
+    or the file says something else, it is 400 `invalid-input`, and 409 `stale-fence` where something has changed
+    since.
+27. A quantity does not go up while a sale may be missing: while sales of the connection are not read, or an order of
+    that SKU is not recorded yet. Then nothing is begun, what TCGplayer shows is kept for the next claim, and the
+    answer is 400 `invalid-input`.
+28. What was uploaded is put on sale once, after the extension asked. It may where it found everything in the Staged
+    inventory, the lease of the run is not over, every listing is still wanted just so, and no quantity has to wait.
+29. A run ends with the report of its listings: as `staged-applied` where all of it was found in the Staged inventory
+    but not put on sale, as `applied` where all of it was found on sale, and as `application-unknown` after any other
+    reading, or without one once its lease is over. What was found has to be of as many listings as the run has, or it
+    is 400 `invalid-input`, and every listing has to be told as the run's end says, or it is 503 `unavailable`. The
+    receipt keeps the digest of what was found.
+30. A report about an order pull goes on as it came. So does one for a reservation that holds one, one without its run
+    for a reservation that has a run, the end of a run that was made of an imported file or has anything of one, one
+    about an export or an order that is not stored as it was made, one with a time that not every year has, and one
+    that point 21 would hand on.
+31. Work is only for an extension that waits for its turns, which `X-Channel-Dispatch-Protocol: 1` says, on a
+    connection that works, and while its access lasts for 30 seconds longer than the work. Where it does not, the
+    answer names `X-Channel-Required-Lease-Ms` and nothing else is looked for.
+32. A claim is given one reservation or something to read, and never both. A reservation is one export of Live, one
+    order that has shipped, or up to 4,096 changes of one kind, fewer where the policy or the claim says so. An order
+    waits while an earlier pairing may still be sending.
+33. What there is to read comes in headers: `X-Channel-History`, `X-Channel-Sku-Reads` and
+    `X-Channel-Market-Evidence`. While the seller has not let the extension read it, the same name with `-Access`
+    says `required`, as `X-Channel-Buyer-Messages-Access` does where buyers are to be told of a shipment.
+34. While an order of the last minutes may still be unread or unrecorded, no quantity goes up, and orders take turns
+    with the other changes. What is no longer for sale never waits. Otherwise orders and SKUs take turns, and prices
+    have one every five minutes during a long import, but not before new orders.
+35. An extension that saw the seller signed in says when, in `X-Channel-Seller-Sign-In`. What had waited for that
+    since before then is tried again, at most once in five minutes for a pairing.
+36. An answer without a reservation says in `X-Channel-Inventory-Hold` what keeps the seller's changes back most, and
+    of how many listings, to an extension that can send changes.
+37. Which SKUs to read is asked of Inventory between two transactions of Channels'. Where Inventory fails the claim is
+    answered without any, and a SKU it gave out comes again when its lease of two minutes is over. This is not
+    logged here; the TypeScript writes a warning.
+38. A claim of changes for which there is no room in memory goes on as it came. By then only how many wait has been
+    counted, and nothing has been changed.
+
+A pairing goes through both runtimes as it likes, since neither keeps anything of it in memory:
+
+1. The seller's code, the code of a grant and both tokens are random, and only their SHA-256 is stored. No key is
+   shared.
+2. Whoever changes a pairing locks the stream of the connection, the connection and its last pairing, in this order,
+   and asks Auth after that. Auth commits first. What fails afterwards leaves a pairing whose grant has ended, or a
+   grant that no pairing names. The next look closes the first, and the next code ends the second.
+3. An exchange commits in Auth before the pairing is looked at. One that fails after that has cost the extension its
+   access, and never leaves two that are good.
+4. The `GET` of a pairing closes one that is over. Each revision of a pairing is an event of
+   `channels.connector-pairing-{pairingId}`.
+5. Each request is one row of `channel_connector_audit`, with the connection and the pairing it turned out to be
+   about. Where that row cannot be stored the answer is 500, whatever came of the request, and 503 for a claim, for
+   what is brought, for a report and for the pace of uploads. What was brought or reported is kept even then. A
+   request that is handed on is noted by the TypeScript API alone.
+
+Where it differs from the TypeScript:
+
+1. A request whose caller cannot be looked up, and a read that waited in vain for what it named, get the host's own
+   answer, which is `private, no-cache`, and no row in the audit.
+2. `HEAD` on `authorize` is handed on.
+3. Whether the person who paired is still a member is not asked in an exchange, because nothing depends on it there.
+4. A body that holds half a surrogate pair is 400 `invalid-request`, and a claim with one is handed on.
+5. A claim, what is brought and a report read the policy each time, and are 503 while they cannot.
+6. A connection whose history cannot be read is 503 for a claim, for what is brought and for a report.
+7. A card whose newest remembered sale is from before the year 1000 is 503 when its prices are brought.
+
+It needs `DATABASE_URL_CHANNELS`, `DATABASE_URL_AUTH` and `DATABASE_URL_INVENTORY`, and the TypeScript API's settings
+`UCP_OAUTH_ACCESS_TOKEN_TTL_MS`, `UCP_OAUTH_REFRESH_TOKEN_TTL_MS` and `UCP_OAUTH_AUTHORIZATION_CODE_TTL_MS`. While
+one of them is out of its bounds no tokens and no code of a grant are given, and the answer is 503. Its login needs:
+
+1. In Channels, `SELECT`, `INSERT` and `UPDATE` on `channel_connector_pairings` and
+   `channel_connector_liveness_authority`, `INSERT` on `channel_connector_audit`, `SELECT` and `UPDATE` on
+   `channel_connections` and `channel_outbound_operations`, `SELECT` on `channel_tcgplayer_seller_binding_accounts`,
+   which tells whether the account closes, and what an event needs, above. For a read after a write it needs what
+   the reads of Channels need for one. For the pace of uploads it needs `SELECT` and `UPDATE` on
+   `platform_policy_documents`, which it locks against changes, and `SELECT` on `platform_policy_document_history`,
+   `channel_tcgplayer_seller_bindings`, `channels_channel_listing_links`, `channel_inventory_snapshots`,
+   `channel_inventory_snapshot_rows`, `channel_sync_runs` and `channel_sync_run_rows`. For claims it needs `SELECT`,
+   `INSERT` and `UPDATE` on `channel_connector_dispatch_windows`, `SELECT` on `channel_order_pull_operations`,
+   `channel_live_export_operations`, `channel_tracking_writeback_operations` and
+   `channels_connection_shipped_message_settings`, `UPDATE` on the second and the third of these, and `INSERT` on
+   `channel_order_history_scans`, `channel_seller_market_evidence_requests` and
+   `channel_connector_sku_read_claims`, whose rows it also changes. What keeps the work of a claim back is the
+   connection's health, for which it needs `SELECT`, `INSERT` and `UPDATE` on `channel_connection_health` and
+   `channel_connection_attention`, and `SELECT` on `channel_health_observations`. For what is brought it needs
+   `INSERT` on `channel_connector_inbound_events` and `channel_connector_inbound_payloads`, `SELECT` on the first,
+   and `SELECT` and `DELETE` on `channel_connector_sku_read_claims`. For the history of orders it needs `SELECT` and
+   `UPDATE` on `channel_order_history_scans`, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
+   `channel_order_history_members`, `SELECT`, `INSERT` and `UPDATE` on `channel_order_history`,
+   `channel_tcgplayer_seller_bindings` and `channel_tcgplayer_seller_binding_accounts`, `SELECT` and `INSERT` on
+   `channel_order_history_revisions` and `channel_order_observations`, and `SELECT` on `channel_order_absorption`.
+   For the prices of the market it needs `SELECT` and `UPDATE` on `channel_seller_market_evidence_requests`, and
+   `SELECT`, `INSERT` and `UPDATE` on `channel_seller_market_evidence_subjects` and
+   `channel_seller_market_evidence_products`. For reports it needs `SELECT`, `INSERT`
+   and `UPDATE` on `channel_outbound_reservation_settlements`, `UPDATE` on `channel_live_export_operations` and
+   `channel_tracking_writeback_operations`, `DELETE` on `channel_outbound_operations`, and what the
+   [runner of wishes](../../../listing-composition/integrations/desired-state-runner/README.md) needs in Channels for
+   `record_outcome`, which tells a listing's link how its change ended. For an upload it needs `INSERT` and `UPDATE`
+   on `channel_sync_runs`, `INSERT` on `channel_sync_run_rows`, `UPDATE` on `channels_channel_listing_links`, which
+   are only locked, and `SELECT` on `channel_order_attention`.
+2. In Auth, `SELECT` and `INSERT` on `auth_connector_clients`, `SELECT`, `INSERT` and `UPDATE` on
+   `auth_connector_grants`, and `SELECT` on `auth_first_contact_proofs`. While Channels' locks are held these
+   statements have no limit of their own. The transaction in Channels is ended when it has been idle for
+   `DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS`.
+3. In Inventory, what the worker's
+   [rematch](../../../../../inventory/features/channel-sku-links/api/channel-sku-rematch-runner/README.md) needs for
+   the same rules: `SELECT` and `UPDATE` on `inventory_channel_sku_links` and `inventory_catalog_items`, `SELECT`,
+   `INSERT` and `UPDATE` on `inventory_channel_sku_form_assertions`, and `SELECT` on
+   `inventory_catalog_external_product_references`, `inventory_catalog_external_catalog_item_references` and
+   `inventory_items`. A claim also reads `inventory_switch_cutover_baselines`.
+
+Unlike the reads above, this mount does need the hashes in `channel_connector_pairings` and
+`auth_connector_grants`. No answer tells one.
 
 ## Database access
 

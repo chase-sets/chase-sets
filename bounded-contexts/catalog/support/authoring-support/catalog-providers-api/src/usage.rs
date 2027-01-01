@@ -163,6 +163,18 @@ const LAGS: &str =
     "Scrydex usage is account-level and may lag live imports by 20-30 minutes per provider policy.";
 
 impl Usage {
+    /// Where there is no key to ask with, so that nobody is asked.
+    pub fn without_a_key() -> Self {
+        Self {
+            seen: ScrydexUsageCache::not_configured(),
+            retry_after: None,
+        }
+    }
+
+    pub fn has_no_key(&self) -> bool {
+        self.seen.attempt_state == "not-configured"
+    }
+
     fn code(&self) -> Option<&str> {
         self.seen.diagnostic_code.as_deref()
     }
@@ -184,17 +196,22 @@ impl Usage {
         }
     }
 
-    /// What is told of a key that Scrydex did not take: the place of the words in the units' file.
+    /// What is told of a key that Scrydex did not take, or that is not there: the place of the words in the units'
+    /// file.
     pub fn refusal(&self) -> Option<usize> {
         match self.code() {
             Some("credential-invalid") => Some(0),
             Some("adapter-authentication-failed") => Some(1),
+            Some("credential-missing") => Some(2),
             _ => None,
         }
     }
 
     /// `scrydexUsageTransportDiagnostics`
     pub fn diagnostics(&self) -> Vec<Value> {
+        if self.has_no_key() {
+            return Vec::new();
+        }
         let is_checked = self.seen.attempt_state == "checked";
         let says = self.seen.diagnostic.as_deref();
         // One that failed tells nothing of the credits, but that there are none.

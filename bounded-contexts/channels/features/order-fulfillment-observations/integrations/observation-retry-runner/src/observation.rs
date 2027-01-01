@@ -221,7 +221,7 @@ fn line(value: &Value) -> Option<Line<'_>> {
 }
 
 /// `assertShipTo`, to the address's country.
-fn ship_to(value: &Value) -> Option<&str> {
+pub fn ship_to(value: &Value) -> Option<&str> {
     let address = value.as_object()?;
     let required = ["name", "line1", "city", "state", "postalCode", "country"];
     let optional = ["line2", "phone"];

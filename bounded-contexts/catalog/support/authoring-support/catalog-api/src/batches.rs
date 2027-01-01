@@ -32,7 +32,7 @@ const STOP: &str = "UPDATE catalog_scope_sync_batches SET status = 'cancelled', 
 const RESUME_UNITS: &str = "UPDATE catalog_scope_sync_batch_units SET state = 'queued', sync_run_id = NULL, error_message = NULL, completed_at = NULL, updated_at = now() WHERE batch_id = $1 AND state = 'cancelled'";
 /// Only one that nobody else has let go on meanwhile.
 const GO_ON: &str = "UPDATE catalog_scope_sync_batches SET status = 'queued', completed_at = NULL, updated_at = now() WHERE batch_id = $1 AND status = 'cancelled'";
-const RETRY_UNIT: &str = "UPDATE catalog_scope_sync_batch_units SET state = 'queued', sync_run_id = NULL, error_message = NULL, completed_at = NULL, updated_at = now() WHERE batch_id = $1 AND scope_record_id = $2 AND state IN ('failed', 'cancelled')";
+const RETRY_UNIT: &str = "UPDATE catalog_scope_sync_batch_units SET state = 'queued', sync_run_id = NULL, error_message = NULL, completed_at = NULL, updated_at = now() WHERE batch_id = $1 AND scope_record_id = $2";
 const QUEUE: &str = "UPDATE catalog_scope_sync_batches SET status = 'queued', completed_at = NULL, updated_at = now() WHERE batch_id = $1";
 
 /// The last that completed of the same plan.
@@ -57,6 +57,11 @@ macro_rules! paid_imports {
 }
 /// The paid imports of a batch, also one that it does not know of yet.
 const PAID_IMPORTS: &str = paid_imports!("SELECT job_id FROM (", ") AS import WHERE batch_id = $1");
+/// Whether one of them still runs, of a set or of any: `refuseWhileImporting`.
+const IMPORTING: &str = paid_imports!(
+    "SELECT 1 FROM (",
+    ") AS import WHERE batch_id = $1 AND ($2::text IS NULL OR scope_record_id = $2) LIMIT 1"
+);
 /// Another batch, of any operator, that holds a paid unit of a set that this one still has to import: it
 /// has not ended, or an import it started has not.
 const OVERLAP: &str = paid_imports!(
@@ -275,13 +280,16 @@ pub async fn overlap(
     let Some(holder) = holder else {
         return Ok(None);
     };
-    let holder = holder["batch_id"].as_str().ok_or_else(unread)?;
+    Ok(Some(held(holder["batch_id"].as_str().ok_or_else(unread)?)))
+}
+
+fn held(holder: &str) -> Answer {
     let told = json!({ "error": {
         "code": "scope_sync_batch_overlap",
         "message": still_importing(holder),
         "batchId": holder,
     } });
-    Ok(Some(Answer::new(StatusCode::CONFLICT, told)))
+    Answer::new(StatusCode::CONFLICT, told)
 }
 
 pub fn still_importing(holder: &str) -> String {
@@ -374,24 +382,41 @@ pub async fn command(
         return Ok(answer(None));
     };
     let status = batch["status"].as_str().unwrap_or_default();
+    let is_cancelled = status == "cancelled";
+    // A set is not started again while an import that was asked for it still runs: the new one could be paid
+    // for as well. Of a cancelled batch no set is, because its imports stop on finding it cancelled.
+    let is_retriable = |unit: &Value| {
+        unit["scopeRecordId"] == set && (unit["state"] == "failed" || unit["state"] == "cancelled")
+    };
+    let reopens = match path {
+        RESUME => is_cancelled,
+        RETRY => batch["units"]
+            .as_array()
+            .is_some_and(|units| units.iter().any(is_retriable)),
+        _ => false,
+    };
+    let of = (!is_cancelled).then_some(set);
+    let binds: [Param<'_>; 2] = [(&id, Type::TEXT), (&of, Type::TEXT)];
+    if reopens && !rows(&mut db, IMPORTING, &binds).await?.is_empty() {
+        db.rollback().await?;
+        return Ok(held(id));
+    }
     let is_changed = match path {
         CANCEL if ["queued", "running"].contains(&status) => {
             asked.change(&mut db, STOP_UNITS).await?;
             asked.change(&mut db, STOP).await?;
             true
         }
-        RESUME if status == "cancelled" => {
+        RESUME if reopens => {
             asked.change(&mut db, RESUME_UNITS).await?;
             asked.change(&mut db, GO_ON).await?;
             true
         }
-        RETRY => {
+        RETRY if reopens => {
             let binds: [Param<'_>; 2] = [(&id, Type::TEXT), (&set, Type::TEXT)];
-            let is_retried = db.execute(RETRY_UNIT, &binds).await? > 0;
-            if is_retried {
-                asked.change(&mut db, QUEUE).await?;
-            }
-            is_retried
+            db.execute(RETRY_UNIT, &binds).await?;
+            asked.change(&mut db, QUEUE).await?;
+            true
         }
         _ => false,
     };

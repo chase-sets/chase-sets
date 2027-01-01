@@ -287,6 +287,8 @@ const BATCH_TURNS: &str =
 const BATCH_RULES: &str = include_str!("../../../../features/scope-sync-batches/domain/batch.ts");
 const BATCH_CREDITS: &str =
     include_str!("../../../../features/scope-sync-batches/domain/import-credits.ts");
+const BATCH_IMPORTS: &str =
+    include_str!("../../../../features/scope-sync-batches/read-model/import-credits.ts");
 const BATCHES: &str = include_str!("../../../../features/scope-sync-batches/read-model/store.ts");
 const HELD_FILE: &str =
     include_str!("../../../../features/scope-sync-batches/domain/held-set-export.ts");
@@ -1716,7 +1718,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             OBSERVATION_REVIEW_ROUTES,
             "export function sourceObservationListParamsFromRecord(",
-            "  app.post(\"/:id/promote\"",
+            "  app.post(\"/:id/reject\"",
             0x435b_4bf5_69ae_0cc8,
         ),
         (
@@ -1741,7 +1743,7 @@ fn the_typescript_is_the_one_this_follows() {
             SCOPE_PROMOTION_ROUTES,
             "  app.get(\"/scopes/:scopeRecordId/promotion\"",
             "\n  return app;",
-            0xd556_cb1e_1ee3_95b9,
+            0x4b75_4670_d73a_c9bb,
         ),
         (
             SCOPE_PROMOTION,
@@ -1753,7 +1755,7 @@ fn the_typescript_is_the_one_this_follows() {
             SCOPE_PROMOTION,
             "    [\n      input.scopeRecordId,",
             "",
-            0x12fc_e495_43a9_bbf6,
+            0x4bf4_1794_0dbb_da63,
         ),
         (
             BULK_JOB_ROUTES,
@@ -1942,9 +1944,9 @@ fn the_typescript_is_the_one_this_follows() {
             0x61f1_83cc_fac7_a609,
         ),
         (
-            BATCHES,
+            BATCH_IMPORTS,
             "const activePaidImportsSql = ",
-            "export function createScopeSyncBatchStore(",
+            "/** Whether a paid import belongs",
             0x27b7_3bbd_c916_8e03,
         ),
         (
@@ -1969,7 +1971,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCHES,
             "  async function findCompletedByFingerprint(",
             "  async function listUnits(",
-            0x6ea0_2114_b3df_18af,
+            0x47cd_c5ac_df58_b085,
         ),
         (
             BATCHES,
@@ -1987,7 +1989,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCHES,
             "  async function cancel(batchId: string",
             "  async function markBatchRunning(",
-            0x8836_8665_4f11_9546,
+            0xc1a4_a9d1_55ca_b971,
         ),
         (
             BATCHES,
@@ -1999,7 +2001,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCH_CREDITS,
             "const costUnknown =",
             "",
-            0x097f_fae0_8c4c_7d9e,
+            0x079b_5552_1353_ccd5,
         ),
         (
             BATCH_ROUTES,
@@ -3127,9 +3129,17 @@ fn the_jobs_a_change_of_a_version_would_race_are_counted_as_the_typescript_count
 /// The same for the promotion of a set, with the jobs it looks at.
 #[test]
 fn how_far_the_promotion_of_a_set_is_is_asked_as_the_typescript_asks_it() {
-    let sql = SCOPE_PROMOTION.split('`').nth(3).unwrap();
-    let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert_eq!(sql, scope_promotion::LATEST);
+    let (latest, newer) = SCOPE_PROMOTION
+        .split_once("export async function countNewerPromotedCards")
+        .unwrap();
+    for (source, part, asked) in [
+        (latest, 3, scope_promotion::LATEST),
+        (newer, 1, scope_promotion::NEWER),
+    ] {
+        let sql = source.split('`').nth(part).unwrap();
+        let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(sql, asked);
+    }
     let [promotes, defers, applies] = scope_promotion::LATER;
     assert_eq!(scope_promotion::PROMOTING, [promotes, applies]);
     for (source, line) in [
@@ -3223,8 +3233,7 @@ const OBSERVATION_READS_LEFT: [&str; 7] = [
 ];
 
 /// What else of source observations is left: promotions, imports and what they are set up with.
-const OBSERVATION_CHANGES_LEFT: [(&str, &str); 8] = [
-    ("POST", "/{id}/promote"),
+const OBSERVATION_CHANGES_LEFT: [(&str, &str); 7] = [
     ("POST", "/bulk-promote/jobs"),
     ("POST", "/bulk-promote/preview"),
     ("POST", "/catalog-sync-scope/runs"),

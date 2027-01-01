@@ -22,7 +22,7 @@ use crate::{
     others::Others,
     readiness::collated,
     sell_list,
-    session_change::INVALID,
+    session_change::{CHANGED as OVERTAKEN, INVALID},
     session_state::{self, says},
     text,
 };
@@ -31,7 +31,7 @@ use chase_sets_api_mounts::{
     rows::{Bind, all, unread},
 };
 use chase_sets_event_store::{
-    Append, Context, Expected, NewEvent, Pool, StoreError, append_all, read_stream,
+    Append, Context, Expected, NewEvent, Pool, StoreError, append_all, read_stream, room,
 };
 use chase_sets_projection_runner::js;
 use http::StatusCode;
@@ -55,6 +55,8 @@ pub(crate) const READINESS: &str = "readiness";
 pub(crate) const PRE_CONFIRM: &str = "pre-confirm";
 
 pub(crate) const CHANGED: &str = "checkout_confirmation_changed";
+/// Another confirmation sells from this version of the list.
+pub(crate) const OPEN: &str = "checkout_sell_list_sale_open";
 pub(crate) const STALE: &str = "Sell List readiness snapshot is stale.";
 pub(crate) const NOT_THE_SAME: &str = "Sell List confirmation changed.";
 pub(crate) const TOO_LONG: &str = "This Sell List is too long to check out at once. Remove some lines or lower their quantities and try again.";
@@ -66,6 +68,13 @@ pub(crate) const UNRESOLVED: &str = "Sell List readiness must be resolved before
 pub(crate) enum Stop {
     Told(Answer),
     Failed(Failed),
+}
+
+impl Stop {
+    /// Others stored something first each time.
+    pub(crate) fn overtaken() -> Self {
+        Self::Told(Answer::error(StatusCode::CONFLICT, "conflict", OVERTAKEN))
+    }
 }
 
 impl From<Failed> for Stop {
@@ -92,7 +101,7 @@ impl From<session_state::Stop> for Stop {
 /// `writeError`
 pub(crate) fn refused(code: &str, message: &str) -> Stop {
     let status = match code {
-        CHANGED => StatusCode::CONFLICT,
+        CHANGED | OPEN => StatusCode::CONFLICT,
         _ => StatusCode::BAD_REQUEST,
     };
     Stop::Told(Answer::error(status, code, message))
@@ -552,8 +561,17 @@ impl Seller<'_> {
         is_so.then_some(Some(data)).ok_or(None)
     }
 
+    /// What is read for a review, a preparation or a sale is left out where the host had no room for it, or no
+    /// connection. Nothing is stored of that, so that another host or a later request can still do it whole.
+    pub(crate) fn has_read_all(&self) -> Result<(), Failed> {
+        match room::ran_short() {
+            true => Err(Failed("there was no room to read a Sell List whole".into())),
+            false => Ok(()),
+        }
+    }
+
     /// Stores one event in a stream of its own, and gives what is stored there where that is not possible.
-    async fn keep(&self, append: &[Append<'_>]) -> Result<bool, Stop> {
+    pub(crate) async fn keep(&self, append: &[Append<'_>]) -> Result<bool, Stop> {
         let stored = {
             let mut db = self.db.session().await.map_err(StoreError::from)?;
             append_all(&mut db, append).await
@@ -585,6 +603,7 @@ impl Seller<'_> {
 
     /// Keeps a review once. The same one again is the one that is kept.
     async fn keep_review(&self, review: Value) -> Result<Value, Stop> {
+        self.has_read_all()?;
         let id = review["readiness"]["snapshotId"].as_str();
         let id = id.ok_or_else(unread)?.to_owned();
         let stream = self.stream(REVIEW_STREAM, &id);
@@ -613,6 +632,7 @@ impl Seller<'_> {
 
     /// `save` of `handoff-preparation.ts`, while the list is as it was read.
     async fn prepare(&self, id: &str, prepared: Value) -> Result<Value, Stop> {
+        self.has_read_all()?;
         let list = format!("{STREAM}{}", self.id);
         let stream = self.stream(PREPARATION_STREAM, id);
         let events = [event(PREPARED, &prepared)];

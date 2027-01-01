@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { CatalogItemId, ReferenceRecordId } from "../../../ids";
+import type { ProductAssetSet } from "../../../support/runtime-support/product-assets";
 import { buildCatalogAliasCandidate, type CatalogAliasCandidate } from "../../alias-equivalence/domain/alias";
 import { catalogAliasStreamId } from "../../alias-equivalence/domain/domain";
 import { magicObservation } from "../tests/magic-provider-role-fixture";
@@ -808,7 +810,39 @@ it.skipIf(!config)(
               ["ms.yugipedia.com", "/placeholder/LOB-EN-box.png", "png"],
             ] as const)
               answer(host, name, { type: "image/" + format, body: await drawn(33, format, 734, 1024) });
-            await pictured("p-kinds", await submit(await fixtures(CARDS), false, picturing), { hashes: true });
+            const kinds = await fixtures(CARDS);
+            await pictured("p-kinds", await submit(kinds, false, picturing), { hashes: true });
+            // A source that was kept as it came is known by the file's own hash, also while the Item's row is behind.
+            const called = (label: string) => [...ids, ...kinds].find((id) => labels.get(id) === label)!;
+            const received = [called("ygojson-yugioh-sealed-product-reference-data"), called("lorcana drawn")];
+            const files = [
+              "https://ms.yugipedia.com//placeholder/LOB-EN-box.png",
+              "https://images.scrydex.com/drawn.png",
+            ].map((address) => answers.get(address)!.body!);
+            const setsOf = async (id: string) => {
+              const [row] = await all(
+                inc,
+                "SELECT payload FROM event_store_events WHERE stream_id=$1 AND event_type LIKE '%.product-asset-sets-set' ORDER BY stream_version DESC LIMIT 1",
+                [item(itemOf(id))],
+              );
+              return (row!.payload as unknown as { productAssetSets: readonly ProductAssetSet[] }).productAssetSets;
+            };
+            const given: (readonly ProductAssetSet[])[] = [];
+            for (const [at, id] of received.entries()) {
+              const sourceHash = createHash("sha256").update(files[at]!).digest("hex");
+              const [set] = await setsOf(id);
+              expect(set!.sourceHash).not.toBe(sourceHash);
+              given.push([{ ...set!, sourceHash }]);
+              await onItem(itemOf(id), { type: "SetCatalogItemProductAssetSets", productAssetSets: given[at]! });
+            }
+            await pictured("p-received", await reapply(received, NOW, picturing), {
+              hashes: true,
+              before: () =>
+                inc.query("UPDATE catalog_items SET product_asset_sets='[]' WHERE catalog_item_id=ANY($1)", [
+                  received.map(itemOf),
+                ]),
+            });
+            expect(await Promise.all(received.map(setsOf))).toEqual(given);
             // A plan that was begun keeps the picture it has.
             const planned = await pokemon(
               "obs_planned_picture",
@@ -1514,7 +1548,7 @@ const RECEIPTS: readonly string[] = [
   "i-turns-says=obs_turn: promoted",
   "j-rejected-meanwhile=ran 1 1 1 0 | obs_theirs failed 1",
   "j-rejected=ran 0 0 0 0 | processed 1",
-  "j-rejected-says=obs_theirs: failed promotion-target-source-changed",
+  "j-rejected-says=obs_theirs: failed This item changed while it was being promoted. Promote it again.",
   "j-recovered=ran 1 1 1 0 | processed 1",
   "j-recovered-says=obs_recovered: promoted",
   "j-hindered-meanwhile=ran 1 0 0 1 | obs_hindered queued 1",
@@ -1523,7 +1557,7 @@ const RECEIPTS: readonly string[] = [
   "k-reserved=ran 3 3 3 0 | processed 3",
   "k-reserved-says=obs_committed: promoted; obs_open: promoted; obs_unreserved: promoted",
   "k-unsettled=ran 1 0 0 1 | obs_unsettled queued 1",
-  "k-unsettled-incumbent=processed 1 | obs_unsettled failed 1 | obs_unsettled: failed Owner predicate write pending original terminal settlement.",
+  "k-unsettled-incumbent=processed 1 | obs_unsettled failed 1 | obs_unsettled: failed This item changed while it was being promoted. Promote it again.",
   "k-settled-since=ran 1 1 1 0 | obs_unsettled: promoted",
   "m-bound=ran 1 1 1 0 | processed 1",
   "m-bound-says=obs_bound: promoted",
@@ -1561,6 +1595,9 @@ const RECEIPTS: readonly string[] = [
   "p-kinds=ran 9 9 9 0 | processed 9",
   "p-kinds-says=lorcanajson-card-reference: promoted; scrydex-lorcana-card-print: promoted; scrydex-one-piece-card-print: promoted; scrydex-one-piece-sealed-product: promoted; scryfall-card-print: failed asset-processing-failed not-found; tcgplayer-lorcana-sealed-product: promoted; tcgplayer-mtg-sealed-product: promoted; tcgplayer-pokemon-sealed-product: promoted; ygojson-yugioh-sealed-product-reference-data: promoted",
   "p-kinds-kept=4 asked, 21 kept",
+  "p-received=ran 2 2 2 0 | processed 2",
+  "p-received-says=lorcana drawn: reapplied; ygojson-yugioh-sealed-product-reference-data: reapplied",
+  "p-received-kept=2 asked, 0 kept",
   "p-planned=ran 1 1 1 0 | processed 1",
   "p-planned-says=obs_planned_picture: promoted",
   "p-planned-kept=1 asked, 0 kept",
@@ -1670,7 +1707,7 @@ const RECEIPTS: readonly string[] = [
   "t-halted-says=obs_re_halted: reapplied; obs_re_waiting: reapplied",
   "t-rejected-meanwhile=ran 1 1 1 0",
   "t-rejected=ran 0 0 0 0 | processed 1",
-  "t-rejected-says=obs_re_theirs: failed promotion-target-source-changed",
+  "t-rejected-says=obs_re_theirs: failed This item changed while it was being promoted. Promote it again.",
   "u-pictures=ran 4 4 4 0 | processed 4",
   "u-pictures-says=obs_re_picture_away: reapplied; obs_re_picture_kept: reapplied; obs_re_picture_lost: failed TCGdex asset request failed with 404 for https://assets.tcgdex.net/en/re-lost/high.webp.; obs_re_picture_redrawn: reapplied",
   "u-pictures-kept=4 asked, 7 kept",

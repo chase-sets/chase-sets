@@ -22,7 +22,7 @@ to. Nothing here asks the payment provider.
 | `GET /account/sell-list` | `sell_list.rs` |
 | `GET /account/sell-list/composite-review` | `list_review.rs`, `list_screen.rs` |
 | `POST /account/sell-list/readiness` | `list_checkout.rs`, `list_readiness.rs`, `list_plan.rs` |
-| `POST /account/sell-list/confirm` | `list_confirm.rs`, `list_handoff.rs` |
+| `POST /account/sell-list/confirm` | `list_confirm.rs`, `list_claims.rs`, `list_handoff.rs` |
 | `GET /account/sell-list/payout-readiness` | `sell_list.rs` |
 | `GET /account/sell-list/ship-from-addresses` | `sell_list.rs` |
 | `GET /account/sell-list/offer-matches/{offerId}` | `offer_match.rs` |
@@ -100,6 +100,24 @@ route, knows which agent asks and has Ordering's part of the answer
 4. While `CHASE_SETS_CHECKOUT_CLOSED` closes, a checkout that would have to be asked of Ordering is `validation_failed`.
 5. Photos, refunds and support cases of its orders are not read. The TypeScript reads them on the way, so a checkout
    whose order has photos nobody can read is an error there and is told here.
+
+An agent begins, changes, completes and cancels a checkout at `/ucp/v1/checkout-sessions` and `/ucp/mcp` (`agents/changes.rs`). The host has
+settled who asks, that their platform signed it, and that its key was not used
+([How agents that shop change a checkout](../../../../../../deployables/platform-api/native/README.md#how-agents-that-shop-change-a-checkout)).
+
+1. All four take `orders.manage`, or `guest-checkout.manage`. While `CHASE_SETS_CHECKOUT_CLOSED` closes, only a cancel goes
+   through.
+2. A checkout begins with one Listing and a whole number of it, if Discovery still has as many. It is an entry like any
+   other (rules below) whose attempt is named after the key, so the same key finds the same checkout, and another
+   Listing under it is refused. Its buyer has six hours to go on with it.
+3. Lines cannot be changed, and `complete` changes nothing: its buyer pays at the page the answer names.
+4. A cancel lets go of the holds and then ends the checkout, as its buyer's own does. A checkout that is over or cancelled
+   can still be cancelled.
+5. A failure on the way is no refusal. The host is told, because something may have been stored. Two are refusals all the
+   same: a hold nobody can say was let go, and a preview that fails. Asking again is safe: the same key finds a
+   checkout that was begun, and a cancel goes on from where it stopped.
+6. The four are tools of `/ucp/mcp` too. There what a checkout is of is in `checkout` of the arguments, beside `id` alone. A
+   checkout that is begun without a key is refused.
 
 An agent also reads and changes a cart at `/mcp`. The four tools and the address of the cart are in `agents/tools.rs`,
 after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they are sure
@@ -202,6 +220,15 @@ after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they 
     in between.
 23. A confirmation asks for no payment, payout or label. The order of a sold offer and what follows it are made by
     the workers.
+24. One confirmation at a time sells from each version of a Sell List. Before its first step a request stores a
+    claim in `checkout.sell-list-sale-v1-{fingerprint}`, which is named after the seller and the version, while the
+    list is at that version. Another confirmation is 409 `checkout_sell_list_sale_open` then, at either host, until
+    the list has changed. A request that has sold and listed nothing takes its own claim back where Marketplace
+    refused the step before it wrote anything. After any other answer, or none, the claim stays, and the same
+    confirmation goes on with it. From the claim on this host answers by itself, also where it has no room for a
+    step: that is 409 `checkout_handoff_interrupted`, and to confirm again goes on.
+25. An offer counts as sold only once Marketplace shows that this confirmation accepted it. Where it was accepted in
+    another way the line is `conflict`, and where nobody can say it is `ambiguous`.
 
 ## Settings
 

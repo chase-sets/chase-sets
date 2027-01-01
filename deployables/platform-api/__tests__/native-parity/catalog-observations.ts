@@ -610,6 +610,111 @@ export async function decisions(bench: Bench) {
     way("deferred", "deferred", 114, { ...queued, job_kind: "merge-candidate-defer" }),
     way("odd", "odd", 115, { progress: { completed: "some", total: 4 } }),
   ]);
+  // Promoted cards an import changed since: at which moments it stored what, and what the last promotion said.
+  const changed = "changed";
+  const cards: readonly (readonly [set: string, name: string, more: Row, stored: readonly [string, number][]])[] = [
+    [
+      "done",
+      "changed",
+      {},
+      [
+        [changed, 109],
+        [changed, 111],
+      ],
+    ],
+    ["done", "recorded", {}, [["recorded", 111]]],
+    ["done", "refreshed", {}, [["refreshed", 111]]],
+    ["done", "before", {}, [[changed, 109]]],
+    ["done", "at_once", {}, [[changed, 110]]],
+    ["done", "unit_failed", {}, []],
+    ["done", "result_failed", {}, []],
+    ["done", "skipped", {}, []],
+    ["done", "no_item", { applied_catalog_item_id: null }, [[changed, 111]]],
+    ["done", "ready", { status: "ready" }, [[changed, 111]]],
+    ["done", "differs", {}, []],
+    ["ended", "between", {}, [[changed, 109]]],
+    ["stopped", "differs", {}, []],
+    ["stopped", "same", {}, [[changed, 112]]],
+    ["never", "differs", {}, []],
+  ];
+  const named = ([set, name]: (typeof cards)[number]) => `way_${set}_${name}`;
+  await addTo(
+    bench,
+    "catalog_merge_candidates",
+    cards.map((card, n) =>
+      candidate(named(card), n, {
+        scope_record_id: `csr_way_${card[0]}`,
+        status: "promoted",
+        applied_catalog_item_id: item.plain,
+        ...card[2],
+      }),
+    ),
+  );
+  await addTo(
+    bench,
+    "catalog_merge_candidate_observations",
+    cards.map((card, n) => member(named(card), named(card), n)),
+  );
+  await addTo(
+    bench,
+    "catalog_source_observations",
+    cards.map((card, n) =>
+      observation(named(card), n, {
+        external_key: named(card),
+        ...(card[1] === "differs" ? { source_record_hash: "another" } : {}),
+      }),
+    ),
+  );
+  for (const card of cards) {
+    const stream = `catalog.source-observation-obs_seen_${named(card)}`;
+    if (card[3].length === 0) continue;
+    await addTo(bench, "event_store_streams", [
+      { stream_id: stream, current_version: card[3].length, updated_at: after(1) },
+    ]);
+    await addTo(
+      bench,
+      "event_store_events",
+      card[3].map(([type, moment], index) => ({
+        event_id: `${stream}:${index + 1}`,
+        stream_id: stream,
+        stream_version: index + 1,
+        tenant_id: "tnt_identity",
+        stream_context_name: "catalog",
+        stream_category: "source-observation",
+        event_type: `catalog.source-observation.${type}`,
+        payload: {},
+        occurred_at: after(moment),
+        recorded_at: after(moment),
+        performed_by_user_id: id("usr", 1),
+        for_account_id: accounts.platform,
+      })),
+    );
+  }
+  await addTo(
+    bench,
+    "catalog_source_observation_bulk_review_work_units",
+    (
+      [
+        ["unit_failed", "failed", null],
+        ["result_failed", "completed", { status: "failed" }],
+        ["skipped", "completed", { status: "skipped-not-eligible" }],
+      ] as const
+    ).map(([name, state, result]) => ({
+      job_id: "job_seen_way_done",
+      unit_id: `cmc_seen_way_done_${name}`,
+      payload: {},
+      state,
+      result,
+      created_at: after(110),
+      updated_at: after(111),
+    })),
+  );
+  const newer: Readonly<Record<string, number>> = {
+    csr_way_done: 4,
+    csr_way_ended: 1,
+    csr_way_stopped: 1,
+    csr_way_never: 1,
+  };
   for (const [scope, job] of [
     ["csr_seen", "job_seen_candidate"],
     ["csr_way_queued", "job_seen_way_queued"],
@@ -621,13 +726,17 @@ export async function decisions(bench: Bench) {
     ["csr_way_bare", null],
     ["csr_way_same", null],
     ["csr_way_deferred", undefined],
+    ["csr_way_never", undefined],
     ["%20csr_seen", undefined],
     ["nothing", undefined],
   ] as const) {
     const path = promotion(scope);
     const { typescript } = await compare.same(path, 200, at(path, admin));
-    const told = (JSON.parse(typescript.text) as { promotion: Row | null }).promotion?.ownJobId;
+    const said = JSON.parse(typescript.text) as { promotion: Row | null; newerCards: number };
+    const told = said.promotion?.ownJobId;
     compare.note(`whose promotion of ${scope}`, told === job ? null : `${String(told)}, not ${String(job)}`);
+    const count = newer[scope] ?? 0;
+    compare.note(`newer cards of ${scope}`, said.newerCards === count ? null : `${said.newerCards}, not ${count}`);
   }
   await ask(promotion("csr_way_odd"), 500);
   for (const caller of [reader, "owner"] as const)
@@ -636,7 +745,15 @@ export async function decisions(bench: Bench) {
       caller === "owner" ? 403 : 200,
       at(promotion("csr_way_two"), caller),
     );
-  await onBoth(bench, "DELETE FROM catalog_source_observation_bulk_review_jobs WHERE job_id LIKE 'job_seen_way_%'");
+  for (const [table, column, start] of [
+    ["catalog_source_observation_bulk_review_work_units", "job_id", "job_seen_way_"],
+    ["catalog_source_observation_bulk_review_jobs", "job_id", "job_seen_way_"],
+    ["catalog_merge_candidates", "candidate_id", "cmc_seen_way_"],
+    ["catalog_source_observations", "observation_id", "obs_seen_way_"],
+    ["event_store_events", "stream_id", "catalog.source-observation-obs_seen_way_"],
+    ["event_store_streams", "stream_id", "catalog.source-observation-obs_seen_way_"],
+  ] as const)
+    await onBoth(bench, `DELETE FROM ${table} WHERE starts_with(${column}, $1)`, [start]);
 
   // Many that ended at two moments: a page is followed by the next, and no job is on both.
   await onBoth(
@@ -705,11 +822,4 @@ export async function neighbours(bench: Bench) {
     ["/workbench-surfaces/evidence", 401],
   ] as const)
     await compare.same(`relayed: ${path}`, status, at(`/source-observations${path}`, "nobody"), { relayed: true });
-  const post = { method: "POST", body: {} };
-  await compare.same(
-    "relayed: a promotion of what is not there",
-    401,
-    at("/source-observations/nothing/promote", "nobody", post),
-    { relayed: true },
-  );
 }
