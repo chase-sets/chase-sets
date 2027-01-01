@@ -212,7 +212,8 @@ COPY --chown=node:node deployables ./deployables
 
 RUN pnpm --filter @chase-sets/app-agent-apps run build \
   && pnpm --filter @chase-sets/app-platform-api run build \
-  && pnpm --filter @chase-sets/app-platform-worker run build
+  && pnpm --filter @chase-sets/app-platform-worker run build \
+  && pnpm --filter @chase-sets/app-platform-api run export-schema /app/schema.json
 
 FROM ghcr.io/chase-sets/ci-mirror-node:24-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS runtime
 
@@ -238,6 +239,8 @@ COPY --chown=node:node deployables ./deployables
 COPY --chown=node:node --from=build /app/deployables/agent-apps/build ./deployables/agent-apps/build
 COPY --chown=node:node --from=build /app/deployables/platform-api/dist ./deployables/platform-api/dist
 COPY --chown=node:node --from=build /app/deployables/platform-worker/dist ./deployables/platform-worker/dist
+# Every database's schema as this image's bootstrap applies it, for the native host's schema-look.
+COPY --from=build /app/schema.json /usr/local/share/chase-sets/schema.json
 # --link keeps these layers independent of the source layers above, so a release can reuse the
 # hosts from the previous release's image instead of compiling them again.
 COPY --link --from=category-host /out/discovery-projections /usr/local/bin/chase-sets-discovery-projections
