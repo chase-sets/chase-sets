@@ -138,7 +138,7 @@ fn the_typescript_is_the_one_this_follows() {
             LABELS,
             "  async function listingLabels(",
             "  /** Does the one thing",
-            0x43c4_718d_c5ef_ef3e,
+            0xb1f3_2dcc_6bf5_01e5,
         ),
         (
             LABEL_RULES,
