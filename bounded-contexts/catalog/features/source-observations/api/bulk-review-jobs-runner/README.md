@@ -301,6 +301,8 @@ begun is finished with the picture it has.
   dimension, is refused with "The command of a plan cannot be read."
 - A name whose source is of no known category never counts as official.
 - An Item with contents to promote is refused before anything is written. No import records any.
+- A card whose picture at pokemon-tcg-data is over 10 MiB, or too small to be cut (less than 3 by 3 pixels), goes
+  without one.
 - A picture is asked for over HTTPS only and as `ChaseSets/1.0`. For every provider a request may
   take 15 seconds and a picture have 10 MiB. For TCGdex's cards and Lorcana the 15 seconds hold for the whole
   picture, with every address it leads to. A call to the bucket ends within 10 seconds, its repeats included. A
