@@ -9,6 +9,7 @@ publish = false
 native-postgres = ["chase-sets-payments-payment-outcome-runner/native-postgres"]
 
 [dependencies]
+chase-sets-payments-account-limits = { path = "../../../wallet-funding/domain/native-account-limits", features = ["event-store"] }
 chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts", features = ["reports"] }
 chase-sets-commercial-terms-public-fee-windows = { path = "../../../../../commercial-terms/support/runtime-support/native-public-fee-windows" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
